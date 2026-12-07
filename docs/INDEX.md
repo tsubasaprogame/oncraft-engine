@@ -3,9 +3,9 @@
 ## С чего начать
 
 1. [README.md](../README.md) — возможности, запуск Compose UI и внешнего рендера.
-2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, потоки, render protocol, кооп-транспорт, save/replay.
+2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, потоки, render protocol, save/replay.
 3. [AGENTS.md](../AGENTS.md) — правила изменений и ключевые контракты.
-4. [MODULES.md](MODULES.md) — все 67 уникальных Gradle-модуля и их зависимости.
+4. [MODULES.md](MODULES.md) — все 62 уникальных Gradle-модуля и их зависимости.
 5. [AI_CONTEXT.md](../AI_CONTEXT.md) — краткий контекст для AI-агента.
 
 ## Действующие справочники
@@ -18,7 +18,6 @@
 | [CLI.md](CLI.md) | Почему CLI удалён и какие entry points существуют |
 | [content/README.md](../content/README.md) | Каталоги контента, загрузка и валидация |
 | [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и датированные benchmark-результаты |
-| [render-backends.md](render-backends.md) | Статус бэкендов рендера: OpenGL/DX12 эталоны, Rust+wgpu в работе, DX11 вне линии |
 | [PROJECT_DOCS.md](../PROJECT_DOCS.md) | Компактная карта документации |
 
 ## Планирование и предметные дорожные карты
@@ -35,8 +34,7 @@
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | Слоты, модули и лоадаут |
 | [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | Развитие Activity и narrative-инструментов |
 | [LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md) | LOD, агрегатная симуляция и события мира |
-| [3D-ROADMAP.md](3D-ROADMAP.md) | Визуальные эффекты и развитие рендера; §5.13 — три режима (космос, гонки, шутер) и общий 3D-слой |
-| [RACING-PROCEDURAL-PLANETS.md](RACING-PROCEDURAL-PLANETS.md) | Гоночные архетипы планет: генерация трасс из seed, валидация проходимости |
+| [3D-ROADMAP.md](3D-ROADMAP.md) | Визуальные эффекты и развитие рендера |
 | [PROCEDURAL-SCENES.md](PROCEDURAL-SCENES.md) | Контракт взаимозаменяемых планет, интерьеров, NPC и seed-композиций |
 | [PROCEDURAL-SCENES-ROADMAP.md](PROCEDURAL-SCENES-ROADMAP.md) | Дорожная карта процедурных сцен; первый вертикальный срез — Земля |
 | [PERFORMANCE.md](PERFORMANCE.md) | Методика измерений и оптимизации |

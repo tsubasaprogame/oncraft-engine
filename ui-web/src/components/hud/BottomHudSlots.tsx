@@ -1,12 +1,11 @@
 import type { GameState } from '../../types'
-import type { PanelDefinition } from '../../ui/panels'
 import {
   EndTurnButton,
   ShipVitals,
   SpeedReadout,
   RouteStatus,
-  routeView,
 } from './presenters'
+import { routeView } from './routeView'
 
 /**
  * Композиция нижнего HUD: две независимые полосы.
@@ -65,26 +64,4 @@ export function Footer({ state, dispatch }: HudSlotsProps) {
       <EndTurnButton dispatch={dispatch} />
     </div>
   )
-}
-
-/**
- * Нижний HUD как панель раскладки.
- *
- * `space.hud` и городская полоса ссылаются на этот компонент, поэтому
- * редактор раскладки и оба экрана показывают один и тот же вид.
- */
-export const bottomHudPanel: PanelDefinition = {
-  id: 'hud.bottom',
-  label: 'Нижний HUD',
-  description: 'Корпус корабля, статус маршрута и действия хода',
-  icon: null,
-  minWidth: 12,
-  minHeight: 2,
-  render: (context) => (
-    <footer className="bottom-hud">
-      <Body state={context.state} dispatch={context.dispatch} />
-      <Center state={context.state} dispatch={context.dispatch} />
-      <Footer state={context.state} dispatch={context.dispatch} />
-    </footer>
-  ),
 }

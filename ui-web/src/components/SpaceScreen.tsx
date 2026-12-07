@@ -45,12 +45,7 @@ export function SpaceScreen({
   if (variant === 'weapons') {
     return <WeaponRail weapons={state.weapons} activeSlot={activeSlot} selectedTarget={state.selectedTargetId} targets={targets} targetHull={state.targetHull} onSelect={setActiveSlot} dispatch={dispatch} externalCommands />
   }
-  if (variant === 'hud') {
-    // Полоса `space.hud` больше не рисует статус корабля: его показывает
-    // панель раскладки `hud.bottom`. Иначе на экране два одинаковых
-    // `bottom-hud` и дублирующиеся доступные имена кнопок.
-    return null
-  }
+  if (variant === 'hud') return null
 
   const select = (targetId: TargetId) => dispatch({ type: 'target/select', targetId })
   const selectFromScene = (targetId: TargetId) => {

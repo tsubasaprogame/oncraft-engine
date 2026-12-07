@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "typecheck:e2e": "tsc -p tsconfig.e2e.json",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

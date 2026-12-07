@@ -2,6 +2,13 @@ import { expect, test } from '@playwright/test'
 
 const prototype = '/prototypes/city-command-center-v8.html'
 
+async function enableEditor(page: import('@playwright/test').Page) {
+  await page.locator('[data-menu-launcher]').click()
+  await page.locator('[data-radial-action="settings"]').click()
+  await page.locator('[data-settings-tab="editor"]').click()
+  await page.locator('[data-editor-toggle]').click()
+}
+
 test('NPC use explicit depth bands and keep hotspots above the composition', async ({ page }) => {
   await page.goto(prototype)
   await page.locator('[data-building="bar"]').click()
@@ -92,6 +99,7 @@ test('government rearranges on entry but stays fixed during dialogue', async ({ 
 test('government NPCs can be moved with right drag and keep their saved positions', async ({ page }) => {
   await page.addInitScript(() => { Math.random = () => 0 })
   await page.goto(prototype)
+  await enableEditor(page)
   await page.locator('[data-building="archive"]').click()
   const hotspot = page.locator('[data-social-npc="iria-veres"]')
   const box = (await hotspot.boundingBox())!
@@ -116,6 +124,7 @@ test('government NPCs can be moved with right drag and keep their saved position
 
 test('bar NPCs can be moved with right drag and keep their saved positions', async ({ page }) => {
   await page.goto(prototype)
+  await enableEditor(page)
   await page.locator('[data-building="bar"]').click()
   const hotspot = page.locator('[data-social-npc="tirk"]')
   const box = (await hotspot.boundingBox())!
@@ -254,4 +263,65 @@ test('a single answer keeps the same compact height as bartender answers', async
   for (const height of bartenderHeights) {
     expect(singleHeight).toBeCloseTo(height, 1)
   }
+})
+
+
+test('default NPC anchors match the visual 10px reference grid', async ({ page }) => {
+  await page.addInitScript(() => { Math.random = () => 0 })
+  await page.goto(prototype)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.locator('[data-building="bar"]').click()
+  const bar = await page.locator('.social-stage').boundingBox()
+  expect([Math.round(bar!.width), Math.round(bar!.height)]).toEqual([1038, 518])
+  const expectedBar = { tirk: [200, 150], barkeeper: [450, 90], dors: [710, 140] }
+  for (const [id, [x, y]] of Object.entries(expectedBar)) {
+    const point = await page.locator(`[data-social-npc="${id}"]`).evaluate((element, bounds) => ({
+      x: parseFloat((element as HTMLElement).style.left) * bounds.width / 100,
+      y: parseFloat((element as HTMLElement).style.top) * bounds.height / 100,
+    }), bar!)
+    expect(point.x).toBeCloseTo(x, 0)
+    expect(point.y).toBeCloseTo(y, 0)
+  }
+  await page.locator('#popover .close').click()
+  await page.locator('[data-building="archive"]').click()
+  const expectedGovernment = { 'standing-left': [100, 60], 'seated-left': [350, 100] }
+  for (const [placement, [x, y]] of Object.entries(expectedGovernment)) {
+    const point = await page.locator(`[data-placement="${placement}"]`).evaluate((element, bounds) => ({
+      x: parseFloat((element as HTMLElement).style.left) * bounds.width / 100,
+      y: parseFloat((element as HTMLElement).style.top) * bounds.height / 100,
+    }), bar!)
+    expect(point.x).toBeCloseTo(x, 0)
+    expect(point.y).toBeCloseTo(y, 0)
+  }
+})
+
+
+test('answer accents follow action semantics rather than list position', async ({ page }) => {
+  await page.goto(prototype)
+  await page.locator('[data-building="bar"]').click()
+  const greeting = page.locator('[data-social-action="greeting"]')
+  const question = page.locator('[data-social-action="hear-vega"]')
+  const accept = page.locator('[data-social-action="accept-work"]')
+  await expect(greeting).toHaveAttribute('data-action-role', 'secondary')
+  await expect(question).toHaveAttribute('data-action-role', 'secondary')
+  await expect(accept).toHaveAttribute('data-action-role', 'primary')
+  const neutralStyles = await page.locator('.social-answer-list [data-action-role="secondary"]').evaluateAll(buttons =>
+    buttons.map(button => {
+      const style = getComputedStyle(button)
+      return { border: style.borderColor, color: style.color }
+    }),
+  )
+  expect(new Set(neutralStyles.map(style => `${style.border}|${style.color}`)).size).toBe(1)
+
+  await page.evaluate(() => window.eval(`
+    const keeper = socialScenes.bar.npcs.find(npc => npc.id === 'barkeeper');
+    keeper.actions = [keeper.actions[2], keeper.actions[0], keeper.actions[1]];
+    openBuilding('bar');
+  `))
+  await expect(page.locator('[data-social-action="greeting"]')).toHaveAttribute('data-action-role', 'secondary')
+  await expect(page.locator('[data-social-action="accept-work"]')).toHaveAttribute('data-action-role', 'primary')
+
+  await page.locator('#popover .close').click()
+  await page.locator('[data-building="archive"]').click()
+  await expect(page.locator('[data-social-action="deliver-package"]')).toHaveAttribute('data-action-role', 'primary')
 })

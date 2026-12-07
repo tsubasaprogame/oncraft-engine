@@ -388,12 +388,6 @@ function ScopedGrid({ parentId, shared }: { parentId: string | null; shared: Ren
                 <div style={{ position: 'absolute', inset: 0, overflow: 'auto' }}>
                   <PanelContent item={item} shared={shared} />
                 </div>
-                {/*
-                  Дочерние элементы панели живут в отдельном слое. Раньше слой
-                  был пустой по высоте (`inset: 0` внутри ячейки без размера),
-                  поэтому вложенная сетка видела контейнер нулевой высоты и
-                  не показывала ничего: команды панели исчезали вместе с ней.
-                */}
                 <div
                   data-testid={`layout-${shared.screenId}-panel-${item.id}`}
                   data-parent-id={item.id}

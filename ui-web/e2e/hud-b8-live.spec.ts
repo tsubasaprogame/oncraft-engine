@@ -45,7 +45,7 @@ test('B8 live HUD visual acceptance for every shared overlay', async ({ page }) 
     if (message.type() === 'error') errors.push(message.text())
   })
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/')
+  await page.goto('/?hud=react')
 
   await page.getByRole('button', { name: 'Корабль', exact: true }).click()
   const ship = page.getByRole('dialog', { name: 'Корабль и комплектация' })
@@ -137,7 +137,7 @@ test('shared B8 overlays work in space and on planet', async ({ page }) => {
   }
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await expectSharedOverlays()
 
   const contextCommands = page.locator('[data-item-id="space-context-actions"] .layout-command')
@@ -155,7 +155,7 @@ test('shared B8 overlays work in space and on planet', async ({ page }) => {
 test('player profile fits both desktop sizes', async ({ page }) => {
   for (const viewport of [{ width: 1024, height: 768 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(viewport)
-    await page.goto('/')
+    await page.goto('/?hud=react')
     const playerButton = page.getByRole('button', { name: 'Пилот P', exact: true })
     await expect(playerButton).toBeVisible()
     await playerButton.click()
@@ -190,7 +190,7 @@ test('green tactical theme covers space, planet, menu and ship', async ({ page }
 
   for (const viewport of [{ width: 1024, height: 768 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(viewport)
-    await page.goto('/')
+    await page.goto('/?hud=react')
     const shell = page.getByTestId('game-shell')
     await expect(shell).toHaveAttribute('data-theme', 'tactical')
     await expect.poll(() => token('[data-testid="game-shell"]', '--accent-primary')).toBe('#b7f36b')

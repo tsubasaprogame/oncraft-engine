@@ -77,6 +77,34 @@ describe('commandsForAction', () => {
     expect(invalid.notice).toContain('больше нуля')
   })
 
+  it('builds an authoritative item transfer without changing local inventory', () => {
+    const plan = commandsForAction(
+      { type: 'inventory/transfer', recipientId: 'player-2', templateId: 'iron', quantity: 2 },
+      liveState,
+      ids(),
+    )
+    const invalid = commandsForAction(
+      { type: 'inventory/transfer', recipientId: 'player-2', templateId: 'iron', quantity: 0 },
+      liveState,
+      ids(),
+    )
+
+    expect(plan.applyLocally).toBe(false)
+    expect(plan.commands).toEqual([
+      {
+        schemaVersion: 1,
+        type: 'COMMAND',
+        commandId: 'command-1',
+        kind: 'TRANSFER_ITEM',
+        targetId: 'player-2',
+        choiceId: 'iron',
+        quantity: 2,
+      },
+    ])
+    expect(invalid.commands).toEqual([])
+    expect(invalid.notice).toContain('больше нуля')
+  })
+
   it('leaves a facility before takeoff', () => {
     const plan = commandsForAction(
       { type: 'screen/takeoff' },

@@ -28,8 +28,9 @@ npm run server
 
 ## Режимы
 
-- **Игра**: production-сервер на порту `4780` либо `?runtime=live` в dev-режиме.
-- **Демо**: `npm run dev` без `?runtime=live`; используется локальный reducer для разработки компоновки и тестов.
+- **B8 — общий HUD разработки**: `npm run dev`, корневой адрес `/`; автономный макет с демонстрационным состоянием.
+- **React demo**: `/?hud=react`; локальный reducer для проверок живого клиента без игрового моста.
+- **Игра**: production-сервер на порту `4780` либо `/?runtime=live` в dev-режиме.
 
 Для нестандартного адреса WebSocket доступны `VITE_ONCRAFT_WS_URL` и `VITE_ONCRAFT_LIVE=true`.
 
@@ -39,7 +40,7 @@ Web HUD и LWJGL — альтернативные single-client клиенты �
 
 ## Работа над UI через макеты
 
-Текущий согласованный эталон интерфейса сохранён в проекте: [city-command-center-v8](prototypes/city-command-center-v8.html). Отдельный редактируемый макет личного дела — [player-profile-v1](prototypes/player-profile-v1.html). Это автономные HTML без сборки и внешних зависимостей; их можно открыть прямо в браузере. Именно эти копии являются источником истины для следующих визуальных итераций, а не временные файлы в `.superpowers/brainstorm/`.
+Текущий согласованный эталон интерфейса сохранён в проекте: [city-command-center-v8](prototypes/city-command-center-v8.html). В dev-режиме он открывается по корневому адресу `/`; прямой путь `/prototypes/city-command-center-v8.html` сохраняется для явных ссылок и тестов. Отдельный редактируемый макет личного дела — [player-profile-v1](prototypes/player-profile-v1.html). Это автономные HTML без сборки и внешних зависимостей; их можно открыть прямо в браузере. Именно эти копии являются источником истины для следующих визуальных итераций, а не временные файлы в `.superpowers/brainstorm/`.
 
 Экран «Пилот» открывается из общей нижней панели или клавишей `P` и работает как в космосе, так и на планете. В live-режиме имя, идентификатор и репутация приходят из `interaction.player` того же versioned render snapshot; при отсутствии поля HUD показывает честное пустое состояние.
 
@@ -65,7 +66,7 @@ npm test           # reducer, компоновка, mapper снимков и к�
 npm run test:server # HTTP/WebSocket/TCP-адаптер с тестовым мостом
 npm run lint
 npm run build
-npm run test:e2e    # браузерные сценарии demo-режима
+npm run test:e2e    # B8, React demo и live-клиенты
 ```
 
-`npm run dev -- --host 127.0.0.1 --port 4173` запускает только демонстрационный UI. Для проверки реальной игры используйте `play-web.bat`.
+`npm run dev -- --host 127.0.0.1 --port 4173` открывает B8 по `/`; React demo доступен по `/?hud=react`. Для проверки реальной игры используйте `play-web.bat`.

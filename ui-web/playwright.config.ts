@@ -1,5 +1,9 @@
 import { defineConfig } from '@playwright/test'
 
+// The desktop host exports both variables; Node warns and ignores NO_COLOR.
+// Keep the explicit FORCE_COLOR choice for both the runner and Vite child.
+delete process.env.NO_COLOR
+
 export default defineConfig({
   testDir: './e2e',
   outputDir: './test-results',

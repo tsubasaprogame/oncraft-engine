@@ -99,6 +99,12 @@ export interface PlayerProfile {
   reputation: Record<string, number>
 }
 
+export interface InventoryItem {
+  templateId: string
+  name: string
+  count: number
+}
+
 export interface GameState {
   screen: ScreenId
   planetMode: PlanetMode
@@ -132,6 +138,8 @@ export interface GameState {
   pendingLandingTargetId?: string | null
   facilities?: FacilityState[]
   marketOffers?: MarketOffer[]
+  inventory?: InventoryItem[]
+  tradePartners?: PlayerProfile[]
   inCombat?: boolean
 }
 
@@ -156,6 +164,7 @@ export type GameAction =
   | { type: 'module/install'; moduleId: string; slotId: string }
   | { type: 'trade/buy'; commodityId: string; quantity: number }
   | { type: 'trade/sell'; commodityId: string; quantity: number }
+  | { type: 'inventory/transfer'; recipientId: string; templateId: string; quantity: number }
   | { type: 'notice'; message: string }
 
 export type Dispatch = (action: GameAction) => void

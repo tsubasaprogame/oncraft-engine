@@ -1,36 +1,25 @@
 (function (root, factory) {
-  const api = factory()
+  const dependency = typeof module === 'object' && module.exports
+    ? require('./b8-ui-config.cjs')
+    : root.B8UIConfig
+  const api = factory(dependency)
   if (typeof module === 'object' && module.exports) module.exports = api
   else root.B8Palette = api
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (config) {
   const AUTO = 'auto'
   const STORAGE_KEY = 'oncraft.b8.palette.v1'
-
-  function palette(accent, strong, rgb, bg, panel, raised, ink, muted, line, shade) {
-    return Object.freeze({
-      '--accent': accent,
-      '--accent-strong': strong,
-      '--accent-rgb': rgb,
-      '--bg': bg,
-      '--panel': panel,
-      '--panel-raised': raised,
-      '--ink': ink,
-      '--muted': muted,
-      '--line': line,
-      '--scene-shade': shade,
-      '--danger': '#E87878',
-    })
-  }
-
-  const PALETTES = Object.freeze({
-    human: palette('#5DA9E9', '#8CC7F5', '93 169 233', '#0B1118', '#101923', '#142231', '#EAF2F8', '#8C9CAE', '#D5E8F522', '#07101B'),
-    reglane: palette('#E69B63', '#F2BC91', '230 155 99', '#120F0C', '#1B1612', '#251D17', '#F3ECE6', '#A99A8E', '#F1DFCF22', '#120C08'),
-    ksi: palette('#82D46E', '#ACE69E', '130 212 110', '#0C110C', '#121A13', '#19241A', '#EDF3EA', '#93A48F', '#DDEDDA22', '#081109'),
-    morn: palette('#B7B7F2', '#D5D5FA', '183 183 242', '#100F17', '#181722', '#211F2E', '#F0EFF8', '#A19FB5', '#E4E3F522', '#0D0B17'),
-    tikhie: palette('#E8CE62', '#F4DF91', '232 206 98', '#12110B', '#1B1A12', '#252319', '#F3F0E4', '#AAA58D', '#EEE7CC22', '#121006'),
-    kovanye: palette('#E46F61', '#F0988D', '228 111 97', '#130D0C', '#1D1412', '#281B18', '#F4EAE7', '#AC9892', '#F0DAD522', '#150A08'),
-    'classic-green': palette('#B7F36B', '#D3FA9D', '183 243 107', '#0D100C', '#10170F', '#142014', '#EDF2E9', '#8D988A', '#EDF2E922', '#071008'),
-  })
+  const PALETTES = Object.freeze(Object.fromEntries(
+    Object.entries(config.palettes).map(([id, palette]) => [
+      id,
+      Object.freeze({
+        ...palette.tokens,
+        ...config.spaceTokens,
+        ...config.sceneTokens,
+        ...config.hudTokens,
+        ...config.hudMaterials[id],
+      }),
+    ]),
+  ))
 
   const DEFAULT_SETTINGS = Object.freeze({ space: AUTO, planet: AUTO })
 

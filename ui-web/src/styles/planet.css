@@ -1270,9 +1270,33 @@
 .personal-inventory h3 { margin: 5px 0 12px; font-size: 18px; }
 .personal-inventory p { color: var(--text-primary); font-size: 12px; line-height: 1.55; }
 .personal-inventory small { display: block; color: var(--text-muted); font-size: 10px; line-height: 1.55; }
+.item-transfer { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border-default); border-radius: 2px; background: color-mix(in srgb, var(--surface-panel) 82%, transparent); }
+.item-transfer-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+.item-transfer-head h3 { margin: 4px 0 0; font-size: 15px; font-weight: 500; }
+.item-transfer-head p { margin: 0; color: var(--text-secondary); font-size: 9px; text-align: right; }
+.item-transfer-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(105px, .65fr) auto; gap: 10px; align-items: end; }
+.item-transfer-fields label { display: flex; min-width: 0; flex-direction: column; gap: 5px; color: var(--text-secondary); font-size: 9px; }
+.item-transfer-fields select,
+.item-transfer-fields input { width: 100%; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--border-default); border-radius: 2px; background: var(--surface-page); color: var(--text-primary); font: inherit; font-size: 10px; color-scheme: dark; }
+.item-transfer-fields select:focus-visible,
+.item-transfer-fields input:focus-visible { border-color: var(--accent-primary); outline: 0; box-shadow: 0 0 0 1px var(--accent-muted); }
+.item-transfer-fields select:disabled,
+.item-transfer-fields input:disabled,
+.item-transfer-submit:disabled { cursor: not-allowed; opacity: .45; }
+.item-transfer-submit { height: 30px; margin: 0; padding: 0 12px; border: 1px solid var(--accent-muted); border-radius: 2px; background: var(--surface-active); color: var(--accent-primary); font-size: 9px; white-space: nowrap; cursor: pointer; }
+.item-transfer-submit:not(:disabled):hover { border-color: var(--accent-primary); background: var(--surface-raised); }
+.item-transfer .command-hint { margin: 9px 0 0; }
+.item-transfer > small { display: block; margin-top: 9px; color: var(--text-muted); font-size: 9px; line-height: 1.5; }
 
 @media (max-width: 1000px) {
   .inventory-slots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .ship-command-layout > .cargo-inventory { flex-basis: 170px; }
   .inventory-layout { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 720px) {
+  .item-transfer-head { align-items: start; flex-direction: column; gap: 5px; }
+  .item-transfer-head p { text-align: left; }
+  .item-transfer-fields { grid-template-columns: 1fr; }
+  .item-transfer-submit { width: 100%; }
 }

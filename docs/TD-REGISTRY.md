@@ -17,9 +17,9 @@
 
 | Что | Значение | Как проверено |
 |---|---|---|
-| Всего тестов | **3747** | сумма `tests` по всем `TEST-*.xml` (515 файлов), failures=0, errors=0 |
-| Коммитов | **1313** | `git rev-list --count HEAD` с 2026-09-17 |
-| Gradle-модулей | **67** | `include(":…")` в `settings.gradle.kts` |
+| Всего тестов | **3084** | сумма `tests` по всем `TEST-*.xml` (407 файлов), failures=0, errors=0, skipped=0 |
+| Коммитов | **999** | `git rev-list --count HEAD` с 2026-09-17 |
+| Gradle-модулей | **63** | `include(":…")` в `settings.gradle.kts` |
 | `:combat-engine` | **8 тест-файлов** | `combat-engine/src/test` |
 | corelib шагов | **33** | `content/activities/corelib.json` |
 | UI-тестов | **18 файлов** `*UiTest.kt` | `ui-desktop/src/test` |

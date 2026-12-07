@@ -12,6 +12,15 @@ tasks.jacocoTestReport {
     }
 }
 
+// The process entry point is exercised by the live stand, not unit tests.
+tasks.withType<org.gradle.testing.jacoco.tasks.JacocoReportBase>().configureEach {
+    classDirectories.setFrom(
+        sourceSets.main.get().output.asFileTree.matching {
+            exclude("org/oncraft/render/bridge/BridgeMainKt\$main\$1.class")
+        },
+    )
+}
+
 tasks.jacocoTestCoverageVerification {
     dependsOn(tasks.test)
     violationRules {

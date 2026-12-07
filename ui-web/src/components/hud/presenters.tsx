@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { Gauge } from 'lucide-react'
-import { targetInSystem } from '../../data/demo'
 import type { Dispatch, GameState } from '../../types'
 
 /**
@@ -97,16 +96,4 @@ export function SpeedReadout({ speed, active }: { speed: number; active: boolean
       <span><small>Скорость</small><b>{active ? speed : 0} км/с</b></span>
     </div>
   )
-}
-
-/** Маршрут выбранной цели — общий хелпер для обоих экранов. */
-export function routeView(state: GameState) {
-  if (!state.route) return null
-  const target = targetInSystem(state.systemId, state.route.targetId, state.targets)
-  return {
-    name: target?.name ?? null,
-    targetId: state.route.targetId,
-    external: Boolean(state.route.external),
-    daysRemaining: state.route.daysRemaining,
-  }
 }

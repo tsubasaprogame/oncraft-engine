@@ -1,0 +1,402 @@
+{
+  "version": 1,
+  "runtime": false,
+  "references": [
+    {
+      "race": "human",
+      "variant": "actor-a",
+      "view": "front",
+      "path": "human/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "human",
+      "variant": "actor-a",
+      "view": "right",
+      "path": "human/actor-a-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "human",
+      "variant": "actor-a",
+      "view": "left",
+      "path": "human/actor-a-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "human",
+      "variant": "actor-a",
+      "view": "back",
+      "path": "human/actor-a-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "human",
+      "variant": "actor-b",
+      "view": "front",
+      "path": "human/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "human",
+      "variant": "actor-b",
+      "view": "right",
+      "path": "human/actor-b-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "human",
+      "variant": "actor-b",
+      "view": "left",
+      "path": "human/actor-b-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "human",
+      "variant": "actor-b",
+      "view": "back",
+      "path": "human/actor-b-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-a",
+      "view": "front",
+      "path": "ksi/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "green six-limb anatomy"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-a",
+      "view": "right",
+      "path": "ksi/actor-a-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "green six-limb anatomy"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-a",
+      "view": "left",
+      "path": "ksi/actor-a-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "green six-limb anatomy"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-a",
+      "view": "back",
+      "path": "ksi/actor-a-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "green six-limb anatomy"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-b",
+      "view": "front",
+      "path": "ksi/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "brown six-limb anatomy"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-b",
+      "view": "right",
+      "path": "ksi/actor-b-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "brown six-limb anatomy"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-b",
+      "view": "left",
+      "path": "ksi/actor-b-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "brown six-limb anatomy"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-b",
+      "view": "back",
+      "path": "ksi/actor-b-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "brown six-limb anatomy"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-a",
+      "view": "front",
+      "path": "reglane/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "massive short female"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-a",
+      "view": "right",
+      "path": "reglane/actor-a-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "massive short female"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-a",
+      "view": "left",
+      "path": "reglane/actor-a-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "massive short female"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-a",
+      "view": "back",
+      "path": "reglane/actor-a-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "massive short female"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-b",
+      "view": "front",
+      "path": "reglane/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "smaller short male"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-b",
+      "view": "right",
+      "path": "reglane/actor-b-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "smaller short male"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-b",
+      "view": "left",
+      "path": "reglane/actor-b-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "smaller short male"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-b",
+      "view": "back",
+      "path": "reglane/actor-b-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "smaller short male"
+    },
+    {
+      "race": "morn",
+      "variant": "actor-a",
+      "view": "front",
+      "path": "morn/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "blue-violet budding adult"
+    },
+    {
+      "race": "morn",
+      "variant": "actor-a",
+      "view": "right",
+      "path": "morn/actor-a-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "blue-violet budding adult"
+    },
+    {
+      "race": "morn",
+      "variant": "actor-a",
+      "view": "left",
+      "path": "morn/actor-a-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "blue-violet budding adult"
+    },
+    {
+      "race": "morn",
+      "variant": "actor-a",
+      "view": "back",
+      "path": "morn/actor-a-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "blue-violet budding adult"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-a",
+      "view": "front",
+      "path": "tikhie/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "round sealed helmet"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-a",
+      "view": "right",
+      "path": "tikhie/actor-a-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "round sealed helmet"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-a",
+      "view": "left",
+      "path": "tikhie/actor-a-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "round sealed helmet"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-a",
+      "view": "back",
+      "path": "tikhie/actor-a-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "round sealed helmet"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-b",
+      "view": "front",
+      "path": "tikhie/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "angular sealed helmet"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-b",
+      "view": "right",
+      "path": "tikhie/actor-b-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "angular sealed helmet"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-b",
+      "view": "left",
+      "path": "tikhie/actor-b-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "angular sealed helmet"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-b",
+      "view": "back",
+      "path": "tikhie/actor-b-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "angular sealed helmet"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-a",
+      "view": "front",
+      "path": "kovanye/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "large mineral male"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-a",
+      "view": "right",
+      "path": "kovanye/actor-a-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "large mineral male"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-a",
+      "view": "left",
+      "path": "kovanye/actor-a-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "large mineral male"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-a",
+      "view": "back",
+      "path": "kovanye/actor-a-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "large mineral male"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-b",
+      "view": "front",
+      "path": "kovanye/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "horned tailed female"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-b",
+      "view": "right",
+      "path": "kovanye/actor-b-right.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "horned tailed female"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-b",
+      "view": "left",
+      "path": "kovanye/actor-b-left.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "horned tailed female"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-b",
+      "view": "back",
+      "path": "kovanye/actor-b-back.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "horned tailed female"
+    }
+  ]
+}

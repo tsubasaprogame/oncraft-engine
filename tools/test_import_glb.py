@@ -6,12 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-try:
-    from . import import_glb
-except ImportError:  # прямой запуск из каталога tools/
-    import import_glb
-
-convert_glb = import_glb.convert_glb
+from import_glb import convert_glb
 
 
 PNG = bytes.fromhex(

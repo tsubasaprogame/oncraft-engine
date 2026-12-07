@@ -29,21 +29,12 @@ saves/
 !gradlew*.ps1
 !scripts/Start-OnCraft.ps1
 !scripts/Start-OnCraftWeb.ps1
-# Снятие фикстуры протокола — инструмент для разработчика, не временный файл
-!tools/capture_snapshot_fixture.ps1
 
 # Browser HUD dependencies and generated output
 ui-web/node_modules/
 ui-web/dist/
 ui-web/test-results/
 ui-web/playwright-report/
-
-# Rust workspace (render-client-rs): build artifacts, WASM output, web shell
-render-client-rs/target/
-render-client-rs/pkg*/
-render-client-rs/web-shell/dist/
-render-client-rs/web-shell/node_modules/
-node_modules/
 
 # IDE
 .gigaide/
@@ -83,13 +74,4 @@ ui-desktop-log.txt
 # Isolated agent workspaces
 .worktrees/
 
-__pycache__/
-.skill-work/
-
-# Disposable Windows Sandbox inputs and acceptance results
-sandbox/results/
-sandbox/shader-results/
-!sandbox/*.ps1
-
-# Артефакты DX12-клиента: пишутся в текущий каталог при --probe и --demo
-probe-result.txt
+.git-rewrite/

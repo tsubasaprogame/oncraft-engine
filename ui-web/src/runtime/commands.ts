@@ -103,6 +103,12 @@ export function commandsForAction(action: GameAction, state: GameState, idFactor
       if (!Number.isSafeInteger(quantity) || quantity < 1) return rejected('Укажите целое количество больше нуля')
       return { applyLocally: false, commands: [command(buy ? 'BUY_MARKET_ITEM' : 'SELL_MARKET_ITEM', { targetId, quantity })] }
     }
+    case 'inventory/transfer':
+      if (!Number.isSafeInteger(action.quantity) || action.quantity < 1) return rejected('Укажите целое количество больше нуля')
+      return {
+        applyLocally: false,
+        commands: [command('TRANSFER_ITEM', { targetId: action.recipientId, choiceId: action.templateId, quantity: action.quantity })],
+      }
     case 'module/install':
       return rejected('Установка модулей пока не поддержана контрактом render-api v1')
   }

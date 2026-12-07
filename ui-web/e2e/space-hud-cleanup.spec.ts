@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 test('space HUD stays clear and utility actions remain usable at 800px', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 700 })
-  await page.goto('/')
+  await page.goto('/?hud=react')
 
   await expect(page.getByRole('group', { name: 'Объекты тактической сцены' })).toBeVisible()
   await expect(page.getByText('Starter Ship')).toHaveCount(0)

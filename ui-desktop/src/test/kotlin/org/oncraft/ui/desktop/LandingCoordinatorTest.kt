@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test
 import org.oncraft.app.system.SystemSession
 import org.oncraft.core.errors.Result
 import org.oncraft.session.api.FlightSession
-import org.oncraft.session.api.PendingPlayerDocking
 import org.oncraft.session.api.WorldPhase
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.SystemState
@@ -12,7 +11,6 @@ import org.oncraft.ui.desktop.world.LandingCoordinator
 import org.oncraft.ui.desktop.world.NavigationState
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class LandingCoordinatorTest {
     private class LandableSession(
@@ -21,13 +19,9 @@ class LandingCoordinatorTest {
         var tickCalls: Int = 0
             private set
         var worldPhaseOverride: WorldPhase? = null
-        var pendingOverride: PendingPlayerDocking? = null
 
         override val worldPhase: WorldPhase
             get() = worldPhaseOverride ?: delegate.worldPhase
-
-        override val pendingPlayerDocking: PendingPlayerDocking?
-            get() = pendingOverride ?: delegate.pendingPlayerDocking
 
         override fun tick(n: Int): Result<SystemState> {
             tickCalls++
@@ -66,69 +60,80 @@ class LandingCoordinatorTest {
     )
 
     @Test
-    fun `domain pending completes immediately and only once`() {
-        val session = session().apply {
-            pendingOverride = PendingPlayerDocking("test", "earth")
-        }
-        val coordinator = LandingCoordinator(NavigationState())
-        coordinator.beginBatch()
-
-        coordinator.onTick(session)
-
-        assertTrue(coordinator.stopBatch)
-        assertEquals("earth", coordinator.consumeCompletion()?.second)
-        assertNull(coordinator.consumeCompletion())
-    }
-
-    @Test
-    fun `later batch cannot recreate completion after domain pending clears`() {
-        val coordinator = LandingCoordinator(NavigationState())
-        val session = session().apply {
-            pendingOverride = PendingPlayerDocking("test", "earth")
-        }
-        val loop = loop(session, coordinator)
-
-        coordinator.beginBatch()
-        loop.runOnce()
-        assertEquals("earth", coordinator.consumeCompletion()?.second)
-        session.pendingOverride = null
-
-        coordinator.beginBatch()
-        loop.runOnce()
-
-        assertNull(coordinator.consumeCompletion())
-        assertEquals(2, session.tickCalls)
-    }
-
-    @Test
-    fun `accelerated batch stops on the tick that creates domain pending`() {
-        val coordinator = LandingCoordinator(NavigationState())
+    fun `landing completes once on tick 90 in planning`() {
+        val navigation = NavigationState().apply { planLanding("earth", null) }
+        val coordinator = LandingCoordinator(navigation)
         val session = session()
         var worldTicks = 0
-        val loop = loop(
-            session = session,
-            coordinator = coordinator,
-            timeScale = { 5.0 },
-            onWorldTick = {
-                worldTicks++
-                if (worldTicks == 2) {
-                    session.pendingOverride = PendingPlayerDocking("test", "earth")
-                }
-            },
-        )
+        val loop = loop(session, coordinator, onWorldTick = { worldTicks++ })
+
+        repeat(89) {
+            coordinator.beginBatch()
+            loop.runOnce()
+        }
+        val beforeFinalTick = coordinator.consumeCompletion()
 
         coordinator.beginBatch()
-        val ran = loop.runOnce()
+        loop.runOnce()
+        val completion = coordinator.consumeCompletion()
 
-        assertEquals(2, ran)
-        assertEquals(2, session.tickCalls)
+        assertNull(beforeFinalTick)
+        assertEquals(WorldPhase.PLANNING, session.worldPhase)
+        assertEquals("earth", completion?.second)
+        assertNull(coordinator.consumeCompletion())
+        assertEquals(90, session.tickCalls)
+        assertEquals(90, worldTicks)
+        assertEquals(1f, navigation.landingProgress)
+    }
+
+    @Test
+    fun `later batch cannot recreate consumed landing completion`() {
+        val navigation = NavigationState().apply { planLanding("earth", null) }
+        val coordinator = LandingCoordinator(navigation)
+        val session = session()
+        val loop = loop(session, coordinator)
+
+        repeat(90) {
+            coordinator.beginBatch()
+            loop.runOnce()
+        }
+        assertEquals("earth", coordinator.consumeCompletion()?.second)
+
+        coordinator.beginBatch()
+        loop.runOnce()
+
+        assertNull(coordinator.consumeCompletion())
+        assertEquals(90, session.tickCalls)
+    }
+
+    @Test
+    fun `accelerated batch cannot skip tick 90 or duplicate completion`() {
+        val navigation = NavigationState().apply { planLanding("earth", null) }
+        val coordinator = LandingCoordinator(navigation)
+        val session = session()
+        val loop = loop(session, coordinator, timeScale = { 5.0 })
+
+        repeat(17) {
+            coordinator.beginBatch()
+            loop.runOnce()
+        }
+
+        assertEquals(85, session.tickCalls)
+        assertNull(coordinator.consumeCompletion())
+
+        coordinator.beginBatch()
+        val finalBatchTicks = loop.runOnce()
+
+        assertEquals(5, finalBatchTicks)
+        assertEquals(90, session.tickCalls)
+        assertEquals(WorldPhase.PLANNING, session.worldPhase)
         assertEquals("earth", coordinator.consumeCompletion()?.second)
         assertNull(coordinator.consumeCompletion())
     }
 
     @Test
-    fun `navigation intent without domain pending never completes`() {
-        val navigation = NavigationState().apply { planLanding("earth", null) }
+    fun `landing outside the landing zone never completes`() {
+        val navigation = NavigationState().apply { planLanding("mars", null) }
         val coordinator = LandingCoordinator(navigation)
         val session = session()
         val loop = loop(session, coordinator, timeScale = { 5.0 })
@@ -140,25 +145,29 @@ class LandingCoordinatorTest {
 
         assertEquals(90, session.tickCalls)
         assertEquals(WorldPhase.PLANNING, session.worldPhase)
+        assertEquals(1f, navigation.landingProgress)
         assertNull(coordinator.consumeCompletion())
     }
 
     @Test
-    fun `domain pending completes independently of world phase`() {
-        val coordinator = LandingCoordinator(NavigationState())
-        val session = session().apply {
-            worldPhaseOverride = WorldPhase.RESOLVING
-            pendingOverride = PendingPlayerDocking("test", "earth")
+    fun `landing does not complete while world is resolving`() {
+        val navigation = NavigationState().apply { planLanding("earth", null) }
+        val coordinator = LandingCoordinator(navigation)
+        val session = session().apply { worldPhaseOverride = WorldPhase.RESOLVING }
+        val loop = loop(session, coordinator)
+
+        repeat(90) {
+            coordinator.beginBatch()
+            loop.runOnce()
         }
 
-        coordinator.onTick(session)
-
+        assertEquals(90, session.tickCalls)
         assertEquals(WorldPhase.RESOLVING, session.worldPhase)
-        assertEquals("earth", coordinator.consumeCompletion()?.second)
+        assertNull(coordinator.consumeCompletion())
     }
 
     @Test
-    fun `paused landing neither completes nor simulates world without domain pending`() {
+    fun `paused landing neither progresses nor simulates world`() {
         val navigation = NavigationState().apply { planLanding("earth", null) }
         val coordinator = LandingCoordinator(navigation)
         val session = session()
@@ -179,6 +188,7 @@ class LandingCoordinatorTest {
 
         assertEquals(0, session.tickCalls)
         assertEquals(0, worldTicks)
+        assertEquals(0f, navigation.landingProgress)
         assertNull(coordinator.consumeCompletion())
     }
 }
