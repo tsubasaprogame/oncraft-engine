@@ -134,6 +134,7 @@ class BridgeRuntimeTest {
             Socket(InetAddress.getLoopbackAddress(), server.localPort).use { first ->
                 first.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(first.getInputStream(), Charsets.UTF_8))
+                awaitActiveClient(server)
                 runtime.publishSnapshot()
                 assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
                 first.shutdownOutput()
@@ -146,6 +147,7 @@ class BridgeRuntimeTest {
             Socket(InetAddress.getLoopbackAddress(), server.localPort).use { reconnected ->
                 reconnected.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(reconnected.getInputStream(), Charsets.UTF_8))
+                awaitActiveClient(server)
                 val ack = RenderJson.decodeServerMessage(reader.readLine())
                 assertIs<CommandAck>(ack)
                 val snapshot = RenderJson.decodeServerMessage(reader.readLine())
@@ -557,6 +559,10 @@ class BridgeRuntimeTest {
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
 
+                // The accept loop must register the writer before the first
+                // publish; on a slow CI runner initialize() could win the race
+                // and the LOCATION_REFRESH_FAILED error would be dropped.
+                awaitActiveClient(server)
                 runBlocking { runtime.initialize() }
                 val error = assertIs<org.oncraft.render.api.RenderProtocolError>(
                     RenderJson.decodeServerMessage(reader.readLine()),
@@ -574,6 +580,15 @@ class BridgeRuntimeTest {
         } finally {
             server.close()
         }
+    }
+
+    private fun awaitActiveClient(server: RenderTcpServer) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (server.hasActiveClient()) return
+            Thread.sleep(5)
+        }
+        error("server did not register the connected client")
     }
 
     @Test
