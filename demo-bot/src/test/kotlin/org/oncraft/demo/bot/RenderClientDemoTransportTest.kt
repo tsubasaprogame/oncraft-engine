@@ -44,8 +44,8 @@ class RenderClientDemoTransportTest {
                 assertTrue(ack.accepted)
                 assertEquals(command, server.commands.single())
                 assertEquals(2, awaitValue { transport.latestSnapshot()?.takeIf { it.sequence == 2L } }.sequence)
-                assertEquals(2, transport.awaitNextSnapshot(afterSequence = 0, timeout = Duration.ofSeconds(1)).sequence)
-                assertEquals(2, transport.awaitNextSnapshot(afterSequence = 1, timeout = Duration.ofSeconds(1)).sequence)
+                assertEquals(2, transport.awaitNextSnapshot(afterSequence = 0, timeout = Duration.ofSeconds(5)).sequence)
+                assertEquals(2, transport.awaitNextSnapshot(afterSequence = 1, timeout = Duration.ofSeconds(5)).sequence)
             }
         }
     }
@@ -213,7 +213,9 @@ class RenderClientDemoTransportTest {
     )
 
     private fun <T> awaitValue(read: () -> T?): T {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+        // CI runners are slower than a dev box; a 1 s deadline produced flakes
+        // on the demo transport while the transport itself was healthy.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (System.nanoTime() < deadline) {
             read()?.let { return it }
             Thread.sleep(2)
