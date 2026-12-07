@@ -42,19 +42,33 @@ class Schedule internal constructor(systems: List<ScheduledSystem>) {
     }
 
     /**
-     * Runs every phase in [Phase] declaration order.
+     * Runs the per-frame phases in [Phase] declaration order.
      *
-     * Startup and Shutdown are included: a host that treats them as lifecycle
-     * hooks should call [runPhase] for those phases and use a narrower frame
-     * pipeline. Engine core does not own the outer game loop yet.
+     * [Phase.Startup] and [Phase.Shutdown] are lifecycle hooks, not frame
+     * phases: they run once via [EngineApp.start] and [EngineApp.shutdown].
      */
     fun runFrame(frame: FrameContext) {
+        for (phase in FRAME_PHASES) {
+            runPhase(phase, frame)
+        }
+    }
+
+    /** Runs every registered system, including lifecycle phases. */
+    fun runAll(frame: FrameContext) {
         for (system in ordered) {
             system.action(frame)
         }
     }
 
     private companion object {
+        val FRAME_PHASES: List<Phase> = listOf(
+            Phase.Input,
+            Phase.Command,
+            Phase.Simulation,
+            Phase.PostSimulation,
+            Phase.Extraction,
+        )
+
         val SYSTEM_ORDER: Comparator<ScheduledSystem> =
             compareBy<ScheduledSystem> { it.phase.ordinal }
                 .thenBy { it.order }

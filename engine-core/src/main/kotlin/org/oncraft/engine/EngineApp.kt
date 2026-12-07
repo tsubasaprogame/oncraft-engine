@@ -13,9 +13,16 @@ class EngineApp private constructor(
     val installedPlugins: List<EnginePlugin>,
     val schedule: Schedule,
 ) {
+    /** Runs [Phase.Startup] systems once, after the app is built. */
+    fun start(frame: FrameContext) = schedule.runPhase(Phase.Startup, frame)
+
     fun runPhase(phase: Phase, frame: FrameContext) = schedule.runPhase(phase, frame)
 
+    /** Runs one frame: Input → Command → Simulation → PostSimulation → Extraction. */
     fun runFrame(frame: FrameContext) = schedule.runFrame(frame)
+
+    /** Runs [Phase.Shutdown] systems once, when the app is closing. */
+    fun shutdown(frame: FrameContext) = schedule.runPhase(Phase.Shutdown, frame)
 
     /** Collects root plugins and builds a validated, fully installed app. */
     class Builder {

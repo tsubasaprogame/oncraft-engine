@@ -25,7 +25,7 @@ class ScheduleTest {
     }
 
     @Test
-    fun `frame runs every phase in declaration order`() {
+    fun `lifecycle phases run once and frame phases run each frame`() {
         val executed = mutableListOf<Phase>()
         val app = appWith { context ->
             Phase.entries.reversed().forEach { phase ->
@@ -33,9 +33,25 @@ class ScheduleTest {
             }
         }
 
-        app.runFrame(FrameContext(0))
+        app.start(FrameContext(0))
+        assertEquals(listOf(Phase.Startup), executed)
 
-        assertEquals(Phase.entries.toList(), executed)
+        executed.clear()
+        app.runFrame(FrameContext(1))
+        assertEquals(
+            listOf(
+                Phase.Input,
+                Phase.Command,
+                Phase.Simulation,
+                Phase.PostSimulation,
+                Phase.Extraction,
+            ),
+            executed,
+        )
+
+        executed.clear()
+        app.shutdown(FrameContext(2))
+        assertEquals(listOf(Phase.Shutdown), executed)
     }
 
     @Test
