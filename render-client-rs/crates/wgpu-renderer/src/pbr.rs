@@ -18,12 +18,11 @@
 //!
 //! ## Exact next step
 //!
-//! Add an offscreen `Rgba16Float` HDR target and an ACES tonemap node after
-//! the PBR pass. Keep the existing `Rgba8UnormSrgb` path as the default until
-//! every existing pass (sky, bodies, clouds, ships, overlay) writes linear
-//! HDR and the tonemap node is verified against a golden frame; only then
-//! switch the swapchain path. CSM comes after HDR because both share the
-//! depth/light resource model.
+//! The opt-in HDR path now exists in `renderer.rs`: the 3D passes render into
+//! an `Rgba16Float` target and a fullscreen ACES tonemap writes `frame-color`.
+//! The default sRGB path still clips values above one by design. Next is CSM
+//! (shadow map, light view-projection in `PbrFrameUniform`, PCF), which shares
+//! the frame uniform and graph with HDR.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
@@ -438,6 +437,55 @@ fn pbr_instance_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
+/// One PBR pipeline for a concrete color target format. The default sRGB path
+/// and the opt-in HDR path use identical state except for the attachment
+/// format, which wgpu requires to match the render pass exactly.
+fn create_pbr_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    color_format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(pbr_vertex_layout()), Some(pbr_instance_layout())],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// Cube with per-face normals and UVs. Winding is CCW seen from outside, so
 /// the PBR pipeline can cull back faces.
 pub fn cube_mesh() -> (Vec<Vertex>, Vec<u32>) {
@@ -559,6 +607,7 @@ pub(crate) struct PbrRenderer {
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
+    hdr_pipeline: wgpu::RenderPipeline,
     cube: GpuMesh,
     sphere: GpuMesh,
     cube_instances: InstanceBuffer,
@@ -572,6 +621,7 @@ impl PbrRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
+        hdr_color_format: wgpu::TextureFormat,
     ) -> Self {
         let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-pbr-frame-uniform"),
@@ -609,43 +659,20 @@ impl PbrRenderer {
             label: Some("oncraft-pbr-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/pbr.wgsl").into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("oncraft-pbr-pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(pbr_vertex_layout()), Some(pbr_instance_layout())],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = create_pbr_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            color_format,
+            "oncraft-pbr-pipeline",
+        );
+        let hdr_pipeline = create_pbr_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            hdr_color_format,
+            "oncraft-pbr-hdr-pipeline",
+        );
         let (cube_vertices, cube_indices) = cube_mesh();
         let cube = GpuMesh::new(
             device,
@@ -666,6 +693,7 @@ impl PbrRenderer {
             frame_uniform,
             frame_bind_group,
             pipeline,
+            hdr_pipeline,
             cube,
             sphere,
             cube_instances: InstanceBuffer::new(device, "oncraft-pbr-cube-instances"),
@@ -730,6 +758,7 @@ impl PbrRenderer {
         encoder: &mut wgpu::CommandEncoder,
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
+        hdr: bool,
     ) {
         if self.cube_count == 0 && self.sphere_count == 0 {
             return;
@@ -755,7 +784,11 @@ impl PbrRenderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if hdr {
+            &self.hdr_pipeline
+        } else {
+            &self.pipeline
+        });
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
         if self.cube_count > 0 {
             pass.set_vertex_buffer(0, self.cube.vertices.slice(..));

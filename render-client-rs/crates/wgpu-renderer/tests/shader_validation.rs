@@ -80,6 +80,11 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        "tonemap",
+        include_str!("../src/shaders/tonemap.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "city",
         include_str!("../src/shaders/city.wgsl"),
         Kind::Fullscreen,

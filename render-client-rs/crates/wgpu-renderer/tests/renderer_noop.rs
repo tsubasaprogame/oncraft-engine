@@ -13,6 +13,7 @@ use oncraft_client_core::{
 use oncraft_protocol::{decode_server_line, RenderServerMessage};
 use oncraft_wgpu_renderer::{
     DirectionalLight, Material, PbrDraw, PbrFrame, RenderError, RendererOptions, WgpuRenderer,
+    HDR_FORMAT,
 };
 
 fn ship(id: &str, x: f32, y: f32, player: bool) -> PreparedShip {
@@ -64,6 +65,61 @@ fn fixture_model() -> PresentationModel {
         other => panic!("expected snapshot, got {other:?}"),
     };
     PresentationModel::from_snapshot(&snapshot)
+}
+
+#[test]
+fn noop_renderer_creates_the_hdr_target_at_the_frame_extent() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer with HDR target");
+
+    assert_eq!(wgpu::TextureFormat::Rgba16Float, HDR_FORMAT);
+    assert_eq!([320, 200], renderer.hdr_target_size());
+
+    renderer.resize(640, 360).expect("resize with HDR target");
+    assert_eq!([640, 360], renderer.hdr_target_size());
+    assert_eq!([640, 360], renderer.size());
+}
+
+#[test]
+fn noop_renderer_constructs_hdr_tonemap_and_draws() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+
+    let pbr = PbrFrame::with_draws(
+        DirectionalLight {
+            intensity: 8.0,
+            ..DirectionalLight::default()
+        },
+        vec![PbrDraw::cube(
+            Mat4::from_scale(Vec3::splat(2.5)),
+            Material::new([1.0, 0.9, 0.8, 1.0], 0.0, 0.35, [0.0; 3]),
+        )],
+    );
+
+    renderer
+        .render_with_pbr_hdr(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+        )
+        .expect("HDR frame with PBR");
+    // HUD stays on the final sRGB target after tonemap.
+    renderer
+        .render_with_presentation_and_pbr_hdr(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            Some(&fixture_model()),
+            &pbr,
+        )
+        .expect("HDR frame with PBR and overlay");
+    // The default path must keep working and stay on the sRGB graph.
+    renderer
+        .render_with_pbr(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+        )
+        .expect("default frame after HDR");
 }
 
 #[test]

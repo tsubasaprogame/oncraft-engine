@@ -189,6 +189,7 @@ fn probe_cloud_frame_offscreen() {
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
         [WIDTH, HEIGHT],
     );
 

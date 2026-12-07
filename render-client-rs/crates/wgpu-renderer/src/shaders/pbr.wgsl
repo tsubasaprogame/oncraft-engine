@@ -3,9 +3,10 @@
 //!
 //! Material base colours arrive linear. If the material is still sRGB-encoded
 //! (`params.z` = 1), the fragment shader decodes it exactly once with
-//! `srgb_to_linear`. The shader always outputs linear radiance; the current
+//! `srgb_to_linear`. The shader always outputs linear radiance; the default
 //! `Rgba8UnormSrgb` target performs the final sRGB encode when the subresource
-//! is written. No tonemap yet: HDR values clip on the UNORM target by design.
+//! is written. The default path clips HDR values by design; the opt-in HDR
+//! path renders this output into `Rgba16Float` and applies an ACES tonemap.
 
 struct FrameUniforms {
     view_proj: mat4x4<f32>,

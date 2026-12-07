@@ -29,6 +29,7 @@ use crate::cloud;
 use crate::cloud2d;
 use crate::device::{create_instance, AdapterChoice, RendererOptions};
 use crate::error::RenderError;
+use crate::hdr::{HdrTarget, HDR_FORMAT};
 use crate::instance_batch;
 use crate::model_asset;
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
@@ -39,6 +40,7 @@ use crate::render_graph::{
 use crate::scene::{self, SceneUniform};
 use crate::sky::{self, SkyUniform};
 use crate::text::{self, GlyphAtlas};
+use crate::tonemap::{TonemapRenderer, TonemapSettings};
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -219,9 +221,17 @@ pub struct WgpuRenderer {
     queue: wgpu::Queue,
     lifecycle: RenderLifecycle,
     pipelines: RenderPipelines,
+    /// Same pass set compiled for the linear `Rgba16Float` HDR attachment.
+    /// wgpu ties pipeline target formats to the render pass, so the opt-in
+    /// path needs its own pipelines while the default set stays untouched.
+    hdr_pipelines: RenderPipelines,
     resources: RenderResources,
     target: RenderTarget,
     depth: DepthTarget,
+    /// Linear offscreen target for the opt-in HDR path. Created with every
+    /// renderer and resized with the frame, but never bound by default calls.
+    hdr: HdrTarget,
+    tonemap: TonemapRenderer,
     overlay: OverlayGpu,
     background: CityBackground,
     /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
@@ -230,6 +240,9 @@ pub struct WgpuRenderer {
     /// Порядок проходов кадра. Строится один раз: состав проходов не
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     frame_graph: RenderGraphPlan,
+    /// Вариант графа с `tonemap` между 3D-проходами и оверлеем. Выбирается
+    /// только opt-in HDR-методами, поэтому дефолтный план не меняется.
+    hdr_frame_graph: RenderGraphPlan,
 }
 
 impl WgpuRenderer {
@@ -257,6 +270,7 @@ impl WgpuRenderer {
             ),
         };
         let depth = DepthTarget::new(&device, width, height);
+        let hdr = HdrTarget::new(&device, width, height);
         let resources = RenderResources::new(
             &device,
             &queue,
@@ -273,10 +287,20 @@ impl WgpuRenderer {
             &resources.earth_bgl,
             &resources.star_bgl,
         );
+        let hdr_pipelines = create_pipelines(
+            &device,
+            HDR_FORMAT,
+            &resources.scene_bgl,
+            &resources.sky_bgl,
+            &resources.earth_bgl,
+            &resources.star_bgl,
+        );
         let overlay = OverlayGpu::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
-        let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT);
+        let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
+        let tonemap = TonemapRenderer::new(&device, OFFSCREEN_FORMAT, hdr.view());
         let frame_graph = build_frame_graph(OFFSCREEN_FORMAT);
+        let hdr_frame_graph = build_hdr_frame_graph(OFFSCREEN_FORMAT);
 
         Ok(Self {
             adapter,
@@ -284,13 +308,17 @@ impl WgpuRenderer {
             queue,
             lifecycle,
             pipelines,
+            hdr_pipelines,
             resources,
             target,
             depth,
+            hdr,
+            tonemap,
             overlay,
             background,
             pbr,
             frame_graph,
+            hdr_frame_graph,
         })
     }
 
@@ -338,6 +366,7 @@ impl WgpuRenderer {
         surface.configure(&device, &config);
 
         let depth = DepthTarget::new(&device, width, height);
+        let hdr = HdrTarget::new(&device, width, height);
         let resources = RenderResources::new(
             &device,
             &queue,
@@ -354,10 +383,20 @@ impl WgpuRenderer {
             &resources.earth_bgl,
             &resources.star_bgl,
         );
+        let hdr_pipelines = create_pipelines(
+            &device,
+            HDR_FORMAT,
+            &resources.scene_bgl,
+            &resources.sky_bgl,
+            &resources.earth_bgl,
+            &resources.star_bgl,
+        );
         let overlay = OverlayGpu::new(&device, &queue, format)?;
         let background = CityBackground::new(&device, &queue, format)?;
-        let pbr = PbrRenderer::new(&device, &queue, format);
+        let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT);
+        let tonemap = TonemapRenderer::new(&device, format, hdr.view());
         let frame_graph = build_frame_graph(format);
+        let hdr_frame_graph = build_hdr_frame_graph(format);
 
         Ok(Self {
             adapter: adapter_choice,
@@ -365,13 +404,17 @@ impl WgpuRenderer {
             queue,
             lifecycle,
             pipelines,
+            hdr_pipelines,
             resources,
             target: RenderTarget::Surface { surface, config },
             depth,
+            hdr,
+            tonemap,
             overlay,
             background,
             pbr,
             frame_graph,
+            hdr_frame_graph,
         })
     }
 
@@ -391,13 +434,19 @@ impl WgpuRenderer {
         self.lifecycle.is_shut_down()
     }
 
+    /// Размер offscreen HDR-цели. Она всегда совпадает с `frame-color`,
+    /// включая resize; используется тестами и диагностикой.
+    pub fn hdr_target_size(&self) -> [u32; 2] {
+        self.hdr.size()
+    }
+
     /// Нарисовать кадр без оверлея.
     pub fn render(
         &mut self,
         frame: &PreparedFrame,
         view: &ViewDescription,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_with_presentation_and_pbr(frame, view, None, None)
+        self.render_frame(frame, view, None, None, None)
     }
 
     /// Нарисовать кадр и, если передана модель, текст HUD поверх сцены.
@@ -407,7 +456,7 @@ impl WgpuRenderer {
         view: &ViewDescription,
         presentation: Option<&PresentationModel>,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_with_presentation_and_pbr(frame, view, presentation, None)
+        self.render_frame(frame, view, presentation, None, None)
     }
 
     /// Нарисовать кадр с PBR-геометрией и одним направленным светом.
@@ -422,7 +471,42 @@ impl WgpuRenderer {
         view: &ViewDescription,
         pbr: &PbrFrame,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_with_presentation_and_pbr(frame, view, None, Some(pbr))
+        self.render_frame(frame, view, None, Some(pbr), None)
+    }
+
+    /// Opt-in HDR: 3D-проходы пишут линейный `Rgba16Float`, затем ACES
+    /// tonemap переносит кадр в `frame-color`. Оверлей/UI остаются на
+    /// финальной sRGB-цели и не тонизируются.
+    pub fn render_with_pbr_hdr(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            Some(TonemapSettings::default()),
+        )
+    }
+
+    /// HDR-путь для кадра с HUD-моделью: tonemap выполняется до оверлея.
+    pub fn render_with_presentation_and_pbr_hdr(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: &PbrFrame,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(
+            frame,
+            view,
+            presentation,
+            Some(pbr),
+            Some(TonemapSettings::default()),
+        )
     }
 
     /// Полный путь: HUD-модель и PBR-сцена в одном кадре.
@@ -432,6 +516,19 @@ impl WgpuRenderer {
         view: &ViewDescription,
         presentation: Option<&PresentationModel>,
         pbr: Option<&PbrFrame>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, presentation, pbr, None)
+    }
+
+    /// Общий путь исполнения кадра. `hdr = None` — существующий sRGB-путь
+    /// без tonemap; `Some(settings)` выбирает HDR-граф и HDR-цель.
+    fn render_frame(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        hdr: Option<TonemapSettings>,
     ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
         let started = Instant::now();
@@ -709,6 +806,19 @@ impl WgpuRenderer {
             }
         };
 
+        // В HDR-режиме 3D-проходы пишут в offscreen `Rgba16Float`, а tonemap
+        // переносит результат в `frame-color`. Оверлей всегда остаётся на
+        // финальной цели и поэтому не тонизируется.
+        let hdr_settings = hdr;
+        let scene_color_view: &wgpu::TextureView = if hdr_settings.is_some() {
+            self.hdr.view()
+        } else {
+            &color_view
+        };
+        if let Some(settings) = hdr_settings {
+            self.tonemap.prepare(&self.queue, settings);
+        }
+
         // CPU-подготовка оверлея и фона остаётся до кодирования: все
         // `queue.write_*` в любом случае попадают в submit раньше
         // командного буфера, а графу нужен готовый `overlay.has_vertices`.
@@ -759,17 +869,28 @@ impl WgpuRenderer {
             });
         // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
         // Его задаёт граф кадра, а не последовательность вызовов ниже.
+        let frame_graph = if hdr_settings.is_some() {
+            &self.hdr_frame_graph
+        } else {
+            &self.frame_graph
+        };
+        let pipelines = if hdr_settings.is_some() {
+            &self.hdr_pipelines
+        } else {
+            &self.pipelines
+        };
         debug_assert_eq!(
-            self.frame_graph.validate(),
+            frame_graph.validate(),
             Ok(()),
             "frame graph must validate before encoding"
         );
-        for node in self.frame_graph.nodes() {
+        for node in frame_graph.nodes() {
             match node.pass_index() {
-                FRAME_PASS_SKY => self.encode_sky_pass(&mut encoder, &color_view),
+                FRAME_PASS_SKY => self.encode_sky_pass(&mut encoder, pipelines, scene_color_view),
                 FRAME_PASS_SCENE => self.encode_earth_pass(
                     &mut encoder,
-                    &color_view,
+                    pipelines,
+                    scene_color_view,
                     earth_bodies.len(),
                     fallback_bodies.len(),
                     jump_bodies.len(),
@@ -782,27 +903,55 @@ impl WgpuRenderer {
                     // поверхности, ближние — объёмный raymarch (по телу на
                     // проход).
                     if flat_count > 0 {
-                        self.resources.cloud2d.encode(
-                            &mut encoder,
-                            &color_view,
-                            &self.depth.view,
-                            &self.resources.scene_bind_group,
-                            &self.resources.sphere.vertices,
-                            &self.resources.sphere.indices,
-                            self.resources.sphere.index_count,
-                            flat_count,
-                        );
+                        if hdr_settings.is_some() {
+                            self.resources.cloud2d.encode_hdr(
+                                &mut encoder,
+                                scene_color_view,
+                                &self.depth.view,
+                                &self.resources.scene_bind_group,
+                                &self.resources.sphere.vertices,
+                                &self.resources.sphere.indices,
+                                self.resources.sphere.index_count,
+                                flat_count,
+                            );
+                        } else {
+                            self.resources.cloud2d.encode(
+                                &mut encoder,
+                                scene_color_view,
+                                &self.depth.view,
+                                &self.resources.scene_bind_group,
+                                &self.resources.sphere.vertices,
+                                &self.resources.sphere.indices,
+                                self.resources.sphere.index_count,
+                                flat_count,
+                            );
+                        }
                     }
                     for index in 0..volumetric_count {
-                        self.resources
-                            .cloud
-                            .encode(&mut encoder, &color_view, index);
+                        if hdr_settings.is_some() {
+                            self.resources
+                                .cloud
+                                .encode_hdr(&mut encoder, scene_color_view, index);
+                        } else {
+                            self.resources
+                                .cloud
+                                .encode(&mut encoder, scene_color_view, index);
+                        }
                     }
                 }
-                FRAME_PASS_SHIPS => {
-                    self.encode_ship_pass(&mut encoder, &color_view, instances.len())
-                }
-                FRAME_PASS_PBR => self.pbr.encode(&mut encoder, &color_view, &self.depth.view),
+                FRAME_PASS_SHIPS => self.encode_ship_pass(
+                    &mut encoder,
+                    pipelines,
+                    scene_color_view,
+                    instances.len(),
+                ),
+                FRAME_PASS_PBR => self.pbr.encode(
+                    &mut encoder,
+                    scene_color_view,
+                    &self.depth.view,
+                    hdr_settings.is_some(),
+                ),
+                FRAME_PASS_TONEMAP => self.tonemap.encode(&mut encoder, &color_view),
                 FRAME_PASS_OVERLAY => self.encode_overlay_pass(&mut encoder, &color_view),
                 pass => unreachable!("unregistered frame graph pass {pass}"),
             }
@@ -926,7 +1075,12 @@ impl WgpuRenderer {
         self.overlay.draw(&mut pass);
     }
 
-    fn encode_sky_pass(&self, encoder: &mut wgpu::CommandEncoder, color_view: &wgpu::TextureView) {
+    fn encode_sky_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &RenderPipelines,
+        color_view: &wgpu::TextureView,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("oncraft-sky"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -946,7 +1100,7 @@ impl WgpuRenderer {
             depth_stencil_attachment: None,
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipelines.sky);
+        pass.set_pipeline(&pipelines.sky);
         pass.set_bind_group(0, &self.resources.sky_bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
@@ -957,6 +1111,7 @@ impl WgpuRenderer {
     fn encode_earth_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
+        pipelines: &RenderPipelines,
         color_view: &wgpu::TextureView,
         earth_count: usize,
         body_count: usize,
@@ -988,7 +1143,7 @@ impl WgpuRenderer {
         });
         // Звезда: сначала ядро (пишет глубину), затем аддитивный ореол.
         if star_count > 0 {
-            pass.set_pipeline(&self.pipelines.stars);
+            pass.set_pipeline(&pipelines.stars);
             pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
             pass.set_bind_group(1, &self.resources.star_bind_group, &[]);
             pass.set_vertex_buffer(0, self.resources.sphere.vertices.slice(..));
@@ -1002,7 +1157,7 @@ impl WgpuRenderer {
                 0,
                 0..star_count as u32,
             );
-            pass.set_pipeline(&self.pipelines.star_glow);
+            pass.set_pipeline(&pipelines.star_glow);
             pass.draw_indexed(
                 0..self.resources.sphere.index_count,
                 0,
@@ -1011,7 +1166,7 @@ impl WgpuRenderer {
         }
         if earth_count > 0 {
             if let Some(earth) = &self.resources.earth {
-                pass.set_pipeline(&self.pipelines.earth);
+                pass.set_pipeline(&pipelines.earth);
                 pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
                 pass.set_bind_group(1, &earth.bind_group, &[]);
                 pass.set_vertex_buffer(0, earth.mesh.vertices.slice(..));
@@ -1021,7 +1176,7 @@ impl WgpuRenderer {
             }
         }
         if body_count > 0 {
-            pass.set_pipeline(&self.pipelines.bodies);
+            pass.set_pipeline(&pipelines.bodies);
             pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
             pass.set_vertex_buffer(0, self.resources.sphere.vertices.slice(..));
             pass.set_vertex_buffer(1, self.resources.body_instances.buffer.slice(..));
@@ -1038,7 +1193,7 @@ impl WgpuRenderer {
         // Кольца после тел: задняя дуга отсекается их глубиной, передняя
         // ложится поверх планеты. Глубину кольцо не пишет.
         if ring_count > 0 {
-            pass.set_pipeline(&self.pipelines.rings);
+            pass.set_pipeline(&pipelines.rings);
             pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
             pass.set_vertex_buffer(0, self.resources.planet_ring_vertices.slice(..));
             pass.set_vertex_buffer(1, self.resources.planet_ring_instances.buffer.slice(..));
@@ -1049,14 +1204,14 @@ impl WgpuRenderer {
         }
         // Круги орбит поверх тел: линия только читает глубину.
         if orbit_count > 0 {
-            pass.set_pipeline(&self.pipelines.orbits);
+            pass.set_pipeline(&pipelines.orbits);
             pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
             pass.set_vertex_buffer(0, self.resources.orbit_vertices.slice(..));
             pass.set_vertex_buffer(1, self.resources.orbit_instances.buffer.slice(..));
             pass.draw(0..self.resources.orbit_vertex_count, 0..orbit_count as u32);
         }
         if jump_count > 0 {
-            pass.set_pipeline(&self.pipelines.jumps);
+            pass.set_pipeline(&pipelines.jumps);
             pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
             pass.set_vertex_buffer(0, self.resources.ring_vertices.slice(..));
             pass.set_vertex_buffer(1, self.resources.jump_instances.buffer.slice(..));
@@ -1068,6 +1223,7 @@ impl WgpuRenderer {
     fn encode_ship_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
+        pipelines: &RenderPipelines,
         color_view: &wgpu::TextureView,
         ship_count: usize,
     ) {
@@ -1095,7 +1251,7 @@ impl WgpuRenderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipelines.scene);
+        pass.set_pipeline(&pipelines.scene);
         pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
         pass.set_vertex_buffer(0, self.resources.ship_vertices.slice(..));
         pass.set_vertex_buffer(1, self.resources.ship_instances.buffer.slice(..));
@@ -1217,6 +1373,10 @@ impl WgpuRenderer {
             }
         }
         self.depth = DepthTarget::new(&self.device, width, height);
+        // HDR-цель повторяет размер кадра, а tonemap bind group ссылается на
+        // новое представление текстуры.
+        self.hdr = HdrTarget::new(&self.device, width, height);
+        self.tonemap.rebind(&self.device, self.hdr.view());
         self.resources.cloud.resize(
             &self.device,
             &self.queue,
@@ -1253,9 +1413,21 @@ const FRAME_PASS_SCENE: usize = 1;
 const FRAME_PASS_CLOUDS: usize = 2;
 const FRAME_PASS_SHIPS: usize = 3;
 const FRAME_PASS_PBR: usize = 4;
-const FRAME_PASS_OVERLAY: usize = 5;
+const FRAME_PASS_TONEMAP: usize = 5;
+const FRAME_PASS_OVERLAY: usize = 6;
 
-/// Граф существующих проходов кадра.
+/// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
+fn build_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
+    build_graph(color_format, false)
+}
+
+/// Opt-in HDR-граф: 3D-проходы пишут в `hdr-color`, `tonemap` переносит
+/// результат в `frame-color`, оверлей остаётся поверх финальной sRGB-цели.
+fn build_hdr_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
+    build_graph(color_format, true)
+}
+
+/// Граф проходов кадра.
 ///
 /// `frame-color` и `depth` — external-ресурсы: они принадлежат рендереру и
 /// переживают кадр, а пишут их несколько проходов через load/store. Граф
@@ -1267,9 +1439,13 @@ const FRAME_PASS_OVERLAY: usize = 5;
 /// если кадр не передал ни одного `PbrDraw`. Так включение PBR не меняет
 /// существующую картинку и не требует перестраивать граф на каждый кадр.
 ///
+/// В HDR-варианте (`hdr = true`) добавляется external `hdr-color` формата
+/// [`HDR_FORMAT`] и узел `tonemap` между `pbr` и `overlay`. Дефолтный граф
+/// строится той же функцией с `hdr = false`, поэтому остаётся без изменений.
+///
 /// Transient-текстуры/буферы здесь пока не создаются: первые реальные
-/// потребители — shadow map, HDR и post-processing из следующих волн.
-fn build_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
+/// потребители — shadow map и post-processing из следующих волн.
+fn build_graph(color_format: wgpu::TextureFormat, hdr: bool) -> RenderGraphPlan {
     let mut builder = RenderGraphBuilder::new();
     let frame_color = builder
         .add_resource(ResourceDesc::external_texture(
@@ -1285,43 +1461,64 @@ fn build_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
             TextureExtent::Target,
         ))
         .expect("frame graph: depth must be unique");
+    // Цель 3D-проходов: default — сам frame-color, HDR — offscreen текстура.
+    let scene_color = if hdr {
+        builder
+            .add_resource(ResourceDesc::external_texture(
+                "hdr-color",
+                HDR_FORMAT,
+                TextureExtent::Target,
+            ))
+            .expect("hdr frame graph: hdr-color must be unique")
+    } else {
+        frame_color
+    };
 
     builder
-        .add_node(RenderNode::new("sky", FRAME_PASS_SKY).write(frame_color))
+        .add_node(RenderNode::new("sky", FRAME_PASS_SKY).write(scene_color))
         .expect("frame graph: sky node");
     builder
         .add_node(
             RenderNode::new("scene", FRAME_PASS_SCENE)
-                .read(frame_color)
-                .write(frame_color)
+                .read(scene_color)
+                .write(scene_color)
                 .write(depth),
         )
         .expect("frame graph: scene node");
     builder
         .add_node(
             RenderNode::new("clouds", FRAME_PASS_CLOUDS)
-                .read(frame_color)
+                .read(scene_color)
                 .read(depth)
-                .write(frame_color),
+                .write(scene_color),
         )
         .expect("frame graph: clouds node");
     builder
         .add_node(
             RenderNode::new("ships", FRAME_PASS_SHIPS)
-                .read(frame_color)
+                .read(scene_color)
                 .read(depth)
-                .write(frame_color),
+                .write(scene_color),
         )
         .expect("frame graph: ships node");
     builder
         .add_node(
             RenderNode::new("pbr", FRAME_PASS_PBR)
-                .read(frame_color)
+                .read(scene_color)
                 .read(depth)
-                .write(frame_color)
+                .write(scene_color)
                 .write(depth),
         )
         .expect("frame graph: pbr node");
+    if hdr {
+        builder
+            .add_node(
+                RenderNode::new("tonemap", FRAME_PASS_TONEMAP)
+                    .read(scene_color)
+                    .write(frame_color),
+            )
+            .expect("frame graph: tonemap node");
+    }
     builder
         .add_node(
             RenderNode::new("overlay", FRAME_PASS_OVERLAY)
@@ -2058,13 +2255,19 @@ impl RenderResources {
             device,
             queue,
             color_format,
+            HDR_FORMAT,
             cloud::cloud_target_size(size[0], size[1]),
         );
         let weather_view = cloud
             .weather_texture()
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let cloud2d =
-            cloud2d::Cloud2dRenderer::new(device, color_format, &scene_bgl, &weather_view);
+        let cloud2d = cloud2d::Cloud2dRenderer::new(
+            device,
+            color_format,
+            HDR_FORMAT,
+            &scene_bgl,
+            &weather_view,
+        );
 
         Self {
             scene_bgl,
@@ -2781,6 +2984,7 @@ fn depth_state() -> wgpu::DepthStencilState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render_graph::ResourceKind;
 
     #[test]
     fn frame_graph_matches_the_fixed_pass_order() {
@@ -2801,6 +3005,67 @@ mod tests {
             ],
             plan.pass_indices()
         );
+        // Дефолтный граф не знает ни HDR-цели, ни tonemap-узла.
+        assert!(plan.resource_id("hdr-color").is_none());
+        assert!(plan.node_by_name("tonemap").is_none());
+        assert_eq!(Ok(()), plan.validate());
+    }
+
+    #[test]
+    fn hdr_graph_inserts_tonemap_between_pbr_and_overlay() {
+        let plan = build_hdr_frame_graph(OFFSCREEN_FORMAT);
+        assert_eq!(
+            vec!["sky", "scene", "clouds", "ships", "pbr", "tonemap", "overlay"],
+            plan.ordered_names().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            vec![
+                FRAME_PASS_SKY,
+                FRAME_PASS_SCENE,
+                FRAME_PASS_CLOUDS,
+                FRAME_PASS_SHIPS,
+                FRAME_PASS_PBR,
+                FRAME_PASS_TONEMAP,
+                FRAME_PASS_OVERLAY,
+            ],
+            plan.pass_indices()
+        );
+
+        let hdr = plan.resource_id("hdr-color").expect("hdr-color");
+        let color = plan.resource_id("frame-color").expect("frame-color");
+        assert_eq!(
+            ResourceKind::Texture {
+                format: HDR_FORMAT,
+                extent: TextureExtent::Target,
+            },
+            plan.resources()[hdr.index()].kind()
+        );
+
+        let pbr = plan.node_by_name("pbr").expect("pbr node");
+        assert!(pbr.reads().contains(&hdr));
+        assert!(pbr.writes().contains(&hdr));
+        assert!(
+            !pbr.writes().contains(&color),
+            "3D passes must not write the final sRGB target in HDR mode"
+        );
+
+        let tonemap = plan.node_by_name("tonemap").expect("tonemap node");
+        assert!(tonemap.reads().contains(&hdr));
+        assert!(tonemap.writes().contains(&color));
+
+        let overlay = plan.node_by_name("overlay").expect("overlay node");
+        assert!(overlay.reads().contains(&color));
+        assert!(
+            !overlay.reads().contains(&hdr),
+            "HUD must stay on the final sRGB target"
+        );
+
+        let names: Vec<&str> = plan.ordered_names().collect();
+        let pbr_position = names.iter().position(|name| *name == "pbr").unwrap();
+        let tonemap_position = names.iter().position(|name| *name == "tonemap").unwrap();
+        let overlay_position = names.iter().position(|name| *name == "overlay").unwrap();
+        assert!(pbr_position < tonemap_position);
+        assert!(tonemap_position < overlay_position);
         assert_eq!(Ok(()), plan.validate());
     }
 

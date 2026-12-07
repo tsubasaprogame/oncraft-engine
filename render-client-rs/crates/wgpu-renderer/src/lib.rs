@@ -12,6 +12,7 @@ pub mod cloud;
 pub mod cloud2d;
 pub mod device;
 pub mod error;
+mod hdr;
 pub mod instance_batch;
 pub mod model_asset;
 pub mod overlay;
@@ -22,6 +23,7 @@ pub mod scene;
 pub mod sky;
 pub mod sprite_batch;
 pub mod text;
+mod tonemap;
 pub mod ui_kit;
 
 pub use body_batch::{
@@ -35,6 +37,7 @@ pub use device::{
     NativeBackend, RendererOptions,
 };
 pub use error::{is_surface_recoverable, RenderError};
+pub use hdr::HDR_FORMAT;
 pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
 pub use model_asset::{
     default_layered_sky_dir, default_models_dir, load_earth, load_layered_sky, EarthAsset,
