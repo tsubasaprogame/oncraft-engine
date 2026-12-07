@@ -43,6 +43,7 @@ let frame = TerrainFrame::new(
 .with_textures(&textures)      // без вызова — прежний colour-only путь
 .with_light(light)             // тот же DirectionalLight, что у PBR
 .with_shadows(CsmSettings::default()) // opt-in; без вызова теней нет
+.with_atmosphere(AtmosphereSettings::default()) // opt-in; без вызова звёздное небо
 .with_shadow_camera(TerrainShadowCamera {
     far: 8_000.0,              // near/far/forward каскадов
     ..TerrainShadowCamera::from_view_proj(view_proj)
@@ -64,7 +65,8 @@ renderer.render_with_pbr_and_terrain_hdr(&prepared, &view, &pbr, &frame, post)?;
   детерминированный процедурный `default()`.
 - `TerrainFrame`: terrain, camera origin, view-proj, LOD-камера, свет,
   материал, optional `TerrainTextures`, `max_lod`, `max_chunks`, optional
-  `TerrainFrustum`, optional `CsmSettings` теней и `TerrainShadowCamera`.
+  `TerrainFrustum`, optional `CsmSettings` теней, `TerrainShadowCamera` и
+  optional `AtmosphereSettings`.
   `with_textures`/`without_textures` переключают путь; `with_shadows` включает
   каскадные self-тени, `without_shadows` возвращает fallback без сэмплинга.
 - `TerrainShadowCamera { forward, aspect, near, far }` задаёт вход для
@@ -156,6 +158,45 @@ colour-only формула. Выход линейный: sRGB-цель коди�
   draw list. Для каскада дальнего плана это осознанное ограничение среза;
 - общей shadow-карты с PBR CSM: корабли/объекты не отбрасывают тень на terrain
   и наоборот. Это унификация следующего среза, не второй directional light.
+
+## 5.2 Атмосфера и дистанционный туман
+
+- Opt-in на terrain-кадре: `TerrainFrame::with_atmosphere(AtmosphereSettings)`,
+  `without_atmosphere()` и поле `atmosphere: Option<AtmosphereSettings>`. Без
+  вызова небо остаётся звёздным, а арифметика terrain-фрагмента — прежней.
+- `AtmosphereSettings` (`Copy`) задаёт направление/цвет/интенсивность солнца,
+  zenith/horizon/ground цвета, цвет и плотность тумана, высотное затухание,
+  угловой радиус солнечного диска и интенсивность неба. `sanitized()`
+  нормализует направление, отбрасывает NaN/∞ и зажимает диапазоны; `default()`
+  — земной дневной профиль.
+- `AtmosphereFrame` собирается из уже существующих `TerrainFrame::view_proj` и
+  `camera_origin`: второй камеры нет. `atmosphere.wgsl` восстанавливает
+  camera-relative луч из `inverse(view_proj)`, рисует градиент
+  zenith → horizon → ground с полосой дымки, диск и ореол солнца с простыми
+  Rayleigh/Mie-фазами. Текстур и звёзд нет; выход — линейная радиантность,
+  поэтому sRGB-цель кодирует её сама, а HDR пишет `Rgba16Float` и идёт через
+  ACES.
+- Uniform атмосферы — 192 байта (mat4 + восемь vec4), 16-byte alignment.
+  Небо биндит его в group 0, terrain — в новую group 2. Group 0/1 terrain и
+  layout теней не меняются.
+- Диспетчеризация: граф и порядок узлов прежние (`sky → …`), но узел `sky`
+  выбирает atmosphere pipeline, когда в terrain-кадре включена атмосфера.
+  Пустой terrain по-прежнему рисует небо и не открывает terrain pass.
+- Туман в `terrain.wgsl`:
+  `density(h) = exp(-falloff * max(h, 0))`,
+  `optical = density * distance * 0.5 * (density(camera) + density(fragment))`,
+  `fog = 1 - exp(-optical)`, затем `mix(terrain_color, fog_color, fog)`. При
+  `params.w = 0` возвращается исходный цвет без вычислений тумана.
+- Проверка: unit-тесты санитизации, uniform/layout и конечной математики;
+  naga-валидация `atmosphere.wgsl`; NOOP-конструкция pipeline;
+  `atmosphere_gpu_probe` (Vulkan, `--ignored`): небо отличается от звёздного,
+  видны диск/ореол и градиент, sRGB/HDR без глобального пересвета, туман меняет
+  195 895 пикселей terrain, пустой terrain рисует только небо, кадры без
+  атмосферы после её включения побайтово прежние, camera-relative 16 км — 0
+  изменённых пикселей.
+
+Пока нет: IBL/PBR-освещения terrain, normal maps, растительности, воды,
+анимации времени суток/погоды, объёмного тумана и общей shadow-карты с PBR.
 
 ## 6. Проверка
 

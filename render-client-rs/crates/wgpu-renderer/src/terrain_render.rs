@@ -99,6 +99,10 @@ use oncraft_client_core::{
     CAMERA_FAR, CAMERA_NEAR,
 };
 
+use crate::atmosphere::{
+    bind_group_layout as atmosphere_bind_group_layout, create_bind_group as create_atmosphere_bg,
+    AtmosphereFrame, AtmosphereSettings, AtmosphereUniform,
+};
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
 use crate::shadow::{
@@ -711,6 +715,10 @@ pub struct TerrainFrame<'a> {
     /// Camera inputs for [`CsmFrame::compute`]. [`Self::new`] derives forward
     /// and aspect from `view_proj`; eye is always [`Vec3::ZERO`].
     pub shadow_camera: TerrainShadowCamera,
+    /// Opt-in outdoor atmosphere. `None` keeps the space sky and the original
+    /// terrain fragment arithmetic. The same settings drive the sky shader and
+    /// the terrain distance fog; the terrain camera is reused.
+    pub atmosphere: Option<AtmosphereSettings>,
 }
 
 impl<'a> TerrainFrame<'a> {
@@ -735,6 +743,7 @@ impl<'a> TerrainFrame<'a> {
             frustum: Some(TerrainFrustum::from_view_proj(view_proj)),
             shadows: None,
             shadow_camera: TerrainShadowCamera::from_view_proj(view_proj),
+            atmosphere: None,
         }
     }
 
@@ -799,6 +808,30 @@ impl<'a> TerrainFrame<'a> {
     pub fn with_shadow_camera(mut self, camera: TerrainShadowCamera) -> Self {
         self.shadow_camera = camera;
         self
+    }
+
+    /// Enable the outdoor atmosphere sky and terrain distance fog.
+    ///
+    /// The settings are sanitized here; the sky reconstructs its ray from this
+    /// frame's camera-relative `view_proj` and the fog uses the same
+    /// `camera_origin`, so no second camera is introduced. Without this call
+    /// the space sky and the original terrain colour arithmetic are untouched.
+    pub fn with_atmosphere(mut self, settings: AtmosphereSettings) -> Self {
+        self.atmosphere = Some(settings.sanitized());
+        self
+    }
+
+    /// Return to the space sky and terrain shading without fog.
+    pub fn without_atmosphere(mut self) -> Self {
+        self.atmosphere = None;
+        self
+    }
+
+    /// Atmosphere payload for this frame, built from the existing terrain
+    /// camera. `None` when atmosphere is disabled.
+    pub fn atmosphere_frame(&self) -> Option<AtmosphereFrame> {
+        self.atmosphere
+            .map(|settings| AtmosphereFrame::new(self.view_proj, self.camera_origin, settings))
     }
 
     /// Compute the cascades for this frame, or `None` when shadows are off or
@@ -1709,6 +1742,10 @@ pub(crate) struct TerrainRenderer {
     _fallback_shadow_uniform: wgpu::Buffer,
     _fallback_shadow_texture: wgpu::Texture,
     _fallback_shadow_view: wgpu::TextureView,
+    /// Group-2 atmosphere uniform. Always bound; `params.w = 0` selects the
+    /// original fragment arithmetic.
+    atmosphere_uniform: wgpu::Buffer,
+    atmosphere_bind_group: wgpu::BindGroup,
     /// Lazily allocated by the first shadowed non-empty frame.
     shadow: Option<TerrainShadowGpu>,
     /// Cascades prepared for the current frame; disabled when shadows are off.
@@ -1822,9 +1859,30 @@ impl TerrainRenderer {
             &terrain_shadow_bgl,
             &terrain_shadow_sampler,
         );
+        // Group 2 is the opt-in atmosphere uniform. Binding it unconditionally
+        // keeps the pipeline layout independent of the toggle; the disabled
+        // uniform makes the fog branch return the old colour.
+        let atmosphere_bgl = atmosphere_bind_group_layout(device);
+        let atmosphere_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-terrain-atmosphere-uniform"),
+            size: std::mem::size_of::<AtmosphereUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(
+            &atmosphere_uniform,
+            0,
+            bytemuck::bytes_of(&AtmosphereUniform::disabled()),
+        );
+        let atmosphere_bind_group =
+            create_atmosphere_bg(device, &atmosphere_bgl, &atmosphere_uniform);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-terrain-layout"),
-            bind_group_layouts: &[Some(&texture_bind_group_layout), Some(&terrain_shadow_bgl)],
+            bind_group_layouts: &[
+                Some(&texture_bind_group_layout),
+                Some(&terrain_shadow_bgl),
+                Some(&atmosphere_bgl),
+            ],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1872,6 +1930,8 @@ impl TerrainRenderer {
             _fallback_shadow_uniform: fallback_shadow_uniform,
             _fallback_shadow_texture: fallback_shadow_texture,
             _fallback_shadow_view: fallback_shadow_view,
+            atmosphere_uniform,
+            atmosphere_bind_group,
             shadow: None,
             shadow_csm: CsmFrame::default(),
             shadow_map_allocations: 0,
@@ -1958,6 +2018,17 @@ impl TerrainRenderer {
         frame: &TerrainFrame<'_>,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
+        // Group 2 is always bound. A frame without atmosphere writes the
+        // disabled uniform, so the shader keeps the original arithmetic.
+        let atmosphere_uniform = frame
+            .atmosphere_frame()
+            .map(|atmosphere| AtmosphereUniform::new(&atmosphere))
+            .unwrap_or_else(AtmosphereUniform::disabled);
+        queue.write_buffer(
+            &self.atmosphere_uniform,
+            0,
+            bytemuck::bytes_of(&atmosphere_uniform),
+        );
         // Any early return leaves the shadow path disabled for this frame, so
         // no shadow pass is encoded for empty frames or frames without draws.
         self.shadow_csm = CsmFrame::default();
@@ -2236,6 +2307,7 @@ impl TerrainRenderer {
             &self.fallback_shadow_bind_group
         };
         pass.set_bind_group(1, shadow_bind_group, &[]);
+        pass.set_bind_group(2, &self.atmosphere_bind_group, &[]);
         pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
         for (index, draw) in self.draws.iter().enumerate() {
             let Some(mesh) = self.cache.get(&draw.key) else {
@@ -2400,6 +2472,44 @@ mod tests {
             }),
             sanitized.shadows
         );
+    }
+
+    #[test]
+    fn atmosphere_is_opt_in_and_reuses_the_terrain_camera() {
+        let terrain = test_terrain();
+        let frame = test_frame(&terrain);
+        assert!(frame.atmosphere.is_none());
+        assert!(frame.atmosphere_frame().is_none());
+
+        let settings = AtmosphereSettings {
+            fog_density: 0.002,
+            ..AtmosphereSettings::default()
+        };
+        let with_atmosphere = frame.clone().with_atmosphere(settings);
+        assert_eq!(Some(settings.sanitized()), with_atmosphere.atmosphere);
+        let payload = with_atmosphere
+            .atmosphere_frame()
+            .expect("atmosphere payload");
+        assert_eq!(frame.view_proj, payload.view_proj);
+        assert_eq!(frame.camera_origin, payload.camera_origin);
+        assert_eq!(settings.sanitized(), payload.settings);
+
+        // Public field writes are sanitized again when the payload is built.
+        let unsanitized = TerrainFrame {
+            atmosphere: Some(AtmosphereSettings {
+                fog_density: f32::NAN,
+                sun_direction: [0.0, 0.0, 0.0],
+                ..AtmosphereSettings::default()
+            }),
+            ..frame.clone()
+        };
+        let payload = unsanitized.atmosphere_frame().unwrap();
+        assert!(payload.settings.fog_density.is_finite());
+        assert!((Vec3::from(payload.settings.sun_direction).length() - 1.0).abs() < 1e-5);
+
+        let without = with_atmosphere.without_atmosphere();
+        assert!(without.atmosphere.is_none());
+        assert!(without.atmosphere_frame().is_none());
     }
 
     #[test]

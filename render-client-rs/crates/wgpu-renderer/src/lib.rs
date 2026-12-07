@@ -6,6 +6,7 @@
 //! * игровых правил нет: рендерер получает `PreparedFrame` из client-core;
 //! * ни одного `unsafe` и ни одного vendor-расширения в baseline.
 
+pub mod atmosphere;
 pub mod bloom;
 pub mod body_batch;
 mod city_background;
@@ -33,6 +34,10 @@ pub mod text;
 mod tonemap;
 pub mod ui_kit;
 
+pub use atmosphere::{
+    AtmosphereFrame, AtmosphereSettings, AtmosphereUniform, ATMOSPHERE_UNIFORM_BYTES,
+    MAX_ATMOSPHERE_COLOR, MAX_ATMOSPHERE_SKY_INTENSITY, MAX_ATMOSPHERE_SUN_INTENSITY,
+};
 pub use bloom::{bloom_mip_extent, BloomSettings, BLOOM_MIP_COUNT};
 pub use body_batch::{
     as_bytes as body_bytes, pack_bodies, BodyInstance, BODY_INSTANCE_ATTRIBUTES,

@@ -23,6 +23,7 @@ use oncraft_client_core::{
     MAP_TO_WORLD,
 };
 
+use crate::atmosphere::AtmosphereRenderer;
 use crate::bloom::BloomRenderer;
 use crate::body_batch;
 use crate::city_background::CityBackground;
@@ -252,6 +253,9 @@ pub struct WgpuRenderer {
     /// GPU terrain chunks. Draws nothing unless the caller supplies a
     /// non-empty [`TerrainFrame`]; the default graph excludes its node.
     terrain: TerrainRenderer,
+    /// Opt-in atmosphere sky. The `sky` graph node dispatches it only when the
+    /// terrain frame carries [`crate::AtmosphereSettings`].
+    atmosphere: AtmosphereRenderer,
     /// Порядок проходов кадра. Строится один раз: состав проходов не
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     frame_graph: RenderGraphPlan,
@@ -320,6 +324,7 @@ impl WgpuRenderer {
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
         let terrain = TerrainRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
+        let atmosphere = AtmosphereRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, OFFSCREEN_FORMAT, hdr.view());
         let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
         let bloom = BloomRenderer::new(&device, width, height, hdr.view(), HDR_FORMAT);
@@ -349,6 +354,7 @@ impl WgpuRenderer {
             pbr,
             shadow,
             terrain,
+            atmosphere,
             frame_graph,
             hdr_frame_graph,
             terrain_frame_graph,
@@ -430,6 +436,7 @@ impl WgpuRenderer {
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
         let terrain = TerrainRenderer::new(&device, &queue, format, HDR_FORMAT);
+        let atmosphere = AtmosphereRenderer::new(&device, &queue, format, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, format, hdr.view());
         let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
         let bloom = BloomRenderer::new(&device, width, height, hdr.view(), HDR_FORMAT);
@@ -458,6 +465,7 @@ impl WgpuRenderer {
             pbr,
             shadow,
             terrain,
+            atmosphere,
             frame_graph,
             hdr_frame_graph,
             terrain_frame_graph,
@@ -687,6 +695,13 @@ impl WgpuRenderer {
     /// Number of full terrain shadow-map allocations since renderer creation.
     pub fn terrain_shadow_map_allocations(&self) -> u64 {
         self.terrain.shadow_map_allocations()
+    }
+
+    /// Whether the last prepared terrain frame selected the outdoor atmosphere
+    /// sky/fog. Default frames and terrain frames without atmosphere report
+    /// `false` and keep the space sky.
+    pub fn terrain_atmosphere_active(&self) -> bool {
+        self.atmosphere.active()
     }
 
     /// Drop cached terrain meshes and remembered LODs. Call this after
@@ -1089,8 +1104,12 @@ impl WgpuRenderer {
             self.terrain
                 .prepare(&self.device, &self.queue, terrain_frame)
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
+            let atmosphere_frame = terrain_frame.atmosphere_frame();
+            self.atmosphere
+                .prepare(&self.queue, atmosphere_frame.as_ref());
         } else {
             self.terrain.clear();
+            self.atmosphere.clear();
         }
 
         let mut encoder = self
@@ -1118,7 +1137,12 @@ impl WgpuRenderer {
         );
         for node in frame_graph.nodes() {
             match node.pass_index() {
-                FRAME_PASS_SKY => self.encode_sky_pass(&mut encoder, pipelines, scene_color_view),
+                FRAME_PASS_SKY => self.encode_sky_pass(
+                    &mut encoder,
+                    pipelines,
+                    scene_color_view,
+                    hdr_settings.is_some(),
+                ),
                 FRAME_PASS_SCENE => self.encode_earth_pass(
                     &mut encoder,
                     pipelines,
@@ -1328,7 +1352,14 @@ impl WgpuRenderer {
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &RenderPipelines,
         color_view: &wgpu::TextureView,
+        hdr: bool,
     ) {
+        // The graph node and its order are unchanged; only the dispatched
+        // pipeline differs. Without atmosphere the space sky stays untouched.
+        if self.atmosphere.active() {
+            self.atmosphere.encode(encoder, color_view, hdr);
+            return;
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("oncraft-sky"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

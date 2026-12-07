@@ -67,6 +67,11 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        "atmosphere",
+        include_str!("../src/shaders/atmosphere.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "overlay",
         include_str!("../src/shaders/overlay.wgsl"),
         Kind::Fullscreen,

@@ -64,6 +64,25 @@ var terrain_shadow_map: texture_depth_2d_array;
 @group(1) @binding(2)
 var terrain_shadow_sampler: sampler_comparison;
 
+// Opt-in outdoor atmosphere. The renderer always binds this group; when
+// `params.w = 0` the fog branch returns the pre-atmosphere colour unchanged.
+// Layout matches `AtmosphereUniform` in `atmosphere.rs`.
+struct AtmosphereUniforms {
+    inverse_view_projection: mat4x4<f32>,
+    camera_origin: vec4<f32>,
+    sun_direction: vec4<f32>,
+    sun_color: vec4<f32>,
+    zenith_color: vec4<f32>,
+    horizon_color: vec4<f32>,
+    ground_color: vec4<f32>,
+    fog_color: vec4<f32>,
+    // x fog density, y height falloff, z sky intensity, w enabled.
+    params: vec4<f32>,
+};
+
+@group(2) @binding(0)
+var<uniform> atmosphere: AtmosphereUniforms;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -160,6 +179,30 @@ fn shadow_visibility(relative_position: vec3<f32>, n_dot_l: f32) -> f32 {
     return sum / 9.0;
 }
 
+/// Exponential height fog toward the atmosphere fog colour.
+///
+/// `relative_position` is camera-relative metres, so its length is the camera
+/// distance and the eye sits at the origin. Density is evaluated at the camera
+/// and at the fragment using the same settings; `params.w = 0` returns the
+/// input colour untouched, which keeps frames without atmosphere identical to
+/// the original shader.
+fn atmosphere_fog(color: vec3<f32>, relative_position: vec3<f32>) -> vec3<f32> {
+    if (atmosphere.params.w < 0.5) {
+        return color;
+    }
+    let distance = length(relative_position);
+    let density = max(atmosphere.params.x, 0.0);
+    let falloff = max(atmosphere.params.y, 0.0);
+    let camera_height = atmosphere.camera_origin.y;
+    let world_height = camera_height + relative_position.y;
+    let density_at_camera = exp(-falloff * max(camera_height, 0.0));
+    let density_at_fragment = exp(-falloff * max(world_height, 0.0));
+    let average_density = 0.5 * (density_at_camera + density_at_fragment);
+    let optical_depth = density * distance * average_density;
+    let fog_amount = clamp(1.0 - exp(-max(optical_depth, 0.0)), 0.0, 1.0);
+    return mix(color, atmosphere.fog_color.rgb, fog_amount);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var normal = vec3<f32>(0.0, 1.0, 0.0);
@@ -237,5 +280,5 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let height_shade = 0.95 + 0.05 * smoothstep(0.0, 1.0, height01);
 
     let color = (direct + ambient + specular) * slope_shade * height_shade;
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(atmosphere_fog(color, input.relative_position), 1.0);
 }
