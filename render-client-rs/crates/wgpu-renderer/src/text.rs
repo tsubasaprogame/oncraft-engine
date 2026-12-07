@@ -9,9 +9,10 @@
 //!
 //! ## Почему шрифт встроен
 //!
-//! `Canada1500-Regular.ttf` распространяется под CC0 и уже используется
-//! LWJGL- и web-клиентами. Он покрывает кириллицу, латиницу и типографские
-//! знаки; `font_probe`-тест падает, если покрытие потеряется.
+//! `Inter-Medium.ttf` распространяется под SIL Open Font License 1.1
+//! (`assets/fonts/Inter-LICENSE.txt`) и совпадает с весом 500 эталона B8.
+//! Он покрывает кириллицу, латиницу и типографские знаки; `font_probe`-тест
+//! падает, если покрытие потеряется.
 //!
 //! ## Чего здесь нет
 //!
@@ -24,14 +25,16 @@ use std::collections::BTreeMap;
 use fontdue::{Font, FontSettings};
 
 /// Встроенный шрифт интерфейса.
-pub const DEFAULT_FONT_BYTES: &[u8] =
-    include_bytes!("../../../assets/fonts/Canada1500-Regular.ttf");
+pub const DEFAULT_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
 
 /// Размер атласа. 1024² хватает на весь набор при 24 px с большим запасом.
 pub const ATLAS_SIZE: u32 = 1024;
 
 /// Размер шрифта по умолчанию в пикселях.
 pub const DEFAULT_FONT_PX: f32 = 24.0;
+
+/// Во столько раз атлас растрируется крупнее логического размера шрифта.
+const SUPERSAMPLE: f32 = 2.0;
 
 /// Отступ между глифами в атласе, пиксели.
 const GLYPH_PADDING: u32 = 1;
@@ -97,6 +100,10 @@ impl GlyphAtlas {
         let line_metrics = font
             .horizontal_line_metrics(px)
             .ok_or_else(|| TextError::Font("font has no horizontal metrics".to_string()))?;
+        // Атлас растрируется крупнее, а метрики хранятся в логических пикселях:
+        // HUD рисует текст в 8–14 px, и без запаса глифы 24 px размываются.
+        let supersample = SUPERSAMPLE;
+        let raster_px = px * supersample;
 
         let mut pixels = vec![0u8; (ATLAS_SIZE * ATLAS_SIZE) as usize];
         let mut glyphs = BTreeMap::new();
@@ -105,7 +112,7 @@ impl GlyphAtlas {
         let mut row_height = 0u32;
 
         for character in charset() {
-            let (metrics, bitmap) = font.rasterize(character, px);
+            let (metrics, bitmap) = font.rasterize(character, raster_px);
             let glyph_width = metrics.width as u32;
             let glyph_height = metrics.height as u32;
             let advance = metrics.advance_width;
@@ -121,9 +128,9 @@ impl GlyphAtlas {
                         v1: 0.0,
                         width: 0,
                         height: 0,
-                        xmin: metrics.xmin,
-                        ymin: metrics.ymin,
-                        advance,
+                        xmin: (metrics.xmin as f32 / supersample).round() as i32,
+                        ymin: (metrics.ymin as f32 / supersample).round() as i32,
+                        advance: advance / supersample,
                     },
                 );
                 continue;
@@ -152,11 +159,11 @@ impl GlyphAtlas {
                     v0: pen_y as f32 / ATLAS_SIZE as f32,
                     u1: (pen_x + glyph_width) as f32 / ATLAS_SIZE as f32,
                     v1: (pen_y + glyph_height) as f32 / ATLAS_SIZE as f32,
-                    width: metrics.width as u16,
-                    height: metrics.height as u16,
-                    xmin: metrics.xmin,
-                    ymin: metrics.ymin,
-                    advance,
+                    width: (metrics.width as f32 / supersample).round() as u16,
+                    height: (metrics.height as f32 / supersample).round() as u16,
+                    xmin: (metrics.xmin as f32 / supersample).round() as i32,
+                    ymin: (metrics.ymin as f32 / supersample).round() as i32,
+                    advance: advance / supersample,
                 },
             );
 
@@ -297,7 +304,7 @@ pub fn wrap(atlas: &GlyphAtlas, text: &str, max_width: f32) -> Vec<String> {
 pub fn charset() -> Vec<char> {
     let mut characters: Vec<char> = (32u8..=126u8).map(char::from).collect();
     characters.extend('\u{0401}'..='\u{0451}');
-    characters.extend("—–…«»№•".chars());
+    characters.extend("—–−…«»№•₡·↑↓←→".chars());
     characters
 }
 
@@ -312,8 +319,9 @@ mod tests {
     #[test]
     fn atlas_covers_the_interface_charset() {
         let atlas = atlas();
-        let missing =
-            atlas.missing_glyphs("ЭКРАН: КОСМОС — КРЕДИТЫ: 1000 — ПИЛОТ: Ranger — Принять — Позже");
+        let missing = atlas.missing_glyphs(
+            "ЭКРАН: КОСМОС — КРЕДИТЫ: 1000 — ПИЛОТ: Ranger — Принять — Позже — ₡ 12480 · ТРЮМ 12/200 − +",
+        );
         assert!(missing.is_empty(), "missing glyphs: {missing:?}");
         assert!(atlas.measure("Привет") > 0.0);
         assert!(atlas.line_height > atlas.ascent);

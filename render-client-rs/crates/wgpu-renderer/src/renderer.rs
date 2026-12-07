@@ -24,6 +24,7 @@ use oncraft_client_core::{
 };
 
 use crate::body_batch;
+use crate::city_background::CityBackground;
 use crate::cloud;
 use crate::cloud2d;
 use crate::device::{create_instance, AdapterChoice, RendererOptions};
@@ -218,6 +219,7 @@ pub struct WgpuRenderer {
     target: RenderTarget,
     depth: DepthTarget,
     overlay: OverlayGpu,
+    background: CityBackground,
 }
 
 impl WgpuRenderer {
@@ -262,6 +264,7 @@ impl WgpuRenderer {
             &resources.star_bgl,
         );
         let overlay = OverlayGpu::new(&device, &queue, OFFSCREEN_FORMAT)?;
+        let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
 
         Ok(Self {
             adapter,
@@ -273,6 +276,7 @@ impl WgpuRenderer {
             target,
             depth,
             overlay,
+            background,
         })
     }
 
@@ -337,6 +341,7 @@ impl WgpuRenderer {
             &resources.star_bgl,
         );
         let overlay = OverlayGpu::new(&device, &queue, format)?;
+        let background = CityBackground::new(&device, &queue, format)?;
 
         Ok(Self {
             adapter: adapter_choice,
@@ -348,6 +353,7 @@ impl WgpuRenderer {
             target: RenderTarget::Surface { surface, config },
             depth,
             overlay,
+            background,
         })
     }
 
@@ -391,8 +397,18 @@ impl WgpuRenderer {
         }
 
         let view_proj = scene::view_projection(&view.current);
+        // Свет идёт от звезды системы: у каждой планеты свой терминатор.
+        // Позиция берётся из кадра целиком (`star_position` считается до
+        // отсечения), а не из видимых тел: сама звезда часто за кадром.
+        // Без звезды — далёкая точка вдоль условного направления, чтобы
+        // поведение осталось прежним.
+        let sun_world = frame
+            .star_position
+            .map(|(x, y)| world_from_map(x, y))
+            .unwrap_or_else(|| Vec3::from(cloud::SUN_DIRECTION).normalize() * 10_000.0);
         let scene_uniform = SceneUniform {
             view_proj: view_proj.to_cols_array_2d(),
+            sun_position: [sun_world.x, sun_world.y, sun_world.z, 1.0],
         };
         self.queue.write_buffer(
             &self.resources.scene_uniform,
@@ -590,13 +606,17 @@ impl WgpuRenderer {
         let mut flat_count = 0;
         for (body, profile, radius_px) in &cloud_bodies {
             let (volumetric, flat) = cloud::cloud_layer_weights(*radius_px);
+            // Облака освещены тем же светилом: направление — от центра
+            // планеты к звезде, а не глобальная константа. У planets по
+            // разные стороны от солнца разные терминаторы.
+            let sun_direction = sun_world - Vec3::from(body.center);
             if volumetric > 0.001 {
                 let uniform = cloud::cloud_uniform(
                     view_proj,
                     Vec3::from(body.center),
                     body.radius,
                     eye,
-                    Vec3::from(cloud::SUN_DIRECTION),
+                    sun_direction,
                     view.elapsed_seconds,
                     profile,
                     volumetric,
@@ -613,7 +633,7 @@ impl WgpuRenderer {
                     profile,
                     view.elapsed_seconds,
                     flat,
-                    Vec3::from(cloud::SUN_DIRECTION),
+                    sun_direction,
                     *radius_px,
                 );
                 self.resources
@@ -695,7 +715,13 @@ impl WgpuRenderer {
                 self.overlay.atlas(),
             ));
         }
-        if overlay_frame.vertices.is_empty() && overlay_frame.solid.is_empty() {
+        self.background.prepare(
+            &self.queue,
+            self.lifecycle.size(),
+            presentation.is_some_and(|model| model.screen == oncraft_client_core::Screen::Facility),
+        );
+        let overlay_empty = overlay_frame.vertices.is_empty() && overlay_frame.solid.is_empty();
+        if overlay_empty {
             self.overlay.clear();
         } else {
             self.overlay.prepare(
@@ -704,6 +730,8 @@ impl WgpuRenderer {
                 &overlay_frame.vertices,
                 &overlay_frame.solid,
             );
+        }
+        if !overlay_empty || self.background.visible() {
             self.encode_overlay_pass(&mut encoder, &color_view);
         }
         self.queue.submit(Some(encoder.finish()));
@@ -804,7 +832,7 @@ impl WgpuRenderer {
         encoder: &mut wgpu::CommandEncoder,
         color_view: &wgpu::TextureView,
     ) {
-        if !self.overlay.has_vertices() {
+        if !self.overlay.has_vertices() && !self.background.visible() {
             return;
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -821,6 +849,7 @@ impl WgpuRenderer {
             depth_stencil_attachment: None,
             ..Default::default()
         });
+        self.background.draw(&mut pass);
         self.overlay.draw(&mut pass);
     }
 
@@ -1682,7 +1711,8 @@ impl RenderResources {
             label: Some("oncraft-scene-bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                // Фрагмент читает `sun_position` для терминатора тел.
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,

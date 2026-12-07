@@ -2,10 +2,10 @@
 
 use fontdue::{Font, FontSettings};
 
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/Canada1500-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
 
 #[test]
-fn canada1500_covers_cyrillic_and_latin() {
+fn inter_medium_covers_cyrillic_and_latin() {
     let font = Font::from_bytes(FONT, FontSettings::default()).expect("font parses");
     for character in "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя".chars()
     {

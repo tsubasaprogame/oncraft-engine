@@ -356,6 +356,49 @@ fn non_finite_or_negative_body_geometry_is_culled() {
     assert_eq!(3, prepared.culled);
 }
 
+#[test]
+fn star_position_survives_culling() {
+    // Камера смотрит на корабль в глубине системы, звезда далеко за кадром.
+    // Свет от неё всё равно нужен: без позиции звезды планеты освещались
+    // бы условным направлением, а не реальным солнцем.
+    let camera = CameraView {
+        focus_x: 5_000.0,
+        focus_y: 5_000.0,
+        ..CameraView::default()
+    };
+    let input = FrameInput {
+        ships: Vec::new(),
+        bodies: vec![
+            body("sun", 0.0, 0.0, 120.0, BodyKind::Star),
+            body("earth", 5_000.0, 5_000.0, 50.0, BodyKind::Planet),
+        ],
+    };
+
+    let prepared = prepare_frame(&input, &camera);
+
+    assert_eq!(
+        Some((0.0, 0.0)),
+        prepared.star_position,
+        "позиция звезды считается до отсечения"
+    );
+    assert!(
+        prepared.bodies.iter().all(|b| b.kind != BodyKind::Star),
+        "звезда за кадром отсечена"
+    );
+}
+
+#[test]
+fn a_system_without_star_has_no_light_source() {
+    let input = FrameInput {
+        ships: Vec::new(),
+        bodies: vec![body("earth", 0.0, 0.0, 50.0, BodyKind::Planet)],
+    };
+
+    let prepared = prepare_frame(&input, &CameraView::default());
+
+    assert_eq!(None, prepared.star_position);
+}
+
 // --- камера ---
 
 #[test]

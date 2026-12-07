@@ -166,6 +166,11 @@ pub struct PreparedFrame {
     pub bodies: Vec<PreparedBody>,
     /// Сколько отсечено. Нужно для инварианта и для отчёта.
     pub culled: usize,
+    /// Позиция звезды системы в координатах карты.
+    ///
+    /// Считается до отсечения: свет от светила нужен и тогда, когда сама
+    /// звезда за кадром. `None` — звезды в системе нет.
+    pub star_position: Option<(f32, f32)>,
 }
 
 impl PreparedFrame {
@@ -226,6 +231,13 @@ pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
     visible.sort_by(|a, b| b.player.cmp(&a.player).then_with(|| a.id.cmp(&b.id)));
 
     let mut bodies: Vec<PreparedBody> = Vec::with_capacity(input.bodies.len());
+    // Звезда — источник света для всей системы, поэтому её позиция нужна
+    // даже когда она сама отсечена камерой.
+    let star_position = input
+        .bodies
+        .iter()
+        .find(|body| body.kind == BodyKind::Star)
+        .map(|star| (star.position_x, star.position_y));
     for body in &input.bodies {
         // Нечисловая геометрия не должна попадать в буфер: NaN в позиции
         // отравил бы матрицу и сделал бы кадр чёрным без объяснения.
@@ -264,5 +276,6 @@ pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
         visible,
         bodies,
         culled,
+        star_position,
     }
 }

@@ -16,9 +16,11 @@ pub mod audio;
 pub mod camera;
 pub mod capabilities;
 pub mod commands;
+pub mod context;
 pub mod frame;
 pub mod input;
 pub mod interpolation;
+pub mod motion;
 pub mod presentation;
 pub mod runtime;
 
@@ -33,14 +35,20 @@ pub use camera::{
 };
 pub use capabilities::BackendCapabilities;
 pub use commands::{CommandRuntime, PendingCommand, SubmitError, MAX_PENDING_COMMANDS};
+pub use context::{
+    context_options, menu_items, ContextCommand, ContextItemView, ContextMenuView, ContextOption,
+    ContextTarget,
+};
 pub use frame::{
     prepare_frame, BodyKind, CullingMode, FrameInput, FrameTimings, PreparedBody, PreparedFrame,
     PreparedShip, SubmissionMode, ViewDescription, VisualBody,
 };
 pub use input::{command_for, Action, InputError};
 pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
+pub use motion::{pulse, HudMotionState, SmoothValue};
 pub use presentation::{
-    ActivityView, ChoiceView, CombatView, DialogueView, MarketView, OfferView, PresentationModel,
-    Screen, ShipStatusView, WeaponView,
+    ActivityView, CargoView, ChoiceView, CombatView, DialogueView, FacilityView, FuelView,
+    HudMotion, MarketView, ModuleView, OfferView, PresentationModel, Screen, ShipStatusView,
+    WeaponView,
 };
 pub use runtime::{ActionError, ClientRuntime, RuntimeEvent};

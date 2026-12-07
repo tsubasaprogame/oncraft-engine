@@ -36,6 +36,11 @@ pub const RING_SEGMENTS: u32 = 96;
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SceneUniform {
     pub view_proj: [[f32; 4]; 4],
+    /// Мировая позиция звезды системы. Шейдеры тел считают направление
+    /// света как `normalize(sun_position - центр тела)`, поэтому терминатор
+    /// каждой планеты совпадает с видимым положением солнца, а не с
+    /// зашитым направлением.
+    pub sun_position: [f32; 4],
 }
 
 /// Матрица мира → clip с перспективой и глубиной `0..1`.

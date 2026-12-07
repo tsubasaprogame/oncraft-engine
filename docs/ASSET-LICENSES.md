@@ -49,7 +49,26 @@ SHA-256 исходного GLB: `c92dd811b773258ab085255796498b882c773e1e704e0d2
 
 Копия `Canada1500-Regular.ttf` для Rust-клиента лежит в `render-client-rs/assets/fonts/` — тот же файл под той же лицензией.
 
+### Inter (Rust-клиент)
+
+Rust-клиент использует `Inter-Medium.ttf` (эталон B8, вес 500); `Inter-Regular.ttf` оставлен для сравнения.
+
+- источник: https://github.com/rsms/inter, релиз `v4.1`, файл `Inter-4.1.zip`;
+- SHA-256 архива: `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e`;
+- SHA-256 `Inter-Regular.ttf`: `40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82`;
+- SHA-256 `Inter-Medium.ttf`: `97ad806f526e41546d46365bb3a393145f75b7b1568913db74549ad8b8dba872`;
+- лицензия: SIL Open Font License 1.1, полный текст — `render-client-rs/assets/fonts/Inter-LICENSE.txt`;
+- проверка: Windows Defender CustomScan архива и извлечённых TTF, угроз не найдено (2026-12-06).
+
 Шрифты Noto и их `OFL.txt` в дистрибутив не входят.
+
+## Городской фон станции
+
+`render-client-rs/assets/backgrounds/b8-city.png` — производная от `ui-web/prototypes/assets/b8-city-isometric.jpg` (2048×1152): приведена к 1600×900 RGBA8 для загрузчика PNG в Rust-клиенте.
+
+SHA-256 PNG: `029f990a80248098b99718491e4b75f74a93ce78bfa5749bb6e803e34098e025`.
+
+Права на исходный JPEG в репозитории не задокументированы. Это ассет проекта из макета B8; перед внешним распространением необходимо подтвердить права или заменить его ресурсом с известной лицензией, как и для модели Земли.
 
 ## Удалённый звёздный каталог
 

@@ -123,8 +123,9 @@ fn every_command_kind_round_trips() {
         RenderCommandKind::TurnInActivity,
         RenderCommandKind::BuyMarketItem,
         RenderCommandKind::SellMarketItem,
+        RenderCommandKind::Refuel,
     ];
-    assert_eq!(kinds.len(), 20);
+    assert_eq!(kinds.len(), 21);
     for kind in kinds {
         let mut command = RenderCommand::new("round-trip", kind);
         command.x = Some(1);
@@ -141,10 +142,11 @@ fn every_command_kind_round_trips() {
 
 #[test]
 fn enum_wire_names_are_screaming_snake_case() {
-    let cases: [(RenderCommandKind, &str); 3] = [
+    let cases: [(RenderCommandKind, &str); 4] = [
         (RenderCommandKind::StartTurn, "START_TURN"),
         (RenderCommandKind::SetWeaponTarget, "SET_WEAPON_TARGET"),
         (RenderCommandKind::BuyMarketItem, "BUY_MARKET_ITEM"),
+        (RenderCommandKind::Refuel, "REFUEL"),
     ];
     for (value, expected) in cases {
         assert_eq!(serde_json::to_value(value).unwrap(), expected);

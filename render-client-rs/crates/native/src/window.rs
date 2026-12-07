@@ -25,8 +25,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oncraft_client_core::{
-    AudioCommand, AudioScene, BackendCapabilities, OrbitCamera, PresentationModel, SnapshotState,
-    ViewDescription,
+    menu_items, AudioCommand, AudioScene, BackendCapabilities, ContextMenuView, HudMotionState,
+    OrbitCamera, PresentationModel, SnapshotState, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
@@ -47,7 +47,8 @@ use crate::benchmark::{
 use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
 use crate::cli::{AdapterPreference, Args};
 use crate::input::{
-    actions_for_click, actions_for_key, pending_assignments, Click, InputState, Key, PointerButton,
+    actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
+    InputState, Key, PointerButton,
 };
 use crate::render_loop::frame_for;
 
@@ -360,6 +361,9 @@ struct WindowApp {
     /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
     /// раскладку строк, иначе клик попадёт в соседнюю реплику.
     hud_atlas: Option<GlyphAtlas>,
+    /// Сглаживание шкал HUD: визуальное состояние, на игру не влияет.
+    hud_motion: HudMotionState,
+    hud_clock: Option<Instant>,
     size: [u32; 2],
     cursor: (f32, f32),
     /// Правая кнопка держит вращение камеры; отпускание прекращает drag.
@@ -434,10 +438,17 @@ impl WindowApp {
             session: NativeSession::new(),
             client: None,
             camera,
-            input: InputState::default(),
+            input: {
+                let mut input = InputState::default();
+                // Диагностика и захваты: открыть экран корабля при старте.
+                input.ship_screen = std::env::var_os("ONCRAFT_SHIP_SCREEN").is_some();
+                input
+            },
             audio,
             audio_scene: AudioScene::new(),
             hud_atlas,
+            hud_motion: HudMotionState::default(),
+            hud_clock: None,
             cursor: (0.0, 0.0),
             shift: false,
             started,
@@ -622,16 +633,34 @@ impl WindowApp {
                     activity_id: activity_id.clone(),
                 })
             }
-            OverlayAction::BuyItem { template_id } => Some(oncraft_client_core::Action::BuyItem {
-                template_id: template_id.clone(),
-                quantity: buy_quantity(presentation, template_id, self.shift),
-            }),
+            OverlayAction::BuyItem { template_id } => {
+                let quantity = if presentation.market_screen_open {
+                    self.input.market_quantity.max(1)
+                } else {
+                    buy_quantity(presentation, template_id, self.shift)
+                };
+                Some(oncraft_client_core::Action::BuyItem {
+                    template_id: template_id.clone(),
+                    quantity,
+                })
+            }
             OverlayAction::SellItem { instance_id } => {
                 Some(oncraft_client_core::Action::SellItem {
                     instance_id: instance_id.clone(),
                     quantity: 1,
                 })
             }
+            OverlayAction::Refuel => Some(oncraft_client_core::Action::Refuel),
+            OverlayAction::ContextItem { .. } => None,
+            OverlayAction::EnterFacility { facility_id } => {
+                Some(oncraft_client_core::Action::EnterFacility {
+                    facility_id: facility_id.clone(),
+                })
+            }
+            OverlayAction::Takeoff => Some(oncraft_client_core::Action::Takeoff),
+            OverlayAction::SelectSlot { .. }
+            | OverlayAction::SelectMarketRow { .. }
+            | OverlayAction::MarketQuantity { .. } => None,
         }
     }
 
@@ -639,10 +668,55 @@ impl WindowApp {
         let Some(state) = self.live_state() else {
             return;
         };
-        let presentation = PresentationModel::from_state(&state);
+        let presentation = self.with_context_menu(PresentationModel::from_state(&state));
         // HUD выше сцены: клик по реплике или активности не должен улетать
         // в автопилот под текстом.
         if button == PointerButton::Left {
+            if let Some(index) = self.context_item_at(&presentation) {
+                if let Some(action) = choose_context_item(&mut self.input, index) {
+                    if self.send_actions(vec![action]) > 0 {
+                        self.audio.apply(&AudioCommand::PlayUi);
+                    }
+                }
+                return;
+            }
+            self.input.context_menu = None;
+            if let Some(slot) = self.ship_slot_at(&presentation) {
+                self.input.selected_slot = Some(slot);
+                return;
+            }
+            if presentation.ship_screen_open {
+                return;
+            }
+            if let Some(local) = self.market_local_at(&presentation) {
+                match local {
+                    OverlayAction::SelectMarketRow { index } => {
+                        self.input.market_selected = index;
+                    }
+                    OverlayAction::MarketQuantity { delta } => {
+                        let stock = presentation
+                            .market
+                            .as_ref()
+                            .and_then(|market| market.offers.get(self.input.market_selected))
+                            .and_then(|offer| offer.stock);
+                        let cap = stock.unwrap_or(99).clamp(1, 99);
+                        self.input.market_quantity =
+                            (self.input.market_quantity + delta).clamp(1, cap);
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            if presentation.market_screen_open {
+                if let Some(action) =
+                    self.overlay_action(&presentation, self.cursor.0, self.cursor.1)
+                {
+                    if self.send_actions(vec![action]) > 0 {
+                        self.audio.apply(&AudioCommand::PlayUi);
+                    }
+                }
+                return;
+            }
             if let Some(action) = self.overlay_action(&presentation, self.cursor.0, self.cursor.1) {
                 if self.send_actions(vec![action]) > 0 {
                     self.audio.apply(&AudioCommand::PlayUi);
@@ -666,6 +740,71 @@ impl WindowApp {
         );
         if self.send_actions(actions) > 0 {
             self.audio.apply(&AudioCommand::PlayUi);
+        }
+    }
+
+    /// Открытое контекстное меню — в presentation, чтобы overlay нарисовал и
+    /// проверил его пункты тем же кодом, что и остальной HUD.
+    fn with_context_menu(&self, mut model: PresentationModel) -> PresentationModel {
+        model.context_menu = self
+            .input
+            .context_menu
+            .as_ref()
+            .map(|menu| ContextMenuView {
+                x: menu.x,
+                y: menu.y,
+                items: menu_items(&menu.options),
+            });
+        model.market_screen_open = self.input.market_screen;
+        model.market_selected = self.input.market_selected;
+        model.market_quantity = self.input.market_quantity.max(1);
+        model.ship_screen_open = self.input.ship_screen;
+        model.selected_slot = self.input.selected_slot.or_else(|| {
+            // При открытии экрана показываем первый слот, а не пустую карточку.
+            model
+                .ship_screen_open
+                .then(|| model.modules.first().map(|module| module.slot_index))
+                .flatten()
+        });
+        model
+    }
+
+    /// Локальные клики рынка: выбор строки и количество.
+    fn market_local_at(&self, presentation: &PresentationModel) -> Option<OverlayAction> {
+        if !presentation.market_screen_open {
+            return None;
+        }
+        let atlas = self.hud_atlas.as_ref()?;
+        let frame = build_overlay(presentation, self.size, atlas);
+        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+            OverlayAction::SelectMarketRow { .. } | OverlayAction::MarketQuantity { .. } => {
+                hit_test(&frame, self.cursor.0, self.cursor.1).cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// Слот корабля под курсором на открытом экране корабля.
+    fn ship_slot_at(&self, presentation: &PresentationModel) -> Option<i32> {
+        if !presentation.ship_screen_open {
+            return None;
+        }
+        let atlas = self.hud_atlas.as_ref()?;
+        let frame = build_overlay(presentation, self.size, atlas);
+        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+            OverlayAction::SelectSlot { slot_index } => Some(*slot_index),
+            _ => None,
+        }
+    }
+
+    /// Номер пункта контекстного меню под курсором, если он там есть.
+    fn context_item_at(&self, presentation: &PresentationModel) -> Option<usize> {
+        presentation.context_menu.as_ref()?;
+        let atlas = self.hud_atlas.as_ref()?;
+        let frame = build_overlay(presentation, self.size, atlas);
+        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+            OverlayAction::ContextItem { index } => Some(*index),
+            _ => None,
         }
     }
 
@@ -728,8 +867,21 @@ impl WindowApp {
             None => (oncraft_client_core::PreparedFrame::default(), None),
         };
 
+        let now = Instant::now();
+        let dt_seconds = self
+            .hud_clock
+            .map_or(0.0, |last| now.duration_since(last).as_secs_f32())
+            .min(0.1);
+        self.hud_clock = Some(now);
+        let elapsed_seconds = self.started.elapsed().as_secs_f32();
+        let presentation = presentation.map(|mut model| {
+            model.motion = self.hud_motion.advance(&model, dt_seconds, elapsed_seconds);
+            model
+        });
+        let presentation = presentation.map(|model| self.with_context_menu(model));
+
         let mut view = ViewDescription::new(camera, self.size[0], self.size[1]);
-        view.elapsed_seconds = self.started.elapsed().as_secs_f32();
+        view.elapsed_seconds = elapsed_seconds;
         let counts = FrameCounts {
             submitted: frame.input_count() as u64,
             visible: (frame.visible.len() + frame.bodies.len()) as u64,
@@ -1040,6 +1192,7 @@ fn action_label(action: &oncraft_client_core::Action) -> String {
         Action::TurnInActivity { .. } => "TURN_IN_ACTIVITY",
         Action::BuyItem { .. } => "BUY_ITEM",
         Action::SellItem { .. } => "SELL_ITEM",
+        Action::Refuel => "REFUEL",
     }
     .to_string()
 }
@@ -1048,10 +1201,12 @@ fn key_from_code(code: KeyCode) -> Option<Key> {
     match code {
         KeyCode::Space => Some(Key::Space),
         KeyCode::KeyA => Some(Key::A),
+        KeyCode::KeyC => Some(Key::C),
         KeyCode::KeyX => Some(Key::X),
         KeyCode::KeyL => Some(Key::L),
         KeyCode::KeyT => Some(Key::T),
         KeyCode::KeyJ => Some(Key::J),
+        KeyCode::KeyM => Some(Key::M),
         KeyCode::Escape => Some(Key::Escape),
         KeyCode::Enter | KeyCode::NumpadEnter => Some(Key::Enter),
         KeyCode::Tab => Some(Key::Tab),

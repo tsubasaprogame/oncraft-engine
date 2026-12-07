@@ -42,6 +42,7 @@ fn frame(ships: Vec<PreparedShip>) -> PreparedFrame {
         visible: ships,
         bodies: Vec::new(),
         culled: 0,
+        star_position: None,
     }
 }
 
@@ -131,6 +132,7 @@ fn noop_renderer_draws_bodies_behind_ships_and_grows_the_buffer() {
         visible: vec![ship("player", 0.0, 0.0, true)],
         bodies,
         culled: 0,
+        star_position: None,
     };
     let timings = renderer
         .render_with_presentation(&prepared, &view(640, 360), Some(&fixture_model()))
@@ -146,6 +148,7 @@ fn noop_renderer_draws_body_labels_without_a_hud_model() {
         visible: vec![ship("player", 0.0, 0.0, true)],
         bodies: vec![body("earth", 0.0, 0.0, 40.0, BodyKind::Planet)],
         culled: 0,
+        star_position: None,
     };
 
     renderer
@@ -184,6 +187,7 @@ fn noop_renderer_draws_the_imported_earth_model() {
             orbit_center: None,
         }],
         culled: 0,
+        star_position: None,
     };
     renderer
         .render(&prepared, &view(640, 360))

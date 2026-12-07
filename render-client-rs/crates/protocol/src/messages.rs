@@ -69,6 +69,7 @@ pub enum RenderCommandKind {
     TurnInActivity,
     BuyMarketItem,
     SellMarketItem,
+    Refuel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +264,28 @@ pub struct RenderInteraction {
     pub activities: Vec<RenderActivitySummary>,
     #[serde(default)]
     pub market: Option<RenderMarket>,
+    #[serde(default)]
+    pub fuel: Option<RenderFuel>,
+    #[serde(default)]
+    pub cargo: Option<RenderCargo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderCargo {
+    pub used: i32,
+    pub capacity: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderFuel {
+    pub amount: i32,
+    pub capacity: i32,
+    #[serde(default)]
+    pub refuel_cost: i64,
+    #[serde(default)]
+    pub can_refuel: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

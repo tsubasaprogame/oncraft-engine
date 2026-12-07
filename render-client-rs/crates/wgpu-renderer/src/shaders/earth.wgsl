@@ -1,7 +1,12 @@
 //! Текстурированная планета: дневная карта и ночные огни городов.
+//!
+//! Свет — от звезды системы: направление считается от центра тела, поэтому
+//! терминатор совпадает с видимым положением солнца, а ночные огни городов
+//! включаются на действительно теневой стороне.
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
+    sun_position: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -27,6 +32,7 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) uv: vec2<f32>,
+    @location(2) center: vec3<f32>,
 };
 
 @vertex
@@ -36,6 +42,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.clip_position = scene.view_proj * vec4<f32>(world, 1.0);
     output.normal = normalize(input.normal);
     output.uv = input.uv;
+    output.center = input.center;
     return output;
 }
 
@@ -44,10 +51,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_texture, planet_sampler, input.uv);
     let night = textureSample(night_texture, planet_sampler, input.uv).r;
     let normal = normalize(input.normal);
-    // То же солнце, что у LWJGL-эталона: lightDirection = (-0.45, -1, -0.3),
-    // в шейдере берётся normalize(-lightDirection). Облака используют этот
-    // же вектор через `cloud::SUN_DIRECTION`.
-    let light = normalize(vec3<f32>(0.45, 1.0, 0.3));
+    // Направление на светило — от центра планеты: у каждой планеты свой
+    // терминатор. Без звезды в системе `sun_position` уходит далеко вдоль
+    // прежнего условного направления, и картинка остаётся знакомой.
+    let to_sun = scene.sun_position.xyz - input.center;
+    // Планета в точке звезды дала бы normalize(0) = NaN: держим fallback.
+    var light = normalize(vec3<f32>(0.45, 1.0, 0.3));
+    if (length(to_sun) > 1e-3) {
+        light = normalize(to_sun);
+    }
     let sun = dot(normal, light);
     let diffuse = max(sun, 0.0);
     let daylight = 0.08 + 0.92 * diffuse;

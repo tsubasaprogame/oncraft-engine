@@ -330,7 +330,12 @@ pub fn sky_uniform(
             galaxy.center[2],
             if galaxy.enabled { 1.0 } else { 0.0 },
         ],
-        galaxy_b: [galaxy.depth, 0.0, galaxy.angular_size_degrees, galaxy.tilt_degrees],
+        galaxy_b: [
+            galaxy.depth,
+            0.0,
+            galaxy.angular_size_degrees,
+            galaxy.tilt_degrees,
+        ],
         galaxy_c: [galaxy.roll_degrees, 0.0, 0.0, galaxy.opacity],
         galaxy_d: [0.0, 0.0, galaxy.rotation_degrees_per_second, 0.0],
         galaxy_e: [
@@ -355,7 +360,10 @@ mod tests {
     #[test]
     fn default_profile_matches_the_reference_composition_order() {
         // Порядок из LWJGL для глубины 24/20/12/9/7/4/3/2.
-        assert_eq!([0, 1, 4, 2, 5, 6, 3, 7], composition_order(&DEFAULT_PROFILE));
+        assert_eq!(
+            [0, 1, 4, 2, 5, 6, 3, 7],
+            composition_order(&DEFAULT_PROFILE)
+        );
     }
 
     #[test]

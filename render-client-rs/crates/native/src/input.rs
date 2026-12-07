@@ -24,7 +24,8 @@
 use std::collections::BTreeSet;
 
 use oncraft_client_core::{
-    Action, CameraView, PresentationModel, Screen, SnapshotState, SHIP_WORLD_Y,
+    context_options, Action, CameraView, ContextCommand, ContextOption, ContextTarget,
+    PresentationModel, Screen, SnapshotState, SHIP_WORLD_Y,
 };
 use oncraft_protocol::{RenderBodyKind, RenderWorldPhase};
 
@@ -36,12 +37,14 @@ pub const PICK_RADIUS_PX: f32 = 24.0;
 pub enum Key {
     Space,
     A,
+    C,
     X,
     L,
     T,
     J,
     Escape,
     Enter,
+    M,
     Tab,
     Up,
     Down,
@@ -69,6 +72,26 @@ pub struct InputState {
     pub activity_index: usize,
     pub dialogue_focus: usize,
     pending_assignment: Option<PendingAssignment>,
+    /// Контекстное меню, открытое ПКМ; `None` — меню закрыто.
+    pub context_menu: Option<OpenContextMenu>,
+    /// Клиентский экран корабля.
+    pub ship_screen: bool,
+    /// Выбранный слот на экране корабля.
+    pub selected_slot: Option<i32>,
+    /// Клиентский экран рынка.
+    pub market_screen: bool,
+    /// Выбранное предложение рынка.
+    pub market_selected: usize,
+    /// Количество для покупки.
+    pub market_quantity: i32,
+}
+
+/// Открытое меню: место на экране и пункты, которые ядро уже разрешило.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenContextMenu {
+    pub x: f32,
+    pub y: f32,
+    pub options: Vec<ContextOption>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -140,6 +163,10 @@ impl InputState {
         self.armed_slots.clear();
         self.selected_ship = None;
         self.pending_assignment = None;
+        self.context_menu = None;
+        self.ship_screen = false;
+        self.selected_slot = None;
+        self.market_screen = false;
     }
 }
 
@@ -209,7 +236,23 @@ fn dialogue_actions(
 fn space_actions(key: Key, state: &SnapshotState, input: &mut InputState) -> Vec<Action> {
     match key {
         Key::Escape => {
-            input.clear_local();
+            if input.market_screen {
+                input.market_screen = false;
+            } else if input.ship_screen {
+                input.ship_screen = false;
+                input.selected_slot = None;
+            } else {
+                input.clear_local();
+            }
+            Vec::new()
+        }
+        Key::C => {
+            input.ship_screen = !input.ship_screen;
+            input.selected_slot = None;
+            Vec::new()
+        }
+        Key::Tab => {
+            input.selected_ship = next_target(state, input.selected_ship.as_deref());
             Vec::new()
         }
         Key::Space => {
@@ -308,7 +351,46 @@ fn facility_actions(
 ) -> Vec<Action> {
     let activities = &presentation.activities;
     match key {
-        Key::Escape => vec![Action::LeaveFacility],
+        Key::Escape => {
+            if input.market_screen {
+                input.market_screen = false;
+                Vec::new()
+            } else if input.ship_screen {
+                input.ship_screen = false;
+                input.selected_slot = None;
+                Vec::new()
+            } else {
+                vec![Action::LeaveFacility]
+            }
+        }
+        Key::C => {
+            input.ship_screen = !input.ship_screen;
+            input.selected_slot = None;
+            input.market_screen = false;
+            Vec::new()
+        }
+        Key::M => {
+            if presentation.market.is_some() {
+                input.market_screen = !input.market_screen;
+                input.ship_screen = false;
+            }
+            Vec::new()
+        }
+        Key::Up if input.market_screen => {
+            input.market_selected = input.market_selected.saturating_sub(1);
+            Vec::new()
+        }
+        Key::Down if input.market_screen => {
+            let count = presentation
+                .market
+                .as_ref()
+                .map(|market| market.offers.len())
+                .unwrap_or(0);
+            if input.market_selected + 1 < count {
+                input.market_selected += 1;
+            }
+            Vec::new()
+        }
         Key::T => vec![Action::Takeoff],
         Key::J => {
             let available = state
@@ -419,11 +501,13 @@ pub fn actions_for_click(
 
     match button {
         PointerButton::Left => {
+            input.context_menu = None;
             let Some(target_id) =
                 pick_ship(state, camera, click.width, click.height, click.x, click.y)
             else {
+                // Как в Space Rangers 2: клик по пустому месту — курс на точку.
                 input.selected_ship = None;
-                return Vec::new();
+                return fly_to(camera, click);
             };
             let is_player = state
                 .snapshot
@@ -457,16 +541,127 @@ pub fn actions_for_click(
             });
             vec![Action::StartCombat { target_id }]
         }
-        PointerButton::Right => camera
-            .ground_from_screen(click.x, click.y, click.width, click.height)
-            .map(|(world_x, world_y)| {
-                vec![Action::SetAutopilot {
-                    x: world_x.round() as i32,
-                    y: world_y.round() as i32,
-                }]
-            })
-            .unwrap_or_default(),
+        PointerButton::Right => {
+            if let Some(target) = context_target_at(state, camera, click) {
+                let options = context_options(&state.snapshot, &target);
+                if !options.is_empty() {
+                    input.context_menu = Some(OpenContextMenu {
+                        x: click.x,
+                        y: click.y,
+                        options,
+                    });
+                    return Vec::new();
+                }
+            }
+            input.context_menu = None;
+            fly_to(camera, click)
+        }
     }
+}
+
+/// Цель под курсором для контекстного меню: чужой корабль, тело или точка перехода.
+///
+/// Тела и точки перехода выбираются по той же проекции, что и корабли, с радиусом
+/// [`PICK_RADIUS_PX`]. Это приближение: крупные тела выбираются по центру.
+pub fn context_target_at(
+    state: &SnapshotState,
+    camera: &CameraView,
+    click: Click,
+) -> Option<ContextTarget> {
+    if let Some(id) = pick_ship(state, camera, click.width, click.height, click.x, click.y) {
+        let is_player = state
+            .snapshot
+            .ships
+            .iter()
+            .any(|ship| ship.id == id && ship.player);
+        return (!is_player).then_some(ContextTarget::Ship(id));
+    }
+    let candidates = state
+        .snapshot
+        .bodies
+        .iter()
+        .map(|body| {
+            (
+                body.position.x,
+                body.position.y,
+                ContextTarget::Body(body.id.clone()),
+            )
+        })
+        .chain(state.snapshot.jump_points.iter().map(|jump| {
+            (
+                jump.position.x,
+                jump.position.y,
+                ContextTarget::JumpPoint(jump.id.clone()),
+            )
+        }));
+    let mut best: Option<(f32, ContextTarget)> = None;
+    for (world_x, world_y, target) in candidates {
+        let Some((sx, sy)) =
+            camera.project_map_point(world_x, world_y, SHIP_WORLD_Y, click.width, click.height)
+        else {
+            continue;
+        };
+        let distance = (sx - click.x).powi(2) + (sy - click.y).powi(2);
+        if distance > PICK_RADIUS_PX * PICK_RADIUS_PX {
+            continue;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(best_distance, _)| distance < *best_distance)
+        {
+            best = Some((distance, target));
+        }
+    }
+    best.map(|(_, target)| target)
+}
+
+/// Выбрать пункт открытого меню. Закрывает меню; возвращает действие для отправки.
+pub fn choose_context_item(input: &mut InputState, index: usize) -> Option<Action> {
+    let menu = input.context_menu.take()?;
+    let option = menu.options.get(index)?;
+    if !option.enabled {
+        return None;
+    }
+    match option.command.clone() {
+        ContextCommand::Send(action) => Some(action),
+        ContextCommand::Select(id) => {
+            input.selected_ship = Some(id);
+            None
+        }
+    }
+}
+
+/// Курс на точку под курсором. Общий для ЛКМ по пустому месту и запасного ПКМ.
+fn fly_to(camera: &CameraView, click: Click) -> Vec<Action> {
+    camera
+        .ground_from_screen(click.x, click.y, click.width, click.height)
+        .map(|(world_x, world_y)| {
+            vec![Action::SetAutopilot {
+                x: world_x.round() as i32,
+                y: world_y.round() as i32,
+            }]
+        })
+        .unwrap_or_default()
+}
+
+/// Следующая цель для Tab: чужие корабли по порядку id, по кругу.
+pub fn next_target(state: &SnapshotState, current: Option<&str>) -> Option<String> {
+    let mut targets: Vec<&str> = state
+        .snapshot
+        .ships
+        .iter()
+        .filter(|ship| !ship.player)
+        .map(|ship| ship.id.as_str())
+        .collect();
+    targets.sort_unstable();
+    if targets.is_empty() {
+        return None;
+    }
+    let next = match current.and_then(|id| targets.iter().position(|target| *target == id)) {
+        Some(index) => (index + 1) % targets.len(),
+        None => 0,
+    };
+    Some(targets[next].to_string())
 }
 
 /// Дозавершить назначение оружия, когда бой появился в снапшоте.
@@ -570,7 +765,7 @@ pub fn nearest_landable(state: &SnapshotState) -> Option<String> {
 mod tests {
     use super::*;
     use oncraft_client_core::{
-        ActivityView, ChoiceView, DialogueView, MarketView, PresentationModel, Screen,
+        ActivityView, ChoiceView, DialogueView, MarketView, OfferView, PresentationModel, Screen,
     };
     use oncraft_protocol::{
         decode_server_line, RenderCombat, RenderLocationKind, RenderServerMessage,
@@ -752,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn clicking_the_empty_void_clears_the_selection_and_right_click_flies() {
+    fn clicking_the_empty_void_clears_the_selection_and_flies_there() {
         let state = fixture();
         let model = presentation(Screen::Space);
         let mut input = InputState {
@@ -768,7 +963,16 @@ mod tests {
             Click::new(799.0, 599.0, 800.0, 600.0),
             &mut input,
         );
-        assert!(actions.is_empty());
+        let (ground_x, ground_y) = camera()
+            .ground_from_screen(799.0, 599.0, 800.0, 600.0)
+            .unwrap();
+        assert_eq!(
+            vec![Action::SetAutopilot {
+                x: ground_x.round() as i32,
+                y: ground_y.round() as i32,
+            }],
+            actions
+        );
         assert_eq!(None, input.selected_ship);
 
         let actions = actions_for_click(
@@ -787,6 +991,119 @@ mod tests {
             }],
             actions
         );
+    }
+
+    #[test]
+    fn tab_cycles_through_hostile_ships() {
+        let mut state = fixture();
+        add_enemy(&mut state);
+        let model = presentation(Screen::Space);
+        let mut input = InputState::default();
+
+        assert!(actions_for_key(Key::Tab, &state, &model, &mut input).is_empty());
+        assert_eq!(Some("npc".to_string()), input.selected_ship);
+        actions_for_key(Key::Tab, &state, &model, &mut input);
+        assert_eq!(Some("npc".to_string()), input.selected_ship);
+    }
+
+    #[test]
+    fn c_opens_the_ship_screen_and_escape_closes_it() {
+        let state = fixture();
+        let model = presentation(Screen::Space);
+        let mut input = InputState::default();
+
+        actions_for_key(Key::C, &state, &model, &mut input);
+        assert!(input.ship_screen);
+        actions_for_key(Key::Escape, &state, &model, &mut input);
+        assert!(!input.ship_screen);
+        assert_eq!(None, input.selected_slot);
+    }
+
+    #[test]
+    fn m_opens_the_market_on_a_facility_and_escape_closes_it() {
+        let state = fixture();
+        let mut model = presentation(Screen::Facility);
+        model.market = Some(MarketView {
+            offers: vec![OfferView {
+                template_id: "laser_mk1".to_string(),
+                kind: "module".to_string(),
+                price: 50,
+                owned_count: 0,
+                can_buy: true,
+                stock: Some(4),
+                sell_price: 25,
+                sellable_instance_ids: Vec::new(),
+            }],
+        });
+        let mut input = InputState::default();
+
+        actions_for_key(Key::M, &state, &model, &mut input);
+        assert!(input.market_screen);
+        actions_for_key(Key::Escape, &state, &model, &mut input);
+        assert!(!input.market_screen);
+    }
+
+    #[test]
+    fn right_click_on_a_hostile_ship_opens_a_menu_and_attack_sends_the_command() {
+        let mut state = fixture();
+        add_enemy(&mut state);
+        state.snapshot.world_phase = RenderWorldPhase::Planning;
+        state.snapshot.combat = None;
+        let model = presentation(Screen::Space);
+        let mut input = InputState::default();
+        let (width, height, x, y) = click_at(40.0, 0.0);
+
+        let actions = actions_for_click(
+            PointerButton::Right,
+            &state,
+            &model,
+            &camera(),
+            Click::new(x, y, width, height),
+            &mut input,
+        );
+
+        assert!(actions.is_empty());
+        let menu = input
+            .context_menu
+            .clone()
+            .expect("the menu opens over a hostile ship");
+        let attack = menu
+            .options
+            .iter()
+            .position(|option| option.label == "Атаковать")
+            .unwrap();
+        assert_eq!(
+            Some(Action::StartCombat {
+                target_id: "npc".to_string()
+            }),
+            choose_context_item(&mut input, attack)
+        );
+        assert!(input.context_menu.is_none());
+    }
+
+    #[test]
+    fn left_click_elsewhere_closes_the_menu() {
+        let state = fixture();
+        let model = presentation(Screen::Space);
+        let mut input = InputState {
+            context_menu: Some(OpenContextMenu {
+                x: 0.0,
+                y: 0.0,
+                options: Vec::new(),
+            }),
+            ..InputState::default()
+        };
+
+        actions_for_click(
+            PointerButton::Left,
+            &state,
+            &model,
+            &camera(),
+            Click::new(799.0, 599.0, 800.0, 600.0),
+            &mut input,
+        );
+
+        assert!(input.context_menu.is_none());
     }
 
     #[test]

@@ -93,6 +93,7 @@ fn probe_bridge_frame_offscreen() {
             },
         ],
         culled: 0,
+        star_position: None,
     };
     let camera = CameraView {
         focus_x: 740.0,
@@ -235,6 +236,8 @@ fn probe_solar_system_offscreen() {
         visible: Vec::new(),
         bodies,
         culled: 0,
+        // Солнце системы в центре: проба проверяет терминаторы от звезды.
+        star_position: Some((2400.0, 2400.0)),
     };
     let camera = CameraView {
         focus_x: 2400.0,
@@ -318,6 +321,8 @@ fn probe_pluto_barycenter_offscreen() {
             },
         ],
         culled: 0,
+        // Пара далеко от звезды: свет идёт от солнца, а не от камеры.
+        star_position: Some((-1500.0, 900.0)),
     };
     let camera = CameraView {
         focus_x: BARYCENTER.0,

@@ -7,6 +7,7 @@
 //! * ни одного `unsafe` и ни одного vendor-расширения в baseline.
 
 pub mod body_batch;
+mod city_background;
 pub mod cloud;
 pub mod cloud2d;
 pub mod device;
@@ -18,6 +19,7 @@ pub mod renderer;
 pub mod scene;
 pub mod sky;
 pub mod text;
+pub mod ui_kit;
 
 pub use body_batch::{
     as_bytes as body_bytes, pack_bodies, BodyInstance, BODY_INSTANCE_ATTRIBUTES,

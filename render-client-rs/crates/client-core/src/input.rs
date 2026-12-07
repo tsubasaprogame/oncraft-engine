@@ -78,6 +78,7 @@ pub enum Action {
         instance_id: String,
         quantity: i32,
     },
+    Refuel,
 }
 
 /// Почему намерение нельзя превратить в команду.
@@ -430,6 +431,22 @@ pub fn command_for(
             command.target_id = Some(instance_id.clone());
             command.quantity = Some(*quantity);
             Ok(command)
+        }
+        Action::Refuel => {
+            let interaction = require_interaction(snapshot)?;
+            let fuel = interaction.fuel.ok_or(InputError::Unavailable("fuel"))?;
+            if !fuel.can_refuel {
+                return Err(InputError::Disabled(
+                    "refuel needs a spaceport and a tank that is not full",
+                ));
+            }
+            if fuel.refuel_cost > interaction.credits {
+                return Err(InputError::InsufficientCredits {
+                    needed: fuel.refuel_cost,
+                    available: interaction.credits,
+                });
+            }
+            Ok(RenderCommand::new(command_id, RenderCommandKind::Refuel))
         }
     }
 }

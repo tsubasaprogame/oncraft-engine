@@ -18,6 +18,7 @@ use oncraft_protocol::{
     RenderSnapshot,
 };
 
+use crate::context::ContextMenuView;
 use crate::interpolation::SnapshotState;
 
 /// Какой экран показывает состояние.
@@ -66,6 +67,85 @@ pub struct PresentationModel {
     pub dialogue: Option<DialogueView>,
     pub activities: Vec<ActivityView>,
     pub market: Option<MarketView>,
+    /// Топливо для прыжков; `None`, если ядро его не прислало.
+    pub fuel: Option<FuelView>,
+    /// Сглаженные шкалы и пульс; заполняет клиент, игровые данные не меняются.
+    pub motion: HudMotion,
+    /// Открытое контекстное меню; заполняет клиент по ПКМ.
+    pub context_menu: Option<ContextMenuView>,
+    /// Трюм: занято и вместимость; `None`, если ядро не прислало.
+    pub cargo: Option<CargoView>,
+    /// Станции текущей локации для нижнего дока.
+    pub facilities: Vec<FacilityView>,
+    /// Открытая станция; `None` — игрок не в здании.
+    pub current_facility_id: Option<String>,
+    /// Слоты корабля игрока — для экрана корабля.
+    pub modules: Vec<ModuleView>,
+    /// Экран корабля открыт (клиентский оверлей, не локация домена).
+    pub ship_screen_open: bool,
+    /// Выбранный слот на экране корабля.
+    pub selected_slot: Option<i32>,
+    /// Экран рынка открыт (клиентский оверлей).
+    pub market_screen_open: bool,
+    /// Выбранное предложение рынка.
+    pub market_selected: usize,
+    /// Количество для покупки.
+    pub market_quantity: i32,
+}
+
+/// Слот корабля игрока — только для показа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleView {
+    pub slot_index: i32,
+    pub module_id: String,
+    pub enabled: bool,
+    pub energy_allocation: i32,
+    pub broken: bool,
+}
+
+/// Станция в нижнем доке — только для показа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacilityView {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// Занятость трюма — только для показа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CargoView {
+    pub used: i32,
+    pub capacity: i32,
+}
+
+/// Визуальное состояние HUD: сглаженные доли шкал (0..=1) и фаза пульса.
+///
+/// `None` у шкалы — рисовать по снапшоту без анимации.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HudMotion {
+    pub hull: Option<f32>,
+    pub shield: Option<f32>,
+    pub fuel: Option<f32>,
+    pub pulse: f32,
+}
+
+/// Запас топлива галактического прыжка — только для показа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FuelView {
+    pub amount: i32,
+    pub capacity: i32,
+    pub refuel_cost: i64,
+    pub can_refuel: bool,
+}
+
+impl FuelView {
+    /// Процент бака; при нулевой ёмкости — 0, а не деление на ноль.
+    pub fn percent(&self) -> i32 {
+        if self.capacity <= 0 {
+            return 0;
+        }
+        (i64::from(self.amount) * 100 / i64::from(self.capacity)).clamp(0, 100) as i32
+    }
 }
 
 /// Один слот оружия игрока.
@@ -88,12 +168,14 @@ pub struct CombatView {
 }
 
 /// Корпус и щит корабля игрока — только для показа.
+///
+/// Щит — процент редукции урона (`shieldReductionPercent`), а не полоска HP:
+/// `shieldHp` в домене не меняется в бою.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShipStatusView {
     pub hull_hp: i32,
     pub max_hull_hp: i32,
-    pub shield_hp: i32,
-    pub max_shield_hp: i32,
+    pub shield_reduction_percent: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,8 +279,7 @@ impl PresentationModel {
                 .map(|ship| ShipStatusView {
                     hull_hp: ship.hull_hp,
                     max_hull_hp: ship.max_hull_hp,
-                    shield_hp: ship.shield_hp,
-                    max_shield_hp: ship.max_shield_hp,
+                    shield_reduction_percent: ship.shield_reduction_percent,
                 }),
             combat: snapshot.combat.as_ref().map(|combat| CombatView {
                 turn_number: combat.turn_number,
@@ -236,6 +317,55 @@ impl PresentationModel {
             market: interaction
                 .and_then(|interaction| interaction.market.as_ref())
                 .map(map_market),
+            fuel: interaction
+                .and_then(|interaction| interaction.fuel)
+                .map(|fuel| FuelView {
+                    amount: fuel.amount,
+                    capacity: fuel.capacity,
+                    refuel_cost: fuel.refuel_cost,
+                    can_refuel: fuel.can_refuel,
+                }),
+            motion: HudMotion::default(),
+            context_menu: None,
+            cargo: interaction
+                .and_then(|interaction| interaction.cargo)
+                .map(|cargo| CargoView {
+                    used: cargo.used,
+                    capacity: cargo.capacity,
+                }),
+            facilities: snapshot
+                .location
+                .facilities
+                .iter()
+                .map(|facility| FacilityView {
+                    id: facility.id.clone(),
+                    name: facility.name.clone(),
+                    kind: facility.kind.clone(),
+                })
+                .collect(),
+            current_facility_id: snapshot.location.facility_id.clone(),
+            modules: snapshot
+                .ships
+                .iter()
+                .find(|ship| ship.player)
+                .map(|ship| {
+                    ship.modules
+                        .iter()
+                        .map(|module| ModuleView {
+                            slot_index: module.slot_index,
+                            module_id: module.module_id.clone(),
+                            enabled: module.enabled,
+                            energy_allocation: module.energy_allocation,
+                            broken: module.broken,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            ship_screen_open: false,
+            selected_slot: None,
+            market_screen_open: false,
+            market_selected: 0,
+            market_quantity: 1,
         }
     }
 
@@ -351,8 +481,7 @@ mod tests {
             Some(ShipStatusView {
                 hull_hp: 200,
                 max_hull_hp: 200,
-                shield_hp: 100,
-                max_shield_hp: 100,
+                shield_reduction_percent: 10,
             }),
             model.ship
         );
@@ -368,6 +497,16 @@ mod tests {
         let activity = &model.activities[0];
         assert_eq!("mechanics_showcase", activity.id);
         assert_eq!(RenderActivityStatus::Active, activity.status);
+    }
+
+    #[test]
+    fn fixture_maps_the_player_ship_slots() {
+        let model = PresentationModel::from_snapshot(&fixture());
+        assert!(!model.modules.is_empty());
+        assert!(model
+            .modules
+            .iter()
+            .any(|module| module.module_id == "laser_mk1" && module.enabled));
     }
 
     #[test]
