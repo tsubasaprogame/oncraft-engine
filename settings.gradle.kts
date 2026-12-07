@@ -1,6 +1,10 @@
 rootProject.name = "oncraft"
 
 include(":core")
+
+// Engine: plugins, phases and deterministic schedules.
+include(":engine-core")
+
 include(":physics")
 include(":entity-model")
 include(":template-model")
