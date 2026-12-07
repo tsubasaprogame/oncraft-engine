@@ -1,0 +1,22 @@
+OnCraft Engine
+Copyright 2026 tsubasaprogame
+
+This product includes software developed by tsubasaprogame
+(https://github.com/tsubasaprogame).
+
+Third-party components:
+
+- Inter font (assets/fonts/Inter-Medium.ttf, Inter-Regular.ttf)
+  Copyright (c) 2016 The Inter Project Authors
+  Licensed under the SIL Open Font License, Version 1.1.
+  Full text: render-client-rs/assets/fonts/Inter-LICENSE.txt
+
+- Canada1500 font (used by the Kotlin renderer assets)
+  Released under CC0 1.0 Universal (public domain dedication).
+
+- Rust dependencies are declared in render-client-rs/Cargo.toml and pinned in
+  Cargo.lock; each crate keeps its own license. No vendored crate sources are
+  included.
+
+If you redistribute this work or a derivative, keep this NOTICE and the
+copyright notice above with the distribution.

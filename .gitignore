@@ -1,0 +1,25 @@
+# Build output
+.gradle/
+build/
+**/build/
+target/
+**/target/
+out/
+
+# IDE and tooling
+.idea/
+.kotlin/
+.vscode/
+*.iml
+
+# Local state and logs
+*.log
+.env
+saves/
+*.zip
+*.tmp
+*.bak
+
+# OS
+.DS_Store
+Thumbs.db
