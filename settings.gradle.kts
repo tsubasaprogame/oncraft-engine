@@ -83,6 +83,9 @@ include(":primitive-catalog-ksp")
 // ни от :activity-model — проверяется LayerRulesTest.
 include(":minigame-model")
 
+// Engine wave C: content-hash asset import, cache and hot reload.
+include(":asset-pipeline")
+
 // Внешний рендер: контракт без доменных и UI-зависимостей.
 include(":render-api")
 include(":render-snapshot-client")
