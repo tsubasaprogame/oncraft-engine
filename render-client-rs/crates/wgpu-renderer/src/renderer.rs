@@ -38,6 +38,7 @@ use crate::render_graph::{
     RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc, TextureExtent,
 };
 use crate::scene::{self, SceneUniform};
+use crate::shadow::{CsmFrame, CsmSettings, ShadowRenderer};
 use crate::sky::{self, SkyUniform};
 use crate::text::{self, GlyphAtlas};
 use crate::tonemap::{TonemapRenderer, TonemapSettings};
@@ -237,6 +238,8 @@ pub struct WgpuRenderer {
     /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
     /// Draws nothing unless the caller supplies a non-empty [`PbrFrame`].
     pbr: PbrRenderer,
+    /// Cascaded shadow maps shared by the sRGB and HDR PBR paths.
+    shadow: ShadowRenderer,
     /// Порядок проходов кадра. Строится один раз: состав проходов не
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     frame_graph: RenderGraphPlan,
@@ -297,10 +300,11 @@ impl WgpuRenderer {
         );
         let overlay = OverlayGpu::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
-        let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
+        let shadow = ShadowRenderer::new(&device, CsmSettings::default());
+        let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
         let tonemap = TonemapRenderer::new(&device, OFFSCREEN_FORMAT, hdr.view());
-        let frame_graph = build_frame_graph(OFFSCREEN_FORMAT);
-        let hdr_frame_graph = build_hdr_frame_graph(OFFSCREEN_FORMAT);
+        let frame_graph = build_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
+        let hdr_frame_graph = build_hdr_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
 
         Ok(Self {
             adapter,
@@ -317,6 +321,7 @@ impl WgpuRenderer {
             overlay,
             background,
             pbr,
+            shadow,
             frame_graph,
             hdr_frame_graph,
         })
@@ -393,10 +398,11 @@ impl WgpuRenderer {
         );
         let overlay = OverlayGpu::new(&device, &queue, format)?;
         let background = CityBackground::new(&device, &queue, format)?;
-        let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT);
+        let shadow = ShadowRenderer::new(&device, CsmSettings::default());
+        let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
         let tonemap = TonemapRenderer::new(&device, format, hdr.view());
-        let frame_graph = build_frame_graph(format);
-        let hdr_frame_graph = build_hdr_frame_graph(format);
+        let frame_graph = build_frame_graph(format, shadow.settings().resolution);
+        let hdr_frame_graph = build_hdr_frame_graph(format, shadow.settings().resolution);
 
         Ok(Self {
             adapter: adapter_choice,
@@ -413,6 +419,7 @@ impl WgpuRenderer {
             overlay,
             background,
             pbr,
+            shadow,
             frame_graph,
             hdr_frame_graph,
         })
@@ -855,9 +862,34 @@ impl WgpuRenderer {
         // PBR-данные готовятся до кодирования: uniform и инстансы уходят в
         // очередь до submit, а узел графа только открывает pass. Пустой
         // `PbrFrame` очищает счётчики и не трогает ни цвет, ни глубину.
+        // CSM считается только для непустого кадра с включёнными тенями;
+        // иначе узел `shadow` не откроет ни одного pass-а.
+        let mut csm_frame: Option<CsmFrame> = None;
         if let Some(pbr_frame) = pbr {
-            self.pbr
-                .prepare(&self.device, &self.queue, view_proj, eye, pbr_frame);
+            if !pbr_frame.is_empty() && pbr_frame.shadows {
+                let shadow_eye = view.current.eye();
+                let forward = (view.current.target() - shadow_eye).normalize_or_zero();
+                let aspect = if view.current.view_height > 0.0 {
+                    (view.current.view_width / view.current.view_height).max(0.1)
+                } else {
+                    16.0 / 9.0
+                };
+                csm_frame = Some(self.shadow.prepare(
+                    &self.queue,
+                    shadow_eye,
+                    forward,
+                    pbr_frame.light.unit_direction(),
+                    aspect,
+                ));
+            }
+            self.pbr.prepare(
+                &self.device,
+                &self.queue,
+                view_proj,
+                view.current.eye(),
+                pbr_frame,
+                csm_frame.as_ref(),
+            );
         } else {
             self.pbr.clear();
         }
@@ -945,6 +977,11 @@ impl WgpuRenderer {
                     scene_color_view,
                     instances.len(),
                 ),
+                FRAME_PASS_SHADOW => {
+                    if let Some(csm) = csm_frame.as_ref() {
+                        self.pbr.encode_shadow(&mut encoder, &self.shadow, csm);
+                    }
+                }
                 FRAME_PASS_PBR => self.pbr.encode(
                     &mut encoder,
                     scene_color_view,
@@ -1412,19 +1449,23 @@ const FRAME_PASS_SKY: usize = 0;
 const FRAME_PASS_SCENE: usize = 1;
 const FRAME_PASS_CLOUDS: usize = 2;
 const FRAME_PASS_SHIPS: usize = 3;
-const FRAME_PASS_PBR: usize = 4;
-const FRAME_PASS_TONEMAP: usize = 5;
-const FRAME_PASS_OVERLAY: usize = 6;
+const FRAME_PASS_SHADOW: usize = 4;
+const FRAME_PASS_PBR: usize = 5;
+const FRAME_PASS_TONEMAP: usize = 6;
+const FRAME_PASS_OVERLAY: usize = 7;
 
 /// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
-fn build_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
-    build_graph(color_format, false)
+fn build_frame_graph(color_format: wgpu::TextureFormat, shadow_resolution: u32) -> RenderGraphPlan {
+    build_graph(color_format, false, shadow_resolution)
 }
 
 /// Opt-in HDR-граф: 3D-проходы пишут в `hdr-color`, `tonemap` переносит
 /// результат в `frame-color`, оверлей остаётся поверх финальной sRGB-цели.
-fn build_hdr_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
-    build_graph(color_format, true)
+fn build_hdr_frame_graph(
+    color_format: wgpu::TextureFormat,
+    shadow_resolution: u32,
+) -> RenderGraphPlan {
+    build_graph(color_format, true, shadow_resolution)
 }
 
 /// Граф проходов кадра.
@@ -1443,9 +1484,14 @@ fn build_hdr_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
 /// [`HDR_FORMAT`] и узел `tonemap` между `pbr` и `overlay`. Дефолтный граф
 /// строится той же функцией с `hdr = false`, поэтому остаётся без изменений.
 ///
-/// Transient-текстуры/буферы здесь пока не создаются: первые реальные
-/// потребители — shadow map и post-processing из следующих волн.
-fn build_graph(color_format: wgpu::TextureFormat, hdr: bool) -> RenderGraphPlan {
+/// Transient-текстуры/буферы здесь не создаются: shadow map — external
+/// ресурс рендерера (он живёт между кадрами), пост-обработка появится
+/// отдельной волной.
+fn build_graph(
+    color_format: wgpu::TextureFormat,
+    hdr: bool,
+    shadow_resolution: u32,
+) -> RenderGraphPlan {
     let mut builder = RenderGraphBuilder::new();
     let frame_color = builder
         .add_resource(ResourceDesc::external_texture(
@@ -1461,6 +1507,16 @@ fn build_graph(color_format: wgpu::TextureFormat, hdr: bool) -> RenderGraphPlan 
             TextureExtent::Target,
         ))
         .expect("frame graph: depth must be unique");
+    let shadow_map = builder
+        .add_resource(ResourceDesc::external_texture(
+            "shadow-map",
+            DEPTH_FORMAT,
+            TextureExtent::Fixed {
+                width: shadow_resolution,
+                height: shadow_resolution,
+            },
+        ))
+        .expect("frame graph: shadow-map must be unique");
     // Цель 3D-проходов: default — сам frame-color, HDR — offscreen текстура.
     let scene_color = if hdr {
         builder
@@ -1501,11 +1557,18 @@ fn build_graph(color_format: wgpu::TextureFormat, hdr: bool) -> RenderGraphPlan 
                 .write(scene_color),
         )
         .expect("frame graph: ships node");
+    // Depth-only CSM for the PBR cubes/spheres. The node is shared by both
+    // color paths and writes only its own depth array; the dispatch exits
+    // without a pass when the frame has no PBR draws.
+    builder
+        .add_node(RenderNode::new("shadow", FRAME_PASS_SHADOW).write(shadow_map))
+        .expect("frame graph: shadow node");
     builder
         .add_node(
             RenderNode::new("pbr", FRAME_PASS_PBR)
                 .read(scene_color)
                 .read(depth)
+                .read(shadow_map)
                 .write(scene_color)
                 .write(depth),
         )
@@ -2985,13 +3048,14 @@ fn depth_state() -> wgpu::DepthStencilState {
 mod tests {
     use super::*;
     use crate::render_graph::ResourceKind;
+    use crate::shadow::DEFAULT_SHADOW_RESOLUTION;
 
     #[test]
     fn frame_graph_matches_the_fixed_pass_order() {
-        let plan = build_frame_graph(OFFSCREEN_FORMAT);
+        let plan = build_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION);
 
         assert_eq!(
-            vec!["sky", "scene", "clouds", "ships", "pbr", "overlay"],
+            vec!["sky", "scene", "clouds", "ships", "shadow", "pbr", "overlay"],
             plan.ordered_names().collect::<Vec<_>>()
         );
         assert_eq!(
@@ -3000,6 +3064,7 @@ mod tests {
                 FRAME_PASS_SCENE,
                 FRAME_PASS_CLOUDS,
                 FRAME_PASS_SHIPS,
+                FRAME_PASS_SHADOW,
                 FRAME_PASS_PBR,
                 FRAME_PASS_OVERLAY,
             ],
@@ -3012,10 +3077,10 @@ mod tests {
     }
 
     #[test]
-    fn hdr_graph_inserts_tonemap_between_pbr_and_overlay() {
-        let plan = build_hdr_frame_graph(OFFSCREEN_FORMAT);
+    fn hdr_graph_inserts_tonemap_between_shadow_pbr_and_overlay() {
+        let plan = build_hdr_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION);
         assert_eq!(
-            vec!["sky", "scene", "clouds", "ships", "pbr", "tonemap", "overlay"],
+            vec!["sky", "scene", "clouds", "ships", "shadow", "pbr", "tonemap", "overlay"],
             plan.ordered_names().collect::<Vec<_>>()
         );
         assert_eq!(
@@ -3024,6 +3089,7 @@ mod tests {
                 FRAME_PASS_SCENE,
                 FRAME_PASS_CLOUDS,
                 FRAME_PASS_SHIPS,
+                FRAME_PASS_SHADOW,
                 FRAME_PASS_PBR,
                 FRAME_PASS_TONEMAP,
                 FRAME_PASS_OVERLAY,
@@ -3070,10 +3136,11 @@ mod tests {
     }
 
     #[test]
-    fn frame_graph_tracks_the_shared_color_and_depth_attachments() {
-        let plan = build_frame_graph(OFFSCREEN_FORMAT);
+    fn frame_graph_tracks_the_shared_color_depth_and_shadow_attachments() {
+        let plan = build_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION);
         let color = plan.resource_id("frame-color").expect("frame-color");
         let depth = plan.resource_id("depth").expect("depth");
+        let shadow_map = plan.resource_id("shadow-map").expect("shadow-map");
 
         assert!(!plan.resources()[color.index()].is_transient());
         assert!(plan.node_by_name("scene").unwrap().reads().contains(&color));
@@ -3083,9 +3150,20 @@ mod tests {
             .writes()
             .contains(&depth));
         assert!(plan.node_by_name("ships").unwrap().reads().contains(&depth));
+        let shadow = plan.node_by_name("shadow").expect("shadow node");
+        assert!(shadow.writes().contains(&shadow_map));
+        assert!(
+            !shadow.writes().contains(&color),
+            "the shadow pass must be depth-only"
+        );
+        assert!(
+            !shadow.writes().contains(&depth),
+            "the shadow pass owns its own depth array"
+        );
         let pbr = plan.node_by_name("pbr").expect("pbr node");
         assert!(pbr.reads().contains(&color));
         assert!(pbr.reads().contains(&depth));
+        assert!(pbr.reads().contains(&shadow_map));
         assert!(pbr.writes().contains(&color));
         assert!(pbr.writes().contains(&depth));
         assert!(plan
@@ -3094,14 +3172,46 @@ mod tests {
             .reads()
             .contains(&color));
 
-        // Интеграция пока не создаёт transient-целей: они появятся вместе
-        // с shadow map, HDR и post-processing.
+        assert_eq!(
+            ResourceKind::Texture {
+                format: DEPTH_FORMAT,
+                extent: TextureExtent::Fixed {
+                    width: DEFAULT_SHADOW_RESOLUTION,
+                    height: DEFAULT_SHADOW_RESOLUTION,
+                },
+            },
+            plan.resources()[shadow_map.index()].kind()
+        );
+
+        // Shadow map and HDR target are external (owned by the renderer);
+        // transient post-processing targets arrive with SSAO/bloom.
         assert_eq!(0, plan.transient_resources().count());
     }
 
     #[test]
+    fn shadow_node_runs_after_scene_and_ships_before_pbr() {
+        for plan in [
+            build_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION),
+            build_hdr_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION),
+        ] {
+            let names: Vec<&str> = plan.ordered_names().collect();
+            let shadow = names
+                .iter()
+                .position(|name| *name == "shadow")
+                .expect("shadow");
+            let ships = names
+                .iter()
+                .position(|name| *name == "ships")
+                .expect("ships");
+            let pbr = names.iter().position(|name| *name == "pbr").expect("pbr");
+            assert!(ships < shadow, "shadow follows the opaque scene/ships");
+            assert!(shadow < pbr, "pbr must sample the completed shadow map");
+        }
+    }
+
+    #[test]
     fn pbr_node_runs_after_opaque_scene_and_before_overlay() {
-        let plan = build_frame_graph(OFFSCREEN_FORMAT);
+        let plan = build_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION);
         let names: Vec<&str> = plan.ordered_names().collect();
         let pbr = names.iter().position(|name| *name == "pbr").expect("pbr");
         let ships = names

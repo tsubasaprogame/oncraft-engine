@@ -311,6 +311,44 @@ fn noop_renderer_draws_the_layered_sky_with_real_atlases() {
 }
 
 #[test]
+fn noop_renderer_builds_the_csm_pipeline_and_both_pbr_paths() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer with CSM");
+
+    let light = DirectionalLight::default();
+    let draws = vec![
+        // Broad floor plus a floating occluder: the shadow pass has real
+        // geometry to write in every cascade.
+        PbrDraw::cube(
+            Mat4::from_translation(Vec3::new(0.0, -2.0, 0.0))
+                * Mat4::from_scale(Vec3::new(12.0, 1.0, 12.0)),
+            Material::default(),
+        ),
+        PbrDraw::cube(
+            Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0)) * Mat4::from_scale(Vec3::splat(3.0)),
+            Material::new([0.9, 0.55, 0.2, 1.0], 0.0, 0.45, [0.0; 3]),
+        ),
+    ];
+    let with_shadows = PbrFrame::with_draws(light, draws);
+    let without_shadows = with_shadows.clone().without_shadows();
+
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &with_shadows)
+        .expect("sRGB frame with CSM");
+    renderer
+        .render_with_pbr_hdr(&frame(vec![]), &view(320, 200), &with_shadows)
+        .expect("HDR frame with CSM");
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &without_shadows)
+        .expect("sRGB frame with CSM disabled");
+
+    // An empty frame must not dispatch the shadow pass or touch the PBR path.
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &PbrFrame::default())
+        .expect("empty PBR frame with CSM node present");
+}
+
+#[test]
 fn noop_renderer_survives_resize_and_growth() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 64, 64)
         .expect("noop renderer");

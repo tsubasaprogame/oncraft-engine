@@ -20,6 +20,7 @@ pub mod pbr;
 pub mod render_graph;
 pub mod renderer;
 pub mod scene;
+pub mod shadow;
 pub mod sky;
 pub mod sprite_batch;
 pub mod text;
@@ -57,6 +58,10 @@ pub use render_graph::{
 };
 pub use renderer::{RenderLifecycle, WgpuRenderer};
 pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
+pub use shadow::{
+    practical_splits, CsmFrame, CsmSettings, CASCADE_COUNT, DEFAULT_DEPTH_BIAS,
+    DEFAULT_SHADOW_RESOLUTION, DEFAULT_SPLIT_LAMBDA,
+};
 pub use sky::SkyUniform;
 pub use sprite_batch::{
     as_bytes as sprite_bytes, AtlasId, PixelRect, SpriteBatch, SpriteBatches, SpriteDrawBatch,

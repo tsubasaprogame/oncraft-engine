@@ -1,12 +1,17 @@
 //! PBR baseline: Cook-Torrance GGX metallic/roughness, Schlick Fresnel and
-//! Smith geometry, one directional light and linear ambient.
+//! Smith geometry, one directional light, linear ambient and CSM shadows.
 //!
 //! Material base colours arrive linear. If the material is still sRGB-encoded
 //! (`params.z` = 1), the fragment shader decodes it exactly once with
 //! `srgb_to_linear`. The shader always outputs linear radiance; the default
 //! `Rgba8UnormSrgb` target performs the final sRGB encode when the subresource
-//! is written. The default path clips HDR values by design; the opt-in HDR
-//! path renders this output into `Rgba16Float` and applies an ACES tonemap.
+//! is written. The opt-in HDR path renders this output into `Rgba16Float` and
+//! applies an ACES tonemap. Both paths use the same shadow bind group.
+//!
+//! Shadows: the frame uniform carries four light view-projections and their
+//! view-space split distances. The fragment picks a cascade by linear view
+//! depth, projects into the layered depth map and averages a 3×3 comparison
+//! PCF. Only direct light is attenuated; ambient and emissive are untouched.
 
 struct FrameUniforms {
     view_proj: mat4x4<f32>,
@@ -14,10 +19,20 @@ struct FrameUniforms {
     light_direction: vec4<f32>,
     light_color: vec4<f32>,
     ambient: vec4<f32>,
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    // x texel UV, y compare bias, z reserved, w cascade count.
+    shadow_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
 var<uniform> frame: FrameUniforms;
+
+@group(0) @binding(1)
+var shadow_map: texture_depth_2d_array;
+
+@group(0) @binding(2)
+var shadow_sampler: sampler_comparison;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -112,6 +127,70 @@ fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(one_minus_cos, 5.0);
 }
 
+/// Cascade whose far split is the first one beyond `view_depth`.
+///
+/// Returns -1 when shadows are disabled. Unused uniform slots repeat `far`, so
+/// the fallback to the last active cascade is always valid.
+fn shadow_cascade(view_depth: f32) -> i32 {
+    let count = i32(frame.shadow_params.w);
+    if (count <= 0) {
+        return -1;
+    }
+    var cascade = count - 1;
+    for (var i = 0; i < 4; i = i + 1) {
+        if (i < count && view_depth < frame.cascade_splits[i]) {
+            cascade = i;
+            break;
+        }
+    }
+    return cascade;
+}
+
+/// 3x3 comparison PCF at one world position.
+///
+/// Front-face culling in the depth pass stores back faces; the receiver bias
+/// below handles thin/open geometry and grazing light. A point outside the
+/// cascade is treated as fully lit so the map edge never darkens the frame.
+fn shadow_visibility(world: vec3<f32>, n_dot_l: f32) -> f32 {
+    let count = i32(frame.shadow_params.w);
+    if (count <= 0) {
+        return 1.0;
+    }
+    // `w` of a DirectX/WebGPU perspective clip position is linear view depth.
+    let view_clip = frame.view_proj * vec4<f32>(world, 1.0);
+    let cascade = shadow_cascade(view_clip.w);
+    if (cascade < 0) {
+        return 1.0;
+    }
+    let light_clip = frame.light_view_proj[cascade] * vec4<f32>(world, 1.0);
+    if (light_clip.w <= 1e-6) {
+        return 1.0;
+    }
+    let ndc = light_clip.xyz / light_clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return 1.0;
+    }
+    let texel = frame.shadow_params.x;
+    let slope = clamp(1.0 - n_dot_l, 0.0, 1.0);
+    let bias = frame.shadow_params.y * (1.0 + 2.0 * slope);
+    let reference = ndc.z - bias;
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            sum = sum + textureSampleCompare(
+                shadow_map,
+                shadow_sampler,
+                uv + offset,
+                cascade,
+                reference,
+            );
+        }
+    }
+    return sum / 9.0;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Linear material colour; decode only when the CPU marked it as sRGB.
@@ -152,11 +231,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Energy not reflected specularly is available for diffuse.
     let diffuse_weight = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
     let radiance = frame.light_color.rgb;
-    let direct = (diffuse_weight * albedo / PI + specular) * radiance * n_dot_l;
+    let visibility = shadow_visibility(input.world, n_dot_l);
+    let direct = (diffuse_weight * albedo / PI + specular) * radiance * n_dot_l * visibility;
     let ambient = albedo * frame.ambient.rgb;
     let color = direct + ambient + max(input.emissive.rgb, vec3<f32>(0.0));
 
     // Linear output. The sRGB target decides the final encoding; an HDR target
-    // plus ACES tonemap is the documented next step.
+    // plus ACES tonemap is the opt-in path. Both use the same shadow lookup.
     return vec4<f32>(color, 1.0);
 }

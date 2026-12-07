@@ -13,22 +13,23 @@
 //! ## Lighting
 //!
 //! One directional light (linear colour, intensity, unit direction toward the
-//! light) plus a constant linear ambient term. This is the analytic baseline
-//! before IBL, CSM and HDR post-processing.
+//! light) plus a constant linear ambient term. The frame uniform also carries
+//! four CSM light matrices and split distances; `pbr.wgsl` samples the
+//! layered depth map with a 3×3 comparison-sampler PCF. Directional light is
+//! attenuated by that visibility; ambient and emissive stay unshadowed.
 //!
 //! ## Exact next step
 //!
-//! The opt-in HDR path now exists in `renderer.rs`: the 3D passes render into
-//! an `Rgba16Float` target and a fullscreen ACES tonemap writes `frame-color`.
-//! The default sRGB path still clips values above one by design. Next is CSM
-//! (shadow map, light view-projection in `PbrFrameUniform`, PCF), which shares
-//! the frame uniform and graph with HDR.
+//! The opt-in HDR path and CSM now share the frame uniform and graph. Next is
+//! IBL (irradiance + prefiltered specular probes), then SSAO/bloom; CSM quality
+//! still needs bias tuning against real terrain geometry.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
 use crate::renderer::DEPTH_FORMAT;
 use crate::scene::{self, Vertex, VERTEX_BYTES};
+use crate::shadow::{CsmFrame, ShadowRenderer, CASCADE_COUNT};
 
 /// One directional light for the PBR baseline.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,7 +201,10 @@ impl Default for MaterialUniform {
     }
 }
 
-/// Per-frame PBR uniform: camera, one directional light and ambient.
+/// Per-frame PBR uniform: camera, one directional light, ambient and CSM.
+///
+/// Existing fields keep their offsets. Shadow data is appended:
+/// `light_view_proj` at 128, `cascade_splits` at 384, `shadow_params` at 400.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct PbrFrameUniform {
@@ -213,10 +217,17 @@ pub struct PbrFrameUniform {
     pub light_color: [f32; 4],
     /// Linear RGB ambient irradiance, `w` unused.
     pub ambient: [f32; 4],
+    /// Light view-projection per cascade, columns of each matrix.
+    pub light_view_proj: [[[f32; 4]; 4]; CASCADE_COUNT],
+    /// Far view-space distance of each cascade, `w` unused.
+    pub cascade_splits: [f32; 4],
+    /// `x` shadow texel in UV, `y` compare bias, `z` reserved,
+    /// `w` active cascade count (`0` disables sampling).
+    pub shadow_params: [f32; 4],
 }
 
 impl PbrFrameUniform {
-    /// Pack the view and lighting for one frame.
+    /// Pack the view and lighting for one frame without shadows.
     pub fn new(view_proj: Mat4, eye: Vec3, light: &DirectionalLight) -> Self {
         let direction = light.unit_direction();
         let intensity = light.intensity.max(0.0);
@@ -236,7 +247,25 @@ impl PbrFrameUniform {
                 light.ambient[2].max(0.0),
                 0.0,
             ],
+            light_view_proj: [Mat4::IDENTITY.to_cols_array_2d(); CASCADE_COUNT],
+            cascade_splits: [0.0; 4],
+            shadow_params: [0.0; 4],
         }
+    }
+
+    /// Pack the same frame plus the cascades used by `pbr.wgsl`.
+    pub fn with_csm(view_proj: Mat4, eye: Vec3, light: &DirectionalLight, csm: &CsmFrame) -> Self {
+        let mut uniform = Self::new(view_proj, eye, light);
+        for (target, matrix) in uniform
+            .light_view_proj
+            .iter_mut()
+            .zip(csm.light_view_proj.iter())
+        {
+            *target = matrix.to_cols_array_2d();
+        }
+        uniform.cascade_splits = csm.splits;
+        uniform.shadow_params = [csm.texel_uv, csm.depth_bias, 0.0, csm.cascade_count as f32];
+        uniform
     }
 }
 
@@ -283,10 +312,23 @@ impl PbrDraw {
 
 /// One frame of PBR content. The renderer draws nothing when `draws` is empty,
 /// so callers that do not use PBR keep the existing frame path untouched.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PbrFrame {
     pub light: DirectionalLight,
     pub draws: Vec<PbrDraw>,
+    /// Render the CSM depth pass and sample it in the PBR shader. Disable it
+    /// for A/B probes or debug views; an empty frame is always a no-op.
+    pub shadows: bool,
+}
+
+impl Default for PbrFrame {
+    fn default() -> Self {
+        Self {
+            light: DirectionalLight::default(),
+            draws: Vec::new(),
+            shadows: true,
+        }
+    }
 }
 
 impl PbrFrame {
@@ -294,11 +336,27 @@ impl PbrFrame {
         Self {
             light,
             draws: Vec::new(),
+            shadows: true,
         }
     }
 
     pub fn with_draws(light: DirectionalLight, draws: Vec<PbrDraw>) -> Self {
-        Self { light, draws }
+        Self {
+            light,
+            draws,
+            shadows: true,
+        }
+    }
+
+    /// Turn CSM sampling on or off for this frame.
+    pub fn with_shadows(mut self, enabled: bool) -> Self {
+        self.shadows = enabled;
+        self
+    }
+
+    /// Shorthand for [`Self::with_shadows`] with `false`.
+    pub fn without_shadows(self) -> Self {
+        self.with_shadows(false)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -421,7 +479,7 @@ const PBR_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
     },
 ];
 
-fn pbr_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+pub(crate) fn pbr_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: VERTEX_BYTES as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -429,7 +487,7 @@ fn pbr_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
-fn pbr_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+pub(crate) fn pbr_instance_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: PBR_INSTANCE_BYTES as u64,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -622,6 +680,7 @@ impl PbrRenderer {
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
         hdr_color_format: wgpu::TextureFormat,
+        shadow: &ShadowRenderer,
     ) -> Self {
         let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-pbr-frame-uniform"),
@@ -631,24 +690,52 @@ impl PbrRenderer {
         });
         let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("oncraft-pbr-frame-bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
         });
         let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("oncraft-pbr-frame-bg"),
             layout: &frame_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_uniform.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(shadow.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(shadow.sampler()),
+                },
+            ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-pbr-layout"),
@@ -717,12 +804,18 @@ impl PbrRenderer {
         view_proj: Mat4,
         eye: Vec3,
         frame: &PbrFrame,
+        csm: Option<&CsmFrame>,
     ) {
         if frame.draws.is_empty() {
             self.clear();
             return;
         }
-        let uniform = PbrFrameUniform::new(view_proj, eye, &frame.light);
+        let uniform = match csm {
+            Some(csm) if frame.shadows => {
+                PbrFrameUniform::with_csm(view_proj, eye, &frame.light, csm)
+            }
+            _ => PbrFrameUniform::new(view_proj, eye, &frame.light),
+        };
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
         let mut cube = Vec::new();
         let mut sphere = Vec::new();
@@ -803,6 +896,55 @@ impl PbrRenderer {
             pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
         }
     }
+
+    /// Encode one depth-only pass per active cascade using the light matrices
+    /// prepared for this frame. Reuses the PBR mesh and instance buffers; the
+    /// caller must have uploaded them with [`Self::prepare`].
+    pub(crate) fn encode_shadow(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        shadow: &ShadowRenderer,
+        frame: &CsmFrame,
+    ) {
+        if frame.cascade_count == 0 {
+            return;
+        }
+        for cascade in 0..frame.cascade_count as usize {
+            let (Some(depth_view), Some(bind_group)) = (
+                shadow.layer_view(cascade),
+                shadow.cascade_bind_group(cascade),
+            ) else {
+                continue;
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("oncraft-shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(shadow.pipeline());
+            pass.set_bind_group(0, bind_group, &[]);
+            if self.cube_count > 0 {
+                pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
+                pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
+                pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
+            }
+            if self.sphere_count > 0 {
+                pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
+                pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
+                pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -858,14 +1000,17 @@ mod tests {
     }
 
     #[test]
-    fn frame_uniform_packs_camera_light_and_ambient() {
-        assert_eq!(128, std::mem::size_of::<PbrFrameUniform>());
+    fn frame_uniform_packs_camera_light_ambient_and_csm_slots() {
+        assert_eq!(416, std::mem::size_of::<PbrFrameUniform>());
         assert_eq!(16, std::mem::align_of::<PbrFrameUniform>());
         assert_eq!(0, std::mem::offset_of!(PbrFrameUniform, view_proj));
         assert_eq!(64, std::mem::offset_of!(PbrFrameUniform, camera_position));
         assert_eq!(80, std::mem::offset_of!(PbrFrameUniform, light_direction));
         assert_eq!(96, std::mem::offset_of!(PbrFrameUniform, light_color));
         assert_eq!(112, std::mem::offset_of!(PbrFrameUniform, ambient));
+        assert_eq!(128, std::mem::offset_of!(PbrFrameUniform, light_view_proj));
+        assert_eq!(384, std::mem::offset_of!(PbrFrameUniform, cascade_splits));
+        assert_eq!(400, std::mem::offset_of!(PbrFrameUniform, shadow_params));
 
         let light = DirectionalLight {
             direction: [0.0, 2.0, 0.0],
@@ -878,6 +1023,35 @@ mod tests {
         assert_eq!([2.0, 1.0, 0.5, 0.0], packed.light_color);
         assert_eq!([0.1, 0.2, 0.3, 0.0], packed.ambient);
         assert_eq!([1.0, 2.0, 3.0, 1.0], packed.camera_position);
+        // `new` is the no-shadow packing: the shader sees cascade count 0.
+        assert_eq!([0.0; 4], packed.cascade_splits);
+        assert_eq!([0.0; 4], packed.shadow_params);
+    }
+
+    #[test]
+    fn frame_uniform_appends_csm_fields_without_moving_existing_ones() {
+        let csm = CsmFrame {
+            light_view_proj: std::array::from_fn(|index| {
+                Mat4::from_translation(Vec3::splat(index as f32))
+            }),
+            splits: [10.0, 20.0, 40.0, 80.0],
+            texel_uv: 1.0 / 2048.0,
+            depth_bias: 0.002,
+            cascade_count: 4,
+        };
+        let packed = PbrFrameUniform::with_csm(
+            Mat4::IDENTITY,
+            Vec3::ZERO,
+            &DirectionalLight::default(),
+            &csm,
+        );
+        assert_eq!(
+            Mat4::from_translation(Vec3::splat(2.0)).to_cols_array_2d(),
+            packed.light_view_proj[2]
+        );
+        assert_eq!([10.0, 20.0, 40.0, 80.0], packed.cascade_splits);
+        assert_eq!([1.0 / 2048.0, 0.002, 0.0, 4.0], packed.shadow_params);
+        assert_eq!(416, std::mem::size_of_val(&packed));
     }
 
     #[test]
@@ -889,6 +1063,14 @@ mod tests {
         let direction = light.unit_direction();
         let expected = Vec3::from(DirectionalLight::DEFAULT_DIRECTION).normalize();
         assert!((direction - expected).length() < 1e-6);
+    }
+
+    #[test]
+    fn pbr_frames_enable_shadows_by_default_and_allow_an_ab_toggle() {
+        assert!(PbrFrame::default().shadows);
+        assert!(PbrFrame::new(DirectionalLight::default()).shadows);
+        assert!(!PbrFrame::default().without_shadows().shadows);
+        assert!(!PbrFrame::default().with_shadows(false).shadows);
     }
 
     #[test]

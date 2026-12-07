@@ -17,6 +17,8 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 enum Kind {
     /// `vs_main` + `fs_main`.
     Fullscreen,
+    /// Только `vs_main`: depth-only проход без фрагментного шейдера.
+    VertexOnly,
     /// `bake` (compute).
     Compute,
 }
@@ -78,6 +80,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         "pbr",
         include_str!("../src/shaders/pbr.wgsl"),
         Kind::Fullscreen,
+    ),
+    (
+        // Depth-only CSM pass: no fragment stage.
+        "shadow",
+        include_str!("../src/shaders/shadow.wgsl"),
+        Kind::VertexOnly,
     ),
     (
         "tonemap",
@@ -164,6 +172,19 @@ fn every_shader_has_the_expected_entry_points() {
                 });
                 assert!(vertex, "{name}.wgsl lacks vs_main vertex entry point");
                 assert!(fragment, "{name}.wgsl lacks fs_main fragment entry point");
+            }
+            Kind::VertexOnly => {
+                let vertex = module.entry_points.iter().any(|entry| {
+                    entry.name == "vs_main" && entry.stage == naga::ShaderStage::Vertex
+                });
+                assert!(vertex, "{name}.wgsl lacks vs_main vertex entry point");
+                assert!(
+                    module
+                        .entry_points
+                        .iter()
+                        .all(|entry| entry.stage == naga::ShaderStage::Vertex),
+                    "{name}.wgsl is depth-only and must not add a fragment stage"
+                );
             }
             Kind::Compute => {
                 let compute = module
