@@ -26,6 +26,7 @@
 
 | Документ | Роль |
 |---|---|
+| [ENGINE-PROGRAM.md](ENGINE-PROGRAM.md) | Программа движка: Crysis/FlatOut 2/Morrowind/Space Rangers/Battlefield, workstreams и бюджеты |
 | [ENGINE-REFERENCE-BEVY-GODOT.md](ENGINE-REFERENCE-BEVY-GODOT.md) | Референс уровня движка: Bevy/Godot → Kotlin + Rust, границы и дорожная карта |
 | [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | Объём 1.0 и Playable Slice |
 | [ROADMAP.md](ROADMAP.md) | Общие приоритеты; датированные аудиты сохранены внутри |
