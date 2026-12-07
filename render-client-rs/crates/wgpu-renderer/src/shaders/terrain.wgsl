@@ -1,7 +1,9 @@
 // Terrain splat shading for the first GPU terrain slice.
 //
-// Vertex positions are already camera-relative metres; `view_proj` has its eye
-// at the origin. The shader never reconstructs a world-space position, so a
+// Vertex positions are chunk-local metres. Each draw supplies a camera-relative
+// translation (chunk origin minus camera origin) as an instance attribute; the
+// vertex shader adds it before applying the camera-relative view-projection.
+// The shader never reconstructs an absolute world-space f32 position, so a
 // 16 km world does not lose precision in the vertex stage.
 //
 // Lighting is deliberately simple: the same directional light and ambient
@@ -33,6 +35,7 @@ struct VertexInput {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) splat: vec4<f32>,
+    @location(4) translation: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -46,11 +49,12 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.clip_position = terrain.view_proj * vec4<f32>(input.position, 1.0);
+    let relative_position = input.position + input.translation.xyz;
+    output.clip_position = terrain.view_proj * vec4<f32>(relative_position, 1.0);
     output.normal = input.normal;
     output.uv = input.uv * terrain.params.y;
     output.splat = max(input.splat, vec4<f32>(0.0));
-    output.relative_position = input.position;
+    output.relative_position = relative_position;
     return output;
 }
 

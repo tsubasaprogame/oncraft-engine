@@ -1,4 +1,4 @@
-//! GPU terrain path: CPU terrain meshes uploaded as camera-relative meters.
+//! GPU terrain path: CPU terrain meshes uploaded as chunk-local meters.
 //!
 //! This is the first terrain slice. It consumes [`oncraft_client_core::terrain`]
 //! chunks and draws them with one directional light, an ambient term and four
@@ -9,18 +9,25 @@
 //!
 //! Terrain core works in metres and returns world-space positions (`f32`).
 //! At a 16 km world edge a world-space `f32` already has ~2 mm resolution and
-//! can visibly jitter. Every vertex is therefore converted on the CPU with
-//! `f64`:
+//! can visibly jitter. Vertices are therefore stored **chunk-local** and each
+//! chunk draw carries a camera-relative translation computed in `f64`:
 //!
 //! ```text
-//! relative_f32 = (vertex_world_f32 as f64 - camera_origin_f64) as f32
+//! local_f32      = (vertex_world_f32 as f64 - chunk_origin_f64) as f32
+//! translation    = (chunk_origin_f64 - camera_origin_f64) as f32
+//! render_position = local_f32 + translation
 //! ```
+//!
+//! The subtraction happens before any `f32` rounding, so a vertex 100 m from
+//! the camera keeps centimetre precision even when the absolute world position
+//! is 16 km. Mesh buffers depend only on `(chunk, lod)`, not on the camera, so
+//! moving the camera updates one small instance translation per draw instead
+//! of rebuilding every terrain mesh.
 //!
 //! [`TerrainFrame::view_proj`] must be the camera-relative view-projection
 //! (the view matrix has its eye at the origin), not the space-scene matrix.
-//! [`TerrainFrame::camera_origin`] is used only for this subtraction and for
-//! the shader's height hint; positions never lose centimetre precision before
-//! they become `f32`.
+//! [`TerrainFrame::camera_origin`] is used for the per-draw translation and for
+//! the shader's height hint.
 //!
 //! This slice does **not** migrate the live space scene from `MAP_TO_WORLD`
 //! arbitrary units to metres. That is a separate step described in
@@ -38,12 +45,13 @@
 //!
 //! GPU meshes are cached by [`TerrainCacheKey`] = `(chunk_x, chunk_z, lod)`.
 //! A cached mesh is reused while the selected LOD is unchanged; a LOD change
-//! produces a new key and therefore a rebuild. The cache is an LRU bounded by
-//! [`DEFAULT_TERRAIN_CACHE_MESHES`]. Entries used by the current frame are
-//! never evicted; if a single frame exceeds the budget the cache is allowed to
-//! grow for that frame and is trimmed on the next prepare. The cache assumes
-//! one stable [`Terrain`]; changing the heightmap requires
-//! [`crate::WgpuRenderer::clear_terrain_cache`].
+//! produces a new key and therefore a rebuild. Camera movement does not
+//! invalidate the cache: the per-draw translation is refreshed every frame.
+//! The cache is an LRU bounded by [`DEFAULT_TERRAIN_CACHE_MESHES`]. Entries
+//! used by the current frame are never evicted; if a single frame exceeds the
+//! budget the cache is allowed to grow for that frame and is trimmed on the
+//! next prepare. The cache assumes one stable [`Terrain`]; changing the
+//! heightmap requires [`crate::WgpuRenderer::clear_terrain_cache`].
 //!
 //! ## Lighting
 //!
@@ -69,17 +77,21 @@ use crate::renderer::DEPTH_FORMAT;
 /// vertex spans exactly three `vec4` rows.
 pub const TERRAIN_VERTEX_BYTES: usize = 48;
 
+/// Bytes per per-draw terrain instance (one translation vector).
+pub const TERRAIN_INSTANCE_BYTES: usize = 16;
+
 /// Default number of terrain chunk draws per frame.
 pub const DEFAULT_MAX_TERRAIN_CHUNKS: usize = 128;
 
 /// Default number of GPU meshes kept in the terrain cache.
 pub const DEFAULT_TERRAIN_CACHE_MESHES: usize = 256;
 
-/// One packed terrain vertex. Positions are already camera-relative metres.
+/// One packed terrain vertex. Positions are chunk-local metres; the per-draw
+/// instance translation maps them into camera-relative space.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct TerrainVertex {
-    /// Camera-relative world position in metres.
+    /// Chunk-local position in metres.
     pub position: [f32; 3],
     /// Unit surface normal in world space.
     pub normal: [f32; 3],
@@ -87,6 +99,14 @@ pub struct TerrainVertex {
     pub uv: [f32; 2],
     /// Splat weights: sand, grass, rock, snow. Sums to one.
     pub splat: [f32; 4],
+}
+
+/// Per-draw translation from chunk-local metres to camera-relative metres.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct TerrainInstance {
+    /// `xyz` = chunk origin minus camera origin in metres, `w` unused.
+    pub translation: [f32; 4],
 }
 
 const TERRAIN_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
@@ -112,11 +132,25 @@ const TERRAIN_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
     },
 ];
 
+const TERRAIN_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 1] = [wgpu::VertexAttribute {
+    format: wgpu::VertexFormat::Float32x4,
+    offset: 0,
+    shader_location: 4,
+}];
+
 fn terrain_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: TERRAIN_VERTEX_BYTES as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &TERRAIN_VERTEX_ATTRIBUTES,
+    }
+}
+
+fn terrain_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: TERRAIN_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &TERRAIN_INSTANCE_ATTRIBUTES,
     }
 }
 
@@ -596,10 +630,14 @@ impl TerrainCacheKey {
 }
 
 /// One chunk draw selected for this frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainDrawPlan {
     pub chunk: TerrainChunk,
     pub lod: u32,
+    /// World-space chunk bounds. The renderer subtracts the chunk origin for
+    /// vertex packing and computes the per-draw camera-relative translation
+    /// from the same origin.
+    pub bounds: ChunkBounds,
 }
 
 impl TerrainDrawPlan {
@@ -653,13 +691,13 @@ impl TerrainLodState {
         }
         let config = frame.terrain.config();
         let max_lod = frame.max_lod.min(config.max_lod());
-        let mut candidates: Vec<(f32, TerrainChunk, u32)> = Vec::new();
+        let mut candidates: Vec<(f32, TerrainChunk, u32, ChunkBounds)> = Vec::new();
 
         for chunk in frame.terrain.chunks() {
+            let Some(bounds) = chunk.bounds(config) else {
+                continue;
+            };
             if let Some(frustum) = frame.frustum {
-                let Some(bounds) = chunk.bounds(config) else {
-                    continue;
-                };
                 let (min, max) = relative_chunk_bounds(bounds, frame.camera_origin);
                 if !frustum.contains_aabb(min, max) {
                     continue;
@@ -673,7 +711,7 @@ impl TerrainLodState {
             let distance = chunk
                 .distance_to(config, frame.lod_camera.position)
                 .unwrap_or(f32::INFINITY);
-            candidates.push((distance, chunk, lod));
+            candidates.push((distance, chunk, lod, bounds));
         }
 
         candidates.sort_by(|left, right| {
@@ -685,9 +723,9 @@ impl TerrainLodState {
         candidates.truncate(frame.max_chunks);
 
         let mut plans = Vec::with_capacity(candidates.len());
-        for (_, chunk, lod) in candidates {
+        for (_, chunk, lod, bounds) in candidates {
             self.previous.insert((chunk.x, chunk.z), lod);
-            plans.push(TerrainDrawPlan { chunk, lod });
+            plans.push(TerrainDrawPlan { chunk, lod, bounds });
         }
         plans
     }
@@ -721,16 +759,43 @@ pub fn camera_relative_position(world: Vec3, camera_origin: [f64; 3]) -> [f32; 3
     ]
 }
 
-/// Pack a CPU terrain mesh into GPU vertices.
+/// Convert one terrain world position to chunk-local `f32` metres.
+///
+/// The subtraction is done in `f64`; the result stays small (one chunk) and is
+/// independent of the camera, so the GPU mesh can be cached across camera
+/// movement.
+pub fn chunk_local_position(world: Vec3, chunk_origin: [f64; 3]) -> [f32; 3] {
+    [
+        (f64::from(world.x) - chunk_origin[0]) as f32,
+        (f64::from(world.y) - chunk_origin[1]) as f32,
+        (f64::from(world.z) - chunk_origin[2]) as f32,
+    ]
+}
+
+/// Per-draw translation from chunk-local metres to camera-relative metres.
+///
+/// Both origins are world-space metres; the subtraction is `f64` and only the
+/// small camera-relative result is rounded to `f32`.
+pub fn chunk_instance_translation(chunk_origin: [f64; 3], camera_origin: [f64; 3]) -> [f32; 4] {
+    [
+        (chunk_origin[0] - camera_origin[0]) as f32,
+        (chunk_origin[1] - camera_origin[1]) as f32,
+        (chunk_origin[2] - camera_origin[2]) as f32,
+        0.0,
+    ]
+}
+
+/// Pack a CPU terrain mesh into chunk-local GPU vertices.
 ///
 /// Splat weights are derived from the same height/slope rule as
 /// [`Terrain::splat_at`], using the already-generated sample and normal so the
 /// packing does not sample the heightmap a second time. Positions are
-/// converted with [`camera_relative_position`].
+/// converted with [`chunk_local_position`]; the per-draw translation is added
+/// in the vertex shader each frame.
 pub fn pack_terrain_vertices(
     mesh: &TerrainMesh,
     terrain: &Terrain,
-    camera_origin: [f64; 3],
+    chunk_origin: [f64; 3],
 ) -> Vec<TerrainVertex> {
     let height_scale = terrain.config().height_scale.max(f32::MIN_POSITIVE);
     mesh.positions
@@ -743,13 +808,37 @@ pub fn pack_terrain_vertices(
             let slope01 = (1.0 - normal.y.clamp(-1.0, 1.0)).clamp(0.0, 1.0);
             let splat = SplatWeights::from_height_slope(height01, slope01).weights();
             TerrainVertex {
-                position: camera_relative_position(*position, camera_origin),
+                position: chunk_local_position(*position, chunk_origin),
                 normal: normal.to_array(),
                 uv: uv.to_array(),
                 splat,
             }
         })
         .collect()
+}
+
+fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    let size = (capacity.max(1) * TERRAIN_INSTANCE_BYTES) as u64;
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-terrain-instances"),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn ensure_instance_capacity(
+    device: &wgpu::Device,
+    buffer: &mut wgpu::Buffer,
+    capacity: &mut usize,
+    needed: usize,
+) {
+    if needed <= *capacity {
+        return;
+    }
+    let new_capacity = needed.next_power_of_two().max(DEFAULT_MAX_TERRAIN_CHUNKS);
+    *buffer = create_instance_buffer(device, new_capacity);
+    *capacity = new_capacity;
 }
 
 fn create_terrain_pipeline(
@@ -766,7 +855,10 @@ fn create_terrain_pipeline(
             module: shader,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(terrain_vertex_layout())],
+            buffers: &[
+                Some(terrain_vertex_layout()),
+                Some(terrain_instance_layout()),
+            ],
         },
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
@@ -808,6 +900,8 @@ struct GpuTerrainMesh {
 struct TerrainDraw {
     key: TerrainCacheKey,
     index_count: u32,
+    /// Chunk origin minus camera origin, refreshed every frame.
+    translation: [f32; 4],
 }
 
 /// GPU part of terrain: pipelines, frame uniform, bounded mesh cache and the
@@ -822,6 +916,9 @@ pub(crate) struct TerrainRenderer {
     cache_limit: usize,
     lod_state: TerrainLodState,
     draws: Vec<TerrainDraw>,
+    /// Per-draw translations, one `vec4` per selected chunk.
+    instance_buffer: wgpu::Buffer,
+    instance_capacity: usize,
     generation: u64,
     build_count: u64,
 }
@@ -891,6 +988,8 @@ impl TerrainRenderer {
             0,
             bytemuck::bytes_of(&TerrainFrameUniform::default()),
         );
+        let instance_capacity = DEFAULT_MAX_TERRAIN_CHUNKS;
+        let instance_buffer = create_instance_buffer(device, instance_capacity);
 
         Self {
             frame_uniform,
@@ -901,6 +1000,8 @@ impl TerrainRenderer {
             cache_limit: DEFAULT_TERRAIN_CACHE_MESHES,
             lod_state: TerrainLodState::new(),
             draws: Vec::new(),
+            instance_buffer,
+            instance_capacity,
             generation: 0,
             build_count: 0,
         }
@@ -963,6 +1064,11 @@ impl TerrainRenderer {
 
         for plan in plans {
             let key = plan.cache_key();
+            let chunk_origin = [
+                f64::from(plan.bounds.min_x),
+                f64::from(plan.bounds.min_y),
+                f64::from(plan.bounds.min_z),
+            ];
             let index_count = if let Some(mesh) = self.cache.get_mut(&key) {
                 mesh.last_used = generation;
                 mesh.index_count
@@ -975,7 +1081,7 @@ impl TerrainRenderer {
                         source,
                     }
                 })?;
-                let vertices = pack_terrain_vertices(&mesh, frame.terrain, frame.camera_origin);
+                let vertices = pack_terrain_vertices(&mesh, frame.terrain, chunk_origin);
                 let index_count = mesh.indices.len() as u32;
                 let label = format!(
                     "oncraft-terrain-{}-{}-lod{}",
@@ -1011,7 +1117,29 @@ impl TerrainRenderer {
                 self.build_count = self.build_count.saturating_add(1);
                 index_count
             };
-            self.draws.push(TerrainDraw { key, index_count });
+            let translation = chunk_instance_translation(chunk_origin, frame.camera_origin);
+            self.draws.push(TerrainDraw {
+                key,
+                index_count,
+                translation,
+            });
+        }
+
+        ensure_instance_capacity(
+            device,
+            &mut self.instance_buffer,
+            &mut self.instance_capacity,
+            self.draws.len(),
+        );
+        let instances: Vec<TerrainInstance> = self
+            .draws
+            .iter()
+            .map(|draw| TerrainInstance {
+                translation: draw.translation,
+            })
+            .collect();
+        if !instances.is_empty() {
+            queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
         }
 
         self.evict();
@@ -1081,13 +1209,15 @@ impl TerrainRenderer {
             &self.pipeline
         });
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
-        for draw in &self.draws {
+        pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+        for (index, draw) in self.draws.iter().enumerate() {
             let Some(mesh) = self.cache.get(&draw.key) else {
                 continue;
             };
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..draw.index_count, 0, 0..1);
+            let instance = index as u32;
+            pass.draw_indexed(0..draw.index_count, 0, instance..instance + 1);
         }
     }
 }
@@ -1138,6 +1268,16 @@ mod tests {
             .map(|attribute| attribute.shader_location)
             .collect();
         assert_eq!(vec![0, 1, 2, 3], locations);
+
+        assert_eq!(16, std::mem::size_of::<TerrainInstance>());
+        assert_eq!(16, std::mem::align_of::<TerrainInstance>());
+        assert_eq!(0, std::mem::offset_of!(TerrainInstance, translation));
+        let instance_layout = terrain_instance_layout();
+        assert_eq!(TERRAIN_INSTANCE_BYTES as u64, instance_layout.array_stride);
+        assert_eq!(wgpu::VertexStepMode::Instance, instance_layout.step_mode);
+        assert_eq!(1, instance_layout.attributes.len());
+        assert_eq!(4, instance_layout.attributes[0].shader_location);
+        assert_eq!(0, instance_layout.attributes[0].offset);
     }
 
     #[test]
@@ -1178,8 +1318,14 @@ mod tests {
     fn mesh_counts_are_preserved_when_packing() {
         let terrain = test_terrain();
         let chunk = terrain.chunk(1, 2).unwrap();
+        let bounds = chunk.bounds(terrain.config()).unwrap();
         let mesh = terrain.mesh(chunk, 0).unwrap();
-        let vertices = pack_terrain_vertices(&mesh, &terrain, [0.0, 0.0, 0.0]);
+        let origin = [
+            f64::from(bounds.min_x),
+            f64::from(bounds.min_y),
+            f64::from(bounds.min_z),
+        ];
+        let vertices = pack_terrain_vertices(&mesh, &terrain, origin);
 
         assert_eq!(mesh.vertex_count(), vertices.len());
         assert_eq!(41, vertices.len());
@@ -1190,6 +1336,33 @@ mod tests {
             vertex.splat.iter().all(|weight| weight.is_finite())
                 && (vertex.splat.iter().sum::<f32>() - 1.0).abs() < 1e-4
         }));
+        // Chunk-local positions stay inside one chunk and never depend on the
+        // camera, so the cache can be reused while the camera moves.
+        let chunk_size = terrain.config().chunk_size_meters();
+        assert!(vertices.iter().all(|vertex| {
+            vertex.position[0].abs() <= chunk_size + 1.0
+                && vertex.position[2].abs() <= chunk_size + 1.0
+        }));
+    }
+
+    #[test]
+    fn chunk_local_and_instance_translation_keep_centimetre_precision_at_16_km() {
+        let local = chunk_local_position(
+            Vec3::new(16_000.01, 250.0, 16_000.0),
+            [16_000.0, 240.0, 16_000.0],
+        );
+        assert!((local[0] - 0.01).abs() < 1e-3);
+        assert_eq!([10.0, 0.0], [local[1], local[2]]);
+
+        let translation =
+            chunk_instance_translation([16_000.0, 240.0, 16_000.0], [15_900.0, 240.0, 15_900.0]);
+        assert_eq!([100.0, 0.0, 100.0, 0.0], translation);
+
+        // The same chunk and camera produce a stable translation; moving the
+        // camera by one metre changes only the translation, not the mesh.
+        let moved =
+            chunk_instance_translation([16_000.0, 240.0, 16_000.0], [15_901.0, 240.0, 15_900.0]);
+        assert_eq!([99.0, 0.0, 100.0, 0.0], moved);
     }
 
     #[test]

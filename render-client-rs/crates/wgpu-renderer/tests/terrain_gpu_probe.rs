@@ -193,38 +193,85 @@ fn terrain_is_visible_precise_at_16_km_and_hdr_is_readable() {
     let large = flat_large_terrain();
     let direction = Vec3::new(-1.0, -0.28, 0.0);
     let precision_view = relative_view(direction);
-    let mut render_at = |camera_x: f32| {
-        // Different terrain frames may reuse the same (chunk, lod) keys, so
-        // invalidate the cache between the two positions.
-        renderer.clear_terrain_cache();
-        let camera = Vec3::new(camera_x, 300.0, 0.0);
-        let frame = TerrainFrame::new(
-            &large,
-            [
-                f64::from(camera.x),
-                f64::from(camera.y),
-                f64::from(camera.z),
-            ],
-            precision_view,
-            LodCamera::new(camera),
-        )
-        .without_frustum()
-        .with_max_chunks(128);
-        renderer
-            .render_with_terrain(&prepared, &view, &frame)
-            .expect("precision terrain frame");
-        renderer
-            .read_offscreen_rgba()
-            .expect("precision readback")
-            .2
+    let (near_camera, far_camera) = {
+        let mut render_at = |camera_x: f32| {
+            let camera = Vec3::new(camera_x, 300.0, 0.0);
+            let frame = TerrainFrame::new(
+                &large,
+                [
+                    f64::from(camera.x),
+                    f64::from(camera.y),
+                    f64::from(camera.z),
+                ],
+                precision_view,
+                LodCamera::new(camera),
+            )
+            .without_frustum()
+            .with_max_chunks(128);
+            renderer
+                .render_with_terrain(&prepared, &view, &frame)
+                .expect("precision terrain frame");
+            renderer
+                .read_offscreen_rgba()
+                .expect("precision readback")
+                .2
+        };
+        (render_at(-256.0), render_at(15_616.0))
     };
-    let near_camera = render_at(-256.0);
-    let far_camera = render_at(15_616.0);
     let precision_changed = changed_pixels(&near_camera, &far_camera, 2);
     println!("camera-relative 16 km changed pixels: {precision_changed}");
     assert!(
         precision_changed <= 16,
         "camera-relative rendering must not jitter at 15.9 km, changed {precision_changed}"
+    );
+
+    // Cache reuse: moving the camera must update the per-draw translation, not
+    // rebuild the chunk mesh or leave it stuck at the old camera origin. A
+    // wavy single chunk under a top-down view makes the translation visible.
+    renderer.clear_terrain_cache();
+    let builds_before = renderer.terrain_mesh_builds();
+    let cache_view = relative_view(Vec3::new(0.2, -1.0, 0.2));
+    let render_same_chunk = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 500.0, camera_x);
+        let frame = TerrainFrame::new(
+            &terrain,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            cache_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_lod(0)
+        .with_max_chunks(1);
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("cached terrain frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("cached terrain readback")
+            .2
+    };
+    let before_move = render_same_chunk(&mut renderer, 40.0);
+    let builds_after_first = renderer.terrain_mesh_builds();
+    let after_move = render_same_chunk(&mut renderer, 80.0);
+    let builds_after_second = renderer.terrain_mesh_builds();
+    assert_eq!(
+        builds_before + 1,
+        builds_after_first,
+        "the first frame must upload exactly one chunk mesh"
+    );
+    assert_eq!(
+        builds_after_first, builds_after_second,
+        "camera movement must reuse the cached chunk mesh"
+    );
+    let moved_changed = changed_pixels(&before_move, &after_move, 2);
+    println!("camera moved 40 m, changed pixels: {moved_changed}");
+    assert!(
+        moved_changed > 0,
+        "camera movement must shift the chunk through the instance translation"
     );
 
     // Switching back to the default path after all terrain/HDR work must still

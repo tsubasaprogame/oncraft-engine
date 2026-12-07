@@ -78,6 +78,6 @@ renderer.render_with_presentation_and_pbr_hdr_post(&frame, &view, &presentation,
 - Bloom и SSAO всегда full-frame; нет quality presets и half-res bloom под
   слабые GPU.
 - SSAO не использует нормали из G-буфера, потому что G-буфера ещё нет.
-- Следующий шаг: GPU-интеграция terrain (vertex/index buffers, splat-материал,
-  camera-relative метры и floating origin). После неё — FXAA/TAA и подбор
-  CSM/SSAO bias на реальном рельефе.
+- Следующий шаг: splat-текстуры terrain и проведение рельефа через общий
+  PBR/CSM-путь; затем vegetation. GPU-срез terrain описан в
+  [RENDER-TERRAIN.md](RENDER-TERRAIN.md).
