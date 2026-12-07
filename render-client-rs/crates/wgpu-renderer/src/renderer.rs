@@ -471,7 +471,9 @@ impl WgpuRenderer {
     /// PBR-узел графа открывает render pass только при непустом
     /// [`PbrFrame::draws`]. Существующие методы [`Self::render`] и
     /// [`Self::render_with_presentation`] передают `None`, поэтому старый
-    /// путь и картинка космоса не меняются.
+    /// путь и картинка космоса не меняются. Opt-in IBL задаётся на самом
+    /// кадре: [`PbrFrame::with_ibl`] или [`PbrFrame::with_ibl_settings`];
+    /// без него шейдер использует прежний constant-ambient путь.
     pub fn render_with_pbr(
         &mut self,
         frame: &PreparedFrame,

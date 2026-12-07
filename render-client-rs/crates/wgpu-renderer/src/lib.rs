@@ -13,6 +13,7 @@ pub mod cloud2d;
 pub mod device;
 pub mod error;
 mod hdr;
+pub mod ibl;
 pub mod instance_batch;
 pub mod model_asset;
 pub mod overlay;
@@ -39,6 +40,12 @@ pub use device::{
 };
 pub use error::{is_surface_recoverable, RenderError};
 pub use hdr::HDR_FORMAT;
+pub use ibl::{
+    brdf_approx, cubemap_direction, f32_to_f16_bits, generate_cubemap, sanitize_cubemap_size,
+    sh_uniform_rows, CubemapMip, Ibl, IblCubemap, IblEnvironment, IblSettings, IblUniform, Sh9,
+    DEFAULT_IBL_CUBEMAP_SIZE, MAX_IBL_CUBEMAP_SIZE, MIN_IBL_CUBEMAP_SIZE, PREFILTER_SAMPLES,
+    SH_COEFFICIENT_COUNT, SH_PROJECTION_SAMPLES,
+};
 pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
 pub use model_asset::{
     default_layered_sky_dir, default_models_dir, load_earth, load_layered_sky, EarthAsset,

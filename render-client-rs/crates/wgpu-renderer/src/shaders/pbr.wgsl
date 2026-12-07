@@ -1,17 +1,22 @@
-//! PBR baseline: Cook-Torrance GGX metallic/roughness, Schlick Fresnel and
-//! Smith geometry, one directional light, linear ambient and CSM shadows.
+//! PBR: Cook-Torrance GGX metallic/roughness, Schlick Fresnel and Smith
+//! geometry, one directional light, CSM shadows and opt-in IBL.
 //!
 //! Material base colours arrive linear. If the material is still sRGB-encoded
 //! (`params.z` = 1), the fragment shader decodes it exactly once with
 //! `srgb_to_linear`. The shader always outputs linear radiance; the default
 //! `Rgba8UnormSrgb` target performs the final sRGB encode when the subresource
 //! is written. The opt-in HDR path renders this output into `Rgba16Float` and
-//! applies an ACES tonemap. Both paths use the same shadow bind group.
+//! applies an ACES tonemap. Both paths use the same shadow and IBL groups.
 //!
 //! Shadows: the frame uniform carries four light view-projections and their
 //! view-space split distances. The fragment picks a cascade by linear view
 //! depth, projects into the layered depth map and averages a 3×3 comparison
 //! PCF. Only direct light is attenuated; ambient and emissive are untouched.
+//!
+//! IBL: group 1 carries nine L2 SH coefficients for diffuse irradiance and a
+//! prefiltered Rgba16Float cubemap. `ibl.params.z` is 0 unless the frame opted
+//! in; in that case the original constant-ambient expression is used and the
+//! cubemap is never sampled.
 
 struct FrameUniforms {
     view_proj: mat4x4<f32>,
@@ -33,6 +38,22 @@ var shadow_map: texture_depth_2d_array;
 
 @group(0) @binding(2)
 var shadow_sampler: sampler_comparison;
+
+// Nine L2 coefficients, each in a 16-byte row (`w` is reserved). `params` is
+// `(intensity, max cubemap mip, enabled, reserved)`.
+struct IblUniforms {
+    sh: array<vec4<f32>, 9>,
+    params: vec4<f32>,
+};
+
+@group(1) @binding(0)
+var<uniform> ibl: IblUniforms;
+
+@group(1) @binding(1)
+var env_cube: texture_cube<f32>;
+
+@group(1) @binding(2)
+var env_sampler: sampler;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -125,6 +146,44 @@ fn geometry_smith(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
 fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     let one_minus_cos = clamp(1.0 - cos_theta, 0.0, 1.0);
     return f0 + (vec3<f32>(1.0) - f0) * pow(one_minus_cos, 5.0);
+}
+
+// Real L2 spherical-harmonic basis constants. Coefficient order matches
+// `ibl::Sh9`: Y00, Y1-1(y), Y10(z), Y11(x), Y2-2(xy), Y2-1(yz), Y20,
+// Y21(xz), Y22(x²-y²).
+const SH_Y00: f32 = 0.2820948;
+const SH_Y1: f32 = 0.48860252;
+const SH_Y2_XY: f32 = 1.0925484;
+const SH_Y2_Z: f32 = 0.31539157;
+const SH_Y2_XY2: f32 = 0.5462742;
+
+/// SH9 irradiance for a unit normal: Lambert convolution factors are π for
+/// band 0, 2π/3 for band 1 and π/4 for band 2.
+fn sh_irradiance(n: vec3<f32>) -> vec3<f32> {
+    let x = n.x;
+    let y = n.y;
+    let z = n.z;
+    var result = ibl.sh[0].xyz * (PI * SH_Y00);
+    result += ibl.sh[1].xyz * (2.0 * PI / 3.0 * SH_Y1 * y);
+    result += ibl.sh[2].xyz * (2.0 * PI / 3.0 * SH_Y1 * z);
+    result += ibl.sh[3].xyz * (2.0 * PI / 3.0 * SH_Y1 * x);
+    result += ibl.sh[4].xyz * (PI / 4.0 * SH_Y2_XY * x * y);
+    result += ibl.sh[5].xyz * (PI / 4.0 * SH_Y2_XY * y * z);
+    result += ibl.sh[6].xyz * (PI / 4.0 * SH_Y2_Z * (3.0 * z * z - 1.0));
+    result += ibl.sh[7].xyz * (PI / 4.0 * SH_Y2_XY * x * z);
+    result += ibl.sh[8].xyz * (PI / 4.0 * SH_Y2_XY2 * (x * x - y * y));
+    return max(result, vec3<f32>(0.0));
+}
+
+/// Karis analytic split-sum approximation of the environment BRDF. The CPU
+/// mirror lives in `ibl::brdf_approx`.
+fn brdf_approx(f0: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
+    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let r = roughness * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a004 + vec2<f32>(r.z, r.w);
+    return f0 * ab.x + vec3<f32>(ab.y);
 }
 
 /// Cascade whose far split is the first one beyond `view_depth`.
@@ -233,7 +292,26 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let radiance = frame.light_color.rgb;
     let visibility = shadow_visibility(input.world, n_dot_l);
     let direct = (diffuse_weight * albedo / PI + specular) * radiance * n_dot_l * visibility;
-    let ambient = albedo * frame.ambient.rgb;
+
+    // Opt-in IBL replaces the constant-ambient term. The disabled branch is
+    // byte-for-byte the original expression, so callers that never pass an
+    // Ibl keep pixel-identical output.
+    var ambient = albedo * frame.ambient.rgb;
+    if (ibl.params.z > 0.5) {
+        let intensity = ibl.params.x;
+        let irradiance = sh_irradiance(n) * intensity;
+        let fresnel_ibl = fresnel_schlick(n_dot_v, f0);
+        let diffuse_weight_ibl = (vec3<f32>(1.0) - fresnel_ibl) * (1.0 - metallic);
+        let diffuse_ibl = diffuse_weight_ibl * albedo / PI * irradiance;
+        // Roughness selects a prefiltered mip. The CPU bake maps mip 0 to a
+        // mirror and the last mip to roughness 1.
+        let max_mip = max(ibl.params.y, 0.0);
+        let mip = clamp(roughness, 0.04, 1.0) * max_mip;
+        let reflected = reflect(-v, n);
+        let specular_ibl = textureSampleLevel(env_cube, env_sampler, reflected, mip).rgb
+            * brdf_approx(f0, roughness, n_dot_v) * intensity;
+        ambient = diffuse_ibl + specular_ibl;
+    }
     let color = direct + ambient + max(input.emissive.rgb, vec3<f32>(0.0));
 
     // Linear output. The sRGB target decides the final encoding; an HDR target

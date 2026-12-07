@@ -12,8 +12,8 @@ use oncraft_client_core::{
 };
 use oncraft_protocol::{decode_server_line, RenderServerMessage};
 use oncraft_wgpu_renderer::{
-    DirectionalLight, Material, PbrDraw, PbrFrame, RenderError, RendererOptions, WgpuRenderer,
-    HDR_FORMAT,
+    DirectionalLight, IblSettings, Material, PbrDraw, PbrFrame, RenderError, RendererOptions,
+    WgpuRenderer, HDR_FORMAT,
 };
 
 fn ship(id: &str, x: f32, y: f32, player: bool) -> PreparedShip {
@@ -346,6 +346,45 @@ fn noop_renderer_builds_the_csm_pipeline_and_both_pbr_paths() {
     renderer
         .render_with_pbr(&frame(vec![]), &view(320, 200), &PbrFrame::default())
         .expect("empty PBR frame with CSM node present");
+}
+
+#[test]
+fn noop_renderer_builds_the_ibl_resources_and_restores_the_legacy_path() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer with IBL");
+
+    let settings = IblSettings {
+        enabled: true,
+        cubemap_size: 16,
+        ..IblSettings::default()
+    };
+    let pbr = PbrFrame::with_draws(
+        DirectionalLight::default(),
+        vec![PbrDraw::cube(
+            Mat4::from_scale(Vec3::splat(2.5)),
+            Material::default(),
+        )],
+    )
+    .with_ibl_settings(settings);
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &pbr)
+        .expect("sRGB frame with IBL");
+    renderer
+        .render_with_pbr_hdr(&frame(vec![]), &view(320, 200), &pbr)
+        .expect("HDR frame with IBL");
+
+    // Dropping IBL must return to the fallback bind group, and a disabled
+    // bake must be treated as absent rather than sampling a zero cube.
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &pbr.clone().without_ibl())
+        .expect("frame after IBL");
+    renderer
+        .render_with_pbr(
+            &frame(vec![]),
+            &view(320, 200),
+            &pbr.with_ibl_settings(IblSettings::default()),
+        )
+        .expect("disabled IBL settings");
 }
 
 #[test]

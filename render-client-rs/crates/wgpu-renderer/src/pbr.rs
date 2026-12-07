@@ -18,15 +18,24 @@
 //! layered depth map with a 3×3 comparison-sampler PCF. Directional light is
 //! attenuated by that visibility; ambient and emissive stay unshadowed.
 //!
+//! ## IBL
+//!
+//! [`PbrFrame::ibl`] is an optional [`Ibl`] baked by [`crate::ibl`]. When it is
+//! absent or disabled, the shader keeps the constant-ambient branch and the
+//! frame stays pixel-identical to the pre-IBL path. When enabled, ambient uses
+//! SH9 irradiance and specular adds the prefiltered cubemap scaled by the
+//! analytic split-sum approximation.
+//!
 //! ## Exact next step
 //!
-//! The opt-in HDR path and CSM now share the frame uniform and graph. Next is
-//! IBL (irradiance + prefiltered specular probes), then SSAO/bloom; CSM quality
-//! still needs bias tuning against real terrain geometry.
+//! The opt-in HDR path, CSM and IBL now share the frame uniform/graph. Next is
+//! SSAO and bloom; CSM quality still needs bias tuning against real terrain
+//! geometry.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
+use crate::ibl::{f32_to_f16_bits, Ibl, IblSettings, IblUniform};
 use crate::renderer::DEPTH_FORMAT;
 use crate::scene::{self, Vertex, VERTEX_BYTES};
 use crate::shadow::{CsmFrame, ShadowRenderer, CASCADE_COUNT};
@@ -319,6 +328,9 @@ pub struct PbrFrame {
     /// Render the CSM depth pass and sample it in the PBR shader. Disable it
     /// for A/B probes or debug views; an empty frame is always a no-op.
     pub shadows: bool,
+    /// Opt-in image-based lighting. `None` keeps the constant-ambient shader
+    /// path exactly as it was before IBL existed.
+    pub ibl: Option<Ibl>,
 }
 
 impl Default for PbrFrame {
@@ -327,6 +339,7 @@ impl Default for PbrFrame {
             light: DirectionalLight::default(),
             draws: Vec::new(),
             shadows: true,
+            ibl: None,
         }
     }
 }
@@ -337,6 +350,7 @@ impl PbrFrame {
             light,
             draws: Vec::new(),
             shadows: true,
+            ibl: None,
         }
     }
 
@@ -345,6 +359,7 @@ impl PbrFrame {
             light,
             draws,
             shadows: true,
+            ibl: None,
         }
     }
 
@@ -357,6 +372,26 @@ impl PbrFrame {
     /// Shorthand for [`Self::with_shadows`] with `false`.
     pub fn without_shadows(self) -> Self {
         self.with_shadows(false)
+    }
+
+    /// Attach a prebuilt IBL bake. Generate it once with [`Ibl::generate`] and
+    /// reuse it across frames; the renderer uploads the texture only when the
+    /// settings change.
+    pub fn with_ibl(mut self, ibl: Ibl) -> Self {
+        self.ibl = Some(ibl);
+        self
+    }
+
+    /// Bake and attach IBL from settings. This is CPU work, so prefer
+    /// [`Self::with_ibl`] when the settings are stable across frames.
+    pub fn with_ibl_settings(self, settings: IblSettings) -> Self {
+        self.with_ibl(Ibl::generate(settings))
+    }
+
+    /// Remove IBL and restore the constant-ambient path.
+    pub fn without_ibl(mut self) -> Self {
+        self.ibl = None;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -625,6 +660,185 @@ impl GpuMesh {
     }
 }
 
+/// GPU IBL resources: SH/parameter uniform, prefiltered cubemap, bind group
+/// and the settings that produced them.
+///
+/// While IBL is absent the bind group points at a 1×1×6 zero cubemap and a
+/// zero uniform. Group 1 is therefore always valid and the pipeline layout
+/// does not depend on whether the caller opted in.
+struct IblGpu {
+    _uniform: wgpu::Buffer,
+    _texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+    settings: Option<IblSettings>,
+}
+
+impl IblGpu {
+    fn fallback(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> Self {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-ibl-uniform"),
+            size: std::mem::size_of::<IblUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&uniform, 0, bytemuck::bytes_of(&IblUniform::disabled()));
+
+        let texture = create_ibl_cube(device, 1, 1);
+        // Six 1×1 RGBA16F texels: 6 * 8 bytes.
+        let zeros = [0_u8; 6 * 8];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &zeros,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(8),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 6,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("oncraft-ibl-cube-view"),
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        let bind_group = create_ibl_bind_group(device, layout, sampler, &uniform, &view);
+        Self {
+            _uniform: uniform,
+            _texture: texture,
+            bind_group,
+            settings: None,
+        }
+    }
+
+    fn upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        ibl: &Ibl,
+    ) -> Self {
+        let mip_count = ibl.cubemap.mips.len() as u32;
+        if mip_count == 0 {
+            return Self::fallback(device, queue, layout, sampler);
+        }
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-ibl-uniform"),
+            size: std::mem::size_of::<IblUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&uniform, 0, bytemuck::bytes_of(&ibl.uniform()));
+
+        let size = ibl.cubemap.size.max(1);
+        let texture = create_ibl_cube(device, size, mip_count);
+        for (level, mip) in ibl.cubemap.mips.iter().enumerate() {
+            let level_size = mip.size.max(1);
+            debug_assert_eq!((level_size * level_size) as usize, mip.faces[0].len());
+            for (face, texels) in mip.faces.iter().enumerate() {
+                let mut bytes = Vec::with_capacity(texels.len() * 8);
+                for texel in texels {
+                    for channel in texel {
+                        bytes.extend_from_slice(&f32_to_f16_bits(*channel).to_le_bytes());
+                    }
+                }
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: face as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &bytes,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(level_size * 8),
+                        rows_per_image: Some(level_size),
+                    },
+                    wgpu::Extent3d {
+                        width: level_size,
+                        height: level_size,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("oncraft-ibl-cube-view"),
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        let bind_group = create_ibl_bind_group(device, layout, sampler, &uniform, &view);
+        Self {
+            _uniform: uniform,
+            _texture: texture,
+            bind_group,
+            settings: Some(ibl.settings),
+        }
+    }
+}
+
+fn create_ibl_cube(device: &wgpu::Device, size: u32, mip_count: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-ibl-cube"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 6,
+        },
+        mip_level_count: mip_count.max(1),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+fn create_ibl_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    uniform: &wgpu::Buffer,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-ibl-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
 struct InstanceBuffer {
     buffer: wgpu::Buffer,
     capacity: usize,
@@ -664,6 +878,9 @@ impl InstanceBuffer {
 pub(crate) struct PbrRenderer {
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
+    ibl_bgl: wgpu::BindGroupLayout,
+    ibl_sampler: wgpu::Sampler,
+    ibl: IblGpu,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
     cube: GpuMesh,
@@ -737,9 +954,56 @@ impl PbrRenderer {
                 },
             ],
         });
+        // IBL lives in group 1 so the legacy shadow/frame group 0 stays
+        // untouched. A zero cubemap + zero SH block make group 1 valid even
+        // when no frame opts in.
+        let ibl_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-pbr-ibl-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let ibl_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-ibl-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 16.0,
+            ..Default::default()
+        });
+        let ibl = IblGpu::fallback(device, queue, &ibl_bgl, &ibl_sampler);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-pbr-layout"),
-            bind_group_layouts: &[Some(&frame_bgl)],
+            bind_group_layouts: &[Some(&frame_bgl), Some(&ibl_bgl)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -779,6 +1043,9 @@ impl PbrRenderer {
         Self {
             frame_uniform,
             frame_bind_group,
+            ibl_bgl,
+            ibl_sampler,
+            ibl,
             pipeline,
             hdr_pipeline,
             cube,
@@ -817,6 +1084,7 @@ impl PbrRenderer {
             _ => PbrFrameUniform::new(view_proj, eye, &frame.light),
         };
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+        self.sync_ibl(device, queue, frame.ibl.as_ref());
         let mut cube = Vec::new();
         let mut sphere = Vec::new();
         for draw in &frame.draws {
@@ -842,6 +1110,24 @@ impl PbrRenderer {
         }
         self.cube_count = cube.len() as u32;
         self.sphere_count = sphere.len() as u32;
+    }
+
+    /// Upload IBL resources only when the caller's bake differs from the one
+    /// already on the GPU. Turning IBL off restores the fallback bind group,
+    /// so a later frame without IBL is bit-identical to the pre-IBL path.
+    fn sync_ibl(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ibl: Option<&Ibl>) {
+        match ibl {
+            Some(ibl) if ibl.is_enabled() => {
+                if self.ibl.settings != Some(ibl.settings) {
+                    self.ibl = IblGpu::upload(device, queue, &self.ibl_bgl, &self.ibl_sampler, ibl);
+                }
+            }
+            _ => {
+                if self.ibl.settings.is_some() {
+                    self.ibl = IblGpu::fallback(device, queue, &self.ibl_bgl, &self.ibl_sampler);
+                }
+            }
+        }
     }
 
     /// Draw the two mesh batches with the PBR pipeline. No pass is opened if
@@ -883,6 +1169,7 @@ impl PbrRenderer {
             &self.pipeline
         });
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        pass.set_bind_group(1, &self.ibl.bind_group, &[]);
         if self.cube_count > 0 {
             pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
             pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
@@ -1071,6 +1358,23 @@ mod tests {
         assert!(PbrFrame::new(DirectionalLight::default()).shadows);
         assert!(!PbrFrame::default().without_shadows().shadows);
         assert!(!PbrFrame::default().with_shadows(false).shadows);
+    }
+
+    #[test]
+    fn pbr_frames_opt_into_ibl_without_changing_the_default() {
+        assert!(PbrFrame::default().ibl.is_none());
+        assert!(PbrFrame::new(DirectionalLight::default()).ibl.is_none());
+
+        let settings = IblSettings {
+            enabled: true,
+            cubemap_size: 8,
+            ..IblSettings::default()
+        };
+        let frame = PbrFrame::default().with_ibl_settings(settings);
+        let ibl = frame.ibl.as_ref().expect("IBL bake");
+        assert!(ibl.is_enabled());
+        assert_eq!(8, ibl.cubemap.size);
+        assert!(frame.clone().without_ibl().ibl.is_none());
     }
 
     #[test]
