@@ -32,6 +32,9 @@ use crate::error::RenderError;
 use crate::instance_batch;
 use crate::model_asset;
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
+use crate::render_graph::{
+    RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc, TextureExtent,
+};
 use crate::scene::{self, SceneUniform};
 use crate::sky::{self, SkyUniform};
 use crate::text::{self, GlyphAtlas};
@@ -220,6 +223,9 @@ pub struct WgpuRenderer {
     depth: DepthTarget,
     overlay: OverlayGpu,
     background: CityBackground,
+    /// Порядок проходов кадра. Строится один раз: состав проходов не
+    /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
+    frame_graph: RenderGraphPlan,
 }
 
 impl WgpuRenderer {
@@ -265,6 +271,7 @@ impl WgpuRenderer {
         );
         let overlay = OverlayGpu::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
+        let frame_graph = build_frame_graph(OFFSCREEN_FORMAT);
 
         Ok(Self {
             adapter,
@@ -277,6 +284,7 @@ impl WgpuRenderer {
             depth,
             overlay,
             background,
+            frame_graph,
         })
     }
 
@@ -342,6 +350,7 @@ impl WgpuRenderer {
         );
         let overlay = OverlayGpu::new(&device, &queue, format)?;
         let background = CityBackground::new(&device, &queue, format)?;
+        let frame_graph = build_frame_graph(format);
 
         Ok(Self {
             adapter: adapter_choice,
@@ -354,6 +363,7 @@ impl WgpuRenderer {
             depth,
             overlay,
             background,
+            frame_graph,
         })
     }
 
@@ -665,43 +675,9 @@ impl WgpuRenderer {
             }
         };
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("oncraft-frame"),
-            });
-        self.encode_sky_pass(&mut encoder, &color_view);
-        self.encode_earth_pass(
-            &mut encoder,
-            &color_view,
-            earth_bodies.len(),
-            fallback_bodies.len(),
-            jump_bodies.len(),
-            ring_bodies.len(),
-            star_bodies.len(),
-            orbit_instances.len(),
-        );
-        // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
-        // Дальние планеты получают 2D-слой поверх твёрдой поверхности,
-        // ближние — объёмный raymarch (по телу на проход).
-        if flat_count > 0 {
-            self.resources.cloud2d.encode(
-                &mut encoder,
-                &color_view,
-                &self.depth.view,
-                &self.resources.scene_bind_group,
-                &self.resources.sphere.vertices,
-                &self.resources.sphere.indices,
-                self.resources.sphere.index_count,
-                flat_count,
-            );
-        }
-        for index in 0..volumetric_count {
-            self.resources
-                .cloud
-                .encode(&mut encoder, &color_view, index);
-        }
-        self.encode_ship_pass(&mut encoder, &color_view, instances.len());
+        // CPU-подготовка оверлея и фона остаётся до кодирования: все
+        // `queue.write_*` в любом случае попадают в submit раньше
+        // командного буфера, а графу нужен готовый `overlay.has_vertices`.
         let mut overlay_frame = overlay::build_body_labels(
             &frame.bodies,
             &view.current,
@@ -731,8 +707,60 @@ impl WgpuRenderer {
                 &overlay_frame.solid,
             );
         }
-        if !overlay_empty || self.background.visible() {
-            self.encode_overlay_pass(&mut encoder, &color_view);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("oncraft-frame"),
+            });
+        // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
+        // Его задаёт граф кадра, а не последовательность вызовов ниже.
+        debug_assert_eq!(
+            self.frame_graph.validate(),
+            Ok(()),
+            "frame graph must validate before encoding"
+        );
+        for node in self.frame_graph.nodes() {
+            match node.pass_index() {
+                FRAME_PASS_SKY => self.encode_sky_pass(&mut encoder, &color_view),
+                FRAME_PASS_SCENE => self.encode_earth_pass(
+                    &mut encoder,
+                    &color_view,
+                    earth_bodies.len(),
+                    fallback_bodies.len(),
+                    jump_bodies.len(),
+                    ring_bodies.len(),
+                    star_bodies.len(),
+                    orbit_instances.len(),
+                ),
+                FRAME_PASS_CLOUDS => {
+                    // Дальние планеты получают 2D-слой поверх твёрдой
+                    // поверхности, ближние — объёмный raymarch (по телу на
+                    // проход).
+                    if flat_count > 0 {
+                        self.resources.cloud2d.encode(
+                            &mut encoder,
+                            &color_view,
+                            &self.depth.view,
+                            &self.resources.scene_bind_group,
+                            &self.resources.sphere.vertices,
+                            &self.resources.sphere.indices,
+                            self.resources.sphere.index_count,
+                            flat_count,
+                        );
+                    }
+                    for index in 0..volumetric_count {
+                        self.resources
+                            .cloud
+                            .encode(&mut encoder, &color_view, index);
+                    }
+                }
+                FRAME_PASS_SHIPS => {
+                    self.encode_ship_pass(&mut encoder, &color_view, instances.len())
+                }
+                FRAME_PASS_OVERLAY => self.encode_overlay_pass(&mut encoder, &color_view),
+                pass => unreachable!("unregistered frame graph pass {pass}"),
+            }
         }
         self.queue.submit(Some(encoder.finish()));
         if let Some(surface_texture) = surface_frame {
@@ -1171,6 +1199,85 @@ impl WgpuRenderer {
     pub fn shutdown(&mut self) {
         self.lifecycle.shutdown();
     }
+}
+
+// Индексы проходов для диспетчеризации плана. Порядок выполнения задаёт
+// граф; эти константы — только ключи таблицы `match` в кадре.
+const FRAME_PASS_SKY: usize = 0;
+const FRAME_PASS_SCENE: usize = 1;
+const FRAME_PASS_CLOUDS: usize = 2;
+const FRAME_PASS_SHIPS: usize = 3;
+const FRAME_PASS_OVERLAY: usize = 4;
+
+/// Граф существующих проходов кадра.
+///
+/// `frame-color` и `depth` — external-ресурсы: они принадлежат рендереру и
+/// переживают кадр, а пишут их несколько проходов через load/store. Граф
+/// сериализует использования external-ресурсов в порядке объявления, поэтому
+/// план совпадает с зафиксированным порядком LWJGL-эталона:
+/// небо → сцена → облака → корабли → HUD.
+///
+/// Transient-текстуры/буферы здесь пока не создаются: первые реальные
+/// потребители — shadow map, HDR и post-processing из следующих волн.
+fn build_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
+    let mut builder = RenderGraphBuilder::new();
+    let frame_color = builder
+        .add_resource(ResourceDesc::external_texture(
+            "frame-color",
+            color_format,
+            TextureExtent::Target,
+        ))
+        .expect("frame graph: frame-color must be unique");
+    let depth = builder
+        .add_resource(ResourceDesc::external_texture(
+            "depth",
+            DEPTH_FORMAT,
+            TextureExtent::Target,
+        ))
+        .expect("frame graph: depth must be unique");
+
+    builder
+        .add_node(RenderNode::new("sky", FRAME_PASS_SKY).write(frame_color))
+        .expect("frame graph: sky node");
+    builder
+        .add_node(
+            RenderNode::new("scene", FRAME_PASS_SCENE)
+                .read(frame_color)
+                .write(frame_color)
+                .write(depth),
+        )
+        .expect("frame graph: scene node");
+    builder
+        .add_node(
+            RenderNode::new("clouds", FRAME_PASS_CLOUDS)
+                .read(frame_color)
+                .read(depth)
+                .write(frame_color),
+        )
+        .expect("frame graph: clouds node");
+    builder
+        .add_node(
+            RenderNode::new("ships", FRAME_PASS_SHIPS)
+                .read(frame_color)
+                .read(depth)
+                .write(frame_color),
+        )
+        .expect("frame graph: ships node");
+    builder
+        .add_node(
+            RenderNode::new("overlay", FRAME_PASS_OVERLAY)
+                .read(frame_color)
+                .write(frame_color),
+        )
+        .expect("frame graph: overlay node");
+
+    let plan = builder.build().expect("frame graph must be acyclic");
+    debug_assert_eq!(
+        plan.validate(),
+        Ok(()),
+        "frame graph must validate after building"
+    );
+    plan
 }
 
 const INITIAL_OVERLAY_VERTICES: usize = 4096;
@@ -2609,5 +2716,56 @@ fn depth_state() -> wgpu::DepthStencilState {
         depth_compare: Some(wgpu::CompareFunction::LessEqual),
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_graph_matches_the_fixed_pass_order() {
+        let plan = build_frame_graph(OFFSCREEN_FORMAT);
+
+        assert_eq!(
+            vec!["sky", "scene", "clouds", "ships", "overlay"],
+            plan.ordered_names().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            vec![
+                FRAME_PASS_SKY,
+                FRAME_PASS_SCENE,
+                FRAME_PASS_CLOUDS,
+                FRAME_PASS_SHIPS,
+                FRAME_PASS_OVERLAY,
+            ],
+            plan.pass_indices()
+        );
+        assert_eq!(Ok(()), plan.validate());
+    }
+
+    #[test]
+    fn frame_graph_tracks_the_shared_color_and_depth_attachments() {
+        let plan = build_frame_graph(OFFSCREEN_FORMAT);
+        let color = plan.resource_id("frame-color").expect("frame-color");
+        let depth = plan.resource_id("depth").expect("depth");
+
+        assert!(!plan.resources()[color.index()].is_transient());
+        assert!(plan.node_by_name("scene").unwrap().reads().contains(&color));
+        assert!(plan
+            .node_by_name("scene")
+            .unwrap()
+            .writes()
+            .contains(&depth));
+        assert!(plan.node_by_name("ships").unwrap().reads().contains(&depth));
+        assert!(plan
+            .node_by_name("overlay")
+            .unwrap()
+            .reads()
+            .contains(&color));
+
+        // Интеграция пока не создаёт transient-целей: они появятся вместе
+        // с shadow map, HDR и post-processing.
+        assert_eq!(0, plan.transient_resources().count());
     }
 }

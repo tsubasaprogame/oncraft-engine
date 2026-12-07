@@ -15,6 +15,7 @@ pub mod error;
 pub mod instance_batch;
 pub mod model_asset;
 pub mod overlay;
+pub mod render_graph;
 pub mod renderer;
 pub mod scene;
 pub mod sky;
@@ -41,6 +42,10 @@ pub use model_asset::{
 pub use overlay::{
     build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,
     OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
+};
+pub use render_graph::{
+    GraphError, NodeId, PlannedNode, RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc,
+    ResourceId, ResourceKind, ResourceLifetime, ResourceLifetimeSpan, TextureExtent,
 };
 pub use renderer::{RenderLifecycle, WgpuRenderer};
 pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
