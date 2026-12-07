@@ -27,6 +27,7 @@ pub mod shadow;
 pub mod sky;
 pub mod sprite_batch;
 mod ssao;
+pub mod terrain_render;
 pub mod text;
 mod tonemap;
 pub mod ui_kit;
@@ -83,5 +84,11 @@ pub use sprite_batch::{
 pub use ssao::{
     ssao_half_extent, ssao_kernel, ssao_noise_texels, SsaoSettings, SSAO_KERNEL_SAMPLES,
     SSAO_NOISE_SIZE,
+};
+pub use terrain_render::{
+    camera_relative_position, pack_terrain_vertices, TerrainCacheKey, TerrainDrawPlan,
+    TerrainFrame, TerrainFrameError, TerrainFrameUniform, TerrainFrustum, TerrainLodState,
+    TerrainMaterial, TerrainRenderError, TerrainVertex, DEFAULT_MAX_TERRAIN_CHUNKS,
+    DEFAULT_TERRAIN_CACHE_MESHES, TERRAIN_VERTEX_BYTES,
 };
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};

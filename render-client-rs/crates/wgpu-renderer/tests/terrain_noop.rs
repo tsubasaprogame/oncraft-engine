@@ -1,0 +1,128 @@
+//! NOOP coverage for the terrain path.
+//!
+//! The GPU is emulated by wgpu's NOOP backend: shaders, bind groups, vertex
+//! layouts, pipelines and render passes are validated, but no pixels exist.
+//! This is the host-side complement to `terrain_gpu_probe.rs`.
+
+use glam::{Mat4, Vec3};
+use oncraft_client_core::{
+    CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
+};
+use oncraft_wgpu_renderer::{HdrPostSettings, RendererOptions, TerrainFrame, WgpuRenderer};
+
+const WIDTH: u32 = 320;
+const HEIGHT: u32 = 200;
+
+fn terrain() -> Terrain {
+    let mut config = TerrainConfig::new(1024.0, 4, 4, 100.0, 3).unwrap();
+    config.base_segments = 4;
+    let heightmap = Heightmap::flat(9, 9, 0.5).unwrap();
+    Terrain::new(config, heightmap).unwrap()
+}
+
+fn view() -> ViewDescription {
+    let camera = CameraView {
+        view_width: WIDTH as f32,
+        view_height: HEIGHT as f32,
+        ..CameraView::default()
+    };
+    let mut view = ViewDescription::new(camera, WIDTH, HEIGHT);
+    view.elapsed_seconds = 1.0;
+    view
+}
+
+fn frame(terrain: &Terrain, camera: [f64; 3]) -> TerrainFrame<'_> {
+    TerrainFrame::new(
+        terrain,
+        camera,
+        Mat4::IDENTITY,
+        LodCamera::new(Vec3::new(
+            camera[0] as f32,
+            camera[1] as f32,
+            camera[2] as f32,
+        )),
+    )
+    .without_frustum()
+}
+
+#[test]
+fn noop_renderer_constructs_terrain_pipelines_and_reuses_cached_meshes() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with terrain pipelines");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+
+    // All 16 chunks are selected; every mesh is built once.
+    let near = frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(16);
+    renderer
+        .render_with_terrain(&prepared, &view, &near)
+        .expect("near terrain frame");
+    assert_eq!(16, renderer.terrain_draw_count());
+    assert_eq!(16, renderer.terrain_mesh_builds());
+    assert_eq!(16, renderer.terrain_cache_len());
+
+    // Same camera and LOD: no uploads, same draw count.
+    renderer
+        .render_with_terrain(&prepared, &view, &near)
+        .expect("cached terrain frame");
+    assert_eq!(16, renderer.terrain_draw_count());
+    assert_eq!(16, renderer.terrain_mesh_builds());
+
+    // Far camera changes LOD 0 -> 2; new (chunk, lod) keys rebuild only the
+    // four chunks selected by this frame's budget.
+    let far = frame(&terrain, [10_000.0, 0.0, 0.0]).with_max_chunks(4);
+    renderer
+        .render_with_terrain(&prepared, &view, &far)
+        .expect("far terrain frame");
+    assert_eq!(4, renderer.terrain_draw_count());
+    assert_eq!(20, renderer.terrain_mesh_builds());
+    assert_eq!(20, renderer.terrain_cache_len());
+
+    // Repeated far frame is a cache hit again.
+    renderer
+        .render_with_terrain(&prepared, &view, &far)
+        .expect("cached far terrain frame");
+    assert_eq!(20, renderer.terrain_mesh_builds());
+
+    // An empty frame opens no pass and keeps the cache for later frames.
+    renderer
+        .render_with_terrain(&prepared, &view, &near.clone().empty())
+        .expect("empty terrain frame");
+    assert_eq!(0, renderer.terrain_draw_count());
+    assert_eq!(20, renderer.terrain_cache_len());
+
+    // Explicit invalidation is the documented way to swap heightmaps.
+    renderer.clear_terrain_cache();
+    assert_eq!(0, renderer.terrain_cache_len());
+    renderer
+        .render_with_terrain(&prepared, &view, &near)
+        .expect("terrain frame after cache clear");
+    assert_eq!(16, renderer.terrain_draw_count());
+    assert_eq!(36, renderer.terrain_mesh_builds());
+}
+
+#[test]
+fn noop_renderer_draws_terrain_on_both_hdr_and_srgb_paths() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with terrain pipelines");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let terrain_frame = frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(8);
+
+    renderer
+        .render_with_terrain(&prepared, &view, &terrain_frame)
+        .expect("sRGB terrain frame");
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &terrain_frame, HdrPostSettings::default())
+        .expect("HDR terrain frame");
+
+    // The default path after HDR still works and does not inherit terrain.
+    renderer
+        .render(&prepared, &view)
+        .expect("default frame after terrain");
+    assert_eq!(0, renderer.terrain_draw_count());
+}

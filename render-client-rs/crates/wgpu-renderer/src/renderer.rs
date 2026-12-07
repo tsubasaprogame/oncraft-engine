@@ -43,6 +43,7 @@ use crate::scene::{self, SceneUniform};
 use crate::shadow::{CsmFrame, CsmSettings, ShadowRenderer};
 use crate::sky::{self, SkyUniform};
 use crate::ssao::SsaoRenderer;
+use crate::terrain_render::{TerrainFrame, TerrainRenderer};
 use crate::text::{self, GlyphAtlas};
 use crate::tonemap::{TonemapRenderer, TonemapSettings};
 
@@ -248,12 +249,20 @@ pub struct WgpuRenderer {
     pbr: PbrRenderer,
     /// Cascaded shadow maps shared by the sRGB and HDR PBR paths.
     shadow: ShadowRenderer,
+    /// GPU terrain chunks. Draws nothing unless the caller supplies a
+    /// non-empty [`TerrainFrame`]; the default graph excludes its node.
+    terrain: TerrainRenderer,
     /// Порядок проходов кадра. Строится один раз: состав проходов не
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     frame_graph: RenderGraphPlan,
     /// Вариант графа с `tonemap` между 3D-проходами и оверлеем. Выбирается
     /// только opt-in HDR-методами, поэтому дефолтный план не меняется.
     hdr_frame_graph: RenderGraphPlan,
+    /// Terrain variant of the sRGB graph. Only selected when a terrain frame
+    /// is supplied, so the default graph stays byte-for-byte the old plan.
+    terrain_frame_graph: RenderGraphPlan,
+    /// Terrain variant of the HDR graph.
+    terrain_hdr_frame_graph: RenderGraphPlan,
 }
 
 impl WgpuRenderer {
@@ -310,11 +319,16 @@ impl WgpuRenderer {
         let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
+        let terrain = TerrainRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, OFFSCREEN_FORMAT, hdr.view());
         let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
         let bloom = BloomRenderer::new(&device, width, height, hdr.view(), HDR_FORMAT);
         let frame_graph = build_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
         let hdr_frame_graph = build_hdr_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
+        let terrain_frame_graph =
+            build_terrain_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
+        let terrain_hdr_frame_graph =
+            build_terrain_hdr_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
 
         Ok(Self {
             adapter,
@@ -334,8 +348,11 @@ impl WgpuRenderer {
             background,
             pbr,
             shadow,
+            terrain,
             frame_graph,
             hdr_frame_graph,
+            terrain_frame_graph,
+            terrain_hdr_frame_graph,
         })
     }
 
@@ -412,11 +429,15 @@ impl WgpuRenderer {
         let background = CityBackground::new(&device, &queue, format)?;
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
+        let terrain = TerrainRenderer::new(&device, &queue, format, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, format, hdr.view());
         let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
         let bloom = BloomRenderer::new(&device, width, height, hdr.view(), HDR_FORMAT);
         let frame_graph = build_frame_graph(format, shadow.settings().resolution);
         let hdr_frame_graph = build_hdr_frame_graph(format, shadow.settings().resolution);
+        let terrain_frame_graph = build_terrain_frame_graph(format, shadow.settings().resolution);
+        let terrain_hdr_frame_graph =
+            build_terrain_hdr_frame_graph(format, shadow.settings().resolution);
 
         Ok(Self {
             adapter: adapter_choice,
@@ -436,8 +457,11 @@ impl WgpuRenderer {
             background,
             pbr,
             shadow,
+            terrain,
             frame_graph,
             hdr_frame_graph,
+            terrain_frame_graph,
+            terrain_hdr_frame_graph,
         })
     }
 
@@ -469,7 +493,7 @@ impl WgpuRenderer {
         frame: &PreparedFrame,
         view: &ViewDescription,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, None, None)
+        self.render_frame(frame, view, None, None, None, None)
     }
 
     /// Нарисовать кадр и, если передана модель, текст HUD поверх сцены.
@@ -479,7 +503,7 @@ impl WgpuRenderer {
         view: &ViewDescription,
         presentation: Option<&PresentationModel>,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, presentation, None, None)
+        self.render_frame(frame, view, presentation, None, None, None)
     }
 
     /// Нарисовать кадр с PBR-геометрией и одним направленным светом.
@@ -496,7 +520,57 @@ impl WgpuRenderer {
         view: &ViewDescription,
         pbr: &PbrFrame,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, Some(pbr), None)
+        self.render_frame(frame, view, None, Some(pbr), None, None)
+    }
+
+    /// Draw a frame with GPU terrain on the default sRGB target.
+    ///
+    /// `terrain` is camera-relative metres; the terrain node runs after the
+    /// opaque space passes and before shadow/PBR. It adds no pass when
+    /// [`TerrainFrame::is_empty`] is true, and the default graph (no terrain
+    /// argument) stays unchanged.
+    pub fn render_with_terrain(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        terrain: &TerrainFrame<'_>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, None, Some(terrain), None)
+    }
+
+    /// Draw a frame with GPU terrain and the opt-in HDR post chain.
+    pub fn render_with_terrain_hdr(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        terrain: &TerrainFrame<'_>,
+        post: HdrPostSettings,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, None, Some(terrain), Some(post))
+    }
+
+    /// Mixed PBR + terrain sRGB frame. Pass the same
+    /// [`crate::pbr::DirectionalLight`] to both frames so the scene has one sun.
+    pub fn render_with_pbr_and_terrain(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, Some(pbr), Some(terrain), None)
+    }
+
+    /// Mixed PBR + terrain HDR frame.
+    pub fn render_with_pbr_and_terrain_hdr(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        post: HdrPostSettings,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, Some(pbr), Some(terrain), Some(post))
     }
 
     /// Opt-in HDR: 3D-проходы пишут линейный `Rgba16Float`, затем SSAO и
@@ -521,7 +595,7 @@ impl WgpuRenderer {
         pbr: &PbrFrame,
         post: HdrPostSettings,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, Some(pbr), Some(post))
+        self.render_frame(frame, view, None, Some(pbr), None, Some(post))
     }
 
     /// HDR-путь для кадра с HUD-моделью: post и tonemap выполняются до
@@ -551,7 +625,7 @@ impl WgpuRenderer {
         pbr: &PbrFrame,
         post: HdrPostSettings,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, presentation, Some(pbr), Some(post))
+        self.render_frame(frame, view, presentation, Some(pbr), None, Some(post))
     }
 
     /// Полный путь: HUD-модель и PBR-сцена в одном кадре.
@@ -562,7 +636,28 @@ impl WgpuRenderer {
         presentation: Option<&PresentationModel>,
         pbr: Option<&PbrFrame>,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, presentation, pbr, None)
+        self.render_frame(frame, view, presentation, pbr, None, None)
+    }
+
+    /// Number of GPU terrain meshes currently cached.
+    pub fn terrain_cache_len(&self) -> usize {
+        self.terrain.cache_len()
+    }
+
+    /// Number of terrain meshes generated since renderer creation.
+    pub fn terrain_mesh_builds(&self) -> u64 {
+        self.terrain.build_count()
+    }
+
+    /// Number of chunk draws selected for the last terrain frame.
+    pub fn terrain_draw_count(&self) -> usize {
+        self.terrain.draw_count()
+    }
+
+    /// Drop cached terrain meshes and remembered LODs. Call this after
+    /// replacing the heightmap or terrain configuration.
+    pub fn clear_terrain_cache(&mut self) {
+        self.terrain.clear_cache();
     }
 
     /// Общий путь исполнения кадра. `hdr = None` — существующий sRGB-путь
@@ -574,6 +669,7 @@ impl WgpuRenderer {
         view: &ViewDescription,
         presentation: Option<&PresentationModel>,
         pbr: Option<&PbrFrame>,
+        terrain: Option<&TerrainFrame<'_>>,
         hdr: Option<HdrPostSettings>,
     ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
@@ -948,6 +1044,17 @@ impl WgpuRenderer {
             self.pbr.clear();
         }
 
+        // Terrain is prepared from the caller's camera-relative frame. An
+        // empty frame clears its draw list and opens no pass; an absent frame
+        // selects the unchanged default graph below.
+        if let Some(terrain_frame) = terrain {
+            self.terrain
+                .prepare(&self.device, &self.queue, terrain_frame)
+                .map_err(|error| RenderError::Validation(error.to_string()))?;
+        } else {
+            self.terrain.clear();
+        }
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -955,10 +1062,11 @@ impl WgpuRenderer {
             });
         // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
         // Его задаёт граф кадра, а не последовательность вызовов ниже.
-        let frame_graph = if hdr_settings.is_some() {
-            &self.hdr_frame_graph
-        } else {
-            &self.frame_graph
+        let frame_graph = match (hdr_settings.is_some(), terrain.is_some()) {
+            (false, false) => &self.frame_graph,
+            (false, true) => &self.terrain_frame_graph,
+            (true, false) => &self.hdr_frame_graph,
+            (true, true) => &self.terrain_hdr_frame_graph,
         };
         let pipelines = if hdr_settings.is_some() {
             &self.hdr_pipelines
@@ -1030,6 +1138,12 @@ impl WgpuRenderer {
                     pipelines,
                     scene_color_view,
                     instances.len(),
+                ),
+                FRAME_PASS_TERRAIN => self.terrain.encode(
+                    &mut encoder,
+                    scene_color_view,
+                    &self.depth.view,
+                    hdr_settings.is_some(),
                 ),
                 FRAME_PASS_SHADOW => {
                     if let Some(csm) = csm_frame.as_ref() {
@@ -1512,17 +1626,26 @@ const FRAME_PASS_SKY: usize = 0;
 const FRAME_PASS_SCENE: usize = 1;
 const FRAME_PASS_CLOUDS: usize = 2;
 const FRAME_PASS_SHIPS: usize = 3;
-const FRAME_PASS_SHADOW: usize = 4;
-const FRAME_PASS_PBR: usize = 5;
-const FRAME_PASS_SSAO: usize = 6;
-const FRAME_PASS_SSAO_BLUR: usize = 7;
-const FRAME_PASS_BLOOM: usize = 8;
-const FRAME_PASS_TONEMAP: usize = 9;
-const FRAME_PASS_OVERLAY: usize = 10;
+const FRAME_PASS_TERRAIN: usize = 4;
+const FRAME_PASS_SHADOW: usize = 5;
+const FRAME_PASS_PBR: usize = 6;
+const FRAME_PASS_SSAO: usize = 7;
+const FRAME_PASS_SSAO_BLUR: usize = 8;
+const FRAME_PASS_BLOOM: usize = 9;
+const FRAME_PASS_TONEMAP: usize = 10;
+const FRAME_PASS_OVERLAY: usize = 11;
 
 /// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
 fn build_frame_graph(color_format: wgpu::TextureFormat, shadow_resolution: u32) -> RenderGraphPlan {
-    build_graph(color_format, false, shadow_resolution)
+    build_graph(color_format, false, shadow_resolution, false)
+}
+
+/// sRGB graph with the terrain node inserted after ships and before shadow.
+fn build_terrain_frame_graph(
+    color_format: wgpu::TextureFormat,
+    shadow_resolution: u32,
+) -> RenderGraphPlan {
+    build_graph(color_format, false, shadow_resolution, true)
 }
 
 /// Opt-in HDR-граф: 3D-проходы пишут в `hdr-color`, `tonemap` переносит
@@ -1531,7 +1654,15 @@ fn build_hdr_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, true, shadow_resolution)
+    build_graph(color_format, true, shadow_resolution, false)
+}
+
+/// HDR graph with the optional terrain node.
+fn build_terrain_hdr_frame_graph(
+    color_format: wgpu::TextureFormat,
+    shadow_resolution: u32,
+) -> RenderGraphPlan {
+    build_graph(color_format, true, shadow_resolution, true)
 }
 
 /// Граф проходов кадра.
@@ -1540,11 +1671,15 @@ fn build_hdr_frame_graph(
 /// переживают кадр, а пишут их несколько проходов через load/store. Граф
 /// сериализует использования external-ресурсов в порядке объявления, поэтому
 /// план совпадает с зафиксированным порядком LWJGL-эталона:
-/// небо → сцена → облака → корабли → PBR → HUD.
+/// небо → сцена → облака → корабли → [terrain] → PBR → HUD.
 ///
 /// `pbr` всегда присутствует в плане, но его dispatch выходит без pass-а,
 /// если кадр не передал ни одного `PbrDraw`. Так включение PBR не меняет
 /// существующую картинку и не требует перестраивать граф на каждый кадр.
+///
+/// `terrain = true` добавляет узел `terrain` после `ships` и перед `shadow`;
+/// вариант без terrain сохраняет старый план без нового узла. Пустой
+/// terrain-кадр проходит через terrain-граф, но dispatch не открывает pass.
 ///
 /// В HDR-варианте (`hdr = true`) добавляются external `hdr-color` и
 /// `ssao-ao`, а между `pbr` и `overlay` идут узлы
@@ -1558,6 +1693,7 @@ fn build_graph(
     color_format: wgpu::TextureFormat,
     hdr: bool,
     shadow_resolution: u32,
+    terrain: bool,
 ) -> RenderGraphPlan {
     let mut builder = RenderGraphBuilder::new();
     let frame_color = builder
@@ -1639,6 +1775,21 @@ fn build_graph(
                 .write(scene_color),
         )
         .expect("frame graph: ships node");
+    // Optional terrain. The node is only inserted into the terrain graph
+    // variants; callers that never supply terrain keep the exact old plan.
+    // It writes both colour and depth, and runs before shadows/PBR so the
+    // shared depth buffer is already populated for later passes.
+    if terrain {
+        builder
+            .add_node(
+                RenderNode::new("terrain", FRAME_PASS_TERRAIN)
+                    .read(scene_color)
+                    .read(depth)
+                    .write(scene_color)
+                    .write(depth),
+            )
+            .expect("frame graph: terrain node");
+    }
     // Depth-only CSM for the PBR cubes/spheres. The node is shared by both
     // color paths and writes only its own depth array; the dispatch exits
     // without a pass when the frame has no PBR draws.
@@ -3288,6 +3439,50 @@ mod tests {
         assert!(position("bloom") < position("tonemap"));
         assert!(position("tonemap") < position("overlay"));
         assert_eq!(Ok(()), plan.validate());
+    }
+
+    #[test]
+    fn terrain_graph_inserts_terrain_after_ships_before_shadow() {
+        for plan in [
+            build_terrain_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION),
+            build_terrain_hdr_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION),
+        ] {
+            let names: Vec<&str> = plan.ordered_names().collect();
+            let position = |name: &str| {
+                names
+                    .iter()
+                    .position(|candidate| *candidate == name)
+                    .unwrap_or_else(|| panic!("{name} missing from {names:?}"))
+            };
+            assert!(position("ships") < position("terrain"));
+            assert!(position("terrain") < position("shadow"));
+            assert!(position("shadow") < position("pbr"));
+            assert_eq!(Ok(()), plan.validate());
+
+            let color = if plan.node_by_name("tonemap").is_some() {
+                plan.resource_id("hdr-color").expect("hdr-color")
+            } else {
+                plan.resource_id("frame-color").expect("frame-color")
+            };
+            let depth = plan.resource_id("depth").expect("depth");
+            let terrain = plan.node_by_name("terrain").expect("terrain node");
+            assert!(terrain.reads().contains(&color));
+            assert!(terrain.reads().contains(&depth));
+            assert!(terrain.writes().contains(&color));
+            assert!(terrain.writes().contains(&depth));
+        }
+
+        // The default graphs keep the exact old node list.
+        assert!(
+            build_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION)
+                .node_by_name("terrain")
+                .is_none()
+        );
+        assert!(
+            build_hdr_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION)
+                .node_by_name("terrain")
+                .is_none()
+        );
     }
 
     #[test]
