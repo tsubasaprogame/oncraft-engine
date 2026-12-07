@@ -18,6 +18,7 @@ pub mod overlay;
 pub mod renderer;
 pub mod scene;
 pub mod sky;
+pub mod sprite_batch;
 pub mod text;
 pub mod ui_kit;
 
@@ -44,4 +45,9 @@ pub use overlay::{
 pub use renderer::{RenderLifecycle, WgpuRenderer};
 pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
 pub use sky::SkyUniform;
+pub use sprite_batch::{
+    as_bytes as sprite_bytes, AtlasId, PixelRect, SpriteBatch, SpriteBatches, SpriteDrawBatch,
+    SpriteInstance, UvRect, SPRITE_INSTANCE_ATTRIBUTES, SPRITE_INSTANCE_BYTES,
+    SPRITE_QUAD_VERTICES,
+};
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};
