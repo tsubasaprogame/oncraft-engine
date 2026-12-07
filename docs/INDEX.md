@@ -28,6 +28,7 @@
 |---|---|
 | [ENGINE-PROGRAM.md](ENGINE-PROGRAM.md) | Программа движка: Crysis/FlatOut 2/Morrowind/Space Rangers/Battlefield, workstreams и бюджеты |
 | [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, растительность, вода, стриминг и приёмочные сцены |
+| [WORLD-UNITS.md](WORLD-UNITS.md) | Метры, f64-мир, camera-relative f32 и floating origin |
 | [ENGINE-REFERENCE-BEVY-GODOT.md](ENGINE-REFERENCE-BEVY-GODOT.md) | Референс уровня движка: Bevy/Godot → Kotlin + Rust, границы и дорожная карта |
 | [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | Объём 1.0 и Playable Slice |
 | [ROADMAP.md](ROADMAP.md) | Общие приоритеты; датированные аудиты сохранены внутри |
