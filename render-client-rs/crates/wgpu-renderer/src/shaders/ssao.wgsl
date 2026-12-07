@@ -106,7 +106,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let bitangent = cross(normal, tangent);
 
     let radius = max(ssao.params.x, 0.0);
-    let bias = max(ssao.params.y, 0.0);
+    // Depth-reconstruction error grows with view distance: a bias tuned for a
+    // 20 m cube self-occludes a flat terrain at 1 km. Keep the full-detail bias
+    // for close geometry and scale it only beyond a near-field threshold.
+    let view_depth = abs(center.z);
+    let distance_bias = max(view_depth - 50.0, 0.0) * 0.004;
+    let bias = max(ssao.params.y, distance_bias);
     var occlusion = 0.0;
     for (var i = 0; i < 24; i = i + 1) {
         let offset = ssao.kernel[i].xyz;

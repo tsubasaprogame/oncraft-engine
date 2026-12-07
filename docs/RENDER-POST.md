@@ -25,14 +25,20 @@ sky → scene → clouds → ships → shadow → pbr
 - Раздельный 5-tap Gaussian blur (horizontal, vertical), затем multiply-composite
   в `hdr-color` (`dst * src`).
 - Параметры по умолчанию: radius `0.6`, bias `0.02`, intensity `1.0`, power `1.5`.
+- Bias адаптивный: `max(bias, max(0, view_depth - 50) * 0.004)`. Ближняя
+  геометрия сохраняет полный AO, а на километровых расстояниях bias растёт
+  вместе с ошибкой восстановления глубины.
+- SSAO использует `terrain.view_proj`, если в кадре есть terrain: depth-буфер
+  рельефа записан именно этой проекцией. Без terrain берётся проекция сцены.
 - Небо не темнеет: при depth `1.0` AO равен `1.0`; проверено GPU-пробой
   (0 изменённых пикселей на пустом кадре).
 
 Ограничение: AO умножается на **весь** HDR-цвет, а не только на ambient/IBL.
 Отделить ambient без дополнительного radiance-буфера нельзя, поэтому прямые
 блики и emissive тоже затеняются. Нормаль из depth не учитывает normal maps и
-тонкие двусторонние поверхности. Bias и radius придётся подбирать на реальном
-terrain.
+тонкие двусторонние поверхности. Для плоского terrain `ssao_flat_probe`
+требует 0 пикселей с разницей >6 и среднюю разницу <1.0; текущий результат —
+0 и 0.269.
 
 ## 3. Bloom
 
@@ -62,8 +68,10 @@ renderer.render_with_presentation_and_pbr_hdr_post(&frame, &view, &presentation,
 
 ## 5. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: 164 unit-теста и все интеграционные,
+- `cargo test -p oncraft-wgpu-renderer`: 183 unit-теста и все интеграционные,
   включая проверки layout'ов, kernel/noise, mip-размеров и graph order.
+- `ssao_flat_probe` (Vulkan, `--ignored`): плоский terrain не самозатеняется,
+  0 пикселей с разницей >6, средняя абсолютная разница 0.269.
 - `post_gpu_probe` (Vulkan, `--ignored`):
   - SSAO меняет 13 144 пикселя сцены и уменьшает суммарную яркость;
   - bloom меняет 39 446 пикселей, из них 27 527 — вне силуэта куба;

@@ -979,11 +979,14 @@ impl WgpuRenderer {
         if let Some(settings) = hdr_settings {
             self.tonemap
                 .prepare(&self.queue, TonemapSettings::new(settings.exposure));
-            // SSAO reconstructs view-space positions from depth. The frame
-            // uniform is built from `view_proj`, so recovering the projection
-            // from the rigid view matrix keeps both matrices consistent.
-            let view_matrix = view.current.view();
-            let projection = view_proj * view_matrix.inverse();
+            // SSAO reconstructs view-space positions from depth. Terrain
+            // writes the depth buffer with its own camera-relative projection,
+            // so when a terrain frame is present its projection is the one that
+            // matches those depth values. Without terrain, recover the scene
+            // projection from the rigid view matrix.
+            let projection = terrain
+                .map(|terrain| terrain.view_proj)
+                .unwrap_or_else(|| view_proj * view.current.view().inverse());
             self.ssao.prepare(
                 &self.queue,
                 settings.ssao,
