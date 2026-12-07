@@ -75,6 +75,11 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        "pbr",
+        include_str!("../src/shaders/pbr.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "city",
         include_str!("../src/shaders/city.wgsl"),
         Kind::Fullscreen,

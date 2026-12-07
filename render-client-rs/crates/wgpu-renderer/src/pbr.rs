@@ -1,0 +1,970 @@
+//! PBR baseline: metallic/roughness material, one directional light and a
+//! small set of CPU-authored meshes.
+//!
+//! ## Color pipeline
+//!
+//! [`Material::base_color`] is linear RGBA. Colours authored in sRGB must be
+//! decoded once, before they reach the GPU: use [`Material::from_srgb`]. The
+//! shader also carries an explicit `srgb_to_linear` branch for data that is
+//! still sRGB-encoded (`Material::srgb_encoded`); its flag is part of the
+//! packed material parameters. The fragment shader outputs linear radiance.
+//! The current target (`Rgba8UnormSrgb`) performs the sRGB encode on write.
+//!
+//! ## Lighting
+//!
+//! One directional light (linear colour, intensity, unit direction toward the
+//! light) plus a constant linear ambient term. This is the analytic baseline
+//! before IBL, CSM and HDR post-processing.
+//!
+//! ## Exact next step
+//!
+//! Add an offscreen `Rgba16Float` HDR target and an ACES tonemap node after
+//! the PBR pass. Keep the existing `Rgba8UnormSrgb` path as the default until
+//! every existing pass (sky, bodies, clouds, ships, overlay) writes linear
+//! HDR and the tonemap node is verified against a golden frame; only then
+//! switch the swapchain path. CSM comes after HDR because both share the
+//! depth/light resource model.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat3, Mat4, Vec3};
+
+use crate::renderer::DEPTH_FORMAT;
+use crate::scene::{self, Vertex, VERTEX_BYTES};
+
+/// One directional light for the PBR baseline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DirectionalLight {
+    /// Unit direction from the surface toward the light. Normalized again
+    /// when packed; a zero vector falls back to [`Self::DEFAULT_DIRECTION`].
+    pub direction: [f32; 3],
+    /// Linear RGB light colour.
+    pub color: [f32; 3],
+    /// Radiant intensity multiplier. The baseline is not physically
+    /// calibrated; 3.0 keeps a white material readable on the sRGB target.
+    pub intensity: f32,
+    /// Linear RGB ambient irradiance added to every surface.
+    pub ambient: [f32; 3],
+}
+
+impl DirectionalLight {
+    pub const DEFAULT_DIRECTION: [f32; 3] = [0.45, 1.0, 0.3];
+
+    /// Normalized direction toward the light, with a stable fallback.
+    pub fn unit_direction(&self) -> Vec3 {
+        let direction = Vec3::from(self.direction);
+        if direction.length_squared() > 1e-8 {
+            direction.normalize()
+        } else {
+            Vec3::from(Self::DEFAULT_DIRECTION).normalize()
+        }
+    }
+}
+
+impl Default for DirectionalLight {
+    fn default() -> Self {
+        Self {
+            direction: Self::DEFAULT_DIRECTION,
+            color: [1.0, 0.96, 0.9],
+            intensity: 3.0,
+            ambient: [0.025, 0.03, 0.04],
+        }
+    }
+}
+
+/// Convert one sRGB channel to linear. Values outside `0..1` are clamped:
+/// they are not valid sRGB and would otherwise produce NaN in `pow`.
+pub fn srgb_to_linear_channel(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// CPU-side metallic/roughness material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Material {
+    /// Linear RGBA base colour. Alpha is preserved but the baseline pipeline
+    /// is opaque, so alpha is not blended.
+    pub base_color: [f32; 4],
+    /// 0 — dielectric, 1 — metal.
+    pub metallic: f32,
+    /// Perceptual roughness in `0.04..=1`; clamped when packed.
+    pub roughness: f32,
+    /// Linear RGB emissive radiance added after direct and ambient light.
+    pub emissive: [f32; 3],
+    /// `true` only when `base_color.rgb` is still sRGB-encoded and the shader
+    /// must decode it. [`Material::from_srgb`] decodes on the CPU and leaves
+    /// this `false`.
+    pub base_color_is_srgb: bool,
+}
+
+impl Material {
+    /// Linear-colour constructor.
+    pub fn new(base_color: [f32; 4], metallic: f32, roughness: f32, emissive: [f32; 3]) -> Self {
+        Self {
+            base_color,
+            metallic,
+            roughness,
+            emissive,
+            base_color_is_srgb: false,
+        }
+    }
+
+    /// Decode an sRGB base colour to linear once, on the CPU.
+    pub fn from_srgb(
+        base_color_srgb: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+        emissive: [f32; 3],
+    ) -> Self {
+        Self {
+            base_color: [
+                srgb_to_linear_channel(base_color_srgb[0]),
+                srgb_to_linear_channel(base_color_srgb[1]),
+                srgb_to_linear_channel(base_color_srgb[2]),
+                base_color_srgb[3],
+            ],
+            metallic,
+            roughness,
+            emissive,
+            base_color_is_srgb: false,
+        }
+    }
+
+    /// Keep the supplied base colour sRGB-encoded and let the shader decode
+    /// it. Prefer [`Self::from_srgb`] when the CPU already owns the data.
+    pub fn srgb_encoded(
+        base_color_srgb: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+        emissive: [f32; 3],
+    ) -> Self {
+        Self {
+            base_color: base_color_srgb,
+            metallic,
+            roughness,
+            emissive,
+            base_color_is_srgb: true,
+        }
+    }
+
+    /// Pack into the GPU-facing material block used by [`PbrInstance`].
+    pub fn uniform(&self) -> MaterialUniform {
+        MaterialUniform {
+            base_color: self.base_color,
+            emissive: [
+                self.emissive[0].max(0.0),
+                self.emissive[1].max(0.0),
+                self.emissive[2].max(0.0),
+                0.0,
+            ],
+            params: [
+                self.metallic.clamp(0.0, 1.0),
+                self.roughness.clamp(0.04, 1.0),
+                if self.base_color_is_srgb { 1.0 } else { 0.0 },
+                0.0,
+            ],
+        }
+    }
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Self {
+            base_color: [0.82, 0.82, 0.84, 1.0],
+            metallic: 0.0,
+            roughness: 0.55,
+            emissive: [0.0, 0.0, 0.0],
+            base_color_is_srgb: false,
+        }
+    }
+}
+
+/// GPU-facing material block. Every member is 16-byte aligned, matching the
+/// WGSL uniform/vertex layout used by `pbr.wgsl`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct MaterialUniform {
+    /// Linearly encoded RGBA base colour.
+    pub base_color: [f32; 4],
+    /// Linear RGB emissive, `w` reserved.
+    pub emissive: [f32; 4],
+    /// `x` metallic, `y` roughness, `z` base colour is sRGB, `w` reserved.
+    pub params: [f32; 4],
+}
+
+impl Default for MaterialUniform {
+    fn default() -> Self {
+        Material::default().uniform()
+    }
+}
+
+/// Per-frame PBR uniform: camera, one directional light and ambient.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct PbrFrameUniform {
+    pub view_proj: [[f32; 4]; 4],
+    /// World-space camera position, `w` unused.
+    pub camera_position: [f32; 4],
+    /// Unit direction toward the light, `w` unused.
+    pub light_direction: [f32; 4],
+    /// Linear RGB colour premultiplied by intensity, `w` unused.
+    pub light_color: [f32; 4],
+    /// Linear RGB ambient irradiance, `w` unused.
+    pub ambient: [f32; 4],
+}
+
+impl PbrFrameUniform {
+    /// Pack the view and lighting for one frame.
+    pub fn new(view_proj: Mat4, eye: Vec3, light: &DirectionalLight) -> Self {
+        let direction = light.unit_direction();
+        let intensity = light.intensity.max(0.0);
+        Self {
+            view_proj: view_proj.to_cols_array_2d(),
+            camera_position: [eye.x, eye.y, eye.z, 1.0],
+            light_direction: [direction.x, direction.y, direction.z, 0.0],
+            light_color: [
+                light.color[0].max(0.0) * intensity,
+                light.color[1].max(0.0) * intensity,
+                light.color[2].max(0.0) * intensity,
+                0.0,
+            ],
+            ambient: [
+                light.ambient[0].max(0.0),
+                light.ambient[1].max(0.0),
+                light.ambient[2].max(0.0),
+                0.0,
+            ],
+        }
+    }
+}
+
+impl Default for PbrFrameUniform {
+    fn default() -> Self {
+        Self::new(Mat4::IDENTITY, Vec3::ZERO, &DirectionalLight::default())
+    }
+}
+
+/// Mesh selected by a [`PbrDraw`]. Both meshes use [`Vertex`] and 32-bit
+/// indices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PbrMesh {
+    Cube,
+    Sphere,
+}
+
+/// One CPU-authored PBR draw. The renderer batches these by mesh into one
+/// instanced draw per mesh; there is no per-object bind group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PbrDraw {
+    pub mesh: PbrMesh,
+    pub model: Mat4,
+    pub material: Material,
+}
+
+impl PbrDraw {
+    pub fn cube(model: Mat4, material: Material) -> Self {
+        Self {
+            mesh: PbrMesh::Cube,
+            model,
+            material,
+        }
+    }
+
+    pub fn sphere(model: Mat4, material: Material) -> Self {
+        Self {
+            mesh: PbrMesh::Sphere,
+            model,
+            material,
+        }
+    }
+}
+
+/// One frame of PBR content. The renderer draws nothing when `draws` is empty,
+/// so callers that do not use PBR keep the existing frame path untouched.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PbrFrame {
+    pub light: DirectionalLight,
+    pub draws: Vec<PbrDraw>,
+}
+
+impl PbrFrame {
+    pub fn new(light: DirectionalLight) -> Self {
+        Self {
+            light,
+            draws: Vec::new(),
+        }
+    }
+
+    pub fn with_draws(light: DirectionalLight, draws: Vec<PbrDraw>) -> Self {
+        Self { light, draws }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.draws.is_empty()
+    }
+
+    pub fn push(&mut self, draw: PbrDraw) -> &mut Self {
+        self.draws.push(draw);
+        self
+    }
+}
+
+/// GPU instance block. Model and normal matrices are stored as columns, the
+/// same convention as `scene.wgsl` and `glam::Mat4::to_cols_array_2d`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct PbrInstance {
+    pub model: [[f32; 4]; 4],
+    /// Columns of the inverse-transpose upper-left 3x3, `w` unused.
+    pub normal: [[f32; 4]; 3],
+    pub material: MaterialUniform,
+}
+
+pub const PBR_INSTANCE_BYTES: usize = std::mem::size_of::<PbrInstance>();
+
+impl PbrInstance {
+    /// Pack one draw. A singular model matrix falls back to an identity
+    /// normal matrix instead of producing NaNs.
+    pub fn from_draw(draw: &PbrDraw) -> Self {
+        let linear = Mat3::from_mat4(draw.model);
+        let normal = if linear.determinant().abs() > 1e-8 {
+            linear.inverse().transpose()
+        } else {
+            Mat3::IDENTITY
+        };
+        let normal = normal.to_cols_array_2d();
+        Self {
+            model: draw.model.to_cols_array_2d(),
+            normal: [
+                [normal[0][0], normal[0][1], normal[0][2], 0.0],
+                [normal[1][0], normal[1][1], normal[1][2], 0.0],
+                [normal[2][0], normal[2][1], normal[2][2], 0.0],
+            ],
+            material: draw.material.uniform(),
+        }
+    }
+}
+
+const PBR_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 24,
+        shader_location: 2,
+    },
+];
+
+const PBR_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
+    // model columns
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 0,
+        shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 4,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 32,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 6,
+    },
+    // normal-matrix columns
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 80,
+        shader_location: 8,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 96,
+        shader_location: 9,
+    },
+    // material
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 112,
+        shader_location: 10,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 128,
+        shader_location: 11,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 144,
+        shader_location: 12,
+    },
+];
+
+fn pbr_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: VERTEX_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &PBR_VERTEX_ATTRIBUTES,
+    }
+}
+
+fn pbr_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: PBR_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &PBR_INSTANCE_ATTRIBUTES,
+    }
+}
+
+/// Cube with per-face normals and UVs. Winding is CCW seen from outside, so
+/// the PBR pipeline can cull back faces.
+pub fn cube_mesh() -> (Vec<Vertex>, Vec<u32>) {
+    let mut vertices = Vec::with_capacity(24);
+    let mut indices = Vec::with_capacity(36);
+    // Unit vectors in the face plane; cross(u, v) is the outward normal.
+    let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+        ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    ];
+    for (normal, u, v) in faces {
+        let base = vertices.len() as u32;
+        let normal = Vec3::from(normal);
+        let u = Vec3::from(u);
+        let v = Vec3::from(v);
+        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+        for (index, uv) in uvs.into_iter().enumerate() {
+            let sign_u = if index == 1 || index == 2 { 1.0 } else { -1.0 };
+            let sign_v = if index < 2 { -1.0 } else { 1.0 };
+            let position = normal + u * sign_u + v * sign_v;
+            vertices.push(Vertex {
+                position: position.to_array(),
+                normal: normal.to_array(),
+                uv,
+            });
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    (vertices, indices)
+}
+
+/// Unit UV sphere reusing the planet mesh. Winding matches the existing
+/// spheres and is CCW from outside.
+pub fn sphere_mesh() -> (Vec<Vertex>, Vec<u32>) {
+    scene::sphere_mesh(scene::SPHERE_SEGMENTS, scene::SPHERE_RINGS)
+}
+
+struct GpuMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+}
+
+impl GpuMesh {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        vertices: &[Vertex],
+        indices: &[u32],
+    ) -> Self {
+        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: (vertices.len() * VERTEX_BYTES).max(4) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !vertices.is_empty() {
+            queue.write_buffer(&vertex_buffer, 0, bytemuck::cast_slice(vertices));
+        }
+        let index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: std::mem::size_of_val(indices).max(4) as u64,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !indices.is_empty() {
+            queue.write_buffer(&index_buffer, 0, bytemuck::cast_slice(indices));
+        }
+        Self {
+            vertices: vertex_buffer,
+            indices: index_buffer,
+            index_count: indices.len() as u32,
+        }
+    }
+}
+
+struct InstanceBuffer {
+    buffer: wgpu::Buffer,
+    capacity: usize,
+}
+
+impl InstanceBuffer {
+    const INITIAL_CAPACITY: usize = 64;
+
+    fn new(device: &wgpu::Device, label: &str) -> Self {
+        Self {
+            buffer: Self::create(device, label, Self::INITIAL_CAPACITY),
+            capacity: Self::INITIAL_CAPACITY,
+        }
+    }
+
+    fn create(device: &wgpu::Device, label: &str, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: (capacity.max(1) * PBR_INSTANCE_BYTES) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn ensure(&mut self, device: &wgpu::Device, label: &str, needed: usize) {
+        if needed <= self.capacity {
+            return;
+        }
+        self.capacity = needed.next_power_of_two().max(Self::INITIAL_CAPACITY);
+        self.buffer = Self::create(device, label, self.capacity);
+    }
+}
+
+/// GPU part of the PBR baseline. It owns the frame uniform, the pipeline and
+/// the two built-in meshes; the renderer only calls [`Self::prepare`] and
+/// [`Self::encode`].
+pub(crate) struct PbrRenderer {
+    frame_uniform: wgpu::Buffer,
+    frame_bind_group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+    cube: GpuMesh,
+    sphere: GpuMesh,
+    cube_instances: InstanceBuffer,
+    sphere_instances: InstanceBuffer,
+    cube_count: u32,
+    sphere_count: u32,
+}
+
+impl PbrRenderer {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        color_format: wgpu::TextureFormat,
+    ) -> Self {
+        let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-pbr-frame-uniform"),
+            size: std::mem::size_of::<PbrFrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-pbr-frame-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-pbr-frame-bg"),
+            layout: &frame_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_uniform.as_entire_binding(),
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-pbr-layout"),
+            bind_group_layouts: &[Some(&frame_bgl)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-pbr-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/pbr.wgsl").into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oncraft-pbr-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(pbr_vertex_layout()), Some(pbr_instance_layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let (cube_vertices, cube_indices) = cube_mesh();
+        let cube = GpuMesh::new(
+            device,
+            queue,
+            "oncraft-pbr-cube",
+            &cube_vertices,
+            &cube_indices,
+        );
+        let (sphere_vertices, sphere_indices) = sphere_mesh();
+        let sphere = GpuMesh::new(
+            device,
+            queue,
+            "oncraft-pbr-sphere",
+            &sphere_vertices,
+            &sphere_indices,
+        );
+        Self {
+            frame_uniform,
+            frame_bind_group,
+            pipeline,
+            cube,
+            sphere,
+            cube_instances: InstanceBuffer::new(device, "oncraft-pbr-cube-instances"),
+            sphere_instances: InstanceBuffer::new(device, "oncraft-pbr-sphere-instances"),
+            cube_count: 0,
+            sphere_count: 0,
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.cube_count = 0;
+        self.sphere_count = 0;
+    }
+
+    /// Upload the frame uniform and instances. Called before the command
+    /// encoder; `queue.write_buffer` lands before the submitted pass.
+    pub(crate) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        eye: Vec3,
+        frame: &PbrFrame,
+    ) {
+        if frame.draws.is_empty() {
+            self.clear();
+            return;
+        }
+        let uniform = PbrFrameUniform::new(view_proj, eye, &frame.light);
+        queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+        let mut cube = Vec::new();
+        let mut sphere = Vec::new();
+        for draw in &frame.draws {
+            let instance = PbrInstance::from_draw(draw);
+            match draw.mesh {
+                PbrMesh::Cube => cube.push(instance),
+                PbrMesh::Sphere => sphere.push(instance),
+            }
+        }
+        self.cube_instances
+            .ensure(device, "oncraft-pbr-cube-instances", cube.len());
+        self.sphere_instances
+            .ensure(device, "oncraft-pbr-sphere-instances", sphere.len());
+        if !cube.is_empty() {
+            queue.write_buffer(&self.cube_instances.buffer, 0, bytemuck::cast_slice(&cube));
+        }
+        if !sphere.is_empty() {
+            queue.write_buffer(
+                &self.sphere_instances.buffer,
+                0,
+                bytemuck::cast_slice(&sphere),
+            );
+        }
+        self.cube_count = cube.len() as u32;
+        self.sphere_count = sphere.len() as u32;
+    }
+
+    /// Draw the two mesh batches with the PBR pipeline. No pass is opened if
+    /// the frame has no PBR draws, so existing visuals stay identical.
+    pub(crate) fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+    ) {
+        if self.cube_count == 0 && self.sphere_count == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-pbr"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        if self.cube_count > 0 {
+            pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
+            pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
+        }
+        if self.sphere_count > 0 {
+            pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
+            pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn material_uniform_is_packed_and_aligned_for_wgsl() {
+        assert_eq!(48, std::mem::size_of::<MaterialUniform>());
+        assert_eq!(16, std::mem::align_of::<MaterialUniform>());
+        assert_eq!(0, std::mem::offset_of!(MaterialUniform, base_color));
+        assert_eq!(16, std::mem::offset_of!(MaterialUniform, emissive));
+        assert_eq!(32, std::mem::offset_of!(MaterialUniform, params));
+    }
+
+    #[test]
+    fn default_material_is_safe_and_linear() {
+        let material = Material::default();
+        assert_eq!([0.82, 0.82, 0.84, 1.0], material.base_color);
+        assert_eq!(0.0, material.metallic);
+        assert!((material.roughness - 0.55).abs() < 1e-6);
+        assert_eq!([0.0, 0.0, 0.0], material.emissive);
+        assert!(!material.base_color_is_srgb);
+
+        let packed = material.uniform();
+        assert_eq!(material.base_color, packed.base_color);
+        assert_eq!([0.0, 0.0, 0.0, 0.0], packed.emissive);
+        assert_eq!([0.0, 0.55, 0.0, 0.0], packed.params);
+    }
+
+    #[test]
+    fn material_packing_clamps_pbr_parameters() {
+        let packed = Material::new([0.5, 0.4, 0.3, 1.0], 2.0, -1.0, [-1.0, 2.0, 0.0]).uniform();
+        assert_eq!([0.5, 0.4, 0.3, 1.0], packed.base_color);
+        assert_eq!([0.0, 2.0, 0.0, 0.0], packed.emissive);
+        assert_eq!([1.0, 0.04, 0.0, 0.0], packed.params);
+    }
+
+    #[test]
+    fn srgb_authoring_decodes_once() {
+        let material = Material::from_srgb([0.5, 1.0, 0.0, 1.0], 0.0, 0.5, [0.0; 3]);
+        assert!((material.base_color[0] - 0.214_041_14).abs() < 1e-5);
+        assert_eq!(1.0, material.base_color[1]);
+        assert_eq!(0.0, material.base_color[2]);
+        assert!(
+            !material.base_color_is_srgb,
+            "CPU decoded, shader must not decode twice"
+        );
+
+        let encoded = Material::srgb_encoded([0.5, 0.5, 0.5, 1.0], 0.0, 0.5, [0.0; 3]);
+        assert!(encoded.base_color_is_srgb);
+        assert_eq!(1.0, encoded.uniform().params[2]);
+    }
+
+    #[test]
+    fn frame_uniform_packs_camera_light_and_ambient() {
+        assert_eq!(128, std::mem::size_of::<PbrFrameUniform>());
+        assert_eq!(16, std::mem::align_of::<PbrFrameUniform>());
+        assert_eq!(0, std::mem::offset_of!(PbrFrameUniform, view_proj));
+        assert_eq!(64, std::mem::offset_of!(PbrFrameUniform, camera_position));
+        assert_eq!(80, std::mem::offset_of!(PbrFrameUniform, light_direction));
+        assert_eq!(96, std::mem::offset_of!(PbrFrameUniform, light_color));
+        assert_eq!(112, std::mem::offset_of!(PbrFrameUniform, ambient));
+
+        let light = DirectionalLight {
+            direction: [0.0, 2.0, 0.0],
+            color: [1.0, 0.5, 0.25],
+            intensity: 2.0,
+            ambient: [0.1, 0.2, 0.3],
+        };
+        let packed = PbrFrameUniform::new(Mat4::IDENTITY, Vec3::new(1.0, 2.0, 3.0), &light);
+        assert_eq!([0.0, 1.0, 0.0, 0.0], packed.light_direction);
+        assert_eq!([2.0, 1.0, 0.5, 0.0], packed.light_color);
+        assert_eq!([0.1, 0.2, 0.3, 0.0], packed.ambient);
+        assert_eq!([1.0, 2.0, 3.0, 1.0], packed.camera_position);
+    }
+
+    #[test]
+    fn zero_light_direction_falls_back_to_default() {
+        let light = DirectionalLight {
+            direction: [0.0, 0.0, 0.0],
+            ..DirectionalLight::default()
+        };
+        let direction = light.unit_direction();
+        let expected = Vec3::from(DirectionalLight::DEFAULT_DIRECTION).normalize();
+        assert!((direction - expected).length() < 1e-6);
+    }
+
+    #[test]
+    fn instance_layout_matches_the_rust_struct() {
+        assert_eq!(160, PBR_INSTANCE_BYTES);
+        assert_eq!(16, std::mem::align_of::<PbrInstance>());
+        assert_eq!(0, std::mem::offset_of!(PbrInstance, model));
+        assert_eq!(64, std::mem::offset_of!(PbrInstance, normal));
+        assert_eq!(112, std::mem::offset_of!(PbrInstance, material));
+
+        let layout = pbr_instance_layout();
+        assert_eq!(PBR_INSTANCE_BYTES as u64, layout.array_stride);
+        assert_eq!(wgpu::VertexStepMode::Instance, layout.step_mode);
+        let offsets: Vec<u64> = PBR_INSTANCE_ATTRIBUTES
+            .iter()
+            .map(|attribute| attribute.offset)
+            .collect();
+        assert_eq!(vec![0, 16, 32, 48, 64, 80, 96, 112, 128, 144], offsets);
+        let locations: Vec<u32> = PBR_INSTANCE_ATTRIBUTES
+            .iter()
+            .map(|attribute| attribute.shader_location)
+            .collect();
+        assert_eq!(vec![3, 4, 5, 6, 7, 8, 9, 10, 11, 12], locations);
+    }
+
+    #[test]
+    fn instance_packs_model_normal_matrix_and_material() {
+        let material = Material::new([0.8, 0.7, 0.6, 1.0], 0.25, 0.4, [0.0, 0.0, 0.0]);
+        let draw = PbrDraw::cube(Mat4::from_translation(Vec3::new(3.0, 4.0, 5.0)), material);
+        let instance = PbrInstance::from_draw(&draw);
+        assert_eq!(draw.model, Mat4::from_cols_array_2d(&instance.model));
+        assert_eq!([1.0, 0.0, 0.0, 0.0], instance.normal[0]);
+        assert_eq!([0.0, 1.0, 0.0, 0.0], instance.normal[1]);
+        assert_eq!([0.0, 0.0, 1.0, 0.0], instance.normal[2]);
+        assert_eq!(material.base_color, instance.material.base_color);
+        assert_eq!(material.uniform(), instance.material);
+    }
+
+    #[test]
+    fn singular_model_gets_identity_normal_matrix() {
+        let draw = PbrDraw::cube(Mat4::from_scale(Vec3::ZERO), Material::default());
+        let instance = PbrInstance::from_draw(&draw);
+        assert_eq!([1.0, 0.0, 0.0, 0.0], instance.normal[0]);
+        assert_eq!([0.0, 1.0, 0.0, 0.0], instance.normal[1]);
+        assert_eq!([0.0, 0.0, 1.0, 0.0], instance.normal[2]);
+    }
+
+    #[test]
+    fn cube_mesh_has_outward_ccw_faces() {
+        let (vertices, indices) = cube_mesh();
+        assert_eq!(24, vertices.len());
+        assert_eq!(36, indices.len());
+        assert!(indices
+            .iter()
+            .all(|index| (*index as usize) < vertices.len()));
+
+        for triangle in indices.chunks(3) {
+            let a = Vec3::from(vertices[triangle[0] as usize].position);
+            let b = Vec3::from(vertices[triangle[1] as usize].position);
+            let c = Vec3::from(vertices[triangle[2] as usize].position);
+            let normal = (b - a).cross(c - a).normalize();
+            let expected = Vec3::from(vertices[triangle[0] as usize].normal);
+            assert!(
+                normal.dot(expected) > 0.99,
+                "triangle must wind CCW around its outward normal: {normal:?} vs {expected:?}"
+            );
+        }
+        for vertex in &vertices {
+            let normal = Vec3::from(vertex.normal);
+            assert!((normal.length() - 1.0).abs() < 1e-6);
+            assert!(
+                (vertex.position[0] * normal.x
+                    + vertex.position[1] * normal.y
+                    + vertex.position[2] * normal.z)
+                    .abs()
+                    > 0.99,
+                "cube vertex must lie on the face plane"
+            );
+        }
+    }
+
+    #[test]
+    fn sphere_mesh_is_uv_sphere_with_valid_indices() {
+        let (vertices, indices) = sphere_mesh();
+        assert_eq!(
+            ((scene::SPHERE_RINGS + 1) * (scene::SPHERE_SEGMENTS + 1)) as usize,
+            vertices.len()
+        );
+        assert!(indices
+            .iter()
+            .all(|index| (*index as usize) < vertices.len()));
+        for vertex in &vertices {
+            let position = Vec3::from(vertex.position);
+            assert!((position.length() - 1.0).abs() < 1e-5);
+            assert!((position.normalize() - Vec3::from(vertex.normal)).length() < 1e-5);
+        }
+        for triangle in indices.chunks(3) {
+            let a = Vec3::from(vertices[triangle[0] as usize].position);
+            let b = Vec3::from(vertices[triangle[1] as usize].position);
+            let c = Vec3::from(vertices[triangle[2] as usize].position);
+            let face = (b - a).cross(c - a);
+            if face.length_squared() < 1e-12 {
+                continue; // degenerate triangles at the poles
+            }
+            let outward = Vec3::from(vertices[triangle[0] as usize].normal);
+            assert!(
+                face.normalize().dot(outward) > 0.0,
+                "sphere must wind CCW from outside for back-face culling"
+            );
+        }
+    }
+}

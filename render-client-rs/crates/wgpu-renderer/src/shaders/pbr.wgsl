@@ -1,0 +1,161 @@
+//! PBR baseline: Cook-Torrance GGX metallic/roughness, Schlick Fresnel and
+//! Smith geometry, one directional light and linear ambient.
+//!
+//! Material base colours arrive linear. If the material is still sRGB-encoded
+//! (`params.z` = 1), the fragment shader decodes it exactly once with
+//! `srgb_to_linear`. The shader always outputs linear radiance; the current
+//! `Rgba8UnormSrgb` target performs the final sRGB encode when the subresource
+//! is written. No tonemap yet: HDR values clip on the UNORM target by design.
+
+struct FrameUniforms {
+    view_proj: mat4x4<f32>,
+    camera_position: vec4<f32>,
+    light_direction: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> frame: FrameUniforms;
+
+struct VertexInput {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) model_0: vec4<f32>,
+    @location(4) model_1: vec4<f32>,
+    @location(5) model_2: vec4<f32>,
+    @location(6) model_3: vec4<f32>,
+    @location(7) normal_0: vec4<f32>,
+    @location(8) normal_1: vec4<f32>,
+    @location(9) normal_2: vec4<f32>,
+    @location(10) base_color: vec4<f32>,
+    @location(11) emissive: vec4<f32>,
+    @location(12) params: vec4<f32>,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) base_color: vec4<f32>,
+    @location(3) emissive: vec4<f32>,
+    @location(4) params: vec4<f32>,
+};
+
+@vertex
+fn vs_main(input: VertexInput) -> VertexOutput {
+    let model = mat4x4<f32>(
+        input.model_0,
+        input.model_1,
+        input.model_2,
+        input.model_3,
+    );
+    // Normal matrix is packed as columns of inverse-transpose(model.xyz).
+    let normal_matrix = mat3x3<f32>(
+        input.normal_0.xyz,
+        input.normal_1.xyz,
+        input.normal_2.xyz,
+    );
+    let world = model * vec4<f32>(input.position, 1.0);
+
+    var output: VertexOutput;
+    output.clip_position = frame.view_proj * world;
+    output.world = world.xyz;
+    output.normal = normal_matrix * input.normal;
+    output.base_color = input.base_color;
+    output.emissive = input.emissive;
+    output.params = input.params;
+    return output;
+}
+
+const PI: f32 = 3.141592653589793;
+
+fn srgb_to_linear_channel(value: f32) -> f32 {
+    let v = clamp(value, 0.0, 1.0);
+    return select(v / 12.92, pow((v + 0.055) / 1.055, 2.4), v > 0.04045);
+}
+
+fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        srgb_to_linear_channel(rgb.x),
+        srgb_to_linear_channel(rgb.y),
+        srgb_to_linear_channel(rgb.z),
+    );
+}
+
+/// Trowbridge-Reitz/GGX normal distribution.
+fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
+    let alpha = roughness * roughness;
+    let alpha_sq = alpha * alpha;
+    let denominator = n_dot_h * n_dot_h * (alpha_sq - 1.0) + 1.0;
+    return alpha_sq / max(PI * denominator * denominator, 1e-6);
+}
+
+/// Schlick-GGX geometry term for one direction.
+fn geometry_schlick_ggx(n_dot_direction: f32, roughness: f32) -> f32 {
+    let r = roughness + 1.0;
+    let k = (r * r) / 8.0;
+    return n_dot_direction / max(n_dot_direction * (1.0 - k) + k, 1e-6);
+}
+
+/// Smith geometry: view and light terms multiplied.
+fn geometry_smith(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+    return geometry_schlick_ggx(n_dot_v, roughness)
+        * geometry_schlick_ggx(n_dot_l, roughness);
+}
+
+/// Schlick Fresnel over the half-vector.
+fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
+    let one_minus_cos = clamp(1.0 - cos_theta, 0.0, 1.0);
+    return f0 + (vec3<f32>(1.0) - f0) * pow(one_minus_cos, 5.0);
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    // Linear material colour; decode only when the CPU marked it as sRGB.
+    var base = input.base_color;
+    if (input.params.z > 0.5) {
+        base = vec4<f32>(srgb_to_linear(base.rgb), base.a);
+    }
+    let albedo = max(base.rgb, vec3<f32>(0.0));
+    let metallic = clamp(input.params.x, 0.0, 1.0);
+    let roughness = clamp(input.params.y, 0.04, 1.0);
+
+    let normal_length = length(input.normal);
+    var n = vec3<f32>(0.0, 1.0, 0.0);
+    if (normal_length > 1e-6) {
+        n = input.normal / normal_length;
+    }
+    let to_camera = frame.camera_position.xyz - input.world;
+    let view_length = length(to_camera);
+    var v = vec3<f32>(0.0, 0.0, 1.0);
+    if (view_length > 1e-6) {
+        v = to_camera / view_length;
+    }
+    let l = normalize(frame.light_direction.xyz);
+    let h = normalize(v + l);
+
+    let n_dot_l = max(dot(n, l), 0.0);
+    let n_dot_v = max(dot(n, v), 1e-4);
+    let n_dot_h = max(dot(n, h), 0.0);
+    let h_dot_v = max(dot(h, v), 0.0);
+
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    let fresnel = fresnel_schlick(h_dot_v, f0);
+    let distribution = distribution_ggx(n_dot_h, roughness);
+    let geometry = geometry_smith(n_dot_v, n_dot_l, roughness);
+    let specular = (distribution * geometry * fresnel)
+        / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+
+    // Energy not reflected specularly is available for diffuse.
+    let diffuse_weight = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+    let radiance = frame.light_color.rgb;
+    let direct = (diffuse_weight * albedo / PI + specular) * radiance * n_dot_l;
+    let ambient = albedo * frame.ambient.rgb;
+    let color = direct + ambient + max(input.emissive.rgb, vec3<f32>(0.0));
+
+    // Linear output. The sRGB target decides the final encoding; an HDR target
+    // plus ACES tonemap is the documented next step.
+    return vec4<f32>(color, 1.0);
+}

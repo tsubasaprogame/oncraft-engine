@@ -32,6 +32,7 @@ use crate::error::RenderError;
 use crate::instance_batch;
 use crate::model_asset;
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
+use crate::pbr::{PbrFrame, PbrRenderer};
 use crate::render_graph::{
     RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc, TextureExtent,
 };
@@ -223,6 +224,9 @@ pub struct WgpuRenderer {
     depth: DepthTarget,
     overlay: OverlayGpu,
     background: CityBackground,
+    /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
+    /// Draws nothing unless the caller supplies a non-empty [`PbrFrame`].
+    pbr: PbrRenderer,
     /// Порядок проходов кадра. Строится один раз: состав проходов не
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     frame_graph: RenderGraphPlan,
@@ -271,6 +275,7 @@ impl WgpuRenderer {
         );
         let overlay = OverlayGpu::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
+        let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT);
         let frame_graph = build_frame_graph(OFFSCREEN_FORMAT);
 
         Ok(Self {
@@ -284,6 +289,7 @@ impl WgpuRenderer {
             depth,
             overlay,
             background,
+            pbr,
             frame_graph,
         })
     }
@@ -350,6 +356,7 @@ impl WgpuRenderer {
         );
         let overlay = OverlayGpu::new(&device, &queue, format)?;
         let background = CityBackground::new(&device, &queue, format)?;
+        let pbr = PbrRenderer::new(&device, &queue, format);
         let frame_graph = build_frame_graph(format);
 
         Ok(Self {
@@ -363,6 +370,7 @@ impl WgpuRenderer {
             depth,
             overlay,
             background,
+            pbr,
             frame_graph,
         })
     }
@@ -389,7 +397,7 @@ impl WgpuRenderer {
         frame: &PreparedFrame,
         view: &ViewDescription,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_with_presentation(frame, view, None)
+        self.render_with_presentation_and_pbr(frame, view, None, None)
     }
 
     /// Нарисовать кадр и, если передана модель, текст HUD поверх сцены.
@@ -398,6 +406,32 @@ impl WgpuRenderer {
         frame: &PreparedFrame,
         view: &ViewDescription,
         presentation: Option<&PresentationModel>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_presentation_and_pbr(frame, view, presentation, None)
+    }
+
+    /// Нарисовать кадр с PBR-геометрией и одним направленным светом.
+    ///
+    /// PBR-узел графа открывает render pass только при непустом
+    /// [`PbrFrame::draws`]. Существующие методы [`Self::render`] и
+    /// [`Self::render_with_presentation`] передают `None`, поэтому старый
+    /// путь и картинка космоса не меняются.
+    pub fn render_with_pbr(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_presentation_and_pbr(frame, view, None, Some(pbr))
+    }
+
+    /// Полный путь: HUD-модель и PBR-сцена в одном кадре.
+    pub fn render_with_presentation_and_pbr(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
     ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
         let started = Instant::now();
@@ -708,6 +742,16 @@ impl WgpuRenderer {
             );
         }
 
+        // PBR-данные готовятся до кодирования: uniform и инстансы уходят в
+        // очередь до submit, а узел графа только открывает pass. Пустой
+        // `PbrFrame` очищает счётчики и не трогает ни цвет, ни глубину.
+        if let Some(pbr_frame) = pbr {
+            self.pbr
+                .prepare(&self.device, &self.queue, view_proj, eye, pbr_frame);
+        } else {
+            self.pbr.clear();
+        }
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -758,6 +802,7 @@ impl WgpuRenderer {
                 FRAME_PASS_SHIPS => {
                     self.encode_ship_pass(&mut encoder, &color_view, instances.len())
                 }
+                FRAME_PASS_PBR => self.pbr.encode(&mut encoder, &color_view, &self.depth.view),
                 FRAME_PASS_OVERLAY => self.encode_overlay_pass(&mut encoder, &color_view),
                 pass => unreachable!("unregistered frame graph pass {pass}"),
             }
@@ -1207,7 +1252,8 @@ const FRAME_PASS_SKY: usize = 0;
 const FRAME_PASS_SCENE: usize = 1;
 const FRAME_PASS_CLOUDS: usize = 2;
 const FRAME_PASS_SHIPS: usize = 3;
-const FRAME_PASS_OVERLAY: usize = 4;
+const FRAME_PASS_PBR: usize = 4;
+const FRAME_PASS_OVERLAY: usize = 5;
 
 /// Граф существующих проходов кадра.
 ///
@@ -1215,7 +1261,11 @@ const FRAME_PASS_OVERLAY: usize = 4;
 /// переживают кадр, а пишут их несколько проходов через load/store. Граф
 /// сериализует использования external-ресурсов в порядке объявления, поэтому
 /// план совпадает с зафиксированным порядком LWJGL-эталона:
-/// небо → сцена → облака → корабли → HUD.
+/// небо → сцена → облака → корабли → PBR → HUD.
+///
+/// `pbr` всегда присутствует в плане, но его dispatch выходит без pass-а,
+/// если кадр не передал ни одного `PbrDraw`. Так включение PBR не меняет
+/// существующую картинку и не требует перестраивать граф на каждый кадр.
 ///
 /// Transient-текстуры/буферы здесь пока не создаются: первые реальные
 /// потребители — shadow map, HDR и post-processing из следующих волн.
@@ -1263,6 +1313,15 @@ fn build_frame_graph(color_format: wgpu::TextureFormat) -> RenderGraphPlan {
                 .write(frame_color),
         )
         .expect("frame graph: ships node");
+    builder
+        .add_node(
+            RenderNode::new("pbr", FRAME_PASS_PBR)
+                .read(frame_color)
+                .read(depth)
+                .write(frame_color)
+                .write(depth),
+        )
+        .expect("frame graph: pbr node");
     builder
         .add_node(
             RenderNode::new("overlay", FRAME_PASS_OVERLAY)
@@ -2728,7 +2787,7 @@ mod tests {
         let plan = build_frame_graph(OFFSCREEN_FORMAT);
 
         assert_eq!(
-            vec!["sky", "scene", "clouds", "ships", "overlay"],
+            vec!["sky", "scene", "clouds", "ships", "pbr", "overlay"],
             plan.ordered_names().collect::<Vec<_>>()
         );
         assert_eq!(
@@ -2737,6 +2796,7 @@ mod tests {
                 FRAME_PASS_SCENE,
                 FRAME_PASS_CLOUDS,
                 FRAME_PASS_SHIPS,
+                FRAME_PASS_PBR,
                 FRAME_PASS_OVERLAY,
             ],
             plan.pass_indices()
@@ -2758,6 +2818,11 @@ mod tests {
             .writes()
             .contains(&depth));
         assert!(plan.node_by_name("ships").unwrap().reads().contains(&depth));
+        let pbr = plan.node_by_name("pbr").expect("pbr node");
+        assert!(pbr.reads().contains(&color));
+        assert!(pbr.reads().contains(&depth));
+        assert!(pbr.writes().contains(&color));
+        assert!(pbr.writes().contains(&depth));
         assert!(plan
             .node_by_name("overlay")
             .unwrap()
@@ -2767,5 +2832,22 @@ mod tests {
         // Интеграция пока не создаёт transient-целей: они появятся вместе
         // с shadow map, HDR и post-processing.
         assert_eq!(0, plan.transient_resources().count());
+    }
+
+    #[test]
+    fn pbr_node_runs_after_opaque_scene_and_before_overlay() {
+        let plan = build_frame_graph(OFFSCREEN_FORMAT);
+        let names: Vec<&str> = plan.ordered_names().collect();
+        let pbr = names.iter().position(|name| *name == "pbr").expect("pbr");
+        let ships = names
+            .iter()
+            .position(|name| *name == "ships")
+            .expect("ships");
+        let overlay = names
+            .iter()
+            .position(|name| *name == "overlay")
+            .expect("overlay");
+        assert!(ships < pbr, "pbr must see the depth written by ships");
+        assert!(pbr < overlay, "HUD must stay on top of PBR");
     }
 }

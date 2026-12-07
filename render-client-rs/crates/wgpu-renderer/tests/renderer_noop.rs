@@ -5,12 +5,15 @@
 //! способ проверить весь путь на хосте, где создание D3D12 device запрещено.
 //! Пиксели здесь не проверяются: их проверка — GPU-приёмка в песочнице.
 
+use glam::{Mat4, Vec3};
 use oncraft_client_core::{
     BodyKind, CameraView, PreparedBody, PreparedFrame, PreparedShip, PresentationModel,
     ViewDescription,
 };
 use oncraft_protocol::{decode_server_line, RenderServerMessage};
-use oncraft_wgpu_renderer::{RenderError, RendererOptions, WgpuRenderer};
+use oncraft_wgpu_renderer::{
+    DirectionalLight, Material, PbrDraw, PbrFrame, RenderError, RendererOptions, WgpuRenderer,
+};
 
 fn ship(id: &str, x: f32, y: f32, player: bool) -> PreparedShip {
     PreparedShip {
@@ -61,6 +64,39 @@ fn fixture_model() -> PresentationModel {
         other => panic!("expected snapshot, got {other:?}"),
     };
     PresentationModel::from_snapshot(&snapshot)
+}
+
+#[test]
+fn noop_renderer_draws_pbr_cube_and_sphere_batches() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+
+    let mut pbr = PbrFrame::new(DirectionalLight::default());
+    // Больше начальной ёмкости инстансов PBR (64): путь роста тоже.
+    for index in 0..70 {
+        pbr.draws.push(PbrDraw::cube(
+            Mat4::from_translation(Vec3::new(index as f32 * 0.1, 0.0, 0.0))
+                * Mat4::from_scale(Vec3::splat(1.5)),
+            Material::default(),
+        ));
+    }
+    pbr.draws.push(PbrDraw::sphere(
+        Mat4::from_translation(Vec3::new(0.0, 0.0, 4.0)),
+        Material {
+            metallic: 1.0,
+            roughness: 0.2,
+            ..Material::default()
+        },
+    ));
+
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &pbr)
+        .expect("frame with PBR geometry");
+
+    // Следующий кадр без PBR не должен пытаться рисовать старые инстансы.
+    renderer
+        .render(&frame(vec![]), &view(320, 200))
+        .expect("frame without PBR geometry");
 }
 
 #[test]
