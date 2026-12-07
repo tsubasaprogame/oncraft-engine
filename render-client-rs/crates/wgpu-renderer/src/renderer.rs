@@ -704,6 +704,17 @@ impl WgpuRenderer {
         self.atmosphere.active()
     }
 
+    /// Number of IBL bakes uploaded for the terrain PBR path since renderer
+    /// creation. A stable `IblSettings` value uploads once.
+    pub fn terrain_ibl_uploads(&self) -> u64 {
+        self.terrain.ibl_uploads()
+    }
+
+    /// Whether group 3 currently binds an enabled terrain IBL bake.
+    pub fn terrain_ibl_active(&self) -> bool {
+        self.terrain.ibl_active()
+    }
+
     /// Drop cached terrain meshes and remembered LODs. Call this after
     /// replacing the heightmap or terrain configuration.
     pub fn clear_terrain_cache(&mut self) {

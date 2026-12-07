@@ -12,21 +12,28 @@
 // caller material it is a white 1x1x4 fallback, so the bind group stays valid
 // and the colour-only result is unchanged.
 //
-// Lighting is deliberately simple: the same directional light and ambient
-// colour as the PBR frame plus a small roughness-driven specular lobe. Opt-in
-// cascaded self-shadows live in group 1: four camera-relative light
+// Lighting has two branches. The default (`light_direction.w = 0`) is the
+// original simplified model: one directional light, constant ambient and a
+// small roughness-driven Blinn specular. With `light_direction.w = 1` the
+// fragment uses the same Cook-Torrance GGX/Schlick/Smith direct light as
+// `pbr.wgsl`, SH9 diffuse ambient and, when group 3 carries an enabled bake,
+// prefiltered specular with the Karis analytic BRDF. Group 3 is always bound;
+// without IBL it is a zero uniform plus a 1x1x6 zero cubemap.
+//
+// Opt-in cascaded self-shadows live in group 1: four camera-relative light
 // view-projections, view-space splits, a forward axis, texel size, receiver
 // bias and the active cascade count. Group 1 is always bound; the unshadowed
 // path uses a 1x1x1 fallback with cascade count 0 and keeps the original
-// arithmetic byte-for-byte. Only direct light is attenuated; ambient stays
-// unshadowed. There is no IBL or SSAO sampling here. Output is linear radiance;
-// the default `Rgba8UnormSrgb` target encodes it, while the opt-in HDR path
-// writes `Rgba16Float` and lets the existing tonemap handle it.
+// arithmetic. Only direct light is attenuated; ambient stays unshadowed. There
+// is no normal-map or SSAO sampling here. Output is linear radiance; the
+// default `Rgba8UnormSrgb` target encodes it, while the opt-in HDR path writes
+// `Rgba16Float` and lets the existing tonemap handle it.
 
 struct TerrainUniforms {
     view_proj: mat4x4<f32>,
     // World-space camera origin. Only used for a subtle height tint.
     camera_origin: vec4<f32>,
+    // xyz light direction, w = 1 when the PBR lighting branch is selected.
     light_direction: vec4<f32>,
     light_color: vec4<f32>,
     ambient: vec4<f32>,
@@ -83,6 +90,22 @@ struct AtmosphereUniforms {
 @group(2) @binding(0)
 var<uniform> atmosphere: AtmosphereUniforms;
 
+// Group 3 is the same IBL block PBR binds in its group 1. `params` is
+// `(intensity, max cubemap mip, enabled, reserved)`. Without a caller bake the
+// renderer binds a zero block and a 1x1x6 zero cubemap, so `params.z = 0`
+// keeps the constant-ambient branch and the cubemap is never sampled.
+struct IblUniforms {
+    sh: array<vec4<f32>, 9>,
+    params: vec4<f32>,
+};
+
+@group(3) @binding(0)
+var<uniform> terrain_ibl: IblUniforms;
+@group(3) @binding(1)
+var terrain_env_cube: texture_cube<f32>;
+@group(3) @binding(2)
+var terrain_env_sampler: sampler;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -109,6 +132,75 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.splat = max(input.splat, vec4<f32>(0.0));
     output.relative_position = relative_position;
     return output;
+}
+
+const PI: f32 = 3.141592653589793;
+
+// Cook-Torrance terms below mirror `pbr.wgsl` exactly; keep them in sync when
+// tuning the PBR baseline.
+
+/// Trowbridge-Reitz/GGX normal distribution.
+fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
+    let alpha = roughness * roughness;
+    let alpha_sq = alpha * alpha;
+    let denominator = n_dot_h * n_dot_h * (alpha_sq - 1.0) + 1.0;
+    return alpha_sq / max(PI * denominator * denominator, 1e-6);
+}
+
+/// Schlick-GGX geometry term for one direction.
+fn geometry_schlick_ggx(n_dot_direction: f32, roughness: f32) -> f32 {
+    let r = roughness + 1.0;
+    let k = (r * r) / 8.0;
+    return n_dot_direction / max(n_dot_direction * (1.0 - k) + k, 1e-6);
+}
+
+/// Smith geometry: view and light terms multiplied.
+fn geometry_smith(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+    return geometry_schlick_ggx(n_dot_v, roughness)
+        * geometry_schlick_ggx(n_dot_l, roughness);
+}
+
+/// Schlick Fresnel over the half-vector.
+fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
+    let one_minus_cos = clamp(1.0 - cos_theta, 0.0, 1.0);
+    return f0 + (vec3<f32>(1.0) - f0) * pow(one_minus_cos, 5.0);
+}
+
+// Real L2 spherical-harmonic basis constants. Coefficient order matches
+// `ibl::Sh9`: Y00, Y1-1(y), Y10(z), Y11(x), Y2-2(xy), Y2-1(yz), Y20,
+// Y21(xz), Y22(x²-y²). The convolution factors are the same as `pbr.wgsl`.
+const SH_Y00: f32 = 0.2820948;
+const SH_Y1: f32 = 0.48860252;
+const SH_Y2_XY: f32 = 1.0925484;
+const SH_Y2_Z: f32 = 0.31539157;
+const SH_Y2_XY2: f32 = 0.5462742;
+
+/// SH9 irradiance for a unit normal.
+fn sh_irradiance(n: vec3<f32>) -> vec3<f32> {
+    let x = n.x;
+    let y = n.y;
+    let z = n.z;
+    var result = terrain_ibl.sh[0].xyz * (PI * SH_Y00);
+    result += terrain_ibl.sh[1].xyz * (2.0 * PI / 3.0 * SH_Y1 * y);
+    result += terrain_ibl.sh[2].xyz * (2.0 * PI / 3.0 * SH_Y1 * z);
+    result += terrain_ibl.sh[3].xyz * (2.0 * PI / 3.0 * SH_Y1 * x);
+    result += terrain_ibl.sh[4].xyz * (PI / 4.0 * SH_Y2_XY * x * y);
+    result += terrain_ibl.sh[5].xyz * (PI / 4.0 * SH_Y2_XY * y * z);
+    result += terrain_ibl.sh[6].xyz * (PI / 4.0 * SH_Y2_Z * (3.0 * z * z - 1.0));
+    result += terrain_ibl.sh[7].xyz * (PI / 4.0 * SH_Y2_XY * x * z);
+    result += terrain_ibl.sh[8].xyz * (PI / 4.0 * SH_Y2_XY2 * (x * x - y * y));
+    return max(result, vec3<f32>(0.0));
+}
+
+/// Karis analytic split-sum approximation of the environment BRDF. Mirrors
+/// `pbr.wgsl` and `ibl::brdf_approx`.
+fn brdf_approx(f0: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
+    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let r = roughness * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a004 + vec2<f32>(r.z, r.w);
+    return f0 * ab.x + vec3<f32>(ab.y);
 }
 
 /// Cascade whose far split is the first one beyond `view_depth`.
@@ -239,46 +331,93 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let light = normalize(terrain.light_direction.xyz);
     let n_dot_l = max(dot(normal, light), 0.0);
-    var direct = albedo * terrain.light_color.rgb * n_dot_l;
-    let ambient = albedo * terrain.ambient.rgb;
-
-    // Camera-relative positions put the eye at the origin. A small Blinn
-    // specular keeps wet rock/snow from looking completely flat; roughness
-    // only changes the exponent and strength.
     let to_camera = -input.relative_position;
     let view_length = length(to_camera);
     var view = vec3<f32>(0.0, 0.0, 1.0);
     if (view_length > 1e-6) {
         view = to_camera / view_length;
     }
-    let half_vector = normalize(view + light);
-    let gloss = 1.0 - clamp(terrain.params.x, 0.04, 1.0);
-    let specular_power = 8.0 + 56.0 * gloss;
-    let specular_strength = (0.015 + 0.035 * gloss) * n_dot_l;
-    var specular = terrain.light_color.rgb
-        * pow(max(dot(normal, half_vector), 0.0), specular_power)
-        * specular_strength;
 
-    // Only direct light is attenuated. Ambient stays unshadowed, matching the
-    // PBR shader. The disabled branch is exactly the old expression, so frames
-    // without shadows stay pixel-identical.
-    if (terrain_shadow.params.w > 0.0) {
-        let visibility = shadow_visibility(input.relative_position, n_dot_l);
-        direct = direct * visibility;
-        specular = specular * visibility;
+    var color: vec3<f32>;
+    if (terrain.light_direction.w > 0.5) {
+        // PBR branch: Cook-Torrance direct light, then constant ambient or IBL.
+        // The light colour is already premultiplied by intensity on the CPU.
+        let roughness = clamp(terrain.params.x, 0.04, 1.0);
+        let n_dot_v = max(dot(normal, view), 1e-4);
+        let half_vector = normalize(view + light);
+        let n_dot_h = max(dot(normal, half_vector), 0.0);
+        let h_dot_v = max(dot(half_vector, view), 0.0);
+        let f0 = vec3<f32>(0.04);
+        let fresnel = fresnel_schlick(h_dot_v, f0);
+        let distribution = distribution_ggx(n_dot_h, roughness);
+        let geometry = geometry_smith(n_dot_v, n_dot_l, roughness);
+        let specular = (distribution * geometry * fresnel)
+            / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        let diffuse_weight = vec3<f32>(1.0) - fresnel;
+        var direct = (diffuse_weight * albedo / PI + specular)
+            * terrain.light_color.rgb * n_dot_l;
+
+        // Terrain self-shadow visibility attenuates direct light only,
+        // matching PBR. Ambient and IBL stay unshadowed.
+        if (terrain_shadow.params.w > 0.0) {
+            let visibility = shadow_visibility(input.relative_position, n_dot_l);
+            direct = direct * visibility;
+        }
+
+        var ambient = albedo * terrain.ambient.rgb;
+        if (terrain_ibl.params.z > 0.5) {
+            let intensity = terrain_ibl.params.x;
+            let irradiance = sh_irradiance(normal) * intensity;
+            let fresnel_ibl = fresnel_schlick(n_dot_v, f0);
+            let diffuse_weight_ibl = vec3<f32>(1.0) - fresnel_ibl;
+            let diffuse_ibl = diffuse_weight_ibl * albedo / PI * irradiance;
+            // Roughness selects a prefiltered mip; the CPU bake maps mip 0 to
+            // a mirror and the last mip to roughness 1.
+            let max_mip = max(terrain_ibl.params.y, 0.0);
+            let mip = roughness * max_mip;
+            let reflected = reflect(-view, normal);
+            let specular_ibl = textureSampleLevel(
+                terrain_env_cube,
+                terrain_env_sampler,
+                reflected,
+                mip,
+            ).rgb * brdf_approx(f0, roughness, n_dot_v) * intensity;
+            ambient = diffuse_ibl + specular_ibl;
+        }
+        color = direct + ambient;
+    } else {
+        // Original simplified lighting. Keep this branch byte-for-byte
+        // equivalent to the pre-IBL shader; only direct light is shadowed.
+        var direct = albedo * terrain.light_color.rgb * n_dot_l;
+        let ambient = albedo * terrain.ambient.rgb;
+
+        // A small Blinn specular keeps wet rock/snow from looking completely
+        // flat; roughness only changes the exponent and strength.
+        let half_vector = normalize(view + light);
+        let gloss = 1.0 - clamp(terrain.params.x, 0.04, 1.0);
+        let specular_power = 8.0 + 56.0 * gloss;
+        let specular_strength = (0.015 + 0.035 * gloss) * n_dot_l;
+        var specular = terrain.light_color.rgb
+            * pow(max(dot(normal, half_vector), 0.0), specular_power)
+            * specular_strength;
+
+        if (terrain_shadow.params.w > 0.0) {
+            let visibility = shadow_visibility(input.relative_position, n_dot_l);
+            direct = direct * visibility;
+            specular = specular * visibility;
+        }
+
+        // Subtle slope/height shaping: steeper faces darken a little, high
+        // ground picks up a faint uplift. This is not a second lighting model
+        // and does not replace the splat weights.
+        let slope = clamp(1.0 - normal.y, 0.0, 1.0);
+        let height_scale = max(terrain.params.z, 1.0);
+        let world_height = input.relative_position.y + terrain.camera_origin.y;
+        let height01 = clamp(world_height / height_scale, 0.0, 1.0);
+        let slope_shade = 1.0 - 0.18 * slope;
+        let height_shade = 0.95 + 0.05 * smoothstep(0.0, 1.0, height01);
+        color = (direct + ambient + specular) * slope_shade * height_shade;
     }
 
-    // Subtle slope/height shaping: steeper faces darken a little, high ground
-    // picks up a faint uplift. This is not a second lighting model and does
-    // not replace the splat weights; it only breaks up flat single-colour
-    // chunks until textures and real CSM/SSAO land.
-    let slope = clamp(1.0 - normal.y, 0.0, 1.0);
-    let height_scale = max(terrain.params.z, 1.0);
-    let world_height = input.relative_position.y + terrain.camera_origin.y;
-    let height01 = clamp(world_height / height_scale, 0.0, 1.0);
-    let slope_shade = 1.0 - 0.18 * slope;
-    let height_shade = 0.95 + 0.05 * smoothstep(0.0, 1.0, height01);
-
-    let color = (direct + ambient + specular) * slope_shade * height_shade;
     return vec4<f32>(atmosphere_fog(color, input.relative_position), 1.0);
 }

@@ -375,6 +375,301 @@ pub fn sh_uniform_rows(sh: &Sh9) -> [[f32; 4]; SH_COEFFICIENT_COUNT] {
     })
 }
 
+/// Bind group layout used by both the PBR and terrain IBL groups.
+///
+/// Binding 0 is the [`IblUniform`] block (nine SH rows plus parameters),
+/// binding 1 is the prefiltered `Rgba16Float` cubemap and binding 2 is the
+/// filtering sampler. The group is always complete: a caller that does not opt
+/// in binds a zero cubemap and a zero uniform, so neither pipeline layout
+/// depends on the IBL toggle.
+pub(crate) fn ibl_bind_group_layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+    [
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::Cube,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+    ]
+}
+
+pub(crate) fn create_ibl_bind_group_layout(
+    device: &wgpu::Device,
+    label: &str,
+) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &ibl_bind_group_layout_entries(),
+    })
+}
+
+/// Linear, clamp-to-edge sampler for a prefiltered IBL cubemap. The mip range
+/// covers the full baked roughness chain.
+pub(crate) fn create_ibl_sampler(device: &wgpu::Device, label: &str) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some(label),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        lod_min_clamp: 0.0,
+        lod_max_clamp: 16.0,
+        ..Default::default()
+    })
+}
+
+/// GPU resources for one IBL bake: SH/parameter uniform, prefiltered cubemap,
+/// bind group and the settings that produced them.
+pub(crate) struct IblGpu {
+    _uniform: wgpu::Buffer,
+    _texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+    settings: Option<IblSettings>,
+}
+
+impl IblGpu {
+    /// A zero `1x1x6` cubemap plus a zero [`IblUniform`], bound while IBL is
+    /// absent or disabled. The shader checks `params.z` before sampling.
+    pub(crate) fn fallback(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> Self {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-ibl-uniform"),
+            size: std::mem::size_of::<IblUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&uniform, 0, bytemuck::bytes_of(&IblUniform::disabled()));
+
+        let texture = create_ibl_cube(device, 1, 1);
+        // Six 1x1 RGBA16F texels: 6 * 8 bytes.
+        let zeros = [0_u8; 6 * 8];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &zeros,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(8),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 6,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("oncraft-ibl-cube-view"),
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        let bind_group = create_ibl_bind_group(device, layout, sampler, &uniform, &view);
+        Self {
+            _uniform: uniform,
+            _texture: texture,
+            bind_group,
+            settings: None,
+        }
+    }
+
+    /// Upload one enabled bake. A bake without mips degenerates to the fallback
+    /// so the shader never samples an uninitialized texture.
+    pub(crate) fn upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        ibl: &Ibl,
+    ) -> Self {
+        let mip_count = ibl.cubemap.mips.len() as u32;
+        if mip_count == 0 {
+            return Self::fallback(device, queue, layout, sampler);
+        }
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-ibl-uniform"),
+            size: std::mem::size_of::<IblUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&uniform, 0, bytemuck::bytes_of(&ibl.uniform()));
+
+        let size = ibl.cubemap.size.max(1);
+        let texture = create_ibl_cube(device, size, mip_count);
+        for (level, mip) in ibl.cubemap.mips.iter().enumerate() {
+            let level_size = mip.size.max(1);
+            debug_assert_eq!((level_size * level_size) as usize, mip.faces[0].len());
+            for (face, texels) in mip.faces.iter().enumerate() {
+                let mut bytes = Vec::with_capacity(texels.len() * 8);
+                for texel in texels {
+                    for channel in texel {
+                        bytes.extend_from_slice(&f32_to_f16_bits(*channel).to_le_bytes());
+                    }
+                }
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: face as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &bytes,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(level_size * 8),
+                        rows_per_image: Some(level_size),
+                    },
+                    wgpu::Extent3d {
+                        width: level_size,
+                        height: level_size,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("oncraft-ibl-cube-view"),
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        let bind_group = create_ibl_bind_group(device, layout, sampler, &uniform, &view);
+        Self {
+            _uniform: uniform,
+            _texture: texture,
+            bind_group,
+            settings: Some(ibl.settings),
+        }
+    }
+
+    pub(crate) fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
+    }
+
+    /// `true` while an enabled bake (not the zero fallback) is bound.
+    pub(crate) fn is_active(&self) -> bool {
+        self.settings.is_some()
+    }
+}
+
+/// Result of [`sync_ibl_gpu`]. Callers use it for diagnostics; PBR ignores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IblGpuUpdate {
+    /// The current bind group already matches the requested bake.
+    Unchanged,
+    /// A new bake was uploaded.
+    Uploaded,
+    /// The fallback replaced a previously active bake.
+    Removed,
+}
+
+/// Upload an IBL bake only when its sanitized settings differ from the bake
+/// already on the GPU, and restore the zero fallback when IBL is absent or
+/// disabled. This is the single caching path for the PBR and terrain groups.
+pub(crate) fn sync_ibl_gpu(
+    current: &mut IblGpu,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    ibl: Option<&Ibl>,
+) -> IblGpuUpdate {
+    match ibl {
+        Some(ibl) if ibl.is_enabled() => {
+            if current.settings != Some(ibl.settings) {
+                *current = IblGpu::upload(device, queue, layout, sampler, ibl);
+                IblGpuUpdate::Uploaded
+            } else {
+                IblGpuUpdate::Unchanged
+            }
+        }
+        _ => {
+            if current.settings.is_some() {
+                *current = IblGpu::fallback(device, queue, layout, sampler);
+                IblGpuUpdate::Removed
+            } else {
+                IblGpuUpdate::Unchanged
+            }
+        }
+    }
+}
+
+fn create_ibl_cube(device: &wgpu::Device, size: u32, mip_count: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-ibl-cube"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 6,
+        },
+        mip_level_count: mip_count.max(1),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+fn create_ibl_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    uniform: &wgpu::Buffer,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-ibl-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
 /// Build the prefiltered cubemap and its roughness mip chain.
 ///
 /// `size` is rounded to a power of two in `8..=256`. The mip count is

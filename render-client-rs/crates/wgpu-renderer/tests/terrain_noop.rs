@@ -9,7 +9,7 @@ use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    CsmSettings, HdrPostSettings, RendererOptions, TerrainFrame, TerrainShadowCamera,
+    CsmSettings, HdrPostSettings, IblSettings, RendererOptions, TerrainFrame, TerrainShadowCamera,
     TerrainTextures, WgpuRenderer,
 };
 
@@ -263,6 +263,94 @@ fn noop_terrain_texture_cache_reuses_and_rebuilds_by_id() {
         .expect("HDR textured terrain frame");
     assert_eq!(2, renderer.terrain_texture_uploads());
     assert!(renderer.terrain_textures_bound());
+}
+
+#[test]
+fn noop_terrain_pbr_ibl_pipelines_upload_and_cache_by_settings() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with the terrain IBL group");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let plain = frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(4);
+
+    // The default frame keeps the simplified shader branch and the fallback
+    // group 3; no IBL bake is uploaded.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("default terrain frame with group-3 fallback");
+    assert_eq!(0, renderer.terrain_ibl_uploads());
+    assert!(!renderer.terrain_ibl_active());
+
+    // PBR lighting without IBL is valid and still uploads nothing.
+    let pbr = plain.clone().with_pbr_lighting(true);
+    renderer
+        .render_with_terrain(&prepared, &view, &pbr)
+        .expect("PBR terrain frame without IBL");
+    assert_eq!(0, renderer.terrain_ibl_uploads());
+    assert!(!renderer.terrain_ibl_active());
+
+    // The first enabled bake uploads once.
+    let settings = IblSettings {
+        enabled: true,
+        cubemap_size: 8,
+        ..IblSettings::default()
+    };
+    let lit = pbr.clone().with_ibl_settings(settings);
+    renderer
+        .render_with_terrain(&prepared, &view, &lit)
+        .expect("PBR + IBL terrain frame");
+    assert_eq!(1, renderer.terrain_ibl_uploads());
+    assert!(renderer.terrain_ibl_active());
+
+    // Same sanitized settings, even from a new bake, reuse the GPU resources.
+    renderer
+        .render_with_terrain(&prepared, &view, &pbr.clone().with_ibl_settings(settings))
+        .expect("cached PBR + IBL terrain frame");
+    assert_eq!(1, renderer.terrain_ibl_uploads());
+
+    // A different intensity changes the settings and rebuilds once.
+    let changed = pbr.clone().with_ibl_settings(IblSettings {
+        intensity: 0.5,
+        ..settings
+    });
+    renderer
+        .render_with_terrain(&prepared, &view, &changed)
+        .expect("rebuilt IBL terrain frame");
+    assert_eq!(2, renderer.terrain_ibl_uploads());
+
+    // Attaching IBL without the PBR flag must bind the fallback and leave the
+    // default arithmetic untouched; re-enabling PBR uploads again.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain.clone().with_ibl_settings(settings))
+        .expect("IBL attached without the PBR flag");
+    assert!(!renderer.terrain_ibl_active());
+    renderer
+        .render_with_terrain(&prepared, &view, &lit)
+        .expect("PBR + IBL after fallback");
+    assert_eq!(3, renderer.terrain_ibl_uploads());
+    assert!(renderer.terrain_ibl_active());
+
+    // Empty frames open no pass and do not touch the IBL cache.
+    renderer
+        .render_with_terrain(&prepared, &view, &lit.clone().empty())
+        .expect("empty PBR + IBL terrain frame");
+    assert_eq!(0, renderer.terrain_draw_count());
+    assert_eq!(3, renderer.terrain_ibl_uploads());
+
+    // HDR shares the same group 3 and prepared bake.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &lit, HdrPostSettings::default())
+        .expect("HDR PBR + IBL terrain frame");
+    assert_eq!(3, renderer.terrain_ibl_uploads());
+    assert!(renderer.terrain_ibl_active());
+
+    // The default path after all IBL work is still accepted.
+    renderer
+        .render(&prepared, &view)
+        .expect("default frame after terrain IBL");
+    assert_eq!(0, renderer.terrain_draw_count());
 }
 
 #[test]

@@ -4,9 +4,13 @@
 //! chunks and draws them with one directional light, an ambient term and four
 //! splat base colours. An optional [`TerrainTextures`] material adds four
 //! tiling albedo layers sampled through one `texture_2d_array`; without it the
-//! original colour-only path is used unchanged. There are no normal maps, IBL
-//! or SSAO sampling and no vegetation/water yet; those are later slices. Terrain
-//! self-shadows are opt-in through [`TerrainFrame::with_shadows`].
+//! original colour-only path is used unchanged. Opt-in [`TerrainFrame::with_pbr_lighting`]
+//! switches the fragment shader to the same Cook-Torrance direct-light model as
+//! `pbr.wgsl` and consumes an optional [`Ibl`] in group 3 (SH9 diffuse plus a
+//! prefiltered cubemap). The default simplified path stays byte-identical.
+//! There are no normal maps, SSAO sampling or vegetation/water yet; those are
+//! later slices. Terrain self-shadows are opt-in through
+//! [`TerrainFrame::with_shadows`].
 //!
 //! ## Camera-relative meters
 //!
@@ -64,6 +68,16 @@
 //! [`DirectionalLight::default`], so a caller that does not care sees the same
 //! sun in both passes.
 //!
+//! [`TerrainFrame::pbr_lighting`] is `false` by default and keeps the original
+//! simplified fragment arithmetic. When enabled, direct light uses Cook-Torrance
+//! GGX with Schlick Fresnel and Smith geometry, ambient uses SH9 irradiance and
+//! specular adds the prefiltered cubemap with the Karis analytic BRDF whenever
+//! [`TerrainFrame::ibl`] is an enabled bake. Group 3 carries the same
+//! [`crate::ibl::IblUniform`] block, cubemap and filtering sampler as PBR's
+//! group 1, with a zero `1x1x6` fallback; the bake is cached by sanitized
+//! settings and uploaded only when they change. Direct light is still multiplied
+//! by terrain shadow visibility; ambient/IBL stays unshadowed, matching PBR.
+//!
 //! ## Opt-in self-shadows
 //!
 //! [`TerrainFrame::shadows`] is `None` by default. A frame that never calls
@@ -102,6 +116,10 @@ use oncraft_client_core::{
 use crate::atmosphere::{
     bind_group_layout as atmosphere_bind_group_layout, create_bind_group as create_atmosphere_bg,
     AtmosphereFrame, AtmosphereSettings, AtmosphereUniform,
+};
+use crate::ibl::{
+    create_ibl_bind_group_layout, create_ibl_sampler, sync_ibl_gpu, Ibl, IblGpu, IblGpuUpdate,
+    IblSettings,
 };
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
@@ -205,7 +223,8 @@ pub struct TerrainMaterial {
     pub rock: [f32; 3],
     /// Linear RGB snow colour.
     pub snow: [f32; 3],
-    /// Perceptual roughness in `0.04..=1`; used for the subtle specular lobe.
+    /// Perceptual roughness in `0.04..=1`. Drives the simplified specular
+    /// lobe, the PBR GGX lobe and the prefiltered IBL mip selection.
     pub roughness: f32,
     /// Multiplier applied to the shared directional light's ambient colour.
     pub ambient: f32,
@@ -267,7 +286,9 @@ pub struct TerrainFrameUniform {
     pub view_proj: [[f32; 4]; 4],
     /// Camera world origin, `w` unused. Used only for height tinting.
     pub camera_origin: [f32; 4],
-    /// Unit direction toward the light, `w` unused.
+    /// Unit direction toward the light, `w` = PBR lighting flag (`0` legacy,
+    /// `1` Cook-Torrance). Reuses the unused lane so the group-0 uniform layout
+    /// is unchanged.
     pub light_direction: [f32; 4],
     /// Linear RGB light colour premultiplied by intensity, `w` unused.
     pub light_color: [f32; 4],
@@ -321,7 +342,12 @@ impl TerrainFrameUniform {
                 frame.camera_origin[2] as f32,
                 0.0,
             ],
-            light_direction: [direction.x, direction.y, direction.z, 0.0],
+            light_direction: [
+                direction.x,
+                direction.y,
+                direction.z,
+                if frame.pbr_lighting { 1.0 } else { 0.0 },
+            ],
             light_color: [
                 light_color[0] * intensity,
                 light_color[1] * intensity,
@@ -719,6 +745,13 @@ pub struct TerrainFrame<'a> {
     /// terrain fragment arithmetic. The same settings drive the sky shader and
     /// the terrain distance fog; the terrain camera is reused.
     pub atmosphere: Option<AtmosphereSettings>,
+    /// Opt-in image-based lighting. Reuses the same prebuilt [`Ibl`] as the PBR
+    /// frame; it is sampled only when [`Self::pbr_lighting`] is `true`.
+    pub ibl: Option<Ibl>,
+    /// Select the Cook-Torrance PBR lighting branch instead of the original
+    /// simplified terrain arithmetic. `false` (the default) keeps the current
+    /// pixels byte-for-byte, even if an [`Ibl`] is attached.
+    pub pbr_lighting: bool,
 }
 
 impl<'a> TerrainFrame<'a> {
@@ -744,6 +777,8 @@ impl<'a> TerrainFrame<'a> {
             shadows: None,
             shadow_camera: TerrainShadowCamera::from_view_proj(view_proj),
             atmosphere: None,
+            ibl: None,
+            pbr_lighting: false,
         }
     }
 
@@ -824,6 +859,44 @@ impl<'a> TerrainFrame<'a> {
     /// Return to the space sky and terrain shading without fog.
     pub fn without_atmosphere(mut self) -> Self {
         self.atmosphere = None;
+        self
+    }
+
+    /// Attach a prebuilt IBL bake for the opt-in PBR lighting path.
+    ///
+    /// Generate it once with [`Ibl::generate`] and reuse it across frames; the
+    /// renderer uploads the cubemap only when the settings change. An attached
+    /// bake is ignored (and group 3 keeps the zero fallback) until
+    /// [`Self::with_pbr_lighting`] selects the PBR branch, so default terrain
+    /// pixels stay identical.
+    pub fn with_ibl(mut self, ibl: Ibl) -> Self {
+        self.ibl = Some(ibl);
+        self
+    }
+
+    /// Bake and attach IBL from settings. This is CPU work, so prefer
+    /// [`Self::with_ibl`] when the settings are stable across frames.
+    pub fn with_ibl_settings(self, settings: IblSettings) -> Self {
+        self.with_ibl(Ibl::generate(settings))
+    }
+
+    /// Remove IBL and restore the zero group-3 fallback.
+    pub fn without_ibl(mut self) -> Self {
+        self.ibl = None;
+        self
+    }
+
+    /// Select the PBR Cook-Torrance lighting branch.
+    ///
+    /// With `false` (the default) the shader keeps the original simplified
+    /// terrain arithmetic exactly, whether or not an [`Ibl`] is attached. With
+    /// `true` direct light uses the same GGX/Schlick/Smith model as `pbr.wgsl`,
+    /// ambient uses SH9 irradiance when IBL is enabled, and specular adds the
+    /// prefiltered cubemap with the Karis analytic BRDF. Terrain self-shadow
+    /// visibility still attenuates direct light only; ambient/IBL stay
+    /// unshadowed, matching PBR.
+    pub fn with_pbr_lighting(mut self, enabled: bool) -> Self {
+        self.pbr_lighting = enabled;
         self
     }
 
@@ -1746,6 +1819,13 @@ pub(crate) struct TerrainRenderer {
     /// original fragment arithmetic.
     atmosphere_uniform: wgpu::Buffer,
     atmosphere_bind_group: wgpu::BindGroup,
+    /// Group-3 IBL: layout, sampler and the currently bound bake. The fallback
+    /// is a zero SH uniform plus a 1x1x6 zero cubemap, so the group is always
+    /// complete even when no frame opts in.
+    terrain_ibl_bgl: wgpu::BindGroupLayout,
+    terrain_ibl_sampler: wgpu::Sampler,
+    ibl: IblGpu,
+    ibl_uploads: u64,
     /// Lazily allocated by the first shadowed non-empty frame.
     shadow: Option<TerrainShadowGpu>,
     /// Cascades prepared for the current frame; disabled when shadows are off.
@@ -1876,12 +1956,18 @@ impl TerrainRenderer {
         );
         let atmosphere_bind_group =
             create_atmosphere_bg(device, &atmosphere_bgl, &atmosphere_uniform);
+        // Group 3 is the same IBL block PBR uses. A zero fallback keeps the
+        // pipeline layout independent of the opt-in flag.
+        let terrain_ibl_bgl = create_ibl_bind_group_layout(device, "oncraft-terrain-ibl-bgl");
+        let terrain_ibl_sampler = create_ibl_sampler(device, "oncraft-terrain-ibl-sampler");
+        let ibl = IblGpu::fallback(device, queue, &terrain_ibl_bgl, &terrain_ibl_sampler);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-terrain-layout"),
             bind_group_layouts: &[
                 Some(&texture_bind_group_layout),
                 Some(&terrain_shadow_bgl),
                 Some(&atmosphere_bgl),
+                Some(&terrain_ibl_bgl),
             ],
             immediate_size: 0,
         });
@@ -1932,6 +2018,10 @@ impl TerrainRenderer {
             _fallback_shadow_view: fallback_shadow_view,
             atmosphere_uniform,
             atmosphere_bind_group,
+            terrain_ibl_bgl,
+            terrain_ibl_sampler,
+            ibl,
+            ibl_uploads: 0,
             shadow: None,
             shadow_csm: CsmFrame::default(),
             shadow_map_allocations: 0,
@@ -2009,6 +2099,18 @@ impl TerrainRenderer {
         self.shadow_map_allocations
     }
 
+    /// Number of IBL bakes uploaded for the terrain PBR path since creation.
+    /// A stable [`IblSettings`] value uploads once; toggling IBL off restores
+    /// the zero fallback without counting an upload.
+    pub(crate) fn ibl_uploads(&self) -> u64 {
+        self.ibl_uploads
+    }
+
+    /// Whether group 3 currently binds an enabled IBL bake (not the fallback).
+    pub(crate) fn ibl_active(&self) -> bool {
+        self.ibl.is_active()
+    }
+
     /// Select chunks, upload new meshes and write the frame uniform. Existing
     /// meshes are reused by `(chunk, lod)` key. Called before encoding.
     pub(crate) fn prepare(
@@ -2041,6 +2143,27 @@ impl TerrainRenderer {
         if plans.is_empty() {
             self.draws.clear();
             return Ok(());
+        }
+
+        // Group 3 is always bound. IBL is consumed only by the PBR lighting
+        // branch; attaching a bake without the flag restores the zero fallback.
+        let ibl = if frame.pbr_lighting {
+            frame.ibl.as_ref()
+        } else {
+            None
+        };
+        if matches!(
+            sync_ibl_gpu(
+                &mut self.ibl,
+                device,
+                queue,
+                &self.terrain_ibl_bgl,
+                &self.terrain_ibl_sampler,
+                ibl,
+            ),
+            IblGpuUpdate::Uploaded
+        ) {
+            self.ibl_uploads = self.ibl_uploads.saturating_add(1);
         }
 
         // The texture cache is keyed by the caller-provided id; the same id
@@ -2308,6 +2431,7 @@ impl TerrainRenderer {
         };
         pass.set_bind_group(1, shadow_bind_group, &[]);
         pass.set_bind_group(2, &self.atmosphere_bind_group, &[]);
+        pass.set_bind_group(3, self.ibl.bind_group(), &[]);
         pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
         for (index, draw) in self.draws.iter().enumerate() {
             let Some(mesh) = self.cache.get(&draw.key) else {
@@ -2510,6 +2634,128 @@ mod tests {
         let without = with_atmosphere.without_atmosphere();
         assert!(without.atmosphere.is_none());
         assert!(without.atmosphere_frame().is_none());
+    }
+
+    #[test]
+    fn pbr_lighting_and_ibl_are_opt_in_and_sanitized() {
+        let terrain = test_terrain();
+        let frame = test_frame(&terrain);
+        assert!(!frame.pbr_lighting, "the simplified path is the default");
+        assert!(frame.ibl.is_none());
+        assert_eq!(0.0, TerrainFrameUniform::new(&frame).light_direction[3]);
+
+        let lit = frame.clone().with_pbr_lighting(true);
+        assert!(lit.pbr_lighting);
+        let packed = TerrainFrameUniform::new(&lit);
+        assert_eq!(1.0, packed.light_direction[3]);
+        assert!(
+            packed.light_direction[..3]
+                .iter()
+                .all(|value| value.is_finite()),
+            "the lighting flag must not disturb the light direction"
+        );
+
+        let settings = IblSettings {
+            enabled: true,
+            cubemap_size: 8,
+            intensity: 0.75,
+            ..IblSettings::default()
+        };
+        let with_ibl = lit.clone().with_ibl_settings(settings);
+        let ibl = with_ibl.ibl.as_ref().expect("IBL bake");
+        assert!(ibl.is_enabled());
+        assert_eq!(settings.sanitized(), ibl.settings);
+        assert_eq!(8, ibl.cubemap.size);
+
+        let without = with_ibl.clone().without_ibl();
+        assert!(without.ibl.is_none());
+        assert!(without.pbr_lighting, "IBL removal keeps the lighting flag");
+
+        // An explicitly disabled bake stays as data, but the shader takes the
+        // constant-ambient branch because `params.z` is zero.
+        let disabled = lit.clone().with_ibl_settings(IblSettings {
+            enabled: false,
+            cubemap_size: 8,
+            ..IblSettings::default()
+        });
+        let bake = disabled.ibl.as_ref().expect("disabled bake is retained");
+        assert!(!bake.is_enabled());
+        assert_eq!(0.0, bake.uniform().params[2]);
+
+        // Invalid settings are sanitized by the same builder PBR uses.
+        let sanitized = lit.with_ibl_settings(IblSettings {
+            enabled: true,
+            sun_direction: [0.0, 0.0, 0.0],
+            intensity: f32::NAN,
+            cubemap_size: 200,
+            ..IblSettings::default()
+        });
+        let bake = sanitized.ibl.as_ref().expect("sanitized bake");
+        assert!((Vec3::from(bake.settings.sun_direction).length() - 1.0).abs() < 1e-5);
+        assert!(bake.settings.intensity.is_finite());
+        assert_eq!(crate::ibl::MAX_IBL_CUBEMAP_SIZE, bake.cubemap.size);
+    }
+
+    #[test]
+    fn terrain_ibl_uniform_reuses_the_pbr_sh_packing_and_zero_fallback() {
+        use crate::ibl::{sh_uniform_rows, IblUniform};
+
+        assert_eq!(160, std::mem::size_of::<IblUniform>());
+        assert_eq!(16, std::mem::align_of::<IblUniform>());
+        assert_eq!(0, std::mem::offset_of!(IblUniform, sh));
+        assert_eq!(144, std::mem::offset_of!(IblUniform, params));
+
+        let settings = IblSettings {
+            enabled: true,
+            cubemap_size: 8,
+            intensity: 0.75,
+            ..IblSettings::default()
+        };
+        let ibl = Ibl::generate(settings);
+        let uniform = ibl.uniform();
+        assert_eq!(sh_uniform_rows(&ibl.sh), uniform.sh);
+        assert_eq!([0.75, 3.0, 1.0, 0.0], uniform.params);
+        assert!(uniform.sh.iter().flatten().all(|value| value.is_finite()));
+
+        let fallback = IblUniform::disabled();
+        assert_eq!(IblUniform::default(), fallback);
+        assert_eq!([0.0; 4], fallback.params);
+        assert!(fallback.sh.iter().flatten().all(|value| *value == 0.0));
+    }
+
+    #[test]
+    fn group_three_is_the_shared_ibl_layout() {
+        let entries = crate::ibl::ibl_bind_group_layout_entries();
+        assert_eq!(3, entries.len());
+
+        assert_eq!(0, entries[0].binding);
+        assert_eq!(wgpu::ShaderStages::FRAGMENT, entries[0].visibility);
+        assert!(matches!(
+            entries[0].ty,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                ..
+            }
+        ));
+
+        assert_eq!(1, entries[1].binding);
+        assert_eq!(wgpu::ShaderStages::FRAGMENT, entries[1].visibility);
+        assert!(matches!(
+            entries[1].ty,
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::Cube,
+                multisampled: false,
+            }
+        ));
+
+        assert_eq!(2, entries[2].binding);
+        assert_eq!(wgpu::ShaderStages::FRAGMENT, entries[2].visibility);
+        assert!(matches!(
+            entries[2].ty,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+        ));
     }
 
     #[test]

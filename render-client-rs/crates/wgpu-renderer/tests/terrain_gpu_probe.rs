@@ -19,8 +19,8 @@ use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    CsmSettings, DirectionalLight, HdrPostSettings, NativeBackend, RendererOptions, TerrainFrame,
-    TerrainTextures, WgpuRenderer,
+    CsmSettings, DirectionalLight, HdrPostSettings, IblSettings, NativeBackend, RendererOptions,
+    TerrainFrame, TerrainTextures, WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -407,6 +407,299 @@ fn terrain_is_visible_precise_at_16_km_and_hdr_is_readable() {
     assert_eq!(
         baseline, final_default,
         "the default path must stay identical after terrain frames"
+    );
+}
+
+/// Opt-in PBR + IBL terrain at the same camera as the first probe. Every
+/// invariant compares against the simplified terrain or the default space
+/// frame, which must stay byte-identical.
+fn terrain_ibl_settings() -> IblSettings {
+    IblSettings {
+        enabled: true,
+        sky_color: [0.12, 0.22, 0.42],
+        horizon_color: [0.48, 0.52, 0.56],
+        ground_color: [0.08, 0.06, 0.04],
+        sun_color: [1.0, 0.9, 0.72],
+        sun_direction: [0.45, 1.0, 0.3],
+        sun_intensity: 10.0,
+        intensity: 1.0,
+        cubemap_size: 16,
+    }
+}
+
+#[test]
+#[ignore]
+fn terrain_pbr_ibl_changes_pixels_and_keeps_default_paths_identical() {
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = wave_terrain();
+    let camera_world = Vec3::new(0.0, 420.0, 1_500.0);
+    let view_proj = relative_view(Vec3::ZERO - camera_world);
+    let frame = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera_world.x),
+            f64::from(camera_world.y),
+            f64::from(camera_world.z),
+        ],
+        view_proj,
+        LodCamera::new(camera_world),
+    )
+    .with_max_chunks(128)
+    .with_light(DirectionalLight {
+        direction: [0.45, 1.0, 0.3],
+        color: [1.0, 0.97, 0.92],
+        intensity: 3.5,
+        ambient: [0.03, 0.035, 0.045],
+    });
+    assert!(!frame.pbr_lighting);
+    assert!(frame.ibl.is_none());
+
+    // Reference: the original simplified lighting.
+    renderer
+        .render_with_terrain(&prepared, &view, &frame)
+        .expect("simplified terrain frame");
+    let simplified = renderer
+        .read_offscreen_rgba()
+        .expect("simplified readback")
+        .2;
+
+    // Merely attaching an IBL bake must not change the default path.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &frame.clone().with_ibl_settings(terrain_ibl_settings()),
+        )
+        .expect("IBL without the PBR flag");
+    let ibl_without_pbr = renderer
+        .read_offscreen_rgba()
+        .expect("IBL-without-PBR readback")
+        .2;
+    assert_eq!(
+        simplified, ibl_without_pbr,
+        "IBL must be ignored until with_pbr_lighting(true)"
+    );
+    assert_eq!(0, renderer.terrain_ibl_uploads());
+    assert!(!renderer.terrain_ibl_active());
+
+    // The PBR direct-light branch must visibly differ from the simplified
+    // model even without IBL.
+    let pbr = frame.clone().with_pbr_lighting(true);
+    renderer
+        .render_with_terrain(&prepared, &view, &pbr)
+        .expect("PBR terrain frame");
+    let pbr_pixels = renderer.read_offscreen_rgba().expect("PBR readback").2;
+    let pbr_changed = changed_pixels(&simplified, &pbr_pixels, 12);
+    println!("PBR terrain changed pixels vs simplified: {pbr_changed}/{total}");
+    assert!(
+        pbr_changed > 2_000,
+        "PBR lighting must visibly change terrain; changed {pbr_changed}"
+    );
+    assert_eq!(0, renderer.terrain_ibl_uploads());
+    assert!(!renderer.terrain_ibl_active());
+
+    // Adding IBL must change the PBR frame again and keep the same bake
+    // cached across frames.
+    let lit = pbr.clone().with_ibl_settings(terrain_ibl_settings());
+    renderer
+        .render_with_terrain(&prepared, &view, &lit)
+        .expect("PBR + IBL terrain frame");
+    let ibl_pixels = renderer
+        .read_offscreen_rgba()
+        .expect("PBR + IBL readback")
+        .2;
+    let ibl_changed = changed_pixels(&pbr_pixels, &ibl_pixels, 12);
+    let ibl_vs_simplified = changed_pixels(&simplified, &ibl_pixels, 12);
+    println!("terrain IBL changed pixels vs PBR: {ibl_changed}/{total}");
+    println!("terrain IBL changed pixels vs simplified: {ibl_vs_simplified}/{total}");
+    assert!(
+        ibl_changed > 500,
+        "IBL must visibly change PBR terrain; changed {ibl_changed}"
+    );
+    assert!(
+        ibl_vs_simplified > 2_000,
+        "PBR + IBL terrain must differ from simplified terrain; changed {ibl_vs_simplified}"
+    );
+    assert_eq!(1, renderer.terrain_ibl_uploads());
+    assert!(renderer.terrain_ibl_active());
+
+    renderer
+        .render_with_terrain(&prepared, &view, &lit)
+        .expect("cached PBR + IBL terrain frame");
+    assert_eq!(1, renderer.terrain_ibl_uploads());
+
+    // sRGB frame readability: not black, not blown out.
+    let non_black = non_black_pixels(&ibl_pixels);
+    let blown_out = blown_out_pixels(&ibl_pixels);
+    println!("PBR + IBL terrain non-black: {non_black}/{total}, blown out: {blown_out}");
+    assert!(
+        non_black > total / 4,
+        "PBR + IBL terrain must not be black: {non_black}/{total}"
+    );
+    assert!(
+        blown_out < total / 4,
+        "PBR + IBL terrain must not be blown out: {blown_out}/{total}"
+    );
+
+    // The HDR path shares group 3 and must stay readable after ACES.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &lit, HdrPostSettings::default())
+        .expect("HDR PBR + IBL terrain frame");
+    let hdr = renderer
+        .read_offscreen_rgba()
+        .expect("HDR PBR + IBL readback")
+        .2;
+    let hdr_non_black = non_black_pixels(&hdr);
+    let hdr_blown_out = blown_out_pixels(&hdr);
+    println!(
+        "HDR PBR + IBL terrain non-black: {hdr_non_black}/{total}, blown out: {hdr_blown_out}"
+    );
+    assert!(
+        hdr_non_black > total / 4,
+        "HDR PBR + IBL terrain must not be black: {hdr_non_black}/{total}"
+    );
+    assert!(
+        hdr_blown_out < total / 4,
+        "HDR PBR + IBL terrain must not be blown out: {hdr_blown_out}/{total}"
+    );
+    assert_eq!(1, renderer.terrain_ibl_uploads());
+
+    // PBR + IBL still attenuates direct light with terrain self-shadows. Use
+    // the ridge scene from the CSM probe and clear the mesh cache afterwards:
+    // the cache key is (chunk, lod) and assumes one stable terrain.
+    let ridge = ridge_terrain();
+    let ridge_camera = Vec3::new(-850.0, 300.0, 350.0);
+    let ridge_view_proj = relative_view(Vec3::new(0.0, 60.0, 0.0) - ridge_camera);
+    let ridge_frame = TerrainFrame::new(
+        &ridge,
+        [
+            f64::from(ridge_camera.x),
+            f64::from(ridge_camera.y),
+            f64::from(ridge_camera.z),
+        ],
+        ridge_view_proj,
+        LodCamera::new(ridge_camera),
+    )
+    .with_max_chunks(256)
+    .with_light(DirectionalLight {
+        direction: [1.0, 0.28, 0.12],
+        color: [1.0, 0.97, 0.92],
+        intensity: 3.2,
+        ambient: [0.06, 0.07, 0.08],
+    })
+    .with_pbr_lighting(true)
+    .with_ibl_settings(terrain_ibl_settings());
+    renderer
+        .render_with_terrain(&prepared, &view, &ridge_frame)
+        .expect("PBR + IBL ridge frame");
+    let ridge_unshadowed = renderer
+        .read_offscreen_rgba()
+        .expect("PBR + IBL ridge readback")
+        .2;
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &ridge_frame.clone().with_shadows(CsmSettings::default()),
+        )
+        .expect("PBR + IBL shadowed ridge frame");
+    let ridge_shadowed = renderer
+        .read_offscreen_rgba()
+        .expect("PBR + IBL shadowed ridge readback")
+        .2;
+    let shadow_changed = changed_pixels(&ridge_unshadowed, &ridge_shadowed, 8);
+    let mut shadow_darker = 0;
+    for (before, after) in ridge_unshadowed
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(ridge_shadowed.as_chunks::<4>().0)
+    {
+        let difference = (0..3)
+            .map(|channel| (i32::from(before[channel]) - i32::from(after[channel])).abs())
+            .sum::<i32>();
+        if difference <= 8 {
+            continue;
+        }
+        let before_luma = 0.2126 * f64::from(before[0])
+            + 0.7152 * f64::from(before[1])
+            + 0.0722 * f64::from(before[2]);
+        let after_luma = 0.2126 * f64::from(after[0])
+            + 0.7152 * f64::from(after[1])
+            + 0.0722 * f64::from(after[2]);
+        if after_luma + 1.0 < before_luma {
+            shadow_darker += 1;
+        }
+    }
+    println!("PBR + IBL shadow changed pixels: {shadow_changed}/{total}, darker: {shadow_darker}");
+    assert!(
+        shadow_changed > 200,
+        "terrain shadows must remain visible with PBR + IBL; changed {shadow_changed}"
+    );
+    assert!(
+        shadow_darker > shadow_changed / 2,
+        "PBR + IBL shadow must mostly darken: {shadow_darker}/{shadow_changed}"
+    );
+    renderer.clear_terrain_cache();
+
+    // Empty terrain with IBL selects the graph variant but opens no pass.
+    renderer
+        .render_with_terrain(&prepared, &view, &lit.clone().empty())
+        .expect("empty PBR + IBL terrain frame");
+    let empty = renderer
+        .read_offscreen_rgba()
+        .expect("empty PBR + IBL readback")
+        .2;
+    assert_eq!(
+        baseline, empty,
+        "an empty terrain frame with IBL must not change a single pixel"
+    );
+
+    // Returning to the default terrain path must reproduce the simplified
+    // frame byte-for-byte and restore the group-3 fallback.
+    renderer
+        .render_with_terrain(&prepared, &view, &frame)
+        .expect("simplified terrain after IBL");
+    let simplified_again = renderer
+        .read_offscreen_rgba()
+        .expect("simplified readback after IBL")
+        .2;
+    assert_eq!(
+        simplified, simplified_again,
+        "the default terrain path must stay byte-identical after IBL frames"
+    );
+    assert!(!renderer.terrain_ibl_active());
+    assert_eq!(1, renderer.terrain_ibl_uploads());
+
+    // And the default space path stays identical too.
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default sRGB space path must stay identical after terrain IBL"
     );
 }
 

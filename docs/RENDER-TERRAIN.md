@@ -1,9 +1,9 @@
 # GPU terrain: чанки, LOD и camera-relative метры
 
-Дата: 2026-12-08. Статус: первый GPU-срез terrain, tiling splat-текстуры и
-opt-in каскадные self-тени реализованы в `wgpu-renderer`. Документ фиксирует
-координатную схему, кэш и границы; общий план —
-[RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы мира —
+Дата: 2026-12-08. Статус: первый GPU-срез terrain, tiling splat-текстуры,
+opt-in каскадные self-тени, opt-in PBR/IBL-освещение реализованы в
+`wgpu-renderer`. Документ фиксирует координатную схему, кэш и границы; общий
+план — [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы мира —
 [WORLD-UNITS.md](WORLD-UNITS.md).
 
 ## 1. Координатная схема
@@ -44,6 +44,8 @@ let frame = TerrainFrame::new(
 .with_light(light)             // тот же DirectionalLight, что у PBR
 .with_shadows(CsmSettings::default()) // opt-in; без вызова теней нет
 .with_atmosphere(AtmosphereSettings::default()) // opt-in; без вызова звёздное небо
+.with_pbr_lighting(true)       // opt-in PBR-ветка; по умолчанию false
+.with_ibl_settings(IblSettings { enabled: true, ..IblSettings::default() })
 .with_shadow_camera(TerrainShadowCamera {
     far: 8_000.0,              // near/far/forward каскадов
     ..TerrainShadowCamera::from_view_proj(view_proj)
@@ -65,10 +67,13 @@ renderer.render_with_pbr_and_terrain_hdr(&prepared, &view, &pbr, &frame, post)?;
   детерминированный процедурный `default()`.
 - `TerrainFrame`: terrain, camera origin, view-proj, LOD-камера, свет,
   материал, optional `TerrainTextures`, `max_lod`, `max_chunks`, optional
-  `TerrainFrustum`, optional `CsmSettings` теней, `TerrainShadowCamera` и
-  optional `AtmosphereSettings`.
+  `TerrainFrustum`, optional `CsmSettings` теней, `TerrainShadowCamera`,
+  optional `AtmosphereSettings`, optional `Ibl` и флаг `pbr_lighting`.
   `with_textures`/`without_textures` переключают путь; `with_shadows` включает
   каскадные self-тени, `without_shadows` возвращает fallback без сэмплинга.
+  `with_ibl`/`with_ibl_settings`/`without_ibl` повторяют API `PbrFrame`, а
+  `with_pbr_lighting(bool)` выбирает PBR-ветку. Без флага (по умолчанию)
+  арифметика фрагмента побайтово прежняя, даже если `Ibl` приложен.
 - `TerrainShadowCamera { forward, aspect, near, far }` задаёт вход для
   `CsmFrame::compute`. `TerrainFrame::new` выводит `forward`/`aspect` из
   обратной camera-relative view-proj, а near/far берёт из
@@ -116,14 +121,22 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
 
 ## 5. Шейдер и ограничения
 
-`terrain.wgsl` использует splat-цвета, один directional light, ambient и
-небольшой roughness-зависимый specular. Group 0: binding 0 — прежний uniform,
-binding 1 — `texture_2d_array<f32>` из четырёх albedo-слоёв, binding 2 —
-линейный repeat-сэмплер с мип-фильтрацией. При `params.w = 1` каждый слой
-сэмплируется по `uv * uv_scale`, умножается на свой tint, смешивается по splat
-весам и нормализуется по их сумме. При `params.w = 0` работает прежняя
-colour-only формула. Выход линейный: sRGB-цель кодирует его сама, HDR-путь
-пишет в `Rgba16Float` и идёт через ACES.
+`terrain.wgsl` использует splat-цвета и один directional light. По умолчанию
+(`pbr_lighting = 0`) это прежняя упрощённая модель: ambient и небольшой
+roughness-зависимый specular. Group 0: binding 0 — прежний uniform, binding 1 —
+`texture_2d_array<f32>` из четырёх albedo-слоёв, binding 2 — линейный
+repeat-сэмплер с мип-фильтрацией. При `params.w = 1` каждый слой сэмплируется
+по `uv * uv_scale`, умножается на свой tint, смешивается по splat-весам и
+нормализуется по их сумме. При `params.w = 0` работает прежняя colour-only
+формула. Выход линейный: sRGB-цель кодирует его сама, HDR-путь пишет в
+`Rgba16Float` и идёт через ACES.
+
+При `light_direction.w = 1` включается PBR-ветка (см. 5.3). Group 3 — IBL:
+binding 0 — `IblUniform` (девять SH-строк и `params`), binding 1 —
+prefiltered cubemap `Rgba16Float`, binding 2 — filtering sampler. Group 3
+привязана всегда; без opt-in это `1×1×6` нулевой cubemap и нулевой uniform.
+Layout групп 0/1/2 при этом не меняется, флаг PBR живёт в неиспользуемом `w`
+поля `light_direction`.
 
 ## 5.1 Self-тени terrain
 
@@ -149,8 +162,7 @@ colour-only формула. Выход линейный: sRGB-цель коди�
 
 Пока нет:
 
-- normal maps и PBR-каналов (roughness/AO/metalness) для terrain;
-- IBL для terrain и перехода на общую PBR-формулу;
+- normal maps и текстурных PBR-каналов (AO/metalness/roughness) для terrain;
 - SSAO-сэмплинга в шейдере (но post-SSAO затемняет terrain как часть HDR-кадра);
 - GPU-куллинга, indirect draw, стриминга и асинхронной загрузки;
 - растительности и воды;
@@ -195,15 +207,41 @@ colour-only формула. Выход линейный: sRGB-цель коди�
   атмосферы после её включения побайтово прежние, camera-relative 16 км — 0
   изменённых пикселей.
 
-Пока нет: IBL/PBR-освещения terrain, normal maps, растительности, воды,
-анимации времени суток/погоды, объёмного тумана и общей shadow-карты с PBR.
+## 5.3 Opt-in PBR/IBL-освещение
+
+- `TerrainFrame::pbr_lighting` по умолчанию `false`. Включение:
+  `with_pbr_lighting(true)`; IBL прикладывается `with_ibl(Ibl)` /
+  `with_ibl_settings(IblSettings)` и убирается `without_ibl()`. Без флага
+  `terrain.wgsl` выполняет прежние выражения, а group 3 указывает на нулевой
+  fallback.
+- `TerrainFrame::ibl` — тот же `Ibl`, что у `PbrFrame`. Отдельного baker-а нет:
+  SH-проекция, GGX-prefilter cubemap, `sh_uniform_rows` и `IblUniform`
+  переиспользуются из `ibl.rs`. GPU-загрузка (`IblGpu`, `sync_ibl_gpu`) общая с
+  PBR; terrain кэширует bake по `IblSettings` и пересобирает только при смене
+  sanitized-настроек. `terrain_ibl_uploads()`/`terrain_ibl_active()` — диагностика.
+- PBR-ветка: Cook-Torrance GGX с Schlick Fresnel и Smith geometry, те же
+  константы и sRGB/linear-конвенции, что в `pbr.wgsl`; metallic = 0, `f0 =
+  0.04`, roughness из `TerrainMaterial`. Diffuse ambient при включённом IBL —
+  SH9 irradiance, specular — `textureSampleLevel` по mip, выбранному
+  roughness, умноженный на Karis `brdf_approx`. Без IBL ambient остаётся
+  `albedo * light.ambient`.
+- Direct light умножается на terrain shadow visibility (если self-тени
+  включены); ambient/IBL не затеняются, как в PBR. Splat albedo, текстуры,
+  slope/height-шейпинг старой ветки, атмосферный туман и HDR/sRGB-выход
+  сохранены; PBR-ветка не применяет старый slope/height-множитель.
+- Ограничения среза: нет normal maps/tangent basis, металлов и AO-текстур
+  terrain, нет общей shadow-карты с PBR и нет vegetation/water.
+
+Пока нет: normal maps, растительности, воды, анимации времени суток/погоды,
+объёмного тумана и общей shadow-карты с PBR.
 
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (188 в lib) и
+- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (198 в lib) и
   интеграционные, включая layout'ы, LOD-план, бюджет, frustum, camera-relative
   математику, мип-цепи и id-кэш текстур, uniform/group-1 layout теней,
-  `CsmFrame`-интеграцию и NOOP-конструирование shadow pipeline.
+  `CsmFrame`-интеграцию, group-3 IBL layout, упаковку `IblUniform`/fallback и
+  NOOP-конструирование terrain/PBR/IBL pipeline.
 - `terrain_gpu_probe` (Vulkan, `--ignored`):
   - terrain меняет 195 895 / 307 200 пикселей;
   - текстуры меняют те же 195 895 пикселей относительно untextured terrain,
@@ -225,12 +263,24 @@ colour-only формула. Выход линейный: sRGB-цель коди�
   - camera-relative 16 км с тенями — 0 изменённых пикселей;
   - движение камеры с тенями переиспользует кэш-меш (0 новых сборок);
   - дефолтный кадр после shadowed terrain/HDR побайтово идентичен baseline.
+- `terrain_gpu_probe::terrain_pbr_ibl...` (Vulkan, `--ignored`):
+  - PBR-ветка меняет все 195 895 пикселей terrain относительно упрощённой;
+  - PBR+IBL меняет те же 195 895 пикселей относительно PBR без IBL и
+    относительно упрощённой ветки;
+  - PBR+IBL с self-тенями: тени меняют 446 / 307 200 пикселей, все 446 темнее;
+  - sRGB и HDR: 307 200 / 307 200 непустых, 0 пересвеченных;
+  - bake загружается один раз на стабильные настройки (проверяется в NOOP);
+  - пустой terrain с IBL — 0 отличий от baseline;
+  - дефолтная terrain-ветка после IBL побайтово равна упрощённой, дефолтный
+    sRGB space path — baseline;
+  - texture/shadow/atmosphere/IBL/PBR/post probes проходят без изменений
+    (те же 195 895, 2 409, 0 изменённых на 16 км и т.д.).
 
 ## 7. Следующий шаг
 
-Terrain уже пишет и сэмплит собственные CSM-тени, но освещение остаётся
-упрощённым. Следующий срез — провести terrain через общий PBR/IBL-путь:
-сэмплировать существующий IBL (SH + prefiltered cubemap) и переиспользовать
-PBR-освещение вместо отдельной модели. После этого — normal maps (нужен tangent
-basis в вершинном формате) и только затем vegetation instancing на том же
-chunk/LOD-потоке.
+Terrain уже пишет и сэмплит собственные CSM-тени и умеет opt-in PBR/IBL через
+общий `Ibl`. Следующий срез — **normal maps**: добавить tangent basis в
+вершинный формат (новые locations/stride, не ломая текущие 48 байт), сэмплировать
+нормаль в `terrain.wgsl` до PBR-ветки и обновить uniform/layout-тесты. Только
+после этого — vegetation instancing на том же chunk/LOD-потоке и воде; общую
+shadow-карту с PBR и металличность terrain не вводить в этом срезе.
