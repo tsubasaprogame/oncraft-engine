@@ -25,6 +25,7 @@ $probes = @(
     "ssao_flat_probe",
     "terrain_gpu_probe",
     "atmosphere_gpu_probe",
+    "acceptance_scenes",
     "vegetation_gpu_probe",
     "terrain_normals_gpu_probe"
 )
