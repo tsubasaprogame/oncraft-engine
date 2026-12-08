@@ -40,6 +40,10 @@ include(":reputation-engine")
 include(":faction-model")
 include(":content-validator")
 include(":ui-desktop")
+
+// Engine editor shell (Compose Desktop). Read-only first slice: no gameplay
+// commands, no render bridge; the live game UI and B8 reference are untouched.
+include(":editor")
 include(":combat-model")
 include(":combat-engine")
 include(":audio-engine")
