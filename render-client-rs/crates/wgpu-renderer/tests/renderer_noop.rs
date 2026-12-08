@@ -123,6 +123,69 @@ fn noop_renderer_constructs_hdr_tonemap_and_draws() {
 }
 
 #[test]
+fn noop_renderer_constructs_fxaa_and_keeps_the_default_path_disabled() {
+    use oncraft_wgpu_renderer::{fxaa_format_supported, FrameOptions};
+
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer with FXAA");
+    assert!(renderer.fxaa_supported());
+    assert_eq!([320, 200], renderer.fxaa_target_size());
+    assert!(fxaa_format_supported(wgpu::TextureFormat::Rgba8UnormSrgb));
+    assert!(!fxaa_format_supported(HDR_FORMAT));
+
+    let pbr = PbrFrame::with_draws(
+        DirectionalLight {
+            intensity: 8.0,
+            ..DirectionalLight::default()
+        },
+        vec![PbrDraw::cube(
+            Mat4::from_scale(Vec3::splat(2.5)),
+            Material::new([1.0, 0.9, 0.8, 1.0], 0.0, 0.35, [0.0; 3]),
+        )],
+    );
+
+    let disabled = renderer
+        .render_with_pbr_options(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+            FrameOptions::default(),
+        )
+        .expect("default options keep the old graph");
+    assert_eq!(0, disabled.fxaa_pixels);
+
+    let enabled = renderer
+        .render_with_pbr_options(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+            FrameOptions::FXAA,
+        )
+        .expect("FXAA-enabled sRGB frame");
+    assert_eq!(320 * 200, enabled.fxaa_pixels);
+
+    // The HDR graph also supports the node, and the default HDR call must not
+    // report any FXAA pixels.
+    let hdr_plain = renderer
+        .render_with_pbr_hdr(&frame(vec![]), &view(320, 200), &PbrFrame::default())
+        .expect("HDR frame without FXAA");
+    assert_eq!(0, hdr_plain.fxaa_pixels);
+    let hdr_fxaa = renderer
+        .render_with_pbr_hdr_options(
+            &frame(vec![]),
+            &view(320, 200),
+            &pbr,
+            Default::default(),
+            FrameOptions::FXAA,
+        )
+        .expect("HDR frame with FXAA");
+    assert_eq!(320 * 200, hdr_fxaa.fxaa_pixels);
+
+    renderer.resize(640, 360).expect("resize with FXAA target");
+    assert_eq!([640, 360], renderer.fxaa_target_size());
+}
+
+#[test]
 fn noop_renderer_draws_pbr_cube_and_sphere_batches() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
         .expect("noop renderer");

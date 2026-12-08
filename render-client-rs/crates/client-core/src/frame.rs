@@ -139,6 +139,10 @@ pub struct FrameTimings {
     pub gpu_total_ms: Option<f64>,
     /// Время каждого узла графа в миллисекундах, в порядке выполнения.
     pub gpu_pass_ms: BTreeMap<String, f64>,
+    /// Пиксели, обработанные opt-in FXAA-проходом в этом кадре. `0`, когда
+    /// FXAA выключен или формат цели не поддерживается. FXAA работает только
+    /// по LDR/tonemapped изображению и не читает HDR-буферы.
+    pub fxaa_pixels: usize,
 }
 
 /// Вход для подготовки кадра.
