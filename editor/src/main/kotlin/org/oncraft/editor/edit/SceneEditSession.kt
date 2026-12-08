@@ -13,6 +13,11 @@ import org.oncraft.scene.model.ScenePropertyValue
 import org.oncraft.scene.model.SceneValidator
 import org.oncraft.scene.model.SceneVector3
 import org.oncraft.scene.model.SceneValueType
+import org.oncraft.scene.prefab.PrefabInstanceSpec
+import org.oncraft.scene.prefab.PrefabInstantiationErrorCode
+import org.oncraft.scene.prefab.PrefabInstantiationOutcome
+import org.oncraft.scene.prefab.PrefabInstantiator
+import org.oncraft.scene.prefab.ScenePrefab
 import org.oncraft.scene.reflection.BuiltInSceneDescriptors
 import org.oncraft.scene.reflection.SceneInspector
 import org.oncraft.scene.reflection.ScenePropertyDescriptor
@@ -20,6 +25,7 @@ import org.oncraft.editor.edit.SceneEditCommand.RenameEntity
 import org.oncraft.editor.edit.SceneEditCommand.SetEntityActive
 import org.oncraft.editor.edit.SceneEditCommand.SetProperty
 import org.oncraft.editor.edit.SceneEditCommand.SetTransform
+import org.oncraft.editor.edit.SceneEditCommand.InsertPrefab
 
 /**
  * Machine-readable reason an edit or save was rejected.
@@ -44,6 +50,11 @@ enum class SceneEditErrorCode {
     READ_ONLY_DOCUMENT,
     NO_SAVE_TARGET,
     SAVE_FAILED,
+    BLANK_INSTANCE_ID,
+    INVALID_PREFAB,
+    PREFAB_INSTANCE_COLLISION,
+    PREFAB_PARAMETER_INVALID,
+    PREFAB_OVERRIDE_INVALID,
 }
 
 data class SceneEditError(
@@ -103,6 +114,17 @@ sealed interface SceneEditCommand {
         val entityId: String,
         val active: Boolean,
     ) : SceneEditCommand
+
+    /**
+     * Insert every entity of [prefab] as one atomic, undoable operation.
+     *
+     * The instantiator computes globally unique ids from [PrefabInstanceSpec.instanceId]
+     * and validates the resulting document before the session publishes it.
+     */
+    data class InsertPrefab(
+        val prefab: ScenePrefab,
+        val spec: PrefabInstanceSpec,
+    ) : SceneEditCommand
 }
 
 /**
@@ -128,6 +150,7 @@ class SceneEditSession(
     private val assets: SceneAssetIndex? = null,
     private val historyLimit: Int = DEFAULT_HISTORY_LIMIT,
     val inspector: SceneInspector = SceneInspector(),
+    private val instantiator: PrefabInstantiator = PrefabInstantiator(),
 ) {
     init {
         require(historyLimit > 0) { "historyLimit must be positive" }
@@ -196,6 +219,7 @@ class SceneEditSession(
             is SetProperty -> applyProperty(command)
             is RenameEntity -> applyRename(command)
             is SetEntityActive -> applyActive(command)
+            is InsertPrefab -> applyInsertPrefab(command)
         }
         candidate.error?.let { return SceneEditOutcome.Rejected(it) }
         val next = candidate.document ?: return SceneEditOutcome.Rejected(
@@ -390,6 +414,54 @@ class SceneEditSession(
     private fun applyActive(command: SetEntityActive): Candidate {
         val entity = current.entity(command.entityId) ?: return Candidate(error = unknownEntity(command.entityId))
         return Candidate(document = current.replaceEntity(entity.copy(active = command.active)))
+    }
+
+    private fun applyInsertPrefab(command: InsertPrefab): Candidate {
+        return when (
+            val outcome = instantiator.instantiate(
+                document = current,
+                prefab = command.prefab,
+                spec = command.spec,
+                assets = assets,
+            )
+        ) {
+            is PrefabInstantiationOutcome.Instantiated -> Candidate(
+                document = current.copy(entities = current.entities + outcome.result.entities),
+            )
+
+            is PrefabInstantiationOutcome.Rejected -> Candidate(
+                error = SceneEditError(
+                    code = outcome.error.code.toEditCode(),
+                    message = outcome.error.message,
+                    entityId = if (
+                        outcome.error.code == PrefabInstantiationErrorCode.INSTANCE_ID_COLLISION
+                    ) {
+                        command.spec.instanceId
+                    } else {
+                        null
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun PrefabInstantiationErrorCode.toEditCode(): SceneEditErrorCode = when (this) {
+        PrefabInstantiationErrorCode.BLANK_INSTANCE_ID -> SceneEditErrorCode.BLANK_INSTANCE_ID
+        PrefabInstantiationErrorCode.INVALID_PREFAB -> SceneEditErrorCode.INVALID_PREFAB
+        PrefabInstantiationErrorCode.UNKNOWN_PARENT -> SceneEditErrorCode.UNKNOWN_ENTITY
+        PrefabInstantiationErrorCode.INSTANCE_ID_COLLISION -> SceneEditErrorCode.PREFAB_INSTANCE_COLLISION
+        PrefabInstantiationErrorCode.UNKNOWN_PARAMETER,
+        PrefabInstantiationErrorCode.PARAMETER_TYPE_MISMATCH,
+        PrefabInstantiationErrorCode.PARAMETER_OUT_OF_RANGE,
+        PrefabInstantiationErrorCode.PARAMETER_ENUM_MISMATCH,
+        -> SceneEditErrorCode.PREFAB_PARAMETER_INVALID
+
+        PrefabInstantiationErrorCode.UNKNOWN_OVERRIDE_TARGET,
+        PrefabInstantiationErrorCode.OVERRIDE_TYPE_MISMATCH,
+        -> SceneEditErrorCode.PREFAB_OVERRIDE_INVALID
+
+        PrefabInstantiationErrorCode.NON_FINITE_TRANSFORM -> SceneEditErrorCode.NON_FINITE_VALUE
+        PrefabInstantiationErrorCode.DOCUMENT_INVALID -> SceneEditErrorCode.DOCUMENT_INVALID
     }
 
     // === validation ===

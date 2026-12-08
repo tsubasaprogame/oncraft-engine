@@ -32,6 +32,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import org.oncraft.editor.data.BundledPrefabs
 import org.oncraft.editor.data.DemoEditorSource
 import org.oncraft.editor.data.EditorConnectionState
 import org.oncraft.editor.data.EditorSceneSource
@@ -96,6 +97,7 @@ fun EditorApp(
         sceneSource ?: SceneDocumentEditorSource()
     }
     val sceneDocumentMapper = remember { SceneDocumentMapper() }
+    val prefabLibrary = remember { BundledPrefabs.load() }
     val placeholderScene = remember(initialScene) {
         EditorScenes.unboundScene.copy(
             id = "scene-unbound",
@@ -120,13 +122,13 @@ fun EditorApp(
     val sourceStatus = sourceState.status
 
     val demoScene = demoState.scene ?: catalog.firstOrNull() ?: initialScene
-    val demoUiState = remember(demoScene.id) { EditorUiState(demoScene) }
-    val liveUiState = remember { EditorUiState(placeholderLiveScene) }
+    val demoUiState = remember(demoScene.id) { EditorUiState(demoScene, prefabLibrary.prefabs) }
+    val liveUiState = remember { EditorUiState(placeholderLiveScene, prefabLibrary.prefabs) }
     val liveScene = liveState.scene
     LaunchedEffect(liveScene) {
         liveScene?.let(liveUiState::applyScene)
     }
-    val sceneUiState = remember { EditorUiState(placeholderScene) }
+    val sceneUiState = remember { EditorUiState(placeholderScene, prefabLibrary.prefabs) }
     val loadedScene = sceneState.scene
     LaunchedEffect(loadedScene) {
         loadedScene?.let(sceneUiState::applyScene)

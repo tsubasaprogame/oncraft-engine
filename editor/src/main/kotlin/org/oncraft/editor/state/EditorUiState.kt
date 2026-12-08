@@ -26,6 +26,10 @@ import org.oncraft.editor.model.TransportState
 import org.oncraft.editor.model.ViewportTool
 import org.oncraft.scene.model.ScenePropertyValue
 import org.oncraft.scene.model.SceneVector3
+import org.oncraft.scene.model.SceneIds
+import org.oncraft.scene.prefab.PrefabIds
+import org.oncraft.scene.prefab.PrefabInstanceSpec
+import org.oncraft.scene.prefab.ScenePrefab
 
 /**
  * Observable UI state for the editor shell.
@@ -35,7 +39,13 @@ import org.oncraft.scene.model.SceneVector3
  * overrides only live for the lifetime of the window and are counted as local
  * demo changes.
  */
-class EditorUiState(initialScene: EditorScene) {
+class EditorUiState(
+    initialScene: EditorScene,
+    prefabs: List<ScenePrefab> = emptyList(),
+) {
+
+    /** Bundled prefab library; insertion still requires an editable document. */
+    val prefabCatalog: List<ScenePrefab> = prefabs
 
     var scene by mutableStateOf(initialScene)
         private set
@@ -101,6 +111,18 @@ class EditorUiState(initialScene: EditorScene) {
     var editError by mutableStateOf<String?>(null)
         private set
 
+    var selectedPrefabId by mutableStateOf(prefabs.firstOrNull()?.id)
+        private set
+
+    /**
+     * Instance id used for the next insertion. Seeded with a deterministic
+     * free name for the selected prefab and advanced after every insertion.
+     */
+    var prefabInstanceId by mutableStateOf(
+        prefabs.firstOrNull()?.let { prefabDefaultInstanceId(it) }.orEmpty(),
+    )
+        private set
+
     /**
      * Observable counter bumped whenever the immutable document snapshot is
      * remapped. Inspector composables read this value so a document-only change
@@ -137,6 +159,24 @@ class EditorUiState(initialScene: EditorScene) {
 
     /** Explanation shown next to a disabled Save action. */
     val saveBlockedReason: String? get() = editSession?.saveBlockedReason
+
+    val selectedPrefab: ScenePrefab?
+        get() = prefabCatalog.firstOrNull { it.id == selectedPrefabId }
+
+    /**
+     * Why the Insert action is disabled; null when a prefab can be inserted.
+     * Mirrors the edit/save rules: DEMO has no document and bundled/read-only
+     * scenes reject authoring changes.
+     */
+    val prefabInsertBlockedReason: String?
+        get() = when {
+            prefabCatalog.isEmpty() -> "no prefabs bundled with the editor"
+            editSession == null -> "prefab insertion requires an editable scene document"
+            !editSession!!.editable ->
+                "read-only scene — prefab insertion follows the same rules as edits; " +
+                    "open a writable scene file"
+            else -> null
+        }
 
     private val numberFields: List<NumberField>
         get() = buildList {
@@ -301,6 +341,7 @@ class EditorUiState(initialScene: EditorScene) {
         editMapper = mapper
         editSourceLabel = sourceLabel
         editError = null
+        selectedPrefab?.let { prefabInstanceId = prefabDefaultInstanceId(it) }
         syncEditedScene()
     }
 
@@ -331,6 +372,88 @@ class EditorUiState(initialScene: EditorScene) {
     fun setEntityActive(entityId: String, active: Boolean) {
         val session = editSession ?: return
         applyEdit(session.execute(SceneEditCommand.SetEntityActive(entityId, active)))
+    }
+
+    // === prefab insertion ===
+
+    fun choosePrefab(prefabId: String) {
+        val prefab = prefabCatalog.firstOrNull { it.id == prefabId } ?: return
+        selectedPrefabId = prefab.id
+        prefabInstanceId = prefabDefaultInstanceId(prefab)
+        editError = null
+    }
+
+    fun updatePrefabInstanceId(value: String) {
+        prefabInstanceId = value
+    }
+
+    /**
+     * First deterministic instance id whose entity-id prefix is free.
+     * No wall clock, random or document-order dependence.
+     */
+    fun prefabDefaultInstanceId(prefab: ScenePrefab): String {
+        val document = editSession?.document
+        if (document == null) return prefab.id
+        var ordinal = 0
+        while (true) {
+            val candidate = SceneIds.deterministic(prefab.id, ordinal)
+            val prefix = SceneIds.slug(candidate) + "/"
+            if (document.entities.none { it.id.startsWith(prefix) }) return candidate
+            ordinal += 1
+        }
+    }
+
+    /**
+     * Insert the selected prefab as one atomic command. The session owns
+     * validation, undo/redo and dirty tracking; this method only mirrors the
+     * result into the UI snapshot and console.
+     */
+    fun insertSelectedPrefab() {
+        val session = editSession
+        if (session == null) {
+            editError = "prefab insertion requires an editable scene document"
+            return
+        }
+        val prefab = selectedPrefab
+        if (prefab == null) {
+            editError = "no prefab selected"
+            return
+        }
+        val instanceId = prefabInstanceId.trim()
+        if (instanceId.isBlank()) {
+            editError = "prefab instance id must not be blank"
+            return
+        }
+        // Prefer the conventional `entities` folder so inserted props do not
+        // become extra scene roots; fall back to the scene root when absent.
+        val parentId = session.document.entity(ENTITIES_FOLDER_ID)?.id
+        val nextOrder = (session.document.childrenOf(parentId).maxOfOrNull { it.order } ?: -1) + 1
+        val spec = PrefabInstanceSpec(
+            instanceId = instanceId,
+            parentId = parentId,
+            order = nextOrder,
+        )
+        when (val outcome = session.execute(SceneEditCommand.InsertPrefab(prefab, spec))) {
+            is SceneEditOutcome.Applied -> {
+                editError = null
+                syncEditedScene()
+                prefab.rootEntityId?.let { localRoot ->
+                    val rootId = PrefabIds.entityId(instanceId, localRoot)
+                    if (session.document.entity(rootId) != null) {
+                        selectedNodeId = rootId
+                        expandedNodeIds = expandedNodeIds + rootId
+                    }
+                }
+                prefabInstanceId = prefabDefaultInstanceId(prefab)
+                appendConsole(
+                    ConsoleLevel.INFO,
+                    "prefab inserted — ${prefab.name.ifBlank { prefab.id }} · " +
+                        "$instanceId · ${prefab.entities.size} entities",
+                )
+            }
+
+            is SceneEditOutcome.Rejected -> editError = outcome.error.message
+        }
     }
 
     fun undoEdit() {
@@ -373,7 +496,7 @@ class EditorUiState(initialScene: EditorScene) {
         editError = null
     }
 
-    private fun applyEdit(outcome: SceneEditOutcome) {
+    private fun applyEdit(outcome: SceneEditOutcome): SceneEditOutcome {
         when (outcome) {
             is SceneEditOutcome.Applied -> {
                 editError = null
@@ -382,6 +505,7 @@ class EditorUiState(initialScene: EditorScene) {
 
             is SceneEditOutcome.Rejected -> editError = outcome.error.message
         }
+        return outcome
     }
 
     private fun syncEditedScene() {
@@ -425,5 +549,10 @@ class EditorUiState(initialScene: EditorScene) {
         splatOverrides.clear()
         nodeVisibility.clear()
         dirtyKeys = emptySet()
+    }
+
+    companion object {
+        /** Conventional scene folder the editor inserts prefabs into. */
+        const val ENTITIES_FOLDER_ID: String = "entities"
     }
 }

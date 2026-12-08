@@ -37,8 +37,11 @@ Run:
 - Editing chrome: `*` dirty marker, Undo/Redo buttons (`Ctrl+Z`, `Ctrl+Y` /
   `Ctrl+Shift+Z`), Save and Revert. Save is disabled with the reason shown when
   the bundled classpath scene or a non-writable path is loaded.
-- Bottom: asset browser (category filter, selection) and console. The asset
-  browser remains demo/static because there is no live asset index yet.
+- Bottom: prefab strip (bundled `ScenePrefab` list, deterministic instance id,
+  one-command Insert), asset browser (category filter, selection) and console.
+  Insertion is disabled with a visible reason in DEMO/LIVE or for a read-only
+  scene. The asset browser remains demo/static because there is no live asset
+  index yet.
 
 ## Data policy
 
@@ -61,6 +64,16 @@ Run:
   `<name>.tmp` plus `ATOMIC_MOVE` when the loaded path is a real writable file.
   The bundled classpath scene is read-only: edits and save are rejected before
   any file is written and the disabled reason is visible in the inspector.
+- Prefabs live in `:scene-model` (`ScenePrefab` v1, `ScenePrefabService`,
+  `PrefabInstantiator`; see `docs/PREFAB_FORMAT.md`). `PrefabBrowser` reads the
+  bundled library from `editor/src/main/resources/prefabs/` through
+  `BundledPrefabs`. Insert is a single `SceneEditCommand.InsertPrefab`: ids are
+  `slug(instanceId)/localId`, the root gets the composed insertion transform,
+  parameters and explicit overrides are applied in documented order, and the
+  resulting document is validated before publish. Undo/redo, dirty tracking and
+  read-only refusal are inherited from the edit session. v1 prefabs are
+  single-root and nested prefabs are rejected explicitly; they are not a
+  `SceneDocument` section or a save section.
 - `LiveEditorSource` consumes the versioned render contract (`RenderSnapshot`
   and `RenderSnapshotDelta`) over loopback TCP, port `4747` by default
   (`-Doncraft.render.port` overrides it). One daemon worker owns the socket;
@@ -89,7 +102,12 @@ mapping, selection, defaults, unknown values, error states and the
 no-write/no-save contract. Edit tests cover command apply/undo/redo/revert,
 bounded history, descriptor validation, copy-on-write identity, atomic save
 round-trip, bundled read-only refusal, and Compose editing with dirty marker,
-save enablement and keyboard shortcuts.
+save enablement and keyboard shortcuts. Prefab tests cover JSON
+round-trip/canonical order/unknown fields/version rejection/structural and
+binding validation, deterministic ids/parent remap/transform/parameter
+defaults and overrides/double insertion/collision rejection, plus editor
+insertion/undo/redo/dirty/read-only refusal and the Compose prefab list/insert
+button.
 
 Source tests cover snapshot-to-scene mapping with null unknowns, snapshot plus
 delta updates, reconnect after a dropped feed, read-only socket behaviour,
@@ -97,7 +115,7 @@ clean shutdown and the demo source.
 
 ## Next step
 
-Wire a live editor viewport (editor renderer or offscreen target) that reflects
-the edited document, or build prefab/scene composition on top of the command
-model. The contract — unknowns render as `—`, live stays read-only, saves are
-atomic only to real files — must stay intact.
+Add per-instance prefab overrides UI (the `PrefabOverride` API already exists)
+or wire a live editor viewport (editor renderer or offscreen target) that
+reflects the edited document. The contract — unknowns render as `—`, live stays
+read-only, saves are atomic only to real files — must stay intact.

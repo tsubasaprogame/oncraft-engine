@@ -1,0 +1,323 @@
+{
+  "version": 1,
+  "id": "wayfarer-outpost",
+  "name": "Wayfarer Outpost",
+  "description": "A small single-root outpost: rock cluster, water pool, beacon and local lighting.",
+  "metadata": {
+    "author": "oncraft",
+    "category": "outpost",
+    "prefab": "true"
+  },
+  "tags": [
+    "outpost",
+    "prop-group",
+    "outdoor"
+  ],
+  "layers": [
+    "default",
+    "gameplay"
+  ],
+  "rootEntityId": "outpost",
+  "parameters": [
+    {
+      "name": "waterLevel",
+      "label": "Pool level",
+      "type": "FLOAT",
+      "default": {
+        "type": "FLOAT",
+        "value": 26.0
+      },
+      "min": -20.0,
+      "max": 80.0,
+      "step": 0.5,
+      "group": "Water",
+      "description": "World-space water plane for the pool."
+    },
+    {
+      "name": "waterEnabled",
+      "label": "Pool enabled",
+      "type": "BOOL",
+      "default": {
+        "type": "BOOL",
+        "value": true
+      },
+      "group": "Water"
+    },
+    {
+      "name": "sunIntensity",
+      "label": "Sun intensity",
+      "type": "FLOAT",
+      "default": {
+        "type": "FLOAT",
+        "value": 3.2
+      },
+      "min": 0.0,
+      "max": 64.0,
+      "step": 0.05,
+      "group": "Lighting"
+    },
+    {
+      "name": "shadowResolution",
+      "label": "Shadow resolution",
+      "type": "INT",
+      "default": {
+        "type": "INT",
+        "value": 2048
+      },
+      "enumValues": [
+        "512",
+        "1024",
+        "2048",
+        "4096",
+        "8192"
+      ],
+      "group": "Lighting"
+    }
+  ],
+  "bindings": [
+    {
+      "parameter": "waterLevel",
+      "entityId": "outpost/pool",
+      "componentId": "water",
+      "property": "waterLevel"
+    },
+    {
+      "parameter": "waterEnabled",
+      "entityId": "outpost/pool",
+      "componentId": "water",
+      "property": "enabled"
+    },
+    {
+      "parameter": "sunIntensity",
+      "entityId": "outpost/lighting",
+      "componentId": "lighting",
+      "property": "sunIntensity"
+    },
+    {
+      "parameter": "shadowResolution",
+      "entityId": "outpost/lighting",
+      "componentId": "lighting",
+      "property": "shadowResolution"
+    }
+  ],
+  "entities": [
+    {
+      "id": "outpost",
+      "name": "Wayfarer Outpost",
+      "parentId": null,
+      "order": 0,
+      "active": true,
+      "layer": "default",
+      "tags": [
+        "prefab-root"
+      ],
+      "transform": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      },
+      "metadata": {
+        "kind": "outpost-root"
+      }
+    },
+    {
+      "id": "outpost/rocks",
+      "name": "Rock Cluster",
+      "parentId": "outpost",
+      "order": 0,
+      "active": true,
+      "transform": {
+        "position": {
+          "x": -5.0,
+          "y": 0.0,
+          "z": 3.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 18.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      }
+    },
+    {
+      "id": "outpost/rocks/rock-a",
+      "name": "Rock A",
+      "parentId": "outpost/rocks",
+      "order": 0,
+      "active": true,
+      "transform": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 12.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.8,
+          "y": 1.2,
+          "z": 1.4
+        }
+      },
+      "assets": {
+        "albedo": {
+          "custom": "props/rock_albedo.png"
+        }
+      }
+    },
+    {
+      "id": "outpost/rocks/rock-b",
+      "name": "Rock B",
+      "parentId": "outpost/rocks",
+      "order": 1,
+      "active": true,
+      "transform": {
+        "position": {
+          "x": 4.2,
+          "y": 0.0,
+          "z": -1.5
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": -32.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.1,
+          "y": 1.6,
+          "z": 1.0
+        }
+      }
+    },
+    {
+      "id": "outpost/pool",
+      "name": "Water Pool",
+      "parentId": "outpost",
+      "order": 1,
+      "active": true,
+      "transform": {
+        "position": {
+          "x": 4.0,
+          "y": 26.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      },
+      "components": {
+        "water": {
+          "enabled": true,
+          "properties": {
+            "enabled": {
+              "type": "BOOL",
+              "value": true
+            },
+            "waterLevel": {
+              "type": "FLOAT",
+              "value": 26.0
+            },
+            "radius": {
+              "type": "FLOAT",
+              "value": 18.0
+            },
+            "waveAmplitude": {
+              "type": "FLOAT",
+              "value": 0.35
+            },
+            "opacity": {
+              "type": "FLOAT",
+              "value": 0.8
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "outpost/lighting",
+      "name": "Outpost Lighting",
+      "parentId": "outpost",
+      "order": 2,
+      "active": true,
+      "components": {
+        "lighting": {
+          "enabled": true,
+          "properties": {
+            "sunIntensity": {
+              "type": "FLOAT",
+              "value": 3.2
+            },
+            "exposure": {
+              "type": "FLOAT",
+              "value": 1.1
+            },
+            "shadowResolution": {
+              "type": "INT",
+              "value": 2048
+            },
+            "cascadeCount": {
+              "type": "INT",
+              "value": 4
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "outpost/beacon",
+      "name": "Beacon",
+      "parentId": "outpost",
+      "order": 3,
+      "active": true,
+      "layer": "gameplay",
+      "tags": [
+        "beacon",
+        "landmark"
+      ],
+      "transform": {
+        "position": {
+          "x": -2.0,
+          "y": 8.0,
+          "z": -3.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 45.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      }
+    }
+  ]
+}

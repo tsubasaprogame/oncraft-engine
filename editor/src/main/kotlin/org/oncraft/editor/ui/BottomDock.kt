@@ -59,7 +59,9 @@ fun BottomDock(
         DockBar(state = state, sourceMode = sourceMode)
         if (state.showDock) {
             ThinDivider()
-            Row(Modifier.fillMaxWidth().height(190.dp)) {
+            PrefabBrowser(state = state, sourceMode = sourceMode)
+            ThinDivider()
+            Row(Modifier.fillMaxWidth().height(176.dp)) {
                 AssetBrowser(
                     scene = scene,
                     state = state,
