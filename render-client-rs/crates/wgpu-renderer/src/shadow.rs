@@ -39,7 +39,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat3, Mat4, Vec3};
-use oncraft_client_core::{CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR};
+use oncraft_client_core::CAMERA_FOV_Y;
 
 use crate::pbr::{pbr_instance_layout, pbr_vertex_layout};
 use crate::renderer::DEPTH_FORMAT;
@@ -438,14 +438,16 @@ impl ShadowRenderer {
         forward: Vec3,
         light_direction: Vec3,
         aspect: f32,
+        near: f32,
+        far: f32,
     ) -> CsmFrame {
         let frame = CsmFrame::compute(
             eye,
             forward,
             light_direction,
             aspect,
-            CAMERA_NEAR,
-            CAMERA_FAR,
+            near,
+            far,
             self.settings,
         );
         for (cascade, buffer) in self.uniforms.iter().enumerate() {
@@ -511,6 +513,7 @@ fn create_shadow_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oncraft_client_core::{CAMERA_FAR, CAMERA_NEAR};
 
     fn camera() -> (Vec3, Vec3, f32) {
         let eye = Vec3::new(0.0, 21.0, 30.0);

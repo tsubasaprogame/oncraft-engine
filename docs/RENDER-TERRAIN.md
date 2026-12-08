@@ -94,6 +94,18 @@ renderer.render_with_pbr_and_terrain_hdr(&prepared, &view, &pbr, &frame, post)?;
   обратной camera-relative view-proj, а near/far берёт из
   `CAMERA_NEAR`/`CAMERA_FAR` client-core. Eye всегда `Vec3::ZERO`: позиции
   вершин camera-relative. Невалидные значения отключают тени, а не дают NaN.
+- `CameraFrame` (`client-core::camera`) — opt-in общая camera-relative камера
+  для PBR, terrain, неба, SSAO и post. Хранит `view_proj` (eye в начале
+  координат), мировой `eye`, `forward`, near/far/aspect, размер вьюпорта,
+  fov и диагностический `CameraFrameKind`; `from_look_at` строит матрицу и
+  валидирует поля. `ViewDescription::with_camera_frame(frame)` включает её,
+  `without_camera_frame` возвращает прежний `CameraView`-путь. При
+  включённой рамке PBR-геометрия должна быть camera-relative
+  (`CameraFrame::render_model`), а terrain-кадр обязан быть собран из той же
+  рамки: `TerrainFrame::from_camera_frame(terrain, &frame)` (или
+  `with_camera_frame`). Рендерер отвергает terrain-кадр с другой
+  view-proj/eye, чтобы в одном кадре не оказалось двух камер. `None` по
+  умолчанию сохраняет прежние пиксели космической сцены и terrain/PBR.
 - `empty()` отключает draws, не меняя кадр; `without_frustum()` отключает
   CPU-куллинг для тестов/отладки.
 - `clear_terrain_cache()` нужен только при смене heightmap/конфигурации, не при
@@ -557,6 +569,12 @@ shadow-карты с PBR.
   - camera-relative 16 км с normal maps — 0 изменённых пикселей;
   - дефолтный terrain после normal-map кадров побайтово прежний, дефолтный
     sRGB space path — baseline.
+- `camera_frame_gpu_probe::custom_camera_frame...` (Vulkan, `--ignored`):
+  PBR-геометрия переводится в camera-relative через
+  `CameraFrame::render_model`; камеры на 0 и 15.9 км при одинаковом
+  относительном виде дают 0 изменённых пикселей с включёнными PBR и
+  terrain self-тенями; HDR-кадр читаем; после custom-frame кадров дефолтный
+  sRGB space path побайтово равен исходному.
 - `terrain_gpu_probe::terrain_water...` (Vulkan, `--ignored`):
   - сетка 128×128: 16 641 вершина, 98 304 индекса;
   - вода меняет 35 730 / 307 200 пикселей относительно terrain-only;

@@ -39,7 +39,10 @@
 //! [`TerrainFrame::view_proj`] must be the camera-relative view-projection
 //! (the view matrix has its eye at the origin), not the space-scene matrix.
 //! [`TerrainFrame::camera_origin`] is used for the per-draw translation and for
-//! the shader's height hint.
+//! the shader's height hint. Prefer [`TerrainFrame::from_camera_frame`] (or
+//! [`TerrainFrame::with_camera_frame`]) so the view-projection, origin, LOD
+//! camera and shadow camera all come from one shared
+//! [`oncraft_client_core::CameraFrame`] instead of two hand-built matrices.
 //!
 //! This slice does **not** migrate the live space scene from `MAP_TO_WORLD`
 //! arbitrary units to metres. That is a separate step described in
@@ -114,8 +117,8 @@ use std::fmt;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use oncraft_client_core::{
-    ChunkBounds, LodCamera, SplatWeights, Terrain, TerrainChunk, TerrainError, TerrainMesh,
-    CAMERA_FAR, CAMERA_NEAR,
+    CameraFrame, ChunkBounds, LodCamera, SplatWeights, Terrain, TerrainChunk, TerrainError,
+    TerrainMesh, CAMERA_FAR, CAMERA_NEAR,
 };
 
 use crate::atmosphere::{
@@ -820,6 +823,55 @@ impl<'a> TerrainFrame<'a> {
             vegetation: None,
             water: None,
         }
+    }
+
+    /// Build a terrain frame from a shared [`CameraFrame`].
+    ///
+    /// The camera-relative view-projection, world eye, LOD camera and shadow
+    /// camera all come from the same frame, so callers never hand-build two
+    /// matrices. Pair this with `ViewDescription::with_camera_frame`; the
+    /// renderer then feeds PBR, sky and post the same camera and rejects a
+    /// terrain frame whose view-projection or origin does not match.
+    pub fn from_camera_frame(terrain: &'a Terrain, frame: &CameraFrame) -> Self {
+        let mut terrain_frame = Self::new(
+            terrain,
+            [
+                f64::from(frame.eye.x),
+                f64::from(frame.eye.y),
+                f64::from(frame.eye.z),
+            ],
+            frame.view_proj,
+            frame.lod_camera(),
+        );
+        terrain_frame.apply_camera_frame(frame);
+        terrain_frame
+    }
+
+    /// Replace this frame's camera fields from a shared [`CameraFrame`].
+    ///
+    /// Preserves terrain, material, light and opt-in passes; only the
+    /// camera-relative view-projection, world origin, LOD position, frustum and
+    /// shadow-camera lens are replaced.
+    pub fn with_camera_frame(mut self, frame: &CameraFrame) -> Self {
+        self.apply_camera_frame(frame);
+        self
+    }
+
+    fn apply_camera_frame(&mut self, frame: &CameraFrame) {
+        self.camera_origin = [
+            f64::from(frame.eye.x),
+            f64::from(frame.eye.y),
+            f64::from(frame.eye.z),
+        ];
+        self.view_proj = frame.view_proj;
+        self.lod_camera.position = frame.eye;
+        self.frustum = Some(TerrainFrustum::from_view_proj(frame.view_proj));
+        self.shadow_camera = TerrainShadowCamera {
+            forward: frame.forward,
+            aspect: frame.aspect,
+            near: frame.near,
+            far: frame.far,
+        };
     }
 
     /// A frame that validates but draws no terrain. The graph still selects the
@@ -3758,5 +3810,44 @@ mod tests {
             bad_origin.validate(),
             Err(TerrainFrameError::NonFiniteCameraOrigin(_))
         ));
+    }
+
+    #[test]
+    fn terrain_frame_derives_every_camera_field_from_a_shared_frame() {
+        let terrain = test_terrain();
+        let eye = Vec3::new(15_616.0, 420.0, 512.0);
+        let target = eye + Vec3::new(0.0, -0.4, -10.0);
+        let camera = oncraft_client_core::CameraFrame::from_look_at(
+            eye,
+            target,
+            CAMERA_FOV_Y,
+            0.5,
+            50_000.0,
+            800.0,
+            600.0,
+        )
+        .expect("valid camera frame");
+
+        let frame = TerrainFrame::from_camera_frame(&terrain, &camera);
+        assert_eq!(camera.view_proj, frame.view_proj);
+        assert_eq!(
+            [f64::from(eye.x), f64::from(eye.y), f64::from(eye.z)],
+            frame.camera_origin
+        );
+        assert_eq!(eye, frame.lod_camera.position);
+        assert_eq!(camera.forward, frame.shadow_camera.forward);
+        assert_eq!(camera.aspect, frame.shadow_camera.aspect);
+        assert_eq!(camera.near, frame.shadow_camera.near);
+        assert_eq!(camera.far, frame.shadow_camera.far);
+        assert!(frame.validate().is_ok());
+
+        // Retrofitting an existing frame keeps its content/options and only
+        // replaces the camera fields.
+        let retrofit = test_frame(&terrain)
+            .with_max_chunks(7)
+            .with_camera_frame(&camera);
+        assert_eq!(camera.view_proj, retrofit.view_proj);
+        assert_eq!(7, retrofit.max_chunks);
+        assert_eq!(frame.camera_origin, retrofit.camera_origin);
     }
 }

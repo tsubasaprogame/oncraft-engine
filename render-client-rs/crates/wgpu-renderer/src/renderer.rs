@@ -20,7 +20,7 @@ use std::time::Instant;
 use glam::Vec3;
 use oncraft_client_core::{
     world_from_map, BodyKind, FrameTimings, PreparedFrame, PresentationModel, ViewDescription,
-    MAP_TO_WORLD,
+    CAMERA_FAR, CAMERA_NEAR, MAP_TO_WORLD,
 };
 
 use crate::atmosphere::AtmosphereRenderer;
@@ -808,7 +808,40 @@ impl WgpuRenderer {
             self.resize(view.render_size[0], view.render_size[1])?;
         }
 
-        let view_proj = scene::view_projection(&view.current);
+        // A custom frame opts the whole frame into one camera-relative camera:
+        // scene, sky, PBR, CSM, terrain validation, SSAO and post all read the
+        // same values. Without it the existing `CameraView` path is used
+        // exactly as before.
+        let custom_frame = view.custom_frame.as_ref();
+        if let Some(frame) = custom_frame {
+            frame
+                .validate()
+                .map_err(|error| RenderError::Validation(error.to_string()))?;
+        }
+        let view_proj = match custom_frame {
+            Some(frame) => frame.view_proj,
+            None => scene::view_projection(&view.current),
+        };
+        let (camera_eye, camera_forward, camera_near, camera_far, camera_aspect) =
+            match custom_frame {
+                Some(frame) => (
+                    frame.render_eye(),
+                    frame.forward,
+                    frame.near,
+                    frame.far,
+                    frame.aspect,
+                ),
+                None => {
+                    let eye = view.current.eye();
+                    let forward = (view.current.target() - eye).normalize_or_zero();
+                    let aspect = if view.current.view_height > 0.0 {
+                        (view.current.view_width / view.current.view_height).max(0.1)
+                    } else {
+                        16.0 / 9.0
+                    };
+                    (eye, forward, CAMERA_NEAR, CAMERA_FAR, aspect)
+                }
+            };
         // Свет идёт от звезды системы: у каждой планеты свой терминатор.
         // Позиция берётся из кадра целиком (`star_position` считается до
         // отсечения), а не из видимых тел: сама звезда часто за кадром.
@@ -827,9 +860,9 @@ impl WgpuRenderer {
             0,
             bytemuck::bytes_of(&scene_uniform),
         );
-        let sky_uniform = sky::sky_uniform(
+        let sky_uniform = sky::sky_uniform_with_eye(
             &sky::DEFAULT_PROFILE,
-            &view.current,
+            camera_eye,
             view_proj.inverse(),
             view.elapsed_seconds,
         );
@@ -838,7 +871,7 @@ impl WgpuRenderer {
             0,
             bytemuck::bytes_of(&sky_uniform),
         );
-        let star_eye = view.current.eye();
+        let star_eye = camera_eye;
         self.queue.write_buffer(
             &self.resources.star_uniform,
             0,
@@ -987,7 +1020,7 @@ impl WgpuRenderer {
         // Слой выбирается по радиусу диска на экране: вблизи — объёмный
         // raymarch, издалека — 2D-погодная карта, в зоне 90..140 px оба
         // смешиваются. Так мелкий диск не рябит высокочастотным шумом.
-        let eye = view.current.eye();
+        let eye = camera_eye;
         let viewport_height = self.lifecycle.size()[1] as f32;
         let mut cloud_bodies: Vec<(body_batch::BodyInstance, cloud::CloudProfile, f32)> = frame
             .bodies
@@ -1097,6 +1130,7 @@ impl WgpuRenderer {
             // projection from the rigid view matrix.
             let projection = terrain
                 .map(|terrain| terrain.view_proj)
+                .or_else(|| custom_frame.map(|frame| frame.view_proj))
                 .unwrap_or_else(|| view_proj * view.current.view().inverse());
             self.ssao.prepare(
                 &self.queue,
@@ -1149,26 +1183,25 @@ impl WgpuRenderer {
         let mut csm_frame: Option<CsmFrame> = None;
         if let Some(pbr_frame) = pbr {
             if !pbr_frame.is_empty() && pbr_frame.shadows {
-                let shadow_eye = view.current.eye();
-                let forward = (view.current.target() - shadow_eye).normalize_or_zero();
-                let aspect = if view.current.view_height > 0.0 {
-                    (view.current.view_width / view.current.view_height).max(0.1)
-                } else {
-                    16.0 / 9.0
-                };
+                // Custom frames are camera-relative: PBR instances are
+                // pre-translated with `CameraFrame::render_model` and the CSM
+                // eye is the render origin. The default path keeps the world
+                // eye and the client-core near/far range.
                 csm_frame = Some(self.shadow.prepare(
                     &self.queue,
-                    shadow_eye,
-                    forward,
+                    camera_eye,
+                    camera_forward,
                     pbr_frame.light.unit_direction(),
-                    aspect,
+                    camera_aspect,
+                    camera_near,
+                    camera_far,
                 ));
             }
             self.pbr.prepare(
                 &self.device,
                 &self.queue,
                 view_proj,
-                view.current.eye(),
+                camera_eye,
                 pbr_frame,
                 csm_frame.as_ref(),
             );
@@ -1180,6 +1213,25 @@ impl WgpuRenderer {
         // empty frame clears its draw list and opens no pass; an absent frame
         // selects the unchanged default graph below.
         if let Some(terrain_frame) = terrain {
+            // A custom frame owns every camera in the frame. The terrain must
+            // have been built from it (see `TerrainFrame::from_camera_frame`);
+            // reject a stale/hand-built terrain matrix instead of rendering two
+            // cameras in one frame.
+            if let Some(frame) = custom_frame {
+                let expected_origin = [
+                    f64::from(frame.eye.x),
+                    f64::from(frame.eye.y),
+                    f64::from(frame.eye.z),
+                ];
+                if terrain_frame.view_proj != frame.view_proj
+                    || terrain_frame.camera_origin != expected_origin
+                {
+                    return Err(RenderError::Validation(
+                        "terrain frame camera does not match the view custom camera frame"
+                            .to_string(),
+                    ));
+                }
+            }
             self.terrain
                 .prepare(
                     &self.device,
