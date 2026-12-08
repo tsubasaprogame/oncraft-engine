@@ -1,0 +1,39 @@
+{
+  "format" : "OCPK",
+  "version" : 1,
+  "fileSize" : 1427,
+  "fileSha256" : "f79bc32963fdd0feb2ed913d37635633c58fe83fa7c5e94a9f37f70354d49c3a",
+  "entries" : [ {
+    "id" : "audio/tone",
+    "kind" : "AUDIO",
+    "byteLength" : 60,
+    "sha256" : "4797e95b85fdabecd3a4b68af867c067c6f5041163296c48cb4cb5a0821e9d52",
+    "sourcePath" : "audio/tone.wav",
+    "metadata" : "{\"importerId\":\"wav-copy\",\"importerVersion\":1,\"sourceHash\":\"4797e95b85fdabecd3a4b68af867c067c6f5041163296c48cb4cb5a0821e9d52\",\"dependencies\":[]}",
+    "payloadOffset" : 1024
+  }, {
+    "id" : "data/notes",
+    "kind" : "RAW",
+    "byteLength" : 27,
+    "sha256" : "4458f0a385606a22c569e2797383919350b57eaa5e5547dc7d96373dda3a5e2f",
+    "sourcePath" : "data/notes.txt",
+    "metadata" : "{\"importerId\":\"copy\",\"importerVersion\":1,\"sourceHash\":\"4458f0a385606a22c569e2797383919350b57eaa5e5547dc7d96373dda3a5e2f\",\"dependencies\":[]}",
+    "payloadOffset" : 1088
+  }, {
+    "id" : "models/probe",
+    "kind" : "MODEL",
+    "byteLength" : 124,
+    "sha256" : "0b83368cf03fe7d490548a8bd6ef727cd82ae6917ce52544d4288649a283b857",
+    "sourcePath" : "models/probe.obj",
+    "metadata" : "{\"importerId\":\"ocm1\",\"importerVersion\":1,\"sourceHash\":\"0b83368cf03fe7d490548a8bd6ef727cd82ae6917ce52544d4288649a283b857\",\"dependencies\":[\"textures/checker\"]}",
+    "payloadOffset" : 1152
+  }, {
+    "id" : "textures/checker",
+    "kind" : "TEXTURE",
+    "byteLength" : 147,
+    "sha256" : "d0daf22d2bf4e37d3ff97e24e5b19f8cecb53901b7d957eba69672cb2255ecfe",
+    "sourcePath" : "textures/checker.png",
+    "metadata" : "{\"importerId\":\"png\",\"importerVersion\":1,\"sourceHash\":\"d0daf22d2bf4e37d3ff97e24e5b19f8cecb53901b7d957eba69672cb2255ecfe\",\"dependencies\":[]}",
+    "payloadOffset" : 1280
+  } ]
+}

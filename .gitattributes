@@ -1,0 +1,5 @@
+# Byte-exact engine fixtures. Git must not apply text conversion to these
+# paths, otherwise a Windows checkout changes fixture hashes and pack bytes.
+asset-pipeline/src/test/fixtures/asset-pack/cooked/** binary
+render-client-rs/crates/oncraft-asset/tests/fixtures/*.ocpk binary
+render-client-rs/fixtures/*.bin binary
