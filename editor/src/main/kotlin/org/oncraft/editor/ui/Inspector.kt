@@ -38,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import org.oncraft.editor.data.EditorConnectionState
+import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.model.ConsoleLevel
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.model.InspectorTab
@@ -52,6 +54,7 @@ import org.oncraft.editor.state.EditorUiState
 fun InspectorPanel(
     scene: EditorScene,
     state: EditorUiState,
+    sourceStatus: EditorSourceStatus,
     modifier: Modifier = Modifier,
 ) {
     val colors = editorColors
@@ -63,11 +66,11 @@ fun InspectorPanel(
     ) {
         PanelHead("Inspector", if (state.selectedNode != null) "1 selection" else "—")
         InspectorTabs(state)
-        DemoBanner(scene)
+        DemoBanner(scene, sourceStatus)
         SelectionNotice(state)
         when (state.inspectorTab) {
             InspectorTab.PROPERTIES -> PropertiesTab(scene, state, Modifier.weight(1f))
-            InspectorTab.RENDER_STATS -> RenderStatsTab(scene, Modifier.weight(1f))
+            InspectorTab.RENDER_STATS -> RenderStatsTab(scene, sourceStatus, Modifier.weight(1f))
         }
         InspectorFooter(state)
     }
@@ -109,7 +112,7 @@ private fun InspectorTabs(state: EditorUiState) {
 }
 
 @Composable
-private fun DemoBanner(scene: EditorScene) {
+private fun DemoBanner(scene: EditorScene, status: EditorSourceStatus) {
     val colors = editorColors
     val tint = if (scene.demo) colors.warn else colors.accent
     Row(
@@ -122,10 +125,21 @@ private fun DemoBanner(scene: EditorScene) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("PROTOTYPE", color = tint, fontSize = 7.sp, letterSpacing = 0.8.sp, fontWeight = FontWeight.Medium)
         Text(
-            if (scene.demo) "demo data — not bound to FlightSession"
-            else "editor API not attached — unknown values render as —",
+            if (scene.demo) "PROTOTYPE" else "LIVE · READ-ONLY",
+            color = tint,
+            fontSize = 7.sp,
+            letterSpacing = 0.8.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            if (scene.demo) {
+                "demo data — not bound to FlightSession"
+            } else if (status.connection == EditorConnectionState.CONNECTED) {
+                "render contract v1 — unavailable values render as —"
+            } else {
+                "${status.detail} — unavailable values render as —"
+            },
             color = colors.faint,
             fontSize = 7.5.sp,
             maxLines = 1,
@@ -168,7 +182,11 @@ private fun PropertiesTab(scene: EditorScene, state: EditorUiState, modifier: Mo
             .padding(horizontal = 12.dp, vertical = 2.dp),
     ) {
         EntityHead(scene, state.selectedNode)
-        SectionHeader("LOD & streaming", if (scene.demo) "demo" else "—")
+        if (!scene.demo) {
+            LiveNodeProperties(state.selectedNode)
+            LiveSnapshotSummary(scene)
+        }
+        SectionHeader("LOD & streaming", if (scene.demo) "demo" else "unknown")
         NumberSlider(scene.terrain.lodDistance, state)
         NumberSlider(scene.terrain.chunkBudget, state)
         StatGrid(
@@ -213,7 +231,11 @@ private fun PropertiesTab(scene: EditorScene, state: EditorUiState, modifier: Mo
         ToggleRow(scene.atmosphere.volumetricFog, state)
 
         Text(
-            "Demo values only. Live values will come from the editor API; unknown values render as —.",
+            if (scene.demo) {
+                "Demo values only. Live values will come from the editor API; unknown values render as —."
+            } else {
+                "Live snapshot values are read-only. Fields not present in the render contract render as —."
+            },
             color = colors.faint,
             fontSize = 7.5.sp,
             lineHeight = 11.sp,
@@ -289,6 +311,32 @@ private fun entityType(node: SceneNode?, scene: EditorScene): String {
 }
 
 @Composable
+private fun LiveNodeProperties(node: SceneNode?) {
+    val properties = node?.properties.orEmpty()
+    if (properties.isEmpty()) return
+    SectionHeader("Live entity", "render contract")
+    StatGrid(properties.map { it.label to it.value })
+}
+
+@Composable
+private fun LiveSnapshotSummary(scene: EditorScene) {
+    SectionHeader(
+        "Snapshot",
+        scene.stats.sequence?.let { "seq $it" } ?: "not attached",
+    )
+    StatGrid(
+        listOf(
+            "Sequence" to scene.stats.sequence,
+            "Tick" to scene.stats.tick,
+            "Phase" to scene.stats.phase,
+            "Ships" to scene.stats.ships,
+            "Bodies" to scene.stats.bodies,
+            "Backend" to scene.stats.backend,
+        ),
+    )
+}
+
+@Composable
 private fun NumberSlider(field: NumberField, state: EditorUiState) {
     val colors = editorColors
     val value = state.numberValue(field)
@@ -309,7 +357,7 @@ private fun NumberSlider(field: NumberField, state: EditorUiState) {
             onValueChange = { state.setNumber(field, it) },
             valueRange = field.min..field.max,
             steps = sliderSteps(field),
-            enabled = known,
+            enabled = known && state.editable,
             colors = SliderDefaults.colors(
                 thumbColor = colors.accent2,
                 activeTrackColor = colors.accent,
@@ -355,7 +403,7 @@ private fun ToggleRow(setting: ToggleSetting, state: EditorUiState) {
         Switch(
             checked = value == true,
             onCheckedChange = { state.setToggle(setting, it) },
-            enabled = value != null,
+            enabled = value != null && state.editable,
             colors = editorSwitchColors(),
             modifier = Modifier
                 .semantics { contentDescription = "switch:${setting.label}" }
@@ -394,7 +442,7 @@ private fun SplatRow(layer: SplatLayer, state: EditorUiState) {
         Switch(
             checked = enabled == true,
             onCheckedChange = { state.setSplatEnabled(layer, it) },
-            enabled = enabled != null,
+            enabled = enabled != null && state.editable,
             colors = editorSwitchColors(),
             modifier = Modifier
                 .semantics { contentDescription = "switch:${layer.name}" }
@@ -446,7 +494,11 @@ private fun StatGrid(stats: List<Pair<String, String?>>) {
 }
 
 @Composable
-private fun RenderStatsTab(scene: EditorScene, modifier: Modifier = Modifier) {
+private fun RenderStatsTab(
+    scene: EditorScene,
+    status: EditorSourceStatus,
+    modifier: Modifier = Modifier,
+) {
     val colors = editorColors
     Column(
         modifier
@@ -483,7 +535,20 @@ private fun RenderStatsTab(scene: EditorScene, modifier: Modifier = Modifier) {
                 Text("no GPU timings attached", color = colors.faint, fontSize = 8.sp)
             }
         }
-        SectionHeader("Render passes", "static sample")
+        if (!scene.demo) {
+            SectionHeader("Live snapshot", status.detail)
+            StatGrid(
+                listOf(
+                    "Sequence" to scene.stats.sequence,
+                    "Tick" to scene.stats.tick,
+                    "Phase" to scene.stats.phase,
+                    "Ships" to scene.stats.ships,
+                    "Bodies" to scene.stats.bodies,
+                    "GPU frame" to scene.stats.frameMs,
+                ),
+            )
+        }
+        SectionHeader("Render passes", if (scene.demo) "static sample" else "not measured")
         listOf("Shadow CSM", "Depth prepass", "Opaque terrain", "Water", "Vegetation", "Post & fog").forEach { pass ->
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -543,18 +608,20 @@ private fun InspectorFooter(state: EditorUiState) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "Local demo changes: ${state.dirtyCount}",
+            if (state.editable) "Local demo changes: ${state.dirtyCount}" else "Read-only live values",
             color = colors.muted,
             fontSize = 8.sp,
             modifier = Modifier.testTag("dirty-state"),
         )
         Spacer(Modifier.weight(1f))
-        TextButton(
-            onClick = { state.resetDemoValues() },
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-            modifier = Modifier.semantics { contentDescription = "reset demo values" },
-        ) {
-            Text("Reset demo values", color = colors.accent, fontSize = 8.sp)
+        if (state.editable) {
+            TextButton(
+                onClick = { state.resetDemoValues() },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                modifier = Modifier.semantics { contentDescription = "reset demo values" },
+            ) {
+                Text("Reset demo values", color = colors.accent, fontSize = 8.sp)
+            }
         }
     }
 }

@@ -39,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.editor.data.EditorConnectionState
+import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.model.CameraMode
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.model.ViewportTool
@@ -48,11 +50,12 @@ import org.oncraft.editor.state.EditorUiState
 fun ViewportPanel(
     scene: EditorScene,
     state: EditorUiState,
+    sourceStatus: EditorSourceStatus,
     modifier: Modifier = Modifier,
 ) {
     val colors = editorColors
     Column(modifier.fillMaxSize().background(colors.panel3)) {
-        ViewportBar(scene = scene, state = state)
+        ViewportBar(scene = scene, state = state, sourceStatus = sourceStatus)
         Box(
             Modifier
                 .weight(1f)
@@ -75,6 +78,13 @@ fun ViewportPanel(
                 letterSpacing = 6.sp,
                 modifier = Modifier.align(Alignment.Center).padding(bottom = 26.dp),
             )
+            if (!scene.demo) {
+                LiveSnapshotOverlay(
+                    scene = scene,
+                    status = sourceStatus,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp),
+                )
+            }
             ToolRail(state = state, modifier = Modifier.align(Alignment.CenterStart).padding(start = 10.dp))
             CameraMeta(state = state, modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp))
             Compass(modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp))
@@ -83,7 +93,8 @@ fun ViewportPanel(
                 ViewportStats(scene = scene, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 12.dp))
             }
             ViewportBadge(
-                demo = scene.demo,
+                scene = scene,
+                status = sourceStatus,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
             )
         }
@@ -91,7 +102,7 @@ fun ViewportPanel(
 }
 
 @Composable
-private fun ViewportBar(scene: EditorScene, state: EditorUiState) {
+private fun ViewportBar(scene: EditorScene, state: EditorUiState, sourceStatus: EditorSourceStatus) {
     val colors = editorColors
     Row(
         Modifier
@@ -150,8 +161,18 @@ private fun ViewportBar(scene: EditorScene, state: EditorUiState) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            StatusDot(if (scene.demo) colors.warn else colors.faint)
-            Text("STATIC PREVIEW", color = colors.warn, fontSize = 7.sp, letterSpacing = 0.7.sp)
+            val liveConnected = sourceStatus.connection == EditorConnectionState.CONNECTED
+            StatusDot(if (scene.demo || !liveConnected) colors.warn else colors.ok)
+            Text(
+                if (scene.demo) {
+                    "STATIC PREVIEW"
+                } else {
+                    "SNAPSHOT OVERLAY · ${sourceStatus.connection.name}"
+                },
+                color = if (scene.demo || !liveConnected) colors.warn else colors.ok,
+                fontSize = 7.sp,
+                letterSpacing = 0.7.sp,
+            )
         }
         Text(
             scene.stats.triangles ?: "— tris",
@@ -302,35 +323,111 @@ private fun ChunkTag(scene: EditorScene, modifier: Modifier = Modifier) {
 private fun ViewportStats(scene: EditorScene, modifier: Modifier = Modifier) {
     val colors = editorColors
     Column(modifier, horizontalAlignment = Alignment.End) {
+        if (scene.stats.sequence != null) {
+            Text(
+                "seq ${scene.stats.sequence} · tick ${scene.stats.tick ?: "—"}",
+                color = colors.muted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 8.sp,
+            )
+            Text(
+                "${scene.stats.ships ?: "—"} ships · ${scene.stats.bodies ?: "—"} bodies · " +
+                    "${scene.stats.phase ?: "—"}",
+                color = colors.faint,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 8.sp,
+            )
+        } else {
+            Text(
+                "${scene.stats.triangles ?: "—"} visible",
+                color = colors.muted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 8.sp,
+            )
+            Text(
+                "${scene.stats.lodRings ?: "—"} LOD rings · ${scene.stats.vram ?: "—"} VRAM",
+                color = colors.faint,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 8.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveSnapshotOverlay(
+    scene: EditorScene,
+    status: EditorSourceStatus,
+    modifier: Modifier = Modifier,
+) {
+    val colors = editorColors
+    val connected = status.connection == EditorConnectionState.CONNECTED
+    Column(
+        modifier
+            .testTag("live-overlay")
+            .background(colors.panel.copy(alpha = 0.86f))
+            .border(1.dp, colors.lineSoft)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            StatusDot(if (connected) colors.ok else colors.warn)
+            Text("LIVE SNAPSHOT", color = if (connected) colors.ok else colors.warn, fontSize = 7.sp, letterSpacing = 0.7.sp)
+        }
         Text(
-            "${scene.stats.triangles ?: "—"} visible",
-            color = colors.muted,
+            if (scene.stats.sequence != null) {
+                "seq ${scene.stats.sequence} · tick ${scene.stats.tick ?: "—"}"
+            } else {
+                status.detail
+            },
+            color = colors.ink,
             fontFamily = FontFamily.Monospace,
             fontSize = 8.sp,
         )
         Text(
-            "${scene.stats.lodRings ?: "—"} LOD rings · ${scene.stats.vram ?: "—"} VRAM",
+            "${scene.stats.bodies ?: "—"} bodies · ${scene.stats.ships ?: "—"} ships",
             color = colors.faint,
             fontFamily = FontFamily.Monospace,
-            fontSize = 8.sp,
+            fontSize = 7.5.sp,
+        )
+        Text(
+            "values not supplied by the render contract render as —",
+            color = colors.faint,
+            fontSize = 7.sp,
         )
     }
 }
 
 @Composable
-private fun ViewportBadge(demo: Boolean, modifier: Modifier = Modifier) {
+private fun ViewportBadge(scene: EditorScene, status: EditorSourceStatus, modifier: Modifier = Modifier) {
     val colors = editorColors
     Row(
         modifier
+            .testTag("viewport-source-badge")
             .background(colors.panel.copy(alpha = 0.82f))
             .border(1.dp, colors.lineSoft)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        StatusDot(if (demo) colors.warn else colors.faint)
-        Text("Viewport: static terrain preview", color = colors.ink, fontSize = 8.sp)
-        Text("bridge not attached", color = colors.faint, fontSize = 7.5.sp)
+        StatusDot(
+            if (scene.demo) {
+                colors.warn
+            } else if (status.connection == EditorConnectionState.CONNECTED) {
+                colors.ok
+            } else {
+                colors.warn
+            },
+        )
+        Text(
+            if (scene.demo) "Viewport: static terrain preview" else "Viewport: live snapshot overlay",
+            color = colors.ink,
+            fontSize = 8.sp,
+        )
+        Text(
+            if (scene.demo) "bridge not attached" else "no GPU surface",
+            color = colors.faint,
+            fontSize = 7.5.sp,
+        )
     }
 }
 

@@ -14,7 +14,8 @@ data class EditorScene(
     val id: String,
     val name: String,
     val file: String,
-    val worldSize: String,
+    /** Known only when a scene manifest is attached; live render snapshots leave this null. */
+    val worldSize: String?,
     val demo: Boolean,
     val nodes: List<SceneNode>,
     val terrain: TerrainSettings,
@@ -45,12 +46,20 @@ data class SceneNode(
     val children: List<SceneNode> = emptyList(),
     /** Demo visibility switch; live scene graphs must provide the real value. */
     val visible: Boolean? = null,
+    /** Live values attached to this node. A null value renders as an em dash. */
+    val properties: List<NodeProperty> = emptyList(),
 ) {
     fun flatten(): Sequence<SceneNode> = sequence {
         yield(this@SceneNode)
         children.forEach { yieldAll(it.flatten()) }
     }
 }
+
+/** One read-only property row. `null` means the source did not provide it. */
+data class NodeProperty(
+    val label: String,
+    val value: String?,
+)
 
 /** A numeric property whose value may be unknown. */
 data class NumberField(
@@ -131,6 +140,12 @@ data class SceneStats(
     val frameMs: String?,
     val fps: String?,
     val backend: String?,
+    /** Live render-contract snapshot identity/state, when consumed from the bridge. */
+    val sequence: String? = null,
+    val tick: String? = null,
+    val phase: String? = null,
+    val bodies: String? = null,
+    val ships: String? = null,
 )
 
 enum class AssetCategory(val label: String) {

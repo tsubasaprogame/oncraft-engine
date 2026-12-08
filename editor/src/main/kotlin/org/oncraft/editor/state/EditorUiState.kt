@@ -27,7 +27,13 @@ import org.oncraft.editor.model.ViewportTool
  * overrides only live for the lifetime of the window and are counted as local
  * demo changes.
  */
-class EditorUiState(val scene: EditorScene) {
+class EditorUiState(initialScene: EditorScene) {
+
+    var scene by mutableStateOf(initialScene)
+        private set
+
+    /** Only demo snapshots are locally tweakable; live snapshots stay read-only. */
+    val editable: Boolean get() = scene.demo
 
     var cameraMode by mutableStateOf(CameraMode.PERSPECTIVE)
         private set
@@ -35,10 +41,12 @@ class EditorUiState(val scene: EditorScene) {
     var inspectorTab by mutableStateOf(InspectorTab.PROPERTIES)
         private set
 
-    var selectedNodeId by mutableStateOf(scene.node("terrain")?.id ?: scene.nodes.firstOrNull()?.id)
+    var selectedNodeId by mutableStateOf(initialScene.node("terrain")?.id ?: initialScene.nodes.firstOrNull()?.id)
         private set
 
-    var expandedNodeIds by mutableStateOf(setOf("world", "terrain", "entities"))
+    var expandedNodeIds by mutableStateOf(
+        setOf("world", "terrain", "entities", "bodies", "ships", "jumpPoints"),
+    )
         private set
 
     var treeFilter by mutableStateOf("")
@@ -85,27 +93,46 @@ class EditorUiState(val scene: EditorScene) {
 
     val dirtyCount: Int get() = dirtyKeys.size
 
-    private val numberFields: List<NumberField> = buildList {
-        add(scene.terrain.lodDistance)
-        add(scene.terrain.chunkBudget)
-        add(scene.shadows.cascadeDistance)
-        add(scene.water.level)
-        add(scene.water.waveScale)
-        add(scene.vegetation.density)
-        add(scene.vegetation.lod)
-        add(scene.vegetation.wind)
-        add(scene.atmosphere.fogDensity)
-        add(scene.atmosphere.fogHeight)
-        add(scene.atmosphere.sunAzimuth)
-        add(scene.atmosphere.exposure)
-    }
+    private val numberFields: List<NumberField>
+        get() = buildList {
+            add(scene.terrain.lodDistance)
+            add(scene.terrain.chunkBudget)
+            add(scene.shadows.cascadeDistance)
+            add(scene.water.level)
+            add(scene.water.waveScale)
+            add(scene.vegetation.density)
+            add(scene.vegetation.lod)
+            add(scene.vegetation.wind)
+            add(scene.atmosphere.fogDensity)
+            add(scene.atmosphere.fogHeight)
+            add(scene.atmosphere.sunAzimuth)
+            add(scene.atmosphere.exposure)
+        }
 
-    private val toggleSettings: List<ToggleSetting> = buildList {
-        addAll(scene.surface.values)
-        add(scene.shadows.csm)
-        add(scene.water.planarReflections)
-        add(scene.vegetation.imposters)
-        add(scene.atmosphere.volumetricFog)
+    private val toggleSettings: List<ToggleSetting>
+        get() = buildList {
+            addAll(scene.surface.values)
+            add(scene.shadows.csm)
+            add(scene.water.planarReflections)
+            add(scene.vegetation.imposters)
+            add(scene.atmosphere.volumetricFog)
+        }
+
+    /**
+     * Replace the read-only snapshot while keeping the current selection when
+     * possible. Live snapshots are authoritative, so local demo overrides are
+     * dropped rather than allowed to mask fresh live values.
+     */
+    fun applyScene(next: EditorScene) {
+        val systemChanged = next.id != scene.id
+        scene = next
+        if (next.node(selectedNodeId ?: "") == null) {
+            selectedNodeId = next.node("terrain")?.id ?: next.nodes.firstOrNull()?.id
+        }
+        if (systemChanged) {
+            expandedNodeIds = setOf("world", "terrain", "entities", "bodies", "ships", "jumpPoints")
+        }
+        if (!next.demo) resetAllLocalState()
     }
 
     fun numberValue(field: NumberField): Float? = numberOverrides[field.key] ?: field.value
@@ -183,28 +210,32 @@ class EditorUiState(val scene: EditorScene) {
     }
 
     fun setNumber(field: NumberField, value: Float) {
+        if (!editable) return
         val clamped = value.coerceIn(field.min, field.max)
         numberOverrides[field.key] = clamped
         markDirty(field.key)
     }
 
     fun setToggle(setting: ToggleSetting, value: Boolean) {
+        if (!editable) return
         toggleOverrides[setting.key] = value
         markDirty(setting.key)
     }
 
     fun setSplatEnabled(layer: SplatLayer, value: Boolean) {
+        if (!editable) return
         splatOverrides[layer.id] = value
         markDirty(layer.id)
     }
 
     fun setNodeVisible(node: SceneNode, value: Boolean) {
+        if (!editable) return
         nodeVisibility[node.id] = value
         markDirty("visibility.${node.id}")
     }
 
     fun resetDemoValues() {
-        if (dirtyCount == 0) return
+        if (!editable || dirtyCount == 0) return
         numberOverrides.clear()
         toggleOverrides.clear()
         splatOverrides.clear()

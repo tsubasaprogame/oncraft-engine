@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.model.NodeKind
 import org.oncraft.editor.model.SceneNode
@@ -43,6 +44,7 @@ import org.oncraft.editor.state.EditorUiState
 fun SceneTreePanel(
     scene: EditorScene,
     state: EditorUiState,
+    sourceStatus: EditorSourceStatus,
     modifier: Modifier = Modifier,
 ) {
     val colors = editorColors
@@ -80,14 +82,25 @@ fun SceneTreePanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            StatusDot(if (scene.demo) colors.warn else colors.faint)
+            StatusDot(
+                when {
+                    scene.demo -> colors.warn
+                    scene.stats.sequence != null -> colors.ok
+                    else -> colors.faint
+                },
+            )
             Text(
-                if (scene.demo) "Demo graph — FlightSession not connected"
-                else "Editor API not attached — values unknown",
+                when {
+                    scene.demo -> "Demo graph — FlightSession not connected"
+                    scene.stats.sequence != null ->
+                        "Live render contract · seq ${scene.stats.sequence} · ${scene.totalNodes()} nodes"
+                    else -> "No live snapshot — ${sourceStatus.detail}"
+                },
                 color = colors.faint,
                 fontSize = 7.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("tree-source-status"),
             )
         }
     }

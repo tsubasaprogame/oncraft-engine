@@ -65,6 +65,7 @@ fun BottomDock(
                 )
                 Box(Modifier.width(1.dp).fillMaxHeight().background(colors.lineSoft))
                 ConsolePane(
+                    scene = scene,
                     state = state,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
@@ -184,11 +185,19 @@ private fun AssetBrowser(scene: EditorScene, state: EditorUiState, modifier: Mod
                 }
             }
             Spacer(Modifier.weight(1f))
-            Text("demo catalog", color = colors.faint, fontSize = 6.5.sp)
+            Text(
+                if (scene.demo) "demo catalog" else "no live asset index",
+                color = colors.faint,
+                fontSize = 6.5.sp,
+            )
         }
         if (filtered.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("No assets in this filter", color = colors.faint, fontSize = 8.sp)
+                Text(
+                    if (scene.demo) "No assets in this filter" else "No live asset index attached",
+                    color = colors.faint,
+                    fontSize = 8.sp,
+                )
             }
         } else {
             LazyVerticalGrid(
@@ -263,7 +272,7 @@ private fun assetGlyph(asset: EditorAsset): Glyph = when (asset.category) {
 }
 
 @Composable
-private fun ConsolePane(state: EditorUiState, modifier: Modifier = Modifier) {
+private fun ConsolePane(scene: EditorScene, state: EditorUiState, modifier: Modifier = Modifier) {
     val colors = editorColors
     val warn = state.console.count { it.level == ConsoleLevel.WARN }
     val error = state.console.count { it.level == ConsoleLevel.ERROR }
@@ -326,7 +335,11 @@ private fun ConsolePane(state: EditorUiState, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "demo output — commands and engine logs are not wired",
+                if (scene.demo) {
+                    "demo output — commands and engine logs are not wired"
+                } else {
+                    "live output — connection and protocol events only; no commands are sent"
+                },
                 color = colors.faint,
                 fontSize = 6.5.sp,
                 maxLines = 1,

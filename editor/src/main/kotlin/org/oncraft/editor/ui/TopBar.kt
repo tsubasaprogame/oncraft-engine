@@ -38,6 +38,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.editor.data.EditorConnectionState
+import org.oncraft.editor.data.EditorSourceMode
+import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.model.BuildState
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.model.TransportState
@@ -46,10 +49,13 @@ import org.oncraft.editor.model.TransportState
 fun EditorTopBar(
     scene: EditorScene,
     catalog: List<EditorScene>,
+    sourceMode: EditorSourceMode,
+    sourceStatus: EditorSourceStatus,
     dirtyCount: Int,
     transport: TransportState,
     buildState: BuildState,
     onSceneSelected: (String) -> Unit,
+    onSourceSelected: (EditorSourceMode) -> Unit,
     onTransport: (TransportState) -> Unit,
     onBuild: () -> Unit,
 ) {
@@ -77,12 +83,14 @@ fun EditorTopBar(
                 dirtyCount = dirtyCount,
                 onSceneSelected = onSceneSelected,
             )
-            PrototypeBadge(demo = scene.demo)
+            SourceSwitch(mode = sourceMode, onSelected = onSourceSelected)
+            PrototypeBadge(scene = scene, status = sourceStatus)
             Spacer(Modifier.weight(1f))
+            if (!scene.demo) LiveStatusChip(status = sourceStatus)
             TransportGroup(transport = transport, onTransport = onTransport)
             BuildButton(buildState = buildState, onClick = onBuild)
             if (compact) {
-                CompactStatusChip(scene = scene)
+                CompactStatusChip(scene = scene, status = sourceStatus)
             } else {
                 StatusChip("BACKEND", scene.stats.backend ?: "not attached", scene.stats.backend != null)
                 StatusChip("FRAME", scene.stats.frameMs ?: "—", scene.stats.frameMs != null)
@@ -167,7 +175,12 @@ private fun SceneIdentity(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 GlyphIcon(Glyph.CHEVRON_DOWN, colors.faint, size = 10.dp)
-                Text(scene.worldSize, color = colors.faint, fontFamily = FontFamily.Monospace, fontSize = 7.5.sp)
+                Text(
+                    scene.worldSize ?: "—",
+                    color = colors.faint,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 7.5.sp,
+                )
             }
             DropdownMenu(
                 expanded = menuOpen,
@@ -195,9 +208,62 @@ private fun SceneIdentity(
 }
 
 @Composable
-private fun PrototypeBadge(demo: Boolean) {
+private fun SourceSwitch(
+    mode: EditorSourceMode,
+    onSelected: (EditorSourceMode) -> Unit,
+) {
     val colors = editorColors
-    val tint = if (demo) colors.warn else colors.accent
+    Row(
+        Modifier
+            .height(24.dp)
+            .border(1.dp, colors.line)
+            .background(colors.panel3),
+    ) {
+        listOf(EditorSourceMode.DEMO, EditorSourceMode.LIVE).forEach { option ->
+            val active = mode == option
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .selectable(
+                        selected = active,
+                        role = Role.Tab,
+                        onClick = { onSelected(option) },
+                    )
+                    .semantics { contentDescription = "source:${option.name.lowercase()}" }
+                    .background(if (active) colors.accentSoft else Color.Transparent)
+                    .padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    option.name,
+                    color = if (active) colors.accent2 else colors.faint,
+                    fontSize = 7.sp,
+                    letterSpacing = 0.6.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrototypeBadge(scene: EditorScene, status: EditorSourceStatus) {
+    val colors = editorColors
+    val live = !scene.demo
+    val tint = when {
+        !live -> colors.warn
+        status.connection == EditorConnectionState.CONNECTED -> colors.ok
+        status.connection == EditorConnectionState.ERROR -> colors.danger
+        status.connection == EditorConnectionState.CONNECTING -> colors.accent
+        else -> colors.faint
+    }
+    val label = when {
+        !live -> "PROTOTYPE · DEMO DATA"
+        status.connection == EditorConnectionState.CONNECTED -> "LIVE · CONNECTED"
+        status.connection == EditorConnectionState.CONNECTING -> "LIVE · CONNECTING"
+        status.connection == EditorConnectionState.ERROR -> "LIVE · ERROR"
+        status.connection == EditorConnectionState.DISCONNECTED -> "LIVE · OFFLINE"
+        else -> "LIVE · UNBOUND"
+    }
     Row(
         Modifier
             .border(1.dp, tint.copy(alpha = 0.42f))
@@ -207,12 +273,36 @@ private fun PrototypeBadge(demo: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         StatusDot(tint)
-        Text(
-            if (demo) "PROTOTYPE · DEMO DATA" else "LIVE · UNBOUND",
-            color = tint,
-            fontSize = 7.sp,
-            letterSpacing = 0.7.sp,
-        )
+        Text(label, color = tint, fontSize = 7.sp, letterSpacing = 0.7.sp)
+    }
+}
+
+@Composable
+private fun LiveStatusChip(status: EditorSourceStatus) {
+    val colors = editorColors
+    val known = status.connection == EditorConnectionState.CONNECTED
+    Row(
+        Modifier
+            .height(32.dp)
+            .border(1.dp, colors.lineSoft)
+            .background(colors.panel.copy(alpha = 0.65f))
+            .padding(horizontal = 9.dp)
+            .testTag("live-status")
+            .semantics { contentDescription = "live source status" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        StatusDot(if (known) colors.ok else colors.warn)
+        Column {
+            Text("SOURCE", color = colors.faint, fontSize = 6.5.sp, letterSpacing = 0.8.sp)
+            Text(
+                status.detail,
+                color = if (known) colors.ink else colors.faint,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 8.sp,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -289,9 +379,13 @@ private fun BuildButton(buildState: BuildState, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CompactStatusChip(scene: EditorScene) {
+private fun CompactStatusChip(scene: EditorScene, status: EditorSourceStatus) {
     val colors = editorColors
-    val online = scene.stats.backend != null
+    val online = if (scene.demo) {
+        scene.stats.backend != null
+    } else {
+        status.connection == EditorConnectionState.CONNECTED
+    }
     Row(
         Modifier
             .border(1.dp, colors.lineSoft)
@@ -304,7 +398,7 @@ private fun CompactStatusChip(scene: EditorScene) {
         Column {
             Text("RENDER", color = colors.faint, fontSize = 6.5.sp, letterSpacing = 0.8.sp)
             Text(
-                scene.stats.backend ?: "bridge offline",
+                if (!scene.demo) status.detail else scene.stats.backend ?: "bridge offline",
                 color = if (online) colors.ink else colors.warn,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 8.sp,

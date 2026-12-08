@@ -8,6 +8,10 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 
+    // Read-only live source: versioned render contract (snapshot/delta).
+    implementation(project(":render-api"))
+    implementation(libs.kotlin.coroutines.core)
+
     // Headless Compose UI tests run on the JVM; JUnit4 runner is inside the
     // Compose artifact, JUnit Platform/Vintage drive it.
     testImplementation(compose.desktop.uiTestJUnit4)
