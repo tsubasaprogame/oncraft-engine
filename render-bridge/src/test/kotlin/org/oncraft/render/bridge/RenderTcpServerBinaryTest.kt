@@ -121,6 +121,13 @@ class RenderTcpServerBinaryTest {
                     await { server.activeConnectionStats()?.messagesIn == 1L },
                     "messagesIn must be counted",
                 )
+                // Counters are bumped after the socket flush, so the client can
+                // observe the ack before the writer records it. Wait for both
+                // outbound messages before asserting the snapshot.
+                assertTrue(
+                    await { (server.activeConnectionStats()?.messagesOut ?: 0) >= 2L },
+                    "messagesOut must include the snapshot and the ack",
+                )
                 val stats = assertNotNull(server.activeConnectionStats())
                 assertEquals("binary", stats.protocol)
                 assertEquals("binary", stats.configuredProtocol)
