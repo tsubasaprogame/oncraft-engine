@@ -5,6 +5,8 @@ plugins {
 dependencies {
 api(project(":core"))
 api(project(":slices-core"))
+// Live frame wiring: EngineApp/Schedule compose the existing session steps.
+api(project(":engine-core"))
 // Контракт сетевого коопа: RemoteActionApplier принимает IncomingAction.
 // Только модель, не :multiplayer-engine: правила хода остаются снаружи.
 api(project(":multiplayer-model"))

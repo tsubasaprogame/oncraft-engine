@@ -12,6 +12,15 @@ tasks.jacocoTestReport {
     }
 }
 
+// The process entry point is exercised by the live stand, not unit tests.
+tasks.withType<org.gradle.testing.jacoco.tasks.JacocoReportBase>().configureEach {
+    classDirectories.setFrom(
+        sourceSets.main.get().output.asFileTree.matching {
+            exclude("org/oncraft/render/bridge/BridgeMainKt\$main\$1.class")
+        },
+    )
+}
+
 tasks.jacocoTestCoverageVerification {
     dependsOn(tasks.test)
     violationRules {
@@ -32,10 +41,8 @@ tasks.jacocoTestCoverageVerification {
     }
 }
 
-// Coverage report stays available, but the public engine does not gate the
-// build on a percentage: game-content integration tests are not included here.
 tasks.check {
-    dependsOn(tasks.jacocoTestReport)
+    dependsOn(tasks.jacocoTestReport, tasks.jacocoTestCoverageVerification)
 }
 
 application {
@@ -57,6 +64,7 @@ tasks.named<JavaExec>("run") {
         "oncraft.render.startNear",
         "oncraft.render.combatStand",
         "oncraft.render.timeScale",
+        "oncraft.engine.path",
         "oncraft.saves.dir",
         "oncraft.seed",
     ).forEach { name ->
@@ -71,6 +79,7 @@ tasks.test {
 dependencies {
     api(project(":render-api"))
     api(project(":slices-root"))
+    implementation(project(":engine-core"))
     implementation(libs.kotlin.coroutines.core)
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))

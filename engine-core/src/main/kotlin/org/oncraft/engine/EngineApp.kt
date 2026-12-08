@@ -16,13 +16,27 @@ class EngineApp private constructor(
     /** Runs [Phase.Startup] systems once, after the app is built. */
     fun start(frame: FrameContext) = schedule.runPhase(Phase.Startup, frame)
 
+    /** Suspend counterpart of [start] for schedules that contain suspend systems. */
+    suspend fun startSuspend(frame: FrameContext) = schedule.runPhaseSuspend(Phase.Startup, frame)
+
     fun runPhase(phase: Phase, frame: FrameContext) = schedule.runPhase(phase, frame)
+
+    /** Suspend counterpart of [runPhase]. */
+    suspend fun runPhaseSuspend(phase: Phase, frame: FrameContext) =
+        schedule.runPhaseSuspend(phase, frame)
 
     /** Runs one frame: Input → Command → Simulation → PostSimulation → Extraction. */
     fun runFrame(frame: FrameContext) = schedule.runFrame(frame)
 
+    /** Suspend counterpart of [runFrame] for schedules that contain suspend systems. */
+    suspend fun runFrameSuspend(frame: FrameContext) = schedule.runFrameSuspend(frame)
+
     /** Runs [Phase.Shutdown] systems once, when the app is closing. */
     fun shutdown(frame: FrameContext) = schedule.runPhase(Phase.Shutdown, frame)
+
+    /** Suspend counterpart of [shutdown]. */
+    suspend fun shutdownSuspend(frame: FrameContext) =
+        schedule.runPhaseSuspend(Phase.Shutdown, frame)
 
     /** Collects root plugins and builds a validated, fully installed app. */
     class Builder {
