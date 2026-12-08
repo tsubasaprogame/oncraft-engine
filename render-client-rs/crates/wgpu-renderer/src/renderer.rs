@@ -47,6 +47,7 @@ use crate::ssao::SsaoRenderer;
 use crate::terrain_render::{TerrainFrame, TerrainRenderer};
 use crate::text::{self, GlyphAtlas};
 use crate::tonemap::{TonemapRenderer, TonemapSettings};
+use crate::water::WaterSceneColor;
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -400,8 +401,15 @@ impl WgpuRenderer {
             .find(wgpu::TextureFormat::is_srgb)
             .or_else(|| capabilities.formats.first().copied())
             .ok_or_else(|| RenderError::CreateSurface("surface has no formats".to_string()))?;
+        let mut surface_usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        // The opt-in water SSR resolves the already-shaded colour with a raw
+        // texture copy. Request COPY_SRC only when the surface advertises it;
+        // otherwise water keeps the sky-reflection fallback.
+        if capabilities.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            surface_usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: surface_usage,
             format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width,
@@ -725,6 +733,17 @@ impl WgpuRenderer {
     /// Quads per side of the last prepared water grid; `0` when inactive.
     pub fn terrain_water_grid_quads(&self) -> u32 {
         self.terrain.water_grid_quads()
+    }
+
+    /// Whether the last prepared water frame resolved scene colour for SSR.
+    pub fn terrain_water_scene_resolve_active(&self) -> bool {
+        self.terrain.water_scene_resolve_active()
+    }
+
+    /// Size of the resolved scene-colour target in pixels; `[0, 0]` before the
+    /// first SSR-capable water frame.
+    pub fn terrain_water_scene_resolve_size(&self) -> [u32; 2] {
+        self.terrain.water_scene_resolve_size()
     }
 
     /// Number of GPU terrain albedo texture arrays uploaded since renderer
@@ -1251,6 +1270,32 @@ impl WgpuRenderer {
         } else {
             &color_view
         };
+        // Opt-in water SSR resolves this already-shaded colour into a sampled
+        // texture before the water pass. Only targets that advertise COPY_SRC
+        // are eligible; a surface without it keeps the sky-reflection fallback.
+        let scene_color_source: Option<WaterSceneColor<'_>> = if hdr_settings.is_some() {
+            let texture = self.hdr.texture();
+            Some(WaterSceneColor {
+                texture,
+                format: texture.format(),
+                width: texture.width(),
+                height: texture.height(),
+            })
+        } else {
+            let candidate = match (&surface_frame, &self.target) {
+                (Some(surface_texture), _) => Some(&surface_texture.texture),
+                (None, RenderTarget::Offscreen { texture }) => Some(texture),
+                (None, RenderTarget::Surface { .. }) => None,
+            };
+            candidate
+                .filter(|texture| texture.usage().contains(wgpu::TextureUsages::COPY_SRC))
+                .map(|texture| WaterSceneColor {
+                    texture,
+                    format: texture.format(),
+                    width: texture.width(),
+                    height: texture.height(),
+                })
+        };
         if let Some(settings) = hdr_settings {
             self.tonemap
                 .prepare(&self.queue, TonemapSettings::new(settings.exposure));
@@ -1405,6 +1450,7 @@ impl WgpuRenderer {
                     terrain_frame,
                     view.elapsed_seconds,
                     &self.depth.view,
+                    scene_color_source,
                     shared_shadows,
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
@@ -1538,6 +1584,7 @@ impl WgpuRenderer {
                         scene_color_view,
                         &self.depth.view,
                         hdr_settings.is_some(),
+                        scene_color_source,
                     )
                 }
                 FRAME_PASS_SHADOW => {

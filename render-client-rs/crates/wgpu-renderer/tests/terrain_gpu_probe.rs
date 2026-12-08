@@ -1895,6 +1895,8 @@ fn water_settings() -> WaterSettings {
         enabled: true,
         water_level: 60.0,
         radius: 1_024.0,
+        outer_radius: 16_384.0,
+        lod_rings: 4,
         grid_quads: 128,
         deep_color: [0.012, 0.055, 0.095],
         shallow_color: [0.055, 0.24, 0.28],
@@ -1912,6 +1914,8 @@ fn water_settings() -> WaterSettings {
         fresnel_power: 5.0,
         reflection_strength: 1.15,
         sun_specular: 1.5,
+        scene_reflection_strength: 0.85,
+        scene_refraction_strength: 0.6,
         fog_density: 0.00035,
         fog_height_falloff: 0.0009,
     }
@@ -1924,6 +1928,27 @@ fn plain_water_settings() -> WaterSettings {
     WaterSettings {
         refraction_strength: 0.0,
         foam_strength: 0.0,
+        ..water_settings()
+    }
+}
+
+/// The same water without screen-space colour reflection/refraction. The
+/// resolve copy still runs (so the bind layout is identical); only the shader
+/// weights are zero. Used to prove SSR changes pixels.
+fn ssr_off_water_settings() -> WaterSettings {
+    WaterSettings {
+        scene_reflection_strength: 0.0,
+        scene_refraction_strength: 0.0,
+        ..water_settings()
+    }
+}
+
+/// Old-style single uniform ring ending at 1 km, for the LOD comparison.
+fn short_lod_water_settings() -> WaterSettings {
+    WaterSettings {
+        radius: 512.0,
+        outer_radius: 512.0,
+        lod_rings: 1,
         ..water_settings()
     }
 }
@@ -2027,6 +2052,7 @@ fn terrain_water_changes_pixels_and_keeps_default_paths_identical() {
     let hidden = plain.clone().with_water(WaterSettings {
         water_level: 10.0,
         radius: 1_024.0,
+        outer_radius: 1_024.0,
         ..water_settings()
     });
     renderer
@@ -2045,6 +2071,7 @@ fn terrain_water_changes_pixels_and_keeps_default_paths_identical() {
     let flooded = plain.clone().with_water(WaterSettings {
         water_level: 200.0,
         radius: 1_024.0,
+        outer_radius: 1_024.0,
         ..water_settings()
     });
     renderer
@@ -2172,6 +2199,262 @@ fn terrain_water_changes_pixels_and_keeps_default_paths_identical() {
     assert_eq!(
         baseline, final_default,
         "the default path must stay identical after water frames"
+    );
+    assert!(!renderer.terrain_water_active());
+}
+
+/// SSR/refraction and graded LOD probe.
+///
+/// Proves the resolved scene colour changes water pixels against the same water
+/// with zero SSR weights, that the LOD mesh extends the plane beyond the old
+/// hard radius without changing topology counts, and re-checks the occlusion,
+/// HDR, disabled/empty, 16 km and default-path invariants with SSR enabled.
+#[test]
+#[ignore]
+fn terrain_water_ssr_refraction_and_lod_change_pixels_without_feedback() {
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = wave_terrain();
+    let camera = Vec3::new(0.0, 420.0, 1_500.0);
+    let target = Vec3::new(0.0, 0.0, 500.0);
+    let view_proj = relative_view(target - camera);
+    let plain = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera.x),
+            f64::from(camera.y),
+            f64::from(camera.z),
+        ],
+        view_proj,
+        LodCamera::new(camera),
+    )
+    .without_frustum()
+    .with_max_chunks(256);
+
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("terrain-only frame");
+    let terrain_only = renderer
+        .read_offscreen_rgba()
+        .expect("terrain-only readback")
+        .2;
+
+    // Same plane with SSR weights off. The resolve copy still runs, which keeps
+    // the bind layout identical; only the colour contribution differs.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &plain.clone().with_water(ssr_off_water_settings()),
+        )
+        .expect("plain water frame");
+    let plain_water = renderer
+        .read_offscreen_rgba()
+        .expect("plain water readback")
+        .2;
+    assert!(renderer.terrain_water_active());
+    assert!(
+        renderer.terrain_water_scene_resolve_active(),
+        "the sRGB scene colour must resolve before water"
+    );
+    assert_eq!([WIDTH, HEIGHT], renderer.terrain_water_scene_resolve_size());
+
+    let ssr = plain.clone().with_water(water_settings());
+    renderer
+        .render_with_terrain(&prepared, &view, &ssr)
+        .expect("SSR water frame");
+    let ssr_pixels = renderer.read_offscreen_rgba().expect("SSR readback").2;
+    assert!(renderer.terrain_water_active());
+    assert!(renderer.terrain_water_scene_resolve_active());
+    let ssr_changed = changed_pixels(&plain_water, &ssr_pixels, 8);
+    println!("SSR/refraction changed pixels vs plain water: {ssr_changed}/{total}");
+    assert!(
+        ssr_changed > 1_000,
+        "SSR/refraction must visibly change water, changed {ssr_changed}"
+    );
+
+    // Graded LOD extends the same 128×128 topology far past the old 1 km edge.
+    let short = plain.clone().with_water(short_lod_water_settings());
+    renderer
+        .render_with_terrain(&prepared, &view, &short)
+        .expect("short LOD water frame");
+    let short_pixels = renderer
+        .read_offscreen_rgba()
+        .expect("short LOD readback")
+        .2;
+    let lod_changed = changed_pixels(&short_pixels, &ssr_pixels, 8);
+    println!("graded water LOD changed pixels vs a 1 km uniform ring: {lod_changed}/{total}");
+    assert!(
+        lod_changed > 2_000,
+        "the graded mesh must extend water beyond the old radius, changed {lod_changed}"
+    );
+    assert_eq!(16_641, renderer.terrain_water_vertices());
+    assert_eq!(98_304, renderer.terrain_water_indices());
+    assert_eq!(128, renderer.terrain_water_grid_quads());
+
+    // Below-ground plane constrained to the old radius: the shared depth buffer
+    // hides every fragment, including with SSR on.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &plain.clone().with_water(WaterSettings {
+                water_level: 10.0,
+                radius: 1_024.0,
+                outer_radius: 1_024.0,
+                ..water_settings()
+            }),
+        )
+        .expect("subterranean SSR water frame");
+    let hidden = renderer.read_offscreen_rgba().expect("hidden readback").2;
+    let hidden_changed = changed_pixels(&terrain_only, &hidden, 2);
+    println!("SSR water below terrain changed pixels: {hidden_changed}");
+    assert_eq!(
+        0, hidden_changed,
+        "water below the terrain must stay fully occluded with SSR"
+    );
+
+    // Above-ground plane: water is in front of the terrain and changes it.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &plain.clone().with_water(WaterSettings {
+                water_level: 200.0,
+                radius: 1_024.0,
+                outer_radius: 1_024.0,
+                ..water_settings()
+            }),
+        )
+        .expect("flooded SSR water frame");
+    let flooded = renderer.read_offscreen_rgba().expect("flooded readback").2;
+    let flooded_changed = changed_pixels(&terrain_only, &flooded, 8);
+    println!("SSR water above terrain changed pixels: {flooded_changed}");
+    assert!(
+        flooded_changed > 20_000,
+        "water above the terrain must visibly cover it, changed {flooded_changed}"
+    );
+
+    // HDR resolves Rgba16Float and stays readable.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &ssr, HdrPostSettings::default())
+        .expect("HDR SSR water frame");
+    let hdr = renderer.read_offscreen_rgba().expect("HDR readback").2;
+    let non_black = non_black_pixels(&hdr);
+    let blown_out = blown_out_pixels(&hdr);
+    println!("HDR SSR water non-black: {non_black}/{total}, blown out: {blown_out}");
+    assert!(
+        non_black > total / 4,
+        "HDR SSR water frame must not be black: {non_black}/{total}"
+    );
+    assert!(
+        blown_out < total / 4,
+        "HDR SSR water frame must not be blown out: {blown_out}/{total}"
+    );
+
+    // Disabled water and an empty water-enabled terrain frame stay identical.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &plain.clone().with_water(WaterSettings {
+                enabled: false,
+                ..water_settings()
+            }),
+        )
+        .expect("disabled SSR water frame");
+    let disabled = renderer.read_offscreen_rgba().expect("disabled readback").2;
+    assert_eq!(
+        terrain_only, disabled,
+        "disabled water must not change a single pixel"
+    );
+    assert!(!renderer.terrain_water_active());
+
+    renderer
+        .render_with_terrain(&prepared, &view, &ssr.clone().empty())
+        .expect("empty SSR water frame");
+    let empty = renderer.read_offscreen_rgba().expect("empty readback").2;
+    assert_eq!(
+        baseline, empty,
+        "empty terrain with SSR water must not change a single pixel"
+    );
+
+    // Camera-relative 16 km: flat water with SSR on is byte-identical between
+    // two distant cameras with the same relative view.
+    let large = flat_large_terrain();
+    let precision_view = relative_view(Vec3::new(-1.0, -0.28, 0.0));
+    let flat_water = WaterSettings {
+        enabled: true,
+        water_level: 25.0,
+        radius: 1_024.0,
+        outer_radius: 8_192.0,
+        grid_quads: 32,
+        wave_amplitude: 0.0,
+        foam_strength: 0.0,
+        scene_reflection_strength: 0.85,
+        scene_refraction_strength: 0.6,
+        ..WaterSettings::default()
+    };
+    let render_precision = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 300.0, 0.0);
+        let frame = TerrainFrame::new(
+            &large,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            precision_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_chunks(128)
+        .with_water(flat_water);
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("precision SSR water frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("precision SSR readback")
+            .2
+    };
+    let near_camera = render_precision(&mut renderer, -256.0);
+    let far_camera = render_precision(&mut renderer, 15_616.0);
+    let precision_changed = changed_pixels(&near_camera, &far_camera, 2);
+    println!("camera-relative 16 km SSR water changed pixels: {precision_changed}");
+    assert_eq!(
+        0, precision_changed,
+        "camera-relative SSR water must not jitter at 16 km"
+    );
+
+    // The default sRGB space path after all SSR water frames is unchanged.
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default path must stay identical after SSR water frames"
     );
     assert!(!renderer.terrain_water_active());
 }

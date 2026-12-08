@@ -151,7 +151,7 @@ use crate::terrain_texture::{
 use crate::vegetation::{
     create_vegetation_shadow_pipeline, VegetationRenderer, VegetationSettings,
 };
-use crate::water::{WaterFrame, WaterRenderer, WaterSettings};
+use crate::water::{WaterFrame, WaterRenderer, WaterSceneColor, WaterSettings};
 
 /// Bytes per packed terrain vertex. The struct is 16-byte aligned so one
 /// vertex spans exactly three `vec4` rows.
@@ -2528,6 +2528,17 @@ impl TerrainRenderer {
         self.water.grid_quads()
     }
 
+    /// Whether the last prepared water frame resolved scene colour for SSR.
+    pub(crate) fn water_scene_resolve_active(&self) -> bool {
+        self.water.resolve_active()
+    }
+
+    /// Size of the resolved scene-colour target in pixels; `[0, 0]` before the
+    /// first SSR-capable water frame.
+    pub(crate) fn water_scene_resolve_size(&self) -> [u32; 2] {
+        self.water.resolve_size()
+    }
+
     /// Forget the water group-1 depth binding after the renderer replaced its
     /// depth texture. The next prepared frame rebinds the new view.
     pub(crate) fn invalidate_water_depth_binding(&mut self) {
@@ -2609,6 +2620,7 @@ impl TerrainRenderer {
         frame: &TerrainFrame<'_>,
         elapsed_seconds: f32,
         depth_view: &wgpu::TextureView,
+        scene_color: Option<WaterSceneColor<'_>>,
         shared_shadows: bool,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
@@ -2651,8 +2663,14 @@ impl TerrainRenderer {
         // Water reuses the same camera/light/atmosphere and the selected
         // non-empty frame. It is independent of the chunk draw list; the
         // non-empty gate above keeps empty terrain frames pixel-identical.
-        self.water
-            .prepare(device, queue, frame, elapsed_seconds, depth_view);
+        self.water.prepare(
+            device,
+            queue,
+            frame,
+            elapsed_seconds,
+            depth_view,
+            scene_color,
+        );
 
         // Group 3 is always bound. IBL is consumed only by the PBR lighting
         // branch; attaching a bake without the flag restores the zero fallback.
@@ -3071,6 +3089,7 @@ impl TerrainRenderer {
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
         hdr: bool,
+        scene_color: Option<WaterSceneColor<'_>>,
     ) {
         if self.draws.is_empty() {
             return;
@@ -3163,7 +3182,8 @@ impl TerrainRenderer {
         // LessEqual testing composite the plane only where the shared depth
         // buffer has not already been covered by terrain or vegetation. No
         // depth is written, so water never occludes later opaque geometry.
-        self.water.encode(encoder, color_view, depth_view, hdr);
+        self.water
+            .encode(encoder, color_view, depth_view, hdr, scene_color);
     }
 }
 
