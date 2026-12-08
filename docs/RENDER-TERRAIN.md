@@ -2,8 +2,9 @@
 
 Дата: 2026-12-08. Статус: первый GPU-срез terrain, tiling splat-текстуры,
 opt-in каскадные self-тени, opt-in PBR/IBL-освещение и плотный
-детерминированный alpha-card слой растительности с near/far-полями и distance
-LOD реализованы в `wgpu-renderer`. Документ фиксирует координатную схему, кэш и
+детерминированный alpha-card слой растительности с near/far-полями,
+distance LOD и тенями от травы в существующей CSM реализованы в
+`wgpu-renderer`. Документ фиксирует координатную схему, кэш и
 границы; общий план — [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы
 мира — [WORLD-UNITS.md](WORLD-UNITS.md).
 
@@ -101,7 +102,9 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
   depth-буфере.
 - Если у кадра включены self-тени, узел `terrain` сначала кодирует depth-only
   проходы в каждый активный каскад собственной shadow-карты, затем основной
-  color-pass. Это внутренние проходы узла, отдельного узла графа нет.
+  color-pass. Это внутренние проходы узла, отдельного узла графа нет. После
+  terrain-кастеров в те же слои рисуются выбранные vegetation card instances,
+  если растительность активна; второй shadow-карты/света нет.
 - Если у кадра включена растительность и placement дал хотя бы один instance,
   внутри того же узла `terrain` после color-pass открывается второй pass с
   `LoadOp::Load` для color и depth. Пустой список не открывает pass и не меняет
@@ -163,6 +166,14 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   vertex/instance layouts; `cull_mode: None`, потому что heightfield
   односторонний. Acne снимают slope-scaled pipeline bias (constant 2,
   slope 2.0) и receiver compare bias `CsmFrame::depth_bias` в шейдере.
+- В тот же проход после terrain-кастеров добавляется
+  `shadow_vegetation.wgsl`: та же vegetation instance-буфер/vertex layout,
+  тот же yaw/height/width и wind sway, что в color-шейдере. Fragment-stage
+  сэмплирует карту травы существующим sampler и делает `discard` ниже
+  `alpha_cutoff`; color target отсутствует, `cull_mode: None`. Pipeline и
+  layout создаются вместе с shadow-картой, поэтому при выключенных тенях
+  vegetation shadow-ресурсов нет. Группа 0 — неизменный vegetation
+  uniform/card/sampler; группа 1 — per-cascade light uniform.
 - В color-шейдере cascade выбирается по
   `dot(relative_position, forward)`, затем 3×3 comparison PCF. Затухает только
   direct+specular; ambient не затеняется. За последним split, вне UV или при
@@ -176,10 +187,9 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 - текстурных PBR-каналов (AO/metalness/roughness) для terrain;
 - SSAO-сэмплинга в шейдере (но post-SSAO затемняет terrain как часть HDR-кадра);
 - GPU-куллинга, indirect draw, стриминга и асинхронной загрузки;
-- растительности в shadow-карте terrain (сама трава рисуется, но тени не
-  отбрасывает) и воды;
-- теней от объектов вне выбранных terrain-чанков: карта пишет только текущий
-  draw list. Для каскада дальнего плана это осознанное ограничение среза;
+- воды;
+- теней от растительности вне выбранных terrain-чанков/каскадов: карта пишет
+  только текущий draw list;
 - общей shadow-карты с PBR CSM: корабли/объекты не отбрасывают тень на terrain
   и наоборот. Это унификация следующего среза, не второй directional light.
 
@@ -289,10 +299,21 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   16-byte alignment — `position vec4` (xyz camera-relative, w phase) и
   `transform vec4` (yaw, height, width, variation). Vertex layout: 32 байта —
   position/normal `vec3`, uv `vec2`.
+- Group 1: та же тройка, что у terrain self-теней (uniform с четырьмя
+  camera-relative light view-proj, splits, forward, texel/bias/cascade count;
+  `texture_depth_2d_array`; comparison sampler). Cascade выбирается по
+  camera-relative view depth, 3×3 comparison PCF, затухает только direct light;
+  ambient не затеняется. При `cascade_count = 0` биндится fallback и
+  visibility = 1, поэтому пиксели без теней прежние.
+- Caster: при включённых self-тенях `shadow_vegetation.wgsl` рисует тот же
+  выбранный instance-буфер в те же 4 слоя после terrain-кастеров, с тем же
+  yaw/height/width, wind sway и near/far LOD. Fragment-stage сэмплирует карту
+  существующим sampler, делает `discard` ниже `alpha_cutoff` и не пишет цвет;
+  `cull_mode: None`. Второй shadow-карты/света нет, а при выключенных тенях
+  vegetation shadow pipeline/map не создаются.
 - Diagnostics: `terrain_vegetation_instances()`, `terrain_vegetation_active()`.
 
-Пока нет: воды, теней от растительности (трава не пишется в
-terrain shadow map), GPU-куллинга/indirect draw и стриминга, анимации времени
+Пока нет: воды, GPU-куллинга/indirect draw и стриминга, анимации времени
 суток/погоды, объёмного тумана и общей shadow-карты с PBR.
 
 ## 5.5 Opt-in detail normal maps
@@ -331,7 +352,7 @@ terrain shadow map), GPU-куллинга/indirect draw и стриминга, �
 
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (216 в lib) и
+- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (221 в lib) и
   интеграционные, включая layout'ы, LOD-план, бюджет, frustum, camera-relative
   математику, мип-цепи и id-кэш текстур, normal-map генерацию/мипы/PNG/
   flat-fallback/валидацию и domain-separated hash, group-0 bindings 0–4,
@@ -339,8 +360,11 @@ terrain shadow map), GPU-куллинга/indirect draw и стриминга, �
   `CsmFrame`-интеграцию, group-3 IBL layout, упаковку `IblUniform`/fallback,
   детерминированный vegetation placement/бюджет/склоны/дистанции, near/far
   концентрацию и density falloff, distance LOD, альфа-карту травы и её mip-цепь,
-  layout instance/vertex, naga-валидацию `vegetation.wgsl` и NOOP-конструирование
-  terrain/vegetation/PBR/IBL pipeline.
+  layout instance/vertex, переиспользование этих layout'ов vegetation
+  shadow-caster'ом, alpha-cutoff entry `shadow_vegetation.wgsl`,
+  camera-relative cascade selection, naga-валидацию `vegetation.wgsl`/
+  `shadow_vegetation.wgsl` и NOOP-конструирование terrain/vegetation/PBR/IBL/
+  shadow pipeline.
 - `terrain_gpu_probe` (Vulkan, `--ignored`):
   - terrain меняет 195 895 / 307 200 пикселей;
   - текстуры меняют те же 195 895 пикселей относительно untextured terrain,
@@ -358,7 +382,7 @@ terrain shadow map), GPU-куллинга/indirect draw и стриминга, �
   - ridge под скользящим солнцем: self-тени меняют 2 409 / 307 200 пикселей,
     все 2 409 темнее (средняя яркость 80.34 → 70.17);
   - пустой terrain с включёнными тенями — 0 отличий от baseline;
-  - HDR с тенями: 307 169 / 307 200 непустых, 0 пересвеченных;
+  - HDR с тенями: 305 651 / 307 200 непустых, 0 пересвеченных;
   - camera-relative 16 км с тенями — 0 изменённых пикселей;
   - движение камеры с тенями переиспользует кэш-меш (0 новых сборок);
   - дефолтный кадр после shadowed terrain/HDR побайтово идентичен baseline.
@@ -371,6 +395,17 @@ terrain shadow map), GPU-куллинга/indirect draw и стриминга, �
   - camera-relative пара на 16 км (terrain-only) — 0 изменённых пикселей;
     world-anchored трава в двух разных точках мира намеренно разная, а
     camera-relative упаковка instance проверяется unit-тестом.
+- `terrain_gpu_probe::terrain_vegetation_shadows...` (Vulkan, `--ignored`):
+  - плоский 4-км ground, низкая камера ~2.5 м, высокие плотные cards под
+    скользящим солнцем: 51 507 instances; включение self-теней меняет
+    189 784 / 307 200 пикселей относительно того же vegetation-кадра без теней,
+    все 189 784 темнее (средняя яркость 101.87 → 40.96);
+  - пустая vegetation (`max_instances = 0`) — 0 отличий от shadowed
+    terrain-only кадра;
+  - HDR: 255 154 / 307 200 непустых, 0 пересвеченных;
+  - camera-relative 16 км (terrain-only, тени включены) — 0 изменённых
+    пикселей;
+  - дефолтный sRGB space path после vegetation-shadow кадров побайтово baseline.
 - `terrain_gpu_probe::terrain_pbr_ibl...` (Vulkan, `--ignored`):
   - PBR-ветка меняет все 195 895 пикселей terrain относительно упрощённой;
   - PBR+IBL меняет те же 195 895 пикселей относительно PBR без IBL и
@@ -396,9 +431,9 @@ terrain shadow map), GPU-куллинга/indirect draw и стриминга, �
 
 Terrain уже пишет и сэмплит собственные CSM-тени, умеет opt-in PBR/IBL через
 общий `Ibl`, рисует плотную детерминированную траву на near/far-полях с
-distance LOD и поддерживает opt-in detail normal maps без изменения 48-байтной
-вершины. Следующий срез — **vegetation shadows**: писать выбранные
-card-instance в terrain self-shadow карту (тот же CSM, без второго света) и
-сэмплировать её для near grass; затем — вода. GPU-куллинг/indirect draw и
-стриминг травы остаются отдельной оптимизацией, не визуальным срезом. Общую
-shadow-карту с PBR и металличность terrain в этот срез не вводить.
+distance LOD, поддерживает opt-in detail normal maps без изменения 48-байтной
+вершины и пишет выбранные vegetation cards в ту же terrain CSM, которую
+сэмплирует трава. Следующий срез — **вода** с тем же terrain-кадром и
+существующим светом. GPU-куллинг/indirect draw и стриминг травы остаются
+отдельной оптимизацией, не визуальным срезом. Общую shadow-карту с PBR и
+металличность terrain в этот срез не вводить.

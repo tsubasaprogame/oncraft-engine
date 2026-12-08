@@ -20,7 +20,8 @@ use oncraft_client_core::{
 };
 use oncraft_wgpu_renderer::{
     CsmSettings, DirectionalLight, HdrPostSettings, IblSettings, NativeBackend, RendererOptions,
-    TerrainFrame, TerrainNormalMaps, TerrainTextures, VegetationSettings, WgpuRenderer,
+    TerrainFrame, TerrainNormalMaps, TerrainShadowCamera, TerrainTextures, VegetationSettings,
+    WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -601,6 +602,287 @@ fn terrain_vegetation_is_visible_and_keeps_default_paths_identical() {
     );
     assert!(!renderer.terrain_vegetation_active());
     assert_eq!(0, renderer.terrain_vegetation_instances());
+}
+
+/// Flat 4 km ground for vegetation-shadow probes: a flat sheet has no terrain
+/// self-shadow, so any shadowed pixel difference against the same vegetated
+/// frame with shadows off comes from the grass casters.
+fn flat_shadow_terrain() -> Terrain {
+    let mut config = TerrainConfig::new(4096.0, 16, 16, 100.0, 3).unwrap();
+    config.base_segments = 4;
+    let heightmap = Heightmap::flat(33, 33, 0.25).unwrap();
+    Terrain::new(config, heightmap).unwrap()
+}
+
+/// Tall, dense grass under a grazing sun. The low camera sits ~2.5 m above the
+/// flat sheet and looks along the shadow direction, so blades paint long
+/// shadows over the ground even though no terrain caster exists.
+fn tall_shadow_vegetation() -> VegetationSettings {
+    VegetationSettings {
+        enabled: true,
+        tufts_per_chunk: 256,
+        max_instances: 65_536,
+        min_height: 2.0,
+        max_height: 3.5,
+        min_width: 1.0,
+        max_width: 1.8,
+        min_distance: 0.0,
+        max_distance: 120.0,
+        near_radius: 90.0,
+        near_density: 2.5,
+        far_density: 0.002,
+        density_falloff: 45.0,
+        far_scale: 0.6,
+        alpha_cutoff: 0.35,
+        wind_strength: 0.0,
+        color_variation: 0.25,
+        fog_density: 0.0,
+        fog_height_falloff: 0.0,
+        base_color: [0.035, 0.11, 0.025],
+        tip_color: [0.20, 0.38, 0.09],
+    }
+}
+
+/// Vegetation is a caster in the existing terrain CSM: dense tall cards under a
+/// grazing sun must darken the flat ground against the same scene with shadows
+/// off. Empty vegetation is pixel-identical, the default sRGB path stays
+/// byte-identical, HDR stays readable and the 16 km camera-relative terrain
+/// pair stays at 0 changed pixels.
+#[test]
+#[ignore]
+fn terrain_vegetation_shadows_are_visible_and_keep_default_paths_identical() {
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = flat_shadow_terrain();
+    // Flat height 0.25 * height_scale 100 = 25 m.
+    let ground = 25.0;
+    let camera = Vec3::new(0.0, ground + 2.5, 250.0);
+    let target = Vec3::new(0.0, ground + 1.0, 120.0);
+    let view_proj = relative_view(target - camera);
+    let shadow_camera = TerrainShadowCamera {
+        far: 400.0,
+        ..TerrainShadowCamera::from_view_proj(view_proj)
+    };
+    let base = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera.x),
+            f64::from(camera.y),
+            f64::from(camera.z),
+        ],
+        view_proj,
+        LodCamera::new(camera),
+    )
+    .with_max_chunks(64)
+    .with_light(DirectionalLight {
+        // ~9 degrees above the horizon from +X: long grass shadows across the
+        // ground, and no terrain self-shadow because the sheet is flat.
+        direction: [1.0, 0.16, 0.0],
+        color: [1.0, 0.97, 0.92],
+        intensity: 3.2,
+        ambient: [0.06, 0.07, 0.08],
+    })
+    .with_shadow_camera(shadow_camera);
+    let vegetated = base.clone().with_vegetation(tall_shadow_vegetation());
+    let shadowed = vegetated.clone().with_shadows(CsmSettings::default());
+
+    // Reference: same vegetation, shadows off.
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated)
+        .expect("vegetated frame without shadows");
+    let without_shadows = renderer
+        .read_offscreen_rgba()
+        .expect("vegetated readback")
+        .2;
+    let instances = renderer.terrain_vegetation_instances();
+    println!("vegetation shadow caster instances: {instances}");
+    assert!(instances > 0, "vegetation must upload caster instances");
+    assert_eq!(0, renderer.terrain_shadow_cascades());
+
+    // Shadows on: the same instances are casters and the ground/grass darkens.
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed)
+        .expect("vegetated frame with terrain CSM");
+    assert_eq!(4, renderer.terrain_shadow_cascades());
+    assert!(renderer.terrain_shadow_map_allocated());
+    let with_shadows = renderer
+        .read_offscreen_rgba()
+        .expect("vegetated shadowed readback")
+        .2;
+    let changed = changed_pixels(&without_shadows, &with_shadows, 8);
+    println!("vegetation shadow changed pixels: {changed}/{total}");
+    assert!(
+        changed > 1_000,
+        "dense tall grass must cast visible shadows, changed {changed}"
+    );
+    assert!(
+        changed < total * 9 / 10,
+        "vegetation shadows must leave some sky/ground unshadowed, changed {changed}/{total}"
+    );
+
+    let (mut darker, mut lighter, mut before_sum, mut after_sum) = (0usize, 0usize, 0f64, 0f64);
+    for (left, right) in without_shadows
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(with_shadows.as_chunks::<4>().0)
+    {
+        let difference = (0..3)
+            .map(|channel| (i32::from(left[channel]) - i32::from(right[channel])).abs())
+            .sum::<i32>();
+        if difference <= 8 {
+            continue;
+        }
+        let before =
+            0.2126 * f64::from(left[0]) + 0.7152 * f64::from(left[1]) + 0.0722 * f64::from(left[2]);
+        let after = 0.2126 * f64::from(right[0])
+            + 0.7152 * f64::from(right[1])
+            + 0.0722 * f64::from(right[2]);
+        before_sum += before;
+        after_sum += after;
+        if after + 1.0 < before {
+            darker += 1;
+        } else if before + 1.0 < after {
+            lighter += 1;
+        }
+    }
+    println!(
+        "vegetation shadow pixels darker: {darker}, lighter: {lighter}, mean before/after: {:.2}/{:.2}",
+        before_sum / changed.max(1) as f64,
+        after_sum / changed.max(1) as f64
+    );
+    assert!(darker > 800, "vegetation shadows must darken: {darker}");
+    assert!(
+        darker > lighter * 2,
+        "vegetation shadow pixels must mostly darken: {darker} darker vs {lighter} lighter"
+    );
+    assert!(
+        after_sum < before_sum,
+        "the changed set must be darker with vegetation shadows"
+    );
+
+    // Empty vegetation (max_instances = 0) must be pixel-identical to the same
+    // shadowed terrain frame without any vegetation settings.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &base.clone().with_shadows(CsmSettings::default()),
+        )
+        .expect("shadowed terrain without vegetation");
+    let shadowed_terrain = renderer
+        .read_offscreen_rgba()
+        .expect("shadowed terrain readback")
+        .2;
+    let empty_settings = VegetationSettings {
+        max_instances: 0,
+        ..tall_shadow_vegetation()
+    };
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &base
+                .clone()
+                .with_vegetation(empty_settings)
+                .with_shadows(CsmSettings::default()),
+        )
+        .expect("shadowed empty vegetation frame");
+    let empty = renderer
+        .read_offscreen_rgba()
+        .expect("empty vegetation readback")
+        .2;
+    assert!(!renderer.terrain_vegetation_active());
+    assert_eq!(
+        shadowed_terrain, empty,
+        "empty vegetation must not change the shadowed terrain frame"
+    );
+
+    // HDR shares the same CSM and caster instance buffer.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &shadowed, HdrPostSettings::default())
+        .expect("HDR vegetated shadowed frame");
+    let hdr = renderer.read_offscreen_rgba().expect("HDR readback").2;
+    let non_black = non_black_pixels(&hdr);
+    let blown_out = blown_out_pixels(&hdr);
+    println!("HDR vegetation shadow non-black: {non_black}/{total}, blown out: {blown_out}");
+    assert!(
+        non_black > total / 4,
+        "HDR vegetation shadow frame must not be black: {non_black}/{total}"
+    );
+    assert!(
+        blown_out < total / 4,
+        "HDR vegetation shadow frame must not be blown out: {blown_out}/{total}"
+    );
+
+    // Camera-relative terrain precision with shadows on stays at 0 changed
+    // pixels. Grass is world-anchored and the near field is camera-centred, so
+    // this pair intentionally uses terrain-only frames.
+    let large = flat_large_terrain();
+    let direction = Vec3::new(-1.0, -0.28, 0.0);
+    let precision_view = relative_view(direction);
+    let render_precise = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 300.0, 0.0);
+        let frame = TerrainFrame::new(
+            &large,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            precision_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_chunks(128)
+        .with_shadows(CsmSettings::default());
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("precision shadowed terrain frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("precision shadowed readback")
+            .2
+    };
+    let near_camera = render_precise(&mut renderer, -256.0);
+    let far_camera = render_precise(&mut renderer, 15_616.0);
+    let precision_changed = changed_pixels(&near_camera, &far_camera, 2);
+    println!("camera-relative 16 km with vegetation shadows changed: {precision_changed}");
+    assert_eq!(
+        0, precision_changed,
+        "camera-relative terrain under vegetation shadows must not jitter at 16 km"
+    );
+
+    // The default sRGB space path after all vegetation-shadow frames is
+    // byte-identical to the first frame.
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default sRGB path must stay identical after vegetation shadows"
+    );
 }
 
 /// Opt-in PBR + IBL terrain at the same camera as the first probe. Every

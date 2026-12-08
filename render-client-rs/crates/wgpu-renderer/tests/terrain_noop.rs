@@ -421,6 +421,79 @@ fn noop_vegetation_pipeline_prepares_instances_and_empty_opens_no_pass() {
 }
 
 #[test]
+fn noop_vegetation_casts_into_the_existing_terrain_csm() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with vegetation shadow caster");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let plain = frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(4);
+    let settings = VegetationSettings {
+        enabled: true,
+        tufts_per_chunk: 8,
+        max_instances: 64,
+        near_radius: 0.0,
+        near_density: 1.0,
+        far_density: 1.0,
+        density_falloff: 0.0,
+        ..VegetationSettings::default()
+    };
+    let vegetated = plain.clone().with_vegetation(settings);
+
+    // Vegetation without shadows: instances are prepared but the shadow map
+    // (and therefore the vegetation caster pipeline) is not allocated.
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated)
+        .expect("vegetated terrain without shadows");
+    assert!(renderer.terrain_vegetation_active());
+    assert_eq!(32, renderer.terrain_vegetation_instances());
+    assert_eq!(0, renderer.terrain_shadow_cascades());
+    assert!(!renderer.terrain_shadow_map_allocated());
+    assert_eq!(0, renderer.terrain_shadow_map_allocations());
+
+    // The same instance list is reused by the caster: enabling shadows adds no
+    // second instance upload or shadow map, only the existing CSM pass.
+    let shadowed = vegetated.clone().with_shadows(CsmSettings::default());
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed)
+        .expect("vegetated terrain with terrain CSM");
+    assert!(renderer.terrain_vegetation_active());
+    assert_eq!(32, renderer.terrain_vegetation_instances());
+    assert_eq!(4, renderer.terrain_shadow_cascades());
+    assert!(renderer.terrain_shadow_map_allocated());
+    assert_eq!(1, renderer.terrain_shadow_map_allocations());
+
+    // Stable frame reuses the map and cascades.
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed)
+        .expect("cached vegetated shadowed terrain");
+    assert_eq!(1, renderer.terrain_shadow_map_allocations());
+
+    // HDR shares the same prepared instances and CSM group.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &shadowed, HdrPostSettings::default())
+        .expect("HDR vegetated terrain with CSM");
+    assert!(renderer.terrain_vegetation_active());
+    assert_eq!(4, renderer.terrain_shadow_cascades());
+
+    // Shadows back off: vegetation still draws, but no CSM sampling.
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated)
+        .expect("vegetated terrain after shadows off");
+    assert!(renderer.terrain_vegetation_active());
+    assert_eq!(0, renderer.terrain_shadow_cascades());
+
+    // Empty vegetation with shadows must not change the shadowed terrain-only
+    // preparation: no vegetation pass, but the CSM still runs.
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed.clone().empty())
+        .expect("empty shadowed terrain");
+    assert!(!renderer.terrain_vegetation_active());
+    assert_eq!(0, renderer.terrain_shadow_cascades());
+}
+
+#[test]
 fn noop_terrain_normal_maps_upload_cache_and_stay_optional() {
     let mut renderer =
         WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)

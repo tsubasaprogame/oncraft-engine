@@ -19,6 +19,8 @@ enum Kind {
     Fullscreen,
     /// Только `vs_main`: depth-only проход без фрагментного шейдера.
     VertexOnly,
+    /// `vs_main` + `fs_main`, но фрагмент не пишет цвет (alpha-tested depth).
+    DepthFragment,
     /// `bake` (compute).
     Compute,
 }
@@ -107,6 +109,13 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         "shadow_terrain",
         include_str!("../src/shaders/shadow_terrain.wgsl"),
         Kind::VertexOnly,
+    ),
+    (
+        // Alpha-tested vegetation caster into the same terrain CSM layers: a
+        // fragment stage discards transparent card texels but writes no colour.
+        "shadow_vegetation",
+        include_str!("../src/shaders/shadow_vegetation.wgsl"),
+        Kind::DepthFragment,
     ),
     (
         "tonemap",
@@ -220,6 +229,27 @@ fn every_shader_has_the_expected_entry_points() {
                         .iter()
                         .all(|entry| entry.stage == naga::ShaderStage::Vertex),
                     "{name}.wgsl is depth-only and must not add a fragment stage"
+                );
+            }
+            Kind::DepthFragment => {
+                let vertex = module.entry_points.iter().any(|entry| {
+                    entry.name == "vs_main" && entry.stage == naga::ShaderStage::Vertex
+                });
+                let fragment = module.entry_points.iter().find(|entry| {
+                    entry.name == "fs_main" && entry.stage == naga::ShaderStage::Fragment
+                });
+                assert!(vertex, "{name}.wgsl lacks vs_main vertex entry point");
+                let fragment = fragment.unwrap_or_else(|| {
+                    panic!("{name}.wgsl lacks the alpha-cutoff fs_main fragment entry point")
+                });
+                let function = &fragment.function;
+                assert!(
+                    function.result.is_none(),
+                    "{name}.wgsl is depth-only and fs_main must not return a colour target"
+                );
+                assert!(
+                    source.contains("discard"),
+                    "{name}.wgsl must alpha-test and discard transparent fragments"
                 );
             }
             Kind::Compute => {

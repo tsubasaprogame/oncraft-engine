@@ -7,10 +7,17 @@
 // vertex stage applies a small wind sway driven by `params.x` (elapsed seconds
 // from the view frame).
 //
-// There are no normal maps, shadow-map samples or IBL samples in this slice.
-// Output is linear radiance: the sRGB target encodes it and the HDR target
-// writes `Rgba16Float` for the existing tonemap. The directional light and
-// atmosphere fog colour are the same ones the terrain uses.
+// Group 1 reuses the terrain self-shadow map: the same four camera-relative
+// light view-projections, splits, forward axis, texel/bias/cascade-count
+// uniform and comparison sampler. The cascade is selected from camera-relative
+// view depth and a 3x3 comparison PCF attenuates direct light only; ambient
+// stays unshadowed. With `cascade_count = 0` the group binds the 1x1x1 fallback
+// and visibility is 1, so the unshadowed arithmetic is unchanged.
+//
+// There are no normal maps or IBL samples in this slice. Output is linear
+// radiance: the sRGB target encodes it and the HDR target writes
+// `Rgba16Float` for the existing tonemap. The directional light and atmosphere
+// fog colour are the same ones the terrain uses.
 
 struct VegetationUniforms {
     view_proj: mat4x4<f32>,
@@ -34,6 +41,23 @@ var<uniform> vegetation: VegetationUniforms;
 var grass_card: texture_2d<f32>;
 @group(0) @binding(2)
 var grass_sampler: sampler;
+
+// Terrain self-shadow cascade data. Layout matches `TerrainShadowUniform`:
+// four light view-projections, one split vector, the camera-relative forward
+// axis, then `(texel_uv, depth_bias, reserved, cascade_count)`.
+struct TerrainShadowUniforms {
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    forward: vec4<f32>,
+    params: vec4<f32>,
+};
+
+@group(1) @binding(0)
+var<uniform> vegetation_shadow: TerrainShadowUniforms;
+@group(1) @binding(1)
+var vegetation_shadow_map: texture_depth_2d_array;
+@group(1) @binding(2)
+var vegetation_shadow_sampler: sampler_comparison;
 
 struct VertexInput {
     // Local unit card: x across the quad, y up in 0..1, z zero.
@@ -107,6 +131,73 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     return output;
 }
 
+/// Cascade whose far split is the first one beyond `view_depth`.
+///
+/// Returns -1 when sampling is disabled (`count == 0`), the fragment is behind
+/// the camera, or it lies beyond the last split, matching `terrain.wgsl`.
+fn shadow_cascade(view_depth: f32) -> i32 {
+    let count = i32(vegetation_shadow.params.w);
+    if (count <= 0) {
+        return -1;
+    }
+    if (view_depth < 0.0 || view_depth > vegetation_shadow.cascade_splits[count - 1]) {
+        return -1;
+    }
+    for (var i = 0; i < 4; i = i + 1) {
+        if (i < count && view_depth < vegetation_shadow.cascade_splits[i]) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/// 3x3 comparison PCF against the shared terrain CSM depth array.
+///
+/// The light matrices were built with the eye at the origin, so the same
+/// camera-relative position used by the colour shader is the correct input.
+/// Outside the cascade/UV/light depth the fragment is fully lit.
+fn shadow_visibility(relative_position: vec3<f32>, n_dot_l: f32) -> f32 {
+    let count = i32(vegetation_shadow.params.w);
+    if (count <= 0) {
+        return 1.0;
+    }
+    let view_depth = dot(relative_position, vegetation_shadow.forward.xyz);
+    let cascade = shadow_cascade(view_depth);
+    if (cascade < 0) {
+        return 1.0;
+    }
+    let light_clip = vegetation_shadow.light_view_proj[cascade] * vec4<f32>(relative_position, 1.0);
+    if (light_clip.w <= 1e-6) {
+        return 1.0;
+    }
+    let ndc = light_clip.xyz / light_clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return 1.0;
+    }
+    if (ndc.z < 0.0 || ndc.z > 1.0) {
+        return 1.0;
+    }
+    let texel = vegetation_shadow.params.x;
+    let slope = clamp(1.0 - n_dot_l, 0.0, 1.0);
+    let bias = vegetation_shadow.params.y * (1.0 + 2.0 * slope);
+    let reference = ndc.z - bias;
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            sum = sum + textureSampleCompare(
+                vegetation_shadow_map,
+                vegetation_shadow_sampler,
+                uv + offset,
+                cascade,
+                reference,
+            );
+        }
+    }
+    return sum / 9.0;
+}
+
 /// Exponential height fog matching `terrain.wgsl`. The eye is at the origin in
 /// camera-relative space; `fog_params.x = 0` returns the input unchanged.
 fn atmosphere_fog(color: vec3<f32>, relative_position: vec3<f32>) -> vec3<f32> {
@@ -155,8 +246,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let light = normalize(vegetation.light_direction.xyz);
     let n_dot_l = max(dot(normal, light), 0.0);
     // Same sun as terrain; a modest gain keeps the dense foreground grass out
-    // of the bloom threshold instead of turning it into white specks.
-    let lit = colour * (vegetation.ambient.rgb + vegetation.light_color.rgb * 0.55 * n_dot_l);
+    // of the bloom threshold instead of turning it into white specks. Only the
+    // direct term is attenuated by the shared CSM; ambient stays unshadowed.
+    var direct = vegetation.light_color.rgb * 0.55 * n_dot_l;
+    if (vegetation_shadow.params.w > 0.0) {
+        direct = direct * shadow_visibility(input.relative_position, n_dot_l);
+    }
+    let lit = colour * (vegetation.ambient.rgb + direct);
 
     return vec4<f32>(atmosphere_fog(lit, input.relative_position), 1.0);
 }

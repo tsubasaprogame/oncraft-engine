@@ -134,7 +134,9 @@ use crate::shadow::{
 use crate::terrain_texture::{
     TerrainNormalMaps, TerrainTextures, TERRAIN_NORMAL_LAYERS, TERRAIN_TEXTURE_LAYERS,
 };
-use crate::vegetation::{VegetationRenderer, VegetationSettings};
+use crate::vegetation::{
+    create_vegetation_shadow_pipeline, VegetationRenderer, VegetationSettings,
+};
 
 /// Bytes per packed terrain vertex. The struct is 16-byte aligned so one
 /// vertex spans exactly three `vec4` rows.
@@ -1530,8 +1532,8 @@ fn create_fallback_terrain_shadow(
 // enough for flat ground; `slope_scale` covers the long depth slope of hills.
 // The receiver adds `CsmFrame::depth_bias` in normalized light depth on top of
 // this pipeline bias, matching PBR's two-stage approach.
-const TERRAIN_SHADOW_BIAS_CONSTANT: i32 = 2;
-const TERRAIN_SHADOW_BIAS_SLOPE: f32 = 2.0;
+pub(crate) const TERRAIN_SHADOW_BIAS_CONSTANT: i32 = 2;
+pub(crate) const TERRAIN_SHADOW_BIAS_SLOPE: f32 = 2.0;
 
 fn create_terrain_shadow_pipeline(
     device: &wgpu::Device,
@@ -1595,6 +1597,9 @@ pub(crate) struct TerrainShadowGpu {
     pass_uniforms: Vec<wgpu::Buffer>,
     pass_bind_groups: Vec<wgpu::BindGroup>,
     pipeline: wgpu::RenderPipeline,
+    /// Alpha-tested vegetation caster into the same layers. Created only with
+    /// the shadow map, so disabled shadows allocate nothing vegetation-specific.
+    vegetation_pipeline: wgpu::RenderPipeline,
 }
 
 impl TerrainShadowGpu {
@@ -1603,6 +1608,7 @@ impl TerrainShadowGpu {
         queue: &wgpu::Queue,
         frame_layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
+        vegetation_layout: &wgpu::BindGroupLayout,
         settings: CsmSettings,
     ) -> Self {
         let settings = settings.sanitized();
@@ -1677,6 +1683,18 @@ impl TerrainShadowGpu {
         });
         let pipeline = create_terrain_shadow_pipeline(device, &pipeline_layout);
 
+        // Vegetation reuses the same per-cascade pass uniforms (group 1) and
+        // its colour-pass group 0 for the uniform/card/sampler. The pipeline is
+        // built here, so it exists exactly while the terrain CSM exists.
+        let vegetation_shadow_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-vegetation-shadow-layout"),
+                bind_group_layouts: &[Some(vegetation_layout), Some(&pass_layout)],
+                immediate_size: 0,
+            });
+        let vegetation_pipeline =
+            create_vegetation_shadow_pipeline(device, &vegetation_shadow_layout);
+
         let mut pass_uniforms = Vec::with_capacity(CASCADE_COUNT);
         let mut pass_bind_groups = Vec::with_capacity(CASCADE_COUNT);
         for _ in 0..CASCADE_COUNT {
@@ -1715,6 +1733,7 @@ impl TerrainShadowGpu {
             pass_uniforms,
             pass_bind_groups,
             pipeline,
+            vegetation_pipeline,
         }
     }
 
@@ -1739,6 +1758,7 @@ impl TerrainShadowGpu {
         draws: &[TerrainDraw],
         cache: &BTreeMap<TerrainCacheKey, GpuTerrainMesh>,
         instance_buffer: &wgpu::Buffer,
+        vegetation: &VegetationRenderer,
     ) {
         let cascades = (cascade_count as usize).min(CASCADE_COUNT);
         for cascade in 0..cascades {
@@ -1772,6 +1792,26 @@ impl TerrainShadowGpu {
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                 let instance = index as u32;
                 pass.draw_indexed(0..draw.index_count, 0, instance..instance + 1);
+            }
+            // Vegetation casters after the terrain into the same cleared layer.
+            // The alpha-tested fragment stage discards transparent texels; the
+            // instance buffer is the colour-pass buffer (same layout, same wind
+            // and LOD packing), so nothing is uploaded twice.
+            if vegetation.active() && vegetation.instance_count() > 0 {
+                pass.set_pipeline(&self.vegetation_pipeline);
+                pass.set_bind_group(0, vegetation.bind_group(), &[]);
+                pass.set_bind_group(1, bind_group, &[]);
+                pass.set_vertex_buffer(0, vegetation.vertex_buffer().slice(..));
+                pass.set_vertex_buffer(1, vegetation.instance_buffer().slice(..));
+                pass.set_index_buffer(
+                    vegetation.index_buffer().slice(..),
+                    wgpu::IndexFormat::Uint16,
+                );
+                pass.draw_indexed(
+                    0..crate::vegetation::VEGETATION_INDEX_COUNT as u32,
+                    0,
+                    0..vegetation.instance_count() as u32,
+                );
             }
         }
     }
@@ -2211,7 +2251,13 @@ impl TerrainRenderer {
         );
         let instance_capacity = DEFAULT_MAX_TERRAIN_CHUNKS;
         let instance_buffer = create_instance_buffer(device, instance_capacity);
-        let vegetation = VegetationRenderer::new(device, queue, color_format, hdr_color_format);
+        let vegetation = VegetationRenderer::new(
+            device,
+            queue,
+            color_format,
+            hdr_color_format,
+            &terrain_shadow_bgl,
+        );
 
         Self {
             frame_uniform,
@@ -2565,6 +2611,7 @@ impl TerrainRenderer {
             queue,
             &self.terrain_shadow_bgl,
             &self.terrain_shadow_sampler,
+            self.vegetation.bind_group_layout(),
             settings,
         ));
         self.shadow_map_allocations = self.shadow_map_allocations.saturating_add(1);
@@ -2692,6 +2739,7 @@ impl TerrainRenderer {
                     &self.draws,
                     &self.cache,
                     &self.instance_buffer,
+                    &self.vegetation,
                 );
             }
         }
@@ -2758,8 +2806,19 @@ impl TerrainRenderer {
 
         // Second pass inside the same `terrain` graph node. Color and depth are
         // loaded, not cleared, so vegetation is occluded by and composited over
-        // the terrain. An empty list opens no pass at all.
-        self.vegetation.encode(encoder, color_view, depth_view, hdr);
+        // the terrain. An empty list opens no pass at all. Group 1 is the same
+        // CSM group the terrain colour pass sampled (or its fallback), so grass
+        // receives both terrain and vegetation casters from one light/map.
+        let shadow_bind_group = if self.shadow_csm.is_enabled() {
+            self.shadow
+                .as_ref()
+                .map(|shadow| &shadow.bind_group)
+                .unwrap_or(&self.fallback_shadow_bind_group)
+        } else {
+            &self.fallback_shadow_bind_group
+        };
+        self.vegetation
+            .encode(encoder, color_view, depth_view, hdr, shadow_bind_group);
     }
 }
 
@@ -2871,6 +2930,81 @@ mod tests {
             .iter()
             .chain(uniform.params.iter())
             .all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn vegetation_shadow_caster_reuses_the_color_vertex_and_instance_layouts() {
+        let source = include_str!("shaders/shadow_vegetation.wgsl");
+        let buffers = crate::vegetation::vegetation_vertex_buffers();
+        assert_eq!(
+            crate::vegetation::VEGETATION_VERTEX_BYTES as u64,
+            buffers[0].array_stride
+        );
+        assert_eq!(
+            crate::vegetation::VEGETATION_INSTANCE_BYTES as u64,
+            buffers[1].array_stride
+        );
+        assert_eq!(wgpu::VertexStepMode::Vertex, buffers[0].step_mode);
+        assert_eq!(wgpu::VertexStepMode::Instance, buffers[1].step_mode);
+        for attribute in buffers.iter().flat_map(|buffer| buffer.attributes.iter()) {
+            assert!(
+                source.contains(&format!("@location({})", attribute.shader_location)),
+                "shadow_vegetation.wgsl must read shader location {}",
+                attribute.shader_location
+            );
+        }
+        // Alpha cutoff comes from the unchanged vegetation uniform, sampling
+        // the same card with the same filtering sampler as the colour pass.
+        assert!(source.contains("@group(0) @binding(1)"));
+        assert!(source.contains("@group(0) @binding(2)"));
+        assert!(source.contains("vegetation.params.w"));
+        assert!(source.contains("discard"));
+        assert!(source.contains("@group(1) @binding(0)"));
+    }
+
+    /// CPU mirror of `shadow_cascade` in `terrain.wgsl`/`vegetation.wgsl`.
+    fn select_cascade(view_depth: f32, splits: &[f32; CASCADE_COUNT], count: u32) -> i32 {
+        let count = count as i32;
+        if count <= 0 {
+            return -1;
+        }
+        let count = count as usize;
+        if view_depth < 0.0 || view_depth > splits[count - 1] {
+            return -1;
+        }
+        for (index, split) in splits.iter().take(count).enumerate() {
+            if view_depth < *split {
+                return index as i32;
+            }
+        }
+        -1
+    }
+
+    #[test]
+    fn vegetation_shadow_cascade_selection_matches_the_receiver_shader() {
+        let splits = [10.0, 30.0, 60.0, 100.0];
+        assert_eq!(-1, select_cascade(0.0, &splits, 0));
+        assert_eq!(-1, select_cascade(-1.0, &splits, 4));
+        assert_eq!(0, select_cascade(0.0, &splits, 4));
+        assert_eq!(0, select_cascade(9.999, &splits, 4));
+        assert_eq!(1, select_cascade(10.0, &splits, 4));
+        assert_eq!(2, select_cascade(30.0, &splits, 4));
+        assert_eq!(3, select_cascade(60.0, &splits, 4));
+        assert_eq!(-1, select_cascade(100.0, &splits, 4));
+        assert_eq!(-1, select_cascade(100.1, &splits, 4));
+        // Unused splits only matter up to `cascade_count`.
+        assert_eq!(1, select_cascade(20.0, &splits, 2));
+        assert_eq!(-1, select_cascade(20.0, &splits, 0));
+
+        let terrain = test_terrain();
+        let frame = test_frame(&terrain).with_shadows(CsmSettings::default());
+        let csm = frame.shadow_csm_frame().expect("valid cascades");
+        let uniform = TerrainShadowUniform::new(&frame.shadow_camera, &csm);
+        assert_eq!(4.0, uniform.params[3]);
+        assert_eq!(
+            csm.splits, uniform.cascade_splits,
+            "the receiver occupies the same split layout as the terrain shader"
+        );
     }
 
     #[test]

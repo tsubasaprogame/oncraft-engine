@@ -2,8 +2,10 @@
 //!
 //! The slice is still deliberately small: one procedural crossed-card mesh,
 //! one procedural RGBA grass-cluster texture, one instance per tuft and one
-//! instanced draw call for the whole frame. There are no normal maps, CSM
-//! samples, IBL samples, GPU culling or streaming.
+//! instanced draw call for the whole frame. Vegetation also casts an
+//! alpha-tested silhouette into the existing terrain CSM layers and samples
+//! that same map at group 1; there are no second shadow maps or lights. There
+//! are no normal maps, IBL samples, GPU culling or streaming.
 //!
 //! ## Placement
 //!
@@ -59,7 +61,20 @@
 //! `vec4` rows. It carries the same terrain camera, directional light and
 //! atmosphere fog colour; there is no second camera or light. Group 0 keeps
 //! binding 0 as the uniform and adds binding 1 (the card texture) and binding 2
-//! (a filtering sampler).
+//! (a filtering sampler). Group 1 is the terrain self-shadow block (light
+//! view-projections/splits/forward/texel/bias/cascade count, depth array,
+//! comparison sampler); `cascade_count = 0` binds the 1x1x1 fallback and keeps
+//! the unshadowed arithmetic.
+//!
+//! ## Shadow caster
+//!
+//! When terrain self-shadows are enabled the existing per-cascade depth-only
+//! pass draws the same selected vegetation instance buffer after the terrain
+//! casters into the same layers. `shadow_vegetation.wgsl` repeats the colour
+//! vertex transform/wind and discards card texels below `alpha_cutoff` in a
+//! fragment stage with no colour target. The pipeline reuses group 0 and the
+//! per-cascade light uniform; disabling shadows creates neither the map nor the
+//! caster pipeline.
 //!
 //! ## Draw order
 //!
@@ -1082,6 +1097,13 @@ fn color4(color: [f32; 3]) -> [f32; 4] {
     [color[0], color[1], color[2], 1.0]
 }
 
+/// Vertex and instance layouts shared by the colour and shadow-caster
+/// pipelines. Both must stay identical so one uploaded instance buffer can be
+/// drawn into the terrain CSM without a second packing step.
+pub(crate) fn vegetation_vertex_buffers() -> [wgpu::VertexBufferLayout<'static>; 2] {
+    [vegetation_vertex_layout(), vegetation_instance_layout()]
+}
+
 fn create_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -1089,6 +1111,7 @@ fn create_pipeline(
     color_format: wgpu::TextureFormat,
     label: &str,
 ) -> wgpu::RenderPipeline {
+    let buffers = vegetation_vertex_buffers();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -1096,10 +1119,7 @@ fn create_pipeline(
             module: shader,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[
-                Some(vegetation_vertex_layout()),
-                Some(vegetation_instance_layout()),
-            ],
+            buffers: &[Some(buffers[0].clone()), Some(buffers[1].clone())],
         },
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
@@ -1126,6 +1146,66 @@ fn create_pipeline(
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// Depth-only alpha-tested vegetation caster for the terrain CSM.
+///
+/// The pipeline reuses [`vegetation_vertex_buffers`] and is created only while
+/// a terrain shadow map exists, so disabling shadows creates no vegetation
+/// shadow resources. Group 0 is the colour pass vegetation bind group (uniform
+/// + card + sampler); group 1 carries the same per-cascade light
+/// view-projection uniform as the terrain shadow pass. `cull_mode: None` keeps
+/// both card faces as casters; transparent texels are discarded in the
+/// fragment stage, which writes no colour.
+pub(crate) fn create_vegetation_shadow_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-vegetation-shadow-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_vegetation.wgsl").into()),
+    });
+    let buffers = vegetation_vertex_buffers();
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-vegetation-shadow-pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(buffers[0].clone()), Some(buffers[1].clone())],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            // Crossed alpha cards are visible from both sides.
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState {
+                constant: crate::terrain_render::TERRAIN_SHADOW_BIAS_CONSTANT,
+                slope_scale: crate::terrain_render::TERRAIN_SHADOW_BIAS_SLOPE,
+                clamp: 0.0,
+            },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        // Alpha-tested depth-only: a fragment stage exists to discard
+        // transparent texels, but it has no colour target.
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[],
         }),
         multiview_mask: None,
         cache: None,
@@ -1183,6 +1263,7 @@ fn create_grass_card_texture(
 pub(crate) struct VegetationRenderer {
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     _card_texture: wgpu::Texture,
@@ -1202,6 +1283,7 @@ impl VegetationRenderer {
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
         hdr_color_format: wgpu::TextureFormat,
+        shadow_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-vegetation-uniform"),
@@ -1277,7 +1359,7 @@ impl VegetationRenderer {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-vegetation-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout), Some(shadow_layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1320,6 +1402,7 @@ impl VegetationRenderer {
         Self {
             pipeline,
             hdr_pipeline,
+            bind_group_layout,
             uniform,
             bind_group,
             _card_texture: card_texture,
@@ -1390,14 +1473,39 @@ impl VegetationRenderer {
         self.active
     }
 
+    /// Group-0 layout (uniform/card/sampler), reused by the shadow caster.
+    pub(crate) fn bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.bind_group_layout
+    }
+
+    /// Group-0 bind group (uniform/card/sampler) shared with the caster pass.
+    pub(crate) fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
+    }
+
+    pub(crate) fn vertex_buffer(&self) -> &wgpu::Buffer {
+        &self.vertex_buffer
+    }
+
+    pub(crate) fn index_buffer(&self) -> &wgpu::Buffer {
+        &self.index_buffer
+    }
+
+    pub(crate) fn instance_buffer(&self) -> &wgpu::Buffer {
+        &self.instance_buffer
+    }
+
     /// Encode the second pass inside the terrain graph node. No pass is opened
     /// for an empty vegetation list, so the terrain-only pixels stay identical.
+    /// `shadow_bind_group` is the terrain group-1 group (or its 1x1x1 fallback);
+    /// with `cascade_count = 0` visibility stays 1.
     pub(crate) fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
         hdr: bool,
+        shadow_bind_group: &wgpu::BindGroup,
     ) {
         if !self.active || self.instance_count == 0 {
             return;
@@ -1429,6 +1537,7 @@ impl VegetationRenderer {
             &self.pipeline
         });
         pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, shadow_bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
