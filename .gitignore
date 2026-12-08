@@ -1,25 +1,92 @@
-# Build output
 .gradle/
+.run/
 build/
-**/build/
-target/
-**/target/
-out/
-
-# IDE and tooling
-.idea/
 .kotlin/
-.vscode/
+!gradle/wrapper/gradle-wrapper.jar
+.idea/
+*.iws
 *.iml
-
-# Local state and logs
-*.log
-.env
-saves/
-*.zip
-*.tmp
-*.bak
-
-# OS
+*.ipr
+out/
+.vscode/
 .DS_Store
 Thumbs.db
+*.class
+*.jar
+*.war
+*.ear
+*.kotlin_builtins
+*.log
+
+# Runtime saves
+saves/
+
+# IDE gigaCode
+.idea/gigaCode/
+
+# TD-52 ext: временные скрипты отладки
+*.ps1
+!gradlew*.ps1
+!scripts/Start-OnCraft.ps1
+!scripts/Start-OnCraftWeb.ps1
+!render-schema/generate.ps1
+!render-client-rs/run-gpu-probes.ps1
+
+# Browser HUD dependencies and generated output
+ui-web/node_modules/
+ui-web/dist/
+ui-web/test-results/
+ui-web/playwright-report/
+
+# IDE
+.gigaide/
+
+# Служебные папки инструментов (не часть проекта)
+.veai/
+.gigacode_vsc/
+.superpowers/
+
+# Скриншоты отладки
+screenshot*.png
+ship_screen.png
+capture*.png
+
+# Стилевые референсы автора (личные документы, не игровой контент)
+content/assets/example/
+*.docx
+
+# Исходники графики: в репозитории нужны только готовые PNG
+*.psd
+*.aseprite
+*.ase
+*.xcf
+*.blend
+
+# Черновики автора рядом с ассетами (проверка — готовые листы в sprait/)
+content/assets/sprait/**/Half Sized/
+
+.gigacode_vsc/
+.gigaide/
+
+ui-desktop-err.txt
+ui-desktop-log.txt
+
+*.zip
+
+# Isolated agent workspaces
+.worktrees/
+
+# Rust render client build output and local caches
+render-client-rs/target/
+render-client-rs/pkg*/
+render-client-rs/web-shell/dist/
+render-client-rs/node_modules/
+**/__pycache__/
+*.pyc
+
+# Local diagnostics and sandbox runs
+sandbox/results/
+probe-result.txt
+
+# Leftover filter-branch metadata (removed from the tree, never re-add)
+.git-rewrite/

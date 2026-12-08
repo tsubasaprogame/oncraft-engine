@@ -14,6 +14,9 @@ Third-party components:
 - Canada1500 font (used by the Kotlin renderer assets)
   Released under CC0 1.0 Universal (public domain dedication).
 
+- B8 city background (`render-client-rs/assets/backgrounds/b8-city.png`)
+  Copyright 2026 tsubasaprogame. Project asset, included with the render client.
+
 - Rust dependencies are declared in render-client-rs/Cargo.toml and pinned in
   Cargo.lock; each crate keeps its own license. No vendored crate sources are
   included.

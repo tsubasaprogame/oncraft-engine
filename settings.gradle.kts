@@ -38,6 +38,12 @@ include(":combat-model")
 include(":combat-engine")
 include(":audio-engine")
 
+// Engine: plugins, phases and deterministic schedules.
+include(":engine-core")
+
+// Engine wave C: content-hash asset import, cache and hot reload.
+include(":asset-pipeline")
+
 include(":session-api")
 
 include(":slices-core")

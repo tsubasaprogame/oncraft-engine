@@ -1,0 +1,391 @@
+// OnCraft render contract, schema v2 (prototype).
+//
+// Canonical IDL for the Kotlin server and the Rust renderer. The wire JSON is
+// the protobuf canonical JSON mapping (lowerCamelCase field names) which is
+// byte-compatible with the v1 Jackson/serde contract for every v1 field.
+//
+// Versioning rules:
+//   * Never reuse a field number. Remove fields with `reserved`.
+//   * Additive optional fields may land in a minor revision without bumping
+//     the schema version. Breaking changes bump `schemaVersion` and the proto
+//     package (`v2` -> `v3`).
+//   * `schemaVersion` is a plain int32 because proto3 cannot express a
+//     non-zero default. Writers MUST set it to 2; readers treat an absent
+//     value as 2 in the compatibility wrapper (see README).
+//
+// The v1 Kotlin contract lives in RenderContract.kt. This file is additive;
+// it is not wired into :render-api, :render-bridge or render-client-rs yet.
+
+syntax = "proto3";
+
+package oncraft.render.v2;
+
+option java_package = "org.oncraft.render.schema.v2";
+option java_multiple_files = true;
+option java_outer_classname = "RenderContractV2Proto";
+
+// Discriminator carried by every wire message. SNAPSHOT is zero so that an
+// absent `type` on a snapshot still decodes as SNAPSHOT, matching v1.
+enum RenderMessageType {
+  SNAPSHOT = 0;
+  COMMAND = 1;
+  COMMAND_ACK = 2;
+  PROTOCOL_ERROR = 3;
+  SNAPSHOT_DELTA = 4;
+}
+
+enum RenderWorldPhase {
+  PLANNING = 0;
+  RESOLVING = 1;
+}
+
+enum RenderActivityStatus {
+  AVAILABLE = 0;
+  ACTIVE = 1;
+  READY_TO_TURN_IN = 2;
+}
+
+// All values from RenderContract.kt RenderCommandKind. START_TURN is zero so
+// that the generated default stays inside the enum.
+enum RenderCommandKind {
+  START_TURN = 0;
+  SET_AUTOPILOT = 1;
+  HYPERJUMP = 2;
+  START_COMBAT = 3;
+  END_COMBAT = 4;
+  SET_WEAPON_TARGET = 5;
+  CLEAR_WEAPON_TARGET = 6;
+  REQUEST_LANDING = 7;
+  COMPLETE_LANDING = 8;
+  TAKEOFF = 9;
+  ENTER_FACILITY = 10;
+  LEAVE_FACILITY = 11;
+  START_HUB_DIALOGUE = 12;
+  CHOOSE_DIALOGUE = 13;
+  CLOSE_DIALOGUE = 14;
+  ACCEPT_ACTIVITY = 15;
+  CHOOSE_ACTIVITY = 16;
+  TURN_IN_ACTIVITY = 17;
+  BUY_MARKET_ITEM = 18;
+  SELL_MARKET_ITEM = 19;
+  REFUEL = 20;
+}
+
+message RenderPoint {
+  float x = 1;
+  float y = 2;
+}
+
+message RenderModuleState {
+  int32 slot_index = 1;
+  string module_id = 2;
+  bool enabled = 3;
+  int32 energy_allocation = 4;
+  bool broken = 5;
+}
+
+message RenderWeapon {
+  int32 slot_index = 1;
+  string module_id = 2;
+  int32 damage = 3;
+  int32 range = 4;
+  int32 initiative = 5;
+  string damage_type = 6;
+}
+
+message RenderWeaponTarget {
+  int32 slot_index = 1;
+  string target_id = 2;
+}
+
+message RenderShot {
+  string shooter_id = 1;
+  string target_id = 2;
+  // `from`/`to` are not usable as field names in every target language; the
+  // JSON names stay identical to v1.
+  RenderPoint from_point = 3 [json_name = "from"];
+  RenderPoint to_point = 4 [json_name = "to"];
+  int32 damage = 5;
+  string module_id = 6;
+  int32 slot_index = 7;
+  string damage_type = 8;
+  int32 volley_index = 9;
+  int32 delay_ticks = 10;
+}
+
+message RenderCombat {
+  int32 turn_number = 1;
+  int32 resolution_ticks_total = 2;
+  int32 tick_remaining = 3;
+  optional string shared_target_id = 4;
+  repeated RenderWeaponTarget weapon_targets = 5;
+  repeated RenderShot last_shots = 6;
+}
+
+message RenderShip {
+  string id = 1;
+  bool player = 2;
+  RenderPoint position = 3;
+  double heading = 4;
+  double speed = 5;
+  int32 hull_hp = 6;
+  int32 max_hull_hp = 7;
+  int32 shield_hp = 8;
+  int32 max_shield_hp = 9;
+  string model_id = 10;
+  repeated RenderModuleState modules = 11;
+  repeated RenderWeapon weapons = 12;
+  int32 shield_reduction_percent = 13;
+  RenderPoint autopilot_target = 14;
+}
+
+message RenderBody {
+  // Nested to avoid the proto package-wide enum value collision between
+  // RenderBodyKind.PLANET and RenderLocationKind.PLANET. JSON stays "PLANET".
+  enum Kind {
+    PLANET = 0;
+    MOON = 1;
+    STATION = 2;
+  }
+
+  string id = 1;
+  Kind kind = 2;
+  RenderPoint position = 3;
+  float radius = 4;
+  string model_id = 5;
+  // Orbit is optional: absent means the client derives the centre from the
+  // star/parent, exactly as v1 did with null.
+  optional float orbit_radius = 6;
+  optional string orbit_parent_id = 7;
+  RenderPoint orbit_center = 8;
+}
+
+message RenderStar {
+  string star_class = 1;
+  RenderPoint position = 2;
+  float radius = 3;
+}
+
+message RenderJumpPoint {
+  string id = 1;
+  string target_system_id = 2;
+  RenderPoint position = 3;
+  float radius = 4;
+}
+
+message RenderFacility {
+  string id = 1;
+  string name = 2;
+  string kind = 3;
+  optional string hub_dialogue_id = 4;
+  optional string hub_npc_id = 5;
+}
+
+message RenderLanding {
+  string target_id = 1;
+  int64 request_tick = 2;
+}
+
+message RenderLocation {
+  // Nested for the same reason as RenderBody.Kind. SPACE is zero, matching
+  // the v1 default.
+  enum Kind {
+    SPACE = 0;
+    PLANET = 1;
+    FACILITY = 2;
+  }
+
+  Kind kind = 1;
+  string system_id = 2;
+  optional string planet_id = 3;
+  optional string facility_id = 4;
+  repeated RenderFacility facilities = 5;
+  repeated string landable_target_ids = 6;
+  RenderLanding pending_landing = 7;
+}
+
+message RenderPlayer {
+  string player_id = 1;
+  string name = 2;
+  // JSON object. Producers must iterate in stable (sorted) key order so two
+  // identical worlds serialise identically.
+  map<string, int32> reputation = 3;
+}
+
+message RenderCargo {
+  int32 used = 1;
+  int32 capacity = 2;
+}
+
+message RenderFuel {
+  int32 amount = 1;
+  int32 capacity = 2;
+  int64 refuel_cost = 3;
+  bool can_refuel = 4;
+}
+
+message RenderMarket {
+  repeated RenderMarketOffer offers = 1;
+}
+
+message RenderMarketOffer {
+  string template_id = 1;
+  string kind = 2;
+  int64 price = 3;
+  int32 owned_count = 4;
+  bool can_buy = 5;
+  optional int32 stock = 6;
+  int64 sell_price = 7;
+  repeated string sellable_instance_ids = 8;
+}
+
+message RenderChoice {
+  string id = 1;
+  string text = 2;
+  // v1 default is true. Proto3 cannot express a true default, so writers
+  // omit the field when enabled and readers use `enabledOrDefault()`.
+  optional bool enabled = 3;
+}
+
+message RenderDialogue {
+  string session_id = 1;
+  string dialogue_id = 2;
+  string npc_id = 3;
+  string title = 4;
+  string speaker = 5;
+  string body = 6;
+  optional string image_id = 7;
+  repeated RenderChoice choices = 8;
+  bool terminal = 9;
+}
+
+message RenderItemReward {
+  string item_id = 1;
+  int32 count = 2;
+}
+
+message RenderReward {
+  int64 credits = 1;
+  repeated RenderItemReward items = 2;
+  map<string, int32> reputation = 3;
+  repeated string unlocks = 4;
+  repeated string next_activity_ids = 5;
+}
+
+message RenderActivitySummary {
+  string activity_id = 1;
+  string title = 2;
+  string body = 3;
+  optional string objective = 4;
+  RenderActivityStatus status = 5;
+  bool ready_to_turn_in = 6;
+  bool can_accept = 7;
+  bool can_turn_in = 8;
+  optional string current_step_id = 9;
+  int32 progress = 10;
+  optional string image_id = 11;
+  repeated RenderChoice choices = 12;
+  RenderReward reward = 13;
+}
+
+message RenderInteraction {
+  int64 credits = 1;
+  RenderPlayer player = 2;
+  RenderDialogue dialogue = 3;
+  repeated RenderActivitySummary activities = 4;
+  RenderMarket market = 5;
+  RenderFuel fuel = 6;
+  RenderCargo cargo = 7;
+}
+
+message RenderSnapshot {
+  int32 schema_version = 1;
+  int64 sequence = 2;
+  int64 tick = 3;
+  string system_id = 4;
+  RenderWorldPhase world_phase = 5;
+  repeated RenderShip ships = 6;
+  repeated RenderBody bodies = 7;
+  RenderCombat combat = 8;
+  RenderLocation location = 9;
+  RenderInteraction interaction = 10;
+  repeated RenderJumpPoint jump_points = 11;
+  RenderStar star = 12;
+  // Optional so readers can distinguish "absent" from SNAPSHOT. Absent means
+  // SNAPSHOT for a snapshot, matching v1's default.
+  optional RenderMessageType type = 13;
+
+  reserved 100 to 199; // v2 minor additions
+  reserved 200 to 299; // v3
+}
+
+message RenderCommand {
+  int32 schema_version = 1;
+  string command_id = 2;
+  RenderCommandKind kind = 3;
+  optional int32 x = 4;
+  optional int32 y = 5;
+  optional int32 slot_index = 6;
+  optional string target_id = 7;
+  optional string session_id = 8;
+  optional string choice_id = 9;
+  optional int32 quantity = 10;
+  // Absent means COMMAND for a command.
+  optional RenderMessageType type = 11;
+
+  reserved 100 to 199;
+}
+
+message CommandAck {
+  int32 schema_version = 1;
+  string command_id = 2;
+  bool accepted = 3;
+  optional string code = 4;
+  optional string message = 5;
+  // Absent means COMMAND_ACK.
+  optional RenderMessageType type = 6;
+
+  reserved 100 to 199;
+}
+
+message RenderProtocolError {
+  int32 schema_version = 1;
+  string code = 2;
+  string message = 3;
+  // Absent means PROTOCOL_ERROR.
+  optional RenderMessageType type = 4;
+
+  reserved 100 to 199;
+}
+
+// Only mutable fields. Ship passport (id, modelId, maxHullHp, modules,
+// weapons) stays in the last full snapshot.
+message RenderShipDelta {
+  string id = 1;
+  RenderPoint position = 2;
+  optional double heading = 3;
+  optional double speed = 4;
+  optional int32 hull_hp = 5;
+  optional int32 shield_hp = 6;
+  RenderPoint autopilot_target = 7;
+  bool clears_autopilot = 8;
+}
+
+message RenderSnapshotDelta {
+  int32 schema_version = 1;
+  int64 sequence = 2;
+  int64 base_sequence = 3;
+  int64 tick = 4;
+  repeated RenderShipDelta ships = 5;
+  repeated RenderShip added_ships = 6;
+  repeated string removed_ship_ids = 7;
+  RenderCombat combat = 8;
+  bool clears_combat = 9;
+  RenderLocation location = 10;
+  RenderInteraction interaction = 11;
+  bool clears_interaction = 12;
+  // Absent means SNAPSHOT_DELTA.
+  optional RenderMessageType type = 13;
+
+  reserved 100 to 199;
+}

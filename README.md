@@ -12,10 +12,13 @@ documents, UI clients and local tooling are not part of it.
 | Path | Role |
 |---|---|
 | `core`, `i18n`, `tick-model`, `save-model`, `replay-model` | Foundation: results, time, persistence contracts |
+| `engine-core` | Engine plugins, phases and deterministic frame schedules |
+| `asset-pipeline` | SHA-256 content manifest, PNG import, cache and hot reload |
+| `render-schema` | Prototype render contract v2 (protobuf) and Kotlin/Rust round-trip harness |
 | `*-model` / `*-engine` | Domain: entity, ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat |
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
 | `render-api`, `render-bridge` | Versioned `RenderSnapshot` schema and TCP JSON Lines bridge |
-| `render-client-rs` | Rust + wgpu render client (Vulkan/DX12/GL) |
+| `render-client-rs` | Rust + wgpu render client (Vulkan/DX12/GL): PBR, CSM, IBL, HDR/ACES, SSAO/bloom, terrain LOD, atmosphere/fog, vegetation and water |
 | `audio-engine` | Audio facade and no-op fallback |
 
 ## Build
@@ -30,7 +33,11 @@ Rust render client:
 
 ```bash
 cargo test --manifest-path render-client-rs/Cargo.toml
+cargo test --manifest-path render-schema/rust/Cargo.toml
 ```
+
+A handful of audio/model asset tests are marked `#[ignore]`: they require the
+private game content repository and are not part of the engine-only export.
 
 The render bridge and the Rust client are separate processes; the bridge owns
 the game loop and publishes snapshots over loopback TCP (JSON Lines, schema 1).

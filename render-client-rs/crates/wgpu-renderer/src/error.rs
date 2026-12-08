@@ -38,6 +38,8 @@ pub enum RenderError {
     InvalidFramesInFlight(u32),
     /// Шрифт или атлас текста не построились.
     Text(String),
+    /// Фоновое изображение экрана не загрузилось.
+    Background(String),
     /// Рендерер уже остановлен.
     Shutdown,
 }
@@ -60,6 +62,7 @@ impl fmt::Display for RenderError {
                 write!(f, "frames in flight must be 1..=3, got {value}")
             }
             Self::Text(detail) => write!(f, "text atlas failed: {detail}"),
+            Self::Background(detail) => write!(f, "background image failed: {detail}"),
             Self::Shutdown => write!(f, "renderer is shut down"),
         }
     }

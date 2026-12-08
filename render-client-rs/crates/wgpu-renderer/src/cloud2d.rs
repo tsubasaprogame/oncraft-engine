@@ -90,6 +90,7 @@ pub struct Cloud2dRenderer {
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
+    hdr_pipeline: wgpu::RenderPipeline,
 }
 
 impl Cloud2dRenderer {
@@ -97,6 +98,7 @@ impl Cloud2dRenderer {
     pub fn new(
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
+        hdr_color_format: wgpu::TextureFormat,
         scene_bgl: &wgpu::BindGroupLayout,
         weather_view: &wgpu::TextureView,
     ) -> Self {
@@ -149,44 +151,26 @@ impl Cloud2dRenderer {
             bind_group_layouts: &[Some(scene_bgl), Some(&bgl)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("oncraft-cloud2d-pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(vertex_layout())],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                // Слой лежит поверх твёрдой поверхности, но глубину не пишет:
-                // корабли и кольца после него остаются видны.
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = create_cloud2d_pipeline(
+            device,
+            &shader,
+            &layout,
+            color_format,
+            "oncraft-cloud2d-pipeline",
+        );
+        let hdr_pipeline = create_cloud2d_pipeline(
+            device,
+            &shader,
+            &layout,
+            hdr_color_format,
+            "oncraft-cloud2d-hdr-pipeline",
+        );
 
         Self {
             uniform,
             bind_group,
             pipeline,
+            hdr_pipeline,
         }
     }
 
@@ -216,6 +200,59 @@ impl Cloud2dRenderer {
         sphere_index_count: u32,
         count: usize,
     ) {
+        self.encode_with_target(
+            encoder,
+            color_view,
+            depth_view,
+            scene_bind_group,
+            sphere_vertices,
+            sphere_indices,
+            sphere_index_count,
+            count,
+            false,
+        );
+    }
+
+    /// 2D-слой в линейную HDR-цель. Отдельный пайплайн нужен из-за формата
+    /// color attachment.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_hdr(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        scene_bind_group: &wgpu::BindGroup,
+        sphere_vertices: &wgpu::Buffer,
+        sphere_indices: &wgpu::Buffer,
+        sphere_index_count: u32,
+        count: usize,
+    ) {
+        self.encode_with_target(
+            encoder,
+            color_view,
+            depth_view,
+            scene_bind_group,
+            sphere_vertices,
+            sphere_indices,
+            sphere_index_count,
+            count,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_with_target(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        scene_bind_group: &wgpu::BindGroup,
+        sphere_vertices: &wgpu::Buffer,
+        sphere_indices: &wgpu::Buffer,
+        sphere_index_count: u32,
+        count: usize,
+        hdr: bool,
+    ) {
         if count == 0 {
             return;
         }
@@ -240,7 +277,11 @@ impl Cloud2dRenderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if hdr {
+            &self.hdr_pipeline
+        } else {
+            &self.pipeline
+        });
         pass.set_bind_group(0, scene_bind_group, &[]);
         pass.set_vertex_buffer(0, sphere_vertices.slice(..));
         pass.set_index_buffer(sphere_indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -250,6 +291,48 @@ impl Cloud2dRenderer {
             pass.draw_indexed(0..sphere_index_count, 0, 0..1);
         }
     }
+}
+
+fn create_cloud2d_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    color_format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(vertex_layout())],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            // Слой лежит поверх твёрдой поверхности, но глубину не пишет:
+            // корабли и кольца после него остаются видны.
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 fn create_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {

@@ -17,6 +17,10 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 enum Kind {
     /// `vs_main` + `fs_main`.
     Fullscreen,
+    /// Только `vs_main`: depth-only проход без фрагментного шейдера.
+    VertexOnly,
+    /// `vs_main` + `fs_main`, но фрагмент не пишет цвет (alpha-tested depth).
+    DepthFragment,
     /// `bake` (compute).
     Compute,
 }
@@ -65,6 +69,11 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        "atmosphere",
+        include_str!("../src/shaders/atmosphere.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "overlay",
         include_str!("../src/shaders/overlay.wgsl"),
         Kind::Fullscreen,
@@ -72,6 +81,70 @@ const SHADERS: &[(&str, &str, Kind)] = &[
     (
         "overlay_solid",
         include_str!("../src/shaders/overlay_solid.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "pbr",
+        include_str!("../src/shaders/pbr.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "terrain",
+        include_str!("../src/shaders/terrain.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "vegetation",
+        include_str!("../src/shaders/vegetation.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "water",
+        include_str!("../src/shaders/water.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        // Depth-only CSM pass: no fragment stage.
+        "shadow",
+        include_str!("../src/shaders/shadow.wgsl"),
+        Kind::VertexOnly,
+    ),
+    (
+        // Depth-only terrain self-shadow pass: terrain vertex/instance layouts.
+        "shadow_terrain",
+        include_str!("../src/shaders/shadow_terrain.wgsl"),
+        Kind::VertexOnly,
+    ),
+    (
+        // Alpha-tested vegetation caster into the same terrain CSM layers: a
+        // fragment stage discards transparent card texels but writes no colour.
+        "shadow_vegetation",
+        include_str!("../src/shaders/shadow_vegetation.wgsl"),
+        Kind::DepthFragment,
+    ),
+    (
+        "tonemap",
+        include_str!("../src/shaders/tonemap.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "ssao",
+        include_str!("../src/shaders/ssao.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "ssao_blur",
+        include_str!("../src/shaders/ssao_blur.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "bloom",
+        include_str!("../src/shaders/bloom.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "city",
+        include_str!("../src/shaders/city.wgsl"),
         Kind::Fullscreen,
     ),
     (
@@ -149,6 +222,40 @@ fn every_shader_has_the_expected_entry_points() {
                 });
                 assert!(vertex, "{name}.wgsl lacks vs_main vertex entry point");
                 assert!(fragment, "{name}.wgsl lacks fs_main fragment entry point");
+            }
+            Kind::VertexOnly => {
+                let vertex = module.entry_points.iter().any(|entry| {
+                    entry.name == "vs_main" && entry.stage == naga::ShaderStage::Vertex
+                });
+                assert!(vertex, "{name}.wgsl lacks vs_main vertex entry point");
+                assert!(
+                    module
+                        .entry_points
+                        .iter()
+                        .all(|entry| entry.stage == naga::ShaderStage::Vertex),
+                    "{name}.wgsl is depth-only and must not add a fragment stage"
+                );
+            }
+            Kind::DepthFragment => {
+                let vertex = module.entry_points.iter().any(|entry| {
+                    entry.name == "vs_main" && entry.stage == naga::ShaderStage::Vertex
+                });
+                let fragment = module.entry_points.iter().find(|entry| {
+                    entry.name == "fs_main" && entry.stage == naga::ShaderStage::Fragment
+                });
+                assert!(vertex, "{name}.wgsl lacks vs_main vertex entry point");
+                let fragment = fragment.unwrap_or_else(|| {
+                    panic!("{name}.wgsl lacks the alpha-cutoff fs_main fragment entry point")
+                });
+                let function = &fragment.function;
+                assert!(
+                    function.result.is_none(),
+                    "{name}.wgsl is depth-only and fs_main must not return a colour target"
+                );
+                assert!(
+                    source.contains("discard"),
+                    "{name}.wgsl must alpha-test and discard transparent fragments"
+                );
             }
             Kind::Compute => {
                 let compute = module

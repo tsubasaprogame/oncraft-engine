@@ -23,6 +23,7 @@ pub mod interpolation;
 pub mod motion;
 pub mod presentation;
 pub mod runtime;
+pub mod terrain;
 
 pub use audio::{
     AudioCommand, AudioCue, AudioEngine, AudioPosition, AudioScene, MusicTrack, NullAudioEngine,
@@ -52,3 +53,11 @@ pub use presentation::{
     WeaponView,
 };
 pub use runtime::{ActionError, ClientRuntime, RuntimeEvent};
+pub use terrain::{
+    screen_error_pixels, ChunkBounds, Heightmap, LodCamera, SplatWeights, Terrain, TerrainChunk,
+    TerrainConfig, TerrainError, TerrainMesh, DEFAULT_BASE_SEGMENTS, DEFAULT_CHUNKS,
+    DEFAULT_HEIGHT_SCALE_METERS, DEFAULT_LOD_HYSTERESIS, DEFAULT_LOD_SCREEN_ERROR_PIXELS,
+    DEFAULT_MAX_LOD_LEVELS, DEFAULT_SKIRT_DEPTH_RATIO, DEFAULT_WORLD_SIZE_METERS,
+    LOD_REFERENCE_FOV_Y, LOD_REFERENCE_VIEWPORT_HEIGHT, SPLAT_GRASS, SPLAT_ROCK, SPLAT_SAND,
+    SPLAT_SNOW, TERRAIN_SPLAT_LAYERS,
+};

@@ -253,6 +253,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires private game model assets"]
     fn real_ocm1_geometry_matches_the_manifest() {
         let bytes = std::fs::read(asset_path("geometry.bin")).unwrap();
         let model = load_ocm1(&bytes).unwrap();
@@ -269,6 +270,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires private game model assets"]
     fn real_textures_are_rgba8() {
         let base = load_png(&std::fs::read(asset_path("basecolor-0.png")).unwrap()).unwrap();
         assert_eq!((2048, 2048), (base.width, base.height));
@@ -290,6 +292,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires private render-lwjgl model assets"]
     fn earth_mesh_is_a_unit_sphere() {
         let models = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../render-lwjgl/src/main/resources/models");
@@ -313,6 +316,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires private render-lwjgl model assets"]
     fn load_earth_reads_the_reference_package() {
         let models = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../render-lwjgl/src/main/resources/models");

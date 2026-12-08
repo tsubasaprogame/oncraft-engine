@@ -5,12 +5,16 @@
 //! способ проверить весь путь на хосте, где создание D3D12 device запрещено.
 //! Пиксели здесь не проверяются: их проверка — GPU-приёмка в песочнице.
 
+use glam::{Mat4, Vec3};
 use oncraft_client_core::{
     BodyKind, CameraView, PreparedBody, PreparedFrame, PreparedShip, PresentationModel,
     ViewDescription,
 };
 use oncraft_protocol::{decode_server_line, RenderServerMessage};
-use oncraft_wgpu_renderer::{RenderError, RendererOptions, WgpuRenderer};
+use oncraft_wgpu_renderer::{
+    DirectionalLight, IblSettings, Material, PbrDraw, PbrFrame, RenderError, RendererOptions,
+    WgpuRenderer, HDR_FORMAT,
+};
 
 fn ship(id: &str, x: f32, y: f32, player: bool) -> PreparedShip {
     PreparedShip {
@@ -61,6 +65,94 @@ fn fixture_model() -> PresentationModel {
         other => panic!("expected snapshot, got {other:?}"),
     };
     PresentationModel::from_snapshot(&snapshot)
+}
+
+#[test]
+fn noop_renderer_creates_the_hdr_target_at_the_frame_extent() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer with HDR target");
+
+    assert_eq!(wgpu::TextureFormat::Rgba16Float, HDR_FORMAT);
+    assert_eq!([320, 200], renderer.hdr_target_size());
+
+    renderer.resize(640, 360).expect("resize with HDR target");
+    assert_eq!([640, 360], renderer.hdr_target_size());
+    assert_eq!([640, 360], renderer.size());
+}
+
+#[test]
+fn noop_renderer_constructs_hdr_tonemap_and_draws() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+
+    let pbr = PbrFrame::with_draws(
+        DirectionalLight {
+            intensity: 8.0,
+            ..DirectionalLight::default()
+        },
+        vec![PbrDraw::cube(
+            Mat4::from_scale(Vec3::splat(2.5)),
+            Material::new([1.0, 0.9, 0.8, 1.0], 0.0, 0.35, [0.0; 3]),
+        )],
+    );
+
+    renderer
+        .render_with_pbr_hdr(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+        )
+        .expect("HDR frame with PBR");
+    // HUD stays on the final sRGB target after tonemap.
+    renderer
+        .render_with_presentation_and_pbr_hdr(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            Some(&fixture_model()),
+            &pbr,
+        )
+        .expect("HDR frame with PBR and overlay");
+    // The default path must keep working and stay on the sRGB graph.
+    renderer
+        .render_with_pbr(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+        )
+        .expect("default frame after HDR");
+}
+
+#[test]
+fn noop_renderer_draws_pbr_cube_and_sphere_batches() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+
+    let mut pbr = PbrFrame::new(DirectionalLight::default());
+    // Больше начальной ёмкости инстансов PBR (64): путь роста тоже.
+    for index in 0..70 {
+        pbr.draws.push(PbrDraw::cube(
+            Mat4::from_translation(Vec3::new(index as f32 * 0.1, 0.0, 0.0))
+                * Mat4::from_scale(Vec3::splat(1.5)),
+            Material::default(),
+        ));
+    }
+    pbr.draws.push(PbrDraw::sphere(
+        Mat4::from_translation(Vec3::new(0.0, 0.0, 4.0)),
+        Material {
+            metallic: 1.0,
+            roughness: 0.2,
+            ..Material::default()
+        },
+    ));
+
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &pbr)
+        .expect("frame with PBR geometry");
+
+    // Следующий кадр без PBR не должен пытаться рисовать старые инстансы.
+    renderer
+        .render(&frame(vec![]), &view(320, 200))
+        .expect("frame without PBR geometry");
 }
 
 #[test]
@@ -216,6 +308,83 @@ fn noop_renderer_draws_the_layered_sky_with_real_atlases() {
             &view(640, 360),
         )
         .expect("frame with layered sky atlases");
+}
+
+#[test]
+fn noop_renderer_builds_the_csm_pipeline_and_both_pbr_paths() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer with CSM");
+
+    let light = DirectionalLight::default();
+    let draws = vec![
+        // Broad floor plus a floating occluder: the shadow pass has real
+        // geometry to write in every cascade.
+        PbrDraw::cube(
+            Mat4::from_translation(Vec3::new(0.0, -2.0, 0.0))
+                * Mat4::from_scale(Vec3::new(12.0, 1.0, 12.0)),
+            Material::default(),
+        ),
+        PbrDraw::cube(
+            Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0)) * Mat4::from_scale(Vec3::splat(3.0)),
+            Material::new([0.9, 0.55, 0.2, 1.0], 0.0, 0.45, [0.0; 3]),
+        ),
+    ];
+    let with_shadows = PbrFrame::with_draws(light, draws);
+    let without_shadows = with_shadows.clone().without_shadows();
+
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &with_shadows)
+        .expect("sRGB frame with CSM");
+    renderer
+        .render_with_pbr_hdr(&frame(vec![]), &view(320, 200), &with_shadows)
+        .expect("HDR frame with CSM");
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &without_shadows)
+        .expect("sRGB frame with CSM disabled");
+
+    // An empty frame must not dispatch the shadow pass or touch the PBR path.
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &PbrFrame::default())
+        .expect("empty PBR frame with CSM node present");
+}
+
+#[test]
+fn noop_renderer_builds_the_ibl_resources_and_restores_the_legacy_path() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer with IBL");
+
+    let settings = IblSettings {
+        enabled: true,
+        cubemap_size: 16,
+        ..IblSettings::default()
+    };
+    let pbr = PbrFrame::with_draws(
+        DirectionalLight::default(),
+        vec![PbrDraw::cube(
+            Mat4::from_scale(Vec3::splat(2.5)),
+            Material::default(),
+        )],
+    )
+    .with_ibl_settings(settings);
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &pbr)
+        .expect("sRGB frame with IBL");
+    renderer
+        .render_with_pbr_hdr(&frame(vec![]), &view(320, 200), &pbr)
+        .expect("HDR frame with IBL");
+
+    // Dropping IBL must return to the fallback bind group, and a disabled
+    // bake must be treated as absent rather than sampling a zero cube.
+    renderer
+        .render_with_pbr(&frame(vec![]), &view(320, 200), &pbr.clone().without_ibl())
+        .expect("frame after IBL");
+    renderer
+        .render_with_pbr(
+            &frame(vec![]),
+            &view(320, 200),
+            &pbr.with_ibl_settings(IblSettings::default()),
+        )
+        .expect("disabled IBL settings");
 }
 
 #[test]

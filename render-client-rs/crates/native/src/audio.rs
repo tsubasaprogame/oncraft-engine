@@ -536,6 +536,24 @@ pub fn default_audio_directory() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    fn repository_audio_directory() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../content/assets/audio")
+    }
+
+    #[test]
+    #[ignore = "requires game content assets (content/assets/audio)"]
+    fn every_reference_audio_asset_is_present_and_decodes() {
+        let directory = repository_audio_directory();
+        let assets = load_assets(&directory).expect("reference audio assets");
+        assert_eq!(6, assets.len());
+        assert!(assets[&AudioCue::Engine].len() > 44, "wav header + samples");
+        assert!(assets[&AudioCue::Laser].len() > 44);
+        assert!(assets[&AudioCue::Hit].len() > 44);
+        assert!(assets[&AudioCue::Explosion].len() > 44);
+        assert!(assets[&AudioCue::ModuleBreak].len() > 44);
+        assert!(assets[&AudioCue::UiClick].len() > 44);
+    }
+
     #[test]
     fn missing_directory_is_a_diagnostic_not_a_panic() {
         let engine = NativeAudioEngine::new(&AudioOptions {
@@ -572,6 +590,39 @@ mod tests {
         assert_eq!("combat/explosion.wav", cue_path(AudioCue::Explosion));
         assert_eq!("combat/module_break.wav", cue_path(AudioCue::ModuleBreak));
         assert_eq!("ui/click.wav", cue_path(AudioCue::UiClick));
+    }
+
+    #[test]
+    #[ignore = "requires game content assets (content/assets/audio)"]
+    fn music_paths_are_safe_and_fall_back_to_galaxy() {
+        let directory = repository_audio_directory();
+        let earth = MusicTrack::PlanetAmbient {
+            planet_id: "earth".to_string(),
+        };
+        assert_eq!(
+            Some("planets/earth_ambient.mp3".to_string()),
+            track_path(&earth)
+        );
+        assert_eq!(
+            Some(directory.join("planets/earth_ambient.mp3")),
+            resolve_music_path(&directory, &earth)
+        );
+
+        let unknown = MusicTrack::PlanetAmbient {
+            planet_id: "unknown".to_string(),
+        };
+        assert_eq!(
+            Some(directory.join("music/galaxy.mp3")),
+            resolve_music_path(&directory, &unknown)
+        );
+        for unsafe_id in ["../escape", "a/b", "", "earth.mp3"] {
+            assert_eq!(
+                None,
+                track_path(&MusicTrack::PlanetAmbient {
+                    planet_id: unsafe_id.to_string()
+                })
+            );
+        }
     }
 
     #[test]

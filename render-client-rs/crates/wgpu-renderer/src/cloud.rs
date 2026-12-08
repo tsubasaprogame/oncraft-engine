@@ -411,6 +411,7 @@ pub struct CloudRenderer {
     composite_bind_group: wgpu::BindGroup,
     cloud_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
+    hdr_composite_pipeline: wgpu::RenderPipeline,
     low_texture: wgpu::Texture,
     low_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
@@ -423,6 +424,7 @@ impl CloudRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
+        hdr_color_format: wgpu::TextureFormat,
         size: [u32; 2],
     ) -> Self {
         let (noise_texture, erosion_texture, weather_texture) = bake_fields(device, queue);
@@ -553,44 +555,20 @@ impl CloudRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("oncraft-cloud-composite-pipeline"),
-            layout: Some(&composite_layout),
-            vertex: wgpu::VertexState {
-                module: &composite_shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &composite_shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    // Эталон: GL_ONE / GL_ONE_MINUS_SRC_ALPHA — цвет уже
-                    // накоплен как premultiplied.
-                    blend: Some(wgpu::BlendState {
-                        color: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::One,
-                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                        alpha: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::One,
-                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let composite_pipeline = create_composite_pipeline(
+            device,
+            &composite_shader,
+            &composite_layout,
+            color_format,
+            "oncraft-cloud-composite-pipeline",
+        );
+        let hdr_composite_pipeline = create_composite_pipeline(
+            device,
+            &composite_shader,
+            &composite_layout,
+            hdr_color_format,
+            "oncraft-cloud-composite-hdr-pipeline",
+        );
 
         let renderer = Self {
             noise_texture,
@@ -603,6 +581,7 @@ impl CloudRenderer {
             composite_bind_group,
             cloud_pipeline,
             composite_pipeline,
+            hdr_composite_pipeline,
             low_texture,
             low_view,
             sampler,
@@ -666,6 +645,27 @@ impl CloudRenderer {
         color_view: &wgpu::TextureView,
         index: usize,
     ) {
+        self.encode_with_pipeline(encoder, color_view, index, false);
+    }
+
+    /// То же, но композит в линейную HDR-цель: отдельный пайплайн нужен
+    /// потому, что wgpu требует совпадения формата color attachment.
+    pub fn encode_hdr(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        index: usize,
+    ) {
+        self.encode_with_pipeline(encoder, color_view, index, true);
+    }
+
+    fn encode_with_pipeline(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        index: usize,
+        hdr: bool,
+    ) {
         debug_assert!(index < MAX_CLOUD_BODIES);
         let offset = (index * CLOUD_UNIFORM_STRIDE) as u32;
         {
@@ -702,7 +702,11 @@ impl CloudRenderer {
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
-            pass.set_pipeline(&self.composite_pipeline);
+            pass.set_pipeline(if hdr {
+                &self.hdr_composite_pipeline
+            } else {
+                &self.composite_pipeline
+            });
             pass.set_bind_group(0, &self.composite_bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -721,6 +725,53 @@ impl CloudRenderer {
     pub fn weather_texture(&self) -> &wgpu::Texture {
         &self.weather_texture
     }
+}
+
+fn create_composite_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    color_format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                // Эталон: GL_ONE / GL_ONE_MINUS_SRC_ALPHA — цвет уже
+                // накоплен как premultiplied.
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 fn create_cloud_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
