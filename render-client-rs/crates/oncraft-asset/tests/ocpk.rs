@@ -95,6 +95,40 @@ fn cross_language_fixture_matches_the_kotlin_description() {
 }
 
 #[test]
+fn large_cross_language_fixture_matches_the_kotlin_description() {
+    let bytes = oncraft_asset::read_file(&fixture_dir().join("asset-pack-large-v1.ocpk")).unwrap();
+    let pack = AssetPack::parse(&bytes).unwrap();
+    let description: FixtureManifest = serde_json::from_str(
+        &std::fs::read_to_string(fixture_dir().join("asset-pack-large-v1.json")).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!("OCPK", description.format);
+    assert_eq!(VERSION, description.version);
+    assert_eq!(description.file_size, pack.file_size());
+    assert_eq!(
+        description.file_sha256,
+        sha256::hex(&sha256::digest(&bytes))
+    );
+    assert_eq!(description.entries.len(), pack.entries().len());
+    assert_eq!(5, pack.entries().len());
+
+    for (entry, expected) in pack.entries().iter().zip(&description.entries) {
+        assert_eq!(expected.id, entry.id());
+        assert_eq!(expected.kind, entry.kind().as_str());
+        assert_eq!(expected.byte_length, entry.byte_length());
+        assert_eq!(expected.sha256, entry.sha256_hex());
+        assert_eq!(expected.payload_offset, entry.payload_offset());
+    }
+
+    let noise = std::fs::read(cooked_fixture_dir().join("data/noise.bin")).unwrap();
+    assert_eq!(12_288, noise.len());
+    assert_eq!(noise, pack.payload("data/noise").unwrap());
+    assert_eq!(AssetKind::Raw, pack.entry("data/noise").unwrap().kind());
+    pack.verify_hashes().unwrap();
+}
+
+#[test]
 fn payloads_are_borrowed_from_the_input_and_aligned() {
     let bytes = std::fs::read(fixture_dir().join("asset-pack-v1.ocpk")).unwrap();
     let pack = AssetPack::parse(&bytes).unwrap();
