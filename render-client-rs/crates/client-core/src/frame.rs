@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use crate::camera::{CameraFrame, CameraView};
 use crate::interpolation::VisualShip;
+use crate::world::{RenderOrigin, SpaceScene};
 
 /// Как отсекать невидимое.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -56,6 +57,12 @@ pub struct ViewDescription {
     pub history_reset: bool,
     /// Время с начала работы клиента: нужно для независимого движения слоёв неба.
     pub elapsed_seconds: f32,
+    /// Floating render origin in world units. `(0, 0, 0)` (the additive
+    /// default) keeps the legacy space path byte-identical.
+    pub render_origin: RenderOrigin,
+    /// Fixed metres per map unit for the space scene. `0` keeps the legacy
+    /// `MAP_TO_WORLD = 0.1` arbitrary units; positive values opt into metres.
+    pub space_unit_meters: f64,
 }
 
 impl ViewDescription {
@@ -69,6 +76,8 @@ impl ViewDescription {
             frame_index: 0,
             history_reset: false,
             elapsed_seconds: 0.0,
+            render_origin: RenderOrigin::ZERO,
+            space_unit_meters: 0.0,
         }
     }
 
@@ -87,6 +96,33 @@ impl ViewDescription {
     pub fn without_camera_frame(mut self) -> Self {
         self.custom_frame = None;
         self
+    }
+
+    /// Opt into a floating render origin for the space scene.
+    pub fn with_render_origin(mut self, origin: RenderOrigin) -> Self {
+        self.render_origin = origin;
+        self
+    }
+
+    /// Opt into a fixed metres-per-map-unit factor for the space scene.
+    pub fn with_space_unit_meters(mut self, metres_per_map_unit: f64) -> Self {
+        self.space_unit_meters = metres_per_map_unit;
+        self
+    }
+
+    /// Camera-relative space scene when the frame opted in.
+    ///
+    /// `None` is the legacy path: old callers get the same `CameraView` view
+    /// projection and the same `MAP_TO_WORLD` packing, with no f64 round-trip.
+    /// `custom_frame` owns the camera already, so it takes precedence.
+    pub fn space_scene(&self) -> Option<SpaceScene> {
+        if self.custom_frame.is_some() {
+            return None;
+        }
+        if self.render_origin.is_zero() && self.space_unit_meters <= 0.0 {
+            return None;
+        }
+        SpaceScene::new(self.render_origin, self.space_unit_meters).ok()
     }
 }
 
@@ -332,5 +368,38 @@ mod tests {
 
         let view = view.without_camera_frame();
         assert_eq!(None, view.custom_frame);
+    }
+
+    #[test]
+    fn default_view_keeps_the_legacy_space_path() {
+        let view = ViewDescription::new(CameraView::default(), 800, 600);
+        assert!(view.render_origin.is_zero());
+        assert_eq!(0.0, view.space_unit_meters);
+        assert_eq!(None, view.space_scene());
+    }
+
+    #[test]
+    fn render_origin_or_space_unit_opts_into_the_relative_path() {
+        let origin = crate::world::RenderOrigin::new(15_900.0, 0.0, 0.0).unwrap();
+        let view = ViewDescription::new(CameraView::default(), 800, 600).with_render_origin(origin);
+        assert!(view.space_scene().is_some());
+
+        let view =
+            ViewDescription::new(CameraView::default(), 800, 600).with_space_unit_meters(10.0);
+        assert!(view.space_scene().is_some());
+
+        // A custom frame owns the camera; the space origin is not applied twice.
+        let frame = CameraFrame::from_look_at(
+            Vec3::new(0.0, 10.0, 20.0),
+            Vec3::ZERO,
+            CAMERA_FOV_Y,
+            CAMERA_NEAR,
+            CAMERA_FAR,
+            800.0,
+            600.0,
+        )
+        .unwrap();
+        let view = view.with_camera_frame(frame);
+        assert_eq!(None, view.space_scene());
     }
 }

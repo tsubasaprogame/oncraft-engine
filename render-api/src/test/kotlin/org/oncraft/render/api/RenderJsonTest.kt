@@ -7,6 +7,36 @@ import kotlin.test.assertIs
 
 class RenderJsonTest {
     @Test
+    fun `render origin and space unit round trip additively`() {
+        val withWorldUnits = RenderSnapshot(
+            sequence = 9,
+            tick = 1,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            renderOrigin = RenderOrigin(15_900.0, 4.0, -8.0),
+            spaceUnit = 10.0,
+        )
+        val restored = RenderJson.decodeServerMessage(RenderJson.encode(withWorldUnits))
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(withWorldUnits, restored)
+        assertEquals(RENDER_SCHEMA_VERSION, restored.schemaVersion)
+        assertEquals(RenderOrigin(15_900.0, 4.0, -8.0), restored.renderOrigin)
+        assertEquals(10.0, restored.spaceUnit)
+
+        // Старый снапшот без новых полей должен декодироваться с defaults.
+        val old = """
+            {"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+             "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[]}
+        """.trimIndent()
+        val legacy = RenderJson.decodeServerMessage(old)
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(null, legacy.renderOrigin)
+        assertEquals(null, legacy.spaceUnit)
+    }
+
+    @Test
     fun `snapshot survives json round trip`() {
         // Arrange
         val snapshot = RenderSnapshot(

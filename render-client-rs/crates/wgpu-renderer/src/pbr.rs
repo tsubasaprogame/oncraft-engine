@@ -860,6 +860,7 @@ impl PbrRenderer {
         eye: Vec3,
         frame: &PbrFrame,
         csm: Option<&CsmFrame>,
+        space: Option<&oncraft_client_core::SpaceScene>,
     ) {
         if frame.draws.is_empty() {
             self.clear();
@@ -876,7 +877,21 @@ impl PbrRenderer {
         let mut cube = Vec::new();
         let mut sphere = Vec::new();
         for draw in &frame.draws {
-            let instance = PbrInstance::from_draw(draw);
+            let mut draw = *draw;
+            if let Some(space) = space {
+                // The space scene opted into a floating origin. Callers keep
+                // authoring PBR in world space; only the small relative
+                // translation is cast to f32.
+                let translation = draw.model.w_axis;
+                let relative = space.relative_f32_point(Vec3::new(
+                    translation.x,
+                    translation.y,
+                    translation.z,
+                ));
+                draw.model.w_axis =
+                    glam::Vec4::new(relative.x, relative.y, relative.z, translation.w);
+            }
+            let instance = PbrInstance::from_draw(&draw);
             match draw.mesh {
                 PbrMesh::Cube => cube.push(instance),
                 PbrMesh::Sphere => sphere.push(instance),

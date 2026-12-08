@@ -575,6 +575,8 @@ fn snapshot(
         jump_points: Vec::new(),
         star: None,
         r#type: oncraft_protocol::RenderMessageType::Snapshot,
+        render_origin: None,
+        space_unit: None,
     }
 }
 

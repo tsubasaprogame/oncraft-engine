@@ -898,16 +898,22 @@ impl WgpuRenderer {
         // A custom frame opts the whole frame into one camera-relative camera:
         // scene, sky, PBR, CSM, terrain validation, SSAO and post all read the
         // same values. Without it the existing `CameraView` path is used
-        // exactly as before.
+        // exactly as before, unless the frame opted into a floating origin /
+        // metric space unit. In that case the space scene is made camera-
+        // relative as well.
         let custom_frame = view.custom_frame.as_ref();
         if let Some(frame) = custom_frame {
             frame
                 .validate()
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
         }
+        let space_scene = view.space_scene();
         let view_proj = match custom_frame {
             Some(frame) => frame.view_proj,
-            None => scene::view_projection(&view.current),
+            None => match &space_scene {
+                Some(scene) => scene.view_projection(&view.current),
+                None => scene::view_projection(&view.current),
+            },
         };
         let (camera_eye, camera_forward, camera_near, camera_far, camera_aspect) =
             match custom_frame {
@@ -918,26 +924,47 @@ impl WgpuRenderer {
                     frame.far,
                     frame.aspect,
                 ),
-                None => {
-                    let eye = view.current.eye();
-                    let forward = (view.current.target() - eye).normalize_or_zero();
-                    let aspect = if view.current.view_height > 0.0 {
-                        (view.current.view_width / view.current.view_height).max(0.1)
-                    } else {
-                        16.0 / 9.0
-                    };
-                    (eye, forward, CAMERA_NEAR, CAMERA_FAR, aspect)
-                }
+                None => match &space_scene {
+                    Some(scene) => {
+                        let aspect = if view.current.view_height > 0.0
+                            && view.current.view_height.is_finite()
+                        {
+                            (view.current.view_width / view.current.view_height).max(0.1)
+                        } else {
+                            16.0 / 9.0
+                        };
+                        (
+                            scene.eye_point(&view.current),
+                            scene.forward(&view.current),
+                            scene.near(),
+                            scene.far(),
+                            aspect,
+                        )
+                    }
+                    None => {
+                        let eye = view.current.eye();
+                        let forward = (view.current.target() - eye).normalize_or_zero();
+                        let aspect = if view.current.view_height > 0.0 {
+                            (view.current.view_width / view.current.view_height).max(0.1)
+                        } else {
+                            16.0 / 9.0
+                        };
+                        (eye, forward, CAMERA_NEAR, CAMERA_FAR, aspect)
+                    }
+                },
             };
         // Свет идёт от звезды системы: у каждой планеты свой терминатор.
         // Позиция берётся из кадра целиком (`star_position` считается до
         // отсечения), а не из видимых тел: сама звезда часто за кадром.
         // Без звезды — далёкая точка вдоль условного направления, чтобы
         // поведение осталось прежним.
-        let sun_world = frame
-            .star_position
-            .map(|(x, y)| world_from_map(x, y))
-            .unwrap_or_else(|| Vec3::from(cloud::SUN_DIRECTION).normalize() * 10_000.0);
+        let sun_world = match &space_scene {
+            Some(scene) => scene.sun_point(frame.star_position),
+            None => frame
+                .star_position
+                .map(|(x, y)| world_from_map(x, y))
+                .unwrap_or_else(|| Vec3::from(cloud::SUN_DIRECTION).normalize() * 10_000.0),
+        };
         let scene_uniform = SceneUniform {
             view_proj: view_proj.to_cols_array_2d(),
             sun_position: [sun_world.x, sun_world.y, sun_world.z, 1.0],
@@ -967,7 +994,14 @@ impl WgpuRenderer {
             }),
         );
 
-        let instances = instance_batch::pack_ships(&frame.visible);
+        let pack_body = |body: &oncraft_client_core::PreparedBody| match &space_scene {
+            Some(scene) => body_batch::pack_body_in_space(body, scene),
+            None => body_batch::pack_body(body),
+        };
+        let instances = match &space_scene {
+            Some(scene) => instance_batch::pack_ships_in_space(&frame.visible, scene),
+            None => instance_batch::pack_ships(&frame.visible),
+        };
         self.ensure_ship_capacity(instances.len());
         if !instances.is_empty() {
             self.queue.write_buffer(
@@ -986,19 +1020,19 @@ impl WgpuRenderer {
                     && body.kind != BodyKind::Star
                     && !(earth_available && body.model_id == "habitable")
             })
-            .map(body_batch::pack_body)
+            .map(pack_body)
             .collect();
         let earth_bodies: Vec<_> = frame
             .bodies
             .iter()
             .filter(|body| earth_available && body.model_id == "habitable")
-            .map(body_batch::pack_body)
+            .map(pack_body)
             .collect();
         let jump_bodies: Vec<_> = frame
             .bodies
             .iter()
             .filter(|body| body.kind == BodyKind::JumpPoint)
-            .map(body_batch::pack_body)
+            .map(pack_body)
             .collect();
         // Кольца планет: пока только Сатурн (`modelId = "saturn"`).
         // Внешний радиус кольца — 2R планеты, внутренний — 1.1R.
@@ -1007,7 +1041,7 @@ impl WgpuRenderer {
             .iter()
             .filter(|body| body.model_id == "saturn")
             .map(|body| {
-                let mut instance = body_batch::pack_body(body);
+                let mut instance = pack_body(body);
                 instance.radius *= 2.0;
                 instance
             })
@@ -1017,14 +1051,14 @@ impl WgpuRenderer {
             .bodies
             .iter()
             .filter(|body| body.kind == BodyKind::Star)
-            .map(body_batch::pack_body)
+            .map(pack_body)
             .collect();
         // Круги орбит: у планеты центр — звезда, у луны — её планета.
         let star_center = star_bodies.first().map(|star| star.center);
         let body_centers: BTreeMap<&str, [f32; 3]> = frame
             .bodies
             .iter()
-            .map(|body| (body.id.as_str(), body_batch::pack_body(body).center))
+            .map(|body| (body.id.as_str(), pack_body(body).center))
             .collect();
         let mut orbit_instances = Vec::new();
         for body in &frame.bodies {
@@ -1036,7 +1070,10 @@ impl WgpuRenderer {
             // звездой, ни с позицией родителя.
             let center = match body.orbit_center {
                 Some((x, y)) => {
-                    let point = world_from_map(x, y);
+                    let point = match &space_scene {
+                        Some(scene) => scene.relative_from_map(x, y, 0.0),
+                        None => world_from_map(x, y),
+                    };
                     Some([point.x, point.y, point.z])
                 }
                 None => match &body.orbit_parent_id {
@@ -1047,9 +1084,16 @@ impl WgpuRenderer {
             let Some(center) = center else {
                 continue;
             };
-            let mut instance = body_batch::pack_body(body);
+            let mut instance = pack_body(body);
             instance.center = center;
-            instance.radius = (orbit_radius * MAP_TO_WORLD).max(0.1);
+            let (scale, min_radius) = match &space_scene {
+                Some(scene) => (
+                    scene.world_units_per_map_unit(),
+                    0.1 * scene.scale_from_legacy() as f32,
+                ),
+                None => (f64::from(MAP_TO_WORLD), 0.1),
+            };
+            instance.radius = ((f64::from(orbit_radius) * scale) as f32).max(min_radius);
             // Луны рисуются бледнее планетных орбит.
             instance.color[3] = if body.kind == BodyKind::Moon {
                 0.16
@@ -1116,7 +1160,7 @@ impl WgpuRenderer {
             .filter(|body| body.model_id != "habitable" || earth_available)
             .filter_map(|body| {
                 cloud::CloudProfile::for_model(&body.model_id).map(|profile| {
-                    let instance = body_batch::pack_body(body);
+                    let instance = pack_body(body);
                     let radius_px = cloud::projected_radius_px(
                         view_proj,
                         Vec3::from(instance.center),
@@ -1218,6 +1262,11 @@ impl WgpuRenderer {
             let projection = terrain
                 .map(|terrain| terrain.view_proj)
                 .or_else(|| custom_frame.map(|frame| frame.view_proj))
+                .or_else(|| {
+                    space_scene
+                        .as_ref()
+                        .map(|scene| view_proj * scene.view(&view.current).inverse())
+                })
                 .unwrap_or_else(|| view_proj * view.current.view().inverse());
             self.ssao.prepare(
                 &self.queue,
@@ -1232,9 +1281,10 @@ impl WgpuRenderer {
         // CPU-подготовка оверлея и фона остаётся до кодирования: все
         // `queue.write_*` в любом случае попадают в submit раньше
         // командного буфера, а графу нужен готовый `overlay.has_vertices`.
-        let mut overlay_frame = overlay::build_body_labels(
+        let mut overlay_frame = overlay::build_body_labels_in_space(
             &frame.bodies,
             &view.current,
+            space_scene.as_ref(),
             self.lifecycle.size(),
             self.overlay.atlas(),
         );
@@ -1338,6 +1388,7 @@ impl WgpuRenderer {
                 camera_eye,
                 pbr_frame,
                 pbr_csm,
+                space_scene.as_ref(),
             );
         } else {
             self.pbr.clear();

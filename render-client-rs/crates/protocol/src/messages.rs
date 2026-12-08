@@ -87,6 +87,17 @@ pub struct RenderPoint {
     pub y: f32,
 }
 
+/// Optional floating render origin in `f64` world units.
+///
+/// Additive schema-v1 field: old snapshots omit it and decode as `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderOrigin {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderModuleState {
@@ -415,6 +426,14 @@ pub struct RenderSnapshot {
     pub star: Option<RenderStar>,
     #[serde(default = "snapshot_type")]
     pub r#type: RenderMessageType,
+    /// Optional floating origin for camera-relative space rendering.
+    /// Absent in old v1 snapshots; the client then uses `(0, 0, 0)`.
+    #[serde(default)]
+    pub render_origin: Option<RenderOrigin>,
+    /// Optional fixed metres-per-map-unit factor for the space scene.
+    /// Absent in old v1 snapshots; the client then keeps legacy units.
+    #[serde(default)]
+    pub space_unit: Option<f64>,
 }
 
 fn default_schema_version() -> u32 {

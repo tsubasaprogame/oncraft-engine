@@ -13,7 +13,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use oncraft_client_core::camera::world_from_map;
-use oncraft_client_core::{PreparedShip, SHIP_WORLD_Y};
+use oncraft_client_core::{PreparedShip, SpaceScene, SHIP_WORLD_Y};
 
 /// Цвет корабля игрока.
 pub const PLAYER_COLOR: [f32; 4] = [0.43, 0.78, 1.0, 1.0];
@@ -56,6 +56,31 @@ pub fn pack_ships(ships: &[PreparedShip]) -> Vec<ShipInstance> {
         .iter()
         .map(|ship| ShipInstance {
             model: ship_model_matrix(ship.x, ship.y, ship.heading).to_cols_array_2d(),
+            color: if ship.player { PLAYER_COLOR } else { NPC_COLOR },
+        })
+        .collect()
+}
+
+/// Ship model matrix relative to a floating origin / metric space scene.
+///
+/// Translation, height and model scale are derived in `f64`/scaled units, then
+/// only the small camera-relative result is cast to `f32`.
+pub fn ship_model_matrix_in_space(x: f32, y: f32, heading: f64, space: &SpaceScene) -> Mat4 {
+    let scale = space.scale_from_legacy() as f32;
+    let mut translation = space.relative_from_map(x, y, 0.0);
+    translation.y += SHIP_WORLD_Y * scale;
+    Mat4::from_translation(translation)
+        * Mat4::from_rotation_y(heading as f32)
+        * Mat4::from_scale(Vec3::new(1.2, 0.5, 2.0) * scale)
+}
+
+/// Pack visible ships relative to a floating origin / metric space scene.
+pub fn pack_ships_in_space(ships: &[PreparedShip], space: &SpaceScene) -> Vec<ShipInstance> {
+    ships
+        .iter()
+        .map(|ship| ShipInstance {
+            model: ship_model_matrix_in_space(ship.x, ship.y, ship.heading, space)
+                .to_cols_array_2d(),
             color: if ship.player { PLAYER_COLOR } else { NPC_COLOR },
         })
         .collect()
@@ -119,6 +144,18 @@ mod tests {
         assert_eq!(PLAYER_COLOR, packed[0].color);
         assert_eq!(NPC_COLOR, packed[1].color);
         assert_eq!([0.3, 0.65, -0.4, 1.0], packed[1].model[3]);
+    }
+
+    #[test]
+    fn pack_in_space_keeps_small_relative_translation_at_16_km() {
+        let origin = oncraft_client_core::RenderOrigin::new(15_900.0, 0.0, 0.0).unwrap();
+        let scene = SpaceScene::new(origin, 1.0).unwrap();
+        let matrix = ship_model_matrix_in_space(16_000.0, 0.0, 0.0, &scene);
+        let columns = matrix.to_cols_array_2d();
+        assert!((columns[3][0] - 100.0).abs() < 1.0e-3, "{:?}", columns[3]);
+        // Metric unit scales the legacy model (0.1 units/map unit → 1 m/unit).
+        assert!((columns[0][0] - 12.0).abs() < 1.0e-4, "{:?}", columns[0]);
+        assert!((columns[3][1] - 6.5).abs() < 1.0e-4, "{:?}", columns[3]);
     }
 
     #[test]

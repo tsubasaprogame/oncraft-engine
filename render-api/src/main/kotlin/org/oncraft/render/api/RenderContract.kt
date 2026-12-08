@@ -34,6 +34,12 @@ enum class RenderCommandKind {
 
 data class RenderPoint(val x: Float, val y: Float)
 
+/**
+ * Необязательный floating render origin в мировых единицах (`Double`, f64).
+ * Поле аддитивное: старые снапшоты его не содержат, клиент берёт `(0,0,0)`.
+ */
+data class RenderOrigin(val x: Double, val y: Double, val z: Double)
+
 data class RenderModuleState(
     val slotIndex: Int,
     val moduleId: String,
@@ -270,6 +276,18 @@ data class RenderSnapshot(
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val star: RenderStar? = null,
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
+    /**
+     * Необязательный floating origin для camera-relative рендера космоса.
+     * Аддитивное поле schema v1: старые снапшоты декодируются с `null`.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val renderOrigin: RenderOrigin? = null,
+    /**
+     * Необязательный фиксированный коэффициент «метров на единицу карты»
+     * для космической сцены. `null` — легаси-единицы клиента.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val spaceUnit: Double? = null,
 ) : RenderServerMessage
 
 data class RenderCommand(

@@ -13,6 +13,8 @@ use std::fmt;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Vec3, Vec4};
 
+use crate::world::{RenderOrigin, WorldPosition};
+
 /// Сколько мировых единиц приходится на одну единицу карты.
 pub const MAP_TO_WORLD: f32 = 0.1;
 /// Высота корабля над плоскостью карты.
@@ -258,6 +260,9 @@ pub struct CameraFrame {
     pub view_height: f32,
     /// Diagnostic origin of this camera. Does not affect rendering.
     pub kind: CameraFrameKind,
+    /// Floating origin this frame was built against. `(0, 0, 0)` is the
+    /// additive default and keeps `eye`/`render_point` semantics unchanged.
+    pub render_origin: RenderOrigin,
 }
 
 /// Validation failures for [`CameraFrame`].
@@ -279,6 +284,8 @@ pub enum CameraFrameError {
     InvalidAspect(f32),
     /// Viewport width or height is non-positive or non-finite.
     InvalidViewSize { width: f32, height: f32 },
+    /// `render_origin` contains `NaN` or infinity.
+    NonFiniteRenderOrigin,
 }
 
 impl fmt::Display for CameraFrameError {
@@ -299,6 +306,9 @@ impl fmt::Display for CameraFrameError {
             Self::InvalidAspect(value) => write!(f, "camera frame aspect is invalid: {value}"),
             Self::InvalidViewSize { width, height } => {
                 write!(f, "camera frame viewport is invalid: {width}x{height}")
+            }
+            Self::NonFiniteRenderOrigin => {
+                write!(f, "camera frame render origin is not finite")
             }
         }
     }
@@ -336,6 +346,7 @@ impl CameraFrame {
             view_width,
             view_height,
             kind,
+            render_origin: RenderOrigin::ZERO,
         };
         frame.validate()?;
         Ok(frame)
@@ -398,6 +409,9 @@ impl CameraFrame {
         if !self.forward.is_finite() || self.forward.length_squared() <= 1.0e-12 {
             return Err(CameraFrameError::InvalidForward);
         }
+        if !self.render_origin.is_finite() {
+            return Err(CameraFrameError::NonFiniteRenderOrigin);
+        }
         validate_lens(
             self.fov_y_radians,
             self.near,
@@ -436,6 +450,28 @@ impl CameraFrame {
     /// Feeding the result to a `PbrDraw` lets PBR share this frame.
     pub fn render_model(&self, model: Mat4) -> Mat4 {
         Mat4::from_translation(-self.eye) * model
+    }
+
+    /// Attach the floating origin this frame was built from. Does not change
+    /// the already camera-relative `view_proj`.
+    pub fn with_render_origin(mut self, origin: RenderOrigin) -> Self {
+        self.render_origin = origin;
+        self
+    }
+
+    /// Camera-relative point from an `f64` world position. The subtraction
+    /// happens in `f64`; only the small result is cast to `f32`.
+    pub fn render_world_point(&self, world: WorldPosition) -> Vec3 {
+        self.render_origin.relative_f32(world)
+    }
+
+    /// Recover an `f64` world position from a camera-relative point.
+    pub fn world_position(&self, relative: Vec3) -> WorldPosition {
+        WorldPosition {
+            x: self.render_origin.x + f64::from(relative.x),
+            y: self.render_origin.y + f64::from(relative.y),
+            z: self.render_origin.z + f64::from(relative.z),
+        }
     }
 
     /// Lens camera for terrain LOD, derived from the same frame.
