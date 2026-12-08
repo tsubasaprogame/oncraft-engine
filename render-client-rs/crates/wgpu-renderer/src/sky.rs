@@ -22,7 +22,7 @@
 //! границе лечатся `fract` в `layeredSample` — так же, как в эталоне.
 
 use bytemuck::{Pod, Zeroable};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use oncraft_client_core::CameraView;
 
 /// Сколько слоёв туманностей в профиле.
@@ -266,8 +266,22 @@ pub fn sky_uniform(
     inverse_view_projection: Mat4,
     time_seconds: f32,
 ) -> SkyUniform {
+    sky_uniform_with_eye(profile, camera.eye(), inverse_view_projection, time_seconds)
+}
+
+/// Build the sky uniform from an explicit eye position.
+///
+/// Custom camera frames are camera-relative, so the matching eye is the render
+/// origin and [`Mat4`] is the inverse of the camera-relative view-projection.
+/// The direction reconstructs the same sky as the world-space path because the
+/// eye translation cancels in `inverse * ndc - eye`.
+pub fn sky_uniform_with_eye(
+    profile: &SkyProfile,
+    eye: Vec3,
+    inverse_view_projection: Mat4,
+    time_seconds: f32,
+) -> SkyUniform {
     let time = (time_seconds * profile.animation_speed).max(0.0);
-    let eye = camera.eye();
 
     let mut layered_a = [[0.0f32; 4]; SKY_LAYER_COUNT];
     let mut layered_b = [[0.0f32; 4]; SKY_LAYER_COUNT];
@@ -426,5 +440,20 @@ mod tests {
         let inverse = camera.view_projection().inverse();
         let uniform = sky_uniform(&DEFAULT_PROFILE, &camera, inverse, -5.0);
         assert_eq!(0.0, uniform.time_seconds);
+    }
+
+    #[test]
+    fn explicit_eye_path_matches_the_camera_view_path() {
+        let camera = CameraView {
+            focus_x: 12.0,
+            focus_y: -3.0,
+            zoom: 1.7,
+            yaw: 0.2,
+            ..CameraView::default()
+        };
+        let inverse = camera.view_projection().inverse();
+        let from_camera = sky_uniform(&DEFAULT_PROFILE, &camera, inverse, 7.0);
+        let from_eye = sky_uniform_with_eye(&DEFAULT_PROFILE, camera.eye(), inverse, 7.0);
+        assert_eq!(from_camera, from_eye);
     }
 }

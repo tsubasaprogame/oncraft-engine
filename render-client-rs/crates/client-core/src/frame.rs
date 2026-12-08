@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::camera::CameraView;
+use crate::camera::{CameraFrame, CameraView};
 use crate::interpolation::VisualShip;
 
 /// Как отсекать невидимое.
@@ -46,6 +46,10 @@ pub enum SubmissionMode {
 pub struct ViewDescription {
     pub current: CameraView,
     pub previous: CameraView,
+    /// Optional explicit camera for camera-relative scenes (terrain, PBR and
+    /// acceptance scenes). `None` is the default and keeps the existing space
+    /// [`CameraView`] path byte-for-byte; the live space scene does not set it.
+    pub custom_frame: Option<CameraFrame>,
     pub render_size: [u32; 2],
     pub display_size: [u32; 2],
     pub frame_index: u64,
@@ -59,12 +63,30 @@ impl ViewDescription {
         Self {
             current: camera,
             previous: camera,
+            custom_frame: None,
             render_size: [width, height],
             display_size: [width, height],
             frame_index: 0,
             history_reset: false,
             elapsed_seconds: 0.0,
         }
+    }
+
+    /// Opt into a shared camera-relative camera for PBR, terrain, sky and post.
+    ///
+    /// A terrain frame rendered with this `ViewDescription` must be built from
+    /// the same camera (for example with
+    /// `oncraft_wgpu_renderer::TerrainFrame::from_camera_frame`); the renderer
+    /// rejects a mismatched terrain camera instead of silently using two views.
+    pub fn with_camera_frame(mut self, frame: CameraFrame) -> Self {
+        self.custom_frame = Some(frame);
+        self
+    }
+
+    /// Drop the explicit frame and return to the existing [`CameraView`] path.
+    pub fn without_camera_frame(mut self) -> Self {
+        self.custom_frame = None;
+        self
     }
 }
 
@@ -277,5 +299,38 @@ pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
         bodies,
         culled,
         star_position,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::{CameraFrame, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR};
+    use glam::Vec3;
+
+    #[test]
+    fn view_description_defaults_to_the_existing_camera_view() {
+        let view = ViewDescription::new(CameraView::default(), 800, 600);
+        assert_eq!(None, view.custom_frame);
+        assert_eq!(CameraView::default(), view.current);
+    }
+
+    #[test]
+    fn view_description_can_opt_into_and_out_of_a_custom_frame() {
+        let frame = CameraFrame::from_look_at(
+            Vec3::new(0.0, 10.0, 20.0),
+            Vec3::ZERO,
+            CAMERA_FOV_Y,
+            CAMERA_NEAR,
+            CAMERA_FAR,
+            800.0,
+            600.0,
+        )
+        .expect("valid frame");
+        let view = ViewDescription::new(CameraView::default(), 800, 600).with_camera_frame(frame);
+        assert_eq!(Some(frame), view.custom_frame);
+
+        let view = view.without_camera_frame();
+        assert_eq!(None, view.custom_frame);
     }
 }

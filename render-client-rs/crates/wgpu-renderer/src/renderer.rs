@@ -20,7 +20,7 @@ use std::time::Instant;
 use glam::Vec3;
 use oncraft_client_core::{
     world_from_map, BodyKind, FrameTimings, PreparedFrame, PresentationModel, ViewDescription,
-    MAP_TO_WORLD,
+    CAMERA_FAR, CAMERA_NEAR, MAP_TO_WORLD,
 };
 
 use crate::atmosphere::AtmosphereRenderer;
@@ -253,6 +253,15 @@ pub struct WgpuRenderer {
     /// GPU terrain chunks. Draws nothing unless the caller supplies a
     /// non-empty [`TerrainFrame`]; the default graph excludes its node.
     terrain: TerrainRenderer,
+    /// Last frame used the single PBR map for terrain/vegetation casters and
+    /// receivers (custom `CameraFrame` + matching terrain frame).
+    shared_shadow_active: bool,
+    /// A shared frame has been prepared at least once, so the eager PBR map is
+    /// the one shared allocation.
+    shared_shadow_used: bool,
+    /// Casters drawn into the shared map in `SHARED_CASTER_ORDER`:
+    /// `[pbr, terrain, vegetation]`.
+    shared_shadow_casters: [usize; 3],
     /// Opt-in atmosphere sky. The `sky` graph node dispatches it only when the
     /// terrain frame carries [`crate::AtmosphereSettings`].
     atmosphere: AtmosphereRenderer,
@@ -354,6 +363,9 @@ impl WgpuRenderer {
             pbr,
             shadow,
             terrain,
+            shared_shadow_active: false,
+            shared_shadow_used: false,
+            shared_shadow_casters: [0; 3],
             atmosphere,
             frame_graph,
             hdr_frame_graph,
@@ -465,6 +477,9 @@ impl WgpuRenderer {
             pbr,
             shadow,
             terrain,
+            shared_shadow_active: false,
+            shared_shadow_used: false,
+            shared_shadow_casters: [0; 3],
             atmosphere,
             frame_graph,
             hdr_frame_graph,
@@ -765,6 +780,61 @@ impl WgpuRenderer {
         self.terrain.shadow_map_allocations()
     }
 
+    /// Whether the last frame used one shared CSM for PBR, terrain and
+    /// vegetation. True only for a `ViewDescription.custom_frame` scene with a
+    /// non-empty matching terrain frame and PBR shadows enabled.
+    pub fn shared_shadow_active(&self) -> bool {
+        self.shared_shadow_active
+    }
+
+    /// Whether the single shared map has been allocated. The PBR map is created
+    /// with the renderer, so this becomes true on the first shared frame and
+    /// never allocates a second map.
+    pub fn shared_shadow_map_allocated(&self) -> bool {
+        self.shared_shadow_used
+    }
+
+    /// Number of shared shadow-map allocations. A shared scene reports exactly
+    /// `1`; a renderer that never used the shared mode reports `0`.
+    pub fn shared_shadow_map_allocations(&self) -> u64 {
+        if self.shared_shadow_used {
+            self.shadow.allocations()
+        } else {
+            0
+        }
+    }
+
+    /// Active cascades in the shared PBR/terrain/vegetation map for the last
+    /// frame; `0` when the shared mode is inactive.
+    pub fn shared_shadow_cascade_count(&self) -> u32 {
+        if self.shared_shadow_active {
+            self.shadow.settings().cascade_count
+        } else {
+            0
+        }
+    }
+
+    /// Casters drawn into the shared map in `SHARED_CASTER_ORDER`
+    /// (`[pbr, terrain, vegetation]`) for the last frame.
+    pub fn shared_shadow_casters(&self) -> [usize; 3] {
+        self.shared_shadow_casters
+    }
+
+    /// PBR cube/sphere casters drawn first into the shared map.
+    pub fn shared_shadow_pbr_casters(&self) -> usize {
+        self.shared_shadow_casters[0]
+    }
+
+    /// Terrain chunk casters drawn after PBR casters into the shared map.
+    pub fn shared_shadow_terrain_casters(&self) -> usize {
+        self.shared_shadow_casters[1]
+    }
+
+    /// Alpha-tested vegetation card casters drawn last into the shared map.
+    pub fn shared_shadow_vegetation_casters(&self) -> usize {
+        self.shared_shadow_casters[2]
+    }
+
     /// Whether the last prepared terrain frame selected the outdoor atmosphere
     /// sky/fog. Default frames and terrain frames without atmosphere report
     /// `false` and keep the space sky.
@@ -789,6 +859,23 @@ impl WgpuRenderer {
         self.terrain.clear_cache();
     }
 
+    /// Encode the one shared depth map: for each cascade, clear once, then draw
+    /// PBR meshes, terrain chunks and alpha-tested vegetation cards in that
+    /// order with the same light matrix. Called inside the `terrain` graph node
+    /// before the terrain colour pass, which is the first reader of the map.
+    fn encode_shared_shadow(&self, encoder: &mut wgpu::CommandEncoder, csm: &CsmFrame) {
+        self.shadow.encode_caster_passes(
+            encoder,
+            csm.cascade_count,
+            "oncraft-shared-shadow",
+            |pass, cascade| {
+                self.pbr.encode_shadow_into(pass, self.shadow.pipeline());
+                self.terrain
+                    .encode_shared_casters_into(pass, cascade, &self.shadow);
+            },
+        );
+    }
+
     /// Общий путь исполнения кадра. `hdr = None` — существующий sRGB-путь
     /// без post-обработки; `Some(settings)` выбирает HDR-граф, HDR-цель и
     /// post-цепочку SSAO → bloom → tonemap.
@@ -808,7 +895,40 @@ impl WgpuRenderer {
             self.resize(view.render_size[0], view.render_size[1])?;
         }
 
-        let view_proj = scene::view_projection(&view.current);
+        // A custom frame opts the whole frame into one camera-relative camera:
+        // scene, sky, PBR, CSM, terrain validation, SSAO and post all read the
+        // same values. Without it the existing `CameraView` path is used
+        // exactly as before.
+        let custom_frame = view.custom_frame.as_ref();
+        if let Some(frame) = custom_frame {
+            frame
+                .validate()
+                .map_err(|error| RenderError::Validation(error.to_string()))?;
+        }
+        let view_proj = match custom_frame {
+            Some(frame) => frame.view_proj,
+            None => scene::view_projection(&view.current),
+        };
+        let (camera_eye, camera_forward, camera_near, camera_far, camera_aspect) =
+            match custom_frame {
+                Some(frame) => (
+                    frame.render_eye(),
+                    frame.forward,
+                    frame.near,
+                    frame.far,
+                    frame.aspect,
+                ),
+                None => {
+                    let eye = view.current.eye();
+                    let forward = (view.current.target() - eye).normalize_or_zero();
+                    let aspect = if view.current.view_height > 0.0 {
+                        (view.current.view_width / view.current.view_height).max(0.1)
+                    } else {
+                        16.0 / 9.0
+                    };
+                    (eye, forward, CAMERA_NEAR, CAMERA_FAR, aspect)
+                }
+            };
         // Свет идёт от звезды системы: у каждой планеты свой терминатор.
         // Позиция берётся из кадра целиком (`star_position` считается до
         // отсечения), а не из видимых тел: сама звезда часто за кадром.
@@ -827,9 +947,9 @@ impl WgpuRenderer {
             0,
             bytemuck::bytes_of(&scene_uniform),
         );
-        let sky_uniform = sky::sky_uniform(
+        let sky_uniform = sky::sky_uniform_with_eye(
             &sky::DEFAULT_PROFILE,
-            &view.current,
+            camera_eye,
             view_proj.inverse(),
             view.elapsed_seconds,
         );
@@ -838,7 +958,7 @@ impl WgpuRenderer {
             0,
             bytemuck::bytes_of(&sky_uniform),
         );
-        let star_eye = view.current.eye();
+        let star_eye = camera_eye;
         self.queue.write_buffer(
             &self.resources.star_uniform,
             0,
@@ -987,7 +1107,7 @@ impl WgpuRenderer {
         // Слой выбирается по радиусу диска на экране: вблизи — объёмный
         // raymarch, издалека — 2D-погодная карта, в зоне 90..140 px оба
         // смешиваются. Так мелкий диск не рябит высокочастотным шумом.
-        let eye = view.current.eye();
+        let eye = camera_eye;
         let viewport_height = self.lifecycle.size()[1] as f32;
         let mut cloud_bodies: Vec<(body_batch::BodyInstance, cloud::CloudProfile, f32)> = frame
             .bodies
@@ -1097,6 +1217,7 @@ impl WgpuRenderer {
             // projection from the rigid view matrix.
             let projection = terrain
                 .map(|terrain| terrain.view_proj)
+                .or_else(|| custom_frame.map(|frame| frame.view_proj))
                 .unwrap_or_else(|| view_proj * view.current.view().inverse());
             self.ssao.prepare(
                 &self.queue,
@@ -1141,36 +1262,82 @@ impl WgpuRenderer {
             );
         }
 
+        // A custom frame with a matching, non-empty terrain frame opts into one
+        // shared CSM: PBR cubes/spheres, terrain chunks and vegetation cards
+        // all draw into and sample the single PBR map. Without a custom frame,
+        // without terrain, with an empty terrain frame or with PBR shadows
+        // disabled the existing separate paths stay in charge.
+        let shared_shadows = custom_frame.is_some()
+            && terrain.is_some_and(|frame| !frame.is_empty())
+            && pbr.map_or(true, |frame| frame.shadows);
+
+        // A custom frame owns every camera in the frame. Validate the terrain
+        // matrix before preparing any shadow state so a mismatch is rejected
+        // without touching the map.
+        if let (Some(frame), Some(terrain_frame)) = (custom_frame, terrain) {
+            let expected_origin = [
+                f64::from(frame.eye.x),
+                f64::from(frame.eye.y),
+                f64::from(frame.eye.z),
+            ];
+            if terrain_frame.view_proj != frame.view_proj
+                || terrain_frame.camera_origin != expected_origin
+            {
+                return Err(RenderError::Validation(
+                    "terrain frame camera does not match the view custom camera frame".to_string(),
+                ));
+            }
+        }
+
         // PBR-данные готовятся до кодирования: uniform и инстансы уходят в
         // очередь до submit, а узел графа только открывает pass. Пустой
         // `PbrFrame` очищает счётчики и не трогает ни цвет, ни глубину.
         // CSM считается только для непустого кадра с включёнными тенями;
-        // иначе узел `shadow` не откроет ни одного pass-а.
+        // иначе узел `shadow` не откроет ни одного pass-а. В shared-режиме
+        // каскады считаются один раз из `CameraFrame` и используются всеми
+        // тремя получателями.
         let mut csm_frame: Option<CsmFrame> = None;
-        if let Some(pbr_frame) = pbr {
+        let mut shared_csm: Option<CsmFrame> = None;
+        if shared_shadows {
+            let light = pbr
+                .map(|frame| frame.light)
+                .or_else(|| terrain.map(|frame| frame.light))
+                .unwrap_or_default();
+            shared_csm = Some(self.shadow.prepare(
+                &self.queue,
+                camera_eye,
+                camera_forward,
+                light.unit_direction(),
+                camera_aspect,
+                camera_near,
+                camera_far,
+            ));
+        } else if let Some(pbr_frame) = pbr {
             if !pbr_frame.is_empty() && pbr_frame.shadows {
-                let shadow_eye = view.current.eye();
-                let forward = (view.current.target() - shadow_eye).normalize_or_zero();
-                let aspect = if view.current.view_height > 0.0 {
-                    (view.current.view_width / view.current.view_height).max(0.1)
-                } else {
-                    16.0 / 9.0
-                };
+                // Custom frames are camera-relative: PBR instances are
+                // pre-translated with `CameraFrame::render_model` and the CSM
+                // eye is the render origin. The default path keeps the world
+                // eye and the client-core near/far range.
                 csm_frame = Some(self.shadow.prepare(
                     &self.queue,
-                    shadow_eye,
-                    forward,
+                    camera_eye,
+                    camera_forward,
                     pbr_frame.light.unit_direction(),
-                    aspect,
+                    camera_aspect,
+                    camera_near,
+                    camera_far,
                 ));
             }
+        }
+        if let Some(pbr_frame) = pbr {
+            let pbr_csm = shared_csm.as_ref().or(csm_frame.as_ref());
             self.pbr.prepare(
                 &self.device,
                 &self.queue,
                 view_proj,
-                view.current.eye(),
+                camera_eye,
                 pbr_frame,
-                csm_frame.as_ref(),
+                pbr_csm,
             );
         } else {
             self.pbr.clear();
@@ -1187,14 +1354,36 @@ impl WgpuRenderer {
                     terrain_frame,
                     view.elapsed_seconds,
                     &self.depth.view,
+                    shared_shadows,
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
+            if let Some(csm) = shared_csm.as_ref() {
+                self.terrain.prepare_shared_shadow(
+                    &self.device,
+                    &self.queue,
+                    &self.shadow,
+                    csm,
+                    camera_forward,
+                );
+            }
             let atmosphere_frame = terrain_frame.atmosphere_frame();
             self.atmosphere
                 .prepare(&self.queue, atmosphere_frame.as_ref());
         } else {
             self.terrain.clear();
             self.atmosphere.clear();
+        }
+
+        self.shared_shadow_active = shared_shadows;
+        if shared_shadows {
+            self.shared_shadow_used = true;
+            self.shared_shadow_casters = [
+                self.pbr.instance_count(),
+                self.terrain.draw_count(),
+                self.terrain.vegetation_casters(),
+            ];
+        } else {
+            self.shared_shadow_casters = [0; 3];
         }
 
         let mut encoder = self
@@ -1286,12 +1475,20 @@ impl WgpuRenderer {
                     scene_color_view,
                     instances.len(),
                 ),
-                FRAME_PASS_TERRAIN => self.terrain.encode(
-                    &mut encoder,
-                    scene_color_view,
-                    &self.depth.view,
-                    hdr_settings.is_some(),
-                ),
+                FRAME_PASS_TERRAIN => {
+                    // Shared mode writes all caster families into the one map
+                    // before the terrain colour pass samples it. The later
+                    // `shadow` node is a no-op in this mode.
+                    if let Some(csm) = shared_csm.as_ref() {
+                        self.encode_shared_shadow(&mut encoder, csm);
+                    }
+                    self.terrain.encode(
+                        &mut encoder,
+                        scene_color_view,
+                        &self.depth.view,
+                        hdr_settings.is_some(),
+                    )
+                }
                 FRAME_PASS_SHADOW => {
                     if let Some(csm) = csm_frame.as_ref() {
                         self.pbr.encode_shadow(&mut encoder, &self.shadow, csm);

@@ -81,7 +81,7 @@ pub use renderer::{RenderLifecycle, WgpuRenderer};
 pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
 pub use shadow::{
     practical_splits, CsmFrame, CsmSettings, CASCADE_COUNT, DEFAULT_DEPTH_BIAS,
-    DEFAULT_SHADOW_RESOLUTION, DEFAULT_SHADOW_STRENGTH, DEFAULT_SPLIT_LAMBDA,
+    DEFAULT_SHADOW_RESOLUTION, DEFAULT_SHADOW_STRENGTH, DEFAULT_SPLIT_LAMBDA, SHARED_CASTER_ORDER,
 };
 pub use sky::SkyUniform;
 pub use sprite_batch::{

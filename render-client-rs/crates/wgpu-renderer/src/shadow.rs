@@ -35,11 +35,21 @@
 //! comparison-sampler PCF. A fragment outside every cascade is treated as
 //! fully lit, which keeps the shadow edge from darkening the sky or meshes
 //! behind the camera.
+//!
+//! ## Shared mode
+//!
+//! A custom-frame scene with a matching non-empty terrain frame reuses this
+//! map for PBR, terrain and vegetation. [`ShadowRenderer::encode_caster_passes`]
+//! opens one cleared pass per cascade and the renderer draws the three caster
+//! families in [`SHARED_CASTER_ORDER`]; the terrain and vegetation pipelines
+//! reuse [`ShadowRenderer::pass_bind_group_layout`], so the same cascade bind
+//! groups work for every caster. The default space path still draws only PBR
+//! meshes into this map.
 
 use bytemuck::{Pod, Zeroable};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat3, Mat4, Vec3};
-use oncraft_client_core::{CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR};
+use oncraft_client_core::CAMERA_FOV_Y;
 
 use crate::pbr::{pbr_instance_layout, pbr_vertex_layout};
 use crate::renderer::DEPTH_FORMAT;
@@ -58,6 +68,15 @@ pub const DEFAULT_DEPTH_BIAS: f32 = 0.0015;
 pub const DEFAULT_SHADOW_STRENGTH: f32 = 1.0;
 /// Distance from the slice centre to the light eye, on top of its radius.
 const LIGHT_EYE_MARGIN: f32 = 1.0;
+
+/// Caster order inside every layer of the shared PBR/terrain/vegetation CSM.
+///
+/// A custom-frame scene with a matching terrain frame draws all three caster
+/// families into one map: closed PBR meshes first, then terrain chunks, then
+/// alpha-tested vegetation cards. The order is fixed so the pass encoding and
+/// its unit tests cannot drift apart; the depth test itself is order
+/// independent, so this is a determinism guarantee, not a visual one.
+pub const SHARED_CASTER_ORDER: [&str; 3] = ["pbr", "terrain", "vegetation"];
 
 /// CPU-side CSM configuration. Values are sanitized in
 /// [`CsmSettings::sanitized`] before they reach GPU resources.
@@ -308,9 +327,14 @@ pub(crate) struct ShadowRenderer {
     view: wgpu::TextureView,
     layer_views: Vec<wgpu::TextureView>,
     sampler: wgpu::Sampler,
+    pass_layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniforms: Vec<wgpu::Buffer>,
     cascade_bind_groups: Vec<wgpu::BindGroup>,
+    /// Full map allocations. The map is created with the renderer, so this is
+    /// always `1`; it exists so diagnostics can distinguish the single shared
+    /// map from the lazily allocated terrain self-shadow map.
+    allocations: u64,
 }
 
 impl ShadowRenderer {
@@ -399,14 +423,29 @@ impl ShadowRenderer {
             view,
             layer_views,
             sampler,
+            pass_layout,
             pipeline,
             uniforms,
             cascade_bind_groups,
+            allocations: 1,
         }
     }
 
     pub(crate) fn settings(&self) -> CsmSettings {
         self.settings
+    }
+
+    /// Number of full shadow maps created by this renderer. The PBR map is
+    /// allocated eagerly, so a shared-map scene reports exactly `1`.
+    pub(crate) fn allocations(&self) -> u64 {
+        self.allocations
+    }
+
+    /// Per-cascade light-matrix bind group layout. Terrain and vegetation
+    /// shadow pipelines reuse it verbatim when they draw into this map, so the
+    /// bind groups stay compatible without a second map or pipeline family.
+    pub(crate) fn pass_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.pass_layout
     }
 
     pub(crate) fn view(&self) -> &wgpu::TextureView {
@@ -421,12 +460,53 @@ impl ShadowRenderer {
         &self.pipeline
     }
 
-    pub(crate) fn layer_view(&self, cascade: usize) -> Option<&wgpu::TextureView> {
-        self.layer_views.get(cascade)
-    }
-
     pub(crate) fn cascade_bind_group(&self, cascade: usize) -> Option<&wgpu::BindGroup> {
         self.cascade_bind_groups.get(cascade)
+    }
+
+    /// Open one cleared depth-only pass per active cascade and let the caller
+    /// draw all caster families into the same layer.
+    ///
+    /// This is the single encoding point for both shadow modes. The default
+    /// path draws only PBR meshes; a shared custom-frame scene calls the same
+    /// method and draws PBR, terrain and vegetation in `SHARED_CASTER_ORDER`
+    /// inside the pass, so one map, one sampler and one set of cascade
+    /// matrices serve every receiver.
+    pub(crate) fn encode_caster_passes<F>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        cascade_count: u32,
+        label: &str,
+        mut encode: F,
+    ) where
+        F: FnMut(&mut wgpu::RenderPass<'_>, usize),
+    {
+        if cascade_count == 0 {
+            return;
+        }
+        for cascade in 0..(cascade_count as usize).min(CASCADE_COUNT) {
+            let (Some(layer_view), Some(bind_group)) = (
+                self.layer_views.get(cascade),
+                self.cascade_bind_groups.get(cascade),
+            ) else {
+                continue;
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(label),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: layer_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, bind_group, &[]);
+            encode(&mut pass, cascade);
+        }
     }
 
     /// Recompute cascades for the camera and upload one matrix per cascade.
@@ -438,14 +518,16 @@ impl ShadowRenderer {
         forward: Vec3,
         light_direction: Vec3,
         aspect: f32,
+        near: f32,
+        far: f32,
     ) -> CsmFrame {
         let frame = CsmFrame::compute(
             eye,
             forward,
             light_direction,
             aspect,
-            CAMERA_NEAR,
-            CAMERA_FAR,
+            near,
+            far,
             self.settings,
         );
         for (cascade, buffer) in self.uniforms.iter().enumerate() {
@@ -511,6 +593,7 @@ fn create_shadow_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oncraft_client_core::{CameraFrame, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR};
 
     fn camera() -> (Vec3, Vec3, f32) {
         let eye = Vec3::new(0.0, 21.0, 30.0);
@@ -680,6 +763,56 @@ mod tests {
         );
         assert!(!frame.is_enabled());
         assert!(frame
+            .light_view_proj
+            .iter()
+            .all(|matrix| matrix.is_finite()));
+    }
+
+    #[test]
+    fn shared_caster_order_is_pbr_then_terrain_then_vegetation() {
+        assert_eq!(["pbr", "terrain", "vegetation"], SHARED_CASTER_ORDER);
+    }
+
+    #[test]
+    fn one_csm_frame_is_derived_from_a_shared_camera_frame() {
+        // A custom-frame scene must not recompute the cascades from a second
+        // camera: the render eye is the origin and the lens comes from the
+        // `CameraFrame`. This mirrors how the renderer prepares the shared map.
+        let eye = Vec3::new(15_616.0, 420.0, 512.0);
+        let camera = CameraFrame::from_look_at(
+            eye,
+            eye + Vec3::new(-10.0, -4.0, 0.0),
+            CAMERA_FOV_Y,
+            0.5,
+            50_000.0,
+            800.0,
+            600.0,
+        )
+        .expect("valid camera frame");
+        assert_eq!(Vec3::ZERO, camera.render_eye());
+
+        let shared = CsmFrame::compute(
+            camera.render_eye(),
+            camera.forward,
+            light(),
+            camera.aspect,
+            camera.near,
+            camera.far,
+            CsmSettings::default(),
+        );
+        let repeated = CsmFrame::compute(
+            camera.render_eye(),
+            camera.forward,
+            light(),
+            camera.aspect,
+            camera.near,
+            camera.far,
+            CsmSettings::default(),
+        );
+        assert_eq!(shared, repeated, "one frame must be deterministic");
+        assert_eq!(CASCADE_COUNT as u32, shared.cascade_count);
+        assert_eq!(camera.far, shared.splits[CASCADE_COUNT - 1]);
+        assert!(shared
             .light_view_proj
             .iter()
             .all(|matrix| matrix.is_finite()));

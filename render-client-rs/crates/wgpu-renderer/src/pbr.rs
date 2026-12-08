@@ -844,6 +844,12 @@ impl PbrRenderer {
         self.sphere_count = 0;
     }
 
+    /// Number of instances the last prepare uploaded for both meshes. Used by
+    /// the shared-CSM diagnostics to report how many PBR casters were drawn.
+    pub(crate) fn instance_count(&self) -> usize {
+        self.cube_count as usize + self.sphere_count as usize
+    }
+
     /// Upload the frame uniform and instances. Called before the command
     /// encoder; `queue.write_buffer` lands before the submitted pass.
     pub(crate) fn prepare(
@@ -971,43 +977,33 @@ impl PbrRenderer {
         shadow: &ShadowRenderer,
         frame: &CsmFrame,
     ) {
-        if frame.cascade_count == 0 {
-            return;
+        shadow.encode_caster_passes(encoder, frame.cascade_count, "oncraft-shadow", |pass, _| {
+            self.encode_shadow_into(pass, shadow.pipeline());
+        });
+    }
+
+    /// Draw the PBR cube/sphere batches into an already-open cascade pass.
+    ///
+    /// The caller has bound group 0 to the cascade light matrix. A shared CSM
+    /// pass calls this first, then terrain and vegetation casters, so closed
+    /// PBR meshes keep their front-face culling and cover the same layer.
+    pub(crate) fn encode_shadow_into(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+    ) {
+        pass.set_pipeline(pipeline);
+        if self.cube_count > 0 {
+            pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
+            pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
         }
-        for cascade in 0..frame.cascade_count as usize {
-            let (Some(depth_view), Some(bind_group)) = (
-                shadow.layer_view(cascade),
-                shadow.cascade_bind_group(cascade),
-            ) else {
-                continue;
-            };
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("oncraft-shadow"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            pass.set_pipeline(shadow.pipeline());
-            pass.set_bind_group(0, bind_group, &[]);
-            if self.cube_count > 0 {
-                pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
-                pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
-                pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
-            }
-            if self.sphere_count > 0 {
-                pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
-                pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
-                pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
-            }
+        if self.sphere_count > 0 {
+            pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
+            pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
         }
     }
 }
