@@ -43,7 +43,28 @@ class EngineContext internal constructor(
         if (systemId.isBlank()) {
             throw EngineConfigurationException("System id must not be blank")
         }
-        registerSystem(ScheduledSystem(phase, order, systemId, system))
+        registerSystem(ScheduledSystem(phase, order, systemId, system, null))
+    }
+
+    /**
+     * Registers a suspending system for [phase].
+     *
+     * Runs in the same (phase, [order], [systemId]) order as [addSystem], but
+     * only through a suspend schedule runner. Use this when the system must
+     * call a suspend boundary (the live bridge command drain, for example)
+     * without blocking the calling coroutine.
+     */
+    fun addSuspendSystem(
+        phase: Phase,
+        order: Int,
+        systemId: String,
+        system: suspend (FrameContext) -> Unit,
+    ) {
+        ensureActive()
+        if (systemId.isBlank()) {
+            throw EngineConfigurationException("System id must not be blank")
+        }
+        registerSystem(ScheduledSystem(phase, order, systemId, null, system))
     }
 
     internal fun close() {

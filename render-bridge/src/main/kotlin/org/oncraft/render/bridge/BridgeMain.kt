@@ -6,6 +6,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.app.slices.session.GameLoop
+import org.oncraft.app.slices.session.engine.LiveGameEngine
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.tick.model.TickConfig
@@ -92,23 +93,18 @@ fun main() = runBlocking {
     runtime.initialize()
 
     val timeScale = configuredTimeScale()
-    val loop = GameLoop(
-        tickSource = { hyperjumpBoundary.currentSession },
-        isPaused = { false },
-        timeScale = { timeScale },
-        onTick = {},
-        onWorldTick = { current, tick ->
+    val enginePath = configuredEnginePath()
+    val aggregateWorld: (org.oncraft.session.api.FlightSession, Long) -> Unit =
+        { current, tick ->
             root.session.aggregateTicker.tick(tick)
             root.session.tickReputationDecay(current.gameTime.totalHours.toLong())
-        },
-        onTickBatchDone = { ranTicks ->
-            publishSnapshotAfterBatch(ranTicks, runtime::publishSnapshot)
-        },
-    )
+            Unit
+        }
     val cleaned = AtomicBoolean(false)
+    var stopLoop: () -> Unit = {}
     val cleanup = {
         if (cleaned.compareAndSet(false, true)) {
-            loop.stop()
+            stopLoop()
             server.close()
             root.session.close()
         }
@@ -116,16 +112,74 @@ fun main() = runBlocking {
     Runtime.getRuntime().addShutdownHook(Thread(cleanup, "render-bridge-shutdown"))
     println("OnCraft headless bridge: system=$systemId, loopback port=${server.localPort}")
     try {
-        while (currentCoroutineContext().isActive) {
-            runtime.drainCommands()
-            delay(TickConfig.LOGIC_INTERVAL_MS)
-            loop.runOnce()
-            runtime.completePendingLanding()
+        when (enginePath) {
+            EnginePath.ENGINE -> {
+                val host = BridgeLiveHost(
+                    tickSource = { hyperjumpBoundary.currentSession },
+                    runtime = runtime,
+                    isPaused = { false },
+                    timeScale = { timeScale },
+                    onWorldTick = aggregateWorld,
+                )
+                stopLoop = host::stop
+                val engine = LiveGameEngine.create(host)
+                try {
+                    engine.start()
+                    while (currentCoroutineContext().isActive) {
+                        engine.runFrame()
+                        delay(TickConfig.LOGIC_INTERVAL_MS)
+                    }
+                } finally {
+                    engine.shutdown()
+                }
+            }
+
+            EnginePath.LEGACY -> {
+                val loop = GameLoop(
+                    tickSource = { hyperjumpBoundary.currentSession },
+                    isPaused = { false },
+                    timeScale = { timeScale },
+                    onTick = {},
+                    onWorldTick = aggregateWorld,
+                    onTickBatchDone = { ranTicks ->
+                        publishSnapshotAfterBatch(ranTicks, runtime::publishSnapshot)
+                    },
+                )
+                stopLoop = loop::stop
+                while (currentCoroutineContext().isActive) {
+                    runtime.drainCommands()
+                    delay(TickConfig.LOGIC_INTERVAL_MS)
+                    loop.runOnce()
+                    runtime.completePendingLanding()
+                }
+            }
         }
     } finally {
         cleanup()
     }
 }
+
+internal enum class EnginePath {
+    /** EngineApp/Schedule drives the existing loop steps (default). */
+    ENGINE,
+
+    /** Pre-engine manual bridge loop; kept until parity is proven in the field. */
+    LEGACY,
+}
+
+internal fun configuredEnginePath(
+    raw: String? = System.getProperty("oncraft.engine.path"),
+): EnginePath {
+    if (raw == null) return EnginePath.ENGINE
+    return when (val value = raw.trim().lowercase()) {
+        "", "engine", "live" -> EnginePath.ENGINE
+        "legacy", "manual" -> EnginePath.LEGACY
+        else -> throw IllegalArgumentException(
+            "oncraft.engine.path must be 'engine' or 'legacy', got '$raw'",
+        )
+    }
+}
+
 
 internal fun publishSnapshotAfterBatch(ranTicks: Boolean, publishSnapshot: () -> Unit) {
     if (ranTicks) publishSnapshot()

@@ -64,6 +64,7 @@ tasks.named<JavaExec>("run") {
         "oncraft.render.startNear",
         "oncraft.render.combatStand",
         "oncraft.render.timeScale",
+        "oncraft.engine.path",
         "oncraft.saves.dir",
         "oncraft.seed",
     ).forEach { name ->
@@ -78,6 +79,7 @@ tasks.test {
 dependencies {
     api(project(":render-api"))
     api(project(":slices-root"))
+    implementation(project(":engine-core"))
     implementation(libs.kotlin.coroutines.core)
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
