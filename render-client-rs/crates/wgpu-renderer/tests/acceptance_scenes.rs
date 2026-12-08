@@ -273,15 +273,24 @@ fn save_png(path: &PathBuf, width: u32, height: u32, rgba: &[u8]) {
 }
 
 fn report_frame(scene: &str, frame: usize, timings: &oncraft_client_core::FrameTimings) {
-    let gpu = if timings.gpu_pass_ms.is_empty() {
-        "n/a (no GPU timers in headless mode)".to_string()
-    } else {
-        format!("{:.2} ms", timings.gpu_pass_ms.values().sum::<f64>())
-    };
-    println!(
-        "[{scene}] frame {frame}: cpu submit {:.2} ms, gpu passes {gpu}",
-        timings.cpu_submit_ms
-    );
+    match timings.gpu_total_ms {
+        Some(total) => {
+            let passes = timings
+                .gpu_pass_ms
+                .iter()
+                .map(|(name, ms)| format!("{name} {ms:.2}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!(
+                "[{scene}] frame {frame}: cpu submit {:.2} ms, gpu total {total:.2} ms ({passes})",
+                timings.cpu_submit_ms
+            );
+        }
+        None => println!(
+            "[{scene}] frame {frame}: cpu submit {:.2} ms, gpu n/a (timestamps unavailable)",
+            timings.cpu_submit_ms
+        ),
+    }
 }
 
 fn assert_readable(scene: &str, rgba: &[u8], baseline: &[u8]) -> (usize, usize, usize) {

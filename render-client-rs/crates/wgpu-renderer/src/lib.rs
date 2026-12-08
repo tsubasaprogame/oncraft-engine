@@ -14,6 +14,7 @@ pub mod cloud;
 pub mod cloud2d;
 pub mod device;
 pub mod error;
+pub mod gpu_timing;
 mod hdr;
 pub mod ibl;
 pub mod instance_batch;
@@ -52,6 +53,11 @@ pub use device::{
     NativeBackend, RendererOptions,
 };
 pub use error::{is_surface_recoverable, RenderError};
+pub use gpu_timing::{
+    pass_timings, percentile, query_base_for_slot, timestamp_feature_request, GpuPassTiming,
+    GpuTimers, TimestampSupport, TimingSummary, FRAME_BUDGET_MS, GPU_BUDGET_MS, MAX_TIMED_PASSES,
+    REQUIRED_TIMESTAMP_FEATURES, TIMING_RING_SLOTS,
+};
 pub use hdr::HDR_FORMAT;
 pub use ibl::{
     brdf_approx, cubemap_direction, f32_to_f16_bits, generate_cubemap, sanitize_cubemap_size,
@@ -107,16 +113,18 @@ pub use terrain_texture::{
 };
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};
 pub use vegetation::{
-    place_vegetation, place_vegetation_with_cache, vegetation_hash, vegetation_lod_band,
-    vegetation_mesh, VegetationCard, VegetationCellCache, VegetationInstance, VegetationLodBand,
-    VegetationPlacement, VegetationPlacementStats, VegetationSettings, VegetationUniform,
-    VegetationVertex, DEFAULT_MAX_VEGETATION_INSTANCES, DEFAULT_VEGETATION_ALPHA_CUTOFF,
-    DEFAULT_VEGETATION_DENSITY_FALLOFF, DEFAULT_VEGETATION_FAR_DENSITY,
-    DEFAULT_VEGETATION_FAR_SCALE, DEFAULT_VEGETATION_FOG_COLOR,
+    decode_vegetation_appearance, place_vegetation, place_vegetation_with_cache,
+    vegetation_appearance, vegetation_hash, vegetation_lod_band, vegetation_mesh,
+    vegetation_variant, VegetationCard, VegetationCardAtlas, VegetationCellCache,
+    VegetationInstance, VegetationLodBand, VegetationPlacement, VegetationPlacementStats,
+    VegetationSettings, VegetationUniform, VegetationVertex, DEFAULT_MAX_VEGETATION_INSTANCES,
+    DEFAULT_VEGETATION_ALPHA_CUTOFF, DEFAULT_VEGETATION_DENSITY_FALLOFF,
+    DEFAULT_VEGETATION_FAR_DENSITY, DEFAULT_VEGETATION_FAR_SCALE, DEFAULT_VEGETATION_FOG_COLOR,
     DEFAULT_VEGETATION_MID_DENSITY_SCALE, DEFAULT_VEGETATION_MID_DISTANCE,
     DEFAULT_VEGETATION_NEAR_DENSITY, DEFAULT_VEGETATION_NEAR_RADIUS,
     DEFAULT_VEGETATION_SHADOW_CASTER_DISTANCE, DEFAULT_VEGETATION_TUFTS_PER_CHUNK,
-    GRASS_CARD_BLADES, GRASS_CARD_SIZE, MAX_VEGETATION_COLOR, MAX_VEGETATION_DENSITY,
+    GRASS_CARD_ATLAS_SIZE, GRASS_CARD_BLADES, GRASS_CARD_SIZE, GRASS_CARD_VARIANTS,
+    GRASS_CARD_VARIANT_BLADES, GRASS_CLUMP_CELLS, MAX_VEGETATION_COLOR, MAX_VEGETATION_DENSITY,
     MAX_VEGETATION_DENSITY_FALLOFF, MAX_VEGETATION_INSTANCES, MAX_VEGETATION_NEAR_CELLS,
     MAX_VEGETATION_NEAR_RADIUS, MAX_VEGETATION_SIZE_METERS, MAX_VEGETATION_TUFTS_PER_CHUNK,
     MAX_VEGETATION_WIND, VEGETATION_INDEX_COUNT, VEGETATION_INSTANCE_BYTES,

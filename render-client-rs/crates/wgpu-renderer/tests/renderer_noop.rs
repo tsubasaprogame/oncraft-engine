@@ -181,12 +181,18 @@ fn noop_renderer_draws_empty_and_populated_frames() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
         .expect("noop renderer");
 
+    assert!(
+        !renderer.gpu_timers_available(),
+        "NOOP exposes no timestamp features; the renderer must take the fallback"
+    );
+
     let empty = renderer
         .render(&frame(vec![]), &view(320, 200))
         .expect("empty frame");
     assert!(empty.cpu_submit_ms >= 0.0);
     // GPU-метрик нет: отсутствие не подменяется нулём.
     assert!(empty.gpu_pass_ms.is_empty());
+    assert_eq!(None, empty.gpu_total_ms);
 
     let populated = renderer
         .render(
@@ -198,6 +204,8 @@ fn noop_renderer_draws_empty_and_populated_frames() {
         )
         .expect("populated frame");
     assert!(populated.cpu_submit_ms >= 0.0);
+    assert!(populated.gpu_pass_ms.is_empty());
+    assert_eq!(None, populated.gpu_total_ms);
     assert_eq!(2, renderer.frame_index());
 }
 

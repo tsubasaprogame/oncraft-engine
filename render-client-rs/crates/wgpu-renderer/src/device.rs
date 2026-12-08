@@ -229,7 +229,9 @@ pub fn capabilities_from(adapter: &wgpu::Adapter) -> BackendCapabilities {
         indirect_drawing: downlevel
             .flags
             .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
-        gpu_timestamps: features.contains(wgpu::Features::TIMESTAMP_QUERY),
+        // Encoder-level per-pass markers need both features. Advertising only
+        // TIMESTAMP_QUERY would claim a capability the renderer cannot use.
+        gpu_timestamps: features.contains(crate::gpu_timing::REQUIRED_TIMESTAMP_FEATURES),
         occlusion: false,
         features: BTreeMap::new(),
     }

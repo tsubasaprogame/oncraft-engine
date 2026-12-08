@@ -1,11 +1,12 @@
 //! Deterministic, camera-centred alpha-card grass on top of the GPU terrain.
 //!
-//! The slice is still deliberately small: one procedural crossed-card mesh,
-//! one procedural RGBA grass-cluster texture, one instance per tuft and one
-//! instanced draw call for the whole frame. Vegetation also casts an
+//! The slice stays deliberately small: one procedural crossed-card mesh, a 2x2
+//! atlas of four deterministic grass-card variants, one instance per tuft and
+//! one instanced draw call for the whole frame. Vegetation also casts an
 //! alpha-tested silhouette into the existing terrain CSM layers and samples
 //! that same map at group 1; there are no second shadow maps or lights. There
-//! are no normal maps, IBL samples, GPU culling or indirect draw.
+//! are no normal-map textures, IBL samples, GPU culling or indirect draw; leaf
+//! lighting detail is a cheap shader-side normal tilt.
 //!
 //! ## Placement
 //!
@@ -24,9 +25,11 @@
 //! The near grid is resident in [`VegetationCellCache`]: cells are rebuilt only
 //! when sanitized settings change or the camera crosses a near-cell boundary.
 //! Moving inside one cell reuses the same world-anchored tufts and does not
-//! sample the heightmap again. Candidate attributes come from
-//! [`vegetation_hash`] / an integer cell hash. There is no RNG state and no wall
-//! clock: the same terrain, draw list and settings always produce the same
+//! sample the heightmap again. A low-frequency clump mask thins some cells and
+//! adds a smaller sibling in dense patches, so spacing is irregular while the
+//! expected density stays close to `near_density`. Candidate attributes come
+//! from [`vegetation_hash`] / an integer cell hash. There is no RNG state and no
+//! wall clock: the same terrain, draw list and settings always produce the same
 //! instances. Every accepted candidate is sampled with [`Terrain::sample_at`] /
 //! [`Terrain::normal_at`], converted to camera-relative metres with an `f64`
 //! subtraction and sorted by distance (ties broken by a stable ordinal) before
@@ -41,12 +44,14 @@
 //!
 //! [`vegetation_mesh`] builds three crossed quads at 0°, 60° and 120°. Each
 //! quad is a full card with `uv` covering the whole texture.
-//! [`VegetationCard::generate`] rasterises 12 deterministic tapered blades with
-//! a transparent background, a dark green base and a lighter tip, then builds an
-//! alpha-aware mip chain.
-//! The fragment shader samples the card and `discard`s below
-//! `alpha_cutoff`. The mesh has 12 vertices and 18 indices; `cull_mode: None`
-//! keeps both sides visible.
+//! [`VegetationCard::generate_variant`] rasterises 9–17 deterministic tapered
+//! blades with a transparent background, a dark green base and a lighter tip,
+//! then builds an alpha-aware mip chain. [`VegetationCardAtlas`] packs four
+//! variants into a 2x2 atlas so the single `texture_2d` binding and its layout
+//! stay unchanged; transparent card margins keep quadrant seams clean through
+//! the mip chain. The fragment shader samples the variant selected by a stable
+//! hash and `discard`s below `alpha_cutoff`. The mesh has 12 vertices and 18
+//! indices; `cull_mode: None` keeps both sides visible.
 //!
 //! ## GPU layout
 //!
@@ -58,7 +63,7 @@
 //!
 //! VegetationInstance: 32 bytes, align 16
 //!   offset  0  position  vec4<f32>  location 3  (xyz camera-relative, w phase)
-//!   offset 16  transform vec4<f32>  location 4  (yaw, height, width, variation)
+//!   offset 16  transform vec4<f32>  location 4  (yaw, height, width, packed variant+hue)
 //! ```
 //!
 //! [`VegetationUniform`] is 208 bytes: a `mat4x4<f32>` followed by nine
@@ -111,11 +116,26 @@ pub const VEGETATION_VERTEX_COUNT: usize = 12;
 /// Triangle indices in one procedural tuft (three quads, two triangles each).
 pub const VEGETATION_INDEX_COUNT: usize = 18;
 
-/// Side length of the deterministic procedural grass card.
+/// Side length of one deterministic procedural grass card.
 pub const GRASS_CARD_SIZE: u32 = 128;
 
-/// Blades rasterised into the procedural grass card.
+/// Number of distinct deterministic grass-card variants packed into the atlas.
+/// Four variants live in a 2x2 atlas so each variant keeps clean mips.
+pub const GRASS_CARD_VARIANTS: u32 = 4;
+
+/// Side length of the 2x2 grass-card atlas (`2 * GRASS_CARD_SIZE`).
+pub const GRASS_CARD_ATLAS_SIZE: u32 = GRASS_CARD_SIZE * 2;
+
+/// Blades rasterised into the default (variant 0) grass card.
 pub const GRASS_CARD_BLADES: usize = 12;
+
+/// Blades rasterised into each atlas variant. Different blade counts, heights
+/// and hues break the repeated-card carpet without a second draw call.
+pub const GRASS_CARD_VARIANT_BLADES: [usize; GRASS_CARD_VARIANTS as usize] = [12, 15, 9, 17];
+
+/// World cells per clump when the near field thins gaps and adds siblings.
+/// Larger values make broader patches; `3` keeps clumps a few metres wide.
+pub const GRASS_CLUMP_CELLS: i64 = 3;
 
 /// Default candidates per selected far chunk.
 pub const DEFAULT_VEGETATION_TUFTS_PER_CHUNK: u32 = 64;
@@ -244,6 +264,10 @@ pub struct VegetationSettings {
     pub wind_strength: f32,
     /// Per-instance colour variation in `0..=1`.
     pub color_variation: f32,
+    /// Strength of the cheap per-fragment leaf/card lighting detail in
+    /// `0..=1`. `0` keeps the flat card normal; higher values add a subtle
+    /// procedural bump and two-sided translucency to the blades.
+    pub leaf_detail: f32,
     /// Exponential fog density in inverse metres.
     pub fog_density: f32,
     /// Exponential height falloff in inverse metres. `0` makes fog uniform.
@@ -346,6 +370,7 @@ impl VegetationSettings {
                 0.0,
                 1.0,
             ),
+            leaf_detail: sanitize_scalar(self.leaf_detail, default.leaf_detail, 0.0, 1.0),
             fog_density: sanitize_scalar(self.fog_density, default.fog_density, 0.0, 1.0),
             fog_height_falloff: sanitize_scalar(
                 self.fog_height_falloff,
@@ -393,6 +418,7 @@ impl Default for VegetationSettings {
             alpha_cutoff: DEFAULT_VEGETATION_ALPHA_CUTOFF,
             wind_strength: 0.35,
             color_variation: 0.25,
+            leaf_detail: 0.55,
             fog_density: 0.00035,
             fog_height_falloff: 0.0009,
             base_color: [0.035, 0.11, 0.025],
@@ -461,8 +487,8 @@ pub struct VegetationVertex {
 pub struct VegetationInstance {
     /// Camera-relative base position in metres, `w` = wind phase in radians.
     pub position: [f32; 4],
-    /// `x` yaw radians, `y` height metres, `z` width metres, `w` colour
-    /// variation in `0..=1`.
+    /// `x` yaw radians, `y` height metres, `z` width metres, `w` packed card
+    /// variant + hue in `0..=1` (see [`vegetation_appearance`]).
     pub transform: [f32; 4],
 }
 
@@ -554,6 +580,67 @@ pub fn vegetation_mesh() -> (Vec<VegetationVertex>, Vec<u16>) {
     (vertices, indices)
 }
 
+/// Deterministic per-variant card style. Explicit constants (not a runtime RNG)
+/// keep every variant stable across runs and platforms.
+#[derive(Clone, Copy)]
+struct CardVariantStyle {
+    seed: u32,
+    blades: usize,
+    height_scale: f32,
+    width_scale: f32,
+    spread: f32,
+    bend_bias: f32,
+    base: [f32; 3],
+    tip: [f32; 3],
+}
+
+const CARD_VARIANTS: [CardVariantStyle; GRASS_CARD_VARIANTS as usize] = [
+    // Balanced medium tuft: the original silhouette.
+    CardVariantStyle {
+        seed: 0xC0FF_EE00,
+        blades: GRASS_CARD_VARIANT_BLADES[0],
+        height_scale: 1.0,
+        width_scale: 1.0,
+        spread: 0.38,
+        bend_bias: 0.0,
+        base: [0.045, 0.135, 0.028],
+        tip: [0.34, 0.56, 0.14],
+    },
+    // Tall, fine, darker tuft for depth between clumps.
+    CardVariantStyle {
+        seed: 0x51A7_2201,
+        blades: GRASS_CARD_VARIANT_BLADES[1],
+        height_scale: 1.08,
+        width_scale: 0.90,
+        spread: 0.36,
+        bend_bias: -0.03,
+        base: [0.028, 0.100, 0.026],
+        tip: [0.22, 0.47, 0.10],
+    },
+    // Short, broad, dry yellow-green tuft.
+    CardVariantStyle {
+        seed: 0x9E37_79B9,
+        blades: GRASS_CARD_VARIANT_BLADES[2],
+        height_scale: 0.84,
+        width_scale: 1.12,
+        spread: 0.41,
+        bend_bias: 0.04,
+        base: [0.060, 0.145, 0.022],
+        tip: [0.43, 0.53, 0.13],
+    },
+    // Dense, fine, light-green tuft.
+    CardVariantStyle {
+        seed: 0x7F4A_7C15,
+        blades: GRASS_CARD_VARIANT_BLADES[3],
+        height_scale: 1.03,
+        width_scale: 0.78,
+        spread: 0.37,
+        bend_bias: 0.01,
+        base: [0.050, 0.150, 0.040],
+        tip: [0.38, 0.63, 0.18],
+    },
+];
+
 /// Deterministic RGBA8 grass-cluster card with a full alpha-aware mip chain.
 ///
 /// Pixel level 0 is `size * size * 4` tightly packed RGBA8. The RGB channels
@@ -561,6 +648,10 @@ pub fn vegetation_mesh() -> (Vec<VegetationVertex>, Vec<u16>) {
 /// alpha is linear coverage. Mips keep the silhouette by compositing alpha
 /// (`1 - product(1 - a)`) and normalise colour by alpha, so a downsampled card
 /// does not fade into a dark or transparent smear.
+///
+/// Row `0` is the top of the stored image and maps to card `v = 0`, i.e. the
+/// base of the blades. This matches WebGPU's top-left texture origin, so the
+/// dark roots sit on the ground and the lighter tips reach the top of the quad.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VegetationCard {
     size: u32,
@@ -568,38 +659,54 @@ pub struct VegetationCard {
 }
 
 impl VegetationCard {
-    /// Rasterise the default 12-blade card at [`GRASS_CARD_SIZE`].
+    /// Rasterise the default (variant 0) card at [`GRASS_CARD_SIZE`].
     pub fn generate() -> Self {
+        Self::generate_variant(0)
+    }
+
+    /// Rasterise one deterministic card variant. `variant` is clamped to the
+    /// atlas range, so a stale caller can never read outside the style table.
+    pub fn generate_variant(variant: u32) -> Self {
+        let variant = variant.min(GRASS_CARD_VARIANTS - 1);
+        let style = CARD_VARIANTS[variant as usize];
         let size = GRASS_CARD_SIZE;
         let mut pixels = vec![0u8; (size * size * 4) as usize];
-        let blade_base = [0.045, 0.135, 0.028];
-        let blade_tip = [0.34, 0.56, 0.14];
         let aa = 2.0 / size as f32;
+        // Keep a transparent margin on every atlas quadrant edge: the card base
+        // starts slightly above uv 0 and tips stay below uv 1, so linear
+        // filtering at a quadrant seam only mixes transparent texels.
+        const BASE_INSET: f32 = 0.035;
 
-        for index in 0..GRASS_CARD_BLADES {
-            let hash = vegetation_hash(0xC0FF_EE00, 0x1234_5678, 0, index as u32);
-            let base_x = -0.38 + 0.76 * hash_unit(hash, SALT_X);
-            let height = 0.45 + 0.52 * hash_unit(hash, SALT_HEIGHT);
-            let base_half_width = 0.030 + 0.038 * hash_unit(hash, SALT_WIDTH);
-            let tip_half_width = 0.004 + 0.012 * hash_unit(hash, SALT_YAW);
-            let bend = -0.20 + 0.40 * hash_unit(hash, SALT_VARIATION);
+        for index in 0..style.blades {
+            let hash = vegetation_hash(style.seed, variant, 0, index as u32);
+            let base_x = -style.spread + 2.0 * style.spread * hash_unit(hash, SALT_X);
+            let height = ((0.42 + 0.55 * hash_unit(hash, SALT_HEIGHT)) * style.height_scale)
+                .clamp(0.28, 0.94);
+            let base_half_width = (0.026 + 0.040 * hash_unit(hash, SALT_WIDTH)) * style.width_scale;
+            let tip_half_width = (0.003 + 0.010 * hash_unit(hash, SALT_YAW)) * style.width_scale;
+            let bend = -0.20 + 0.40 * hash_unit(hash, SALT_VARIATION) + style.bend_bias;
             let lean = -0.10 + 0.20 * hash_unit(hash, SALT_PHASE);
-            let shade = 0.80 + 0.35 * hash_unit(hash, SALT_DISTANCE);
+            let shade = 0.78 + 0.40 * hash_unit(hash, SALT_DISTANCE);
 
             for y in 0..size {
-                // y = 0 is the bottom row; the card's v axis points up.
-                let v = 1.0 - ((y as f32 + 0.5) / size as f32);
-                if v < 0.0 || v > height {
+                // Stored row 0 is the top of the image and samples as card uv 0,
+                // which is the ground/base of the tuft.
+                let v = (y as f32 + 0.5) / size as f32;
+                if v < BASE_INSET || v > BASE_INSET + height {
                     continue;
                 }
-                let t = (v / height).clamp(0.0, 1.0);
-                let centre_x = base_x + bend * t * t + lean * t;
+                let t = ((v - BASE_INSET) / height).clamp(0.0, 1.0);
+                let raw_centre_x = base_x + bend * t * t + lean * t;
                 let half_width = lerp(base_half_width, tip_half_width, t);
-                let gradient = t;
+                // Keep every blade inside a transparent side margin so atlas
+                // quadrants never touch and the card never reads as a tile.
+                const SIDE_MARGIN: f32 = 0.02;
+                let limit = 0.5 - half_width - SIDE_MARGIN;
+                let centre_x = raw_centre_x.clamp(-limit, limit);
                 let linear = [
-                    lerp(blade_base[0], blade_tip[0], gradient) * shade,
-                    lerp(blade_base[1], blade_tip[1], gradient) * shade,
-                    lerp(blade_base[2], blade_tip[2], gradient) * shade,
+                    lerp(style.base[0], style.tip[0], t) * shade,
+                    lerp(style.base[1], style.tip[1], t) * shade,
+                    lerp(style.base[2], style.tip[2], t) * shade,
                 ];
                 let srgb = linear.map(linear_to_srgb_byte);
                 for x in 0..size {
@@ -650,6 +757,99 @@ impl VegetationCard {
 }
 
 impl Default for VegetationCard {
+    fn default() -> Self {
+        Self::generate()
+    }
+}
+
+/// A 2x2 atlas of the [`GRASS_CARD_VARIANTS`] cards.
+///
+/// The atlas keeps the single `texture_2d<f32>` binding (no layout change) and
+/// still gives every variant its own clean mip chain: level `L` is a
+/// `(2 * card_extent)` square with one variant per quadrant. Cards carry wide
+/// transparent margins, so linear filtering at a quadrant seam only mixes
+/// transparent texels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VegetationCardAtlas {
+    card_size: u32,
+    size: u32,
+    variants: u32,
+    mips: Vec<Vec<u8>>,
+}
+
+impl VegetationCardAtlas {
+    /// Build all variants and pack each mip level into a 2x2 atlas.
+    pub fn generate() -> Self {
+        let cards: Vec<VegetationCard> = (0..GRASS_CARD_VARIANTS)
+            .map(VegetationCard::generate_variant)
+            .collect();
+        let level_count = cards[0].mip_level_count();
+        let size = GRASS_CARD_SIZE * 2;
+        let mut mips = Vec::with_capacity(level_count as usize);
+        for level in 0..level_count {
+            let card_extent = (GRASS_CARD_SIZE >> level).max(1);
+            let atlas_extent = card_extent * 2;
+            let mut atlas = vec![0u8; (atlas_extent * atlas_extent * 4) as usize];
+            for (variant, card) in cards.iter().enumerate() {
+                let col = (variant as u32) % 2;
+                let row = (variant as u32) / 2;
+                let source = card
+                    .mip(level as usize)
+                    .expect("all variants share the same mip count");
+                let row_bytes = (card_extent * 4) as usize;
+                for y in 0..card_extent {
+                    let src_start = (y * card_extent * 4) as usize;
+                    let dst_y = row * card_extent + y;
+                    let dst_x = col * card_extent;
+                    let dst_start = ((dst_y * atlas_extent + dst_x) * 4) as usize;
+                    atlas[dst_start..dst_start + row_bytes]
+                        .copy_from_slice(&source[src_start..src_start + row_bytes]);
+                }
+            }
+            mips.push(atlas);
+        }
+        Self {
+            card_size: GRASS_CARD_SIZE,
+            size,
+            variants: GRASS_CARD_VARIANTS,
+            mips,
+        }
+    }
+
+    /// Side length of the packed atlas (twice the card size).
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+
+    /// Side length of one card inside the atlas.
+    pub fn card_size(&self) -> u32 {
+        self.card_size
+    }
+
+    /// Number of packed card variants.
+    pub fn variants(&self) -> u32 {
+        self.variants
+    }
+
+    pub fn mip_level_count(&self) -> u32 {
+        self.mips.len() as u32
+    }
+
+    pub fn mips(&self) -> &[Vec<u8>] {
+        &self.mips
+    }
+
+    pub fn mip(&self, level: usize) -> Option<&[u8]> {
+        self.mips.get(level).map(Vec::as_slice)
+    }
+
+    /// Full-resolution atlas pixels.
+    pub fn rgba8(&self) -> &[u8] {
+        &self.mips[0]
+    }
+}
+
+impl Default for VegetationCardAtlas {
     fn default() -> Self {
         Self::generate()
     }
@@ -743,6 +943,44 @@ const SALT_VARIATION: u64 = 0x06;
 const SALT_PHASE: u64 = 0x07;
 const SALT_DISTANCE: u64 = 0x08;
 const SALT_ACCEPT: u64 = 0x09;
+const SALT_VARIANT: u64 = 0x0A;
+const SALT_CLUMP_KEEP: u64 = 0x0B;
+const SALT_CLUMP_SIBLING: u64 = 0x0C;
+const SALT_SIBLING_HASH: u64 = 0x0D;
+const SALT_SIBLING_SIZE: u64 = 0x0E;
+
+/// Stable card variant for one candidate hash.
+pub fn vegetation_variant(hash: u64) -> u32 {
+    let unit = hash_unit(hash, SALT_VARIANT);
+    ((unit * GRASS_CARD_VARIANTS as f32) as u32).min(GRASS_CARD_VARIANTS - 1)
+}
+
+/// Pack the card variant and the per-instance hue variation into the single
+/// `transform.w` slot without changing the 32-byte instance layout.
+///
+/// The high-level value stays in `0..1`. The shader recovers
+/// `variant = floor(value * variants)` and `hue = fract(value * variants)`.
+pub fn vegetation_appearance(variant: u32, variation: f32) -> f32 {
+    let variant = variant.min(GRASS_CARD_VARIANTS - 1) as f32;
+    let variation = if variation.is_finite() {
+        variation.clamp(0.0, 1.0 - f32::EPSILON)
+    } else {
+        0.0
+    };
+    ((variant + variation) / GRASS_CARD_VARIANTS as f32).min(1.0 - f32::EPSILON)
+}
+
+/// Decode [`vegetation_appearance`] into `(variant, hue)`.
+pub fn decode_vegetation_appearance(appearance: f32) -> (u32, f32) {
+    let value = if appearance.is_finite() {
+        appearance.clamp(0.0, 1.0 - f32::EPSILON)
+    } else {
+        0.0
+    };
+    let scaled = value * GRASS_CARD_VARIANTS as f32;
+    let variant = (scaled.floor() as u32).min(GRASS_CARD_VARIANTS - 1);
+    (variant, (scaled - variant as f32).clamp(0.0, 1.0))
+}
 
 /// Placement counts for debugging and tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -800,7 +1038,8 @@ struct CachedVegetationCell {
     yaw: f32,
     height: f32,
     width: f32,
-    variation: f32,
+    /// Packed variant + hue (see [`vegetation_appearance`]).
+    appearance: f32,
     phase: f32,
     accept_roll: f32,
     reject: CachedReject,
@@ -833,8 +1072,9 @@ impl VegetationCellCache {
         self.rebuilds
     }
 
-    /// Number of cached near-field cells, including cells that were rejected
-    /// for slope or world bounds so their counters stay deterministic.
+    /// Number of resident near-field tufts, including cells that were rejected
+    /// for slope or world bounds (so their counters stay deterministic) and
+    /// siblings added by the clump mask.
     pub fn len(&self) -> usize {
         self.cells.len()
     }
@@ -910,49 +1150,53 @@ impl VegetationCellCache {
                 if dx * dx + dz * dz > radius_squared {
                     continue;
                 }
-                let x = x as f32;
-                let z = z as f32;
-                let mut cached = CachedVegetationCell {
-                    x,
-                    y: 0.0,
-                    z,
-                    yaw: 0.0,
-                    height: 0.0,
-                    width: 0.0,
-                    variation: 0.0,
-                    phase: 0.0,
-                    accept_roll: hash_unit(hash, SALT_ACCEPT),
-                    reject: CachedReject::OutOfWorld,
-                };
-                let Some(sample) = terrain.sample_at(x, z) else {
-                    cells.push(cached);
-                    continue;
-                };
-                let Some(normal) = terrain.normal_at(x, z) else {
-                    cells.push(cached);
-                    continue;
-                };
-                if normal.y < VEGETATION_MIN_NORMAL_Y {
-                    cached.reject = CachedReject::Slope;
-                    cells.push(cached);
+                // Low-frequency clump mask: thin the gaps, then add a nearby
+                // sibling in dense patches. Expected density stays close to the
+                // configured near density, but spacing is no longer uniform.
+                let clump_hash = clump_hash(cell_x, cell_z);
+                let clump = hash_unit(clump_hash, SALT_CLUMP_KEEP);
+                let keep_roll = hash_unit(hash, SALT_CLUMP_KEEP);
+                let sibling_roll = hash_unit(hash, SALT_CLUMP_SIBLING);
+                if clump < 0.30 && keep_roll < 0.58 {
                     continue;
                 }
-                cached.y = sample * height_scale;
-                cached.yaw = hash_unit(hash, SALT_YAW) * std::f32::consts::TAU;
-                cached.height = lerp(
-                    settings.min_height,
-                    settings.max_height,
-                    hash_unit(hash, SALT_HEIGHT),
+                let base = build_cached_cell(
+                    terrain,
+                    x as f32,
+                    z as f32,
+                    hash,
+                    settings,
+                    height_scale,
+                    1.0,
                 );
-                cached.width = lerp(
-                    settings.min_width,
-                    settings.max_width,
-                    hash_unit(hash, SALT_WIDTH),
-                );
-                cached.variation = hash_unit(hash, SALT_VARIATION);
-                cached.phase = hash_unit(hash, SALT_PHASE) * std::f32::consts::TAU;
-                cached.reject = CachedReject::None;
-                cells.push(cached);
+                cells.push(base);
+
+                if clump > 0.62 && sibling_roll < 0.55 {
+                    let sibling_hash = mix64(hash ^ SALT_SIBLING_HASH);
+                    let angle =
+                        f64::from(hash_unit(sibling_hash, SALT_PHASE)) * std::f64::consts::TAU;
+                    let offset =
+                        cell_f64 * (0.16 + 0.30 * f64::from(hash_unit(sibling_hash, SALT_WIDTH)));
+                    let sibling_x = x + angle.cos() * offset;
+                    let sibling_z = z + angle.sin() * offset;
+                    let sx = sibling_x - center_x;
+                    let sz = sibling_z - center_z;
+                    if sx * sx + sz * sz > radius_squared {
+                        continue;
+                    }
+                    let sibling = build_cached_cell(
+                        terrain,
+                        sibling_x as f32,
+                        sibling_z as f32,
+                        sibling_hash,
+                        settings,
+                        height_scale,
+                        0.82 + 0.18 * hash_unit(sibling_hash, SALT_SIBLING_SIZE),
+                    );
+                    if sibling.reject == CachedReject::None {
+                        cells.push(sibling);
+                    }
+                }
             }
         }
 
@@ -972,6 +1216,72 @@ fn cell_hash(cell_x: i64, cell_z: i64) -> u64 {
         (cell_x >> 32) as u32,
         (cell_z >> 32) as u32,
     )
+}
+
+fn clump_hash(cell_x: i64, cell_z: i64) -> u64 {
+    cell_hash(
+        cell_x.div_euclid(GRASS_CLUMP_CELLS),
+        cell_z.div_euclid(GRASS_CLUMP_CELLS),
+    )
+}
+
+/// Sample one near-field tuft at a world position. `size_scale` lets a clump
+/// sibling be slightly younger/smaller without changing any setting.
+fn build_cached_cell(
+    terrain: &Terrain,
+    x: f32,
+    z: f32,
+    hash: u64,
+    settings: &VegetationSettings,
+    height_scale: f32,
+    size_scale: f32,
+) -> CachedVegetationCell {
+    let mut cached = CachedVegetationCell {
+        x,
+        y: 0.0,
+        z,
+        yaw: 0.0,
+        height: 0.0,
+        width: 0.0,
+        appearance: 0.0,
+        phase: 0.0,
+        accept_roll: hash_unit(hash, SALT_ACCEPT),
+        reject: CachedReject::OutOfWorld,
+    };
+    let Some(sample) = terrain.sample_at(x, z) else {
+        return cached;
+    };
+    let Some(normal) = terrain.normal_at(x, z) else {
+        return cached;
+    };
+    if normal.y < VEGETATION_MIN_NORMAL_Y {
+        cached.reject = CachedReject::Slope;
+        return cached;
+    }
+    let size_scale = if size_scale.is_finite() {
+        size_scale.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    cached.y = sample * height_scale;
+    cached.yaw = hash_unit(hash, SALT_YAW) * std::f32::consts::TAU;
+    cached.height = (lerp(
+        settings.min_height,
+        settings.max_height,
+        hash_unit(hash, SALT_HEIGHT),
+    ) * size_scale)
+        .clamp(settings.min_height, settings.max_height);
+    cached.width = (lerp(
+        settings.min_width,
+        settings.max_width,
+        hash_unit(hash, SALT_WIDTH),
+    ) * size_scale)
+        .clamp(settings.min_width, settings.max_width);
+    cached.appearance =
+        vegetation_appearance(vegetation_variant(hash), hash_unit(hash, SALT_VARIATION));
+    cached.phase = hash_unit(hash, SALT_PHASE) * std::f32::consts::TAU;
+    cached.reject = CachedReject::None;
+    cached
 }
 
 /// Cell size that keeps the near-field square below
@@ -1127,7 +1437,7 @@ pub fn place_vegetation_with_cache(
                     cell.yaw,
                     cell.height * scale,
                     cell.width * scale,
-                    cell.variation,
+                    cell.appearance,
                 ],
             },
         });
@@ -1188,7 +1498,10 @@ pub fn place_vegetation_with_cache(
                     settings.max_width,
                     hash_unit(hash, SALT_WIDTH),
                 ) * scale;
-                let variation = hash_unit(hash, SALT_VARIATION);
+                let appearance = vegetation_appearance(
+                    vegetation_variant(hash),
+                    hash_unit(hash, SALT_VARIATION),
+                );
                 let phase = hash_unit(hash, SALT_PHASE) * std::f32::consts::TAU;
                 candidates.push(VegetationCandidate {
                     distance,
@@ -1196,7 +1509,7 @@ pub fn place_vegetation_with_cache(
                     near: false,
                     instance: VegetationInstance {
                         position: [relative[0], relative[1], relative[2], phase],
-                        transform: [yaw, height, width, variation],
+                        transform: [yaw, height, width, appearance],
                     },
                 });
                 ordinal = ordinal.wrapping_add(1);
@@ -1255,7 +1568,8 @@ pub struct VegetationUniform {
     pub params: [f32; 4],
     /// Linear RGB distance-fog colour, `w` unused.
     pub fog_color: [f32; 4],
-    /// `x` fog density, `y` height falloff, `z`/`w` reserved.
+    /// `x` fog density, `y` height falloff, `z` leaf/card lighting detail
+    /// strength, `w` reserved.
     pub fog_params: [f32; 4],
 }
 
@@ -1307,7 +1621,12 @@ impl VegetationUniform {
                 settings.alpha_cutoff,
             ],
             fog_color: color4(fog_color),
-            fog_params: [settings.fog_density, settings.fog_height_falloff, 0.0, 0.0],
+            fog_params: [
+                settings.fog_density,
+                settings.fog_height_falloff,
+                settings.leaf_detail,
+                0.0,
+            ],
         }
     }
 
@@ -1478,24 +1797,24 @@ pub(crate) fn create_vegetation_shadow_pipeline(
 fn create_grass_card_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    card: &VegetationCard,
+    atlas: &VegetationCardAtlas,
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("oncraft-vegetation-card"),
+        label: Some("oncraft-vegetation-card-atlas"),
         size: wgpu::Extent3d {
-            width: card.size(),
-            height: card.size(),
+            width: atlas.size(),
+            height: atlas.size(),
             depth_or_array_layers: 1,
         },
-        mip_level_count: card.mip_level_count().max(1),
+        mip_level_count: atlas.mip_level_count().max(1),
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let mut width = card.size();
-    for (level, bytes) in card.mips().iter().enumerate() {
+    let mut width = atlas.size();
+    for (level, bytes) in atlas.mips().iter().enumerate() {
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
@@ -1595,7 +1914,7 @@ impl VegetationRenderer {
                 },
             ],
         });
-        let card = VegetationCard::generate();
+        let card = VegetationCardAtlas::generate();
         let (card_texture, card_view) = create_grass_card_texture(device, queue, &card);
         let card_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("oncraft-vegetation-card-sampler"),
@@ -2189,6 +2508,7 @@ mod tests {
             alpha_cutoff: f32::NAN,
             wind_strength: f32::INFINITY,
             color_variation: 9.0,
+            leaf_detail: f32::NAN,
             fog_density: -1.0,
             fog_height_falloff: f32::NAN,
             base_color: [f32::NAN, -2.0, 1.0],
@@ -2232,6 +2552,10 @@ mod tests {
         );
         assert!(sanitized.wind_strength.is_finite());
         assert_eq!(1.0, sanitized.color_variation);
+        assert_eq!(
+            VegetationSettings::default().leaf_detail,
+            sanitized.leaf_detail
+        );
         assert_eq!(0.0, sanitized.fog_density);
         assert!(sanitized.fog_height_falloff.is_finite());
         assert_eq!(
@@ -2370,6 +2694,256 @@ mod tests {
         }
         assert!(card.mip(0).is_some());
         assert!(card.mip(card.mips().len()).is_none());
+    }
+
+    #[test]
+    fn grass_card_variants_are_deterministic_distinct_and_alpha_shaped() {
+        assert_eq!(4, GRASS_CARD_VARIANTS);
+        assert_eq!(4, GRASS_CARD_VARIANT_BLADES.len());
+        let size = GRASS_CARD_SIZE;
+        let total = (size * size) as usize;
+        let mut cards = Vec::new();
+        let mut means = Vec::new();
+
+        for variant in 0..GRASS_CARD_VARIANTS {
+            let card = VegetationCard::generate_variant(variant);
+            assert_eq!(
+                card,
+                VegetationCard::generate_variant(variant),
+                "variant {variant} must be deterministic"
+            );
+            assert_eq!(size, card.size());
+            assert_eq!(8, card.mip_level_count());
+            let pixels = card.rgba8();
+            let alpha = |x: u32, y: u32| pixels[((y * size + x) * 4 + 3) as usize];
+            // Wide transparent margins keep atlas quadrants clean and make the
+            // silhouette read as blades rather than a square tile.
+            for x in [0, size / 2, size - 1] {
+                assert_eq!(0, alpha(x, 0), "variant {variant} top edge x={x}");
+                assert_eq!(0, alpha(x, size - 1), "variant {variant} bottom edge x={x}");
+            }
+            for y in [0, size / 4, size / 2, 3 * size / 4, size - 1] {
+                assert_eq!(0, alpha(0, y), "variant {variant} left edge y={y}");
+                assert_eq!(0, alpha(size - 1, y), "variant {variant} right edge y={y}");
+            }
+
+            let opaque_rows = |start: u32, end: u32| {
+                (start..end)
+                    .map(|y| (0..size).filter(|x| alpha(*x, y) >= 128).count())
+                    .sum::<usize>()
+            };
+            let opaque = opaque_rows(0, size);
+            assert!(
+                opaque > total / 20,
+                "variant {variant} needs visible coverage: {opaque}/{total}"
+            );
+            assert!(
+                opaque < total * 3 / 5,
+                "variant {variant} needs sky between blades: {opaque}/{total}"
+            );
+            // Roots occupy more of the card than the thin tips.
+            let base = opaque_rows(0, size / 8);
+            let tips = opaque_rows(7 * size / 8, size);
+            assert!(
+                base > tips,
+                "variant {variant} must be rooted at v=0: base {base}, tips {tips}"
+            );
+
+            let mut mean = [0f32; 3];
+            let mut count = 0usize;
+            for pixel in pixels.as_chunks::<4>().0 {
+                if pixel[3] >= 128 {
+                    mean[0] += f32::from(pixel[0]);
+                    mean[1] += f32::from(pixel[1]);
+                    mean[2] += f32::from(pixel[2]);
+                    count += 1;
+                }
+            }
+            assert!(count > 0);
+            means.push(mean.map(|channel| channel / count as f32));
+            cards.push(card);
+        }
+
+        for left in 0..cards.len() {
+            for right in left + 1..cards.len() {
+                assert_ne!(
+                    cards[left].rgba8(),
+                    cards[right].rgba8(),
+                    "variants {left} and {right} must not be identical"
+                );
+                let distance = (0..3)
+                    .map(|channel| (means[left][channel] - means[right][channel]).abs())
+                    .sum::<f32>();
+                assert!(
+                    distance > 3.0,
+                    "variants {left} and {right} need different hues: {distance}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn grass_card_atlas_packs_all_variants_with_clean_mips() {
+        let atlas = VegetationCardAtlas::generate();
+        assert_eq!(GRASS_CARD_ATLAS_SIZE, atlas.size());
+        assert_eq!(GRASS_CARD_SIZE, atlas.card_size());
+        assert_eq!(GRASS_CARD_VARIANTS, atlas.variants());
+        assert_eq!(8, atlas.mip_level_count());
+        assert_eq!(atlas, VegetationCardAtlas::generate());
+        let total = (GRASS_CARD_ATLAS_SIZE * GRASS_CARD_ATLAS_SIZE) as usize;
+        assert_eq!(total * 4, atlas.rgba8().len());
+
+        for (level, mip) in atlas.mips().iter().enumerate() {
+            let extent = (GRASS_CARD_ATLAS_SIZE >> level).max(1);
+            assert_eq!((extent * extent * 4) as usize, mip.len());
+        }
+        for variant in 0..GRASS_CARD_VARIANTS {
+            let col = variant % 2;
+            let row = variant / 2;
+            let mut opaque = 0usize;
+            for y in 0..GRASS_CARD_SIZE {
+                for x in 0..GRASS_CARD_SIZE {
+                    let atlas_x = col * GRASS_CARD_SIZE + x;
+                    let atlas_y = row * GRASS_CARD_SIZE + y;
+                    let offset = ((atlas_y * GRASS_CARD_ATLAS_SIZE + atlas_x) * 4 + 3) as usize;
+                    if atlas.rgba8()[offset] >= 128 {
+                        opaque += 1;
+                    }
+                }
+            }
+            assert!(
+                opaque > (GRASS_CARD_SIZE * GRASS_CARD_SIZE / 20) as usize,
+                "atlas quadrant {variant} lost coverage"
+            );
+        }
+        // Every 1x1 quadrant of the final 2x2 mip still carries coverage.
+        let last = atlas.mip(atlas.mips().len() - 1).expect("final mip");
+        assert_eq!(2 * 2 * 4, last.len());
+        assert!(last.as_chunks::<4>().0.iter().all(|pixel| pixel[3] > 0));
+    }
+
+    #[test]
+    fn card_variant_and_hue_variation_are_stable_and_bounded() {
+        let mut seen = [0usize; GRASS_CARD_VARIANTS as usize];
+        for index in 0..4_096u32 {
+            let hash = vegetation_hash(11, 29, 2, index);
+            let variant = vegetation_variant(hash);
+            assert_eq!(variant, vegetation_variant(hash));
+            assert!(variant < GRASS_CARD_VARIANTS);
+            seen[variant as usize] += 1;
+            let appearance = vegetation_appearance(variant, 0.37);
+            assert!((0.0..1.0).contains(&appearance));
+            let (decoded_variant, hue) = decode_vegetation_appearance(appearance);
+            assert_eq!(variant, decoded_variant);
+            assert!((hue - 0.37).abs() < 1e-5, "decoded hue {hue}");
+        }
+        assert!(
+            seen.iter().all(|count| *count > 0),
+            "all variants must be reachable: {seen:?}"
+        );
+
+        // Non-finite inputs never escape the documented range.
+        assert_eq!((0, 0.0), decode_vegetation_appearance(f32::NAN));
+        let (variant, hue) = decode_vegetation_appearance(4.0);
+        assert_eq!(GRASS_CARD_VARIANTS - 1, variant);
+        assert!(hue > 0.999);
+        assert!((0.0..1.0).contains(&vegetation_appearance(GRASS_CARD_VARIANTS - 1, 1.0)));
+        assert_eq!(0.0, vegetation_appearance(0, f32::NAN));
+    }
+
+    #[test]
+    fn placements_use_all_variants_with_varied_sizes_and_hues() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let settings = VegetationSettings {
+            near_radius: 30.0,
+            near_density: 1.0,
+            tufts_per_chunk: 0,
+            far_density: 0.0,
+            max_instances: 8_192,
+            ..enabled()
+        };
+        let camera = [0.0, 50.0, 0.0];
+        let placement = place_vegetation(&terrain, &plans, camera, settings);
+        assert!(!placement.instances.is_empty());
+        assert_eq!(0, placement.stats.far_instances);
+
+        let mut variants = [0usize; GRASS_CARD_VARIANTS as usize];
+        let mut heights = Vec::new();
+        let mut widths = Vec::new();
+        let mut hues = Vec::new();
+        for instance in &placement.instances {
+            let (variant, hue) = decode_vegetation_appearance(instance.transform[3]);
+            variants[variant as usize] += 1;
+            assert!((0.0..1.0).contains(&instance.transform[3]));
+            assert!((0.0..std::f32::consts::TAU).contains(&instance.transform[0]));
+            assert!(instance.transform[1] >= settings.min_height - 1e-3);
+            assert!(instance.transform[1] <= settings.max_height + 1e-3);
+            assert!(instance.transform[2] >= settings.min_width - 1e-3);
+            assert!(instance.transform[2] <= settings.max_width + 1e-3);
+            heights.push(instance.transform[1]);
+            widths.push(instance.transform[2]);
+            hues.push(hue);
+        }
+        assert!(
+            variants.iter().all(|count| *count > 0),
+            "every card variant should appear: {variants:?}"
+        );
+        let span = |values: &[f32]| {
+            values.iter().copied().fold(f32::INFINITY, f32::min)
+                ..=values.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+        };
+        assert!(span(&heights).end() - span(&heights).start() > 0.2);
+        assert!(span(&widths).end() - span(&widths).start() > 0.2);
+        assert!(span(&hues).end() - span(&hues).start() > 0.5);
+    }
+
+    #[test]
+    fn near_field_clumps_break_uniform_spacing_deterministically() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let settings = VegetationSettings {
+            near_radius: 22.0,
+            near_density: 1.0,
+            tufts_per_chunk: 0,
+            far_density: 0.0,
+            ..enabled()
+        };
+        let camera = [0.0, 50.0, 0.0];
+        let mut cache = VegetationCellCache::default();
+        let placement = place_vegetation_with_cache(&terrain, &plans, camera, settings, &mut cache);
+        assert!(!placement.instances.is_empty());
+        assert_eq!(1, cache.rebuilds());
+        let cells = cache.cells();
+        assert!(cells.len() > 1);
+
+        // Sibling tufts sit inside one clump cell radius. Count close pairs to
+        // show spacing is clumped rather than a uniform lattice.
+        let cell_size = cache.cell_size();
+        let mut close_pairs = 0usize;
+        for left in 0..cells.len() {
+            for right in left + 1..cells.len() {
+                let dx = cells[left].x - cells[right].x;
+                let dz = cells[left].z - cells[right].z;
+                if dx * dx + dz * dz < (cell_size * 0.5) * (cell_size * 0.5) {
+                    close_pairs += 1;
+                }
+            }
+        }
+        assert!(
+            close_pairs > cells.len() / 50,
+            "clump siblings must create close pairs: {close_pairs} of {} cells",
+            cells.len()
+        );
+
+        let repeated = place_vegetation_with_cache(
+            &terrain,
+            &plans,
+            camera,
+            settings,
+            &mut VegetationCellCache::default(),
+        );
+        assert_eq!(placement, repeated);
     }
 
     #[test]

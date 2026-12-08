@@ -934,11 +934,13 @@ impl WindowApp {
                     // how long WARP needs to compile shaders and present.
                     eprintln!("window: first frame presented");
                 }
-                let gpu_ms = if timings.gpu_pass_ms.is_empty() {
-                    None
-                } else {
-                    Some(timings.gpu_pass_ms.values().sum())
-                };
+                let gpu_ms = timings.gpu_total_ms.or_else(|| {
+                    if timings.gpu_pass_ms.is_empty() {
+                        None
+                    } else {
+                        Some(timings.gpu_pass_ms.values().sum())
+                    }
+                });
                 let snapshot = self
                     .benchmark
                     .as_mut()

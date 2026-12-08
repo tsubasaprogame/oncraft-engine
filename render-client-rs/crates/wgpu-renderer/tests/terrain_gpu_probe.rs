@@ -19,9 +19,10 @@ use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    CsmSettings, DirectionalLight, HdrPostSettings, IblSettings, NativeBackend, RendererOptions,
-    TerrainFrame, TerrainNormalMaps, TerrainShadowCamera, TerrainTextures, VegetationSettings,
-    WaterSettings, WgpuRenderer,
+    decode_vegetation_appearance, place_vegetation, CsmSettings, DirectionalLight, HdrPostSettings,
+    IblSettings, NativeBackend, RendererOptions, TerrainFrame, TerrainNormalMaps,
+    TerrainShadowCamera, TerrainTextures, VegetationCardAtlas, VegetationSettings, WaterSettings,
+    WgpuRenderer, GRASS_CARD_VARIANTS,
 };
 
 const WIDTH: u32 = 640;
@@ -435,6 +436,7 @@ fn vegetation_settings() -> VegetationSettings {
         alpha_cutoff: 0.35,
         wind_strength: 0.4,
         color_variation: 0.35,
+        leaf_detail: 0.55,
         fog_density: 0.0002,
         fog_height_falloff: 0.0009,
         base_color: [0.035, 0.11, 0.025],
@@ -791,9 +793,299 @@ fn terrain_vegetation_lod_changes_distance_and_reuses_near_cells() {
     );
 }
 
-/// Flat 4 km ground for vegetation-shadow probes: a flat sheet has no terrain
-/// self-shadow, so any shadowed pixel difference against the same vegetated
-/// frame with shadows off comes from the grass casters.
+/// Cardinality and coverage per 2x2 atlas quadrant. A square-tile card would
+/// have near-full coverage with almost no variation between variants.
+fn card_coverage_stats() -> (Vec<f32>, f32) {
+    let atlas = VegetationCardAtlas::generate();
+    let card = atlas.card_size();
+    let mut coverage = Vec::new();
+    for variant in 0..GRASS_CARD_VARIANTS {
+        let col = variant % 2;
+        let row = variant / 2;
+        let mut opaque = 0usize;
+        for y in 0..card {
+            for x in 0..card {
+                let ax = col * card + x;
+                let ay = row * card + y;
+                let offset = ((ay * atlas.size() + ax) * 4 + 3) as usize;
+                if atlas.rgba8()[offset] >= 128 {
+                    opaque += 1;
+                }
+            }
+        }
+        coverage.push(opaque as f32 / (card * card) as f32);
+    }
+    let mean = coverage.iter().sum::<f32>() / coverage.len() as f32;
+    let variance = coverage
+        .iter()
+        .map(|value| (value - mean) * (value - mean))
+        .sum::<f32>()
+        / coverage.len() as f32;
+    (coverage, variance.sqrt() / mean.max(1e-4))
+}
+
+/// Fraction of changed pixels whose vegetation pixel is green-dominant, plus
+/// the standard deviation of red-minus-green in that set. Using the absolute
+/// pixel (not only the delta) works for dark blades that occlude a brighter
+/// terrain base.
+fn grass_colour_metrics(
+    terrain_only: &[u8],
+    vegetation: &[u8],
+    threshold: i32,
+) -> (usize, f64, f64) {
+    let mut changed = 0usize;
+    let mut green = 0usize;
+    let mut hue_sum = 0f64;
+    let mut hue_sq = 0f64;
+    for (left, right) in terrain_only
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(vegetation.as_chunks::<4>().0)
+    {
+        let difference = (0..3)
+            .map(|channel| (i32::from(left[channel]) - i32::from(right[channel])).abs())
+            .sum::<i32>();
+        if difference <= threshold {
+            continue;
+        }
+        changed += 1;
+        let red = i32::from(right[0]);
+        let green_channel = i32::from(right[1]);
+        let blue = i32::from(right[2]);
+        if green_channel > red + 2 && green_channel > blue + 2 {
+            green += 1;
+            let hue = f64::from(right[0]) - f64::from(right[1]);
+            hue_sum += hue;
+            hue_sq += hue * hue;
+        }
+    }
+    if green == 0 {
+        return (changed, 0.0, 0.0);
+    }
+    let mean = hue_sum / green as f64;
+    let variance = (hue_sq / green as f64 - mean * mean).max(0.0);
+    (changed, green as f64 / changed as f64, variance.sqrt())
+}
+
+/// Low-camera probe for the natural-grass slice: card variants and per-instance
+/// hue/size variation must produce visible coverage with grass-coloured gaps,
+/// the atlas must keep blade-like (not square) alpha coverage, and the existing
+/// HDR/empty/default/16 km invariants must stay intact.
+#[test]
+#[ignore]
+fn terrain_vegetation_variants_look_natural_at_low_camera() {
+    use oncraft_wgpu_renderer::terrain_render::TerrainLodState;
+
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    // Atlas metric: all four variants keep thin-blade coverage in a sane band
+    // and differ enough that the atlas is not one repeated square card.
+    let (coverage, coverage_cv) = card_coverage_stats();
+    println!("grass card coverage: {coverage:?}, variation cv: {coverage_cv:.4}");
+    assert_eq!(GRASS_CARD_VARIANTS as usize, coverage.len());
+    assert!(
+        coverage.iter().all(|value| (0.08..0.60).contains(value)),
+        "each variant must keep blade coverage: {coverage:?}"
+    );
+    assert!(
+        coverage_cv > 0.05,
+        "variants must differ in silhouette/coverage: cv {coverage_cv:.4}"
+    );
+
+    let terrain = wave_terrain();
+    let ground = terrain
+        .sample_at(0.0, 250.0)
+        .expect("camera above the world")
+        * terrain.config().height_scale;
+    // Close to the blades (~1.2 m eye height) so individual cards, not a
+    // distant tint, fill the lower frame.
+    let camera = Vec3::new(0.0, ground + 1.2, 250.0);
+    let target = Vec3::new(0.0, ground + 0.35, 150.0);
+    let view_proj = relative_view(target - camera);
+    let plain = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera.x),
+            f64::from(camera.y),
+            f64::from(camera.z),
+        ],
+        view_proj,
+        LodCamera::new(camera),
+    )
+    .with_max_chunks(64);
+    let settings = vegetation_settings();
+    let vegetated = plain.clone().with_vegetation(settings);
+
+    // The GPU draws the same nearest-first list; inspect it to prove every card
+    // variant and the per-instance hue range reach the frame.
+    let plans = TerrainLodState::new().plan(&plain);
+    let placement = place_vegetation(
+        &terrain,
+        &plans,
+        [
+            f64::from(camera.x),
+            f64::from(camera.y),
+            f64::from(camera.z),
+        ],
+        settings,
+    );
+    assert!(
+        placement.instances.len() > 1_000,
+        "low camera needs dense near grass: {}",
+        placement.instances.len()
+    );
+    let mut variants = [0usize; GRASS_CARD_VARIANTS as usize];
+    let mut hue_min = f32::INFINITY;
+    let mut hue_max = f32::NEG_INFINITY;
+    for instance in &placement.instances {
+        let (variant, hue) = decode_vegetation_appearance(instance.transform[3]);
+        variants[variant as usize] += 1;
+        hue_min = hue_min.min(hue);
+        hue_max = hue_max.max(hue);
+    }
+    println!(
+        "low-camera instances: {}, variants: {variants:?}, hue span: {:.3}",
+        placement.instances.len(),
+        hue_max - hue_min
+    );
+    assert!(
+        variants.iter().all(|count| *count > 0),
+        "all card variants must be visible: {variants:?}"
+    );
+    assert!(
+        hue_max - hue_min > 0.5,
+        "per-instance hue must span the range"
+    );
+
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("terrain frame without vegetation");
+    let terrain_only = renderer
+        .read_offscreen_rgba()
+        .expect("terrain-only readback")
+        .2;
+
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated)
+        .expect("vegetated terrain frame");
+    let with_vegetation = renderer
+        .read_offscreen_rgba()
+        .expect("vegetation readback")
+        .2;
+    let instances = renderer.terrain_vegetation_instances();
+    println!("GPU vegetation instances: {instances}");
+    assert!(instances > 0);
+
+    let changed = changed_pixels(&terrain_only, &with_vegetation, 8);
+    let (metric_changed, green_fraction, hue_std) =
+        grass_colour_metrics(&terrain_only, &with_vegetation, 8);
+    println!(
+        "low-camera vegetation changed: {changed}/{total}, metric {metric_changed}, green {:.3}, hue std {:.3}",
+        green_fraction, hue_std
+    );
+    assert_eq!(changed, metric_changed);
+    assert!(
+        changed > 50_000,
+        "close grass must cover the lower frame, changed {changed}/{total}"
+    );
+    assert!(
+        green_fraction > 0.30,
+        "most vegetation pixels must add green rather than a grey/white tile: {green_fraction:.3}"
+    );
+    assert!(
+        hue_std > 1.0,
+        "per-variant/per-instance hue must vary on screen: {hue_std:.3}"
+    );
+
+    // HDR shares the same instances and stays readable.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &vegetated, HdrPostSettings::default())
+        .expect("HDR vegetated terrain frame");
+    let hdr = renderer.read_offscreen_rgba().expect("HDR readback").2;
+    let non_black = non_black_pixels(&hdr);
+    let blown_out = blown_out_pixels(&hdr);
+    println!("HDR low-camera vegetation non-black: {non_black}/{total}, blown out: {blown_out}");
+    assert!(non_black > total / 4);
+    assert!(blown_out < total / 4);
+
+    // Empty vegetation opens no pass and matches the space baseline.
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated.clone().empty())
+        .expect("empty vegetated terrain frame");
+    let empty = renderer
+        .read_offscreen_rgba()
+        .expect("empty vegetation readback")
+        .2;
+    assert_eq!(
+        baseline, empty,
+        "empty vegetation must not change a single pixel"
+    );
+
+    // Camera-relative terrain precision stays exact at 16 km. Grass is
+    // world-anchored, so this pair intentionally uses terrain-only frames.
+    let large = flat_large_terrain();
+    let direction = Vec3::new(-1.0, -0.28, 0.0);
+    let precision_view = relative_view(direction);
+    let render_precision = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 300.0, 0.0);
+        let frame = TerrainFrame::new(
+            &large,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            precision_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_chunks(128);
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("precision terrain frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("precision readback")
+            .2
+    };
+    let near_camera = render_precision(&mut renderer, -256.0);
+    let far_camera = render_precision(&mut renderer, 15_616.0);
+    let precision_changed = changed_pixels(&near_camera, &far_camera, 2);
+    println!("camera-relative 16 km changed pixels: {precision_changed}");
+    assert_eq!(0, precision_changed);
+
+    // The default sRGB space path after vegetation frames is byte-identical.
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default path must stay identical after low-camera vegetation"
+    );
+}
+
 fn flat_shadow_terrain() -> Terrain {
     let mut config = TerrainConfig::new(4096.0, 16, 16, 100.0, 3).unwrap();
     config.base_segments = 4;
@@ -826,6 +1118,7 @@ fn tall_shadow_vegetation() -> VegetationSettings {
         alpha_cutoff: 0.35,
         wind_strength: 0.0,
         color_variation: 0.25,
+        leaf_detail: 0.55,
         fog_density: 0.0,
         fog_height_falloff: 0.0,
         base_color: [0.035, 0.11, 0.025],
