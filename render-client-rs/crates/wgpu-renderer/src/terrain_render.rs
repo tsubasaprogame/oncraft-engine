@@ -425,8 +425,8 @@ impl Default for TerrainFrameUniform {
 /// Group-1 uniform shared by the terrain colour shader.
 ///
 /// Four `vec4` rows per matrix (256 bytes), the split vector at 256, the camera
-/// forward axis at 272 and `(texel_uv, depth_bias, reserved, cascade_count)` at
-/// 288. The total is 304 bytes and 16-byte aligned.
+/// forward axis at 272 and `(texel_uv, depth_bias, shadow_strength,
+/// cascade_count)` at 288. The total is 304 bytes and 16-byte aligned.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct TerrainShadowUniform {
@@ -437,7 +437,8 @@ pub struct TerrainShadowUniform {
     pub cascade_splits: [f32; 4],
     /// Unit camera forward in camera-relative space, `w` unused.
     pub forward: [f32; 4],
-    /// `x` texel UV, `y` compare bias, `z` reserved, `w` active cascade count.
+    /// `x` texel UV, `y` compare bias, `z` shadow strength, `w` active cascade
+    /// count.
     pub params: [f32; 4],
 }
 
@@ -448,7 +449,12 @@ impl TerrainShadowUniform {
             light_view_proj: csm.light_view_proj.map(|matrix| matrix.to_cols_array_2d()),
             cascade_splits: csm.splits,
             forward: [forward.x, forward.y, forward.z, 0.0],
-            params: [csm.texel_uv, csm.depth_bias, 0.0, csm.cascade_count as f32],
+            params: [
+                csm.texel_uv,
+                csm.depth_bias,
+                csm.shadow_strength,
+                csm.cascade_count as f32,
+            ],
         }
     }
 }
@@ -462,7 +468,7 @@ impl Default for TerrainShadowUniform {
             params: [
                 1.0 / DEFAULT_SHADOW_RESOLUTION as f32,
                 DEFAULT_DEPTH_BIAS,
-                0.0,
+                1.0,
                 0.0,
             ],
         }
@@ -1828,7 +1834,7 @@ impl TerrainShadowGpu {
             // The alpha-tested fragment stage discards transparent texels; the
             // instance buffer is the colour-pass buffer (same layout, same wind
             // and LOD packing), so nothing is uploaded twice.
-            if vegetation.active() && vegetation.instance_count() > 0 {
+            if vegetation.active() && vegetation.caster_count() > 0 {
                 pass.set_pipeline(&self.vegetation_pipeline);
                 pass.set_bind_group(0, vegetation.bind_group(), &[]);
                 pass.set_bind_group(1, bind_group, &[]);
@@ -1841,7 +1847,7 @@ impl TerrainShadowGpu {
                 pass.draw_indexed(
                     0..crate::vegetation::VEGETATION_INDEX_COUNT as u32,
                     0,
-                    0..vegetation.instance_count() as u32,
+                    0..vegetation.caster_count() as u32,
                 );
             }
         }
@@ -2354,6 +2360,7 @@ impl TerrainRenderer {
         self.lod_state.clear();
         self.shadow_csm = CsmFrame::default();
         self.vegetation.clear();
+        self.vegetation.clear_placement_cache();
         self.water.clear();
     }
 
@@ -2380,6 +2387,21 @@ impl TerrainRenderer {
         self.vegetation.active()
     }
 
+    /// Nearest-first vegetation instances that cast into the shared terrain CSM.
+    pub(crate) fn vegetation_casters(&self) -> usize {
+        self.vegetation.caster_count()
+    }
+
+    /// Number of resident near-field grid rebuilds since renderer creation.
+    pub(crate) fn vegetation_cache_rebuilds(&self) -> u64 {
+        self.vegetation.near_cache_rebuilds()
+    }
+
+    /// Number of rows currently resident in the near-field cell cache.
+    pub(crate) fn vegetation_cache_cells(&self) -> usize {
+        self.vegetation.near_cache_cells()
+    }
+
     /// Whether the last prepared frame will encode a water pass.
     pub(crate) fn water_active(&self) -> bool {
         self.water.active()
@@ -2399,6 +2421,12 @@ impl TerrainRenderer {
     /// Quads per side of the last prepared water grid; `0` when inactive.
     pub(crate) fn water_grid_quads(&self) -> u32 {
         self.water.grid_quads()
+    }
+
+    /// Forget the water group-1 depth binding after the renderer replaced its
+    /// depth texture. The next prepared frame rebinds the new view.
+    pub(crate) fn invalidate_water_depth_binding(&mut self) {
+        self.water.invalidate_depth_binding();
     }
 
     /// Number of GPU terrain texture arrays uploaded since renderer creation.
@@ -2475,6 +2503,7 @@ impl TerrainRenderer {
         queue: &wgpu::Queue,
         frame: &TerrainFrame<'_>,
         elapsed_seconds: f32,
+        depth_view: &wgpu::TextureView,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
         // Group 2 is always bound. A frame without atmosphere writes the
@@ -2515,7 +2544,8 @@ impl TerrainRenderer {
         // Water reuses the same camera/light/atmosphere and the selected
         // non-empty frame. It is independent of the chunk draw list; the
         // non-empty gate above keeps empty terrain frames pixel-identical.
-        self.water.prepare(device, queue, frame, elapsed_seconds);
+        self.water
+            .prepare(device, queue, frame, elapsed_seconds, depth_view);
 
         // Group 3 is always bound. IBL is consumed only by the PBR lighting
         // branch; attaching a bake without the flag restores the zero fallback.
@@ -2992,6 +3022,7 @@ mod tests {
         let csm = frame.shadow_csm_frame().expect("valid cascades");
         let uniform = TerrainShadowUniform::new(&frame.shadow_camera, &csm);
         assert_eq!(4.0, uniform.params[3]);
+        assert_eq!(crate::shadow::DEFAULT_SHADOW_STRENGTH, uniform.params[2]);
         for (packed, matrix) in uniform.light_view_proj.iter().zip(csm.light_view_proj) {
             assert_eq!(matrix.to_cols_array_2d(), *packed);
         }
@@ -3074,6 +3105,7 @@ mod tests {
         let csm = frame.shadow_csm_frame().expect("valid cascades");
         let uniform = TerrainShadowUniform::new(&frame.shadow_camera, &csm);
         assert_eq!(4.0, uniform.params[3]);
+        assert_eq!(crate::shadow::DEFAULT_SHADOW_STRENGTH, uniform.params[2]);
         assert_eq!(
             csm.splits, uniform.cascade_splits,
             "the receiver occupies the same split layout as the terrain shader"
@@ -3111,6 +3143,7 @@ mod tests {
             resolution: 0,
             lambda: f32::NAN,
             depth_bias: -1.0,
+            shadow_strength: f32::NAN,
         });
         assert_eq!(
             Some(CsmSettings {
@@ -3118,6 +3151,7 @@ mod tests {
                 resolution: 16,
                 lambda: crate::shadow::DEFAULT_SPLIT_LAMBDA,
                 depth_bias: 0.0,
+                shadow_strength: crate::shadow::DEFAULT_SHADOW_STRENGTH,
             }),
             sanitized.shadows
         );

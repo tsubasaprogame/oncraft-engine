@@ -1102,6 +1102,7 @@ mod tests {
             splits: [10.0, 20.0, 40.0, 80.0],
             texel_uv: 1.0 / 2048.0,
             depth_bias: 0.002,
+            shadow_strength: 1.0,
             cascade_count: 4,
         };
         let packed = PbrFrameUniform::with_csm(

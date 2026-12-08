@@ -428,7 +428,10 @@ fn vegetation_settings() -> VegetationSettings {
         near_density: 1.0,
         far_density: 0.001,
         density_falloff: 60.0,
+        mid_distance: 70.0,
+        mid_density_scale: 0.65,
         far_scale: 0.6,
+        shadow_caster_distance: 200.0,
         alpha_cutoff: 0.35,
         wind_strength: 0.4,
         color_variation: 0.35,
@@ -604,6 +607,190 @@ fn terrain_vegetation_is_visible_and_keeps_default_paths_identical() {
     assert_eq!(0, renderer.terrain_vegetation_instances());
 }
 
+/// Vegetation LOD/streaming probe: the mid band must visibly remove distant
+/// cards, the near-field cell cache must survive sub-cell camera moves, crossing
+/// a boundary must rebuild it, and empty/default/HDR paths must stay safe.
+#[test]
+#[ignore]
+fn terrain_vegetation_lod_changes_distance_and_reuses_near_cells() {
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = wave_terrain();
+    let ground = terrain
+        .sample_at(0.0, 250.0)
+        .expect("camera above the world")
+        * terrain.config().height_scale;
+    let camera = Vec3::new(0.0, ground + 2.0, 250.0);
+    let target = Vec3::new(0.0, ground + 0.5, 150.0);
+    let view_proj = relative_view(target - camera);
+    let plain = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera.x),
+            f64::from(camera.y),
+            f64::from(camera.z),
+        ],
+        view_proj,
+        LodCamera::new(camera),
+    )
+    .with_max_chunks(64);
+    let settings = vegetation_settings();
+    let vegetated = plain.clone().with_vegetation(settings);
+
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("terrain frame without vegetation");
+    let terrain_only = renderer
+        .read_offscreen_rgba()
+        .expect("terrain-only readback")
+        .2;
+
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated)
+        .expect("vegetated frame");
+    let with_vegetation = renderer
+        .read_offscreen_rgba()
+        .expect("vegetated readback")
+        .2;
+    let instances = renderer.terrain_vegetation_instances();
+    let rebuilds = renderer.terrain_vegetation_cache_rebuilds();
+    let cells = renderer.terrain_vegetation_cache_cells();
+    println!("vegetation LOD instances: {instances}, cache rebuilds: {rebuilds}, cells: {cells}");
+    assert!(instances > 0);
+    assert!(cells > 0);
+    assert_eq!(1, rebuilds);
+
+    // A sub-cell camera move must not regenerate the near grid.
+    let moved_camera = Vec3::new(0.2, ground + 2.0, 250.2);
+    let moved = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(moved_camera.x),
+            f64::from(moved_camera.y),
+            f64::from(moved_camera.z),
+        ],
+        view_proj,
+        LodCamera::new(moved_camera),
+    )
+    .with_max_chunks(64)
+    .with_vegetation(settings);
+    renderer
+        .render_with_terrain(&prepared, &view, &moved)
+        .expect("sub-cell moved vegetated frame");
+    assert_eq!(
+        rebuilds,
+        renderer.terrain_vegetation_cache_rebuilds(),
+        "sub-cell camera move must reuse the near-field cache"
+    );
+    assert_eq!(
+        cells,
+        renderer.terrain_vegetation_cache_cells(),
+        "sub-cell camera move must keep the same resident cells"
+    );
+
+    // Crossing a cell boundary invalidates the near grid exactly once.
+    let crossed = TerrainFrame::new(
+        &terrain,
+        [2.5, f64::from(ground + 2.0), 250.0],
+        view_proj,
+        LodCamera::new(Vec3::new(2.5, ground + 2.0, 250.0)),
+    )
+    .with_max_chunks(64)
+    .with_vegetation(settings);
+    renderer
+        .render_with_terrain(&prepared, &view, &crossed)
+        .expect("cell-crossed vegetated frame");
+    assert!(
+        renderer.terrain_vegetation_cache_rebuilds() > rebuilds,
+        "crossing a near cell boundary must rebuild the cache"
+    );
+
+    // Removing the mid band visibly changes distant grass while keeping one
+    // instanced draw call for the remaining near cards.
+    let lod_off = VegetationSettings {
+        mid_distance: 0.5,
+        mid_density_scale: 0.0,
+        ..settings
+    };
+    let near_only = plain.clone().with_vegetation(lod_off);
+    renderer
+        .render_with_terrain(&prepared, &view, &near_only)
+        .expect("near-band-only vegetated frame");
+    let near_only_pixels = renderer
+        .read_offscreen_rgba()
+        .expect("near-band-only readback")
+        .2;
+    let lod_instances = renderer.terrain_vegetation_instances();
+    let lod_changed = changed_pixels(&with_vegetation, &near_only_pixels, 8);
+    println!(
+        "vegetation LOD instances: full {instances}, mid-off {lod_instances}, changed {lod_changed}/{total}"
+    );
+    assert!(lod_instances < instances);
+    assert!(
+        lod_changed > 1_000,
+        "distance LOD must change visible pixels, changed {lod_changed}"
+    );
+
+    // Empty vegetation stays pixel-identical to the same terrain frame.
+    let empty = plain.clone().with_vegetation(VegetationSettings {
+        max_instances: 0,
+        ..settings
+    });
+    renderer
+        .render_with_terrain(&prepared, &view, &empty)
+        .expect("empty vegetation frame");
+    let empty_pixels = renderer
+        .read_offscreen_rgba()
+        .expect("empty vegetation readback")
+        .2;
+    assert_eq!(
+        terrain_only, empty_pixels,
+        "empty vegetation must not change the terrain frame"
+    );
+    assert!(!renderer.terrain_vegetation_active());
+
+    // HDR shares the same LOD instances and stays readable.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &vegetated, HdrPostSettings::default())
+        .expect("HDR vegetated LOD frame");
+    let hdr = renderer.read_offscreen_rgba().expect("HDR readback").2;
+    let non_black = non_black_pixels(&hdr);
+    let blown_out = blown_out_pixels(&hdr);
+    println!("HDR vegetation LOD non-black: {non_black}/{total}, blown out: {blown_out}");
+    assert!(non_black > total / 4);
+    assert!(blown_out < total / 4);
+
+    // The default sRGB space path is byte-identical after LOD frames.
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default path must stay identical after vegetation LOD frames"
+    );
+}
+
 /// Flat 4 km ground for vegetation-shadow probes: a flat sheet has no terrain
 /// self-shadow, so any shadowed pixel difference against the same vegetated
 /// frame with shadows off comes from the grass casters.
@@ -632,7 +819,10 @@ fn tall_shadow_vegetation() -> VegetationSettings {
         near_density: 2.5,
         far_density: 0.002,
         density_falloff: 45.0,
+        mid_distance: 32.0,
+        mid_density_scale: 0.75,
         far_scale: 0.6,
+        shadow_caster_distance: 70.0,
         alpha_cutoff: 0.35,
         wind_strength: 0.0,
         color_variation: 0.25,
@@ -701,7 +891,15 @@ fn terrain_vegetation_shadows_are_visible_and_keep_default_paths_identical() {
     })
     .with_shadow_camera(shadow_camera);
     let vegetated = base.clone().with_vegetation(tall_shadow_vegetation());
-    let shadowed = vegetated.clone().with_shadows(CsmSettings::default());
+    // The grass caster fills the shared terrain CSM. A partial strength keeps
+    // the long blades readable instead of replacing ~60% of the mean luma; the
+    // caster distance lives in the vegetation settings and limits how far
+    // tufts can write into the map.
+    let shadow_settings = CsmSettings {
+        shadow_strength: 0.3,
+        ..CsmSettings::default()
+    };
+    let shadowed = vegetated.clone().with_shadows(shadow_settings);
 
     // Reference: same vegetation, shadows off.
     renderer
@@ -712,8 +910,11 @@ fn terrain_vegetation_shadows_are_visible_and_keep_default_paths_identical() {
         .expect("vegetated readback")
         .2;
     let instances = renderer.terrain_vegetation_instances();
-    println!("vegetation shadow caster instances: {instances}");
+    let casters = renderer.terrain_vegetation_shadow_casters();
+    println!("vegetation shadow caster instances: {instances}, casters: {casters}");
     assert!(instances > 0, "vegetation must upload caster instances");
+    assert!(casters > 0, "near vegetation must cast");
+    assert!(casters <= instances, "caster count must be a prefix");
     assert_eq!(0, renderer.terrain_shadow_cascades());
 
     // Shadows on: the same instances are casters and the ground/grass darkens.
@@ -768,10 +969,17 @@ fn terrain_vegetation_shadows_are_visible_and_keep_default_paths_identical() {
         before_sum / changed.max(1) as f64,
         after_sum / changed.max(1) as f64
     );
+    let mean_drop = (before_sum - after_sum) / before_sum.max(1.0);
+    println!("vegetation shadow mean luma drop: {:.3}", mean_drop);
     assert!(darker > 800, "vegetation shadows must darken: {darker}");
+    assert_eq!(0, lighter, "vegetation shadows must never brighten pixels");
     assert!(
         darker > lighter * 2,
         "vegetation shadow pixels must mostly darken: {darker} darker vs {lighter} lighter"
+    );
+    assert!(
+        (0.10..=0.25).contains(&mean_drop),
+        "vegetation shadows must be plausible, mean luma drop {mean_drop:.3}"
     );
     assert!(
         after_sum < before_sum,
@@ -784,7 +992,7 @@ fn terrain_vegetation_shadows_are_visible_and_keep_default_paths_identical() {
         .render_with_terrain(
             &prepared,
             &view,
-            &base.clone().with_shadows(CsmSettings::default()),
+            &base.clone().with_shadows(shadow_settings),
         )
         .expect("shadowed terrain without vegetation");
     let shadowed_terrain = renderer
@@ -802,7 +1010,7 @@ fn terrain_vegetation_shadows_are_visible_and_keep_default_paths_identical() {
             &base
                 .clone()
                 .with_vegetation(empty_settings)
-                .with_shadows(CsmSettings::default()),
+                .with_shadows(shadow_settings),
         )
         .expect("shadowed empty vegetation frame");
     let empty = renderer
@@ -1690,14 +1898,33 @@ fn water_settings() -> WaterSettings {
         grid_quads: 128,
         deep_color: [0.012, 0.055, 0.095],
         shallow_color: [0.055, 0.24, 0.28],
+        refraction_depth: 6.0,
+        refraction_strength: 0.8,
+        foam_thickness: 3.0,
+        foam_strength: 0.6,
+        foam_color: [0.80, 0.88, 0.92],
         opacity: 0.85,
         wave_amplitude: 0.8,
         wave_frequency: 0.08,
         wave_speed: 1.2,
         fresnel_strength: 1.0,
+        fresnel_base: 0.02,
+        fresnel_power: 5.0,
+        reflection_strength: 1.15,
         sun_specular: 1.5,
         fog_density: 0.00035,
         fog_height_falloff: 0.0009,
+    }
+}
+
+/// The same water without the new depth-aware response: no thin-water alpha
+/// ramp, no shallow tint fade and no foam. Used to prove the effects change
+/// pixels relative to plain water.
+fn plain_water_settings() -> WaterSettings {
+    WaterSettings {
+        refraction_strength: 0.0,
+        foam_strength: 0.0,
+        ..water_settings()
     }
 }
 
@@ -1777,6 +2004,23 @@ fn terrain_water_changes_pixels_and_keeps_default_paths_identical() {
     assert!(
         changed > 2_000,
         "water must cover visible low ground, changed {changed}"
+    );
+
+    // Depth-aware refraction/foam must be visible against the same plane with
+    // the old constant-opacity response.
+    let plain_water = plain.clone().with_water(plain_water_settings());
+    renderer
+        .render_with_terrain(&prepared, &view, &plain_water)
+        .expect("plain water frame");
+    let plain_water_pixels = renderer
+        .read_offscreen_rgba()
+        .expect("plain water readback")
+        .2;
+    let refracted_changed = changed_pixels(&plain_water_pixels, &with_water, 8);
+    println!("depth-aware refraction/foam changed pixels vs plain water: {refracted_changed}");
+    assert!(
+        refracted_changed > 1_000,
+        "depth-aware refraction/foam must change visible water, changed {refracted_changed}"
     );
 
     // Below-ground plane: the shared depth buffer hides every fragment.
@@ -1878,7 +2122,11 @@ fn terrain_water_changes_pixels_and_keeps_default_paths_identical() {
         water_level: 25.0,
         radius: 1_024.0,
         grid_quads: 32,
+        // Foam is world-anchored like the waves, so two different 16 km worlds
+        // legitimately show different foam. Disable it here to isolate the
+        // camera-relative geometry/depth reconstruction.
         wave_amplitude: 0.0,
+        foam_strength: 0.0,
         ..WaterSettings::default()
     };
     let render_precision = |renderer: &mut WgpuRenderer, camera_x: f32| {

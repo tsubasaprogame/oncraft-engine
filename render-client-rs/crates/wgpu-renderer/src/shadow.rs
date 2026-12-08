@@ -52,6 +52,10 @@ pub const DEFAULT_SHADOW_RESOLUTION: u32 = 2048;
 pub const DEFAULT_SPLIT_LAMBDA: f32 = 0.6;
 /// Default receiver-space depth bias in normalized light depth.
 pub const DEFAULT_DEPTH_BIAS: f32 = 0.0015;
+/// Default fraction of direct light a fully shadowed receiver loses. `1.0`
+/// keeps the historical hard shadow; lower values soften every CSM consumer
+/// without introducing a second light or shadow map.
+pub const DEFAULT_SHADOW_STRENGTH: f32 = 1.0;
 /// Distance from the slice centre to the light eye, on top of its radius.
 const LIGHT_EYE_MARGIN: f32 = 1.0;
 
@@ -69,6 +73,11 @@ pub struct CsmSettings {
     pub lambda: f32,
     /// Constant receiver bias in normalized light depth, `0..=1`.
     pub depth_bias: f32,
+    /// How much direct light a fully shadowed receiver loses, `0..=1`.
+    /// `1.0` is a full shadow; `0.0` would sample the map but keep the
+    /// unshadowed arithmetic. Applies to both the simplified and PBR terrain
+    /// branches and to vegetation; ambient is never attenuated.
+    pub shadow_strength: f32,
 }
 
 impl Default for CsmSettings {
@@ -78,6 +87,7 @@ impl Default for CsmSettings {
             resolution: DEFAULT_SHADOW_RESOLUTION,
             lambda: DEFAULT_SPLIT_LAMBDA,
             depth_bias: DEFAULT_DEPTH_BIAS,
+            shadow_strength: DEFAULT_SHADOW_STRENGTH,
         }
     }
 }
@@ -99,11 +109,17 @@ impl CsmSettings {
         } else {
             DEFAULT_DEPTH_BIAS
         };
+        let shadow_strength = if self.shadow_strength.is_finite() {
+            self.shadow_strength.clamp(0.0, 1.0)
+        } else {
+            DEFAULT_SHADOW_STRENGTH
+        };
         Self {
             cascade_count,
             resolution,
             lambda,
             depth_bias,
+            shadow_strength,
         }
     }
 }
@@ -120,6 +136,8 @@ pub struct CsmFrame {
     pub texel_uv: f32,
     /// Receiver-space compare bias in normalized light depth.
     pub depth_bias: f32,
+    /// Fraction of direct light lost at full shadow visibility, `0..=1`.
+    pub shadow_strength: f32,
     /// Number of active cascades; `0` means "sampling disabled".
     pub cascade_count: u32,
 }
@@ -131,6 +149,7 @@ impl Default for CsmFrame {
             splits: [0.0; CASCADE_COUNT],
             texel_uv: 1.0 / DEFAULT_SHADOW_RESOLUTION as f32,
             depth_bias: DEFAULT_DEPTH_BIAS,
+            shadow_strength: DEFAULT_SHADOW_STRENGTH,
             cascade_count: 0,
         }
     }
@@ -171,6 +190,7 @@ impl CsmFrame {
             return Self {
                 texel_uv: 1.0 / resolution,
                 depth_bias: settings.depth_bias,
+                shadow_strength: settings.shadow_strength,
                 cascade_count: 0,
                 ..Self::default()
             };
@@ -224,6 +244,7 @@ impl CsmFrame {
             splits,
             texel_uv: 1.0 / resolution,
             depth_bias: settings.depth_bias,
+            shadow_strength: settings.shadow_strength,
             cascade_count: settings.cascade_count,
         }
     }
@@ -671,6 +692,7 @@ mod tests {
         assert_eq!(2048, settings.resolution);
         assert_eq!(0.6, settings.lambda);
         assert_eq!(0.0015, settings.depth_bias);
+        assert_eq!(DEFAULT_SHADOW_STRENGTH, settings.shadow_strength);
     }
 
     #[test]
@@ -680,11 +702,13 @@ mod tests {
             resolution: 0,
             lambda: f32::NAN,
             depth_bias: -1.0,
+            shadow_strength: f32::NAN,
         }
         .sanitized();
         assert_eq!(CASCADE_COUNT as u32, settings.cascade_count);
         assert_eq!(16, settings.resolution);
         assert_eq!(DEFAULT_SPLIT_LAMBDA, settings.lambda);
         assert_eq!(0.0, settings.depth_bias);
+        assert_eq!(DEFAULT_SHADOW_STRENGTH, settings.shadow_strength);
     }
 }

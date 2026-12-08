@@ -195,7 +195,10 @@ fn shadow_visibility(relative_position: vec3<f32>, n_dot_l: f32) -> f32 {
             );
         }
     }
-    return sum / 9.0;
+    let sampled = sum / 9.0;
+    // Group-1 `params.z` is the shared CSM shadow strength. It is 1.0 for a
+    // full shadow; lower values retain a visible but non-crushing grass shadow.
+    return mix(1.0, sampled, clamp(vegetation_shadow.params.z, 0.0, 1.0));
 }
 
 /// Exponential height fog matching `terrain.wgsl`. The eye is at the origin in
