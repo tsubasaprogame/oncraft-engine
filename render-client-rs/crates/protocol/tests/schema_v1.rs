@@ -44,6 +44,9 @@ fn snapshot_fixture_is_the_real_wire_contract() {
     assert_eq!(snapshot.location.kind, RenderLocationKind::Space);
     // Одна строка без переводов: framing JSON Lines — часть контракта.
     assert!(!line.contains('\n'));
+    // Additive world-unit fields are absent in the v1 fixture.
+    assert!(snapshot.render_origin.is_none());
+    assert!(snapshot.space_unit.is_none());
 }
 
 /// Убирает ключи со значением `null`: Kotlin-энкодер моста пишет
@@ -217,6 +220,48 @@ fn defaults_match_kotlin_data_class_defaults() {
     assert!(ship.weapons.is_empty());
     assert_eq!(ship.shield_reduction_percent, 0);
     assert!(ship.autopilot_target.is_none());
+    assert!(snapshot.render_origin.is_none());
+    assert!(snapshot.space_unit.is_none());
+}
+
+#[test]
+fn render_origin_and_space_unit_round_trip_additively() {
+    // Without the new fields: old v1 snapshots decode with defaults.
+    let without = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,
+        "sequence":1,"tick":0,"systemId":"sol",
+        "worldPhase":"PLANNING","ships":[],"bodies":[]
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(without).unwrap() else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(1, snapshot.schema_version);
+    assert!(snapshot.render_origin.is_none());
+    assert!(snapshot.space_unit.is_none());
+
+    // With the fields: decode without bumping schemaVersion.
+    let with = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,
+        "sequence":1,"tick":0,"systemId":"sol",
+        "worldPhase":"PLANNING","ships":[],"bodies":[],
+        "renderOrigin":{"x":15900.0,"y":4.0,"z":-8.0},
+        "spaceUnit":10.0
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(with).unwrap() else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(1, snapshot.schema_version);
+    let origin = snapshot.render_origin.expect("renderOrigin decoded");
+    assert_eq!((15_900.0, 4.0, -8.0), (origin.x, origin.y, origin.z));
+    assert_eq!(Some(10.0), snapshot.space_unit);
+
+    // Re-encoding keeps the same wire names; consumers that ignore unknown
+    // fields still see a schema-v1 snapshot.
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    let value: Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(1, value["schemaVersion"]);
+    assert_eq!(15_900.0, value["renderOrigin"]["x"]);
+    assert_eq!(10.0, value["spaceUnit"]);
 }
 
 #[test]

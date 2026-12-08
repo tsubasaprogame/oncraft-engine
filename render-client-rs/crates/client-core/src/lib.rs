@@ -24,6 +24,7 @@ pub mod motion;
 pub mod presentation;
 pub mod runtime;
 pub mod terrain;
+pub mod world;
 
 pub use audio::{
     AudioCommand, AudioCue, AudioEngine, AudioPosition, AudioScene, MusicTrack, NullAudioEngine,
@@ -60,4 +61,8 @@ pub use terrain::{
     DEFAULT_MAX_LOD_LEVELS, DEFAULT_SKIRT_DEPTH_RATIO, DEFAULT_WORLD_SIZE_METERS,
     LOD_REFERENCE_FOV_Y, LOD_REFERENCE_VIEWPORT_HEIGHT, SPLAT_GRASS, SPLAT_ROCK, SPLAT_SAND,
     SPLAT_SNOW, TERRAIN_SPLAT_LAYERS,
+};
+pub use world::{
+    FloatingOrigin, RenderOrigin, SpaceScene, WorldPosition, WorldUnitsError,
+    DEFAULT_REBASE_THRESHOLD,
 };

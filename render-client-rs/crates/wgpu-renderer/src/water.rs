@@ -1,10 +1,11 @@
 //! Opt-in camera-centred water plane for terrain scenes.
 //!
-//! This is the first water slice. It adds one deterministic grid at a world
-//! water level, driven by the existing [`TerrainFrame`] camera, directional
-//! light and (optional) [`AtmosphereSettings`](crate::atmosphere::AtmosphereSettings)
-//! sky colours. There is no second camera, light, texture, reflection pass or
-//! refraction buffer.
+//! The slice adds one deterministic grid at a world water level, driven by the
+//! existing [`TerrainFrame`] camera, directional light and (optional)
+//! [`AtmosphereSettings`](crate::atmosphere::AtmosphereSettings) sky colours.
+//! It also adds one resolved scene-colour texture (a copy of the already shaded
+//! colour, see below) used for screen-space reflection/refraction. There is no
+//! second camera, light, observation pass or planar reflection.
 //!
 //! ## Geometry
 //!
@@ -47,11 +48,34 @@
 //! shallow tint and a transparent-to-opaque alpha ramp (`refraction_depth`,
 //! `refraction_strength`) plus a deterministic wave-modulated foam band
 //! (`foam_thickness`, `foam_strength`, `foam_color`). The depth sample is
-//! displaced slightly by the wave normal; this is depth refraction only, not a
-//! colour refraction texture.
+//! displaced slightly by the wave normal; the same distorted UV feeds the
+//! screen-space colour refraction described below.
 //!
-//! There are no screen-space reflections, planar reflections, a second render
-//! target or underwater rendering in this slice.
+//! ## Screen-space reflection/refraction and LOD
+//!
+//! Before the water pass the renderer copies the already-shaded terrain,
+//! vegetation and space colour into a dedicated sampled texture
+//! ([`WaterSceneColor`]). Water therefore never samples the colour target it is
+//! writing; the copy is a plain [`wgpu::CommandEncoder::copy_texture_to_texture`]
+//! into `TEXTURE_BINDING | COPY_DST`, with no second camera or light. Group 2
+//! binds that resolved colour and a linear clamp sampler. Group 0 and group 1
+//! (depth) keep their contents, and terrain/vegetation groups are untouched.
+//!
+//! The shader distorts the fragment UV by the wave normal, samples the scene
+//! colour for a Fresnel-weighted reflection and a thin-water refraction tint,
+//! and validates both the UV bounds and the resolved depth. Out-of-screen UVs or
+//! a background depth fall back to the previous sky/sun reflection and deep-water
+//! colour, so SSR can never introduce garbage. Thickness still drives the
+//! shallow tint, alpha ramp and shoreline foam exactly as before.
+//!
+//! The grid keeps `grid_quads²` quads but no longer ends at `radius`. `radius`
+//! is the dense inner ring; `lod_rings` graded annuli continue to
+//! `outer_radius` with geometrically growing cells, and the fragment alpha fades
+//! out over the last third of `outer_radius`. Positions are still
+//! `world - camera_origin` in `f64` and waves remain world-anchored.
+//!
+//! There are no planar reflections, a second camera/light, underwater rendering
+//! or water shadows in this slice.
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
@@ -65,11 +89,35 @@ pub const DEFAULT_WATER_GRID_QUADS: u32 = 128;
 /// Largest grid side accepted by [`WaterSettings::sanitized`].
 pub const MAX_WATER_GRID_QUADS: u32 = 256;
 
-/// Default radius of the camera-centred water plane in metres.
+/// Default radius of the dense inner ring of the camera-centred water plane.
 pub const DEFAULT_WATER_RADIUS: f32 = 2_048.0;
+
+/// Default outer radius of the graded water LOD mesh in metres. Far beyond the
+/// old hard 2 km edge and well into the exponential fog.
+pub const DEFAULT_WATER_OUTER_RADIUS: f32 = 16_384.0;
+
+/// Default number of nested LOD rings between `radius` and `outer_radius`.
+pub const DEFAULT_WATER_LOD_RINGS: u32 = 4;
+
+/// Largest accepted number of nested LOD rings.
+pub const MAX_WATER_LOD_RINGS: u32 = 8;
 
 /// Largest accepted water radius in metres.
 pub const MAX_WATER_RADIUS: f32 = 65_536.0;
+
+/// Screen-space UV scale applied to the wave normal for the depth-refraction
+/// sample. Mirrored by `water.wgsl`.
+pub const WATER_REFRACTION_UV_SCALE: f32 = 0.012;
+
+/// Screen-space UV scale applied to the wave normal for the colour reflection
+/// sample. Mirrored by `water.wgsl`.
+pub const WATER_REFLECTION_UV_SCALE: f32 = 0.050;
+
+/// Smallest/largest valid screen UV accepted by the SSR/refraction guards.
+pub const WATER_SCREEN_UV_MARGIN: f32 = 0.001;
+
+/// Depth values at or above this are treated as background (sky) samples.
+pub const WATER_BACKGROUND_DEPTH: f32 = 0.999_999;
 
 /// Largest accepted absolute water level in metres.
 pub const MAX_WATER_LEVEL_ABS: f32 = 1_000_000.0;
@@ -133,8 +181,14 @@ pub struct WaterSettings {
     pub enabled: bool,
     /// World-space water level in metres (absolute Y).
     pub water_level: f32,
-    /// Radius of the camera-centred grid in metres. `0` disables the plane.
+    /// Radius of the dense inner ring of the camera-centred grid in metres.
+    /// `0` disables the plane.
     pub radius: f32,
+    /// Outer radius of the graded LOD mesh in metres. Clamped to at least
+    /// [`Self::radius`]; the shader fades alpha over the last third.
+    pub outer_radius: f32,
+    /// Number of nested LOD rings between `radius` and `outer_radius`.
+    pub lod_rings: u32,
     /// Quads per grid side. `1` is the smallest usable grid.
     pub grid_quads: u32,
     /// Linear RGB colour of deep water.
@@ -171,6 +225,10 @@ pub struct WaterSettings {
     pub reflection_strength: f32,
     /// Multiplier on the Blinn-Phong sun highlight.
     pub sun_specular: f32,
+    /// Multiplier `0..=1` on the screen-space scene-colour reflection.
+    pub scene_reflection_strength: f32,
+    /// Multiplier `0..=1` on the screen-space scene-colour refraction tint.
+    pub scene_refraction_strength: f32,
     /// Exponential fog density in inverse metres.
     pub fog_density: f32,
     /// Exponential fog height falloff in inverse metres. `0` is uniform.
@@ -182,6 +240,14 @@ impl WaterSettings {
     /// receive NaN, negative sizes or a degenerate grid.
     pub fn sanitized(self) -> Self {
         let default = Self::default();
+        let radius = sanitize_scalar(self.radius, default.radius, 0.0, MAX_WATER_RADIUS);
+        let outer_radius = sanitize_scalar(
+            self.outer_radius,
+            default.outer_radius,
+            0.0,
+            MAX_WATER_RADIUS,
+        )
+        .max(radius);
         Self {
             enabled: self.enabled,
             water_level: sanitize_scalar(
@@ -190,7 +256,9 @@ impl WaterSettings {
                 -MAX_WATER_LEVEL_ABS,
                 MAX_WATER_LEVEL_ABS,
             ),
-            radius: sanitize_scalar(self.radius, default.radius, 0.0, MAX_WATER_RADIUS),
+            radius,
+            outer_radius,
+            lod_rings: self.lod_rings.clamp(1, MAX_WATER_LOD_RINGS),
             grid_quads: self.grid_quads.clamp(1, MAX_WATER_GRID_QUADS),
             deep_color: sanitize_color(self.deep_color, default.deep_color),
             shallow_color: sanitize_color(self.shallow_color, default.shallow_color),
@@ -258,6 +326,18 @@ impl WaterSettings {
                 0.0,
                 MAX_WATER_SUN_SPECULAR,
             ),
+            scene_reflection_strength: sanitize_scalar(
+                self.scene_reflection_strength,
+                default.scene_reflection_strength,
+                0.0,
+                1.0,
+            ),
+            scene_refraction_strength: sanitize_scalar(
+                self.scene_refraction_strength,
+                default.scene_refraction_strength,
+                0.0,
+                1.0,
+            ),
             fog_density: sanitize_scalar(self.fog_density, default.fog_density, 0.0, 1.0),
             fog_height_falloff: sanitize_scalar(
                 self.fog_height_falloff,
@@ -284,6 +364,8 @@ impl Default for WaterSettings {
             enabled: false,
             water_level: 0.0,
             radius: DEFAULT_WATER_RADIUS,
+            outer_radius: DEFAULT_WATER_OUTER_RADIUS,
+            lod_rings: DEFAULT_WATER_LOD_RINGS,
             grid_quads: DEFAULT_WATER_GRID_QUADS,
             deep_color: [0.012, 0.055, 0.095],
             shallow_color: [0.055, 0.24, 0.28],
@@ -301,6 +383,8 @@ impl Default for WaterSettings {
             fresnel_power: 5.0,
             reflection_strength: 1.15,
             sun_specular: 1.5,
+            scene_reflection_strength: 0.85,
+            scene_refraction_strength: 0.6,
             fog_density: 0.00035,
             fog_height_falloff: 0.0009,
         }
@@ -345,6 +429,155 @@ fn sanitize_origin_channel(value: f64) -> f64 {
 
 fn sanitize_origin_f32(value: f64) -> f32 {
     sanitize_origin_channel(value) as f32
+}
+
+/// Outer radii of the nested LOD rings, innermost first.
+///
+/// The dense inner ring ends at `settings.radius`; the returned list continues
+/// geometrically to `settings.outer_radius`, one entry per [`WaterSettings::lod_rings`]
+/// band. A sanitized `lod_rings = 1` returns just `outer_radius`.
+pub fn water_lod_ring_radii(settings: WaterSettings) -> Vec<f32> {
+    let settings = settings.sanitized();
+    let rings = settings.lod_rings.max(1);
+    let radius = f64::from(settings.radius);
+    let outer = f64::from(settings.outer_radius).max(radius);
+    let mut radii = Vec::with_capacity(rings as usize);
+    for index in 0..rings {
+        let value = if rings == 1 {
+            outer
+        } else if index == 0 {
+            radius
+        } else {
+            radius * (outer / radius).powf(f64::from(index) / f64::from(rings - 1))
+        };
+        radii.push(finite_or_f64(value, outer) as f32);
+    }
+    radii
+}
+
+/// Number of nested LOD rings between the dense radius and the outer edge.
+pub fn water_lod_ring_count(settings: WaterSettings) -> u32 {
+    settings.sanitized().lod_rings
+}
+
+fn finite_or_f64(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() {
+        value
+    } else {
+        fallback
+    }
+}
+
+/// Piecewise-linear distance from the camera centre for a normalized radial
+/// parameter `t` in `0..=1`.
+///
+/// The first band (half of the parameter range) maps to the dense
+/// `[0, radius]` region, then each outer ring receives half of the remaining
+/// parameter range. Cell size therefore doubles per ring while the grid keeps
+/// the same `(grid_quads + 1)²` topology.
+fn water_radial_offset(t: f64, radius: f64, outer: f64, rings: u32) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    let rings = rings.max(1);
+    let mut t0 = 0.0;
+    let mut previous = 0.0;
+    for index in 0..rings {
+        let share = if index + 1 == rings {
+            1.0 - t0
+        } else {
+            0.5_f64.powi(index as i32 + 1)
+        };
+        let t1 = (t0 + share).min(1.0);
+        let radius_end = if rings == 1 {
+            outer
+        } else if index == 0 {
+            radius
+        } else {
+            radius * (outer / radius).powf(f64::from(index) / f64::from(rings - 1))
+        };
+        if t <= t1 || index + 1 == rings {
+            let local = if t1 > t0 {
+                ((t - t0) / (t1 - t0)).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            return previous + (radius_end - previous) * local;
+        }
+        t0 = t1;
+        previous = radius_end;
+    }
+    outer
+}
+
+/// Camera-relative offset on one grid axis for line `index` of `quads`.
+fn water_axis_offset(index: u32, quads: u32, settings: &WaterSettings) -> f64 {
+    let quads = quads.max(1);
+    let u = -1.0 + 2.0 * f64::from(index) / f64::from(quads);
+    let sign = if u < 0.0 { -1.0 } else { 1.0 };
+    let radial = water_radial_offset(
+        u.abs(),
+        f64::from(settings.radius),
+        f64::from(settings.outer_radius),
+        settings.lod_rings,
+    );
+    sign * radial
+}
+
+/// `true` when `uv` is finite and strictly inside the screen guard.
+///
+/// Mirrors `screen_uv_valid` in `water.wgsl`; CPU tools and tests use it to
+/// prove the SSR/refraction fallbacks.
+pub fn water_screen_uv_in_bounds(uv: [f32; 2]) -> bool {
+    uv.iter().all(|value| value.is_finite())
+        && uv[0] >= WATER_SCREEN_UV_MARGIN
+        && uv[0] <= 1.0 - WATER_SCREEN_UV_MARGIN
+        && uv[1] >= WATER_SCREEN_UV_MARGIN
+        && uv[1] <= 1.0 - WATER_SCREEN_UV_MARGIN
+}
+
+/// Normal-driven screen-space UV used for the scene-colour sample.
+///
+/// Returns `None` when the distorted UV leaves the screen guard, which is the
+/// shader's fallback trigger. `strength` and `scale` are clamped/validated.
+pub fn water_distorted_screen_uv(
+    fragment_uv: [f32; 2],
+    normal: [f32; 3],
+    strength: f32,
+    scale: f32,
+) -> Option<[f32; 2]> {
+    if !fragment_uv.iter().all(|value| value.is_finite())
+        || !normal.iter().all(|value| value.is_finite())
+        || !strength.is_finite()
+        || !scale.is_finite()
+    {
+        return None;
+    }
+    let strength = strength.clamp(0.0, 1.0);
+    let uv = [
+        fragment_uv[0] + normal[0] * strength * scale,
+        fragment_uv[1] + normal[2] * strength * scale,
+    ];
+    water_screen_uv_in_bounds(uv).then_some(uv)
+}
+
+/// `true` when a sampled scene depth can be used for SSR/refraction.
+///
+/// Background depth (`>= WATER_BACKGROUND_DEPTH`), negative probes and
+/// non-finite values are rejected so the shader keeps the sky fallback.
+pub fn water_depth_sample_valid(depth: f32) -> bool {
+    depth.is_finite() && depth >= 0.0 && depth < WATER_BACKGROUND_DEPTH
+}
+
+/// A copyable scene-colour source for the resolve texture.
+///
+/// The renderer passes the already-shaded colour target (offscreen sRGB or the
+/// HDR target) here. Water copies it with `copy_texture_to_texture` before its
+/// own pass, so the fragment shader samples a texture it never writes.
+#[derive(Clone, Copy)]
+pub(crate) struct WaterSceneColor<'a> {
+    pub texture: &'a wgpu::Texture,
+    pub format: wgpu::TextureFormat,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// One packed water vertex in camera-relative metres.
@@ -447,6 +680,78 @@ fn create_water_depth_bind_group(
             },
         ],
     })
+}
+
+/// Group 2: the resolved scene colour and a linear clamp sampler.
+///
+/// The texture is filled by a `copy_texture_to_texture` before the water pass,
+/// so water samples a texture it never writes. The same layout always exists;
+/// without a copyable target the renderer binds a 1x1 black fallback and the
+/// uniform flag disables SSR.
+fn water_resolve_bind_group_layout_entries() -> [wgpu::BindGroupLayoutEntry; 2] {
+    [
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+    ]
+}
+
+fn create_water_resolve_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+    label: &str,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+/// Resolve texture descriptor: sampled after the copy, never rendered to.
+pub(crate) fn water_resolve_texture_descriptor(
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some("oncraft-water-scene-resolve"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    }
 }
 
 /// One built water grid, ready for upload or inspection in tests.
@@ -721,16 +1026,14 @@ pub fn build_water_vertices(
     } else {
         0.0
     };
-    let radius = f64::from(settings.radius);
-    let step = (2.0 * radius) / f64::from(quads);
     let water_level = f64::from(settings.water_level);
     let mut vertices = Vec::with_capacity(water_grid_vertex_count(quads));
     for z in 0..=quads {
-        let offset_z = -radius + f64::from(z) * step;
+        let offset_z = water_axis_offset(z, quads, &settings);
         let world_z = camera[2] + offset_z;
         let v = f64::from(z) / f64::from(quads);
         for x in 0..=quads {
-            let offset_x = -radius + f64::from(x) * step;
+            let offset_x = water_axis_offset(x, quads, &settings);
             let world_x = camera[0] + offset_x;
             let (height, normal) = water_wave_values(world_x, world_z, elapsed, &settings);
             // The subtraction happens before any f32 rounding; the relative
@@ -919,7 +1222,7 @@ pub struct WaterUniform {
     pub params0: [f32; 4],
     /// `x` wave amplitude, `y` wave frequency, `z` wave speed, `w` reserved.
     pub params1: [f32; 4],
-    /// `x` fog density, `y` height falloff, `z` grid radius, `w` enabled.
+    /// `x` fog density, `y` height falloff, `z` outer LOD radius, `w` enabled.
     pub params2: [f32; 4],
     /// `x` refraction depth, `y` refraction strength, `z` foam thickness,
     /// `w` foam strength.
@@ -927,9 +1230,12 @@ pub struct WaterUniform {
     /// `x` Fresnel `F0`, `y` Schlick exponent, `z` reflection strength,
     /// `w` elapsed seconds for foam noise.
     pub params4: [f32; 4],
+    /// `x` scene-reflection strength, `y` scene-refraction strength,
+    /// `z` reserved, `w` scene-colour resolve active flag.
+    pub params5: [f32; 4],
 }
 
-/// Size of [`WaterUniform`] in bytes: 288, a multiple of 16.
+/// Size of [`WaterUniform`] in bytes: 304, a multiple of 16.
 pub const WATER_UNIFORM_BYTES: usize = std::mem::size_of::<WaterUniform>();
 
 impl WaterUniform {
@@ -979,7 +1285,7 @@ impl WaterUniform {
             params2: [
                 settings.fog_density,
                 settings.fog_height_falloff,
-                settings.radius,
+                settings.outer_radius,
                 if settings.enabled { 1.0 } else { 0.0 },
             ],
             params3: [
@@ -993,6 +1299,12 @@ impl WaterUniform {
                 settings.fresnel_power,
                 settings.reflection_strength,
                 elapsed,
+            ],
+            params5: [
+                settings.scene_reflection_strength,
+                settings.scene_refraction_strength,
+                0.0,
+                0.0,
             ],
         }
     }
@@ -1028,7 +1340,7 @@ impl WaterUniform {
             params2: [
                 settings.fog_density,
                 settings.fog_height_falloff,
-                settings.radius,
+                settings.outer_radius,
                 0.0,
             ],
             params3: [
@@ -1041,6 +1353,12 @@ impl WaterUniform {
                 settings.fresnel_base,
                 settings.fresnel_power,
                 settings.reflection_strength,
+                0.0,
+            ],
+            params5: [
+                settings.scene_reflection_strength,
+                settings.scene_refraction_strength,
+                0.0,
                 0.0,
             ],
         }
@@ -1154,6 +1472,15 @@ fn ensure_index_capacity(
     *capacity = new_capacity;
 }
 
+/// GPU resolve target for the already-shaded scene colour.
+struct WaterResolve {
+    _texture: wgpu::Texture,
+    _view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+}
+
 /// GPU water state: group-0/group-1 uniforms, sRGB/HDR pipelines and one grid.
 pub(crate) struct WaterRenderer {
     pipeline: wgpu::RenderPipeline,
@@ -1167,6 +1494,15 @@ pub(crate) struct WaterRenderer {
     /// Rebuilt lazily in `prepare`; invalidated when the renderer replaces its
     /// depth texture on resize.
     depth_bind_group: Option<wgpu::BindGroup>,
+    /// Group 2: resolved scene colour plus a linear clamp sampler.
+    resolve_layout: wgpu::BindGroupLayout,
+    resolve_sampler: wgpu::Sampler,
+    _fallback_resolve: wgpu::Texture,
+    _fallback_resolve_view: wgpu::TextureView,
+    fallback_resolve_bind_group: wgpu::BindGroup,
+    /// Lazily (re)created when the scene-colour size/format changes.
+    resolve: Option<WaterResolve>,
+    resolve_ready: bool,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
     index_buffer: wgpu::Buffer,
@@ -1239,9 +1575,62 @@ impl WaterRenderer {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
+        // Group 2 is always complete: a 1x1 black texture keeps the pipeline
+        // layout stable when the frame has no copyable colour target.
+        let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-water-resolve-bgl"),
+            entries: &water_resolve_bind_group_layout_entries(),
+        });
+        let resolve_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-water-resolve-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let fallback_resolve = device.create_texture(&water_resolve_texture_descriptor(
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            1,
+            1,
+        ));
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &fallback_resolve,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[0, 0, 0, 255],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let fallback_resolve_view =
+            fallback_resolve.create_view(&wgpu::TextureViewDescriptor::default());
+        let fallback_resolve_bind_group = create_water_resolve_bind_group(
+            device,
+            &resolve_layout,
+            &fallback_resolve_view,
+            &resolve_sampler,
+            "oncraft-water-resolve-fallback-bg",
+        );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-water-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout), Some(&depth_layout)],
+            bind_group_layouts: &[
+                Some(&bind_group_layout),
+                Some(&depth_layout),
+                Some(&resolve_layout),
+            ],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1273,6 +1662,13 @@ impl WaterRenderer {
             depth_uniform,
             depth_sampler,
             depth_bind_group: None,
+            resolve_layout,
+            resolve_sampler,
+            _fallback_resolve: fallback_resolve,
+            _fallback_resolve_view: fallback_resolve_view,
+            fallback_resolve_bind_group,
+            resolve: None,
+            resolve_ready: false,
             vertex_buffer: create_vertex_buffer(device, vertex_capacity),
             vertex_capacity,
             index_buffer: create_index_buffer(device, index_capacity),
@@ -1296,9 +1692,11 @@ impl WaterRenderer {
         frame: &TerrainFrame<'_>,
         elapsed_seconds: f32,
         depth_view: &wgpu::TextureView,
+        scene_color: Option<WaterSceneColor<'_>>,
     ) {
         self.active = false;
         self.vertex_count = 0;
+        self.resolve_ready = false;
         let Some(water_frame) = frame.water_frame() else {
             return;
         };
@@ -1337,11 +1735,45 @@ impl WaterRenderer {
             self.index_count = indices.len() as u32;
         }
 
-        queue.write_buffer(
-            &self.uniform,
-            0,
-            bytemuck::bytes_of(&WaterUniform::new(&water_frame, elapsed as f32)),
-        );
+        // A copyable scene-colour source enables SSR. The copy itself is
+        // encoded at draw time, after terrain/vegetation and before water.
+        if let Some(scene) = scene_color {
+            if scene.width > 0 && scene.height > 0 {
+                let size = [scene.width, scene.height];
+                let needs_rebuild = self
+                    .resolve
+                    .as_ref()
+                    .map(|resolve| resolve.size != size || resolve.format != scene.format)
+                    .unwrap_or(true);
+                if needs_rebuild {
+                    let texture = device.create_texture(&water_resolve_texture_descriptor(
+                        scene.format,
+                        size[0],
+                        size[1],
+                    ));
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    let bind_group = create_water_resolve_bind_group(
+                        device,
+                        &self.resolve_layout,
+                        &view,
+                        &self.resolve_sampler,
+                        "oncraft-water-resolve-bg",
+                    );
+                    self.resolve = Some(WaterResolve {
+                        _texture: texture,
+                        _view: view,
+                        bind_group,
+                        size,
+                        format: scene.format,
+                    });
+                }
+                self.resolve_ready = self.resolve.is_some();
+            }
+        }
+
+        let mut uniform = WaterUniform::new(&water_frame, elapsed as f32);
+        uniform.params5[3] = if self.resolve_ready { 1.0 } else { 0.0 };
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         queue.write_buffer(
             &self.depth_uniform,
             0,
@@ -1370,6 +1802,7 @@ impl WaterRenderer {
     pub(crate) fn clear(&mut self) {
         self.active = false;
         self.vertex_count = 0;
+        self.resolve_ready = false;
     }
 
     pub(crate) fn active(&self) -> bool {
@@ -1388,6 +1821,16 @@ impl WaterRenderer {
         self.grid_quads
     }
 
+    /// Whether the last prepared frame resolved scene colour for SSR.
+    pub(crate) fn resolve_active(&self) -> bool {
+        self.resolve_ready
+    }
+
+    /// Size of the resolve target in pixels, or `[0, 0]` before the first frame.
+    pub(crate) fn resolve_size(&self) -> [u32; 2] {
+        self.resolve.as_ref().map_or([0, 0], |resolve| resolve.size)
+    }
+
     /// Encode the water pass after terrain and vegetation. Colour is loaded and
     /// depth is attached read-only (the shader samples the same texture); alpha
     /// blending composites water over the already drawn scene.
@@ -1397,6 +1840,7 @@ impl WaterRenderer {
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
         hdr: bool,
+        scene_color: Option<WaterSceneColor<'_>>,
     ) {
         if !self.active || self.index_count == 0 {
             return;
@@ -1406,6 +1850,39 @@ impl WaterRenderer {
             // means the depth target changed without a new prepare. Skipping
             // the draw is safer than binding an incomplete group.
             return;
+        };
+        // Resolve the already-shaded scene into a sampled texture. This is a
+        // raw texel copy, so sRGB values are not decoded/re-encoded and the
+        // colour is exact. Water then samples this copy, never the attachment
+        // it writes.
+        let resolve_bind_group = match (&self.resolve, scene_color) {
+            (Some(resolve), Some(scene))
+                if self.resolve_ready
+                    && resolve.format == scene.format
+                    && resolve.size == [scene.width, scene.height] =>
+            {
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: scene.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &resolve._texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: resolve.size[0],
+                        height: resolve.size[1],
+                        depth_or_array_layers: 1,
+                    },
+                );
+                &resolve.bind_group
+            }
+            _ => &self.fallback_resolve_bind_group,
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("oncraft-terrain-water"),
@@ -1435,6 +1912,7 @@ impl WaterRenderer {
         });
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_bind_group(1, depth_bind_group, &[]);
+        pass.set_bind_group(2, resolve_bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.index_count, 0, 0..1);
@@ -1473,6 +1951,8 @@ mod tests {
             enabled: true,
             water_level: f32::INFINITY,
             radius: -4.0,
+            outer_radius: f32::NAN,
+            lod_rings: 0,
             grid_quads: 0,
             deep_color: [f32::NAN, -1.0, 1_000.0],
             shallow_color: [f32::INFINITY, 0.5, -0.1],
@@ -1490,6 +1970,8 @@ mod tests {
             fresnel_power: f32::NAN,
             reflection_strength: -3.0,
             sun_specular: 1_000.0,
+            scene_reflection_strength: f32::NAN,
+            scene_refraction_strength: -2.0,
             fog_density: -1.0,
             fog_height_falloff: f32::NAN,
         }
@@ -1497,6 +1979,8 @@ mod tests {
         let default = WaterSettings::default();
         assert_eq!(default.water_level, sanitized.water_level);
         assert_eq!(0.0, sanitized.radius);
+        assert_eq!(default.outer_radius, sanitized.outer_radius);
+        assert_eq!(1, sanitized.lod_rings);
         assert_eq!(1, sanitized.grid_quads);
         assert_eq!(default.deep_color[0], sanitized.deep_color[0]);
         assert_eq!(0.0, sanitized.deep_color[1]);
@@ -1517,6 +2001,11 @@ mod tests {
         assert_eq!(default.fresnel_power, sanitized.fresnel_power);
         assert_eq!(0.0, sanitized.reflection_strength);
         assert_eq!(MAX_WATER_SUN_SPECULAR, sanitized.sun_specular);
+        assert_eq!(
+            default.scene_reflection_strength,
+            sanitized.scene_reflection_strength
+        );
+        assert_eq!(0.0, sanitized.scene_refraction_strength);
         assert_eq!(0.0, sanitized.fog_density);
         assert_eq!(default.fog_height_falloff, sanitized.fog_height_falloff);
         assert!(
@@ -1615,17 +2104,35 @@ mod tests {
         let camera = [15_900.0, 240.0, 15_900.0];
         let mesh = build_water_mesh(settings, camera, 0.0);
         let last = mesh.vertices.last().expect("grid vertices");
-        assert_eq!([100.0, -227.5, 100.0], last.position);
+        assert_eq!(
+            [
+                DEFAULT_WATER_OUTER_RADIUS,
+                -227.5,
+                DEFAULT_WATER_OUTER_RADIUS
+            ],
+            last.position
+        );
 
         let first = mesh.vertices.first().expect("grid vertices");
-        assert_eq!([-100.0, -227.5, -100.0], first.position);
+        assert_eq!(
+            [
+                -DEFAULT_WATER_OUTER_RADIUS,
+                -227.5,
+                -DEFAULT_WATER_OUTER_RADIUS
+            ],
+            first.position
+        );
         assert_eq!([0.0, 0.0], first.uv);
         assert_eq!([1.0, 1.0], last.uv);
+
+        // The middle line stays at the camera centre even with the graded LOD.
+        assert_eq!([0.0, -227.5, 0.0], mesh.vertices[4].position);
 
         // A centimetre offset must survive the f64 subtraction at 16 km.
         let offset = build_water_vertices(
             WaterSettings {
                 radius: 0.0,
+                outer_radius: 0.0,
                 ..settings
             },
             camera,
@@ -1636,6 +2143,7 @@ mod tests {
         let mesh = build_water_mesh(
             WaterSettings {
                 radius: 0.01,
+                outer_radius: 0.01,
                 grid_quads: 1,
                 ..settings
             },
@@ -1673,7 +2181,7 @@ mod tests {
             .collect();
         assert_eq!(vec![0, 1, 2], locations);
 
-        assert_eq!(288, std::mem::size_of::<WaterUniform>());
+        assert_eq!(304, std::mem::size_of::<WaterUniform>());
         assert_eq!(WATER_UNIFORM_BYTES, std::mem::size_of::<WaterUniform>());
         assert_eq!(0, WATER_UNIFORM_BYTES % 16);
         assert_eq!(16, std::mem::align_of::<WaterUniform>());
@@ -1692,6 +2200,7 @@ mod tests {
         assert_eq!(240, std::mem::offset_of!(WaterUniform, params2));
         assert_eq!(256, std::mem::offset_of!(WaterUniform, params3));
         assert_eq!(272, std::mem::offset_of!(WaterUniform, params4));
+        assert_eq!(288, std::mem::offset_of!(WaterUniform, params5));
 
         assert_eq!(64, std::mem::size_of::<WaterDepthUniform>());
         assert_eq!(
@@ -1727,6 +2236,8 @@ mod tests {
             fog_density: 0.01,
             fog_height_falloff: 0.02,
             radius: 512.0,
+            scene_reflection_strength: 0.9,
+            scene_refraction_strength: 0.7,
             ..WaterSettings::default()
         };
         let frame = WaterFrame {
@@ -1742,9 +2253,13 @@ mod tests {
         let uniform = frame.uniform_at(2.5);
         assert_eq!([42.0, 0.6, 2.0, 3.0], uniform.params0);
         assert_eq!([1.25, 0.2, 4.0, 0.0], uniform.params1);
-        assert_eq!([0.01, 0.02, 512.0, 1.0], uniform.params2);
+        assert_eq!(
+            [0.01, 0.02, DEFAULT_WATER_OUTER_RADIUS, 1.0],
+            uniform.params2
+        );
         assert_eq!([9.0, 0.5, 3.0, 0.4], uniform.params3);
         assert_eq!([0.03, 6.0, 1.4, 2.5], uniform.params4);
+        assert_eq!([0.9, 0.7, 0.0, 0.0], uniform.params5);
         assert_eq!([0.8, 0.9, 1.0, 1.0], uniform.foam_color);
         assert_eq!([16_000.0, 420.0, 16_000.0, 0.0], uniform.camera_origin);
         assert_eq!([2.0, 2.0, 2.0, 1.0], uniform.light_color);
@@ -1766,6 +2281,7 @@ mod tests {
             .chain(uniform.params2.iter())
             .chain(uniform.params3.iter())
             .chain(uniform.params4.iter())
+            .chain(uniform.params5.iter())
             .all(|value| value.is_finite()));
 
         let depth = frame.depth_uniform();
@@ -1885,5 +2401,142 @@ mod tests {
             assert_eq!(wgpu::ShaderStages::FRAGMENT, entry.visibility);
             assert_eq!(None, entry.count);
         }
+    }
+
+    #[test]
+    fn resolve_bind_group_binds_filterable_colour_and_linear_sampler() {
+        let entries = water_resolve_bind_group_layout_entries();
+        assert_eq!(2, entries.len());
+        assert_eq!(0, entries[0].binding);
+        match entries[0].ty {
+            wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension,
+                multisampled,
+            } => {
+                assert_eq!(
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    sample_type
+                );
+                assert_eq!(wgpu::TextureViewDimension::D2, view_dimension);
+                assert!(!multisampled);
+            }
+            other => panic!("resolve binding must be a texture, got {other:?}"),
+        }
+        assert_eq!(1, entries[1].binding);
+        assert!(matches!(
+            entries[1].ty,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+        ));
+        for entry in entries {
+            assert_eq!(wgpu::ShaderStages::FRAGMENT, entry.visibility);
+            assert_eq!(None, entry.count);
+        }
+    }
+
+    #[test]
+    fn resolve_texture_is_copy_destination_and_sampleable() {
+        let descriptor =
+            water_resolve_texture_descriptor(wgpu::TextureFormat::Rgba16Float, 640, 360);
+        assert_eq!(wgpu::TextureFormat::Rgba16Float, descriptor.format);
+        assert_eq!(640, descriptor.size.width);
+        assert_eq!(360, descriptor.size.height);
+        assert_eq!(1, descriptor.mip_level_count);
+        assert_eq!(1, descriptor.sample_count);
+        assert!(descriptor.usage.contains(wgpu::TextureUsages::COPY_DST));
+        assert!(descriptor
+            .usage
+            .contains(wgpu::TextureUsages::TEXTURE_BINDING));
+        assert!(
+            !descriptor
+                .usage
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT),
+            "water samples the copy, it never renders into it"
+        );
+    }
+
+    #[test]
+    fn nested_lod_rings_grow_to_the_outer_radius_with_the_same_topology() {
+        let settings = WaterSettings {
+            enabled: true,
+            radius: 2_048.0,
+            outer_radius: 16_384.0,
+            lod_rings: 4,
+            grid_quads: 8,
+            ..WaterSettings::default()
+        };
+        assert_eq!(4, water_lod_ring_count(settings));
+        let radii = water_lod_ring_radii(settings);
+        assert_eq!(4, radii.len());
+        assert_eq!(2_048.0, radii[0]);
+        assert_eq!(16_384.0, *radii.last().unwrap());
+        for pair in radii.windows(2) {
+            assert!(pair[1] > pair[0], "rings must grow outward");
+        }
+
+        let mesh = build_water_mesh(settings, [0.0; 3], 0.0);
+        assert_eq!(water_grid_vertex_count(8), mesh.vertex_count());
+        assert_eq!(water_grid_index_count(8), mesh.index_count());
+        let max_offset = mesh
+            .vertices
+            .iter()
+            .map(|vertex| vertex.position[0].abs().max(vertex.position[2].abs()))
+            .fold(0.0_f32, f32::max);
+        assert_eq!(16_384.0, max_offset);
+        // Dense centre: the cell next to the centre is `4 * radius / quads`
+        // (half the index range covers the inner radius), while the outer ring
+        // is much coarser.
+        let centre_step = mesh.vertices[5].position[0] - mesh.vertices[4].position[0];
+        let last_step = mesh.vertices[8].position[0] - mesh.vertices[7].position[0];
+        assert!((centre_step - 4.0 * 2_048.0 / 8.0).abs() < 1.0);
+        assert!(last_step > centre_step * 2.0);
+
+        // One ring is a plain uniform mesh to the outer radius.
+        let single = WaterSettings {
+            lod_rings: 1,
+            ..settings
+        };
+        assert_eq!(1, water_lod_ring_count(single));
+        assert_eq!(vec![16_384.0], water_lod_ring_radii(single));
+
+        // Both grids are deterministic for the same camera/time.
+        assert_eq!(
+            build_water_mesh(settings, [1.0, 2.0, 3.0], 4.0),
+            build_water_mesh(settings, [1.0, 2.0, 3.0], 4.0)
+        );
+    }
+
+    #[test]
+    fn screen_space_uv_guards_reject_out_of_screen_and_non_finite_samples() {
+        assert!(water_screen_uv_in_bounds([0.5, 0.5]));
+        assert!(!water_screen_uv_in_bounds([0.0, 0.5]));
+        assert!(!water_screen_uv_in_bounds([1.0, 0.5]));
+        assert!(!water_screen_uv_in_bounds([0.5, -0.1]));
+        assert!(!water_screen_uv_in_bounds([f32::NAN, 0.5]));
+
+        let inside =
+            water_distorted_screen_uv([0.5, 0.5], [0.0, 1.0, 0.0], 1.0, WATER_REFLECTION_UV_SCALE);
+        assert_eq!(Some([0.5, 0.5]), inside);
+
+        let normal_driven =
+            water_distorted_screen_uv([0.5, 0.5], [0.5, 0.5, -0.5], 1.0, WATER_REFLECTION_UV_SCALE)
+                .expect("normal-driven sample stays on screen");
+        assert!(normal_driven[0] > 0.5);
+        assert!(normal_driven[1] < 0.5);
+
+        assert_eq!(
+            None,
+            water_distorted_screen_uv([0.01, 0.5], [-1.0, 0.0, 0.0], 1.0, 0.05),
+            "a normal that pushes the UV off screen must fall back"
+        );
+        assert_eq!(
+            None,
+            water_distorted_screen_uv([0.5, 0.5], [f32::NAN, 1.0, 0.0], 1.0, 0.05)
+        );
+
+        assert!(water_depth_sample_valid(0.25));
+        assert!(!water_depth_sample_valid(1.0));
+        assert!(!water_depth_sample_valid(-0.1));
+        assert!(!water_depth_sample_valid(f32::NAN));
     }
 }

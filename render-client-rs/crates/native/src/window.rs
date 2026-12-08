@@ -25,8 +25,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oncraft_client_core::{
-    menu_items, AudioCommand, AudioScene, BackendCapabilities, ContextMenuView, HudMotionState,
-    OrbitCamera, PresentationModel, SnapshotState, ViewDescription,
+    menu_items, AudioCommand, AudioScene, BackendCapabilities, ContextMenuView, FloatingOrigin,
+    HudMotionState, OrbitCamera, PresentationModel, SnapshotState, ViewDescription, WorldPosition,
+    MAP_TO_WORLD,
 };
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
@@ -377,8 +378,11 @@ struct WindowApp {
     last_error: Option<String>,
     startup_error: Option<WindowError>,
     frames: u64,
+    ///
     /// Команды, отправленные в текущем соединении: id → имя для заголовка.
     pending_acks: Vec<(String, String)>,
+    /// Floating origin: rebases only when the camera leaves its threshold.
+    floating_origin: FloatingOrigin,
     adapter: Option<AdapterChoice>,
     benchmark: Option<BenchmarkRecorder>,
     benchmark_written: Option<std::path::PathBuf>,
@@ -458,6 +462,7 @@ impl WindowApp {
             startup_error: None,
             frames: 0,
             pending_acks: Vec::new(),
+            floating_origin: FloatingOrigin::default(),
             adapter: None,
             benchmark,
             benchmark_written: None,
@@ -853,6 +858,31 @@ impl WindowApp {
             self.audio.apply(&command);
         }
 
+        // Floating origin is client-side state: world positions stay in f64,
+        // and only a non-zero origin switches the renderer to the relative
+        // path. The snapshot may advertise a fixed space unit; without one the
+        // legacy arbitrary unit keeps the live image unchanged.
+        let space_unit_meters = state
+            .as_ref()
+            .and_then(|state| state.snapshot.space_unit)
+            .unwrap_or(0.0);
+        let world_units_per_map_unit = if space_unit_meters > 0.0 {
+            space_unit_meters
+        } else {
+            f64::from(MAP_TO_WORLD)
+        };
+        if state.is_some() {
+            let camera_world = WorldPosition::new(
+                f64::from(camera.focus_x) * world_units_per_map_unit,
+                0.0,
+                -f64::from(camera.focus_y) * world_units_per_map_unit,
+            )
+            .unwrap_or(WorldPosition::ZERO);
+            self.floating_origin.update(camera_world);
+        } else {
+            self.floating_origin.reset();
+        }
+
         let (frame, presentation) = match state {
             Some(state) => {
                 self.input
@@ -882,6 +912,8 @@ impl WindowApp {
 
         let mut view = ViewDescription::new(camera, self.size[0], self.size[1]);
         view.elapsed_seconds = elapsed_seconds;
+        view.space_unit_meters = space_unit_meters;
+        view.render_origin = self.floating_origin.origin();
         let counts = FrameCounts {
             submitted: frame.input_count() as u64,
             visible: (frame.visible.len() + frame.bodies.len()) as u64,

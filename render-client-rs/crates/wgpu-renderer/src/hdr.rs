@@ -26,14 +26,16 @@ pub(crate) fn hdr_texture_descriptor(width: u32, height: u32) -> wgpu::TextureDe
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: HDR_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     }
 }
 
 /// GPU HDR target: texture plus its default view.
 pub(crate) struct HdrTarget {
-    _texture: wgpu::Texture,
+    texture: wgpu::Texture,
     view: wgpu::TextureView,
     size: [u32; 2],
 }
@@ -43,10 +45,14 @@ impl HdrTarget {
         let texture = device.create_texture(&hdr_texture_descriptor(width, height));
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
-            _texture: texture,
+            texture,
             view,
             size: [width, height],
         }
+    }
+
+    pub(crate) fn texture(&self) -> &wgpu::Texture {
+        &self.texture
     }
 
     pub(crate) fn view(&self) -> &wgpu::TextureView {
@@ -78,8 +84,12 @@ mod tests {
             .usage
             .contains(wgpu::TextureUsages::TEXTURE_BINDING));
         assert!(
-            !descriptor.usage.contains(wgpu::TextureUsages::COPY_SRC),
-            "HDR target is not a readback surface"
+            descriptor.usage.contains(wgpu::TextureUsages::COPY_SRC),
+            "water SSR resolves the HDR colour with a raw texture copy"
+        );
+        assert!(
+            !descriptor.usage.contains(wgpu::TextureUsages::COPY_DST),
+            "the HDR target is a render/read source, not a copy destination"
         );
     }
 }

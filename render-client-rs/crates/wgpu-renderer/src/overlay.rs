@@ -15,7 +15,8 @@
 
 use bytemuck::{Pod, Zeroable};
 use oncraft_client_core::{
-    BodyKind, CameraView, ContextMenuView, PreparedBody, PresentationModel, Screen, MAP_TO_WORLD,
+    BodyKind, CameraView, ContextMenuView, PreparedBody, PresentationModel, Screen, SpaceScene,
+    MAP_TO_WORLD,
 };
 
 use crate::ui_kit::{draw_text_at, push_panel, push_quad, push_rect};
@@ -596,6 +597,21 @@ pub fn build_body_labels(
     size: [u32; 2],
     atlas: &GlyphAtlas,
 ) -> OverlayFrame {
+    build_body_labels_in_space(bodies, camera, None, size, atlas)
+}
+
+/// Body labels for a camera-relative space scene.
+///
+/// `None` keeps the legacy [`CameraView`] projection and `MAP_TO_WORLD`
+/// label height; `Some(scene)` subtracts the render origin in `f64` and uses
+/// the active metres-per-map-unit scale.
+pub fn build_body_labels_in_space(
+    bodies: &[PreparedBody],
+    camera: &CameraView,
+    space: Option<&SpaceScene>,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+) -> OverlayFrame {
     const PILL_PAD_X: f32 = 4.0;
     const PILL_PAD_Y: f32 = 2.0;
     let width = size[0].max(1) as f32;
@@ -610,10 +626,20 @@ pub fn build_body_labels(
         if body.kind == BodyKind::Star {
             continue;
         }
-        let label_height = body.radius * MAP_TO_WORLD + LABEL_GAP;
-        let Some((screen_x, screen_y)) =
-            camera.project_map_point(body.x, body.y, label_height, width, height)
-        else {
+        let label_height = match space {
+            Some(scene) => {
+                body.radius * scene.world_units_per_map_unit() as f32
+                    + LABEL_GAP * scene.scale_from_legacy() as f32
+            }
+            None => body.radius * MAP_TO_WORLD + LABEL_GAP,
+        };
+        let projected = match space {
+            Some(scene) => {
+                scene.project_map_point_world(camera, body.x, body.y, label_height, width, height)
+            }
+            None => camera.project_map_point(body.x, body.y, label_height, width, height),
+        };
+        let Some((screen_x, screen_y)) = projected else {
             // Тело за камерой: подпись без него была бы ложной.
             continue;
         };

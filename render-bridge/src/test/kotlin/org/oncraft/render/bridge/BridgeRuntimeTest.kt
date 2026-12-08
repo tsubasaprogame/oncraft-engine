@@ -72,6 +72,7 @@ class BridgeRuntimeTest {
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
 
                 // Act
+                awaitActiveClient(server)
                 runtime.publishSnapshot()
                 val first = RenderJson.decodeServerMessage(reader.readLine())
                 val pending = gate.submit(RenderCommand(commandId = "turn", kind = RenderCommandKind.START_TURN))
@@ -179,6 +180,7 @@ class BridgeRuntimeTest {
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
 
                 // Act
+                awaitActiveClient(server)
                 runtime.publishSnapshot()
                 val published = RenderJson.decodeServerMessage(reader.readLine())
 

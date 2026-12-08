@@ -6,7 +6,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use oncraft_client_core::camera::world_from_map;
-use oncraft_client_core::{BodyKind, PreparedBody, MAP_TO_WORLD};
+use oncraft_client_core::{BodyKind, PreparedBody, SpaceScene, MAP_TO_WORLD};
 
 /// Цвет планеты.
 pub const PLANET_COLOR: [f32; 4] = [0.35, 0.58, 0.85, 1.0];
@@ -81,6 +81,20 @@ pub fn pack_body(body: &PreparedBody) -> BodyInstance {
     BodyInstance {
         center: [center.x, center.y, center.z],
         radius: (body.radius * MAP_TO_WORLD).max(MIN_BODY_RADIUS),
+        color: model_color(&body.model_id).unwrap_or_else(|| color(body.kind)),
+    }
+}
+
+/// Pack a body relative to a floating origin / metric space scene.
+///
+/// The legacy path stays in [`pack_body`] so default frames do not gain an
+/// `f64` round-trip. This variant subtracts the origin before the `f32` cast.
+pub fn pack_body_in_space(body: &PreparedBody, space: &SpaceScene) -> BodyInstance {
+    let center = space.relative_from_map(body.x, body.y, 0.0);
+    let scale = space.scale_from_legacy() as f32;
+    BodyInstance {
+        center: [center.x, center.y, center.z],
+        radius: (body.radius * MAP_TO_WORLD * scale).max(MIN_BODY_RADIUS * scale),
         color: model_color(&body.model_id).unwrap_or_else(|| color(body.kind)),
     }
 }
@@ -163,6 +177,23 @@ mod tests {
     fn bytes_match_the_instance_array() {
         let instances = pack_bodies(&[body("earth", 0.0, 0.0, 20.0, BodyKind::Planet)]);
         assert_eq!(BODY_INSTANCE_BYTES, as_bytes(&instances).len());
+    }
+
+    #[test]
+    fn pack_in_space_subtracts_the_origin_before_the_f32_cast() {
+        let origin = oncraft_client_core::RenderOrigin::new(15_900.0, 0.0, 0.0).unwrap();
+        let scene = SpaceScene::new(origin, 1.0).unwrap();
+        let instance = pack_body_in_space(
+            &body("earth", 16_000.0, 0.0, 30.0, BodyKind::Planet),
+            &scene,
+        );
+        assert_eq!([100.0, 0.0, 0.0], instance.center);
+        // Radius follows the active metres-per-map-unit factor (30 m here).
+        assert!(
+            (instance.radius - 30.0).abs() < 1.0e-4,
+            "{}",
+            instance.radius
+        );
     }
 
     #[test]
