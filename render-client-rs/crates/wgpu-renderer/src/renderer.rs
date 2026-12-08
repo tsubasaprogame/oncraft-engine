@@ -31,6 +31,7 @@ use crate::cloud;
 use crate::cloud2d;
 use crate::device::{create_instance, AdapterChoice, RendererOptions};
 use crate::error::RenderError;
+use crate::fxaa::{FrameOptions, FxaaRenderer, FxaaTarget};
 use crate::gpu_timing::{timestamp_feature_request, GpuTimers};
 use crate::hdr::{HdrTarget, HDR_FORMAT};
 use crate::instance_batch;
@@ -240,6 +241,17 @@ pub struct WgpuRenderer {
     /// renderer and resized with the frame, but never bound by default calls.
     hdr: HdrTarget,
     tonemap: TonemapRenderer,
+    /// Frame-target format, kept for the opt-in FXAA target.
+    color_format: wgpu::TextureFormat,
+    /// Offscreen LDR image used as the FXAA input. The `fxaa` node reads this
+    /// texture and writes `frame-color`; it is never bound by default frames.
+    ldr: FxaaTarget,
+    /// FXAA pipeline. `None` when the frame target format is not an 8-bit LDR
+    /// format; the opt-in is then ignored instead of panicking.
+    fxaa: Option<FxaaRenderer>,
+    /// Pixels processed by the `fxaa` node in the last prepared frame. `0`
+    /// when FXAA is disabled or unsupported.
+    fxaa_pixels: usize,
     /// Half-res depth-based AO plus blur/composite. Only the HDR graph
     /// dispatches it; the default path never prepares or encodes a pass.
     ssao: SsaoRenderer,
@@ -269,15 +281,10 @@ pub struct WgpuRenderer {
     atmosphere: AtmosphereRenderer,
     /// Порядок проходов кадра. Строится один раз: состав проходов не
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
-    frame_graph: RenderGraphPlan,
-    /// Вариант графа с `tonemap` между 3D-проходами и оверлеем. Выбирается
-    /// только opt-in HDR-методами, поэтому дефолтный план не меняется.
-    hdr_frame_graph: RenderGraphPlan,
-    /// Terrain variant of the sRGB graph. Only selected when a terrain frame
-    /// is supplied, so the default graph stays byte-for-byte the old plan.
-    terrain_frame_graph: RenderGraphPlan,
-    /// Terrain variant of the HDR graph.
-    terrain_hdr_frame_graph: RenderGraphPlan,
+    ///
+    /// Индекс: бит 0 — HDR-вариант, бит 1 — terrain-узел, бит 2 — `fxaa`.
+    /// Дефолтные методы выбирают вариант без FXAA, поэтому их план прежний.
+    frame_graphs: [RenderGraphPlan; 8],
     /// Optional encoder-level timestamp ring. `None` when the adapter or device
     /// does not expose the required features; the frame path then stays
     /// byte-for-byte the same and `FrameTimings::gpu_total_ms` stays `None`.
@@ -312,6 +319,11 @@ impl WgpuRenderer {
         };
         let depth = DepthTarget::new(&device, width, height);
         let hdr = HdrTarget::new(&device, width, height);
+        let ldr = FxaaTarget::new(&device, OFFSCREEN_FORMAT, width, height);
+        let mut fxaa = FxaaRenderer::new(&device, OFFSCREEN_FORMAT);
+        if let Some(fxaa) = fxaa.as_mut() {
+            fxaa.rebind(&device, ldr.view());
+        }
         let resources = RenderResources::new(
             &device,
             &queue,
@@ -345,12 +357,16 @@ impl WgpuRenderer {
         let tonemap = TonemapRenderer::new(&device, OFFSCREEN_FORMAT, hdr.view());
         let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
         let bloom = BloomRenderer::new(&device, width, height, hdr.view(), HDR_FORMAT);
-        let frame_graph = build_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
-        let hdr_frame_graph = build_hdr_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
-        let terrain_frame_graph =
-            build_terrain_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
-        let terrain_hdr_frame_graph =
-            build_terrain_hdr_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
+        let shadow_resolution = shadow.settings().resolution;
+        let frame_graphs = std::array::from_fn(|index| {
+            build_graph(
+                OFFSCREEN_FORMAT,
+                index & 1 != 0,
+                shadow_resolution,
+                index & 2 != 0,
+                index & 4 != 0,
+            )
+        });
 
         Ok(Self {
             adapter,
@@ -364,6 +380,10 @@ impl WgpuRenderer {
             depth,
             hdr,
             tonemap,
+            color_format: OFFSCREEN_FORMAT,
+            ldr,
+            fxaa,
+            fxaa_pixels: 0,
             ssao,
             bloom,
             overlay,
@@ -375,10 +395,7 @@ impl WgpuRenderer {
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
             atmosphere,
-            frame_graph,
-            hdr_frame_graph,
-            terrain_frame_graph,
-            terrain_hdr_frame_graph,
+            frame_graphs,
             timers,
         })
     }
@@ -437,6 +454,11 @@ impl WgpuRenderer {
 
         let depth = DepthTarget::new(&device, width, height);
         let hdr = HdrTarget::new(&device, width, height);
+        let ldr = FxaaTarget::new(&device, format, width, height);
+        let mut fxaa = FxaaRenderer::new(&device, format);
+        if let Some(fxaa) = fxaa.as_mut() {
+            fxaa.rebind(&device, ldr.view());
+        }
         let resources = RenderResources::new(
             &device,
             &queue,
@@ -470,11 +492,16 @@ impl WgpuRenderer {
         let tonemap = TonemapRenderer::new(&device, format, hdr.view());
         let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
         let bloom = BloomRenderer::new(&device, width, height, hdr.view(), HDR_FORMAT);
-        let frame_graph = build_frame_graph(format, shadow.settings().resolution);
-        let hdr_frame_graph = build_hdr_frame_graph(format, shadow.settings().resolution);
-        let terrain_frame_graph = build_terrain_frame_graph(format, shadow.settings().resolution);
-        let terrain_hdr_frame_graph =
-            build_terrain_hdr_frame_graph(format, shadow.settings().resolution);
+        let shadow_resolution = shadow.settings().resolution;
+        let frame_graphs = std::array::from_fn(|index| {
+            build_graph(
+                format,
+                index & 1 != 0,
+                shadow_resolution,
+                index & 2 != 0,
+                index & 4 != 0,
+            )
+        });
 
         Ok(Self {
             adapter: adapter_choice,
@@ -488,6 +515,10 @@ impl WgpuRenderer {
             depth,
             hdr,
             tonemap,
+            color_format: format,
+            ldr,
+            fxaa,
+            fxaa_pixels: 0,
             ssao,
             bloom,
             overlay,
@@ -499,10 +530,7 @@ impl WgpuRenderer {
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
             atmosphere,
-            frame_graph,
-            hdr_frame_graph,
-            terrain_frame_graph,
-            terrain_hdr_frame_graph,
+            frame_graphs,
             timers,
         })
     }
@@ -544,7 +572,19 @@ impl WgpuRenderer {
         frame: &PreparedFrame,
         view: &ViewDescription,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, None, None, None)
+        self.render_frame(frame, view, None, None, None, None, FrameOptions::default())
+    }
+
+    /// Нарисовать кадр без оверлея с явными per-frame опциями (FXAA).
+    ///
+    /// [`FrameOptions::default`] и [`Self::render`] побайтово совпадают.
+    pub fn render_with_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, None, None, None, options)
     }
 
     /// Нарисовать кадр и, если передана модель, текст HUD поверх сцены.
@@ -554,7 +594,26 @@ impl WgpuRenderer {
         view: &ViewDescription,
         presentation: Option<&PresentationModel>,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, presentation, None, None, None)
+        self.render_frame(
+            frame,
+            view,
+            presentation,
+            None,
+            None,
+            None,
+            FrameOptions::default(),
+        )
+    }
+
+    /// HUD-кадр с явными per-frame опциями.
+    pub fn render_with_presentation_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, presentation, None, None, None, options)
     }
 
     /// Нарисовать кадр с PBR-геометрией и одним направленным светом.
@@ -571,7 +630,26 @@ impl WgpuRenderer {
         view: &ViewDescription,
         pbr: &PbrFrame,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, Some(pbr), None, None)
+        self.render_frame(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            None,
+            None,
+            FrameOptions::default(),
+        )
+    }
+
+    /// PBR-кадр с явными per-frame опциями.
+    pub fn render_with_pbr_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, Some(pbr), None, None, options)
     }
 
     /// Draw a frame with GPU terrain on the default sRGB target.
@@ -586,7 +664,26 @@ impl WgpuRenderer {
         view: &ViewDescription,
         terrain: &TerrainFrame<'_>,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, None, Some(terrain), None)
+        self.render_frame(
+            frame,
+            view,
+            None,
+            None,
+            Some(terrain),
+            None,
+            FrameOptions::default(),
+        )
+    }
+
+    /// Terrain-кадр с явными per-frame опциями.
+    pub fn render_with_terrain_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        terrain: &TerrainFrame<'_>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, None, Some(terrain), None, options)
     }
 
     /// Draw a frame with GPU terrain and the opt-in HDR post chain.
@@ -597,7 +694,27 @@ impl WgpuRenderer {
         terrain: &TerrainFrame<'_>,
         post: HdrPostSettings,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, None, Some(terrain), Some(post))
+        self.render_frame(
+            frame,
+            view,
+            None,
+            None,
+            Some(terrain),
+            Some(post),
+            FrameOptions::default(),
+        )
+    }
+
+    /// Terrain HDR-кадр с явными post-настройками и per-frame опциями.
+    pub fn render_with_terrain_hdr_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        terrain: &TerrainFrame<'_>,
+        post: HdrPostSettings,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, None, Some(terrain), Some(post), options)
     }
 
     /// Mixed PBR + terrain sRGB frame. Pass the same
@@ -609,7 +726,27 @@ impl WgpuRenderer {
         pbr: &PbrFrame,
         terrain: &TerrainFrame<'_>,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, Some(pbr), Some(terrain), None)
+        self.render_frame(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            Some(terrain),
+            None,
+            FrameOptions::default(),
+        )
+    }
+
+    /// Mixed PBR + terrain frame with explicit per-frame options.
+    pub fn render_with_pbr_and_terrain_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, Some(pbr), Some(terrain), None, options)
     }
 
     /// Mixed PBR + terrain HDR frame.
@@ -621,7 +758,36 @@ impl WgpuRenderer {
         terrain: &TerrainFrame<'_>,
         post: HdrPostSettings,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, Some(pbr), Some(terrain), Some(post))
+        self.render_frame(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            Some(terrain),
+            Some(post),
+            FrameOptions::default(),
+        )
+    }
+
+    /// Mixed PBR + terrain HDR frame with explicit post and per-frame options.
+    pub fn render_with_pbr_and_terrain_hdr_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        post: HdrPostSettings,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            Some(terrain),
+            Some(post),
+            options,
+        )
     }
 
     /// Opt-in HDR: 3D-проходы пишут линейный `Rgba16Float`, затем SSAO и
@@ -646,7 +812,27 @@ impl WgpuRenderer {
         pbr: &PbrFrame,
         post: HdrPostSettings,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, None, Some(pbr), None, Some(post))
+        self.render_frame(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            None,
+            Some(post),
+            FrameOptions::default(),
+        )
+    }
+
+    /// HDR-путь с post-настройками и явными per-frame опциями (FXAA).
+    pub fn render_with_pbr_hdr_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        post: HdrPostSettings,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, Some(pbr), None, Some(post), options)
     }
 
     /// HDR-путь для кадра с HUD-моделью: post и tonemap выполняются до
@@ -676,7 +862,36 @@ impl WgpuRenderer {
         pbr: &PbrFrame,
         post: HdrPostSettings,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, presentation, Some(pbr), None, Some(post))
+        self.render_frame(
+            frame,
+            view,
+            presentation,
+            Some(pbr),
+            None,
+            Some(post),
+            FrameOptions::default(),
+        )
+    }
+
+    /// HDR-путь с HUD-моделью, post-настройками и per-frame опциями.
+    pub fn render_with_presentation_and_pbr_hdr_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: &PbrFrame,
+        post: HdrPostSettings,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(
+            frame,
+            view,
+            presentation,
+            Some(pbr),
+            None,
+            Some(post),
+            options,
+        )
     }
 
     /// Полный путь: HUD-модель и PBR-сцена в одном кадре.
@@ -687,7 +902,37 @@ impl WgpuRenderer {
         presentation: Option<&PresentationModel>,
         pbr: Option<&PbrFrame>,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(frame, view, presentation, pbr, None, None)
+        self.render_frame(
+            frame,
+            view,
+            presentation,
+            pbr,
+            None,
+            None,
+            FrameOptions::default(),
+        )
+    }
+
+    /// Whether this renderer can run FXAA.
+    ///
+    /// `false` means the frame-target format is not an 8-bit LDR format (or is
+    /// otherwise unsupported). Opt-in calls still return `Ok`; they simply
+    /// ignore `FrameOptions::fxaa` and report `fxaa_pixels == 0`.
+    pub fn fxaa_supported(&self) -> bool {
+        self.fxaa.is_some()
+    }
+
+    /// Pixels processed by the FXAA pass in the last prepared frame. `0` when
+    /// FXAA was disabled, the frame target format is unsupported, or the frame
+    /// failed before encoding.
+    pub fn fxaa_pixels(&self) -> usize {
+        self.fxaa_pixels
+    }
+
+    /// Size of the offscreen LDR image used as the FXAA input. It follows the
+    /// frame target through resize; used by tests and diagnostics.
+    pub fn fxaa_target_size(&self) -> [u32; 2] {
+        self.ldr.size()
     }
 
     /// Number of GPU terrain meshes currently cached.
@@ -917,7 +1162,9 @@ impl WgpuRenderer {
 
     /// Общий путь исполнения кадра. `hdr = None` — существующий sRGB-путь
     /// без post-обработки; `Some(settings)` выбирает HDR-граф, HDR-цель и
-    /// post-цепочку SSAO → bloom → tonemap.
+    /// post-цепочку SSAO → bloom → tonemap. `options.fxaa` only selects the
+    /// extra `fxaa` node; [`FrameOptions::default`] keeps the old plan.
+    #[allow(clippy::too_many_arguments)]
     fn render_frame(
         &mut self,
         frame: &PreparedFrame,
@@ -926,8 +1173,10 @@ impl WgpuRenderer {
         pbr: Option<&PbrFrame>,
         terrain: Option<&TerrainFrame<'_>>,
         hdr: Option<HdrPostSettings>,
+        options: FrameOptions,
     ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
+        self.fxaa_pixels = 0;
         let started = Instant::now();
 
         if view.render_size != self.lifecycle.size() {
@@ -1284,9 +1533,18 @@ impl WgpuRenderer {
         // и bloom добавляются до tonemap, а tonemap переносит результат в
         // `frame-color`. Оверлей всегда остаётся на финальной цели и поэтому
         // не тонизируется.
+        //
+        // Opt-in FXAA needs an LDR image it can sample without reading the
+        // attachment it writes. In the sRGB path the 3D passes write the
+        // renderer-owned `ldr-color`; in the HDR path `tonemap` writes it.
+        // The `fxaa` node then reads `ldr-color` and writes `frame-color`.
+        // With FXAA disabled both branches keep the previous targets.
         let hdr_settings = hdr;
+        let fxaa_active = options.fxaa && self.fxaa.is_some();
         let scene_color_view: &wgpu::TextureView = if hdr_settings.is_some() {
             self.hdr.view()
+        } else if fxaa_active {
+            self.ldr.view()
         } else {
             &color_view
         };
@@ -1298,6 +1556,14 @@ impl WgpuRenderer {
             Some(WaterSceneColor {
                 texture,
                 format: texture.format(),
+                width: texture.width(),
+                height: texture.height(),
+            })
+        } else if fxaa_active {
+            let texture = self.ldr.texture();
+            Some(WaterSceneColor {
+                texture,
+                format: self.ldr.format(),
                 width: texture.width(),
                 height: texture.height(),
             })
@@ -1341,6 +1607,11 @@ impl WgpuRenderer {
                 self.lifecycle.size(),
             );
             self.bloom.prepare(&self.queue, settings.bloom);
+        }
+        if fxaa_active {
+            if let Some(fxaa) = self.fxaa.as_ref() {
+                fxaa.prepare(&self.queue, self.lifecycle.size());
+            }
         }
 
         // CPU-подготовка оверлея и фона остаётся до кодирования: все
@@ -1510,12 +1781,12 @@ impl WgpuRenderer {
             });
         // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
         // Его задаёт граф кадра, а не последовательность вызовов ниже.
-        let frame_graph = match (hdr_settings.is_some(), terrain.is_some()) {
-            (false, false) => &self.frame_graph,
-            (false, true) => &self.terrain_frame_graph,
-            (true, false) => &self.hdr_frame_graph,
-            (true, true) => &self.terrain_hdr_frame_graph,
-        };
+        // Bit 0 — HDR, bit 1 — terrain, bit 2 — FXAA. Default calls set none
+        // of them, so they select the exact previous four plans.
+        let graph_index = usize::from(hdr_settings.is_some())
+            | (usize::from(terrain.is_some()) << 1)
+            | (usize::from(fxaa_active) << 2);
+        let frame_graph = &self.frame_graphs[graph_index];
         let pipelines = if hdr_settings.is_some() {
             &self.hdr_pipelines
         } else {
@@ -1640,7 +1911,24 @@ impl WgpuRenderer {
                     .ssao
                     .encode_blur_composite(&mut encoder, self.hdr.view()),
                 FRAME_PASS_BLOOM => self.bloom.encode(&mut encoder, self.hdr.view()),
-                FRAME_PASS_TONEMAP => self.tonemap.encode(&mut encoder, &color_view),
+                FRAME_PASS_TONEMAP => {
+                    // With FXAA the tonemapped image goes to the LDR scratch
+                    // target instead of the frame target; the `fxaa` node then
+                    // resolves it into `frame-color` before overlay.
+                    let target = if fxaa_active {
+                        self.ldr.view()
+                    } else {
+                        &color_view
+                    };
+                    self.tonemap.encode(&mut encoder, target);
+                }
+                FRAME_PASS_FXAA => {
+                    if let Some(fxaa) = self.fxaa.as_ref() {
+                        fxaa.encode(&mut encoder, &color_view);
+                        let [width, height] = self.lifecycle.size();
+                        self.fxaa_pixels = (width as usize).saturating_mul(height as usize);
+                    }
+                }
                 FRAME_PASS_OVERLAY => self.encode_overlay_pass(&mut encoder, &color_view),
                 pass => unreachable!("unregistered frame graph pass {pass}"),
             }
@@ -1676,6 +1964,7 @@ impl WgpuRenderer {
             cpu_submit_ms: started.elapsed().as_secs_f64() * 1000.0,
             gpu_total_ms,
             gpu_pass_ms,
+            fxaa_pixels: self.fxaa_pixels,
         })
     }
 
@@ -2097,6 +2386,12 @@ impl WgpuRenderer {
         // новое представление текстуры.
         self.hdr = HdrTarget::new(&self.device, width, height);
         self.tonemap.rebind(&self.device, self.hdr.view());
+        // The FXAA input follows the frame too; the sampler bind group must
+        // point at the new LDR view.
+        self.ldr = FxaaTarget::new(&self.device, self.color_format, width, height);
+        if let Some(fxaa) = self.fxaa.as_mut() {
+            fxaa.rebind(&self.device, self.ldr.view());
+        }
         self.ssao
             .resize(&self.device, width, height, &self.depth.view);
         self.bloom
@@ -2144,35 +2439,40 @@ const FRAME_PASS_SSAO_BLUR: usize = 8;
 const FRAME_PASS_BLOOM: usize = 9;
 const FRAME_PASS_TONEMAP: usize = 10;
 const FRAME_PASS_OVERLAY: usize = 11;
+const FRAME_PASS_FXAA: usize = 12;
 
 /// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
+#[cfg(test)]
 fn build_frame_graph(color_format: wgpu::TextureFormat, shadow_resolution: u32) -> RenderGraphPlan {
-    build_graph(color_format, false, shadow_resolution, false)
+    build_graph(color_format, false, shadow_resolution, false, false)
 }
 
 /// sRGB graph with the terrain node inserted after ships and before shadow.
+#[cfg(test)]
 fn build_terrain_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, false, shadow_resolution, true)
+    build_graph(color_format, false, shadow_resolution, true, false)
 }
 
 /// Opt-in HDR-граф: 3D-проходы пишут в `hdr-color`, `tonemap` переносит
 /// результат в `frame-color`, оверлей остаётся поверх финальной sRGB-цели.
+#[cfg(test)]
 fn build_hdr_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, true, shadow_resolution, false)
+    build_graph(color_format, true, shadow_resolution, false, false)
 }
 
 /// HDR graph with the optional terrain node.
+#[cfg(test)]
 fn build_terrain_hdr_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, true, shadow_resolution, true)
+    build_graph(color_format, true, shadow_resolution, true, false)
 }
 
 /// Граф проходов кадра.
@@ -2196,14 +2496,21 @@ fn build_terrain_hdr_frame_graph(
 /// `ssao` → `ssao-blur` → `bloom` → `tonemap`. Дефолтный граф строится той
 /// же функцией с `hdr = false`, поэтому остаётся без изменений.
 ///
+/// `fxaa = true` adds external `ldr-color` and an `fxaa` node between the last
+/// LDR writer and `overlay`. In the sRGB variant the 3D passes write
+/// `ldr-color` directly; in the HDR variant `tonemap` writes it. The `fxaa`
+/// node reads `ldr-color` and writes `frame-color`, so it never samples the
+/// attachment it writes and never touches `hdr-color`.
+///
 /// Transient-текстуры/буферы здесь не создаются: shadow map, HDR-цель,
-/// SSAO-таргеты и bloom-мипы — external-ресурсы рендерера (они живут между
-/// кадрами и пересоздаются при resize).
+/// LDR/FXAA-цель, SSAO-таргеты и bloom-мипы — external-ресурсы рендерера (они
+/// живут между кадрами и пересоздаются при resize).
 fn build_graph(
     color_format: wgpu::TextureFormat,
     hdr: bool,
     shadow_resolution: u32,
     terrain: bool,
+    fxaa: bool,
 ) -> RenderGraphPlan {
     let mut builder = RenderGraphBuilder::new();
     let frame_color = builder
@@ -2231,6 +2538,21 @@ fn build_graph(
         ))
         .expect("frame graph: shadow-map must be unique");
     // Цель 3D-проходов: default — сам frame-color, HDR — offscreen текстура.
+    // FXAA needs a separate LDR image, so both variants route the last LDR
+    // writer into `ldr-color` instead of the final target.
+    let ldr_color = if fxaa {
+        Some(
+            builder
+                .add_resource(ResourceDesc::external_texture(
+                    "ldr-color",
+                    color_format,
+                    TextureExtent::Target,
+                ))
+                .expect("fxaa frame graph: ldr-color must be unique"),
+        )
+    } else {
+        None
+    };
     let scene_color = if hdr {
         builder
             .add_resource(ResourceDesc::external_texture(
@@ -2240,7 +2562,7 @@ fn build_graph(
             ))
             .expect("hdr frame graph: hdr-color must be unique")
     } else {
-        frame_color
+        ldr_color.unwrap_or(frame_color)
     };
     // Half-resolution AO target. External because the renderer owns it and
     // resizes it with the frame; the graph only orders its writer/reader.
@@ -2346,10 +2668,22 @@ fn build_graph(
             .add_node(
                 RenderNode::new("tonemap", FRAME_PASS_TONEMAP)
                     .read(scene_color)
-                    .write(frame_color)
+                    .write(ldr_color.unwrap_or(frame_color))
                     .after(bloom),
             )
             .expect("frame graph: tonemap node");
+    }
+    // FXAA reads the already-LDR image and writes the final target. It runs
+    // after `tonemap` in the HDR graph and after `pbr` in the sRGB graph, and
+    // always before `overlay`, so HUD text keeps its exact colours.
+    if let Some(ldr_color) = ldr_color {
+        builder
+            .add_node(
+                RenderNode::new("fxaa", FRAME_PASS_FXAA)
+                    .read(ldr_color)
+                    .write(frame_color),
+            )
+            .expect("frame graph: fxaa node");
     }
     builder
         .add_node(
@@ -3963,6 +4297,65 @@ mod tests {
         assert!(position("bloom") < position("tonemap"));
         assert!(position("tonemap") < position("overlay"));
         assert_eq!(Ok(()), plan.validate());
+    }
+
+    #[test]
+    fn fxaa_graph_runs_after_the_last_ldr_writer_before_overlay() {
+        for (hdr, terrain) in [(false, false), (false, true), (true, false), (true, true)] {
+            let plan = build_graph(
+                OFFSCREEN_FORMAT,
+                hdr,
+                DEFAULT_SHADOW_RESOLUTION,
+                terrain,
+                true,
+            );
+            assert_eq!(Ok(()), plan.validate());
+            let names: Vec<&str> = plan.ordered_names().collect();
+            let position = |name: &str| {
+                names
+                    .iter()
+                    .position(|candidate| *candidate == name)
+                    .unwrap_or_else(|| panic!("{name} missing from {names:?}"))
+            };
+            let color = plan.resource_id("frame-color").expect("frame-color");
+            let ldr = plan.resource_id("ldr-color").expect("ldr-color");
+            let fxaa = plan.node_by_name("fxaa").expect("fxaa node");
+            assert!(fxaa.reads().contains(&ldr));
+            assert!(fxaa.writes().contains(&color));
+            assert!(position("fxaa") < position("overlay"));
+
+            if hdr {
+                let hdr_color = plan.resource_id("hdr-color").expect("hdr-color");
+                let tonemap = plan.node_by_name("tonemap").expect("tonemap node");
+                assert!(tonemap.reads().contains(&hdr_color));
+                assert!(tonemap.writes().contains(&ldr));
+                assert!(
+                    !tonemap.writes().contains(&color),
+                    "FXAA needs the tonemapped LDR image, not the final target"
+                );
+                assert!(position("tonemap") < position("fxaa"));
+            } else {
+                let pbr = plan.node_by_name("pbr").expect("pbr node");
+                assert!(pbr.writes().contains(&ldr));
+                assert!(
+                    !pbr.writes().contains(&color),
+                    "with FXAA the sRGB 3D passes write the LDR scratch target"
+                );
+                assert!(position("pbr") < position("fxaa"));
+            }
+
+            // The default variant of the same graph has no FXAA node or LDR
+            // target, which is what keeps default frames byte-identical.
+            let default = build_graph(
+                OFFSCREEN_FORMAT,
+                hdr,
+                DEFAULT_SHADOW_RESOLUTION,
+                terrain,
+                false,
+            );
+            assert!(default.node_by_name("fxaa").is_none());
+            assert!(default.resource_id("ldr-color").is_none());
+        }
     }
 
     #[test]

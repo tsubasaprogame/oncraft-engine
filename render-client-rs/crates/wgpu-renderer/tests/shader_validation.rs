@@ -128,6 +128,11 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        "fxaa",
+        include_str!("../src/shaders/fxaa.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "ssao",
         include_str!("../src/shaders/ssao.wgsl"),
         Kind::Fullscreen,

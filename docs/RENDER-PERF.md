@@ -36,11 +36,14 @@ Covered node labels:
 | `ssao-blur` | AO blur + composite |
 | `bloom` | Threshold/downsample/upsample chain |
 | `tonemap` | ACES tonemap into the final sRGB target |
+| `fxaa` | Opt-in LDR antialiasing between tonemap/3D and overlay |
 | `overlay` | HUD text, solid overlay and city background |
 
 Nodes that encode nothing in a frame (for example `terrain` on a space frame)
 still get a marker pair and therefore report a near-zero time. The label is
-honest: the node ran, it just did not open a pass.
+honest: the node ran, it just did not open a pass. The opt-in `fxaa` node is
+only present in the FXAA graph variants; default and HDR-without-FXAA frames
+report no `fxaa` entry at all.
 
 ## 2. Query setup and fallback
 
