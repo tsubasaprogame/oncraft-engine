@@ -1,35 +1,46 @@
-//! Deterministic instanced grass tufts on top of the GPU terrain.
+//! Deterministic, camera-centred alpha-card grass on top of the GPU terrain.
 //!
-//! The vegetation slice is deliberately small: one procedural tuft mesh (three
-//! crossed quads), one instance per tuft and one instanced draw call for the
-//! whole frame. There are no textures, normal maps, CSM samples, IBL samples or
-//! GPU culling.
+//! The slice is still deliberately small: one procedural crossed-card mesh,
+//! one procedural RGBA grass-cluster texture, one instance per tuft and one
+//! instanced draw call for the whole frame. There are no normal maps, CSM
+//! samples, IBL samples, GPU culling or streaming.
 //!
 //! ## Placement
 //!
-//! For every [`TerrainDrawPlan`] selected by the terrain LOD planner the CPU
-//! tries `tufts_per_chunk` candidates. Candidate attributes come from
-//! [`vegetation_hash`], a pure integer hash of `(chunk_x, chunk_z, lod, index)`.
+//! Two deterministic sources feed one nearest-first list:
+//!
+//! * **Near field** — a world-aligned square grid around `camera_origin`.
+//!   The cell size is derived from `near_density` (instances per m²), so a
+//!   camera turn is stable: every world cell always owns the same tuft. Cells
+//!   outside `near_radius`, outside the world or on a slope steeper than
+//!   [`VEGETATION_MIN_NORMAL_Y`] are rejected.
+//! * **Far field** — the existing per-chunk candidates from
+//!   [`TerrainDrawPlan`]. Each selected chunk tries `tufts_per_chunk` points;
+//!   acceptance decays from `near_density` toward `far_density` over
+//!   `density_falloff` metres, so far chunks are sparse without popping.
+//!
+//! Candidate attributes come from [`vegetation_hash`] / an integer cell hash.
 //! There is no RNG state and no wall clock: the same terrain, draw list and
-//! settings always produce the same instances.
+//! settings always produce the same instances. Every accepted candidate is
+//! sampled with [`Terrain::sample_at`] / [`Terrain::normal_at`], converted to
+//! camera-relative metres with an `f64` subtraction and sorted by distance
+//! (ties broken by a stable ordinal) before [`VegetationSettings::max_instances`]
+//! truncates the list.
 //!
-//! Each candidate samples the terrain with [`Terrain::sample_at`] and
-//! [`Terrain::normal_at`]. Missing samples (outside the world) and slopes whose
-//! normal is below [`VEGETATION_MIN_NORMAL_Y`] are rejected. The surviving
-//! world position is converted to camera-relative metres with an `f64`
-//! subtraction before the `f32` rounding, exactly like terrain vertices, so a
-//! 16 km world does not lose centimetre precision. The budget
-//! [`VegetationSettings::max_instances`] truncates the list deterministically
-//! (plans arrive nearest-first, then chunk `z`/`x`).
+//! A cheap distance LOD multiplies height and width by `far_scale` at
+//! `max_distance`, so near cards are full size and far cards are small. This
+//! runs on the CPU and needs no GPU culling pass.
 //!
-//! ## Geometry
+//! ## Geometry and texture
 //!
-//! [`vegetation_mesh`] builds three quads at 0°, 60° and 120°. Each quad is a
-//! tapered blade: full width at the ground, narrow at the tip, with a per-vertex
-//! gradient in `uv.y` (`0` ground, `1` tip). Normals tilt only slightly away
-//! from `+Y`, so crossed blades receive readable directional light from every
-//! side without a second lighting model. The mesh has 12 vertices, 18 indices
-//! and needs no culling; the vegetation pipeline uses `cull_mode: None`.
+//! [`vegetation_mesh`] builds three crossed quads at 0°, 60° and 120°. Each
+//! quad is a full card with `uv` covering the whole texture.
+//! [`VegetationCard::generate`] rasterises 12 deterministic tapered blades with
+//! a transparent background, a dark green base and a lighter tip, then builds an
+//! alpha-aware mip chain.
+//! The fragment shader samples the card and `discard`s below
+//! `alpha_cutoff`. The mesh has 12 vertices and 18 indices; `cull_mode: None`
+//! keeps both sides visible.
 //!
 //! ## GPU layout
 //!
@@ -37,7 +48,7 @@
 //! VegetationVertex: 32 bytes, align 16
 //!   offset  0  position vec3<f32>   location 0
 //!   offset 12  normal   vec3<f32>   location 1
-//!   offset 24  uv       vec2<f32>   location 2  (x side, y gradient)
+//!   offset 24  uv       vec2<f32>   location 2  (card uv)
 //!
 //! VegetationInstance: 32 bytes, align 16
 //!   offset  0  position  vec4<f32>  location 3  (xyz camera-relative, w phase)
@@ -46,14 +57,17 @@
 //!
 //! [`VegetationUniform`] is 208 bytes: a `mat4x4<f32>` followed by nine
 //! `vec4` rows. It carries the same terrain camera, directional light and
-//! atmosphere fog colour; there is no second camera or light.
+//! atmosphere fog colour; there is no second camera or light. Group 0 keeps
+//! binding 0 as the uniform and adds binding 1 (the card texture) and binding 2
+//! (a filtering sampler).
 //!
 //! ## Draw order
 //!
-//! The renderer prepares the instances from the terrain draw list and encodes
-//! them as a second pass **inside** the `terrain` graph node, after the terrain
-//! colour pass. Both colour and depth use `LoadOp::Load`, so vegetation is
-//! depth-tested against the terrain and an empty list opens no pass at all.
+//! The renderer prepares the instances from the terrain camera and draw list
+//! and encodes them as a second pass **inside** the `terrain` graph node,
+//! after the terrain colour pass. Both colour and depth use `LoadOp::Load`, so
+//! vegetation is depth-tested against the terrain and an empty list opens no
+//! pass at all.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -76,11 +90,35 @@ pub const VEGETATION_VERTEX_COUNT: usize = 12;
 /// Triangle indices in one procedural tuft (three quads, two triangles each).
 pub const VEGETATION_INDEX_COUNT: usize = 18;
 
-/// Default candidates per selected chunk.
+/// Side length of the deterministic procedural grass card.
+pub const GRASS_CARD_SIZE: u32 = 128;
+
+/// Blades rasterised into the procedural grass card.
+pub const GRASS_CARD_BLADES: usize = 12;
+
+/// Default candidates per selected far chunk.
 pub const DEFAULT_VEGETATION_TUFTS_PER_CHUNK: u32 = 64;
 
 /// Default total instance budget for one frame.
 pub const DEFAULT_MAX_VEGETATION_INSTANCES: usize = 32_768;
+
+/// Default radius of the dense camera-centred near field, in metres.
+pub const DEFAULT_VEGETATION_NEAR_RADIUS: f32 = 96.0;
+
+/// Default near-field target density in instances per square metre.
+pub const DEFAULT_VEGETATION_NEAR_DENSITY: f32 = 0.75;
+
+/// Default far-field target density in instances per square metre.
+pub const DEFAULT_VEGETATION_FAR_DENSITY: f32 = 0.0004;
+
+/// Default distance in metres over which far density decays.
+pub const DEFAULT_VEGETATION_DENSITY_FALLOFF: f32 = 48.0;
+
+/// Default size multiplier at `max_distance` (near cards are 1.0).
+pub const DEFAULT_VEGETATION_FAR_SCALE: f32 = 0.55;
+
+/// Default alpha-test cutoff for the grass card.
+pub const DEFAULT_VEGETATION_ALPHA_CUTOFF: f32 = 0.35;
 
 /// Upper bound accepted by [`VegetationSettings::sanitized`] for
 /// `tufts_per_chunk`.
@@ -98,6 +136,19 @@ pub const MAX_VEGETATION_WIND: f32 = 16.0;
 
 /// Largest accepted linear colour channel.
 pub const MAX_VEGETATION_COLOR: f32 = 16.0;
+
+/// Largest accepted near-field radius in metres.
+pub const MAX_VEGETATION_NEAR_RADIUS: f32 = 4_096.0;
+
+/// Largest accepted vegetation density in instances per square metre.
+pub const MAX_VEGETATION_DENSITY: f32 = 8.0;
+
+/// Largest accepted density falloff distance in metres.
+pub const MAX_VEGETATION_DENSITY_FALLOFF: f32 = 4_096.0;
+
+/// Hard cap on near-field grid cells inspected per frame. Very large radii
+/// raise the cell size instead of freezing the frame.
+pub const MAX_VEGETATION_NEAR_CELLS: usize = 65_536;
 
 /// A terrain normal needs at least this `y` component for vegetation to grow.
 /// This rejects cliffs and very steep hills without an extra slope texture.
@@ -135,6 +186,19 @@ pub struct VegetationSettings {
     pub min_distance: f32,
     /// Instances farther than this camera distance are skipped.
     pub max_distance: f32,
+    /// Radius of the dense camera-centred near field in metres.
+    pub near_radius: f32,
+    /// Near-field target density in instances per square metre.
+    pub near_density: f32,
+    /// Far-field target density in instances per square metre.
+    pub far_density: f32,
+    /// Distance in metres over which far acceptance decays toward
+    /// `far_density`.
+    pub density_falloff: f32,
+    /// Height/width multiplier at `max_distance`; near cards use `1.0`.
+    pub far_scale: f32,
+    /// Fragments with card alpha below this value are discarded.
+    pub alpha_cutoff: f32,
     /// Wind sway amplitude multiplier. `0` disables motion.
     pub wind_strength: f32,
     /// Per-instance colour variation in `0..=1`.
@@ -185,6 +249,32 @@ impl VegetationSettings {
             max_width,
             min_distance,
             max_distance,
+            near_radius: sanitize_scalar(
+                self.near_radius,
+                default.near_radius,
+                0.0,
+                MAX_VEGETATION_NEAR_RADIUS,
+            ),
+            near_density: sanitize_scalar(
+                self.near_density,
+                default.near_density,
+                0.0,
+                MAX_VEGETATION_DENSITY,
+            ),
+            far_density: sanitize_scalar(
+                self.far_density,
+                default.far_density,
+                0.0,
+                MAX_VEGETATION_DENSITY,
+            ),
+            density_falloff: sanitize_scalar(
+                self.density_falloff,
+                default.density_falloff,
+                0.0,
+                MAX_VEGETATION_DENSITY_FALLOFF,
+            ),
+            far_scale: sanitize_scalar(self.far_scale, default.far_scale, 0.0, 1.0),
+            alpha_cutoff: sanitize_scalar(self.alpha_cutoff, default.alpha_cutoff, 0.0, 1.0),
             wind_strength: sanitize_scalar(
                 self.wind_strength,
                 default.wind_strength,
@@ -212,10 +302,12 @@ impl VegetationSettings {
     /// `true` when this settings value can produce at least one instance.
     pub fn is_effective(&self) -> bool {
         let settings = self.sanitized();
+        let near_possible = settings.near_radius > 0.0 && settings.near_density > 0.0;
+        let far_possible = settings.tufts_per_chunk > 0 && settings.far_density > 0.0;
         settings.enabled
-            && settings.tufts_per_chunk > 0
             && settings.max_instances > 0
             && settings.max_distance >= settings.min_distance
+            && (near_possible || far_possible)
     }
 }
 
@@ -225,18 +317,24 @@ impl Default for VegetationSettings {
             enabled: false,
             tufts_per_chunk: DEFAULT_VEGETATION_TUFTS_PER_CHUNK,
             max_instances: DEFAULT_MAX_VEGETATION_INSTANCES,
-            min_height: 0.35,
-            max_height: 0.9,
-            min_width: 0.12,
-            max_width: 0.28,
+            min_height: 0.8,
+            max_height: 1.4,
+            min_width: 0.75,
+            max_width: 1.3,
             min_distance: 0.0,
             max_distance: 1_200.0,
+            near_radius: DEFAULT_VEGETATION_NEAR_RADIUS,
+            near_density: DEFAULT_VEGETATION_NEAR_DENSITY,
+            far_density: DEFAULT_VEGETATION_FAR_DENSITY,
+            density_falloff: DEFAULT_VEGETATION_DENSITY_FALLOFF,
+            far_scale: DEFAULT_VEGETATION_FAR_SCALE,
+            alpha_cutoff: DEFAULT_VEGETATION_ALPHA_CUTOFF,
             wind_strength: 0.35,
             color_variation: 0.25,
             fog_density: 0.00035,
             fog_height_falloff: 0.0009,
-            base_color: [0.10, 0.22, 0.06],
-            tip_color: [0.42, 0.62, 0.18],
+            base_color: [0.035, 0.11, 0.025],
+            tip_color: [0.20, 0.38, 0.09],
         }
     }
 }
@@ -353,19 +451,20 @@ fn vegetation_instance_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
-/// Build the deterministic 12-vertex/18-index procedural tuft.
+/// Build the deterministic 12-vertex/18-index alpha-card tuft.
 ///
-/// Three tapered quads at 0°, 60° and 120° cross at the base. The normals point
-/// mostly up with a small horizontal tilt so every blade is readable under the
-/// one directional light even though the pipeline draws both faces.
+/// Three full quads at 0°, 60° and 120° cross at the base and each maps the
+/// whole grass-card texture. The normals point mostly up with a small
+/// horizontal tilt so every card is readable under the one directional light
+/// even though the pipeline draws both faces. Blade silhouette and transparency
+/// come from the card's alpha channel, not from tapered vertices.
 pub fn vegetation_mesh() -> (Vec<VegetationVertex>, Vec<u16>) {
     const ANGLES: [f32; 3] = [
         0.0,
         std::f32::consts::FRAC_PI_3,
         2.0 * std::f32::consts::FRAC_PI_3,
     ];
-    const BOTTOM_HALF_WIDTH: f32 = 0.5;
-    const TOP_HALF_WIDTH: f32 = 0.15;
+    const HALF_WIDTH: f32 = 0.5;
 
     let mut vertices = Vec::with_capacity(VEGETATION_VERTEX_COUNT);
     let mut indices = Vec::with_capacity(VEGETATION_INDEX_COUNT);
@@ -373,13 +472,13 @@ pub fn vegetation_mesh() -> (Vec<VegetationVertex>, Vec<u16>) {
         let (sin, cos) = angle.sin_cos();
         let right = Vec3::new(cos, 0.0, sin);
         let facing = Vec3::new(-sin, 0.0, cos);
-        let normal = (Vec3::Y * 0.9 + facing * 0.3).normalize();
+        let normal = (Vec3::Y * 0.85 + facing * 0.25).normalize();
         let base = vertices.len() as u16;
         let corners = [
-            (-right * BOTTOM_HALF_WIDTH, [0.0, 0.0]),
-            (right * BOTTOM_HALF_WIDTH, [1.0, 0.0]),
-            (right * TOP_HALF_WIDTH + Vec3::Y, [1.0, 1.0]),
-            (-right * TOP_HALF_WIDTH + Vec3::Y, [0.0, 1.0]),
+            (-right * HALF_WIDTH, [0.0, 0.0]),
+            (right * HALF_WIDTH, [1.0, 0.0]),
+            (right * HALF_WIDTH + Vec3::Y, [1.0, 1.0]),
+            (-right * HALF_WIDTH + Vec3::Y, [0.0, 1.0]),
         ];
         for (position, uv) in corners {
             vertices.push(VegetationVertex {
@@ -391,6 +490,156 @@ pub fn vegetation_mesh() -> (Vec<VegetationVertex>, Vec<u16>) {
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
     (vertices, indices)
+}
+
+/// Deterministic RGBA8 grass-cluster card with a full alpha-aware mip chain.
+///
+/// Pixel level 0 is `size * size * 4` tightly packed RGBA8. The RGB channels
+/// are already sRGB-encoded (the GPU texture uses `Rgba8UnormSrgb`), while
+/// alpha is linear coverage. Mips keep the silhouette by compositing alpha
+/// (`1 - product(1 - a)`) and normalise colour by alpha, so a downsampled card
+/// does not fade into a dark or transparent smear.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VegetationCard {
+    size: u32,
+    mips: Vec<Vec<u8>>,
+}
+
+impl VegetationCard {
+    /// Rasterise the default 12-blade card at [`GRASS_CARD_SIZE`].
+    pub fn generate() -> Self {
+        let size = GRASS_CARD_SIZE;
+        let mut pixels = vec![0u8; (size * size * 4) as usize];
+        let blade_base = [0.045, 0.135, 0.028];
+        let blade_tip = [0.34, 0.56, 0.14];
+        let aa = 2.0 / size as f32;
+
+        for index in 0..GRASS_CARD_BLADES {
+            let hash = vegetation_hash(0xC0FF_EE00, 0x1234_5678, 0, index as u32);
+            let base_x = -0.38 + 0.76 * hash_unit(hash, SALT_X);
+            let height = 0.45 + 0.52 * hash_unit(hash, SALT_HEIGHT);
+            let base_half_width = 0.030 + 0.038 * hash_unit(hash, SALT_WIDTH);
+            let tip_half_width = 0.004 + 0.012 * hash_unit(hash, SALT_YAW);
+            let bend = -0.20 + 0.40 * hash_unit(hash, SALT_VARIATION);
+            let lean = -0.10 + 0.20 * hash_unit(hash, SALT_PHASE);
+            let shade = 0.80 + 0.35 * hash_unit(hash, SALT_DISTANCE);
+
+            for y in 0..size {
+                // y = 0 is the bottom row; the card's v axis points up.
+                let v = 1.0 - ((y as f32 + 0.5) / size as f32);
+                if v < 0.0 || v > height {
+                    continue;
+                }
+                let t = (v / height).clamp(0.0, 1.0);
+                let centre_x = base_x + bend * t * t + lean * t;
+                let half_width = lerp(base_half_width, tip_half_width, t);
+                let gradient = t;
+                let linear = [
+                    lerp(blade_base[0], blade_tip[0], gradient) * shade,
+                    lerp(blade_base[1], blade_tip[1], gradient) * shade,
+                    lerp(blade_base[2], blade_tip[2], gradient) * shade,
+                ];
+                let srgb = linear.map(linear_to_srgb_byte);
+                for x in 0..size {
+                    let u = (x as f32 + 0.5) / size as f32 - 0.5;
+                    let distance = (u - centre_x).abs() - half_width;
+                    let coverage = ((-distance) / aa + 0.5).clamp(0.0, 1.0);
+                    if coverage <= 0.0 {
+                        continue;
+                    }
+                    let offset = ((y * size + x) * 4) as usize;
+                    let current = f32::from(pixels[offset + 3]) / 255.0;
+                    if coverage > current {
+                        pixels[offset] = srgb[0];
+                        pixels[offset + 1] = srgb[1];
+                        pixels[offset + 2] = srgb[2];
+                        pixels[offset + 3] = (coverage * 255.0).round() as u8;
+                    }
+                }
+            }
+        }
+
+        let mips = build_card_mips(size, pixels);
+        Self { size, mips }
+    }
+
+    /// Side length of every mip level (all levels are square).
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+
+    pub fn mip_level_count(&self) -> u32 {
+        self.mips.len() as u32
+    }
+
+    /// Mip levels from full size down to 1x1, tightly packed RGBA8.
+    pub fn mips(&self) -> &[Vec<u8>] {
+        &self.mips
+    }
+
+    pub fn mip(&self, level: usize) -> Option<&[u8]> {
+        self.mips.get(level).map(Vec::as_slice)
+    }
+
+    /// Full-resolution RGBA8 pixels.
+    pub fn rgba8(&self) -> &[u8] {
+        &self.mips[0]
+    }
+}
+
+impl Default for VegetationCard {
+    fn default() -> Self {
+        Self::generate()
+    }
+}
+
+fn linear_to_srgb_byte(value: f32) -> u8 {
+    let value = value.clamp(0.0, 1.0);
+    let encoded = if value <= 0.003_130_8 {
+        12.92 * value
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+fn build_card_mips(size: u32, base: Vec<u8>) -> Vec<Vec<u8>> {
+    let mut mips = vec![base];
+    let mut width = size;
+    while width > 1 {
+        let half = width / 2;
+        let previous = mips.last().expect("level 0 is always present");
+        let mut next = vec![0u8; (half * half * 4) as usize];
+        for y in 0..half {
+            for x in 0..half {
+                let mut alpha = 0.0f32;
+                let mut colour = [0.0f32; 3];
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let source = (((y * 2 + dy) * width + (x * 2 + dx)) * 4) as usize;
+                        let sample_alpha = f32::from(previous[source + 3]) / 255.0;
+                        colour[0] += f32::from(previous[source]) * sample_alpha;
+                        colour[1] += f32::from(previous[source + 1]) * sample_alpha;
+                        colour[2] += f32::from(previous[source + 2]) * sample_alpha;
+                        alpha += sample_alpha;
+                    }
+                }
+                let target = ((y * half + x) * 4) as usize;
+                if alpha > 0.0 {
+                    next[target] = (colour[0] / alpha).round().clamp(0.0, 255.0) as u8;
+                    next[target + 1] = (colour[1] / alpha).round().clamp(0.0, 255.0) as u8;
+                    next[target + 2] = (colour[2] / alpha).round().clamp(0.0, 255.0) as u8;
+                }
+                // Coverage compositing keeps thin blades alive through mips
+                // instead of averaging them below the alpha test threshold.
+                let coverage = 1.0 - (1.0 - alpha / 4.0).powi(4);
+                next[target + 3] = (coverage * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        mips.push(next);
+        width = half;
+    }
+    mips
 }
 
 /// `splitmix64` finalizer; every step is integer-only and deterministic.
@@ -430,20 +679,29 @@ const SALT_HEIGHT: u64 = 0x04;
 const SALT_WIDTH: u64 = 0x05;
 const SALT_VARIATION: u64 = 0x06;
 const SALT_PHASE: u64 = 0x07;
+const SALT_DISTANCE: u64 = 0x08;
+const SALT_ACCEPT: u64 = 0x09;
 
 /// Placement counts for debugging and tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VegetationPlacementStats {
-    /// Candidates inspected before the budget stopped generation.
+    /// Near- and far-field candidates inspected.
     pub candidates: usize,
     /// Candidates rejected because `normal.y < VEGETATION_MIN_NORMAL_Y`.
     pub rejected_slope: usize,
     /// Candidates whose terrain sample/normal was outside the world.
     pub rejected_out_of_world: usize,
-    /// Candidates outside the configured distance range.
+    /// Candidates outside the configured distance range (including far-field
+    /// samples that fall inside the near-field ring).
     pub rejected_distance: usize,
-    /// Candidates dropped because `max_instances` was already reached.
+    /// Far-field candidates thinned by `far_density` / `density_falloff`.
+    pub rejected_density: usize,
+    /// Accepted candidates dropped because `max_instances` was reached.
     pub truncated: usize,
+    /// Selected instances that came from the camera-centred near field.
+    pub near_instances: usize,
+    /// Selected instances that came from the far chunk field.
+    pub far_instances: usize,
 }
 
 /// Deterministic placement result.
@@ -453,8 +711,68 @@ pub struct VegetationPlacement {
     pub stats: VegetationPlacementStats,
 }
 
-/// Generate deterministic camera-relative tuft instances for a terrain draw
-/// list. Pure function: no clocks, RNG or GPU resources.
+#[derive(Clone, Copy, Debug)]
+struct VegetationCandidate {
+    distance: f32,
+    ordinal: u32,
+    near: bool,
+    instance: VegetationInstance,
+}
+
+fn cell_hash(cell_x: i64, cell_z: i64) -> u64 {
+    vegetation_hash(
+        cell_x as u32,
+        cell_z as u32,
+        (cell_x >> 32) as u32,
+        (cell_z >> 32) as u32,
+    )
+}
+
+/// Cell size that keeps the near-field square below
+/// [`MAX_VEGETATION_NEAR_CELLS`]. Large radii therefore reduce density instead
+/// of allocating millions of cells in one frame.
+fn near_cell_size(settings: &VegetationSettings) -> Option<f32> {
+    let radius = settings.near_radius.min(settings.max_distance);
+    if radius <= 0.0 || settings.near_density <= 0.0 {
+        return None;
+    }
+    let requested = 1.0 / settings.near_density.sqrt();
+    let cap = 2.0 * radius / (MAX_VEGETATION_NEAR_CELLS as f32).sqrt();
+    Some(requested.max(cap).max(0.05))
+}
+
+fn density_acceptance(distance: f32, sample_density: f32, settings: &VegetationSettings) -> f32 {
+    if sample_density <= f32::EPSILON {
+        return 1.0;
+    }
+    let beyond = (distance - settings.near_radius).max(0.0);
+    let decay = if settings.density_falloff <= 0.0 {
+        0.0
+    } else {
+        (-beyond / settings.density_falloff).exp()
+    };
+    let target = settings.far_density
+        + (settings.near_density - settings.far_density) * decay.clamp(0.0, 1.0);
+    (target / sample_density).clamp(0.0, 1.0)
+}
+
+fn distance_lod_scale(distance: f32, settings: &VegetationSettings) -> f32 {
+    let near = settings.near_radius.max(1.0);
+    let far = settings.max_distance.max(near);
+    if far <= near {
+        return 1.0;
+    }
+    let t = ((distance - near) / (far - near)).clamp(0.0, 1.0);
+    let smooth = t * t * (3.0 - 2.0 * t);
+    lerp(1.0, settings.far_scale, smooth)
+}
+
+/// Generate deterministic camera-relative tuft instances. Pure function: no
+/// clocks, RNG or GPU resources.
+///
+/// The near field is a world-aligned grid around `camera_origin`; the far field
+/// reuses the selected terrain chunks. Both feed one list sorted nearest-first
+/// before the budget is applied.
 pub fn place_vegetation(
     terrain: &Terrain,
     plans: &[TerrainDrawPlan],
@@ -466,69 +784,171 @@ pub fn place_vegetation(
     if !settings.is_effective() {
         return placement;
     }
-    let total_candidates = plans
-        .len()
-        .saturating_mul(settings.tufts_per_chunk as usize);
     let height_scale = terrain.config().height_scale;
-    let mut budget_reached = false;
+    let mut candidates: Vec<VegetationCandidate> = Vec::new();
+    let mut ordinal = 0u32;
 
-    'plans: for plan in plans {
-        let bounds = plan.bounds;
-        let span_x = bounds.max_x - bounds.min_x;
-        let span_z = bounds.max_z - bounds.min_z;
-        for index in 0..settings.tufts_per_chunk {
-            if placement.instances.len() >= settings.max_instances {
-                budget_reached = true;
-                break 'plans;
+    // Dense camera-centred near field on a stable world grid.
+    if let Some(cell) = near_cell_size(&settings) {
+        let radius = settings.near_radius.min(settings.max_distance).max(0.0) as f64;
+        let cell_f64 = f64::from(cell);
+        let min_x = ((camera_origin[0] - radius) / cell_f64).floor() as i64;
+        let max_x = ((camera_origin[0] + radius) / cell_f64).floor() as i64;
+        let min_z = ((camera_origin[2] - radius) / cell_f64).floor() as i64;
+        let max_z = ((camera_origin[2] + radius) / cell_f64).floor() as i64;
+        let radius_squared = radius * radius;
+
+        for cell_z in min_z..=max_z {
+            for cell_x in min_x..=max_x {
+                let hash = cell_hash(cell_x, cell_z);
+                let x = (cell_x as f64 + f64::from(hash_unit(hash, SALT_X))) * cell_f64;
+                let z = (cell_z as f64 + f64::from(hash_unit(hash, SALT_Z))) * cell_f64;
+                let dx = x - camera_origin[0];
+                let dz = z - camera_origin[2];
+                if dx * dx + dz * dz > radius_squared {
+                    continue;
+                }
+                placement.stats.candidates += 1;
+                let x = x as f32;
+                let z = z as f32;
+                let Some(sample) = terrain.sample_at(x, z) else {
+                    placement.stats.rejected_out_of_world += 1;
+                    continue;
+                };
+                let Some(normal) = terrain.normal_at(x, z) else {
+                    placement.stats.rejected_out_of_world += 1;
+                    continue;
+                };
+                if normal.y < VEGETATION_MIN_NORMAL_Y {
+                    placement.stats.rejected_slope += 1;
+                    continue;
+                }
+                let world = Vec3::new(x, sample * height_scale, z);
+                let relative = camera_relative_position(world, camera_origin);
+                let distance = Vec3::from(relative).length();
+                if !distance.is_finite()
+                    || distance < settings.min_distance
+                    || distance > settings.max_distance
+                {
+                    placement.stats.rejected_distance += 1;
+                    continue;
+                }
+                let scale = distance_lod_scale(distance, &settings);
+                let yaw = hash_unit(hash, SALT_YAW) * std::f32::consts::TAU;
+                let height = lerp(
+                    settings.min_height,
+                    settings.max_height,
+                    hash_unit(hash, SALT_HEIGHT),
+                ) * scale;
+                let width = lerp(
+                    settings.min_width,
+                    settings.max_width,
+                    hash_unit(hash, SALT_WIDTH),
+                ) * scale;
+                let variation = hash_unit(hash, SALT_VARIATION);
+                let phase = hash_unit(hash, SALT_PHASE) * std::f32::consts::TAU;
+                candidates.push(VegetationCandidate {
+                    distance,
+                    ordinal,
+                    near: true,
+                    instance: VegetationInstance {
+                        position: [relative[0], relative[1], relative[2], phase],
+                        transform: [yaw, height, width, variation],
+                    },
+                });
+                ordinal = ordinal.wrapping_add(1);
             }
-            placement.stats.candidates += 1;
-            let hash = vegetation_hash(plan.chunk.x, plan.chunk.z, plan.lod, index);
-            let x = bounds.min_x + span_x * hash_unit(hash, SALT_X);
-            let z = bounds.min_z + span_z * hash_unit(hash, SALT_Z);
-            let Some(sample) = terrain.sample_at(x, z) else {
-                placement.stats.rejected_out_of_world += 1;
-                continue;
-            };
-            let Some(normal) = terrain.normal_at(x, z) else {
-                placement.stats.rejected_out_of_world += 1;
-                continue;
-            };
-            if normal.y < VEGETATION_MIN_NORMAL_Y {
-                placement.stats.rejected_slope += 1;
-                continue;
-            }
-            let world = Vec3::new(x, sample * height_scale, z);
-            let relative = camera_relative_position(world, camera_origin);
-            let distance = Vec3::from(relative).length();
-            if !distance.is_finite()
-                || distance < settings.min_distance
-                || distance > settings.max_distance
-            {
-                placement.stats.rejected_distance += 1;
-                continue;
-            }
-            let yaw = hash_unit(hash, SALT_YAW) * std::f32::consts::TAU;
-            let height = lerp(
-                settings.min_height,
-                settings.max_height,
-                hash_unit(hash, SALT_HEIGHT),
-            );
-            let width = lerp(
-                settings.min_width,
-                settings.max_width,
-                hash_unit(hash, SALT_WIDTH),
-            );
-            let variation = hash_unit(hash, SALT_VARIATION);
-            let phase = hash_unit(hash, SALT_PHASE) * std::f32::consts::TAU;
-            placement.instances.push(VegetationInstance {
-                position: [relative[0], relative[1], relative[2], phase],
-                transform: [yaw, height, width, variation],
-            });
         }
     }
 
-    if budget_reached {
-        placement.stats.truncated = total_candidates.saturating_sub(placement.stats.candidates);
+    // Sparse far field on the same selected chunks as the terrain draws.
+    if settings.tufts_per_chunk > 0 && settings.far_density > 0.0 {
+        for plan in plans {
+            let bounds = plan.bounds;
+            let span_x = bounds.max_x - bounds.min_x;
+            let span_z = bounds.max_z - bounds.min_z;
+            let area = (span_x * span_z).max(f32::EPSILON);
+            let sample_density = settings.tufts_per_chunk as f32 / area;
+            for index in 0..settings.tufts_per_chunk {
+                placement.stats.candidates += 1;
+                let hash = vegetation_hash(plan.chunk.x, plan.chunk.z, plan.lod, index);
+                let x = bounds.min_x + span_x * hash_unit(hash, SALT_X);
+                let z = bounds.min_z + span_z * hash_unit(hash, SALT_Z);
+                let Some(sample) = terrain.sample_at(x, z) else {
+                    placement.stats.rejected_out_of_world += 1;
+                    continue;
+                };
+                let Some(normal) = terrain.normal_at(x, z) else {
+                    placement.stats.rejected_out_of_world += 1;
+                    continue;
+                };
+                if normal.y < VEGETATION_MIN_NORMAL_Y {
+                    placement.stats.rejected_slope += 1;
+                    continue;
+                }
+                let world = Vec3::new(x, sample * height_scale, z);
+                let relative = camera_relative_position(world, camera_origin);
+                let distance = Vec3::from(relative).length();
+                if !distance.is_finite()
+                    || distance < settings.min_distance
+                    || distance > settings.max_distance
+                    || distance <= settings.near_radius
+                {
+                    placement.stats.rejected_distance += 1;
+                    continue;
+                }
+                if hash_unit(hash, SALT_ACCEPT)
+                    > density_acceptance(distance, sample_density, &settings)
+                {
+                    placement.stats.rejected_density += 1;
+                    continue;
+                }
+                let scale = distance_lod_scale(distance, &settings);
+                let yaw = hash_unit(hash, SALT_YAW) * std::f32::consts::TAU;
+                let height = lerp(
+                    settings.min_height,
+                    settings.max_height,
+                    hash_unit(hash, SALT_HEIGHT),
+                ) * scale;
+                let width = lerp(
+                    settings.min_width,
+                    settings.max_width,
+                    hash_unit(hash, SALT_WIDTH),
+                ) * scale;
+                let variation = hash_unit(hash, SALT_VARIATION);
+                let phase = hash_unit(hash, SALT_PHASE) * std::f32::consts::TAU;
+                candidates.push(VegetationCandidate {
+                    distance,
+                    ordinal,
+                    near: false,
+                    instance: VegetationInstance {
+                        position: [relative[0], relative[1], relative[2], phase],
+                        transform: [yaw, height, width, variation],
+                    },
+                });
+                ordinal = ordinal.wrapping_add(1);
+            }
+        }
+    }
+
+    candidates.sort_unstable_by(|left, right| {
+        left.distance
+            .total_cmp(&right.distance)
+            .then_with(|| left.ordinal.cmp(&right.ordinal))
+    });
+    let accepted = candidates.len();
+    if accepted > settings.max_instances {
+        candidates.truncate(settings.max_instances);
+        placement.stats.truncated = accepted - settings.max_instances;
+    }
+    placement.instances.reserve(candidates.len());
+    for candidate in candidates {
+        if candidate.near {
+            placement.stats.near_instances += 1;
+        } else {
+            placement.stats.far_instances += 1;
+        }
+        placement.instances.push(candidate.instance);
     }
     placement
 }
@@ -552,7 +972,8 @@ pub struct VegetationUniform {
     pub base_color: [f32; 4],
     /// Linear RGB blade tip colour, `w` unused.
     pub tip_color: [f32; 4],
-    /// `x` elapsed seconds, `y` wind strength, `z` colour variation, `w` unused.
+    /// `x` elapsed seconds, `y` wind strength, `z` colour variation,
+    /// `w` grass-card alpha cutoff.
     pub params: [f32; 4],
     /// Linear RGB distance-fog colour, `w` unused.
     pub fog_color: [f32; 4],
@@ -605,7 +1026,7 @@ impl VegetationUniform {
                 elapsed,
                 settings.wind_strength,
                 settings.color_variation,
-                0.0,
+                settings.alpha_cutoff,
             ],
             fog_color: color4(fog_color),
             fog_params: [settings.fog_density, settings.fog_height_falloff, 0.0, 0.0],
@@ -711,12 +1132,62 @@ fn create_pipeline(
     })
 }
 
-/// GPU vegetation state: one mesh, one instance buffer and sRGB/HDR pipelines.
+fn create_grass_card_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    card: &VegetationCard,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-vegetation-card"),
+        size: wgpu::Extent3d {
+            width: card.size(),
+            height: card.size(),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: card.mip_level_count().max(1),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut width = card.size();
+    for (level, bytes) in card.mips().iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(width),
+            },
+            wgpu::Extent3d {
+                width,
+                height: width,
+                depth_or_array_layers: 1,
+            },
+        );
+        width = (width / 2).max(1);
+    }
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+/// GPU vegetation state: one mesh, one card texture, one instance buffer and
+/// sRGB/HDR pipelines.
 pub(crate) struct VegetationRenderer {
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    _card_texture: wgpu::Texture,
+    _card_view: wgpu::TextureView,
+    _card_sampler: wgpu::Sampler,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
@@ -745,24 +1216,64 @@ impl VegetationRenderer {
         );
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("oncraft-vegetation-bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let card = VegetationCard::generate();
+        let (card_texture, card_view) = create_grass_card_texture(device, queue, &card);
+        let card_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-vegetation-card-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("oncraft-vegetation-bg"),
             layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&card_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&card_sampler),
+                },
+            ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-vegetation-layout"),
@@ -811,6 +1322,9 @@ impl VegetationRenderer {
             hdr_pipeline,
             uniform,
             bind_group,
+            _card_texture: card_texture,
+            _card_view: card_view,
+            _card_sampler: card_sampler,
             vertex_buffer,
             index_buffer,
             instance_buffer,
@@ -993,14 +1507,15 @@ mod tests {
         let right = place_vegetation(&terrain, &plans, [0.0, 0.0, 0.0], settings);
         assert_eq!(left, right);
         assert!(!left.instances.is_empty());
-        assert_eq!(
-            plans.len() * settings.tufts_per_chunk as usize,
-            left.instances.len()
-        );
+        assert!(left.stats.candidates >= left.instances.len());
+        assert!(left.stats.near_instances > 0);
+        assert!(left.stats.far_instances > 0);
         for instance in &left.instances {
             assert!(instance.position.iter().all(|value| value.is_finite()));
             assert!(instance.transform.iter().all(|value| value.is_finite()));
             assert!((0.0..1.0).contains(&instance.transform[3]));
+            assert!(instance.transform[1] > 0.0);
+            assert!(instance.transform[2] > 0.0);
         }
     }
 
@@ -1011,12 +1526,32 @@ mod tests {
         let settings = enabled();
         let settings = VegetationSettings {
             max_distance: 1.0e9,
+            // Disable the camera-centred near field and the distance-dependent
+            // thinning so both cameras see the same world-anchored far
+            // candidates and only the packing differs.
+            near_radius: 0.0,
+            near_density: 0.0,
+            density_falloff: 0.0,
             ..settings
         };
         let near = place_vegetation(&terrain, &plans, [0.0, 0.0, 0.0], settings);
         let far = place_vegetation(&terrain, &plans, [15_900.0, 0.0, 15_900.0], settings);
         assert_eq!(near.instances.len(), far.instances.len());
-        for (near, far) in near.instances.iter().zip(&far.instances) {
+        // The nearest-first sort order legitimately differs between cameras,
+        // so compare the same world tufts by their world-space key.
+        let mut near_world: Vec<VegetationInstance> = near.instances.clone();
+        near_world.sort_by(|left, right| {
+            left.position[0]
+                .total_cmp(&right.position[0])
+                .then(left.position[2].total_cmp(&right.position[2]))
+        });
+        let mut far_world: Vec<VegetationInstance> = far.instances.clone();
+        far_world.sort_by(|left, right| {
+            (left.position[0] + 15_900.0)
+                .total_cmp(&(right.position[0] + 15_900.0))
+                .then((left.position[2] + 15_900.0).total_cmp(&(right.position[2] + 15_900.0)))
+        });
+        for (near, far) in near_world.iter().zip(&far_world) {
             // Instance positions are camera-relative: the same world tuft is
             // shifted by exactly the camera origin, with no f32 world rounding.
             let expected_x = near.position[0] - 15_900.0;
@@ -1070,6 +1605,117 @@ mod tests {
             },
         );
         assert!(zero.instances.is_empty());
+    }
+
+    #[test]
+    fn near_field_dominates_and_far_density_is_lower() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let settings = enabled();
+        let placement = place_vegetation(&terrain, &plans, [0.0, 0.0, 0.0], settings);
+        let near = placement.stats.near_instances;
+        let far = placement.stats.far_instances;
+        assert!(near > 0 && far > 0, "both fields must contribute");
+        assert!(
+            near > far * 3,
+            "near field must dominate the visible budget: near {near}, far {far}"
+        );
+
+        let near_area = std::f32::consts::PI * settings.near_radius * settings.near_radius;
+        let far_area = std::f32::consts::PI
+            * (settings.max_distance * settings.max_distance
+                - settings.near_radius * settings.near_radius);
+        let near_density = near as f32 / near_area;
+        let far_density = far as f32 / far_area;
+        assert!(
+            near_density > far_density * 8.0,
+            "near density {near_density} vs far {far_density}"
+        );
+
+        let radius = settings.near_radius + 2.0;
+        let within_ring = placement
+            .instances
+            .iter()
+            .filter(|instance| {
+                instance.position[0] * instance.position[0]
+                    + instance.position[2] * instance.position[2]
+                    <= radius * radius
+            })
+            .count();
+        assert!(
+            within_ring >= near,
+            "every near-field instance stays inside the horizontal ring"
+        );
+        assert!(within_ring > far, "most visible tufts are near the camera");
+    }
+
+    #[test]
+    fn distance_lod_shrinks_far_cards_and_budget_is_nearest_first() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let settings = VegetationSettings {
+            max_instances: 256,
+            ..enabled()
+        };
+        let placement = place_vegetation(&terrain, &plans, [0.0, 0.0, 0.0], settings);
+        assert_eq!(256, placement.instances.len());
+        let mut previous = 0.0f32;
+        for instance in &placement.instances {
+            let distance = Vec3::new(
+                instance.position[0],
+                instance.position[1],
+                instance.position[2],
+            )
+            .length();
+            assert!(
+                distance >= previous - 1e-3,
+                "budget order must be nearest-first"
+            );
+            previous = distance;
+        }
+
+        let lod_settings = VegetationSettings {
+            max_distance: 400.0,
+            ..enabled()
+        };
+        let all = place_vegetation(&terrain, &plans, [0.0, 0.0, 0.0], lod_settings);
+        let near_heights: Vec<f32> = all
+            .instances
+            .iter()
+            .filter(|instance| {
+                Vec3::new(
+                    instance.position[0],
+                    instance.position[1],
+                    instance.position[2],
+                )
+                .length()
+                    <= settings.near_radius
+            })
+            .map(|instance| instance.transform[1])
+            .collect();
+        let near_count = near_heights.len();
+        let far_heights: Vec<f32> = all
+            .instances
+            .iter()
+            .filter(|instance| {
+                Vec3::new(
+                    instance.position[0],
+                    instance.position[1],
+                    instance.position[2],
+                )
+                .length()
+                    >= 320.0
+            })
+            .map(|instance| instance.transform[1])
+            .collect();
+        assert!(near_count > 0 && !far_heights.is_empty());
+        let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len() as f32;
+        let near_mean = mean(&near_heights);
+        let far_mean = mean(&far_heights);
+        assert!(
+            far_mean < near_mean * 0.8,
+            "far cards must be smaller: near {near_mean}, far {far_mean}"
+        );
     }
 
     #[test]
@@ -1127,6 +1773,12 @@ mod tests {
             max_width: 2.0,
             min_distance: 100.0,
             max_distance: 10.0,
+            near_radius: f32::INFINITY,
+            near_density: -3.0,
+            far_density: f32::NAN,
+            density_falloff: -1.0,
+            far_scale: 9.0,
+            alpha_cutoff: f32::NAN,
             wind_strength: f32::INFINITY,
             color_variation: 9.0,
             fog_density: -1.0,
@@ -1145,6 +1797,21 @@ mod tests {
         assert_eq!(
             (10.0, 100.0),
             (sanitized.min_distance, sanitized.max_distance)
+        );
+        assert_eq!(
+            VegetationSettings::default().near_radius,
+            sanitized.near_radius
+        );
+        assert_eq!(0.0, sanitized.near_density);
+        assert_eq!(
+            VegetationSettings::default().far_density,
+            sanitized.far_density
+        );
+        assert_eq!(0.0, sanitized.density_falloff);
+        assert_eq!(1.0, sanitized.far_scale);
+        assert_eq!(
+            VegetationSettings::default().alpha_cutoff,
+            sanitized.alpha_cutoff
         );
         assert!(sanitized.wind_strength.is_finite());
         assert_eq!(1.0, sanitized.color_variation);
@@ -1225,7 +1892,7 @@ mod tests {
     }
 
     #[test]
-    fn procedural_mesh_has_three_crossed_tapered_quads() {
+    fn procedural_mesh_has_three_crossed_full_card_quads() {
         let (vertices, indices) = vegetation_mesh();
         assert_eq!(VEGETATION_VERTEX_COUNT, vertices.len());
         assert_eq!(VEGETATION_INDEX_COUNT, indices.len());
@@ -1235,10 +1902,57 @@ mod tests {
         assert!(vertices.iter().all(|vertex| {
             vertex.position[1] >= 0.0
                 && vertex.position[1] <= 1.0
+                && vertex.position[0].abs() <= 0.5
+                && vertex.uv[0] >= 0.0
+                && vertex.uv[0] <= 1.0
                 && vertex.uv[1] >= 0.0
                 && vertex.uv[1] <= 1.0
                 && (vertex.normal[1] > 0.8)
         }));
+    }
+
+    #[test]
+    fn grass_card_has_deterministic_blades_alpha_and_mips() {
+        let card = VegetationCard::generate();
+        assert_eq!(GRASS_CARD_SIZE, card.size());
+        assert_eq!(
+            GRASS_CARD_SIZE * GRASS_CARD_SIZE * 4,
+            card.rgba8().len() as u32
+        );
+        assert_eq!(8, card.mip_level_count());
+        assert_eq!(card, VegetationCard::generate());
+
+        // Transparent corners, opaque blade coverage in the middle band.
+        let pixels = card.rgba8();
+        let corner_alpha = |x: u32, y: u32| pixels[((y * GRASS_CARD_SIZE + x) * 4 + 3) as usize];
+        assert_eq!(0, corner_alpha(0, 0));
+        assert_eq!(0, corner_alpha(GRASS_CARD_SIZE - 1, 0));
+        assert_eq!(0, corner_alpha(0, GRASS_CARD_SIZE - 1));
+        let opaque = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] >= 128)
+            .count();
+        let total = (GRASS_CARD_SIZE * GRASS_CARD_SIZE) as usize;
+        assert!(opaque > total / 20, "card needs visible coverage: {opaque}");
+        assert!(
+            opaque < total * 3 / 5,
+            "card needs sky between blades: {opaque}"
+        );
+
+        // Every mip halves the extent and keeps non-zero coverage; the 1x1
+        // level still carries a blade colour and alpha.
+        for (level, mip) in card.mips().iter().enumerate() {
+            let extent = (GRASS_CARD_SIZE >> level).max(1);
+            assert_eq!((extent * extent * 4) as usize, mip.len());
+            assert!(
+                mip.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0),
+                "mip {level} lost all coverage"
+            );
+        }
+        assert!(card.mip(0).is_some());
+        assert!(card.mip(card.mips().len()).is_none());
     }
 
     #[test]
@@ -1286,6 +2000,10 @@ mod tests {
         );
         assert_eq!(16_000.0, uniform.camera_origin[0]);
         assert_eq!(12.5, uniform.params[0]);
+        assert_eq!(
+            VegetationSettings::default().alpha_cutoff,
+            uniform.params[3]
+        );
         assert!(uniform
             .light_direction
             .iter()

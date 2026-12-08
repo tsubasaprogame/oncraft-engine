@@ -370,11 +370,17 @@ fn noop_vegetation_pipeline_prepares_instances_and_empty_opens_no_pass() {
     assert!(!renderer.terrain_vegetation_active());
     assert_eq!(0, renderer.terrain_vegetation_instances());
 
-    // Four selected chunks, eight candidates each, flat terrain: all accepted.
+    // Four selected chunks, eight far-field candidates each, flat terrain:
+    // all accepted. The near field is disabled here so this verifies the
+    // chunk path's exact count.
     let settings = VegetationSettings {
         enabled: true,
         tufts_per_chunk: 8,
         max_instances: 64,
+        near_radius: 0.0,
+        near_density: 1.0,
+        far_density: 1.0,
+        density_falloff: 0.0,
         ..VegetationSettings::default()
     };
     let vegetated = plain.clone().with_vegetation(settings);

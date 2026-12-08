@@ -417,18 +417,24 @@ fn vegetation_settings() -> VegetationSettings {
         enabled: true,
         tufts_per_chunk: 256,
         max_instances: 65_536,
-        min_height: 1.6,
-        max_height: 3.6,
-        min_width: 0.45,
-        max_width: 0.9,
+        min_height: 0.8,
+        max_height: 1.4,
+        min_width: 0.9,
+        max_width: 1.5,
         min_distance: 0.0,
         max_distance: 600.0,
+        near_radius: 110.0,
+        near_density: 1.0,
+        far_density: 0.001,
+        density_falloff: 60.0,
+        far_scale: 0.6,
+        alpha_cutoff: 0.35,
         wind_strength: 0.4,
         color_variation: 0.35,
         fog_density: 0.0002,
         fog_height_falloff: 0.0009,
-        base_color: [0.05, 0.18, 0.02],
-        tip_color: [0.5, 0.9, 0.12],
+        base_color: [0.035, 0.11, 0.025],
+        tip_color: [0.20, 0.38, 0.09],
     }
 }
 
@@ -455,8 +461,14 @@ fn terrain_vegetation_is_visible_and_keeps_default_paths_identical() {
     let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
 
     let terrain = wave_terrain();
-    let camera = Vec3::new(0.0, 82.0, 250.0);
-    let target = Vec3::new(0.0, 70.0, 0.0);
+    // Low camera: about 2 m above the local terrain, looking just below the
+    // horizon so the foreground is grass rather than a bird's-eye texture.
+    let ground = terrain
+        .sample_at(0.0, 250.0)
+        .expect("camera above the world")
+        * terrain.config().height_scale;
+    let camera = Vec3::new(0.0, ground + 2.0, 250.0);
+    let target = Vec3::new(0.0, ground + 0.5, 150.0);
     let view_proj = relative_view(target - camera);
     let plain = TerrainFrame::new(
         &terrain,
@@ -497,12 +509,12 @@ fn terrain_vegetation_is_visible_and_keeps_default_paths_identical() {
     let changed = changed_pixels(&terrain_only, &with_vegetation, 8);
     println!("vegetation changed pixels: {changed}/{total}");
     assert!(
-        changed > 200,
-        "vegetation must visibly change the terrain, changed {changed}"
+        changed > 50_000,
+        "dense grass must cover a meaningful part of the lower frame, changed {changed}"
     );
     let changed_from_space = changed_pixels(&baseline, &with_vegetation, 8);
     assert!(
-        changed_from_space > 200,
+        changed_from_space > 50_000,
         "a vegetated terrain frame must differ from the space baseline"
     );
 
