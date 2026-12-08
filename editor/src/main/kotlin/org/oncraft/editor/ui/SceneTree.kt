@@ -34,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.editor.data.EditorConnectionState
+import org.oncraft.editor.data.EditorSourceMode
 import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.model.NodeKind
@@ -84,14 +86,23 @@ fun SceneTreePanel(
         ) {
             StatusDot(
                 when {
-                    scene.demo -> colors.warn
+                    sourceStatus.mode == EditorSourceMode.DEMO -> colors.warn
+                    sourceStatus.mode == EditorSourceMode.SCENE ->
+                        if (sourceStatus.connection == EditorConnectionState.CONNECTED) {
+                            colors.ok
+                        } else {
+                            colors.warn
+                        }
                     scene.stats.sequence != null -> colors.ok
                     else -> colors.faint
                 },
             )
             Text(
                 when {
-                    scene.demo -> "Demo graph — FlightSession not connected"
+                    sourceStatus.mode == EditorSourceMode.DEMO ->
+                        "Demo graph — FlightSession not connected"
+                    sourceStatus.mode == EditorSourceMode.SCENE ->
+                        "Scene document · ${scene.file} · ${scene.totalNodes()} nodes"
                     scene.stats.sequence != null ->
                         "Live render contract · seq ${scene.stats.sequence} · ${scene.totalNodes()} nodes"
                     else -> "No live snapshot — ${sourceStatus.detail}"

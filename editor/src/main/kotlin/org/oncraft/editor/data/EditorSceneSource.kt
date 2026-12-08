@@ -6,7 +6,7 @@ import org.oncraft.editor.model.ConsoleLevel
 import org.oncraft.editor.model.EditorScene
 
 /** Where the current editor snapshot came from. */
-enum class EditorSourceMode { DEMO, LIVE }
+enum class EditorSourceMode { DEMO, SCENE, LIVE }
 
 /** Connection state of a live source; demo snapshots are always connected. */
 enum class EditorConnectionState {

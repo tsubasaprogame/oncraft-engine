@@ -25,11 +25,12 @@ import kotlinx.coroutines.launch
 import org.oncraft.editor.data.DemoEditorSource
 import org.oncraft.editor.data.EditorConnectionState
 import org.oncraft.editor.data.EditorSceneSource
+import org.oncraft.editor.data.EditorScenes
 import org.oncraft.editor.data.EditorSourceEvent
 import org.oncraft.editor.data.EditorSourceMode
 import org.oncraft.editor.data.EditorSourceState
 import org.oncraft.editor.data.EditorSourceStatus
-import org.oncraft.editor.data.EditorScenes
+import org.oncraft.editor.data.SceneDocumentEditorSource
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.state.EditorUiState
 
@@ -46,6 +47,7 @@ fun EditorApp(
     initialScene: EditorScene = EditorScenes.default,
     sceneCatalog: List<EditorScene> = EditorScenes.all,
     liveSource: EditorSceneSource? = null,
+    sceneSource: EditorSceneSource? = null,
     initialMode: EditorSourceMode = if (initialScene.demo) EditorSourceMode.DEMO else EditorSourceMode.LIVE,
 ) {
     val catalog = remember(sceneCatalog, initialScene) {
@@ -78,14 +80,30 @@ fun EditorApp(
             ),
         )
     }
+    val resolvedSceneSource = remember(sceneSource) {
+        sceneSource ?: SceneDocumentEditorSource()
+    }
+    val placeholderScene = remember(initialScene) {
+        EditorScenes.unboundScene.copy(
+            id = "scene-unbound",
+            name = "No scene loaded",
+            file = SceneDocumentEditorSource.DEFAULT_SCENE_RESOURCE,
+            demo = false,
+            console = emptyList(),
+        )
+    }
 
     var mode by remember { mutableStateOf(initialMode) }
     val demoState by demoSource.state.collectAsState()
     val liveFlow = liveSource?.state ?: fallbackLiveState
     val liveState by liveFlow.collectAsState()
+    val sceneState by resolvedSceneSource.state.collectAsState()
 
-    val isDemo = mode == EditorSourceMode.DEMO
-    val sourceState = if (isDemo) demoState else liveState
+    val sourceState = when (mode) {
+        EditorSourceMode.DEMO -> demoState
+        EditorSourceMode.SCENE -> sceneState
+        EditorSourceMode.LIVE -> liveState
+    }
     val sourceStatus = sourceState.status
 
     val demoScene = demoState.scene ?: catalog.firstOrNull() ?: initialScene
@@ -95,7 +113,16 @@ fun EditorApp(
     LaunchedEffect(liveScene) {
         liveScene?.let(liveUiState::applyScene)
     }
-    val state = if (isDemo) demoUiState else liveUiState
+    val sceneUiState = remember { EditorUiState(placeholderScene) }
+    val loadedScene = sceneState.scene
+    LaunchedEffect(loadedScene) {
+        loadedScene?.let(sceneUiState::applyScene)
+    }
+    val state = when (mode) {
+        EditorSourceMode.DEMO -> demoUiState
+        EditorSourceMode.SCENE -> sceneUiState
+        EditorSourceMode.LIVE -> liveUiState
+    }
 
     LaunchedEffect(liveSource, mode) {
         if (mode == EditorSourceMode.LIVE && liveSource != null) {
@@ -118,15 +145,37 @@ fun EditorApp(
             }
         }
     }
-    DisposableEffect(liveSource) {
-        onDispose { liveSource?.close() }
+    LaunchedEffect(resolvedSceneSource, mode) {
+        if (mode == EditorSourceMode.SCENE) {
+            try {
+                coroutineScope {
+                    val collector = launch {
+                        resolvedSceneSource.events.collect { event ->
+                            if (event is EditorSourceEvent.Log) {
+                                sceneUiState.appendConsole(event.level, event.message)
+                            }
+                        }
+                    }
+                    resolvedSceneSource.start()
+                    collector.join()
+                }
+            } finally {
+                resolvedSceneSource.stop()
+            }
+        }
+    }
+    DisposableEffect(liveSource, resolvedSceneSource) {
+        onDispose {
+            liveSource?.close()
+            resolvedSceneSource.close()
+        }
     }
 
     EditorTheme {
         Column(Modifier.fillMaxSize()) {
             EditorTopBar(
                 scene = state.scene,
-                catalog = if (isDemo) catalog else listOf(state.scene),
+                catalog = if (mode == EditorSourceMode.DEMO) catalog else listOf(state.scene),
                 sourceMode = mode,
                 sourceStatus = sourceStatus,
                 dirtyCount = state.dirtyCount,
@@ -160,7 +209,7 @@ fun EditorApp(
                     modifier = Modifier.width(336.dp),
                 )
             }
-            BottomDock(scene = state.scene, state = state)
+            BottomDock(scene = state.scene, state = state, sourceMode = mode)
         }
     }
 }

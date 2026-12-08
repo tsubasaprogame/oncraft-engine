@@ -8,6 +8,8 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 
+    // Read-only scene documents: versioned authoring format + reflection metadata.
+    implementation(project(":scene-model"))
     // Read-only live source: versioned render contract (snapshot/delta).
     implementation(project(":render-api"))
     implementation(libs.kotlin.coroutines.core)

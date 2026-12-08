@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.editor.data.EditorSourceMode
 import org.oncraft.editor.model.AssetCategory
 import org.oncraft.editor.model.ConsoleLevel
 import org.oncraft.editor.model.EditorAsset
@@ -44,6 +45,7 @@ import org.oncraft.editor.state.EditorUiState
 fun BottomDock(
     scene: EditorScene,
     state: EditorUiState,
+    sourceMode: EditorSourceMode,
     modifier: Modifier = Modifier,
 ) {
     val colors = editorColors
@@ -54,19 +56,20 @@ fun BottomDock(
             .testTag("bottom-dock"),
     ) {
         ThinDivider()
-        DockBar(scene = scene, state = state)
+        DockBar(state = state, sourceMode = sourceMode)
         if (state.showDock) {
             ThinDivider()
             Row(Modifier.fillMaxWidth().height(190.dp)) {
                 AssetBrowser(
                     scene = scene,
                     state = state,
+                    sourceMode = sourceMode,
                     modifier = Modifier.weight(1.6f).fillMaxHeight(),
                 )
                 Box(Modifier.width(1.dp).fillMaxHeight().background(colors.lineSoft))
                 ConsolePane(
-                    scene = scene,
                     state = state,
+                    sourceMode = sourceMode,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -75,7 +78,7 @@ fun BottomDock(
 }
 
 @Composable
-private fun DockBar(scene: EditorScene, state: EditorUiState) {
+private fun DockBar(state: EditorUiState, sourceMode: EditorSourceMode) {
     val colors = editorColors
     Row(
         Modifier
@@ -88,7 +91,13 @@ private fun DockBar(scene: EditorScene, state: EditorUiState) {
         Text("WORKSPACE", color = colors.faint, fontSize = 7.sp, letterSpacing = 1.sp)
         Spacer(Modifier.width(8.dp))
         Text(
-            "assets & console · ${if (scene.demo) "static prototype" else "not attached"}",
+            "assets & console · ${
+                when (sourceMode) {
+                    EditorSourceMode.DEMO -> "static prototype"
+                    EditorSourceMode.SCENE -> "scene document"
+                    EditorSourceMode.LIVE -> "not attached"
+                }
+            }",
             color = colors.muted,
             fontSize = 8.sp,
         )
@@ -112,7 +121,12 @@ private fun DockBar(scene: EditorScene, state: EditorUiState) {
 }
 
 @Composable
-private fun AssetBrowser(scene: EditorScene, state: EditorUiState, modifier: Modifier = Modifier) {
+private fun AssetBrowser(
+    scene: EditorScene,
+    state: EditorUiState,
+    sourceMode: EditorSourceMode,
+    modifier: Modifier = Modifier,
+) {
     val colors = editorColors
     val filtered = scene.assets.filter {
         state.assetCategory == AssetCategory.ALL || it.category == state.assetCategory
@@ -186,7 +200,11 @@ private fun AssetBrowser(scene: EditorScene, state: EditorUiState, modifier: Mod
             }
             Spacer(Modifier.weight(1f))
             Text(
-                if (scene.demo) "demo catalog" else "no live asset index",
+                when (sourceMode) {
+                    EditorSourceMode.DEMO -> "demo catalog"
+                    EditorSourceMode.SCENE -> "scene document assets"
+                    EditorSourceMode.LIVE -> "no live asset index"
+                },
                 color = colors.faint,
                 fontSize = 6.5.sp,
             )
@@ -194,7 +212,11 @@ private fun AssetBrowser(scene: EditorScene, state: EditorUiState, modifier: Mod
         if (filtered.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (scene.demo) "No assets in this filter" else "No live asset index attached",
+                    when {
+                        sourceMode == EditorSourceMode.DEMO -> "No assets in this filter"
+                        sourceMode == EditorSourceMode.SCENE -> "No assets in this scene document"
+                        else -> "No live asset index attached"
+                    },
                     color = colors.faint,
                     fontSize = 8.sp,
                 )
@@ -272,7 +294,11 @@ private fun assetGlyph(asset: EditorAsset): Glyph = when (asset.category) {
 }
 
 @Composable
-private fun ConsolePane(scene: EditorScene, state: EditorUiState, modifier: Modifier = Modifier) {
+private fun ConsolePane(
+    state: EditorUiState,
+    sourceMode: EditorSourceMode,
+    modifier: Modifier = Modifier,
+) {
     val colors = editorColors
     val warn = state.console.count { it.level == ConsoleLevel.WARN }
     val error = state.console.count { it.level == ConsoleLevel.ERROR }
@@ -335,10 +361,13 @@ private fun ConsolePane(scene: EditorScene, state: EditorUiState, modifier: Modi
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (scene.demo) {
-                    "demo output — commands and engine logs are not wired"
-                } else {
-                    "live output — connection and protocol events only; no commands are sent"
+                when (sourceMode) {
+                    EditorSourceMode.DEMO ->
+                        "demo output — commands and engine logs are not wired"
+                    EditorSourceMode.SCENE ->
+                        "scene document output — read-only; no commands are sent"
+                    EditorSourceMode.LIVE ->
+                        "live output — connection and protocol events only; no commands are sent"
                 },
                 color = colors.faint,
                 fontSize = 6.5.sp,

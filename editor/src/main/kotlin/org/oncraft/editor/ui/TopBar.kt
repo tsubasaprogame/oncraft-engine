@@ -84,9 +84,9 @@ fun EditorTopBar(
                 onSceneSelected = onSceneSelected,
             )
             SourceSwitch(mode = sourceMode, onSelected = onSourceSelected)
-            PrototypeBadge(scene = scene, status = sourceStatus)
+            PrototypeBadge(status = sourceStatus)
             Spacer(Modifier.weight(1f))
-            if (!scene.demo) LiveStatusChip(status = sourceStatus)
+            if (sourceMode != EditorSourceMode.DEMO) LiveStatusChip(status = sourceStatus)
             TransportGroup(transport = transport, onTransport = onTransport)
             BuildButton(buildState = buildState, onClick = onBuild)
             if (compact) {
@@ -219,7 +219,7 @@ private fun SourceSwitch(
             .border(1.dp, colors.line)
             .background(colors.panel3),
     ) {
-        listOf(EditorSourceMode.DEMO, EditorSourceMode.LIVE).forEach { option ->
+        listOf(EditorSourceMode.DEMO, EditorSourceMode.SCENE, EditorSourceMode.LIVE).forEach { option ->
             val active = mode == option
             Box(
                 Modifier
@@ -246,29 +246,39 @@ private fun SourceSwitch(
 }
 
 @Composable
-private fun PrototypeBadge(scene: EditorScene, status: EditorSourceStatus) {
+private fun PrototypeBadge(status: EditorSourceStatus) {
     val colors = editorColors
-    val live = !scene.demo
-    val tint = when {
-        !live -> colors.warn
-        status.connection == EditorConnectionState.CONNECTED -> colors.ok
-        status.connection == EditorConnectionState.ERROR -> colors.danger
-        status.connection == EditorConnectionState.CONNECTING -> colors.accent
-        else -> colors.faint
+    val tint = when (status.mode) {
+        EditorSourceMode.DEMO -> colors.warn
+        else -> when (status.connection) {
+            EditorConnectionState.CONNECTED -> colors.ok
+            EditorConnectionState.ERROR -> colors.danger
+            EditorConnectionState.CONNECTING -> colors.accent
+            else -> colors.faint
+        }
     }
-    val label = when {
-        !live -> "PROTOTYPE · DEMO DATA"
-        status.connection == EditorConnectionState.CONNECTED -> "LIVE · CONNECTED"
-        status.connection == EditorConnectionState.CONNECTING -> "LIVE · CONNECTING"
-        status.connection == EditorConnectionState.ERROR -> "LIVE · ERROR"
-        status.connection == EditorConnectionState.DISCONNECTED -> "LIVE · OFFLINE"
-        else -> "LIVE · UNBOUND"
+    val label = when (status.mode) {
+        EditorSourceMode.DEMO -> "PROTOTYPE · DEMO DATA"
+        EditorSourceMode.SCENE -> when (status.connection) {
+            EditorConnectionState.CONNECTED -> "SCENE · READ-ONLY"
+            EditorConnectionState.CONNECTING -> "SCENE · LOADING"
+            EditorConnectionState.ERROR -> "SCENE · ERROR"
+            else -> "SCENE · OFFLINE"
+        }
+        EditorSourceMode.LIVE -> when (status.connection) {
+            EditorConnectionState.CONNECTED -> "LIVE · CONNECTED"
+            EditorConnectionState.CONNECTING -> "LIVE · CONNECTING"
+            EditorConnectionState.ERROR -> "LIVE · ERROR"
+            EditorConnectionState.DISCONNECTED -> "LIVE · OFFLINE"
+            else -> "LIVE · UNBOUND"
+        }
     }
     Row(
         Modifier
             .border(1.dp, tint.copy(alpha = 0.42f))
             .background(tint.copy(alpha = 0.075f))
-            .padding(horizontal = 7.dp, vertical = 4.dp),
+            .padding(horizontal = 7.dp, vertical = 4.dp)
+            .testTag("source-badge"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -396,7 +406,7 @@ private fun CompactStatusChip(scene: EditorScene, status: EditorSourceStatus) {
     ) {
         StatusDot(if (online) colors.ok else colors.warn)
         Column {
-            Text("RENDER", color = colors.faint, fontSize = 6.5.sp, letterSpacing = 0.8.sp)
+            Text(if (scene.demo) "RENDER" else "SOURCE", color = colors.faint, fontSize = 6.5.sp, letterSpacing = 0.8.sp)
             Text(
                 if (!scene.demo) status.detail else scene.stats.backend ?: "bridge offline",
                 color = if (online) colors.ink else colors.warn,

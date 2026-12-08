@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.editor.data.EditorConnectionState
+import org.oncraft.editor.data.EditorSourceMode
 import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.model.CameraMode
 import org.oncraft.editor.model.EditorScene
@@ -78,8 +79,14 @@ fun ViewportPanel(
                 letterSpacing = 6.sp,
                 modifier = Modifier.align(Alignment.Center).padding(bottom = 26.dp),
             )
-            if (!scene.demo) {
+            if (sourceStatus.mode == EditorSourceMode.LIVE) {
                 LiveSnapshotOverlay(
+                    scene = scene,
+                    status = sourceStatus,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp),
+                )
+            } else if (sourceStatus.mode == EditorSourceMode.SCENE) {
+                SceneDocumentOverlay(
                     scene = scene,
                     status = sourceStatus,
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp),
@@ -93,7 +100,6 @@ fun ViewportPanel(
                 ViewportStats(scene = scene, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 12.dp))
             }
             ViewportBadge(
-                scene = scene,
                 status = sourceStatus,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
             )
@@ -161,15 +167,16 @@ private fun ViewportBar(scene: EditorScene, state: EditorUiState, sourceStatus: 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            val liveConnected = sourceStatus.connection == EditorConnectionState.CONNECTED
-            StatusDot(if (scene.demo || !liveConnected) colors.warn else colors.ok)
+            val connected = sourceStatus.connection == EditorConnectionState.CONNECTED
+            val static = sourceStatus.mode == EditorSourceMode.DEMO
+            StatusDot(if (static || !connected) colors.warn else colors.ok)
             Text(
-                if (scene.demo) {
-                    "STATIC PREVIEW"
-                } else {
-                    "SNAPSHOT OVERLAY · ${sourceStatus.connection.name}"
+                when (sourceStatus.mode) {
+                    EditorSourceMode.DEMO -> "STATIC PREVIEW"
+                    EditorSourceMode.SCENE -> "SCENE DOCUMENT · ${sourceStatus.connection.name}"
+                    EditorSourceMode.LIVE -> "SNAPSHOT OVERLAY · ${sourceStatus.connection.name}"
                 },
-                color = if (scene.demo || !liveConnected) colors.warn else colors.ok,
+                color = if (static || !connected) colors.warn else colors.ok,
                 fontSize = 7.sp,
                 letterSpacing = 0.7.sp,
             )
@@ -398,7 +405,51 @@ private fun LiveSnapshotOverlay(
 }
 
 @Composable
-private fun ViewportBadge(scene: EditorScene, status: EditorSourceStatus, modifier: Modifier = Modifier) {
+private fun SceneDocumentOverlay(
+    scene: EditorScene,
+    status: EditorSourceStatus,
+    modifier: Modifier = Modifier,
+) {
+    val colors = editorColors
+    val connected = status.connection == EditorConnectionState.CONNECTED
+    Column(
+        modifier
+            .testTag("scene-overlay")
+            .background(colors.panel.copy(alpha = 0.86f))
+            .border(1.dp, colors.lineSoft)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            StatusDot(if (connected) colors.ok else colors.warn)
+            Text(
+                "SCENE DOCUMENT",
+                color = if (connected) colors.ok else colors.warn,
+                fontSize = 7.sp,
+                letterSpacing = 0.7.sp,
+            )
+        }
+        Text(
+            scene.file,
+            color = colors.ink,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 8.sp,
+        )
+        Text(
+            "${scene.totalNodes()} entities · read-only",
+            color = colors.faint,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 7.5.sp,
+        )
+        Text(
+            "fields not present in the document render as —",
+            color = colors.faint,
+            fontSize = 7.sp,
+        )
+    }
+}
+
+@Composable
+private fun ViewportBadge(status: EditorSourceStatus, modifier: Modifier = Modifier) {
     val colors = editorColors
     Row(
         modifier
@@ -410,7 +461,7 @@ private fun ViewportBadge(scene: EditorScene, status: EditorSourceStatus, modifi
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         StatusDot(
-            if (scene.demo) {
+            if (status.mode == EditorSourceMode.DEMO) {
                 colors.warn
             } else if (status.connection == EditorConnectionState.CONNECTED) {
                 colors.ok
@@ -419,12 +470,16 @@ private fun ViewportBadge(scene: EditorScene, status: EditorSourceStatus, modifi
             },
         )
         Text(
-            if (scene.demo) "Viewport: static terrain preview" else "Viewport: live snapshot overlay",
+            when (status.mode) {
+                EditorSourceMode.DEMO -> "Viewport: static terrain preview"
+                EditorSourceMode.SCENE -> "Viewport: scene document preview"
+                EditorSourceMode.LIVE -> "Viewport: live snapshot overlay"
+            },
             color = colors.ink,
             fontSize = 8.sp,
         )
         Text(
-            if (scene.demo) "bridge not attached" else "no GPU surface",
+            if (status.mode == EditorSourceMode.DEMO) "bridge not attached" else "no GPU surface",
             color = colors.faint,
             fontSize = 7.5.sp,
         )

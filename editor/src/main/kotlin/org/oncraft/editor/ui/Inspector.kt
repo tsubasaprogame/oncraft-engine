@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import org.oncraft.editor.data.EditorConnectionState
+import org.oncraft.editor.data.EditorSourceMode
 import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.model.ConsoleLevel
 import org.oncraft.editor.model.EditorScene
@@ -69,10 +70,10 @@ fun InspectorPanel(
         DemoBanner(scene, sourceStatus)
         SelectionNotice(state)
         when (state.inspectorTab) {
-            InspectorTab.PROPERTIES -> PropertiesTab(scene, state, Modifier.weight(1f))
+            InspectorTab.PROPERTIES -> PropertiesTab(scene, state, sourceStatus, Modifier.weight(1f))
             InspectorTab.RENDER_STATS -> RenderStatsTab(scene, sourceStatus, Modifier.weight(1f))
         }
-        InspectorFooter(state)
+        InspectorFooter(state, sourceStatus)
     }
 }
 
@@ -114,7 +115,8 @@ private fun InspectorTabs(state: EditorUiState) {
 @Composable
 private fun DemoBanner(scene: EditorScene, status: EditorSourceStatus) {
     val colors = editorColors
-    val tint = if (scene.demo) colors.warn else colors.accent
+    val demo = status.mode == EditorSourceMode.DEMO
+    val tint = if (demo) colors.warn else colors.accent
     Row(
         Modifier
             .fillMaxWidth()
@@ -126,19 +128,28 @@ private fun DemoBanner(scene: EditorScene, status: EditorSourceStatus) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (scene.demo) "PROTOTYPE" else "LIVE · READ-ONLY",
+            when (status.mode) {
+                EditorSourceMode.DEMO -> "PROTOTYPE"
+                EditorSourceMode.SCENE -> "SCENE · READ-ONLY"
+                EditorSourceMode.LIVE -> "LIVE · READ-ONLY"
+            },
             color = tint,
             fontSize = 7.sp,
             letterSpacing = 0.8.sp,
             fontWeight = FontWeight.Medium,
         )
         Text(
-            if (scene.demo) {
-                "demo data — not bound to FlightSession"
-            } else if (status.connection == EditorConnectionState.CONNECTED) {
-                "render contract v1 — unavailable values render as —"
-            } else {
-                "${status.detail} — unavailable values render as —"
+            when {
+                demo -> "demo data — not bound to FlightSession"
+                status.mode == EditorSourceMode.SCENE ->
+                    if (status.connection == EditorConnectionState.CONNECTED) {
+                        "versioned scene document — unavailable values render as —"
+                    } else {
+                        "${status.detail} — unavailable values render as —"
+                    }
+                status.connection == EditorConnectionState.CONNECTED ->
+                    "render contract v1 — unavailable values render as —"
+                else -> "${status.detail} — unavailable values render as —"
             },
             color = colors.faint,
             fontSize = 7.5.sp,
@@ -173,20 +184,32 @@ private fun SelectionNotice(state: EditorUiState) {
 }
 
 @Composable
-private fun PropertiesTab(scene: EditorScene, state: EditorUiState, modifier: Modifier = Modifier) {
+private fun PropertiesTab(
+    scene: EditorScene,
+    state: EditorUiState,
+    sourceStatus: EditorSourceStatus,
+    modifier: Modifier = Modifier,
+) {
     val colors = editorColors
+    val sceneDocument = sourceStatus.mode == EditorSourceMode.SCENE
     Column(
         modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 2.dp),
     ) {
-        EntityHead(scene, state.selectedNode)
-        if (!scene.demo) {
-            LiveNodeProperties(state.selectedNode)
-            LiveSnapshotSummary(scene)
+        EntityHead(scene, state.selectedNode, sourceStatus.mode)
+        when {
+            sceneDocument -> {
+                SceneNodeProperties(state.selectedNode)
+                SceneDocumentSummary(scene)
+            }
+            !scene.demo -> {
+                LiveNodeProperties(state.selectedNode)
+                LiveSnapshotSummary(scene)
+            }
         }
-        SectionHeader("LOD & streaming", if (scene.demo) "demo" else "unknown")
+        SectionHeader("LOD & streaming", if (scene.demo) "demo" else if (sceneDocument) "scene" else "unknown")
         NumberSlider(scene.terrain.lodDistance, state)
         NumberSlider(scene.terrain.chunkBudget, state)
         StatGrid(
@@ -198,12 +221,12 @@ private fun PropertiesTab(scene: EditorScene, state: EditorUiState, modifier: Mo
             )
         )
 
-        SectionHeader("Splat layers", if (scene.demo) "5 layers · 100%" else "—")
+        SectionHeader("Splat layers", if (scene.demo) "5 layers · 100%" else if (sceneDocument) "scene" else "—")
         scene.splatLayers.forEach { layer ->
             SplatRow(layer, state)
         }
 
-        SectionHeader("Surface", if (scene.demo) "demo" else "—")
+        SectionHeader("Surface", if (scene.demo) "demo" else if (sceneDocument) "scene" else "—")
         scene.surface.values.forEach { setting ->
             ToggleRow(setting, state)
         }
@@ -212,7 +235,7 @@ private fun PropertiesTab(scene: EditorScene, state: EditorUiState, modifier: Mo
         ToggleRow(scene.shadows.csm, state)
         NumberSlider(scene.shadows.cascadeDistance, state)
 
-        SectionHeader("Water", if (scene.demo) "demo" else "—")
+        SectionHeader("Water", if (scene.demo) "demo" else if (sceneDocument) "scene" else "—")
         NumberSlider(scene.water.level, state)
         NumberSlider(scene.water.waveScale, state)
         ToggleRow(scene.water.planarReflections, state)
@@ -223,7 +246,7 @@ private fun PropertiesTab(scene: EditorScene, state: EditorUiState, modifier: Mo
         NumberSlider(scene.vegetation.wind, state)
         ToggleRow(scene.vegetation.imposters, state)
 
-        SectionHeader("Atmosphere & fog", if (scene.demo) "demo" else "—")
+        SectionHeader("Atmosphere & fog", if (scene.demo) "demo" else if (sceneDocument) "scene" else "—")
         NumberSlider(scene.atmosphere.fogDensity, state)
         NumberSlider(scene.atmosphere.fogHeight, state)
         NumberSlider(scene.atmosphere.sunAzimuth, state)
@@ -231,10 +254,13 @@ private fun PropertiesTab(scene: EditorScene, state: EditorUiState, modifier: Mo
         ToggleRow(scene.atmosphere.volumetricFog, state)
 
         Text(
-            if (scene.demo) {
-                "Demo values only. Live values will come from the editor API; unknown values render as —."
-            } else {
-                "Live snapshot values are read-only. Fields not present in the render contract render as —."
+            when {
+                scene.demo ->
+                    "Demo values only. Live values will come from the editor API; unknown values render as —."
+                sceneDocument ->
+                    "Values come from the versioned scene document. Fields not present in the document or its descriptors render as —."
+                else ->
+                    "Live snapshot values are read-only. Fields not present in the render contract render as —."
             },
             color = colors.faint,
             fontSize = 7.5.sp,
@@ -245,7 +271,7 @@ private fun PropertiesTab(scene: EditorScene, state: EditorUiState, modifier: Mo
 }
 
 @Composable
-private fun EntityHead(scene: EditorScene, node: SceneNode?) {
+private fun EntityHead(scene: EditorScene, node: SceneNode?, mode: EditorSourceMode) {
     val colors = editorColors
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
@@ -276,8 +302,12 @@ private fun EntityHead(scene: EditorScene, node: SceneNode?) {
                     modifier = Modifier.testTag("entity-name"),
                 )
                 Text(
-                    if (scene.demo) "demo" else "live",
-                    color = if (scene.demo) colors.warn else colors.accent,
+                    when (mode) {
+                        EditorSourceMode.DEMO -> "demo"
+                        EditorSourceMode.SCENE -> "scene"
+                        EditorSourceMode.LIVE -> "live"
+                    },
+                    color = if (mode == EditorSourceMode.DEMO) colors.warn else colors.accent,
                     fontSize = 6.5.sp,
                     modifier = Modifier
                         .border(1.dp, colors.warn.copy(alpha = 0.3f))
@@ -308,6 +338,30 @@ private fun entityType(node: SceneNode?, scene: EditorScene): String {
         NodeKind.DATA -> "Data component · ${node.type}"
         NodeKind.SCENE -> "Scene root · read-only"
     }
+}
+
+@Composable
+private fun SceneNodeProperties(node: SceneNode?) {
+    val properties = node?.properties.orEmpty()
+    if (properties.isEmpty()) return
+    SectionHeader("Scene entity", "reflection metadata")
+    properties.groupBy { it.group ?: "General" }.forEach { (group, rows) ->
+        SectionHeader(group, "${rows.size} fields")
+        StatGrid(rows.map { it.label to it.value })
+    }
+}
+
+@Composable
+private fun SceneDocumentSummary(scene: EditorScene) {
+    SectionHeader("Scene document", scene.file)
+    StatGrid(
+        listOf(
+            "Scene" to scene.name,
+            "Document id" to scene.id,
+            "World size" to scene.worldSize,
+            "Nodes" to scene.totalNodes().toString(),
+        ),
+    )
 }
 
 @Composable
@@ -524,8 +578,12 @@ private fun RenderStatsTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Frame breakdown", color = colors.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        if (scene.demo) "demo" else "live",
-                        color = if (scene.demo) colors.warn else colors.accent,
+                        when (status.mode) {
+                            EditorSourceMode.DEMO -> "demo"
+                            EditorSourceMode.SCENE -> "scene"
+                            EditorSourceMode.LIVE -> "live"
+                        },
+                        color = if (status.mode == EditorSourceMode.DEMO) colors.warn else colors.accent,
                         fontSize = 6.5.sp,
                         modifier = Modifier
                             .border(1.dp, colors.warn.copy(alpha = 0.3f))
@@ -535,7 +593,7 @@ private fun RenderStatsTab(
                 Text("no GPU timings attached", color = colors.faint, fontSize = 8.sp)
             }
         }
-        if (!scene.demo) {
+        if (status.mode == EditorSourceMode.LIVE) {
             SectionHeader("Live snapshot", status.detail)
             StatGrid(
                 listOf(
@@ -596,7 +654,7 @@ private fun BudgetBar(label: String, value: String, fraction: Float?) {
 }
 
 @Composable
-private fun InspectorFooter(state: EditorUiState) {
+private fun InspectorFooter(state: EditorUiState, status: EditorSourceStatus) {
     val colors = editorColors
     ThinDivider()
     Row(
@@ -608,7 +666,11 @@ private fun InspectorFooter(state: EditorUiState) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (state.editable) "Local demo changes: ${state.dirtyCount}" else "Read-only live values",
+            when {
+                state.editable -> "Local demo changes: ${state.dirtyCount}"
+                status.mode == EditorSourceMode.SCENE -> "Read-only scene document"
+                else -> "Read-only live values"
+            },
             color = colors.muted,
             fontSize = 8.sp,
             modifier = Modifier.testTag("dirty-state"),

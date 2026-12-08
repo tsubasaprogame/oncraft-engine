@@ -59,6 +59,8 @@ data class SceneNode(
 data class NodeProperty(
     val label: String,
     val value: String?,
+    /** Inspector group from the scene reflection descriptor, when known. */
+    val group: String? = null,
 )
 
 /** A numeric property whose value may be unknown. */
