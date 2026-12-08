@@ -5,7 +5,7 @@
 //! instanced draw call for the whole frame. Vegetation also casts an
 //! alpha-tested silhouette into the existing terrain CSM layers and samples
 //! that same map at group 1; there are no second shadow maps or lights. There
-//! are no normal maps, IBL samples, GPU culling or streaming.
+//! are no normal maps, IBL samples, GPU culling or indirect draw.
 //!
 //! ## Placement
 //!
@@ -21,17 +21,21 @@
 //!   acceptance decays from `near_density` toward `far_density` over
 //!   `density_falloff` metres, so far chunks are sparse without popping.
 //!
-//! Candidate attributes come from [`vegetation_hash`] / an integer cell hash.
-//! There is no RNG state and no wall clock: the same terrain, draw list and
-//! settings always produce the same instances. Every accepted candidate is
-//! sampled with [`Terrain::sample_at`] / [`Terrain::normal_at`], converted to
-//! camera-relative metres with an `f64` subtraction and sorted by distance
-//! (ties broken by a stable ordinal) before [`VegetationSettings::max_instances`]
-//! truncates the list.
+//! The near grid is resident in [`VegetationCellCache`]: cells are rebuilt only
+//! when sanitized settings change or the camera crosses a near-cell boundary.
+//! Moving inside one cell reuses the same world-anchored tufts and does not
+//! sample the heightmap again. Candidate attributes come from
+//! [`vegetation_hash`] / an integer cell hash. There is no RNG state and no wall
+//! clock: the same terrain, draw list and settings always produce the same
+//! instances. Every accepted candidate is sampled with [`Terrain::sample_at`] /
+//! [`Terrain::normal_at`], converted to camera-relative metres with an `f64`
+//! subtraction and sorted by distance (ties broken by a stable ordinal) before
+//! [`VegetationSettings::max_instances`] truncates the list.
 //!
-//! A cheap distance LOD multiplies height and width by `far_scale` at
-//! `max_distance`, so near cards are full size and far cards are small. This
-//! runs on the CPU and needs no GPU culling pass.
+//! Distance LOD has three bands ([`VegetationLodBand`]): near cards keep full
+//! size and density, mid cards shrink toward `far_scale` and are thinned by
+//! `mid_density_scale`, and far cards beyond `max_distance` are skipped. This
+//! runs on the CPU and needs no GPU culling or indirect draw.
 //!
 //! ## Geometry and texture
 //!
@@ -69,12 +73,14 @@
 //! ## Shadow caster
 //!
 //! When terrain self-shadows are enabled the existing per-cascade depth-only
-//! pass draws the same selected vegetation instance buffer after the terrain
-//! casters into the same layers. `shadow_vegetation.wgsl` repeats the colour
-//! vertex transform/wind and discards card texels below `alpha_cutoff` in a
-//! fragment stage with no colour target. The pipeline reuses group 0 and the
-//! per-cascade light uniform; disabling shadows creates neither the map nor the
-//! caster pipeline.
+//! pass draws the nearest-first prefix of the same selected vegetation instance
+//! buffer after the terrain casters into the same layers.
+//! `shadow_vegetation.wgsl` repeats the colour vertex transform/wind and
+//! discards card texels below `alpha_cutoff` in a fragment stage with no colour
+//! target. `VegetationSettings::shadow_caster_distance` bounds the prefix;
+//! `CsmSettings::shadow_strength` softens the receiver term. The pipeline reuses
+//! group 0 and the per-cascade light uniform; disabling shadows creates neither
+//! the map nor the caster pipeline.
 //!
 //! ## Draw order
 //!
@@ -131,6 +137,17 @@ pub const DEFAULT_VEGETATION_DENSITY_FALLOFF: f32 = 48.0;
 
 /// Default size multiplier at `max_distance` (near cards are 1.0).
 pub const DEFAULT_VEGETATION_FAR_SCALE: f32 = 0.55;
+
+/// Default distance where the near LOD band ends and the mid band begins.
+pub const DEFAULT_VEGETATION_MID_DISTANCE: f32 = 48.0;
+
+/// Default fraction of mid-band near-field cells kept. `1.0` keeps the full
+/// near density; `0.0` renders only the full-detail near band.
+pub const DEFAULT_VEGETATION_MID_DENSITY_SCALE: f32 = 0.6;
+
+/// Default camera distance beyond which tufts stop writing into the shared
+/// terrain CSM. Near tufts still cast; distant cards only shade themselves.
+pub const DEFAULT_VEGETATION_SHADOW_CASTER_DISTANCE: f32 = 96.0;
 
 /// Default alpha-test cutoff for the grass card.
 pub const DEFAULT_VEGETATION_ALPHA_CUTOFF: f32 = 0.35;
@@ -210,8 +227,17 @@ pub struct VegetationSettings {
     /// Distance in metres over which far acceptance decays toward
     /// `far_density`.
     pub density_falloff: f32,
+    /// Distance in metres where the full-detail near band ends and the mid LOD
+    /// band starts.
+    pub mid_distance: f32,
+    /// Fraction of mid-band cells kept, `0..=1`. The far field still uses
+    /// `far_density` / `density_falloff`; this only thins the near-field grid.
+    pub mid_density_scale: f32,
     /// Height/width multiplier at `max_distance`; near cards use `1.0`.
     pub far_scale: f32,
+    /// Camera distance in metres beyond which tufts stop casting into the
+    /// shared terrain CSM. `0` disables grass casters.
+    pub shadow_caster_distance: f32,
     /// Fragments with card alpha below this value are discarded.
     pub alpha_cutoff: f32,
     /// Wind sway amplitude multiplier. `0` disables motion.
@@ -288,7 +314,25 @@ impl VegetationSettings {
                 0.0,
                 MAX_VEGETATION_DENSITY_FALLOFF,
             ),
+            mid_distance: sanitize_scalar(
+                self.mid_distance,
+                default.mid_distance,
+                min_distance,
+                max_distance,
+            ),
+            mid_density_scale: sanitize_scalar(
+                self.mid_density_scale,
+                default.mid_density_scale,
+                0.0,
+                1.0,
+            ),
             far_scale: sanitize_scalar(self.far_scale, default.far_scale, 0.0, 1.0),
+            shadow_caster_distance: sanitize_scalar(
+                self.shadow_caster_distance,
+                default.shadow_caster_distance,
+                0.0,
+                max_distance,
+            ),
             alpha_cutoff: sanitize_scalar(self.alpha_cutoff, default.alpha_cutoff, 0.0, 1.0),
             wind_strength: sanitize_scalar(
                 self.wind_strength,
@@ -342,7 +386,10 @@ impl Default for VegetationSettings {
             near_density: DEFAULT_VEGETATION_NEAR_DENSITY,
             far_density: DEFAULT_VEGETATION_FAR_DENSITY,
             density_falloff: DEFAULT_VEGETATION_DENSITY_FALLOFF,
+            mid_distance: DEFAULT_VEGETATION_MID_DISTANCE,
+            mid_density_scale: DEFAULT_VEGETATION_MID_DENSITY_SCALE,
             far_scale: DEFAULT_VEGETATION_FAR_SCALE,
+            shadow_caster_distance: DEFAULT_VEGETATION_SHADOW_CASTER_DISTANCE,
             alpha_cutoff: DEFAULT_VEGETATION_ALPHA_CUTOFF,
             wind_strength: 0.35,
             color_variation: 0.25,
@@ -724,6 +771,10 @@ pub struct VegetationPlacementStats {
 pub struct VegetationPlacement {
     pub instances: Vec<VegetationInstance>,
     pub stats: VegetationPlacementStats,
+    /// Selected instances that are close enough to cast into the shared
+    /// terrain CSM. The list is nearest-first, so this is a prefix of
+    /// [`Self::instances`] and the caster pass can draw the same buffer.
+    pub shadow_casters: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -732,6 +783,186 @@ struct VegetationCandidate {
     ordinal: u32,
     near: bool,
     instance: VegetationInstance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CachedReject {
+    None,
+    Slope,
+    OutOfWorld,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CachedVegetationCell {
+    x: f32,
+    y: f32,
+    z: f32,
+    yaw: f32,
+    height: f32,
+    width: f32,
+    variation: f32,
+    phase: f32,
+    accept_roll: f32,
+    reject: CachedReject,
+}
+
+/// Residency cache for the world-anchored near-field cell grid.
+///
+/// The near field is rebuilt only when the sanitized settings change or the
+/// camera crosses a near-cell boundary. Within one cell the exact same cached
+/// tufts are reused, so small camera moves do not regenerate grass or re-sample
+/// the heightmap. [`Self::clear`] is for a changed heightmap/configuration.
+///
+/// The grid is centred on the camera cell centre, not the exact camera
+/// position, so the cached set is stable until the anchor cell changes. Tufts
+/// stay world-anchored: `camera_origin` is only subtracted when an instance is
+/// packed for the current frame.
+#[derive(Debug, Default)]
+pub struct VegetationCellCache {
+    settings: Option<VegetationSettings>,
+    cell_size: f32,
+    anchor: Option<(i64, i64)>,
+    cells: Vec<CachedVegetationCell>,
+    rebuilds: u64,
+}
+
+impl VegetationCellCache {
+    /// Number of full near-field rebuilds since creation (or [`Self::clear`]
+    /// keeps the counter; a rebuild increments it).
+    pub fn rebuilds(&self) -> u64 {
+        self.rebuilds
+    }
+
+    /// Number of cached near-field cells, including cells that were rejected
+    /// for slope or world bounds so their counters stay deterministic.
+    pub fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+
+    /// Cell side in metres for the current cached settings; `0` when the near
+    /// field is disabled.
+    pub fn cell_size(&self) -> f32 {
+        self.cell_size
+    }
+
+    /// Drop cached cells before a heightmap/configuration change. The rebuild
+    /// counter is diagnostic state and is intentionally retained.
+    pub fn clear(&mut self) {
+        self.cells.clear();
+        self.settings = None;
+        self.cell_size = 0.0;
+        self.anchor = None;
+    }
+
+    fn cells(&self) -> &[CachedVegetationCell] {
+        &self.cells
+    }
+
+    /// Rebuild the cached grid when the anchor cell or settings changed.
+    /// Returns `true` when a rebuild happened.
+    fn sync(
+        &mut self,
+        terrain: &Terrain,
+        camera_origin: [f64; 3],
+        settings: &VegetationSettings,
+    ) -> bool {
+        let Some(cell_size) = near_cell_size(settings) else {
+            self.cells.clear();
+            self.settings = Some(*settings);
+            self.cell_size = 0.0;
+            self.anchor = None;
+            return false;
+        };
+        let cell_f64 = f64::from(cell_size);
+        let anchor = (
+            (camera_origin[0] / cell_f64).floor() as i64,
+            (camera_origin[2] / cell_f64).floor() as i64,
+        );
+        if self.settings == Some(*settings)
+            && self.cell_size == cell_size
+            && self.anchor == Some(anchor)
+        {
+            return false;
+        }
+
+        let radius = settings.near_radius.min(settings.max_distance).max(0.0) as f64;
+        let center_x = (anchor.0 as f64 + 0.5) * cell_f64;
+        let center_z = (anchor.1 as f64 + 0.5) * cell_f64;
+        let min_x = ((center_x - radius) / cell_f64).floor() as i64;
+        let max_x = ((center_x + radius) / cell_f64).floor() as i64;
+        let min_z = ((center_z - radius) / cell_f64).floor() as i64;
+        let max_z = ((center_z + radius) / cell_f64).floor() as i64;
+        let radius_squared = radius * radius;
+        let height_scale = terrain.config().height_scale;
+        let mut cells = Vec::new();
+
+        for cell_z in min_z..=max_z {
+            for cell_x in min_x..=max_x {
+                let hash = cell_hash(cell_x, cell_z);
+                let x = (cell_x as f64 + f64::from(hash_unit(hash, SALT_X))) * cell_f64;
+                let z = (cell_z as f64 + f64::from(hash_unit(hash, SALT_Z))) * cell_f64;
+                let dx = x - center_x;
+                let dz = z - center_z;
+                if dx * dx + dz * dz > radius_squared {
+                    continue;
+                }
+                let x = x as f32;
+                let z = z as f32;
+                let mut cached = CachedVegetationCell {
+                    x,
+                    y: 0.0,
+                    z,
+                    yaw: 0.0,
+                    height: 0.0,
+                    width: 0.0,
+                    variation: 0.0,
+                    phase: 0.0,
+                    accept_roll: hash_unit(hash, SALT_ACCEPT),
+                    reject: CachedReject::OutOfWorld,
+                };
+                let Some(sample) = terrain.sample_at(x, z) else {
+                    cells.push(cached);
+                    continue;
+                };
+                let Some(normal) = terrain.normal_at(x, z) else {
+                    cells.push(cached);
+                    continue;
+                };
+                if normal.y < VEGETATION_MIN_NORMAL_Y {
+                    cached.reject = CachedReject::Slope;
+                    cells.push(cached);
+                    continue;
+                }
+                cached.y = sample * height_scale;
+                cached.yaw = hash_unit(hash, SALT_YAW) * std::f32::consts::TAU;
+                cached.height = lerp(
+                    settings.min_height,
+                    settings.max_height,
+                    hash_unit(hash, SALT_HEIGHT),
+                );
+                cached.width = lerp(
+                    settings.min_width,
+                    settings.max_width,
+                    hash_unit(hash, SALT_WIDTH),
+                );
+                cached.variation = hash_unit(hash, SALT_VARIATION);
+                cached.phase = hash_unit(hash, SALT_PHASE) * std::f32::consts::TAU;
+                cached.reject = CachedReject::None;
+                cells.push(cached);
+            }
+        }
+
+        self.cells = cells;
+        self.settings = Some(*settings);
+        self.cell_size = cell_size;
+        self.anchor = Some(anchor);
+        self.rebuilds = self.rebuilds.saturating_add(1);
+        true
+    }
 }
 
 fn cell_hash(cell_x: i64, cell_z: i64) -> u64 {
@@ -771,28 +1002,78 @@ fn density_acceptance(distance: f32, sample_density: f32, settings: &VegetationS
     (target / sample_density).clamp(0.0, 1.0)
 }
 
+/// Distance band for one vegetation instance.
+///
+/// * `Near` — full card, full near density.
+/// * `Mid` — reduced card size and thinned near-field density; far-field
+///   acceptance also decays toward `far_density`.
+/// * `Far` — outside `max_distance`; the instance is skipped. This is the
+///   billboard/skip band and keeps one draw call for everything that remains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VegetationLodBand {
+    Near,
+    Mid,
+    Far,
+}
+
+/// Select the LOD band for a camera distance using sanitized settings.
+pub fn vegetation_lod_band(distance: f32, settings: VegetationSettings) -> VegetationLodBand {
+    lod_band(distance, &settings.sanitized())
+}
+
+fn lod_band(distance: f32, settings: &VegetationSettings) -> VegetationLodBand {
+    if !distance.is_finite() || distance < settings.min_distance || distance > settings.max_distance
+    {
+        return VegetationLodBand::Far;
+    }
+    if distance <= settings.mid_distance {
+        VegetationLodBand::Near
+    } else {
+        VegetationLodBand::Mid
+    }
+}
+
 fn distance_lod_scale(distance: f32, settings: &VegetationSettings) -> f32 {
-    let near = settings.near_radius.max(1.0);
-    let far = settings.max_distance.max(near);
-    if far <= near {
+    let mid = settings
+        .mid_distance
+        .clamp(settings.min_distance, settings.max_distance);
+    let far = settings.max_distance.max(mid);
+    if far <= mid || distance <= mid {
         return 1.0;
     }
-    let t = ((distance - near) / (far - near)).clamp(0.0, 1.0);
+    let t = ((distance - mid) / (far - mid)).clamp(0.0, 1.0);
     let smooth = t * t * (3.0 - 2.0 * t);
     lerp(1.0, settings.far_scale, smooth)
 }
 
-/// Generate deterministic camera-relative tuft instances. Pure function: no
-/// clocks, RNG or GPU resources.
+/// Generate deterministic camera-relative tuft instances with a fresh cache.
 ///
-/// The near field is a world-aligned grid around `camera_origin`; the far field
-/// reuses the selected terrain chunks. Both feed one list sorted nearest-first
-/// before the budget is applied.
+/// This is the stateless convenience wrapper; renderers should call
+/// [`place_vegetation_with_cache`] once per frame so the near grid survives
+/// small camera moves.
 pub fn place_vegetation(
     terrain: &Terrain,
     plans: &[TerrainDrawPlan],
     camera_origin: [f64; 3],
     settings: VegetationSettings,
+) -> VegetationPlacement {
+    let mut cache = VegetationCellCache::default();
+    place_vegetation_with_cache(terrain, plans, camera_origin, settings, &mut cache)
+}
+
+/// Generate deterministic camera-relative tuft instances using a resident
+/// near-field cell cache.
+///
+/// The near field is a world-aligned grid anchored to the camera cell centre;
+/// the far field reuses the selected terrain chunks. Both feed one list sorted
+/// nearest-first before the budget is applied. No clocks, RNG or GPU resources
+/// are involved.
+pub fn place_vegetation_with_cache(
+    terrain: &Terrain,
+    plans: &[TerrainDrawPlan],
+    camera_origin: [f64; 3],
+    settings: VegetationSettings,
+    cache: &mut VegetationCellCache,
 ) -> VegetationPlacement {
     let settings = settings.sanitized();
     let mut placement = VegetationPlacement::default();
@@ -803,77 +1084,54 @@ pub fn place_vegetation(
     let mut candidates: Vec<VegetationCandidate> = Vec::new();
     let mut ordinal = 0u32;
 
-    // Dense camera-centred near field on a stable world grid.
-    if let Some(cell) = near_cell_size(&settings) {
-        let radius = settings.near_radius.min(settings.max_distance).max(0.0) as f64;
-        let cell_f64 = f64::from(cell);
-        let min_x = ((camera_origin[0] - radius) / cell_f64).floor() as i64;
-        let max_x = ((camera_origin[0] + radius) / cell_f64).floor() as i64;
-        let min_z = ((camera_origin[2] - radius) / cell_f64).floor() as i64;
-        let max_z = ((camera_origin[2] + radius) / cell_f64).floor() as i64;
-        let radius_squared = radius * radius;
-
-        for cell_z in min_z..=max_z {
-            for cell_x in min_x..=max_x {
-                let hash = cell_hash(cell_x, cell_z);
-                let x = (cell_x as f64 + f64::from(hash_unit(hash, SALT_X))) * cell_f64;
-                let z = (cell_z as f64 + f64::from(hash_unit(hash, SALT_Z))) * cell_f64;
-                let dx = x - camera_origin[0];
-                let dz = z - camera_origin[2];
-                if dx * dx + dz * dz > radius_squared {
-                    continue;
-                }
-                placement.stats.candidates += 1;
-                let x = x as f32;
-                let z = z as f32;
-                let Some(sample) = terrain.sample_at(x, z) else {
-                    placement.stats.rejected_out_of_world += 1;
-                    continue;
-                };
-                let Some(normal) = terrain.normal_at(x, z) else {
-                    placement.stats.rejected_out_of_world += 1;
-                    continue;
-                };
-                if normal.y < VEGETATION_MIN_NORMAL_Y {
-                    placement.stats.rejected_slope += 1;
-                    continue;
-                }
-                let world = Vec3::new(x, sample * height_scale, z);
-                let relative = camera_relative_position(world, camera_origin);
-                let distance = Vec3::from(relative).length();
-                if !distance.is_finite()
-                    || distance < settings.min_distance
-                    || distance > settings.max_distance
-                {
-                    placement.stats.rejected_distance += 1;
-                    continue;
-                }
-                let scale = distance_lod_scale(distance, &settings);
-                let yaw = hash_unit(hash, SALT_YAW) * std::f32::consts::TAU;
-                let height = lerp(
-                    settings.min_height,
-                    settings.max_height,
-                    hash_unit(hash, SALT_HEIGHT),
-                ) * scale;
-                let width = lerp(
-                    settings.min_width,
-                    settings.max_width,
-                    hash_unit(hash, SALT_WIDTH),
-                ) * scale;
-                let variation = hash_unit(hash, SALT_VARIATION);
-                let phase = hash_unit(hash, SALT_PHASE) * std::f32::consts::TAU;
-                candidates.push(VegetationCandidate {
-                    distance,
-                    ordinal,
-                    near: true,
-                    instance: VegetationInstance {
-                        position: [relative[0], relative[1], relative[2], phase],
-                        transform: [yaw, height, width, variation],
-                    },
-                });
-                ordinal = ordinal.wrapping_add(1);
+    cache.sync(terrain, camera_origin, &settings);
+    for cell in cache.cells() {
+        placement.stats.candidates += 1;
+        match cell.reject {
+            CachedReject::OutOfWorld => {
+                placement.stats.rejected_out_of_world += 1;
+                continue;
             }
+            CachedReject::Slope => {
+                placement.stats.rejected_slope += 1;
+                continue;
+            }
+            CachedReject::None => {}
         }
+        let relative = camera_relative_position(Vec3::new(cell.x, cell.y, cell.z), camera_origin);
+        let distance = Vec3::from(relative).length();
+        if !distance.is_finite()
+            || distance < settings.min_distance
+            || distance > settings.max_distance
+        {
+            placement.stats.rejected_distance += 1;
+            continue;
+        }
+        let band = lod_band(distance, &settings);
+        if band == VegetationLodBand::Far {
+            placement.stats.rejected_distance += 1;
+            continue;
+        }
+        if band == VegetationLodBand::Mid && cell.accept_roll > settings.mid_density_scale {
+            placement.stats.rejected_density += 1;
+            continue;
+        }
+        let scale = distance_lod_scale(distance, &settings);
+        candidates.push(VegetationCandidate {
+            distance,
+            ordinal,
+            near: true,
+            instance: VegetationInstance {
+                position: [relative[0], relative[1], relative[2], cell.phase],
+                transform: [
+                    cell.yaw,
+                    cell.height * scale,
+                    cell.width * scale,
+                    cell.variation,
+                ],
+            },
+        });
+        ordinal = ordinal.wrapping_add(1);
     }
 
     // Sparse far field on the same selected chunks as the terrain draws.
@@ -962,6 +1220,11 @@ pub fn place_vegetation(
             placement.stats.near_instances += 1;
         } else {
             placement.stats.far_instances += 1;
+        }
+        if settings.shadow_caster_distance > 0.0
+            && candidate.distance <= settings.shadow_caster_distance
+        {
+            placement.shadow_casters += 1;
         }
         placement.instances.push(candidate.instance);
     }
@@ -1274,6 +1537,11 @@ pub(crate) struct VegetationRenderer {
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     instance_count: usize,
+    /// Nearest-first prefix of the colour instances that casts into the shared
+    /// terrain CSM. `0` means no grass caster is drawn.
+    caster_count: usize,
+    /// Resident near-field grid; reused across small camera moves.
+    near_cache: VegetationCellCache,
     active: bool,
 }
 
@@ -1413,6 +1681,8 @@ impl VegetationRenderer {
             instance_buffer,
             instance_capacity,
             instance_count: 0,
+            caster_count: 0,
+            near_cache: VegetationCellCache::default(),
             active: false,
         }
     }
@@ -1429,6 +1699,7 @@ impl VegetationRenderer {
     ) {
         self.active = false;
         self.instance_count = 0;
+        self.caster_count = 0;
         let Some(settings) = frame.vegetation else {
             return;
         };
@@ -1436,7 +1707,13 @@ impl VegetationRenderer {
         if !settings.is_effective() || plans.is_empty() {
             return;
         }
-        let placement = place_vegetation(frame.terrain, plans, frame.camera_origin, settings);
+        let placement = place_vegetation_with_cache(
+            frame.terrain,
+            plans,
+            frame.camera_origin,
+            settings,
+            &mut self.near_cache,
+        );
         if placement.instances.is_empty() {
             return;
         }
@@ -1457,16 +1734,35 @@ impl VegetationRenderer {
             bytemuck::bytes_of(&VegetationUniform::new(frame, elapsed_seconds)),
         );
         self.instance_count = placement.instances.len();
+        self.caster_count = placement.shadow_casters.min(self.instance_count);
         self.active = true;
     }
 
     pub(crate) fn clear(&mut self) {
         self.active = false;
         self.instance_count = 0;
+        self.caster_count = 0;
+    }
+
+    /// Drop resident near-field cells after a heightmap/configuration change.
+    pub(crate) fn clear_placement_cache(&mut self) {
+        self.near_cache.clear();
     }
 
     pub(crate) fn instance_count(&self) -> usize {
         self.instance_count
+    }
+
+    pub(crate) fn caster_count(&self) -> usize {
+        self.caster_count
+    }
+
+    pub(crate) fn near_cache_rebuilds(&self) -> u64 {
+        self.near_cache.rebuilds()
+    }
+
+    pub(crate) fn near_cache_cells(&self) -> usize {
+        self.near_cache.len()
     }
 
     pub(crate) fn active(&self) -> bool {
@@ -1886,7 +2182,10 @@ mod tests {
             near_density: -3.0,
             far_density: f32::NAN,
             density_falloff: -1.0,
+            mid_distance: f32::NAN,
+            mid_density_scale: 9.0,
             far_scale: 9.0,
+            shadow_caster_distance: f32::NAN,
             alpha_cutoff: f32::NAN,
             wind_strength: f32::INFINITY,
             color_variation: 9.0,
@@ -1917,7 +2216,16 @@ mod tests {
             sanitized.far_density
         );
         assert_eq!(0.0, sanitized.density_falloff);
+        assert_eq!(
+            VegetationSettings::default().mid_distance,
+            sanitized.mid_distance
+        );
+        assert_eq!(1.0, sanitized.mid_density_scale);
         assert_eq!(1.0, sanitized.far_scale);
+        assert_eq!(
+            VegetationSettings::default().shadow_caster_distance,
+            sanitized.shadow_caster_distance
+        );
         assert_eq!(
             VegetationSettings::default().alpha_cutoff,
             sanitized.alpha_cutoff
@@ -2123,5 +2431,190 @@ mod tests {
             .chain(uniform.fog_color.iter())
             .chain(uniform.fog_params.iter())
             .all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn lod_bands_select_near_mid_and_far_and_shrink_the_mid_band() {
+        let settings = VegetationSettings {
+            min_distance: 0.0,
+            max_distance: 200.0,
+            mid_distance: 50.0,
+            far_scale: 0.5,
+            ..enabled()
+        };
+        assert_eq!(VegetationLodBand::Near, vegetation_lod_band(10.0, settings));
+        assert_eq!(VegetationLodBand::Mid, vegetation_lod_band(75.0, settings));
+        assert_eq!(VegetationLodBand::Far, vegetation_lod_band(250.0, settings));
+        assert_eq!(
+            VegetationLodBand::Far,
+            vegetation_lod_band(f32::NAN, settings)
+        );
+
+        assert_eq!(1.0, distance_lod_scale(50.0, &settings));
+        let mid = distance_lod_scale(125.0, &settings);
+        assert!((0.5..1.0).contains(&mid), "mid band must shrink: {mid}");
+        let far = distance_lod_scale(200.0, &settings);
+        assert!((far - 0.5).abs() < 1e-5, "far scale at max: {far}");
+    }
+
+    #[test]
+    fn near_field_cell_cache_reuses_until_boundary_or_settings_change() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let settings = VegetationSettings {
+            near_radius: 8.0,
+            near_density: 1.0,
+            tufts_per_chunk: 0,
+            far_density: 0.0,
+            ..enabled()
+        };
+        let mut cache = VegetationCellCache::default();
+        let first =
+            place_vegetation_with_cache(&terrain, &plans, [0.0, 0.0, 0.0], settings, &mut cache);
+        assert!(!first.instances.is_empty());
+        assert_eq!(1, cache.rebuilds());
+        let cells = cache.len();
+        assert!(cells > 0);
+
+        // A sub-cell move reuses the exact cached grid: no rebuild, same count.
+        let second =
+            place_vegetation_with_cache(&terrain, &plans, [0.2, 0.0, 0.2], settings, &mut cache);
+        assert_eq!(1, cache.rebuilds());
+        assert_eq!(cells, cache.len());
+        assert_eq!(first.instances.len(), second.instances.len());
+        let mut near_world: Vec<VegetationInstance> = first.instances.clone();
+        near_world.sort_by(|left, right| {
+            left.position[0]
+                .total_cmp(&right.position[0])
+                .then(left.position[2].total_cmp(&right.position[2]))
+        });
+        let mut far_world: Vec<VegetationInstance> = second.instances.clone();
+        far_world.sort_by(|left, right| {
+            left.position[0]
+                .total_cmp(&right.position[0])
+                .then(left.position[2].total_cmp(&right.position[2]))
+        });
+        for (near, shifted) in near_world.iter().zip(&far_world) {
+            assert!((shifted.position[0] - (near.position[0] - 0.2)).abs() < 1e-4);
+            assert!((shifted.position[2] - (near.position[2] - 0.2)).abs() < 1e-4);
+            assert!((near.position[1] - shifted.position[1]).abs() < 1e-4);
+            // Distance LOD may change the last f32 bit of height/width because
+            // the camera moved 0.28 m; the world tuft and yaw stay anchored.
+            assert!((near.transform[0] - shifted.transform[0]).abs() < 1e-5);
+            assert!((near.transform[1] - shifted.transform[1]).abs() < 1e-4);
+            assert!((near.transform[2] - shifted.transform[2]).abs() < 1e-4);
+            assert!((near.transform[3] - shifted.transform[3]).abs() < 1e-4);
+        }
+
+        // Crossing a cell boundary rebuilds once; the same settings and cache
+        // still produce deterministic output.
+        let _ =
+            place_vegetation_with_cache(&terrain, &plans, [3.0, 0.0, 0.0], settings, &mut cache);
+        assert_eq!(2, cache.rebuilds());
+        let repeated =
+            place_vegetation_with_cache(&terrain, &plans, [3.0, 0.0, 0.0], settings, &mut cache);
+        assert_eq!(2, cache.rebuilds(), "same cell must not rebuild twice");
+        let repeated_again =
+            place_vegetation_with_cache(&terrain, &plans, [3.0, 0.0, 0.0], settings, &mut cache);
+        assert_eq!(repeated, repeated_again);
+
+        // Settings changes invalidate the resident grid.
+        let changed = VegetationSettings {
+            near_radius: 12.0,
+            ..settings
+        };
+        let _ = place_vegetation_with_cache(&terrain, &plans, [3.0, 0.0, 0.0], changed, &mut cache);
+        assert_eq!(3, cache.rebuilds());
+    }
+
+    #[test]
+    fn mid_band_density_thinning_is_deterministic() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let base = VegetationSettings {
+            near_radius: 40.0,
+            near_density: 1.0,
+            tufts_per_chunk: 0,
+            far_density: 0.0,
+            mid_distance: 20.0,
+            ..enabled()
+        };
+        // Camera sits on the flat 50 m ground so the 3D distance is horizontal.
+        let camera = [0.0, 50.0, 0.0];
+        let full = place_vegetation(
+            &terrain,
+            &plans,
+            camera,
+            VegetationSettings {
+                mid_density_scale: 1.0,
+                ..base
+            },
+        );
+        let thinned = place_vegetation(
+            &terrain,
+            &plans,
+            camera,
+            VegetationSettings {
+                mid_density_scale: 0.0,
+                ..base
+            },
+        );
+        assert!(full.instances.len() > thinned.instances.len());
+        assert!(!thinned.instances.is_empty());
+        for instance in &thinned.instances {
+            let distance = Vec3::new(
+                instance.position[0],
+                instance.position[1],
+                instance.position[2],
+            )
+            .length();
+            assert!(
+                distance <= base.mid_distance + 0.5,
+                "mid band must be thinned away, got distance {distance}"
+            );
+        }
+        let repeated = place_vegetation(
+            &terrain,
+            &plans,
+            camera,
+            VegetationSettings {
+                mid_density_scale: 0.0,
+                ..base
+            },
+        );
+        assert_eq!(thinned, repeated);
+    }
+
+    #[test]
+    fn shadow_caster_budget_is_a_nearest_first_prefix() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let settings = VegetationSettings {
+            max_instances: 512,
+            shadow_caster_distance: 60.0,
+            ..enabled()
+        };
+        let placement = place_vegetation(&terrain, &plans, [0.0, 50.0, 0.0], settings);
+        assert!(!placement.instances.is_empty());
+        assert!(placement.shadow_casters > 0);
+        assert!(placement.shadow_casters <= placement.instances.len());
+        for instance in placement.instances.iter().take(placement.shadow_casters) {
+            let distance = Vec3::new(
+                instance.position[0],
+                instance.position[1],
+                instance.position[2],
+            )
+            .length();
+            assert!(distance <= settings.shadow_caster_distance + 1e-3);
+        }
+        if let Some(instance) = placement.instances.get(placement.shadow_casters) {
+            let distance = Vec3::new(
+                instance.position[0],
+                instance.position[1],
+                instance.position[2],
+            )
+            .length();
+            assert!(distance > settings.shadow_caster_distance - 1e-3);
+        }
     }
 }

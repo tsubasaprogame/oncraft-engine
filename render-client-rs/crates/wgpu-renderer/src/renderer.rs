@@ -673,6 +673,23 @@ impl WgpuRenderer {
         self.terrain.vegetation_active()
     }
 
+    /// Nearest-first vegetation instances that cast into the shared terrain CSM
+    /// for the last prepared frame. `0` means no grass caster was drawn.
+    pub fn terrain_vegetation_shadow_casters(&self) -> usize {
+        self.terrain.vegetation_casters()
+    }
+
+    /// Number of near-field cell-cache rebuilds since renderer creation. A
+    /// small camera move inside one cell leaves this unchanged.
+    pub fn terrain_vegetation_cache_rebuilds(&self) -> u64 {
+        self.terrain.vegetation_cache_rebuilds()
+    }
+
+    /// Number of near-field cells currently resident in the cache.
+    pub fn terrain_vegetation_cache_cells(&self) -> usize {
+        self.terrain.vegetation_cache_cells()
+    }
+
     /// Whether the last prepared terrain frame will encode the water pass.
     /// Disabled/inert water, empty terrain frames and frames without terrain
     /// report `false` and open no pass.

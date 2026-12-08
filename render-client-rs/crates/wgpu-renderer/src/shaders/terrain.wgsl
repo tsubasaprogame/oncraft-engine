@@ -284,7 +284,11 @@ fn shadow_visibility(relative_position: vec3<f32>, n_dot_l: f32) -> f32 {
             );
         }
     }
-    return sum / 9.0;
+    let sampled = sum / 9.0;
+    // `params.z` scales how much direct light a fully shadowed receiver loses.
+    // Defaults to 1.0; lower values keep the shadow visible without crushing
+    // the scene. Ambient is never attenuated.
+    return mix(1.0, sampled, clamp(terrain_shadow.params.z, 0.0, 1.0));
 }
 
 /// Decode an RGBA8 tangent-space normal sample: `0.5 + 0.5 * n -> n`.

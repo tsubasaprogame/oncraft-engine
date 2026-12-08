@@ -171,7 +171,7 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 
 - Group 1 (layout неизменен между кадрами): binding 0 — uniform с четырьмя
   camera-relative light view-proj, splits, forward и
-  `(texel_uv, bias, reserved, cascade_count)`; binding 1 —
+  `(texel_uv, bias, shadow_strength, cascade_count)`; binding 1 —
   `texture_depth_2d_array`; binding 2 — comparison sampler.
 - Каскады считает существующий `CsmFrame::compute(Vec3::ZERO, forward, light,
   aspect, near, far, settings)`: practical splits, bounding sphere слайса и
@@ -193,6 +193,13 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   `dot(relative_position, forward)`, затем 3×3 comparison PCF. Затухает только
   direct+specular; ambient не затеняется. За последним split, вне UV или при
   `cascade_count = 0` visibility = 1.
+- `CsmSettings::shadow_strength` (default `1.0`) масштабирует штраф direct
+  light: `visibility = mix(1, sampled, strength)`. Значение `1.0` сохраняет
+  прежнюю арифметику, меньшие значения дают видимую, но не «раздавливающую»
+  тень и никогда не осветляют пиксель. Vegetation дополнительно ограничивает
+  кастеров через `VegetationSettings::shadow_caster_distance`; caster-pass
+  рисует nearest-first префикс того же instance-буфера, без второй карты или
+  света.
 - Без теней bind-ится fallback `1×1×1` depth array + comparison sampler и
   `cascade_count = 0`; pipeline layout не меняется, старая арифметика
   сохраняется. Полная shadow-карта в этом случае не создаётся.
@@ -288,15 +295,25 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
     `TerrainDrawPlan`; вероятность приёма плавно падает от `near_density` к
     `far_density` за `density_falloff` метров. Дальние чанки остаются
     разреженными и не «прыгают».
+- Near-field grid резидентен: `VegetationCellCache` хранит ячейки вокруг
+  центра anchor-ячейки камеры. Пересборка происходит только при смене
+  sanitized-настроек или переходе камеры в соседнюю near-ячейку; движение
+  внутри ячейки переиспользует те же tuft'ы и не сэмплит heightmap заново.
+  `clear_terrain_cache()` сбрасывает кэш при смене heightmap/конфигурации.
+  Instance-позиции остаются world-anchored: `camera_origin` вычитается только
+  при упаковке кадра.
 - Stable hash `(chunk_x, chunk_z, lod, index)` и целочисленный cell hash
   (splitmix64, без RNG/wall clock). Высота/нормаль берутся через
   `Terrain::sample_at`/`normal_at`, позиция переводится в camera-relative метры
   `f64`-вычитанием `camera_origin`. Принятые кандидаты сортируются по
   расстоянию (tie-break — стабильный ordinal) и только затем обрезаются
   бюджетом `max_instances`, поэтому бюджет nearest-first.
-- Distance LOD на CPU: `height`/`width` умножаются на `far_scale` к
-  `max_distance` (smoothstep); near cards полного размера, far — меньше и
-  реже. GPU-куллинга и стриминга нет.
+- Distance LOD — три полосы (`VegetationLodBand`): **near** (до
+  `mid_distance`) рисует полный card с полной near-плотностью; **mid** плавно
+  уменьшает height/width от 1.0 до `far_scale` и прореживает near-grid по
+  `mid_density_scale`; **far** за `max_distance` пропускается (skip/billboard
+  без второго draw call). Far field дополнительно использует
+  `far_density`/`density_falloff`. GPU-куллинга и indirect draw нет.
 - Геометрия: три скрещённых полных quads (12 вершин, 18 индексов), каждая
   карта покрывает весь `uv`. `VegetationCard::generate()` растеризует
   детерминированную RGBA8 карту 128×128 из 12 сужающихся blades: тёмно-зелёное
@@ -316,21 +333,27 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   `transform vec4` (yaw, height, width, variation). Vertex layout: 32 байта —
   position/normal `vec3`, uv `vec2`.
 - Group 1: та же тройка, что у terrain self-теней (uniform с четырьмя
-  camera-relative light view-proj, splits, forward, texel/bias/cascade count;
-  `texture_depth_2d_array`; comparison sampler). Cascade выбирается по
-  camera-relative view depth, 3×3 comparison PCF, затухает только direct light;
-  ambient не затеняется. При `cascade_count = 0` биндится fallback и
-  visibility = 1, поэтому пиксели без теней прежние.
-- Caster: при включённых self-тенях `shadow_vegetation.wgsl` рисует тот же
-  выбранный instance-буфер в те же 4 слоя после terrain-кастеров, с тем же
-  yaw/height/width, wind sway и near/far LOD. Fragment-stage сэмплирует карту
-  существующим sampler, делает `discard` ниже `alpha_cutoff` и не пишет цвет;
-  `cull_mode: None`. Второй shadow-карты/света нет, а при выключенных тенях
-  vegetation shadow pipeline/map не создаются.
-- Diagnostics: `terrain_vegetation_instances()`, `terrain_vegetation_active()`.
+  camera-relative light view-proj, splits, forward, texel/bias/shadow
+  strength/cascade count; `texture_depth_2d_array`; comparison sampler).
+  Cascade выбирается по camera-relative view depth, 3×3 comparison PCF,
+  затухает только direct light; ambient не затеняется. При `cascade_count = 0`
+  биндится fallback и visibility = 1, поэтому пиксели без теней прежние.
+- Caster: при включённых self-тенях `shadow_vegetation.wgsl` рисует
+  nearest-first prefix выбранного instance-буфера в те же 4 слоя после
+  terrain-кастеров, с тем же yaw/height/width, wind sway и near/far LOD.
+  `shadow_caster_distance` ограничивает дистанцию кастеров; список уже
+  отсортирован по расстоянию, поэтому shadow-pass делает один draw по
+  префиксу. Fragment-stage сэмплирует карту существующим sampler, делает
+  `discard` ниже `alpha_cutoff` и не пишет цвет; `cull_mode: None`. Второй
+  shadow-карты/света нет, а при выключенных тенях vegetation shadow
+  pipeline/map не создаются.
+- Diagnostics: `terrain_vegetation_instances()`,
+  `terrain_vegetation_shadow_casters()`, `terrain_vegetation_cache_rebuilds()`,
+  `terrain_vegetation_cache_cells()`, `terrain_vegetation_active()`.
 
-Пока нет: GPU-куллинга/indirect draw и стриминга, анимации времени
-суток/погоды, объёмного тумана и общей shadow-карты с PBR.
+Пока нет: GPU-куллинга/indirect draw и асинхронной подкачки за пределами
+near-field cell cache, анимации времени суток/погоды, объёмного тумана и общей
+shadow-карты с PBR.
 
 ## 5.5 Opt-in detail normal maps
 
@@ -486,22 +509,31 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   - движение камеры с тенями переиспользует кэш-меш (0 новых сборок);
   - дефолтный кадр после shadowed terrain/HDR побайтово идентичен baseline.
 - `terrain_gpu_probe::terrain_vegetation...` (Vulkan, `--ignored`):
-  - камера в ~2 м над terrain: трава меняет 145 156 / 307 200 пикселей
-    относительно terrain без неё (39 213 instances в сцене);
+  - камера в ~2 м над terrain: трава меняет 145 098 / 307 200 пикселей
+    относительно terrain без неё (31 275 instances в сцене);
   - HDR-кадр 307 200 / 307 200 непустых, 0 пересвеченных;
   - пустая vegetation (тот же кадр с `empty()`) — 0 изменённых пикселей;
   - дефолтный sRGB space path после vegetation-кадров побайтово baseline;
   - camera-relative пара на 16 км (terrain-only) — 0 изменённых пикселей;
     world-anchored трава в двух разных точках мира намеренно разная, а
     camera-relative упаковка instance проверяется unit-тестом.
+- `terrain_gpu_probe::terrain_vegetation_lod...` (Vulkan, `--ignored`):
+  - near-field cache: 1 rebuild, 37 982 резидентных ячейки, 31 275 instances;
+  - сдвиг камеры на 0.28 м внутри ячейки не пересобирает кэш, ячейки те же;
+  - переход в соседнюю ячейку увеличивает счётчик rebuild;
+  - отключение mid-полосы (`mid_distance = 0.5`, `mid_density_scale = 0`)
+    оставляет 1 194 instance и меняет 144 977 / 307 200 пикселей;
+  - пустая vegetation — 0 отличий от terrain-only; HDR 307 200 / 307 200
+    непустых, 0 пересвеченных; дефолтный sRGB path побайтово baseline.
 - `terrain_gpu_probe::terrain_vegetation_shadows...` (Vulkan, `--ignored`):
   - плоский 4-км ground, низкая камера ~2.5 м, высокие плотные cards под
-    скользящим солнцем: 51 507 instances; включение self-теней меняет
-    189 784 / 307 200 пикселей относительно того же vegetation-кадра без теней,
-    все 189 784 темнее (средняя яркость 101.87 → 40.96);
+    скользящим солнцем: 40 387 instances, из них 24 958 кастеров в пределах
+    `shadow_caster_distance`; включение self-теней с `shadow_strength = 0.3`
+    меняет 183 894 / 307 200 пикселей относительно того же vegetation-кадра без
+    теней, все 183 894 темнее (средняя яркость 103.07 → 90.02, падение 12.7 %);
   - пустая vegetation (`max_instances = 0`) — 0 отличий от shadowed
     terrain-only кадра;
-  - HDR: 255 154 / 307 200 непустых, 0 пересвеченных;
+  - HDR: 295 524 / 307 200 непустых, 0 пересвеченных;
   - camera-relative 16 км (terrain-only, тени включены) — 0 изменённых
     пикселей;
   - дефолтный sRGB space path после vegetation-shadow кадров побайтово baseline.
@@ -543,14 +575,14 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 ## 7. Следующий шаг
 
 Terrain уже пишет и сэмплит собственные CSM-тени, умеет opt-in PBR/IBL через
-общий `Ibl`, рисует плотную детерминированную траву на near/far-полях с
-distance LOD, поддерживает opt-in detail normal maps без изменения 48-байтной
-вершины, пишет выбранные vegetation cards в ту же terrain CSM, которую
-сэмплирует трава, и добавляет opt-in camera-centred воду с depth-aware
-преломлением, shoreline-пеной, Schlick-Fresnel отражением неба и атмосферным
-туманом. Следующий срез — **screen-space reflection и цветовое преломление
-сцены** по тому же depth buffer (SSR/refraction colour), либо **water
-LOD/бесконечная сетка** вместо резкой границы радиуса. GPU-куллинг/
-indirect draw и стриминг травы остаются отдельной оптимизацией, не визуальным
-срезом. Общую shadow-карту с PBR и металличность terrain в этот срез не
-вводить.
+общий `Ibl`, рисует плотную детерминированную траву с near-field cell cache,
+near/mid/far LOD и настраиваемой силой теней, поддерживает opt-in detail normal
+maps без изменения 48-байтной вершины, пишет выбранные vegetation cards в ту же
+terrain CSM и добавляет opt-in camera-centred воду с depth-aware преломлением,
+shoreline-пеной, Schlick-Fresnel отражением неба и атмосферным туманом.
+Следующий срез — **screen-space reflection и цветовое преломление сцены** по
+тому же depth buffer (SSR/refraction colour), либо **water LOD/бесконечная
+сетка** вместо резкой границы радиуса. GPU-куллинг/indirect draw, caster
+residency budget и полноценный streaming травы за пределами near-field cache
+остаются отдельной оптимизацией, не визуальным срезом. Общую shadow-карту с PBR
+и металличность terrain в этот срез не вводить.
