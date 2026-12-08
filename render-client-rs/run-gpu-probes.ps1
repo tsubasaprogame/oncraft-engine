@@ -23,6 +23,8 @@ $probes = @(
     "ibl_gpu_probe",
     "post_gpu_probe",
     "ssao_flat_probe",
+    "camera_frame_gpu_probe",
+    "shared_shadow_gpu_probe",
     "terrain_gpu_probe",
     "atmosphere_gpu_probe",
     "acceptance_scenes",
