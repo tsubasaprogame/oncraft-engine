@@ -101,12 +101,12 @@ impl WorldPosition {
     }
 
     /// Checked addition. Prefer this over bare `+` on untrusted input.
-    pub fn add(self, other: Self) -> Result<Self, WorldUnitsError> {
+    pub fn checked_add(self, other: Self) -> Result<Self, WorldUnitsError> {
         Self::new(self.x + other.x, self.y + other.y, self.z + other.z)
     }
 
     /// Checked subtraction. Prefer this over bare `-` on untrusted input.
-    pub fn sub(self, other: Self) -> Result<Self, WorldUnitsError> {
+    pub fn checked_sub(self, other: Self) -> Result<Self, WorldUnitsError> {
         Self::new(self.x - other.x, self.y - other.y, self.z - other.z)
     }
 
@@ -188,12 +188,12 @@ impl RenderOrigin {
     }
 
     /// Translate the origin by a world-space delta.
-    pub fn add(self, delta: WorldPosition) -> Result<Self, WorldUnitsError> {
+    pub fn checked_add(self, delta: WorldPosition) -> Result<Self, WorldUnitsError> {
         Self::new(self.x + delta.x, self.y + delta.y, self.z + delta.z)
     }
 
     /// Move the origin backwards by a world-space delta.
-    pub fn sub(self, delta: WorldPosition) -> Result<Self, WorldUnitsError> {
+    pub fn checked_sub(self, delta: WorldPosition) -> Result<Self, WorldUnitsError> {
         Self::new(self.x - delta.x, self.y - delta.y, self.z - delta.z)
     }
 
@@ -509,11 +509,11 @@ mod tests {
         let b = WorldPosition::new(0.5, 0.25, -1.0).unwrap();
         assert_eq!(
             WorldPosition::new(1.5, 2.25, 2.0).unwrap(),
-            a.add(b).unwrap()
+            a.checked_add(b).unwrap()
         );
         assert_eq!(
             WorldPosition::new(0.5, 1.75, 4.0).unwrap(),
-            a.sub(b).unwrap()
+            a.checked_sub(b).unwrap()
         );
         assert_eq!(
             WorldPosition::ZERO,
@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn render_origin_subtracts_before_the_f32_cast() {
         let origin = RenderOrigin::new(15_900.0, 0.0, 0.0).unwrap();
-        let world = WorldPosition::new(16_000.0015, 0.0, 0.0).unwrap();
+        let world = WorldPosition::new(16_000.001_5, 0.0, 0.0).unwrap();
         let relative = origin.relative_f32(world);
         assert!((relative.x - 100.0015).abs() < 1.0e-3, "{relative:?}");
         // 16 km in f32 has ~2 mm resolution; the relative value keeps the
@@ -538,8 +538,8 @@ mod tests {
         assert!((origin.relative_f64(world).x - 100.0015).abs() < 1.0e-9);
         assert!(!origin.is_zero());
         assert!(RenderOrigin::ZERO.is_zero());
-        assert_eq!(origin, origin.add(WorldPosition::ZERO).unwrap());
-        assert_eq!(origin, origin.sub(WorldPosition::ZERO).unwrap());
+        assert_eq!(origin, origin.checked_add(WorldPosition::ZERO).unwrap());
+        assert_eq!(origin, origin.checked_sub(WorldPosition::ZERO).unwrap());
     }
 
     #[test]
