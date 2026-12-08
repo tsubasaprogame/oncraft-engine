@@ -21,3 +21,4 @@ png = { workspace = true }
 wgpu = { workspace = true, features = ["noop"] }
 # Same version as wgpu; validates WGSL before any backend device exists.
 naga = "=30.0.2"
+oncraft-asset = { path = "../oncraft-asset" }

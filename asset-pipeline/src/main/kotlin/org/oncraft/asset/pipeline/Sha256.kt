@@ -17,8 +17,12 @@ object Sha256 {
 
     private const val BUFFER_SIZE = 64 * 1024
 
+    /** Сырой 32-байтовый digest; нужен бинарным форматам, где hex не хранится. */
+    fun digest(bytes: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+
     fun hash(bytes: ByteArray): String =
-        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        HexFormat.of().formatHex(digest(bytes))
 
     fun hash(text: String): String =
         hash(text.toByteArray(StandardCharsets.UTF_8))

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "id": "audio/tone",
+      "type": "SOUND",
+      "sourcePath": "audio/tone.wav",
+      "importerId": "wav-copy",
+      "importerVersion": 1,
+      "sourceHash": "4797e95b85fdabecd3a4b68af867c067c6f5041163296c48cb4cb5a0821e9d52",
+      "artifactPath": "audio/tone.wav",
+      "dependencies": []
+    },
+    {
+      "id": "data/notes",
+      "type": "DATA",
+      "sourcePath": "data/notes.txt",
+      "importerId": "copy",
+      "importerVersion": 1,
+      "sourceHash": "4458f0a385606a22c569e2797383919350b57eaa5e5547dc7d96373dda3a5e2f",
+      "artifactPath": "data/notes.txt",
+      "dependencies": []
+    },
+    {
+      "id": "models/probe",
+      "type": "MODEL",
+      "sourcePath": "models/probe.obj",
+      "importerId": "ocm1",
+      "importerVersion": 1,
+      "sourceHash": "0b83368cf03fe7d490548a8bd6ef727cd82ae6917ce52544d4288649a283b857",
+      "artifactPath": "models/probe.bin",
+      "dependencies": [
+        "textures/checker"
+      ]
+    },
+    {
+      "id": "textures/checker",
+      "type": "TEXTURE",
+      "sourcePath": "textures/checker.png",
+      "importerId": "png",
+      "importerVersion": 1,
+      "sourceHash": "d0daf22d2bf4e37d3ff97e24e5b19f8cecb53901b7d957eba69672cb2255ecfe",
+      "artifactPath": "textures/checker.png",
+      "dependencies": []
+    }
+  ]
+}

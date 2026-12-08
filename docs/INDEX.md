@@ -15,6 +15,7 @@
 | [QUESTS.md](QUESTS.md) | Текущая Activity/Step/Choice/Condition/Action-схема |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | GameSave v1, секции, version checks, replay-autosave |
+| [ASSET-PACK.md](ASSET-PACK.md) | Детерминированный cooked-пак OCPK v1: раскладка, Kotlin writer/reader, Rust reader, fixture |
 | [CLI.md](CLI.md) | Почему CLI удалён и какие entry points существуют |
 | [content/README.md](../content/README.md) | Каталоги контента, загрузка и валидация |
 | [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и датированные benchmark-результаты |
