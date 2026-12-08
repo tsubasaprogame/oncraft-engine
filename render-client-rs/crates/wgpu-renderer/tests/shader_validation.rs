@@ -99,6 +99,11 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        "water",
+        include_str!("../src/shaders/water.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         // Depth-only CSM pass: no fragment stage.
         "shadow",
         include_str!("../src/shaders/shadow.wgsl"),

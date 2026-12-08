@@ -1,12 +1,13 @@
 # GPU terrain: чанки, LOD и camera-relative метры
 
 Дата: 2026-12-08. Статус: первый GPU-срез terrain, tiling splat-текстуры,
-opt-in каскадные self-тени, opt-in PBR/IBL-освещение и плотный
+opt-in каскадные self-тени, opt-in PBR/IBL-освещение, плотный
 детерминированный alpha-card слой растительности с near/far-полями,
-distance LOD и тенями от травы в существующей CSM реализованы в
-`wgpu-renderer`. Документ фиксирует координатную схему, кэш и
-границы; общий план — [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы
-мира — [WORLD-UNITS.md](WORLD-UNITS.md).
+distance LOD, тенями от травы в существующей CSM и opt-in
+camera-centred плоскость воды реализованы в `wgpu-renderer`. Документ
+фиксирует координатную схему, кэш и границы; общий план —
+[RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы мира —
+[WORLD-UNITS.md](WORLD-UNITS.md).
 
 ## 1. Координатная схема
 
@@ -51,6 +52,10 @@ let frame = TerrainFrame::new(
     enabled: true,
     ..VegetationSettings::default()
 })
+.with_water(WaterSettings {            // opt-in вода; по умолчанию None
+    enabled: true,
+    ..WaterSettings::default()
+})
 .with_ibl_settings(IblSettings { enabled: true, ..IblSettings::default() })
 .with_shadow_camera(TerrainShadowCamera {
     far: 8_000.0,              // near/far/forward каскадов
@@ -74,13 +79,15 @@ renderer.render_with_pbr_and_terrain_hdr(&prepared, &view, &pbr, &frame, post)?;
 - `TerrainFrame`: terrain, camera origin, view-proj, LOD-камера, свет,
   материал, optional `TerrainTextures`, `max_lod`, `max_chunks`, optional
   `TerrainFrustum`, optional `CsmSettings` теней, `TerrainShadowCamera`,
-  optional `AtmosphereSettings`, optional `Ibl`, флаг `pbr_lighting` и
-  optional `VegetationSettings`.
+  optional `AtmosphereSettings`, optional `Ibl`, флаг `pbr_lighting`,
+  optional `VegetationSettings` и optional `WaterSettings`.
   `with_textures`/`without_textures` переключают путь; `with_shadows` включает
   каскадные self-тени, `without_shadows` возвращает fallback без сэмплинга.
   `with_ibl`/`with_ibl_settings`/`without_ibl` повторяют API `PbrFrame`, а
-  `with_pbr_lighting(bool)` выбирает PBR-ветку. Без флага (по умолчанию)
-  арифметика фрагмента побайтово прежняя, даже если `Ibl` приложен.
+  `with_pbr_lighting(bool)` выбирает PBR-ветку. `with_vegetation`/
+  `without_vegetation` и `with_water`/`without_water` включают соответствующие
+  opt-in pass'ы. Без флагов (по умолчанию) арифметика фрагмента побайтово
+  прежняя, даже если `Ibl`, vegetation или water приложены.
 - `TerrainShadowCamera { forward, aspect, near, far }` задаёт вход для
   `CsmFrame::compute`. `TerrainFrame::new` выводит `forward`/`aspect` из
   обратной camera-relative view-proj, а near/far берёт из
@@ -109,6 +116,12 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
   внутри того же узла `terrain` после color-pass открывается второй pass с
   `LoadOp::Load` для color и depth. Пустой список не открывает pass и не меняет
   пиксели; отдельного узла графа и второго света/камеры нет.
+- Если вода включена и кадр непустой, внутри того же узла `terrain` после
+  terrain- и vegetation-pass открывается третий pass с `LoadOp::Load` для
+  color и depth, depth test `LessEqual` и без записи depth. Вода использует
+  отдельный pipeline/bind group, поэтому группы terrain 0/1/2/3 и vegetation
+  не меняются. Пустая/выключенная вода не открывает pass; пустой terrain-кадр
+  не рисует воду даже при `enabled = true`.
 - Дефолтный граф без terrain не содержит узла `terrain`; старые методы
   рендерера не меняются.
 - Пустой `TerrainFrame` выбирает terrain-вариант графа, но не открывает pass;
@@ -187,7 +200,7 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 - текстурных PBR-каналов (AO/metalness/roughness) для terrain;
 - SSAO-сэмплинга в шейдере (но post-SSAO затемняет terrain как часть HDR-кадра);
 - GPU-куллинга, indirect draw, стриминга и асинхронной загрузки;
-- воды;
+- отражений/преломления воды, foam, underwater-рендеринга и теней от воды;
 - теней от растительности вне выбранных terrain-чанков/каскадов: карта пишет
   только текущий draw list;
 - общей shadow-карты с PBR CSM: корабли/объекты не отбрасывают тень на terrain
@@ -313,7 +326,7 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   vegetation shadow pipeline/map не создаются.
 - Diagnostics: `terrain_vegetation_instances()`, `terrain_vegetation_active()`.
 
-Пока нет: воды, GPU-куллинга/indirect draw и стриминга, анимации времени
+Пока нет: GPU-куллинга/indirect draw и стриминга, анимации времени
 суток/погоды, объёмного тумана и общей shadow-карты с PBR.
 
 ## 5.5 Opt-in detail normal maps
@@ -350,9 +363,56 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   roughness/metalness/AO-карт и анизотропной фильтрации; derivative-based
   tangent ломается на UV-швах; detail-нормали не участвуют в shadow pass.
 
+## 5.6 Opt-in вода
+
+- Включение: `TerrainFrame::with_water(WaterSettings { enabled: true, .. })`,
+  снятие — `without_water()`. Поле `water: Option<WaterSettings>` по умолчанию
+  `None`; `WaterSettings::default()` безопасно выключен. `sanitized()` зажимает
+  уровень/радиус/сетку/цвета/opacity/волны/Fresnel/specular/туман и заменяет
+  NaN/∞ на defaults. `radius = 0`, `grid_quads = 0`, `opacity = 0` или
+  `enabled = false` не открывают pass.
+- `WaterFrame::from_terrain` собирается из существующего `TerrainFrame`:
+  тот же camera-relative `view_proj`, `camera_origin`, `DirectionalLight` и
+  опциональная `AtmosphereSettings` (zenith/horizon/fog цвета). Второй камеры
+  и второго света нет. `TerrainFrame::water_frame()` возвращает `None`, когда
+  вода отсутствует/выключена.
+- Геометрия — camera-centred сетка `(grid_quads + 1)²` вершин и
+  `grid_quads² × 6` индексов (`Uint32`), по умолчанию 128×128: 16 641 вершина,
+  98 304 индекса, радиус 2 048 м. Мировые `x/z` и фаза волны считаются в `f64`;
+  в `f32` округляется только малая camera-relative разность. Волна — сумма трёх
+  детерминированных sine/Gerstner-like компонент с аналитическими
+  производными; нормаль `normalize(-dh/dx, 1, -dh/dz)`, при вырожденном
+  градиенте — `+Y`. Волны привязаны к мировым координатам, поэтому остаются на
+  месте при движении камеры.
+- Вершина 32 байта, 16-byte alignment: position/normal `vec3`, uv `vec2`
+  (locations 0/1/2). Индексный буфер статичен для `grid_quads` и
+  перезаливается только при смене размера; вершины пересобираются каждый кадр,
+  потому что волны анимированы, а сетка следует за камерой.
+- `water.wgsl` — отдельный pipeline и bind group. Group 0: `WaterUniform`
+  (240 байт, mat4 + одиннадцать vec4) с камерой, светом, deep/shallow/sky/fog
+  цветами, opacity/Fresnel/specular, параметрами волн и тумана. Текстур нет.
+  Fragment смешивает deep/shallow по углу обзора, подмешивает приблизительное
+  небо (zenith/horizon + солнечный glow) по Schlick Fresnel, добавляет
+  Blinn-Phong блик, затем тот же экспоненциальный height fog, что у terrain.
+  Выход — линейная радиантность и alpha `WaterSettings::opacity`; sRGB-цель
+  кодирует сама, HDR пишет `Rgba16Float` и идёт через ACES.
+- Pass использует `ALPHA_BLENDING`, `depth_compare = LessEqual` и
+  `depth_write_enabled = false`, поэтому вода корректно перекрывается terrain
+  и vegetation через общий depth buffer, но не перекрывает более позднюю
+  непрозрачную геометрию. Прозрачность сортируется одним draw call'ом; вода
+  рисуется после terrain/vegetation в узле `terrain`, до shadow/PBR/overlay.
+- Diagnostics: `terrain_water_active()`, `terrain_water_vertices()`,
+  `terrain_water_indices()`, `terrain_water_grid_quads()`.
+- Ограничения среза: нет screen-space reflections, refraction, foam,
+  underwater-рендеринга и теней от воды; нет water LOD/GPU-куллинга и
+  стриминга. Один слой воды на кадр. Camera-centred сетка даёт резкую границу
+  на радиусе; за ней вода не продолжается. Мировые волны при двух разных
+  камерах на 16 км законно имеют разную фазу — camera-relative точность
+  проверяется на плоской воде (`wave_amplitude = 0`).
+
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (221 в lib) и
+- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (231 в lib) и
   интеграционные, включая layout'ы, LOD-план, бюджет, frustum, camera-relative
   математику, мип-цепи и id-кэш текстур, normal-map генерацию/мипы/PNG/
   flat-fallback/валидацию и domain-separated hash, group-0 bindings 0–4,
@@ -363,8 +423,10 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   layout instance/vertex, переиспользование этих layout'ов vegetation
   shadow-caster'ом, alpha-cutoff entry `shadow_vegetation.wgsl`,
   camera-relative cascade selection, naga-валидацию `vegetation.wgsl`/
-  `shadow_vegetation.wgsl` и NOOP-конструирование terrain/vegetation/PBR/IBL/
-  shadow pipeline.
+  `shadow_vegetation.wgsl`/`water.wgsl` и NOOP-конструирование terrain/
+  vegetation/water/PBR/IBL/shadow pipeline, санитизацию воды, счётчики
+  сетки/индексов, конечность волн/нормалей, детерминизм, f64-упаковку
+  camera-relative и layout `WaterVertex`/`WaterUniform`.
 - `terrain_gpu_probe` (Vulkan, `--ignored`):
   - terrain меняет 195 895 / 307 200 пикселей;
   - текстуры меняют те же 195 895 пикселей относительно untextured terrain,
@@ -426,14 +488,28 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   - camera-relative 16 км с normal maps — 0 изменённых пикселей;
   - дефолтный terrain после normal-map кадров побайтово прежний, дефолтный
     sRGB space path — baseline.
+- `terrain_gpu_probe::terrain_water...` (Vulkan, `--ignored`):
+  - сетка 128×128: 16 641 вершина, 98 304 индекса;
+  - вода меняет 35 730 / 307 200 пикселей относительно terrain-only;
+  - плоскость ниже рельефа (`water_level = 10` при высотах 52…76 м) — 0
+    изменённых пикселей благодаря общему depth buffer;
+  - плоскость выше рельефа (`water_level = 200`) меняет 203 520 пикселей;
+  - HDR: 307 200 / 307 200 непустых, 0 пересвеченных;
+  - выключенная вода — 0 отличий, пустой terrain с водой — baseline;
+  - camera-relative 16 км на плоской воде (`wave_amplitude = 0`) — 0
+    изменённых пикселей;
+  - дефолтный sRGB space path после water-кадров побайтово baseline.
 
 ## 7. Следующий шаг
 
 Terrain уже пишет и сэмплит собственные CSM-тени, умеет opt-in PBR/IBL через
 общий `Ibl`, рисует плотную детерминированную траву на near/far-полях с
 distance LOD, поддерживает opt-in detail normal maps без изменения 48-байтной
-вершины и пишет выбранные vegetation cards в ту же terrain CSM, которую
-сэмплирует трава. Следующий срез — **вода** с тем же terrain-кадром и
-существующим светом. GPU-куллинг/indirect draw и стриминг травы остаются
-отдельной оптимизацией, не визуальным срезом. Общую shadow-карту с PBR и
-металличность terrain в этот срез не вводить.
+вершины, пишет выбранные vegetation cards в ту же terrain CSM, которую
+сэмплирует трава, и добавляет opt-in camera-centred воду с Fresnel/небом/
+солнечным бликом и атмосферным туманом. Следующий срез — **отражения и
+преломление воды** (screen-space reflection/refraction с тем же depth buffer)
+либо **water LOD/бесконечная сетка** вместо резкой границы радиуса. GPU-куллинг/
+indirect draw и стриминг травы остаются отдельной оптимизацией, не визуальным
+срезом. Общую shadow-карту с PBR и металличность terrain в этот срез не
+вводить.

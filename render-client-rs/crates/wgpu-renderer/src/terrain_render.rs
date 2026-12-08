@@ -137,6 +137,7 @@ use crate::terrain_texture::{
 use crate::vegetation::{
     create_vegetation_shadow_pipeline, VegetationRenderer, VegetationSettings,
 };
+use crate::water::{WaterFrame, WaterRenderer, WaterSettings};
 
 /// Bytes per packed terrain vertex. The struct is 16-byte aligned so one
 /// vertex spans exactly three `vec4` rows.
@@ -777,6 +778,11 @@ pub struct TerrainFrame<'a> {
     /// vegetation pass and keeps terrain pixels identical. Instances are built
     /// from the same selected chunk/LOD list as the terrain draws.
     pub vegetation: Option<VegetationSettings>,
+    /// Opt-in camera-centred water plane. `None` (the default) opens no water
+    /// pass and keeps terrain pixels identical. Visible water is drawn after
+    /// terrain and vegetation inside the same `terrain` graph node, tested
+    /// against their shared depth buffer but writing no depth.
+    pub water: Option<WaterSettings>,
 }
 
 impl<'a> TerrainFrame<'a> {
@@ -806,6 +812,7 @@ impl<'a> TerrainFrame<'a> {
             ibl: None,
             pbr_lighting: false,
             vegetation: None,
+            water: None,
         }
     }
 
@@ -959,6 +966,30 @@ impl<'a> TerrainFrame<'a> {
     pub fn without_vegetation(mut self) -> Self {
         self.vegetation = None;
         self
+    }
+
+    /// Enable the opt-in camera-centred water plane. Settings are sanitized
+    /// here; `enabled = false`, a zero radius or zero opacity retains the value
+    /// but opens no pass. The plane reuses this frame's camera, directional
+    /// light and atmosphere colours; there is no second camera or light. Water
+    /// is drawn after terrain and vegetation inside the `terrain` graph node and
+    /// is occluded by their shared depth buffer.
+    pub fn with_water(mut self, settings: WaterSettings) -> Self {
+        self.water = Some(settings.sanitized());
+        self
+    }
+
+    /// Remove water from the frame. GPU grid buffers are retained for a later
+    /// frame, but no pass is opened and pixels stay identical.
+    pub fn without_water(mut self) -> Self {
+        self.water = None;
+        self
+    }
+
+    /// Water payload for this frame, built from the existing terrain camera,
+    /// light and atmosphere. `None` when water is disabled or ineffective.
+    pub fn water_frame(&self) -> Option<WaterFrame> {
+        WaterFrame::from_terrain(self)
     }
 
     /// Atmosphere payload for this frame, built from the existing terrain
@@ -2119,6 +2150,9 @@ pub(crate) struct TerrainRenderer {
     /// Instanced grass. Always constructed, but prepares/draws nothing unless
     /// the terrain frame opts in with a non-empty instance list.
     vegetation: VegetationRenderer,
+    /// Opt-in water plane. Always constructed (pipeline validated), but
+    /// prepares/draws nothing unless the terrain frame opts in.
+    water: WaterRenderer,
 }
 
 impl TerrainRenderer {
@@ -2258,6 +2292,7 @@ impl TerrainRenderer {
             hdr_color_format,
             &terrain_shadow_bgl,
         );
+        let water = WaterRenderer::new(device, queue, color_format, hdr_color_format);
 
         Self {
             frame_uniform,
@@ -2299,6 +2334,7 @@ impl TerrainRenderer {
             generation: 0,
             build_count: 0,
             vegetation,
+            water,
         }
     }
 
@@ -2308,6 +2344,7 @@ impl TerrainRenderer {
         self.draws.clear();
         self.shadow_csm = CsmFrame::default();
         self.vegetation.clear();
+        self.water.clear();
     }
 
     /// Forget selected draws, cached meshes and remembered LODs.
@@ -2317,6 +2354,7 @@ impl TerrainRenderer {
         self.lod_state.clear();
         self.shadow_csm = CsmFrame::default();
         self.vegetation.clear();
+        self.water.clear();
     }
 
     pub(crate) fn cache_len(&self) -> usize {
@@ -2340,6 +2378,27 @@ impl TerrainRenderer {
     /// Whether the last prepared frame will encode a vegetation pass.
     pub(crate) fn vegetation_active(&self) -> bool {
         self.vegetation.active()
+    }
+
+    /// Whether the last prepared frame will encode a water pass.
+    pub(crate) fn water_active(&self) -> bool {
+        self.water.active()
+    }
+
+    /// Vertices uploaded for the last prepared water grid; `0` means no water
+    /// pass.
+    pub(crate) fn water_vertices(&self) -> usize {
+        self.water.vertex_count()
+    }
+
+    /// Triangle indices for the last prepared water grid.
+    pub(crate) fn water_indices(&self) -> u32 {
+        self.water.index_count()
+    }
+
+    /// Quads per side of the last prepared water grid; `0` when inactive.
+    pub(crate) fn water_grid_quads(&self) -> u32 {
+        self.water.grid_quads()
     }
 
     /// Number of GPU terrain texture arrays uploaded since renderer creation.
@@ -2435,6 +2494,7 @@ impl TerrainRenderer {
         if frame.is_empty() {
             self.draws.clear();
             self.vegetation.clear();
+            self.water.clear();
             return Ok(());
         }
 
@@ -2442,6 +2502,7 @@ impl TerrainRenderer {
         if plans.is_empty() {
             self.draws.clear();
             self.vegetation.clear();
+            self.water.clear();
             return Ok(());
         }
 
@@ -2450,6 +2511,11 @@ impl TerrainRenderer {
         // and it never opens a pass when no settings/instances exist.
         self.vegetation
             .prepare(device, queue, frame, &plans, elapsed_seconds);
+
+        // Water reuses the same camera/light/atmosphere and the selected
+        // non-empty frame. It is independent of the chunk draw list; the
+        // non-empty gate above keeps empty terrain frames pixel-identical.
+        self.water.prepare(device, queue, frame, elapsed_seconds);
 
         // Group 3 is always bound. IBL is consumed only by the PBR lighting
         // branch; attaching a bake without the flag restores the zero fallback.
@@ -2819,6 +2885,13 @@ impl TerrainRenderer {
         };
         self.vegetation
             .encode(encoder, color_view, depth_view, hdr, shadow_bind_group);
+
+        // Third pass inside the same `terrain` graph node: water after terrain
+        // and vegetation. Colour and depth are loaded; alpha blending and
+        // LessEqual testing composite the plane only where the shared depth
+        // buffer has not already been covered by terrain or vegetation. No
+        // depth is written, so water never occludes later opaque geometry.
+        self.water.encode(encoder, color_view, depth_view, hdr);
     }
 }
 
@@ -3086,6 +3159,58 @@ mod tests {
         let without = with_atmosphere.without_atmosphere();
         assert!(without.atmosphere.is_none());
         assert!(without.atmosphere_frame().is_none());
+    }
+
+    #[test]
+    fn water_is_opt_in_and_reuses_the_terrain_camera_light_and_atmosphere() {
+        let terrain = test_terrain();
+        let frame = test_frame(&terrain);
+        assert!(frame.water.is_none());
+        assert!(frame.water_frame().is_none());
+
+        let water = WaterSettings {
+            enabled: true,
+            water_level: 42.0,
+            radius: 512.0,
+            grid_quads: 4,
+            ..WaterSettings::default()
+        };
+        let atmosphere = AtmosphereSettings {
+            fog_density: 0.001,
+            ..AtmosphereSettings::default()
+        };
+        let frame = frame.with_atmosphere(atmosphere).with_water(water);
+        assert_eq!(Some(water.sanitized()), frame.water);
+
+        let payload = frame.water_frame().expect("water payload");
+        assert_eq!(frame.view_proj, payload.view_proj);
+        assert_eq!(frame.camera_origin, payload.camera_origin);
+        assert_eq!(water.sanitized(), payload.settings);
+        let expected_direction = frame.light.unit_direction();
+        assert_eq!(
+            [
+                expected_direction.x,
+                expected_direction.y,
+                expected_direction.z
+            ],
+            payload.light_direction
+        );
+        let sanitized_atmosphere = atmosphere.sanitized();
+        assert_eq!(sanitized_atmosphere.zenith_color, payload.sky_zenith);
+        assert_eq!(sanitized_atmosphere.horizon_color, payload.sky_horizon);
+        assert_eq!(sanitized_atmosphere.fog_color, payload.fog_color);
+
+        let without = frame.without_water();
+        assert!(without.water.is_none());
+        assert!(without.water_frame().is_none());
+
+        // `enabled = false` keeps the value but builds no payload/pass.
+        let disabled = test_frame(&terrain).with_water(WaterSettings {
+            enabled: false,
+            ..water
+        });
+        assert!(disabled.water.is_some());
+        assert!(disabled.water_frame().is_none());
     }
 
     #[test]

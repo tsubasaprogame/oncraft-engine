@@ -673,6 +673,28 @@ impl WgpuRenderer {
         self.terrain.vegetation_active()
     }
 
+    /// Whether the last prepared terrain frame will encode the water pass.
+    /// Disabled/inert water, empty terrain frames and frames without terrain
+    /// report `false` and open no pass.
+    pub fn terrain_water_active(&self) -> bool {
+        self.terrain.water_active()
+    }
+
+    /// Vertices uploaded for the last prepared water grid; `0` when inactive.
+    pub fn terrain_water_vertices(&self) -> usize {
+        self.terrain.water_vertices()
+    }
+
+    /// Triangle indices in the last prepared water grid; `0` when inactive.
+    pub fn terrain_water_indices(&self) -> u32 {
+        self.terrain.water_indices()
+    }
+
+    /// Quads per side of the last prepared water grid; `0` when inactive.
+    pub fn terrain_water_grid_quads(&self) -> u32 {
+        self.terrain.water_grid_quads()
+    }
+
     /// Number of GPU terrain albedo texture arrays uploaded since renderer
     /// creation. Reusing the same [`crate::TerrainTextures::id`] does not
     /// increase this counter.

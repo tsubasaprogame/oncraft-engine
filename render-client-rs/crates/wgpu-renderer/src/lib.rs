@@ -34,6 +34,7 @@ pub mod text;
 mod tonemap;
 pub mod ui_kit;
 pub mod vegetation;
+pub mod water;
 
 pub use atmosphere::{
     AtmosphereFrame, AtmosphereSettings, AtmosphereUniform, ATMOSPHERE_UNIFORM_BYTES,
@@ -117,4 +118,13 @@ pub use vegetation::{
     MAX_VEGETATION_SIZE_METERS, MAX_VEGETATION_TUFTS_PER_CHUNK, MAX_VEGETATION_WIND,
     VEGETATION_INDEX_COUNT, VEGETATION_INSTANCE_BYTES, VEGETATION_MIN_NORMAL_Y,
     VEGETATION_VERTEX_BYTES, VEGETATION_VERTEX_COUNT,
+};
+pub use water::{
+    build_water_mesh, build_water_vertices, water_grid_index_count, water_grid_indices,
+    water_grid_vertex_count, water_wave, WaterFrame, WaterMesh, WaterSettings, WaterUniform,
+    WaterVertex, DEFAULT_WATER_FOG_COLOR, DEFAULT_WATER_GRID_QUADS, DEFAULT_WATER_RADIUS,
+    DEFAULT_WATER_SKY_HORIZON, DEFAULT_WATER_SKY_ZENITH, MAX_WATER_COLOR, MAX_WATER_FRESNEL,
+    MAX_WATER_GRID_QUADS, MAX_WATER_LEVEL_ABS, MAX_WATER_RADIUS, MAX_WATER_SUN_SPECULAR,
+    MAX_WATER_WAVE_AMPLITUDE, MAX_WATER_WAVE_FREQUENCY, MAX_WATER_WAVE_SPEED, WATER_UNIFORM_BYTES,
+    WATER_VERTEX_BYTES,
 };

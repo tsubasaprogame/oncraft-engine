@@ -10,7 +10,7 @@ use oncraft_client_core::{
 };
 use oncraft_wgpu_renderer::{
     CsmSettings, HdrPostSettings, IblSettings, RendererOptions, TerrainFrame, TerrainNormalMaps,
-    TerrainShadowCamera, TerrainTextures, VegetationSettings, WgpuRenderer,
+    TerrainShadowCamera, TerrainTextures, VegetationSettings, WaterSettings, WgpuRenderer,
 };
 
 const WIDTH: u32 = 320;
@@ -601,6 +601,80 @@ fn noop_terrain_normal_maps_upload_cache_and_stay_optional() {
         .render(&prepared, &view)
         .expect("default frame after normal maps");
     assert_eq!(0, renderer.terrain_draw_count());
+}
+
+#[test]
+fn noop_water_pipeline_prepares_a_camera_grid_and_empty_opens_no_pass() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with water pipelines");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let plain = frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(4);
+
+    // Default terrain: the water pipelines exist but nothing is prepared.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("terrain frame without water");
+    assert!(!renderer.terrain_water_active());
+    assert_eq!(0, renderer.terrain_water_vertices());
+    assert_eq!(0, renderer.terrain_water_indices());
+    assert_eq!(0, renderer.terrain_water_grid_quads());
+
+    // Enabled water builds the camera-centred grid with the documented counts.
+    let settings = WaterSettings {
+        enabled: true,
+        water_level: 25.0,
+        radius: 512.0,
+        grid_quads: 8,
+        ..WaterSettings::default()
+    };
+    let watered = plain.clone().with_water(settings);
+    renderer
+        .render_with_terrain(&prepared, &view, &watered)
+        .expect("watered terrain frame");
+    assert!(renderer.terrain_water_active());
+    assert_eq!(81, renderer.terrain_water_vertices());
+    assert_eq!(384, renderer.terrain_water_indices());
+    assert_eq!(8, renderer.terrain_water_grid_quads());
+
+    // HDR selects the second water pipeline without rebuilding the grid.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &watered, HdrPostSettings::default())
+        .expect("HDR watered terrain frame");
+    assert!(renderer.terrain_water_active());
+    assert_eq!(81, renderer.terrain_water_vertices());
+
+    // Disabled/inert settings and an empty terrain frame open no pass.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &plain.clone().with_water(WaterSettings {
+                enabled: false,
+                ..settings
+            }),
+        )
+        .expect("disabled water frame");
+    assert!(!renderer.terrain_water_active());
+    assert_eq!(0, renderer.terrain_water_vertices());
+
+    renderer
+        .render_with_terrain(&prepared, &view, &watered.clone().empty())
+        .expect("empty watered terrain frame");
+    assert!(!renderer.terrain_water_active());
+    assert_eq!(0, renderer.terrain_draw_count());
+
+    // Removing water and the default space path both leave the pass closed.
+    renderer
+        .render_with_terrain(&prepared, &view, &watered.clone().without_water())
+        .expect("water removed");
+    assert!(!renderer.terrain_water_active());
+    renderer
+        .render(&prepared, &view)
+        .expect("default frame after water");
+    assert!(!renderer.terrain_water_active());
 }
 
 #[test]

@@ -21,7 +21,7 @@ use oncraft_client_core::{
 use oncraft_wgpu_renderer::{
     CsmSettings, DirectionalLight, HdrPostSettings, IblSettings, NativeBackend, RendererOptions,
     TerrainFrame, TerrainNormalMaps, TerrainShadowCamera, TerrainTextures, VegetationSettings,
-    WgpuRenderer,
+    WaterSettings, WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -1678,4 +1678,252 @@ fn terrain_normal_maps_change_pixels_and_keep_defaults_identical() {
         baseline, final_default,
         "the default space path must stay identical after normal maps"
     );
+}
+
+/// Water probe settings: a low plane that covers the valleys of `wave_terrain`
+/// but is occluded by its ridges, plus moderate waves and the default colours.
+fn water_settings() -> WaterSettings {
+    WaterSettings {
+        enabled: true,
+        water_level: 60.0,
+        radius: 1_024.0,
+        grid_quads: 128,
+        deep_color: [0.012, 0.055, 0.095],
+        shallow_color: [0.055, 0.24, 0.28],
+        opacity: 0.85,
+        wave_amplitude: 0.8,
+        wave_frequency: 0.08,
+        wave_speed: 1.2,
+        fresnel_strength: 1.0,
+        sun_specular: 1.5,
+        fog_density: 0.00035,
+        fog_height_falloff: 0.0009,
+    }
+}
+
+/// The opt-in water pass must change visible terrain pixels, be occluded when
+/// the plane is below the ground, stay readable in HDR, leave disabled/empty
+/// frames pixel-identical, preserve the default sRGB space path and keep the
+/// camera-relative 16 km pair at 0 changed pixels (flat water isolates geometry
+/// precision from world-anchored wave phases).
+#[test]
+#[ignore]
+fn terrain_water_changes_pixels_and_keeps_default_paths_identical() {
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = wave_terrain();
+    // World coordinates span [-2048, 2048]; keep the camera and the 1 km water
+    // radius inside the world.
+    let camera = Vec3::new(0.0, 420.0, 1_500.0);
+    let target = Vec3::new(0.0, 0.0, 500.0);
+    let view_proj = relative_view(target - camera);
+    let plain = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera.x),
+            f64::from(camera.y),
+            f64::from(camera.z),
+        ],
+        view_proj,
+        LodCamera::new(camera),
+    )
+    .without_frustum()
+    .with_max_chunks(256);
+
+    // Terrain-only reference.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("terrain frame without water");
+    let terrain_only = renderer
+        .read_offscreen_rgba()
+        .expect("terrain-only readback")
+        .2;
+    assert!(!renderer.terrain_water_active());
+    assert_eq!(0, renderer.terrain_water_vertices());
+
+    // Partial water: valleys are covered, ridges stay above the surface.
+    let watered = plain.clone().with_water(water_settings());
+    renderer
+        .render_with_terrain(&prepared, &view, &watered)
+        .expect("watered terrain frame");
+    let with_water = renderer.read_offscreen_rgba().expect("water readback").2;
+    assert!(renderer.terrain_water_active());
+    let vertices = renderer.terrain_water_vertices();
+    let indices = renderer.terrain_water_indices();
+    let quads = renderer.terrain_water_grid_quads();
+    println!("water grid: {quads}x{quads} quads, {vertices} vertices, {indices} indices");
+    assert_eq!(16_641, vertices);
+    assert_eq!(98_304, indices);
+    assert_eq!(128, quads);
+    let changed = changed_pixels(&terrain_only, &with_water, 8);
+    println!("water changed pixels: {changed}/{total}");
+    assert!(
+        changed > 2_000,
+        "water must cover visible low ground, changed {changed}"
+    );
+
+    // Below-ground plane: the shared depth buffer hides every fragment.
+    let hidden = plain.clone().with_water(WaterSettings {
+        water_level: 10.0,
+        radius: 1_024.0,
+        ..water_settings()
+    });
+    renderer
+        .render_with_terrain(&prepared, &view, &hidden)
+        .expect("subterranean water frame");
+    let hidden_pixels = renderer.read_offscreen_rgba().expect("hidden readback").2;
+    assert!(renderer.terrain_water_active());
+    let hidden_changed = changed_pixels(&terrain_only, &hidden_pixels, 2);
+    println!("water below terrain changed pixels: {hidden_changed}");
+    assert_eq!(
+        0, hidden_changed,
+        "water below the terrain must be fully occluded"
+    );
+
+    // Above-ground plane: water is in front of the terrain and changes it.
+    let flooded = plain.clone().with_water(WaterSettings {
+        water_level: 200.0,
+        radius: 1_024.0,
+        ..water_settings()
+    });
+    renderer
+        .render_with_terrain(&prepared, &view, &flooded)
+        .expect("flooded terrain frame");
+    let flooded_pixels = renderer.read_offscreen_rgba().expect("flooded readback").2;
+    let flooded_changed = changed_pixels(&terrain_only, &flooded_pixels, 8);
+    println!("water above terrain changed pixels: {flooded_changed}");
+    assert!(
+        flooded_changed > 20_000,
+        "water above the terrain must visibly cover it, changed {flooded_changed}"
+    );
+
+    // HDR uses the second water pipeline and stays readable.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &watered, HdrPostSettings::default())
+        .expect("HDR watered terrain frame");
+    let hdr = renderer
+        .read_offscreen_rgba()
+        .expect("HDR water readback")
+        .2;
+    let non_black = non_black_pixels(&hdr);
+    let blown_out = blown_out_pixels(&hdr);
+    println!("HDR water non-black: {non_black}/{total}, blown out: {blown_out}");
+    assert!(
+        non_black > total / 4,
+        "HDR water frame must not be black: {non_black}/{total}"
+    );
+    assert!(
+        blown_out < total / 4,
+        "HDR water frame must not be blown out: {blown_out}/{total}"
+    );
+
+    // Disabled water and an empty water-enabled terrain frame are identical.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &plain.clone().with_water(WaterSettings {
+                enabled: false,
+                ..water_settings()
+            }),
+        )
+        .expect("disabled water frame");
+    let disabled = renderer
+        .read_offscreen_rgba()
+        .expect("disabled water readback")
+        .2;
+    assert_eq!(
+        terrain_only, disabled,
+        "disabled water must not change a single pixel"
+    );
+    assert!(!renderer.terrain_water_active());
+
+    renderer
+        .render_with_terrain(&prepared, &view, &watered.clone().empty())
+        .expect("empty watered frame");
+    let empty = renderer
+        .read_offscreen_rgba()
+        .expect("empty water readback")
+        .2;
+    assert_eq!(
+        baseline, empty,
+        "empty terrain with water must not change a single pixel"
+    );
+
+    // Camera-relative precision: flat water (amplitude 0) at two 16 km camera
+    // positions must be byte-identical. Waves are world-anchored, so their
+    // phase legitimately changes between distant worlds; the geometry packing
+    // is covered separately by the CPU test.
+    let large = flat_large_terrain();
+    let precision_view = relative_view(Vec3::new(-1.0, -0.28, 0.0));
+    let flat_water = WaterSettings {
+        enabled: true,
+        water_level: 25.0,
+        radius: 1_024.0,
+        grid_quads: 32,
+        wave_amplitude: 0.0,
+        ..WaterSettings::default()
+    };
+    let render_precision = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 300.0, 0.0);
+        let frame = TerrainFrame::new(
+            &large,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            precision_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_chunks(128)
+        .with_water(flat_water);
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("precision water frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("precision water readback")
+            .2
+    };
+    let near_camera = render_precision(&mut renderer, -256.0);
+    let far_camera = render_precision(&mut renderer, 15_616.0);
+    let precision_changed = changed_pixels(&near_camera, &far_camera, 2);
+    println!("camera-relative 16 km water changed pixels: {precision_changed}");
+    assert_eq!(
+        0, precision_changed,
+        "camera-relative water must not jitter at 16 km"
+    );
+
+    // The default sRGB space path after all water frames is unchanged.
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default path must stay identical after water frames"
+    );
+    assert!(!renderer.terrain_water_active());
 }
