@@ -245,6 +245,10 @@ class RenderTcpServerBinaryTest {
                 )
                 socket.getOutputStream().flush()
                 readJsonBytes(socket.getInputStream()) // ack
+                // The writer records counters after flushing; wait for the
+                // acknowledgement counter before closing the socket so the
+                // disconnect snapshot cannot race the writer thread.
+                assertTrue(await { server.activeConnectionStats()?.messagesOut == 1L })
             }
 
             assertTrue(await { server.lastConnectionStats() != null })
