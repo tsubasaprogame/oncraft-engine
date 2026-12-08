@@ -33,6 +33,7 @@ mod terrain_texture;
 pub mod text;
 mod tonemap;
 pub mod ui_kit;
+pub mod vegetation;
 
 pub use atmosphere::{
     AtmosphereFrame, AtmosphereSettings, AtmosphereUniform, ATMOSPHERE_UNIFORM_BYTES,
@@ -103,3 +104,12 @@ pub use terrain_texture::{
     TERRAIN_TEXTURE_LAYERS,
 };
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};
+pub use vegetation::{
+    place_vegetation, vegetation_hash, vegetation_mesh, VegetationInstance, VegetationPlacement,
+    VegetationPlacementStats, VegetationSettings, VegetationUniform, VegetationVertex,
+    DEFAULT_MAX_VEGETATION_INSTANCES, DEFAULT_VEGETATION_FOG_COLOR,
+    DEFAULT_VEGETATION_TUFTS_PER_CHUNK, MAX_VEGETATION_COLOR, MAX_VEGETATION_INSTANCES,
+    MAX_VEGETATION_SIZE_METERS, MAX_VEGETATION_TUFTS_PER_CHUNK, MAX_VEGETATION_WIND,
+    VEGETATION_INDEX_COUNT, VEGETATION_INSTANCE_BYTES, VEGETATION_MIN_NORMAL_Y,
+    VEGETATION_VERTEX_BYTES, VEGETATION_VERTEX_COUNT,
+};

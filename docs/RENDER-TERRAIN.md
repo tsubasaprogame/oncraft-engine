@@ -1,7 +1,8 @@
 # GPU terrain: чанки, LOD и camera-relative метры
 
 Дата: 2026-12-08. Статус: первый GPU-срез terrain, tiling splat-текстуры,
-opt-in каскадные self-тени, opt-in PBR/IBL-освещение реализованы в
+opt-in каскадные self-тени, opt-in PBR/IBL-освещение и первый
+детерминированный instanced-слой растительности реализованы в
 `wgpu-renderer`. Документ фиксирует координатную схему, кэш и границы; общий
 план — [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы мира —
 [WORLD-UNITS.md](WORLD-UNITS.md).
@@ -45,6 +46,10 @@ let frame = TerrainFrame::new(
 .with_shadows(CsmSettings::default()) // opt-in; без вызова теней нет
 .with_atmosphere(AtmosphereSettings::default()) // opt-in; без вызова звёздное небо
 .with_pbr_lighting(true)       // opt-in PBR-ветка; по умолчанию false
+.with_vegetation(VegetationSettings {  // opt-in трава; по умолчанию None
+    enabled: true,
+    ..VegetationSettings::default()
+})
 .with_ibl_settings(IblSettings { enabled: true, ..IblSettings::default() })
 .with_shadow_camera(TerrainShadowCamera {
     far: 8_000.0,              // near/far/forward каскадов
@@ -68,7 +73,8 @@ renderer.render_with_pbr_and_terrain_hdr(&prepared, &view, &pbr, &frame, post)?;
 - `TerrainFrame`: terrain, camera origin, view-proj, LOD-камера, свет,
   материал, optional `TerrainTextures`, `max_lod`, `max_chunks`, optional
   `TerrainFrustum`, optional `CsmSettings` теней, `TerrainShadowCamera`,
-  optional `AtmosphereSettings`, optional `Ibl` и флаг `pbr_lighting`.
+  optional `AtmosphereSettings`, optional `Ibl`, флаг `pbr_lighting` и
+  optional `VegetationSettings`.
   `with_textures`/`without_textures` переключают путь; `with_shadows` включает
   каскадные self-тени, `without_shadows` возвращает fallback без сэмплинга.
   `with_ibl`/`with_ibl_settings`/`without_ibl` повторяют API `PbrFrame`, а
@@ -96,6 +102,10 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
 - Если у кадра включены self-тени, узел `terrain` сначала кодирует depth-only
   проходы в каждый активный каскад собственной shadow-карты, затем основной
   color-pass. Это внутренние проходы узла, отдельного узла графа нет.
+- Если у кадра включена растительность и placement дал хотя бы один instance,
+  внутри того же узла `terrain` после color-pass открывается второй pass с
+  `LoadOp::Load` для color и depth. Пустой список не открывает pass и не меняет
+  пиксели; отдельного узла графа и второго света/камеры нет.
 - Дефолтный граф без terrain не содержит узла `terrain`; старые методы
   рендерера не меняются.
 - Пустой `TerrainFrame` выбирает terrain-вариант графа, но не открывает pass;
@@ -165,7 +175,8 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 - normal maps и текстурных PBR-каналов (AO/metalness/roughness) для terrain;
 - SSAO-сэмплинга в шейдере (но post-SSAO затемняет terrain как часть HDR-кадра);
 - GPU-куллинга, indirect draw, стриминга и асинхронной загрузки;
-- растительности и воды;
+- растительности в shadow-карте terrain (сама трава рисуется, но тени не
+  отбрасывает) и воды;
 - теней от объектов вне выбранных terrain-чанков: карта пишет только текущий
   draw list. Для каскада дальнего плана это осознанное ограничение среза;
 - общей shadow-карты с PBR CSM: корабли/объекты не отбрасывают тень на terrain
@@ -230,18 +241,48 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   slope/height-шейпинг старой ветки, атмосферный туман и HDR/sRGB-выход
   сохранены; PBR-ветка не применяет старый slope/height-множитель.
 - Ограничения среза: нет normal maps/tangent basis, металлов и AO-текстур
-  terrain, нет общей shadow-карты с PBR и нет vegetation/water.
+  terrain, нет общей shadow-карты с PBR; растительность и вода — отдельные
+  opt-in-срезы.
 
-Пока нет: normal maps, растительности, воды, анимации времени суток/погоды,
-объёмного тумана и общей shadow-карты с PBR.
+## 5.4 Instanced vegetation
+
+- Opt-in: `TerrainFrame::with_vegetation(VegetationSettings)`, снять —
+  `without_vegetation()`. Поле `vegetation: Option<VegetationSettings>` по
+  умолчанию `None`; `enabled = false` внутри настроек тоже не открывает pass.
+  `VegetationSettings::sanitized()` зажимает размеры/дистанции/цвета, меняет
+  min/max местами и заменяет NaN на defaults.
+- Placement детерминирован: для каждого `TerrainDrawPlan` (тот же выбранный
+  chunk/LOD-список, что у terrain) генерируются `tufts_per_chunk` кандидатов из
+  stable hash `(chunk_x, chunk_z, lod, index)` (splitmix64, без RNG/wall clock).
+  Высота и нормаль берутся через `Terrain::sample_at`/`normal_at`; точки вне
+  мира и склоны с `normal.y < VEGETATION_MIN_NORMAL_Y` отбрасываются. Позиция
+  переводится в camera-relative метры `f64`-вычитанием `camera_origin`, затем
+  обрезается бюджетом `max_instances` (ближние чанки идут первыми).
+- Геометрия: процедурный tuft из трёх скрещённых сужающихся quads (12 вершин,
+  18 индексов), без текстур. Градиент основания→кончика задан в `uv.y`,
+  экземпляр несёт yaw, height, width, colour variation и wind phase.
+- Instance layout: 32 байта, 16-byte alignment — `position vec4` (xyz
+  camera-relative, w phase) и `transform vec4` (yaw, height, width, variation).
+  Vertex layout: 32 байта — position/normal `vec3`, uv `vec2`.
+- `vegetation.wgsl`: vertex sway по `elapsed_seconds` из `ViewDescription`
+  (uniform пишется из `WgpuRenderer`, время не хранится в настройках), один
+  directional light + ambient, туман с цветом из `AtmosphereSettings` (когда
+  атмосфера включена), линейный выход в sRGB/HDR. Нет normal maps, CSM/IBL
+  sampling, alpha-текстур и GPU-куллинга; `cull_mode: None`.
+- Diagnostics: `terrain_vegetation_instances()`, `terrain_vegetation_active()`.
+
+Пока нет: normal maps, воды, теней от растительности, LOD/стриминга травы,
+анимации времени суток/погоды, объёмного тумана и общей shadow-карты с PBR.
 
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (198 в lib) и
+- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (209 в lib) и
   интеграционные, включая layout'ы, LOD-план, бюджет, frustum, camera-relative
   математику, мип-цепи и id-кэш текстур, uniform/group-1 layout теней,
-  `CsmFrame`-интеграцию, group-3 IBL layout, упаковку `IblUniform`/fallback и
-  NOOP-конструирование terrain/PBR/IBL pipeline.
+  `CsmFrame`-интеграцию, group-3 IBL layout, упаковку `IblUniform`/fallback,
+  детерминированный vegetation placement/бюджет/склоны/дистанции, layout
+  instance/vertex, naga-валидацию `vegetation.wgsl` и NOOP-конструирование
+  terrain/vegetation/PBR/IBL pipeline.
 - `terrain_gpu_probe` (Vulkan, `--ignored`):
   - terrain меняет 195 895 / 307 200 пикселей;
   - текстуры меняют те же 195 895 пикселей относительно untextured terrain,
@@ -263,6 +304,15 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   - camera-relative 16 км с тенями — 0 изменённых пикселей;
   - движение камеры с тенями переиспользует кэш-меш (0 новых сборок);
   - дефолтный кадр после shadowed terrain/HDR побайтово идентичен baseline.
+- `terrain_gpu_probe::terrain_vegetation...` (Vulkan, `--ignored`):
+  - трава меняет 3 293 / 307 200 пикселей относительно terrain без неё
+    (1 591 instance в сцене);
+  - HDR-кадр 307 200 / 307 200 непустых, 0 пересвеченных;
+  - пустая vegetation (тот же кадр с `empty()`) — 0 изменённых пикселей;
+  - дефолтный sRGB space path после vegetation-кадров побайтово baseline;
+  - camera-relative пара на 16 км (terrain-only) — 0 изменённых пикселей;
+    world-anchored трава в двух разных точках мира намеренно разная, а
+    camera-relative упаковка instance проверяется unit-тестом.
 - `terrain_gpu_probe::terrain_pbr_ibl...` (Vulkan, `--ignored`):
   - PBR-ветка меняет все 195 895 пикселей terrain относительно упрощённой;
   - PBR+IBL меняет те же 195 895 пикселей относительно PBR без IBL и
@@ -278,9 +328,11 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 
 ## 7. Следующий шаг
 
-Terrain уже пишет и сэмплит собственные CSM-тени и умеет opt-in PBR/IBL через
-общий `Ibl`. Следующий срез — **normal maps**: добавить tangent basis в
-вершинный формат (новые locations/stride, не ломая текущие 48 байт), сэмплировать
-нормаль в `terrain.wgsl` до PBR-ветки и обновить uniform/layout-тесты. Только
-после этого — vegetation instancing на том же chunk/LOD-потоке и воде; общую
-shadow-карту с PBR и металличность terrain не вводить в этом срезе.
+Terrain уже пишет и сэмплит собственные CSM-тени, умеет opt-in PBR/IBL через
+общий `Ibl` и рисует детерминированную траву на том же chunk/LOD-потоке.
+Следующий срез — **vegetation shadows/LOD**: писать выбранные tuft-instance в
+terrain self-shadow карту (тот же CSM, без второго света) и ввести
+distance/LOD-бюджет для травы; затем — вода. Normal maps terrain остаются
+отдельным срезом: tangent basis в вершинном формате не должен ломать текущие
+48 байт. Общую shadow-карту с PBR и металличность terrain в этот срез не
+вводить.

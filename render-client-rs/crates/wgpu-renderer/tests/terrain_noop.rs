@@ -10,7 +10,7 @@ use oncraft_client_core::{
 };
 use oncraft_wgpu_renderer::{
     CsmSettings, HdrPostSettings, IblSettings, RendererOptions, TerrainFrame, TerrainShadowCamera,
-    TerrainTextures, WgpuRenderer,
+    TerrainTextures, VegetationSettings, WgpuRenderer,
 };
 
 const WIDTH: u32 = 320;
@@ -350,6 +350,67 @@ fn noop_terrain_pbr_ibl_pipelines_upload_and_cache_by_settings() {
     renderer
         .render(&prepared, &view)
         .expect("default frame after terrain IBL");
+    assert_eq!(0, renderer.terrain_draw_count());
+}
+
+#[test]
+fn noop_vegetation_pipeline_prepares_instances_and_empty_opens_no_pass() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with vegetation pipelines");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let plain = frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(4);
+
+    // Default terrain: vegetation pipelines exist but nothing is prepared.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("terrain frame without vegetation");
+    assert!(!renderer.terrain_vegetation_active());
+    assert_eq!(0, renderer.terrain_vegetation_instances());
+
+    // Four selected chunks, eight candidates each, flat terrain: all accepted.
+    let settings = VegetationSettings {
+        enabled: true,
+        tufts_per_chunk: 8,
+        max_instances: 64,
+        ..VegetationSettings::default()
+    };
+    let vegetated = plain.clone().with_vegetation(settings);
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated)
+        .expect("vegetated terrain frame");
+    assert!(renderer.terrain_vegetation_active());
+    assert_eq!(32, renderer.terrain_vegetation_instances());
+
+    // HDR selects the second vegetation pipeline without rebuilding resources.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &vegetated, HdrPostSettings::default())
+        .expect("HDR vegetated terrain frame");
+    assert!(renderer.terrain_vegetation_active());
+    assert_eq!(32, renderer.terrain_vegetation_instances());
+
+    // Disabled settings on an otherwise valid frame open no pass.
+    let disabled = plain.clone().with_vegetation(VegetationSettings {
+        enabled: false,
+        ..settings
+    });
+    renderer
+        .render_with_terrain(&prepared, &view, &disabled)
+        .expect("disabled vegetation frame");
+    assert!(!renderer.terrain_vegetation_active());
+    assert_eq!(0, renderer.terrain_vegetation_instances());
+
+    // Removing vegetation and the default path both leave the draw list empty.
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated.clone().without_vegetation())
+        .expect("vegetation removed");
+    assert!(!renderer.terrain_vegetation_active());
+    renderer
+        .render(&prepared, &view)
+        .expect("default frame after vegetation");
+    assert!(!renderer.terrain_vegetation_active());
     assert_eq!(0, renderer.terrain_draw_count());
 }
 

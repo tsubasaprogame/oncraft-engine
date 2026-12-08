@@ -662,6 +662,17 @@ impl WgpuRenderer {
         self.terrain.draw_count()
     }
 
+    /// Number of vegetation instances uploaded for the last terrain frame.
+    /// `0` means no vegetation pass was encoded.
+    pub fn terrain_vegetation_instances(&self) -> usize {
+        self.terrain.vegetation_instances()
+    }
+
+    /// Whether the last prepared terrain frame will encode the vegetation pass.
+    pub fn terrain_vegetation_active(&self) -> bool {
+        self.terrain.vegetation_active()
+    }
+
     /// Number of GPU terrain albedo texture arrays uploaded since renderer
     /// creation. Reusing the same [`crate::TerrainTextures::id`] does not
     /// increase this counter.
@@ -1113,7 +1124,12 @@ impl WgpuRenderer {
         // selects the unchanged default graph below.
         if let Some(terrain_frame) = terrain {
             self.terrain
-                .prepare(&self.device, &self.queue, terrain_frame)
+                .prepare(
+                    &self.device,
+                    &self.queue,
+                    terrain_frame,
+                    view.elapsed_seconds,
+                )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
             let atmosphere_frame = terrain_frame.atmosphere_frame();
             self.atmosphere

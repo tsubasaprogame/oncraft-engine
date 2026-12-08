@@ -20,7 +20,7 @@ use oncraft_client_core::{
 };
 use oncraft_wgpu_renderer::{
     CsmSettings, DirectionalLight, HdrPostSettings, IblSettings, NativeBackend, RendererOptions,
-    TerrainFrame, TerrainTextures, WgpuRenderer,
+    TerrainFrame, TerrainTextures, VegetationSettings, WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -408,6 +408,187 @@ fn terrain_is_visible_precise_at_16_km_and_hdr_is_readable() {
         baseline, final_default,
         "the default path must stay identical after terrain frames"
     );
+}
+
+/// Tall, bright grass makes the instanced pass easy to see at probe distance
+/// without touching the production defaults.
+fn vegetation_settings() -> VegetationSettings {
+    VegetationSettings {
+        enabled: true,
+        tufts_per_chunk: 256,
+        max_instances: 65_536,
+        min_height: 1.6,
+        max_height: 3.6,
+        min_width: 0.45,
+        max_width: 0.9,
+        min_distance: 0.0,
+        max_distance: 600.0,
+        wind_strength: 0.4,
+        color_variation: 0.35,
+        fog_density: 0.0002,
+        fog_height_falloff: 0.0009,
+        base_color: [0.05, 0.18, 0.02],
+        tip_color: [0.5, 0.9, 0.12],
+    }
+}
+
+#[test]
+#[ignore]
+fn terrain_vegetation_is_visible_and_keeps_default_paths_identical() {
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = wave_terrain();
+    let camera = Vec3::new(0.0, 82.0, 250.0);
+    let target = Vec3::new(0.0, 70.0, 0.0);
+    let view_proj = relative_view(target - camera);
+    let plain = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera.x),
+            f64::from(camera.y),
+            f64::from(camera.z),
+        ],
+        view_proj,
+        LodCamera::new(camera),
+    )
+    .with_max_chunks(64);
+    let vegetated = plain.clone().with_vegetation(vegetation_settings());
+
+    // Terrain-only reference.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("terrain frame without vegetation");
+    let terrain_only = renderer
+        .read_offscreen_rgba()
+        .expect("terrain-only readback")
+        .2;
+    assert!(!renderer.terrain_vegetation_active());
+    assert_eq!(0, renderer.terrain_vegetation_instances());
+
+    // The instanced pass is visible and uses the selected chunk/LOD list.
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated)
+        .expect("vegetated terrain frame");
+    let with_vegetation = renderer
+        .read_offscreen_rgba()
+        .expect("vegetation readback")
+        .2;
+    assert!(renderer.terrain_vegetation_active());
+    let instances = renderer.terrain_vegetation_instances();
+    println!("vegetation instances: {instances}");
+    assert!(instances > 0, "vegetation must upload non-empty instances");
+    let changed = changed_pixels(&terrain_only, &with_vegetation, 8);
+    println!("vegetation changed pixels: {changed}/{total}");
+    assert!(
+        changed > 200,
+        "vegetation must visibly change the terrain, changed {changed}"
+    );
+    let changed_from_space = changed_pixels(&baseline, &with_vegetation, 8);
+    assert!(
+        changed_from_space > 200,
+        "a vegetated terrain frame must differ from the space baseline"
+    );
+
+    // HDR shares the same instances and stays readable.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &vegetated, HdrPostSettings::default())
+        .expect("HDR vegetated terrain frame");
+    let hdr = renderer.read_offscreen_rgba().expect("HDR readback").2;
+    let non_black = non_black_pixels(&hdr);
+    let blown_out = blown_out_pixels(&hdr);
+    println!("HDR vegetation non-black: {non_black}/{total}, blown out: {blown_out}");
+    assert!(
+        non_black > total / 4,
+        "HDR vegetation frame must not be black: {non_black}/{total}"
+    );
+    assert!(
+        blown_out < total / 4,
+        "HDR vegetation frame must not be blown out: {blown_out}/{total}"
+    );
+
+    // Empty vegetation (with the same settings) opens no pass at all.
+    renderer
+        .render_with_terrain(&prepared, &view, &vegetated.clone().empty())
+        .expect("empty vegetated terrain frame");
+    let empty = renderer
+        .read_offscreen_rgba()
+        .expect("empty vegetation readback")
+        .2;
+    assert_eq!(
+        baseline, empty,
+        "empty vegetation must not change a single pixel"
+    );
+    assert!(!renderer.terrain_vegetation_active());
+
+    // Camera-relative terrain precision is unchanged. Tufts are world-anchored
+    // by chunk hash, so two different 16 km locations legitimately carry
+    // different grass; the CPU placement test covers their camera-relative
+    // packing. The terrain-only precision pair must stay exactly 0 differences.
+    let large = flat_large_terrain();
+    let direction = Vec3::new(-1.0, -0.28, 0.0);
+    let precision_view = relative_view(direction);
+    let render_precision = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 300.0, 0.0);
+        let frame = TerrainFrame::new(
+            &large,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            precision_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_chunks(128);
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("precision terrain frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("precision readback")
+            .2
+    };
+    let near_camera = render_precision(&mut renderer, -256.0);
+    let far_camera = render_precision(&mut renderer, 15_616.0);
+    let precision_changed = changed_pixels(&near_camera, &far_camera, 2);
+    println!("camera-relative 16 km changed pixels: {precision_changed}");
+    assert_eq!(
+        0, precision_changed,
+        "camera-relative terrain must not jitter at 16 km"
+    );
+
+    // The default sRGB space path after all vegetation frames is unchanged.
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default path must stay identical after vegetation frames"
+    );
+    assert!(!renderer.terrain_vegetation_active());
+    assert_eq!(0, renderer.terrain_vegetation_instances());
 }
 
 /// Opt-in PBR + IBL terrain at the same camera as the first probe. Every

@@ -8,9 +8,11 @@
 //! switches the fragment shader to the same Cook-Torrance direct-light model as
 //! `pbr.wgsl` and consumes an optional [`Ibl`] in group 3 (SH9 diffuse plus a
 //! prefiltered cubemap). The default simplified path stays byte-identical.
-//! There are no normal maps, SSAO sampling or vegetation/water yet; those are
-//! later slices. Terrain self-shadows are opt-in through
-//! [`TerrainFrame::with_shadows`].
+//! Opt-in deterministic instanced grass ([`TerrainFrame::with_vegetation`])
+//! reuses the selected chunk/LOD list and adds one instanced draw in a second
+//! pass inside the `terrain` graph node. There are no normal maps, SSAO
+//! sampling, grass shadows or water yet; those are later slices. Terrain
+//! self-shadows are opt-in through [`TerrainFrame::with_shadows`].
 //!
 //! ## Camera-relative meters
 //!
@@ -127,6 +129,7 @@ use crate::shadow::{
     CsmFrame, CsmSettings, CASCADE_COUNT, DEFAULT_DEPTH_BIAS, DEFAULT_SHADOW_RESOLUTION,
 };
 use crate::terrain_texture::{TerrainTextures, TERRAIN_TEXTURE_LAYERS};
+use crate::vegetation::{VegetationRenderer, VegetationSettings};
 
 /// Bytes per packed terrain vertex. The struct is 16-byte aligned so one
 /// vertex spans exactly three `vec4` rows.
@@ -752,6 +755,10 @@ pub struct TerrainFrame<'a> {
     /// simplified terrain arithmetic. `false` (the default) keeps the current
     /// pixels byte-for-byte, even if an [`Ibl`] is attached.
     pub pbr_lighting: bool,
+    /// Opt-in deterministic instanced grass. `None` (the default) opens no
+    /// vegetation pass and keeps terrain pixels identical. Instances are built
+    /// from the same selected chunk/LOD list as the terrain draws.
+    pub vegetation: Option<VegetationSettings>,
 }
 
 impl<'a> TerrainFrame<'a> {
@@ -779,6 +786,7 @@ impl<'a> TerrainFrame<'a> {
             atmosphere: None,
             ibl: None,
             pbr_lighting: false,
+            vegetation: None,
         }
     }
 
@@ -897,6 +905,22 @@ impl<'a> TerrainFrame<'a> {
     /// unshadowed, matching PBR.
     pub fn with_pbr_lighting(mut self, enabled: bool) -> Self {
         self.pbr_lighting = enabled;
+        self
+    }
+
+    /// Enable deterministic instanced vegetation. Settings are sanitized here;
+    /// `enabled = false` retains the value but opens no pass. Instances are
+    /// generated from the same selected chunk/LOD list as the terrain draws and
+    /// drawn after the terrain colour pass inside the `terrain` graph node.
+    pub fn with_vegetation(mut self, settings: VegetationSettings) -> Self {
+        self.vegetation = Some(settings.sanitized());
+        self
+    }
+
+    /// Remove vegetation from the frame. An already uploaded instance buffer is
+    /// retained for a later frame, but no pass is opened.
+    pub fn without_vegetation(mut self) -> Self {
+        self.vegetation = None;
         self
     }
 
@@ -1842,6 +1866,9 @@ pub(crate) struct TerrainRenderer {
     instance_capacity: usize,
     generation: u64,
     build_count: u64,
+    /// Instanced grass. Always constructed, but prepares/draws nothing unless
+    /// the terrain frame opts in with a non-empty instance list.
+    vegetation: VegetationRenderer,
 }
 
 impl TerrainRenderer {
@@ -1999,6 +2026,7 @@ impl TerrainRenderer {
         );
         let instance_capacity = DEFAULT_MAX_TERRAIN_CHUNKS;
         let instance_buffer = create_instance_buffer(device, instance_capacity);
+        let vegetation = VegetationRenderer::new(device, queue, color_format, hdr_color_format);
 
         Self {
             frame_uniform,
@@ -2035,6 +2063,7 @@ impl TerrainRenderer {
             instance_capacity,
             generation: 0,
             build_count: 0,
+            vegetation,
         }
     }
 
@@ -2043,6 +2072,7 @@ impl TerrainRenderer {
     pub(crate) fn clear(&mut self) {
         self.draws.clear();
         self.shadow_csm = CsmFrame::default();
+        self.vegetation.clear();
     }
 
     /// Forget selected draws, cached meshes and remembered LODs.
@@ -2051,6 +2081,7 @@ impl TerrainRenderer {
         self.cache.clear();
         self.lod_state.clear();
         self.shadow_csm = CsmFrame::default();
+        self.vegetation.clear();
     }
 
     pub(crate) fn cache_len(&self) -> usize {
@@ -2063,6 +2094,17 @@ impl TerrainRenderer {
 
     pub(crate) fn draw_count(&self) -> usize {
         self.draws.len()
+    }
+
+    /// Instances uploaded for the last prepared frame; `0` means no vegetation
+    /// pass was encoded.
+    pub(crate) fn vegetation_instances(&self) -> usize {
+        self.vegetation.instance_count()
+    }
+
+    /// Whether the last prepared frame will encode a vegetation pass.
+    pub(crate) fn vegetation_active(&self) -> bool {
+        self.vegetation.active()
     }
 
     /// Number of GPU terrain texture arrays uploaded since renderer creation.
@@ -2118,6 +2160,7 @@ impl TerrainRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &TerrainFrame<'_>,
+        elapsed_seconds: f32,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
         // Group 2 is always bound. A frame without atmosphere writes the
@@ -2136,14 +2179,22 @@ impl TerrainRenderer {
         self.shadow_csm = CsmFrame::default();
         if frame.is_empty() {
             self.draws.clear();
+            self.vegetation.clear();
             return Ok(());
         }
 
         let plans = self.lod_state.plan(frame);
         if plans.is_empty() {
             self.draws.clear();
+            self.vegetation.clear();
             return Ok(());
         }
+
+        // Vegetation uses exactly the selected chunk/LOD list above. It is
+        // prepared before the terrain mesh loop so both paths share one plan,
+        // and it never opens a pass when no settings/instances exist.
+        self.vegetation
+            .prepare(device, queue, frame, &plans, elapsed_seconds);
 
         // Group 3 is always bound. IBL is consumed only by the PBR lighting
         // branch; attaching a bake without the flag restores the zero fallback.
@@ -2384,64 +2435,71 @@ impl TerrainRenderer {
                 );
             }
         }
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("oncraft-terrain"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("oncraft-terrain"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
                 }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        pass.set_pipeline(if hdr {
-            &self.hdr_pipeline
-        } else {
-            &self.pipeline
-        });
-        let bind_group = if self.textures_bound {
-            self.active_textures
-                .as_ref()
-                .map(|textures| &textures.bind_group)
-                .unwrap_or(&self.fallback_bind_group)
-        } else {
-            &self.fallback_bind_group
-        };
-        pass.set_bind_group(0, bind_group, &[]);
-        // The shadow pipeline layout is static: a disabled frame binds the
-        // 1x1x1 fallback so group 1 is always complete.
-        let shadow_bind_group = if self.shadow_csm.is_enabled() {
-            self.shadow
-                .as_ref()
-                .map(|shadow| &shadow.bind_group)
-                .unwrap_or(&self.fallback_shadow_bind_group)
-        } else {
-            &self.fallback_shadow_bind_group
-        };
-        pass.set_bind_group(1, shadow_bind_group, &[]);
-        pass.set_bind_group(2, &self.atmosphere_bind_group, &[]);
-        pass.set_bind_group(3, self.ibl.bind_group(), &[]);
-        pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-        for (index, draw) in self.draws.iter().enumerate() {
-            let Some(mesh) = self.cache.get(&draw.key) else {
-                continue;
+                ..Default::default()
+            });
+            pass.set_pipeline(if hdr {
+                &self.hdr_pipeline
+            } else {
+                &self.pipeline
+            });
+            let bind_group = if self.textures_bound {
+                self.active_textures
+                    .as_ref()
+                    .map(|textures| &textures.bind_group)
+                    .unwrap_or(&self.fallback_bind_group)
+            } else {
+                &self.fallback_bind_group
             };
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            let instance = index as u32;
-            pass.draw_indexed(0..draw.index_count, 0, instance..instance + 1);
+            pass.set_bind_group(0, bind_group, &[]);
+            // The shadow pipeline layout is static: a disabled frame binds the
+            // 1x1x1 fallback so group 1 is always complete.
+            let shadow_bind_group = if self.shadow_csm.is_enabled() {
+                self.shadow
+                    .as_ref()
+                    .map(|shadow| &shadow.bind_group)
+                    .unwrap_or(&self.fallback_shadow_bind_group)
+            } else {
+                &self.fallback_shadow_bind_group
+            };
+            pass.set_bind_group(1, shadow_bind_group, &[]);
+            pass.set_bind_group(2, &self.atmosphere_bind_group, &[]);
+            pass.set_bind_group(3, self.ibl.bind_group(), &[]);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            for (index, draw) in self.draws.iter().enumerate() {
+                let Some(mesh) = self.cache.get(&draw.key) else {
+                    continue;
+                };
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let instance = index as u32;
+                pass.draw_indexed(0..draw.index_count, 0, instance..instance + 1);
+            }
         }
+
+        // Second pass inside the same `terrain` graph node. Color and depth are
+        // loaded, not cleared, so vegetation is occluded by and composited over
+        // the terrain. An empty list opens no pass at all.
+        self.vegetation.encode(encoder, color_view, depth_view, hdr);
     }
 }
 
