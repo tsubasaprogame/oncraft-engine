@@ -1693,13 +1693,17 @@ impl WaterRenderer {
         elapsed_seconds: f32,
         depth_view: &wgpu::TextureView,
         scene_color: Option<WaterSceneColor<'_>>,
+        view_proj_override: Option<Mat4>,
     ) {
         self.active = false;
         self.vertex_count = 0;
         self.resolve_ready = false;
-        let Some(water_frame) = frame.water_frame() else {
+        let Some(mut water_frame) = frame.water_frame() else {
             return;
         };
+        if let Some(view_proj) = view_proj_override {
+            water_frame.view_proj = view_proj;
+        }
         let settings = water_frame.settings;
         if !settings.is_effective() {
             return;

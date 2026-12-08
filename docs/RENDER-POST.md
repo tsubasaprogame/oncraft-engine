@@ -141,14 +141,17 @@ renderer.render_with_pbr_hdr_options(&frame, &view, &pbr, post, options)?;
 
 ## 7. Ограничения и следующий шаг
 
-- Нет TAA, motion vectors, motion blur, DOF и цветокоррекции. FXAA — только
-  LDR-срез; HDR остаётся без spatial antialiasing.
+- Нет motion vectors, motion blur, DOF и цветокоррекции. FXAA — только
+  LDR-срез; HDR остаётся без spatial antialiasing. Opt-in camera-only TAA
+  описан в [RENDER-TAA.md](RENDER-TAA.md): он работает по LDR-срезу после
+  tonemap, а per-object motion vectors ещё не реализованы.
 - FXAA full-frame, без quality presets и без depth/normal-aware edge
   detection: тонкие субпиксельные детали и шрифт HUD (он рисуется после
   FXAA) не участвуют.
 - Bloom и SSAO всегда full-frame; нет quality presets и half-res bloom под
   слабые GPU.
 - SSAO не использует нормали из G-буфера, потому что G-буфера ещё нет.
-- Следующий шаг: TAA с motion vectors и depth prepass. Это требует history
-  buffer, jitter projection и velocity-канала для PBR/terrain/vegetation;
-  FXAA остаётся fallback для адаптеров без истории.
+- Следующий шаг: TAA с motion vectors и depth prepass (см.
+  [RENDER-TAA.md](RENDER-TAA.md)); camera-only TAA уже реализован. Velocity-
+  канал нужен для PBR/terrain/vegetation, чтобы убрать ghosting движущихся
+  объектов; FXAA остаётся fallback для адаптеров без истории.

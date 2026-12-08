@@ -186,6 +186,77 @@ fn noop_renderer_constructs_fxaa_and_keeps_the_default_path_disabled() {
 }
 
 #[test]
+fn noop_renderer_runs_taa_alone_and_before_fxaa() {
+    use oncraft_wgpu_renderer::{taa_format_supported, FrameOptions};
+
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer with TAA");
+    assert!(renderer.taa_supported());
+    assert_eq!([320, 200], renderer.taa_history_size());
+    assert!(taa_format_supported(wgpu::TextureFormat::Rgba8UnormSrgb));
+    assert!(!taa_format_supported(HDR_FORMAT));
+
+    let pbr = PbrFrame::with_draws(
+        DirectionalLight {
+            intensity: 8.0,
+            ..DirectionalLight::default()
+        },
+        vec![PbrDraw::cube(
+            Mat4::from_scale(Vec3::splat(2.5)),
+            Material::new([1.0, 0.9, 0.8, 1.0], 0.0, 0.35, [0.0; 3]),
+        )],
+    );
+
+    let disabled = renderer
+        .render_with_pbr_options(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+            FrameOptions::default(),
+        )
+        .expect("default options keep the old graph");
+    assert_eq!(0, disabled.taa_pixels);
+
+    let taa = renderer
+        .render_with_pbr_options(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+            FrameOptions::TAA,
+        )
+        .expect("TAA-enabled sRGB frame");
+    assert_eq!(320 * 200, taa.taa_pixels);
+    assert!(renderer.taa_history_resets() >= 1);
+
+    // TAA + FXAA: TAA runs first, FXAA reads its history target.
+    let both = renderer
+        .render_with_pbr_options(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            &pbr,
+            FrameOptions::TAA.with_fxaa(),
+        )
+        .expect("TAA and FXAA frame");
+    assert_eq!(320 * 200, both.taa_pixels);
+    assert_eq!(320 * 200, both.fxaa_pixels);
+
+    // The HDR graph also runs the resolve after tonemap.
+    let hdr = renderer
+        .render_with_pbr_hdr_options(
+            &frame(vec![]),
+            &view(320, 200),
+            &pbr,
+            Default::default(),
+            FrameOptions::TAA,
+        )
+        .expect("HDR frame with TAA");
+    assert_eq!(320 * 200, hdr.taa_pixels);
+
+    renderer.resize(640, 360).expect("resize with TAA history");
+    assert_eq!([640, 360], renderer.taa_history_size());
+}
+
+#[test]
 fn noop_renderer_draws_pbr_cube_and_sphere_batches() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
         .expect("noop renderer");

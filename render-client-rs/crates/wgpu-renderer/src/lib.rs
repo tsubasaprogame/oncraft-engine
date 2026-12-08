@@ -31,6 +31,7 @@ pub mod shadow;
 pub mod sky;
 pub mod sprite_batch;
 mod ssao;
+pub mod taa;
 pub mod terrain_render;
 mod terrain_texture;
 pub mod text;
@@ -107,6 +108,11 @@ pub use sprite_batch::{
 pub use ssao::{
     ssao_half_extent, ssao_kernel, ssao_noise_texels, SsaoSettings, SSAO_KERNEL_SAMPLES,
     SSAO_NOISE_SIZE,
+};
+pub use taa::{
+    camera_relative_view_proj, halton, jittered_view_proj, taa_format_supported, taa_jitter,
+    HISTORY_WEIGHT, MAX_CAMERA_CUT_FOV_DELTA, MAX_CAMERA_CUT_LENS_CHANGE,
+    MAX_CAMERA_CUT_TRANSLATION, MIN_CAMERA_CUT_FORWARD_DOT,
 };
 pub use terrain_render::{
     camera_relative_position, pack_terrain_vertices, TerrainCacheKey, TerrainDrawPlan,

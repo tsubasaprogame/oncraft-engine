@@ -47,6 +47,7 @@ use crate::scene::{self, SceneUniform};
 use crate::shadow::{CsmFrame, CsmSettings, ShadowRenderer};
 use crate::sky::{self, SkyUniform};
 use crate::ssao::SsaoRenderer;
+use crate::taa::{camera_relative_view_proj as taa_relative_view_proj, TaaFrameInput, TaaRenderer};
 use crate::terrain_render::{TerrainFrame, TerrainRenderer};
 use crate::text::{self, GlyphAtlas};
 use crate::tonemap::{TonemapRenderer, TonemapSettings};
@@ -253,6 +254,13 @@ pub struct WgpuRenderer {
     /// Pixels processed by the `fxaa` node in the last prepared frame. `0`
     /// when FXAA is disabled or unsupported.
     fxaa_pixels: usize,
+    /// Opt-in camera-only TAA. `None` when the frame target is not an 8-bit
+    /// LDR format; the opt-in is then ignored.
+    taa: Option<TaaRenderer>,
+    /// Pixels processed by the `taa` node in the last prepared frame.
+    taa_pixels: usize,
+    /// Last sub-pixel jitter in pixels, for diagnostics and probes.
+    taa_jitter: [f32; 2],
     /// Half-res depth-based AO plus blur/composite. Only the HDR graph
     /// dispatches it; the default path never prepares or encodes a pass.
     ssao: SsaoRenderer,
@@ -290,9 +298,9 @@ pub struct WgpuRenderer {
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     ///
     /// Индекс: бит 0 — HDR-вариант, бит 1 — terrain-узел, бит 2 — `fxaa`,
-    /// бит 3 — `particles`. Дефолтные методы выбирают вариант без FXAA и
-    /// частиц, поэтому их план прежний.
-    frame_graphs: [RenderGraphPlan; 16],
+    /// бит 3 — `particles`, бит 4 — `taa`. Дефолтные методы выбирают вариант
+    /// без FXAA, частиц и TAA, поэтому их план прежний.
+    frame_graphs: [RenderGraphPlan; 32],
     /// Optional encoder-level timestamp ring. `None` when the adapter or device
     /// does not expose the required features; the frame path then stays
     /// byte-for-byte the same and `FrameTimings::gpu_total_ms` stays `None`.
@@ -332,6 +340,14 @@ impl WgpuRenderer {
         if let Some(fxaa) = fxaa.as_mut() {
             fxaa.rebind(&device, ldr.view());
         }
+        let taa = TaaRenderer::new(
+            &device,
+            OFFSCREEN_FORMAT,
+            width,
+            height,
+            ldr.view(),
+            &depth.view,
+        );
         let resources = RenderResources::new(
             &device,
             &queue,
@@ -375,6 +391,7 @@ impl WgpuRenderer {
                 index & 2 != 0,
                 index & 4 != 0,
                 index & 8 != 0,
+                index & 16 != 0,
             )
         });
 
@@ -394,6 +411,9 @@ impl WgpuRenderer {
             ldr,
             fxaa,
             fxaa_pixels: 0,
+            taa,
+            taa_pixels: 0,
+            taa_jitter: [0.0; 2],
             ssao,
             bloom,
             overlay,
@@ -471,6 +491,7 @@ impl WgpuRenderer {
         if let Some(fxaa) = fxaa.as_mut() {
             fxaa.rebind(&device, ldr.view());
         }
+        let taa = TaaRenderer::new(&device, format, width, height, ldr.view(), &depth.view);
         let resources = RenderResources::new(
             &device,
             &queue,
@@ -514,6 +535,7 @@ impl WgpuRenderer {
                 index & 2 != 0,
                 index & 4 != 0,
                 index & 8 != 0,
+                index & 16 != 0,
             )
         });
 
@@ -533,6 +555,9 @@ impl WgpuRenderer {
             ldr,
             fxaa,
             fxaa_pixels: 0,
+            taa,
+            taa_pixels: 0,
+            taa_jitter: [0.0; 2],
             ssao,
             bloom,
             overlay,
@@ -1145,6 +1170,37 @@ impl WgpuRenderer {
         self.ldr.size()
     }
 
+    /// Whether this renderer can run camera-only TAA.
+    ///
+    /// `false` means the frame-target format is not an 8-bit LDR format. Opt-in
+    /// calls still return `Ok`; they ignore `FrameOptions::taa` and report
+    /// `taa_pixels == 0`.
+    pub fn taa_supported(&self) -> bool {
+        self.taa.is_some()
+    }
+
+    /// Pixels processed by the `taa` node in the last prepared frame.
+    pub fn taa_pixels(&self) -> usize {
+        self.taa_pixels
+    }
+
+    /// Total TAA history resets since renderer construction (first frame,
+    /// resize, camera cut, floating-origin change, explicit reset, scene
+    /// identity change).
+    pub fn taa_history_resets(&self) -> u64 {
+        self.taa.as_ref().map_or(0, TaaRenderer::resets)
+    }
+
+    /// Size of the TAA history colour targets; `[0, 0]` when unsupported.
+    pub fn taa_history_size(&self) -> [u32; 2] {
+        self.taa.as_ref().map_or([0, 0], TaaRenderer::size)
+    }
+
+    /// Sub-pixel jitter used by the last TAA frame, in pixels.
+    pub fn taa_jitter(&self) -> [f32; 2] {
+        self.taa_jitter
+    }
+
     /// Instances encoded by the `particles` node in the last prepared frame.
     /// `0` when the pass is disabled, empty or the frame had no drawable
     /// particles.
@@ -1430,6 +1486,7 @@ impl WgpuRenderer {
         self.lifecycle.next_frame()?;
         self.fxaa_pixels = 0;
         self.particles_drawn = 0;
+        self.taa_pixels = 0;
         let started = Instant::now();
 
         if view.render_size != self.lifecycle.size() {
@@ -1500,6 +1557,51 @@ impl WgpuRenderer {
         let camera_fov_y = custom_frame
             .map(|frame| frame.fov_y_radians)
             .unwrap_or(CAMERA_FOV_Y);
+        let fxaa_active = options.fxaa && self.fxaa.is_some();
+        // Camera-only TAA: pick this frame's Halton jitter and resolve state
+        // before any 3D uniform is written. `render_view_proj` is the only
+        // matrix the 3D passes see; `view_proj` stays unjittered for validation
+        // and CPU-visible overlay geometry.
+        let relative_view_proj =
+            taa_relative_view_proj(view_proj, camera_eye, custom_frame.is_some());
+        // Camera-relative custom frames keep the world eye on `frame.eye`;
+        // `camera_eye` is the render-space origin used by PBR/CSM. Reprojection
+        // needs the world/render-unit eye to move history between frames.
+        let taa_eye = custom_frame.map(|frame| frame.eye).unwrap_or(camera_eye);
+        let mut render_view_proj = view_proj;
+        let mut taa_active = false;
+        if options.taa && self.taa.is_some() {
+            let scene_key = u64::from(custom_frame.is_some())
+                | (u64::from(terrain.is_some()) << 1)
+                | (u64::from(pbr.is_some()) << 2)
+                | (u64::from(hdr.is_some()) << 3)
+                | (u64::from(fxaa_active) << 4);
+            let input = TaaFrameInput {
+                view_proj,
+                relative_view_proj,
+                eye: taa_eye,
+                forward: camera_forward,
+                near: camera_near,
+                far: camera_far,
+                fov_y: camera_fov_y,
+                render_origin: [
+                    view.render_origin.x,
+                    view.render_origin.y,
+                    view.render_origin.z,
+                ],
+                size: self.lifecycle.size(),
+                format: self.color_format,
+                scene_key,
+                history_reset: view.history_reset,
+            };
+            if let Some(taa) = self.taa.as_mut() {
+                if let Some(taa_frame) = taa.begin_frame(&self.queue, input) {
+                    render_view_proj = taa_frame.view_proj;
+                    self.taa_jitter = taa_frame.jitter_px;
+                    taa_active = true;
+                }
+            }
+        }
         // Свет идёт от звезды системы: у каждой планеты свой терминатор.
         // Позиция берётся из кадра целиком (`star_position` считается до
         // отсечения), а не из видимых тел: сама звезда часто за кадром.
@@ -1513,7 +1615,7 @@ impl WgpuRenderer {
                 .unwrap_or_else(|| Vec3::from(cloud::SUN_DIRECTION).normalize() * 10_000.0),
         };
         let scene_uniform = SceneUniform {
-            view_proj: view_proj.to_cols_array_2d(),
+            view_proj: render_view_proj.to_cols_array_2d(),
             sun_position: [sun_world.x, sun_world.y, sun_world.z, 1.0],
         };
         self.queue.write_buffer(
@@ -1524,7 +1626,7 @@ impl WgpuRenderer {
         let sky_uniform = sky::sky_uniform_with_eye(
             &sky::DEFAULT_PROFILE,
             camera_eye,
-            view_proj.inverse(),
+            render_view_proj.inverse(),
             view.elapsed_seconds,
         );
         self.queue.write_buffer(
@@ -1709,7 +1811,7 @@ impl WgpuRenderer {
                 cloud::CloudProfile::for_model(&body.model_id).map(|profile| {
                     let instance = pack_body(body);
                     let radius_px = cloud::projected_radius_px(
-                        view_proj,
+                        render_view_proj,
                         Vec3::from(instance.center),
                         instance.radius,
                         viewport_height,
@@ -1793,16 +1895,17 @@ impl WgpuRenderer {
         // `frame-color`. Оверлей всегда остаётся на финальной цели и поэтому
         // не тонизируется.
         //
-        // Opt-in FXAA needs an LDR image it can sample without reading the
-        // attachment it writes. In the sRGB path the 3D passes write the
+        // Opt-in FXAA/TAA need an LDR image they can sample without reading the
+        // attachment they write. In the sRGB path the 3D passes write the
         // renderer-owned `ldr-color`; in the HDR path `tonemap` writes it.
-        // The `fxaa` node then reads `ldr-color` and writes `frame-color`.
-        // With FXAA disabled both branches keep the previous targets.
+        // The `taa`/`fxaa` nodes then read it and write `frame-color` (or TAA
+        // writes its history target for FXAA). With both disabled both branches
+        // keep the previous targets.
         let hdr_settings = hdr;
-        let fxaa_active = options.fxaa && self.fxaa.is_some();
+        let needs_ldr = fxaa_active || taa_active;
         let scene_color_view: &wgpu::TextureView = if hdr_settings.is_some() {
             self.hdr.view()
-        } else if fxaa_active {
+        } else if needs_ldr {
             self.ldr.view()
         } else {
             &color_view
@@ -1818,7 +1921,7 @@ impl WgpuRenderer {
                 width: texture.width(),
                 height: texture.height(),
             })
-        } else if fxaa_active {
+        } else if needs_ldr {
             let texture = self.ldr.texture();
             Some(WaterSceneColor {
                 texture,
@@ -1848,16 +1951,17 @@ impl WgpuRenderer {
             // writes the depth buffer with its own camera-relative projection,
             // so when a terrain frame is present its projection is the one that
             // matches those depth values. Without terrain, recover the scene
-            // projection from the rigid view matrix.
+            // projection from the rigid view matrix. TAA jitters all 3D depth,
+            // so the reconstruction uses the same jittered matrix.
             let projection = terrain
-                .map(|terrain| terrain.view_proj)
-                .or_else(|| custom_frame.map(|frame| frame.view_proj))
+                .map(|_| render_view_proj)
+                .or_else(|| custom_frame.map(|_| render_view_proj))
                 .or_else(|| {
                     space_scene
                         .as_ref()
-                        .map(|scene| view_proj * scene.view(&view.current).inverse())
+                        .map(|scene| render_view_proj * scene.view(&view.current).inverse())
                 })
-                .unwrap_or_else(|| view_proj * view.current.view().inverse());
+                .unwrap_or_else(|| render_view_proj * view.current.view().inverse());
             self.ssao.prepare(
                 &self.queue,
                 settings.ssao,
@@ -1979,7 +2083,7 @@ impl WgpuRenderer {
             self.pbr.prepare(
                 &self.device,
                 &self.queue,
-                view_proj,
+                render_view_proj,
                 camera_eye,
                 pbr_frame,
                 pbr_csm,
@@ -2002,6 +2106,7 @@ impl WgpuRenderer {
                     &self.depth.view,
                     scene_color_source,
                     shared_shadows,
+                    taa_active.then_some(render_view_proj),
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
             if let Some(csm) = shared_csm.as_ref() {
@@ -2013,7 +2118,12 @@ impl WgpuRenderer {
                     camera_forward,
                 );
             }
-            let atmosphere_frame = terrain_frame.atmosphere_frame();
+            let atmosphere_frame = terrain_frame.atmosphere_frame().map(|mut frame| {
+                if taa_active {
+                    frame.view_proj = render_view_proj;
+                }
+                frame
+            });
             self.atmosphere
                 .prepare(&self.queue, atmosphere_frame.as_ref());
         } else {
@@ -2030,7 +2140,7 @@ impl WgpuRenderer {
             &self.device,
             &self.queue,
             if particles_active { particles } else { None },
-            view_proj,
+            render_view_proj,
             camera_near,
             camera_far,
             camera_fov_y,
@@ -2059,13 +2169,14 @@ impl WgpuRenderer {
             });
         // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
         // Его задаёт граф кадра, а не последовательность вызовов ниже.
-        // Bit 0 — HDR, bit 1 — terrain, bit 2 — FXAA, bit 3 — particles.
-        // Default calls set none of them, so they select the exact previous
-        // plans.
+        // Bit 0 — HDR, bit 1 — terrain, bit 2 — FXAA, bit 3 — particles,
+        // bit 4 — TAA. Default calls set none of them, so they select the
+        // exact previous plans.
         let graph_index = usize::from(hdr_settings.is_some())
             | (usize::from(terrain.is_some()) << 1)
             | (usize::from(fxaa_active) << 2)
-            | (usize::from(particles_active) << 3);
+            | (usize::from(particles_active) << 3)
+            | (usize::from(taa_active) << 4);
         let frame_graph = &self.frame_graphs[graph_index];
         let pipelines = if hdr_settings.is_some() {
             &self.hdr_pipelines
@@ -2198,15 +2309,25 @@ impl WgpuRenderer {
                     .encode_blur_composite(&mut encoder, self.hdr.view()),
                 FRAME_PASS_BLOOM => self.bloom.encode(&mut encoder, self.hdr.view()),
                 FRAME_PASS_TONEMAP => {
-                    // With FXAA the tonemapped image goes to the LDR scratch
-                    // target instead of the frame target; the `fxaa` node then
-                    // resolves it into `frame-color` before overlay.
-                    let target = if fxaa_active {
+                    // With TAA or FXAA the tonemapped image goes to the LDR
+                    // scratch target instead of the frame target; the resolve
+                    // nodes then write `frame-color` before overlay.
+                    let target = if needs_ldr {
                         self.ldr.view()
                     } else {
                         &color_view
                     };
                     self.tonemap.encode(&mut encoder, target);
+                }
+                FRAME_PASS_TAA => {
+                    if let Some(taa) = self.taa.as_ref() {
+                        // When FXAA follows, it reads the TAA history target.
+                        // Otherwise TAA writes the final frame target directly.
+                        let target = if fxaa_active { None } else { Some(&color_view) };
+                        taa.encode(&mut encoder, target);
+                        let [width, height] = self.lifecycle.size();
+                        self.taa_pixels = (width as usize).saturating_mul(height as usize);
+                    }
                 }
                 FRAME_PASS_FXAA => {
                     if let Some(fxaa) = self.fxaa.as_ref() {
@@ -2228,6 +2349,9 @@ impl WgpuRenderer {
             None => None,
         };
         self.queue.submit(Some(encoder.finish()));
+        if let Some(taa) = self.taa.as_mut() {
+            taa.commit();
+        }
         if let (Some(timers), Some(slot)) = (self.timers.as_mut(), timing_slot) {
             timers.arm(slot);
         }
@@ -2252,6 +2376,7 @@ impl WgpuRenderer {
             gpu_pass_ms,
             fxaa_pixels: self.fxaa_pixels,
             particles_drawn: self.particles_drawn,
+            taa_pixels: self.taa_pixels,
         })
     }
 
@@ -2681,6 +2806,19 @@ impl WgpuRenderer {
         if let Some(fxaa) = self.fxaa.as_mut() {
             fxaa.rebind(&self.device, self.ldr.view());
         }
+        // TAA history follows the frame and the recreated depth/LDR views. A
+        // resize always invalidates history.
+        if let Some(taa) = self.taa.as_mut() {
+            taa.resize(
+                &self.device,
+                self.color_format,
+                width,
+                height,
+                self.ldr.view(),
+                &self.depth.view,
+            );
+        }
+        self.taa_pixels = 0;
         self.ssao
             .resize(&self.device, width, height, &self.depth.view);
         self.bloom
@@ -2705,6 +2843,9 @@ impl WgpuRenderer {
     }
 
     pub fn reset_history(&mut self) -> u64 {
+        if let Some(taa) = self.taa.as_mut() {
+            taa.request_reset();
+        }
         self.lifecycle.reset_history()
     }
 
@@ -2730,11 +2871,20 @@ const FRAME_PASS_TONEMAP: usize = 10;
 const FRAME_PASS_OVERLAY: usize = 11;
 const FRAME_PASS_FXAA: usize = 12;
 const FRAME_PASS_PARTICLES: usize = 13;
+const FRAME_PASS_TAA: usize = 14;
 
 /// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
 #[cfg(test)]
 fn build_frame_graph(color_format: wgpu::TextureFormat, shadow_resolution: u32) -> RenderGraphPlan {
-    build_graph(color_format, false, shadow_resolution, false, false, false)
+    build_graph(
+        color_format,
+        false,
+        shadow_resolution,
+        false,
+        false,
+        false,
+        false,
+    )
 }
 
 /// sRGB graph with the terrain node inserted after ships and before shadow.
@@ -2743,7 +2893,15 @@ fn build_terrain_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, false, shadow_resolution, true, false, false)
+    build_graph(
+        color_format,
+        false,
+        shadow_resolution,
+        true,
+        false,
+        false,
+        false,
+    )
 }
 
 /// Opt-in HDR-граф: 3D-проходы пишут в `hdr-color`, `tonemap` переносит
@@ -2753,7 +2911,15 @@ fn build_hdr_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, true, shadow_resolution, false, false, false)
+    build_graph(
+        color_format,
+        true,
+        shadow_resolution,
+        false,
+        false,
+        false,
+        false,
+    )
 }
 
 /// HDR graph with the optional terrain node.
@@ -2762,7 +2928,15 @@ fn build_terrain_hdr_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, true, shadow_resolution, true, false, false)
+    build_graph(
+        color_format,
+        true,
+        shadow_resolution,
+        true,
+        false,
+        false,
+        false,
+    )
 }
 
 /// Граф проходов кадра.
@@ -2806,6 +2980,7 @@ fn build_graph(
     terrain: bool,
     fxaa: bool,
     particles: bool,
+    taa: bool,
 ) -> RenderGraphPlan {
     let mut builder = RenderGraphBuilder::new();
     let frame_color = builder
@@ -2833,9 +3008,9 @@ fn build_graph(
         ))
         .expect("frame graph: shadow-map must be unique");
     // Цель 3D-проходов: default — сам frame-color, HDR — offscreen текстура.
-    // FXAA needs a separate LDR image, so both variants route the last LDR
-    // writer into `ldr-color` instead of the final target.
-    let ldr_color = if fxaa {
+    // FXAA and/or TAA need a separate LDR image, so the last LDR writer is
+    // routed into `ldr-color` instead of the final target.
+    let ldr_color = if fxaa || taa {
         Some(
             builder
                 .add_resource(ResourceDesc::external_texture(
@@ -2843,7 +3018,20 @@ fn build_graph(
                     color_format,
                     TextureExtent::Target,
                 ))
-                .expect("fxaa frame graph: ldr-color must be unique"),
+                .expect("fxaa/taa frame graph: ldr-color must be unique"),
+        )
+    } else {
+        None
+    };
+    let taa_color = if taa {
+        Some(
+            builder
+                .add_resource(ResourceDesc::external_texture(
+                    "taa-color",
+                    color_format,
+                    TextureExtent::Target,
+                ))
+                .expect("taa frame graph: taa-color must be unique"),
         )
     } else {
         None
@@ -2982,14 +3170,33 @@ fn build_graph(
             )
             .expect("frame graph: tonemap node");
     }
-    // FXAA reads the already-LDR image and writes the final target. It runs
-    // after `tonemap` in the HDR graph and after `pbr` in the sRGB graph, and
-    // always before `overlay`, so HUD text keeps its exact colours.
-    if let Some(ldr_color) = ldr_color {
+    // Opt-in TAA resolves the LDR image and keeps a ping-pong history. It runs
+    // after the last LDR writer (tonemap in HDR, the 3D passes in sRGB) and
+    // before FXAA/overlay. Without FXAA it also writes the final frame target.
+    if taa {
+        let mut node = RenderNode::new("taa", FRAME_PASS_TAA)
+            .read(ldr_color.expect("taa graph: ldr-color must exist"))
+            .read(depth)
+            .write(taa_color.expect("taa graph: taa-color must exist"));
+        if !fxaa {
+            node = node.write(frame_color);
+        }
+        builder.add_node(node).expect("frame graph: taa node");
+    }
+    // FXAA reads the already-LDR image (TAA-resolved when present) and writes
+    // the final target. It runs after `tonemap` in the HDR graph and after the
+    // last sRGB writer, always before `overlay`, so HUD text keeps its colours.
+    if fxaa {
+        let ldr_color = ldr_color.expect("fxaa graph: ldr-color must exist");
+        let source = if taa {
+            taa_color.expect("taa graph: taa-color must exist")
+        } else {
+            ldr_color
+        };
         builder
             .add_node(
                 RenderNode::new("fxaa", FRAME_PASS_FXAA)
-                    .read(ldr_color)
+                    .read(source)
                     .write(frame_color),
             )
             .expect("frame graph: fxaa node");
@@ -4618,6 +4825,7 @@ mod tests {
                 terrain,
                 true,
                 false,
+                false,
             );
             assert_eq!(Ok(()), plan.validate());
             let names: Vec<&str> = plan.ordered_names().collect();
@@ -4663,9 +4871,79 @@ mod tests {
                 terrain,
                 false,
                 false,
+                false,
             );
             assert!(default.node_by_name("fxaa").is_none());
             assert!(default.resource_id("ldr-color").is_none());
+        }
+    }
+
+    #[test]
+    fn taa_graph_runs_after_the_ldr_writer_and_before_fxaa_overlay() {
+        for (hdr, terrain, fxaa) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, true, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            let plan = build_graph(
+                OFFSCREEN_FORMAT,
+                hdr,
+                DEFAULT_SHADOW_RESOLUTION,
+                terrain,
+                fxaa,
+                false,
+                true,
+            );
+            assert_eq!(Ok(()), plan.validate());
+            let names: Vec<&str> = plan.ordered_names().collect();
+            let position = |name: &str| {
+                names
+                    .iter()
+                    .position(|candidate| *candidate == name)
+                    .unwrap_or_else(|| panic!("{name} missing from {names:?}"))
+            };
+            let color = plan.resource_id("frame-color").expect("frame-color");
+            let ldr = plan.resource_id("ldr-color").expect("ldr-color");
+            let taa_color = plan.resource_id("taa-color").expect("taa-color");
+            let depth = plan.resource_id("depth").expect("depth");
+            let taa = plan.node_by_name("taa").expect("taa node");
+            assert!(taa.reads().contains(&ldr));
+            assert!(taa.reads().contains(&depth));
+            assert!(taa.writes().contains(&taa_color));
+            assert_eq!(
+                !fxaa,
+                taa.writes().contains(&color),
+                "TAA writes frame-color only when FXAA does not follow"
+            );
+            assert!(position("taa") < position("overlay"));
+            if hdr {
+                assert!(position("tonemap") < position("taa"));
+            } else {
+                assert!(position("pbr") < position("taa"));
+            }
+            if fxaa {
+                let fxaa_node = plan.node_by_name("fxaa").expect("fxaa node");
+                assert!(fxaa_node.reads().contains(&taa_color));
+                assert!(fxaa_node.writes().contains(&color));
+                assert!(position("taa") < position("fxaa"));
+            } else {
+                assert!(plan.node_by_name("fxaa").is_none());
+            }
+
+            let default = build_graph(
+                OFFSCREEN_FORMAT,
+                hdr,
+                DEFAULT_SHADOW_RESOLUTION,
+                terrain,
+                fxaa,
+                false,
+                false,
+            );
+            assert!(default.node_by_name("taa").is_none());
+            assert!(default.resource_id("taa-color").is_none());
         }
     }
 
@@ -4686,6 +4964,7 @@ mod tests {
                 terrain,
                 fxaa,
                 true,
+                false,
             );
             assert_eq!(Ok(()), plan.validate());
             let names: Vec<&str> = plan.ordered_names().collect();
@@ -4733,6 +5012,7 @@ mod tests {
                 DEFAULT_SHADOW_RESOLUTION,
                 terrain,
                 fxaa,
+                false,
                 false,
             );
             assert!(default.node_by_name("particles").is_none());

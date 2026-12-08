@@ -331,7 +331,15 @@ pub struct TerrainFrameUniform {
 }
 
 impl TerrainFrameUniform {
+    #[cfg(test)]
     fn new(frame: &TerrainFrame<'_>) -> Self {
+        Self::with_view_proj(frame, None)
+    }
+
+    /// Build the uniform and optionally replace the camera-relative matrix.
+    /// TAA uses this to inject its sub-pixel jitter without changing the
+    /// caller's [`TerrainFrame`] or the LOD/frustum/shadow camera.
+    fn with_view_proj(frame: &TerrainFrame<'_>, view_proj_override: Option<Mat4>) -> Self {
         let direction = frame.light.unit_direction();
         let intensity = if frame.light.intensity.is_finite() {
             frame.light.intensity.max(0.0)
@@ -362,7 +370,9 @@ impl TerrainFrameUniform {
             1.0
         };
         Self {
-            view_proj: frame.view_proj.to_cols_array_2d(),
+            view_proj: view_proj_override
+                .unwrap_or(frame.view_proj)
+                .to_cols_array_2d(),
             camera_origin: [
                 frame.camera_origin[0] as f32,
                 frame.camera_origin[1] as f32,
@@ -2622,13 +2632,19 @@ impl TerrainRenderer {
         depth_view: &wgpu::TextureView,
         scene_color: Option<WaterSceneColor<'_>>,
         shared_shadows: bool,
+        view_proj_override: Option<Mat4>,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
         // Group 2 is always bound. A frame without atmosphere writes the
         // disabled uniform, so the shader keeps the original arithmetic.
         let atmosphere_uniform = frame
             .atmosphere_frame()
-            .map(|atmosphere| AtmosphereUniform::new(&atmosphere))
+            .map(|mut atmosphere| {
+                if let Some(view_proj) = view_proj_override {
+                    atmosphere.view_proj = view_proj;
+                }
+                AtmosphereUniform::new(&atmosphere)
+            })
             .unwrap_or_else(AtmosphereUniform::disabled);
         queue.write_buffer(
             &self.atmosphere_uniform,
@@ -2657,8 +2673,14 @@ impl TerrainRenderer {
         // Vegetation uses exactly the selected chunk/LOD list above. It is
         // prepared before the terrain mesh loop so both paths share one plan,
         // and it never opens a pass when no settings/instances exist.
-        self.vegetation
-            .prepare(device, queue, frame, &plans, elapsed_seconds);
+        self.vegetation.prepare(
+            device,
+            queue,
+            frame,
+            &plans,
+            elapsed_seconds,
+            view_proj_override,
+        );
 
         // Water reuses the same camera/light/atmosphere and the selected
         // non-empty frame. It is independent of the chunk draw list; the
@@ -2670,6 +2692,7 @@ impl TerrainRenderer {
             elapsed_seconds,
             depth_view,
             scene_color,
+            view_proj_override,
         );
 
         // Group 3 is always bound. IBL is consumed only by the PBR lighting
@@ -2706,7 +2729,10 @@ impl TerrainRenderer {
         queue.write_buffer(
             &self.frame_uniform,
             0,
-            bytemuck::bytes_of(&TerrainFrameUniform::new(frame)),
+            bytemuck::bytes_of(&TerrainFrameUniform::with_view_proj(
+                frame,
+                view_proj_override,
+            )),
         );
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;

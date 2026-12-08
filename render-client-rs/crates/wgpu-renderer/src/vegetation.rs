@@ -1578,6 +1578,14 @@ impl VegetationUniform {
     /// The atmosphere fog colour is reused when present; density and height
     /// falloff come from the vegetation settings.
     pub fn new(frame: &TerrainFrame<'_>, elapsed_seconds: f32) -> Self {
+        Self::new_with_view_proj(frame, elapsed_seconds, None)
+    }
+
+    fn new_with_view_proj(
+        frame: &TerrainFrame<'_>,
+        elapsed_seconds: f32,
+        view_proj_override: Option<Mat4>,
+    ) -> Self {
         let settings = frame.vegetation.unwrap_or_default().sanitized();
         let direction = frame.light.unit_direction();
         let intensity = if frame.light.intensity.is_finite() {
@@ -1597,7 +1605,9 @@ impl VegetationUniform {
             0.0
         };
         Self {
-            view_proj: frame.view_proj.to_cols_array_2d(),
+            view_proj: view_proj_override
+                .unwrap_or(frame.view_proj)
+                .to_cols_array_2d(),
             camera_origin: [
                 sanitize_origin_channel(frame.camera_origin[0]),
                 sanitize_origin_channel(frame.camera_origin[1]),
@@ -2015,6 +2025,7 @@ impl VegetationRenderer {
         frame: &TerrainFrame<'_>,
         plans: &[TerrainDrawPlan],
         elapsed_seconds: f32,
+        view_proj_override: Option<Mat4>,
     ) {
         self.active = false;
         self.instance_count = 0;
@@ -2050,7 +2061,11 @@ impl VegetationRenderer {
         queue.write_buffer(
             &self.uniform,
             0,
-            bytemuck::bytes_of(&VegetationUniform::new(frame, elapsed_seconds)),
+            bytemuck::bytes_of(&VegetationUniform::new_with_view_proj(
+                frame,
+                elapsed_seconds,
+                view_proj_override,
+            )),
         );
         self.instance_count = placement.instances.len();
         self.caster_count = placement.shadow_casters.min(self.instance_count);
