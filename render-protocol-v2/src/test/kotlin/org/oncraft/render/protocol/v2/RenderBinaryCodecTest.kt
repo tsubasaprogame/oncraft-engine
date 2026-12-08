@@ -278,7 +278,9 @@ class RenderBinaryCodecTest {
         assertTrue(Files.exists(binPath), "missing $binPath; run with -Doncraft.writeFixtures=true")
         assertTrue(Files.exists(jsonPath), "missing $jsonPath; run with -Doncraft.writeFixtures=true")
         assertEquals(frame.toList(), Files.readAllBytes(binPath).toList())
-        assertEquals(canonicalJson, Files.readString(jsonPath))
+        // Git may check the text fixture out with CRLF on Windows; the canonical
+        // envelope JSON is LF-only, so compare normalized line endings.
+        assertEquals(canonicalJson, Files.readString(jsonPath).replace("\r\n", "\n"))
 
         val decoded = assertIs<RenderSnapshot>(
             RenderBinaryCodec.decodeServerMessage(
