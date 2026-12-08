@@ -30,6 +30,7 @@
 | [ENGINE-PROGRAM.md](ENGINE-PROGRAM.md) | Программа движка: Crysis/FlatOut 2/Morrowind/Space Rangers/Battlefield, workstreams и бюджеты |
 | [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, растительность, вода, стриминг и приёмочные сцены |
 | [RENDER-POST.md](RENDER-POST.md) | SSAO, bloom, порядок HDR-проходов и ограничения post-цепочки |
+| [RENDER-PARTICLES.md](RENDER-PARTICLES.md) | Opt-in GPU-частицы: данные, блендинг, depth-fade и порядок в графе |
 | [RENDER-TERRAIN.md](RENDER-TERRAIN.md) | GPU terrain, чанки, LOD, camera-relative метры и кэш |
 | [WORLD-UNITS.md](WORLD-UNITS.md) | Метры, f64-мир, camera-relative f32 и floating origin |
 | [ENGINE-REFERENCE-BEVY-GODOT.md](ENGINE-REFERENCE-BEVY-GODOT.md) | Референс уровня движка: Bevy/Godot → Kotlin + Rust, границы и дорожная карта |

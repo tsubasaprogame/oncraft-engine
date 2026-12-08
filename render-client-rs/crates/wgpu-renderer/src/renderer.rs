@@ -20,7 +20,7 @@ use std::time::Instant;
 use glam::Vec3;
 use oncraft_client_core::{
     world_from_map, BodyKind, FrameTimings, PreparedFrame, PresentationModel, ViewDescription,
-    CAMERA_FAR, CAMERA_NEAR, MAP_TO_WORLD,
+    CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR, MAP_TO_WORLD,
 };
 
 use crate::atmosphere::AtmosphereRenderer;
@@ -37,6 +37,7 @@ use crate::hdr::{HdrTarget, HDR_FORMAT};
 use crate::instance_batch;
 use crate::model_asset;
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
+use crate::particles::{ParticleFrame, ParticleRenderer};
 use crate::pbr::{PbrFrame, PbrRenderer};
 use crate::post::HdrPostSettings;
 use crate::render_graph::{
@@ -267,6 +268,12 @@ pub struct WgpuRenderer {
     /// GPU terrain chunks. Draws nothing unless the caller supplies a
     /// non-empty [`TerrainFrame`]; the default graph excludes its node.
     terrain: TerrainRenderer,
+    /// Opt-in GPU particles. Draws nothing unless the caller supplies a
+    /// non-empty [`ParticleFrame`] and `FrameOptions::particles`.
+    particles: ParticleRenderer,
+    /// Instances encoded by the `particles` node in the last prepared frame.
+    /// `0` when the pass is disabled, empty or unsupported.
+    particles_drawn: usize,
     /// Last frame used the single PBR map for terrain/vegetation casters and
     /// receivers (custom `CameraFrame` + matching terrain frame).
     shared_shadow_active: bool,
@@ -282,9 +289,10 @@ pub struct WgpuRenderer {
     /// Порядок проходов кадра. Строится один раз: состав проходов не
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     ///
-    /// Индекс: бит 0 — HDR-вариант, бит 1 — terrain-узел, бит 2 — `fxaa`.
-    /// Дефолтные методы выбирают вариант без FXAA, поэтому их план прежний.
-    frame_graphs: [RenderGraphPlan; 8],
+    /// Индекс: бит 0 — HDR-вариант, бит 1 — terrain-узел, бит 2 — `fxaa`,
+    /// бит 3 — `particles`. Дефолтные методы выбирают вариант без FXAA и
+    /// частиц, поэтому их план прежний.
+    frame_graphs: [RenderGraphPlan; 16],
     /// Optional encoder-level timestamp ring. `None` when the adapter or device
     /// does not expose the required features; the frame path then stays
     /// byte-for-byte the same and `FrameTimings::gpu_total_ms` stays `None`.
@@ -353,6 +361,7 @@ impl WgpuRenderer {
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
         let terrain = TerrainRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
+        let particles = ParticleRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, OFFSCREEN_FORMAT, hdr.view());
         let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
@@ -365,6 +374,7 @@ impl WgpuRenderer {
                 shadow_resolution,
                 index & 2 != 0,
                 index & 4 != 0,
+                index & 8 != 0,
             )
         });
 
@@ -391,6 +401,8 @@ impl WgpuRenderer {
             pbr,
             shadow,
             terrain,
+            particles,
+            particles_drawn: 0,
             shared_shadow_active: false,
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
@@ -488,6 +500,7 @@ impl WgpuRenderer {
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
         let terrain = TerrainRenderer::new(&device, &queue, format, HDR_FORMAT);
+        let particles = ParticleRenderer::new(&device, &queue, format, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, format, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, format, hdr.view());
         let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
@@ -500,6 +513,7 @@ impl WgpuRenderer {
                 shadow_resolution,
                 index & 2 != 0,
                 index & 4 != 0,
+                index & 8 != 0,
             )
         });
 
@@ -526,6 +540,8 @@ impl WgpuRenderer {
             pbr,
             shadow,
             terrain,
+            particles,
+            particles_drawn: 0,
             shared_shadow_active: false,
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
@@ -779,12 +795,206 @@ impl WgpuRenderer {
         post: HdrPostSettings,
         options: FrameOptions,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(
+        self.render_frame_with_particles(
             frame,
             view,
             None,
             Some(pbr),
             Some(terrain),
+            None,
+            Some(post),
+            options,
+        )
+    }
+
+    /// Draw a frame with opt-in GPU particles and no other 3D payload.
+    ///
+    /// Particle positions are camera-relative metres. The method sets
+    /// [`FrameOptions::particles`] for the caller; an empty frame still encodes
+    /// no pass and keeps the previous bytes.
+    pub fn render_with_particles(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        particles: &ParticleFrame,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_particles_options(frame, view, particles, FrameOptions::PARTICLES)
+    }
+
+    /// Particle frame with explicit per-frame options. The `particles` flag is
+    /// respected, so `FrameOptions::default()` ignores the supplied data.
+    pub fn render_with_particles_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        particles: &ParticleFrame,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles(
+            frame,
+            view,
+            None,
+            None,
+            None,
+            Some(particles),
+            None,
+            options,
+        )
+    }
+
+    /// PBR frame plus opt-in GPU particles on the default sRGB target.
+    pub fn render_with_pbr_particles(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        particles: &ParticleFrame,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_pbr_particles_options(frame, view, pbr, particles, FrameOptions::PARTICLES)
+    }
+
+    /// PBR frame plus particles with explicit per-frame options.
+    pub fn render_with_pbr_particles_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        particles: &ParticleFrame,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            None,
+            Some(particles),
+            None,
+            options,
+        )
+    }
+
+    /// PBR + particles through the opt-in HDR post chain.
+    pub fn render_with_pbr_hdr_particles(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        post: HdrPostSettings,
+        particles: &ParticleFrame,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_pbr_hdr_particles_options(
+            frame,
+            view,
+            pbr,
+            post,
+            particles,
+            FrameOptions::PARTICLES,
+        )
+    }
+
+    /// PBR + particles HDR frame with explicit per-frame options.
+    pub fn render_with_pbr_hdr_particles_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        post: HdrPostSettings,
+        particles: &ParticleFrame,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            None,
+            Some(particles),
+            Some(post),
+            options,
+        )
+    }
+
+    /// Mixed PBR + terrain sRGB frame with particles.
+    pub fn render_with_pbr_and_terrain_particles(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        particles: &ParticleFrame,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_pbr_and_terrain_particles_options(
+            frame,
+            view,
+            pbr,
+            terrain,
+            particles,
+            FrameOptions::PARTICLES,
+        )
+    }
+
+    /// Mixed PBR + terrain sRGB frame with particles and explicit options.
+    pub fn render_with_pbr_and_terrain_particles_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        particles: &ParticleFrame,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            Some(terrain),
+            Some(particles),
+            None,
+            options,
+        )
+    }
+
+    /// Mixed PBR + terrain HDR frame with particles.
+    pub fn render_with_pbr_and_terrain_hdr_particles(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        post: HdrPostSettings,
+        particles: &ParticleFrame,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_pbr_and_terrain_hdr_particles_options(
+            frame,
+            view,
+            pbr,
+            terrain,
+            post,
+            particles,
+            FrameOptions::PARTICLES,
+        )
+    }
+
+    /// Mixed PBR + terrain HDR frame with particles and explicit options.
+    pub fn render_with_pbr_and_terrain_hdr_particles_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        post: HdrPostSettings,
+        particles: &ParticleFrame,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            Some(terrain),
+            Some(particles),
             Some(post),
             options,
         )
@@ -933,6 +1143,19 @@ impl WgpuRenderer {
     /// frame target through resize; used by tests and diagnostics.
     pub fn fxaa_target_size(&self) -> [u32; 2] {
         self.ldr.size()
+    }
+
+    /// Instances encoded by the `particles` node in the last prepared frame.
+    /// `0` when the pass is disabled, empty or the frame had no drawable
+    /// particles.
+    pub fn particles_drawn(&self) -> usize {
+        self.particles_drawn
+    }
+
+    /// Particle texture uploads since renderer construction. The built-in soft
+    /// disc counts as one; identical textures share a single upload.
+    pub fn particle_texture_uploads(&self) -> u64 {
+        self.particles.texture_uploads()
     }
 
     /// Number of GPU terrain meshes currently cached.
@@ -1160,10 +1383,9 @@ impl WgpuRenderer {
         );
     }
 
-    /// Общий путь исполнения кадра. `hdr = None` — существующий sRGB-путь
-    /// без post-обработки; `Some(settings)` выбирает HDR-граф, HDR-цель и
-    /// post-цепочку SSAO → bloom → tonemap. `options.fxaa` only selects the
-    /// extra `fxaa` node; [`FrameOptions::default`] keeps the old plan.
+    /// Общий путь исполнения кадра без opt-in частиц. Сохраняет прежние
+    /// подписи и план; частицы передаются через
+    /// [`Self::render_frame_with_particles`].
     #[allow(clippy::too_many_arguments)]
     fn render_frame(
         &mut self,
@@ -1175,8 +1397,39 @@ impl WgpuRenderer {
         hdr: Option<HdrPostSettings>,
         options: FrameOptions,
     ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles(
+            frame,
+            view,
+            presentation,
+            pbr,
+            terrain,
+            None,
+            hdr,
+            options,
+        )
+    }
+
+    /// Общий путь исполнения кадра. `hdr = None` — существующий sRGB-путь
+    /// без post-обработки; `Some(settings)` выбирает HDR-граф, HDR-цель и
+    /// post-цепочку SSAO → bloom → tonemap. `options.fxaa` only selects the
+    /// extra `fxaa` node; `options.particles` and a non-empty
+    /// [`ParticleFrame`] add the `particles` node. [`FrameOptions::default`]
+    /// keeps the old plan.
+    #[allow(clippy::too_many_arguments)]
+    fn render_frame_with_particles(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        terrain: Option<&TerrainFrame<'_>>,
+        particles: Option<&ParticleFrame>,
+        hdr: Option<HdrPostSettings>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
         self.fxaa_pixels = 0;
+        self.particles_drawn = 0;
         let started = Instant::now();
 
         if view.render_size != self.lifecycle.size() {
@@ -1241,6 +1494,12 @@ impl WgpuRenderer {
                     }
                 },
             };
+        // The billboard expansion needs the same perspective scale the depth
+        // buffer was rendered with. A custom frame carries its own FOV; the
+        // default space/scene path uses the client-core constant.
+        let camera_fov_y = custom_frame
+            .map(|frame| frame.fov_y_radians)
+            .unwrap_or(CAMERA_FOV_Y);
         // Свет идёт от звезды системы: у каждой планеты свой терминатор.
         // Позиция берётся из кадра целиком (`star_position` считается до
         // отсечения), а не из видимых тел: сама звезда часто за кадром.
@@ -1762,6 +2021,25 @@ impl WgpuRenderer {
             self.atmosphere.clear();
         }
 
+        // Opt-in particles need the same camera-relative projection as the
+        // opaque depth buffer. Empty/disabled frames clear the draw list here,
+        // so the graph node (when present) encodes nothing.
+        let particles_active =
+            options.particles && particles.is_some_and(|particles| !particles.is_empty());
+        self.particles.prepare(
+            &self.device,
+            &self.queue,
+            if particles_active { particles } else { None },
+            view_proj,
+            camera_near,
+            camera_far,
+            camera_fov_y,
+            camera_aspect,
+            self.lifecycle.size(),
+            &self.depth.view,
+        );
+        self.particles_drawn = self.particles.drawn();
+
         self.shared_shadow_active = shared_shadows;
         if shared_shadows {
             self.shared_shadow_used = true;
@@ -1781,11 +2059,13 @@ impl WgpuRenderer {
             });
         // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
         // Его задаёт граф кадра, а не последовательность вызовов ниже.
-        // Bit 0 — HDR, bit 1 — terrain, bit 2 — FXAA. Default calls set none
-        // of them, so they select the exact previous four plans.
+        // Bit 0 — HDR, bit 1 — terrain, bit 2 — FXAA, bit 3 — particles.
+        // Default calls set none of them, so they select the exact previous
+        // plans.
         let graph_index = usize::from(hdr_settings.is_some())
             | (usize::from(terrain.is_some()) << 1)
-            | (usize::from(fxaa_active) << 2);
+            | (usize::from(fxaa_active) << 2)
+            | (usize::from(particles_active) << 3);
         let frame_graph = &self.frame_graphs[graph_index];
         let pipelines = if hdr_settings.is_some() {
             &self.hdr_pipelines
@@ -1906,6 +2186,12 @@ impl WgpuRenderer {
                     &self.depth.view,
                     hdr_settings.is_some(),
                 ),
+                FRAME_PASS_PARTICLES => self.particles.encode(
+                    &mut encoder,
+                    scene_color_view,
+                    &self.depth.view,
+                    hdr_settings.is_some(),
+                ),
                 FRAME_PASS_SSAO => self.ssao.encode_raw(&mut encoder),
                 FRAME_PASS_SSAO_BLUR => self
                     .ssao
@@ -1965,6 +2251,7 @@ impl WgpuRenderer {
             gpu_total_ms,
             gpu_pass_ms,
             fxaa_pixels: self.fxaa_pixels,
+            particles_drawn: self.particles_drawn,
         })
     }
 
@@ -2382,6 +2669,8 @@ impl WgpuRenderer {
         // Water group 1 samples the shared depth texture; the old view died
         // with the previous target, so the next prepare must rebind the new one.
         self.terrain.invalidate_water_depth_binding();
+        // Particle group 0 samples the same depth texture for the soft fade.
+        self.particles.invalidate_depth_binding();
         // HDR-цель повторяет размер кадра, а tonemap bind group ссылается на
         // новое представление текстуры.
         self.hdr = HdrTarget::new(&self.device, width, height);
@@ -2440,11 +2729,12 @@ const FRAME_PASS_BLOOM: usize = 9;
 const FRAME_PASS_TONEMAP: usize = 10;
 const FRAME_PASS_OVERLAY: usize = 11;
 const FRAME_PASS_FXAA: usize = 12;
+const FRAME_PASS_PARTICLES: usize = 13;
 
 /// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
 #[cfg(test)]
 fn build_frame_graph(color_format: wgpu::TextureFormat, shadow_resolution: u32) -> RenderGraphPlan {
-    build_graph(color_format, false, shadow_resolution, false, false)
+    build_graph(color_format, false, shadow_resolution, false, false, false)
 }
 
 /// sRGB graph with the terrain node inserted after ships and before shadow.
@@ -2453,7 +2743,7 @@ fn build_terrain_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, false, shadow_resolution, true, false)
+    build_graph(color_format, false, shadow_resolution, true, false, false)
 }
 
 /// Opt-in HDR-граф: 3D-проходы пишут в `hdr-color`, `tonemap` переносит
@@ -2463,7 +2753,7 @@ fn build_hdr_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, true, shadow_resolution, false, false)
+    build_graph(color_format, true, shadow_resolution, false, false, false)
 }
 
 /// HDR graph with the optional terrain node.
@@ -2472,7 +2762,7 @@ fn build_terrain_hdr_frame_graph(
     color_format: wgpu::TextureFormat,
     shadow_resolution: u32,
 ) -> RenderGraphPlan {
-    build_graph(color_format, true, shadow_resolution, true, false)
+    build_graph(color_format, true, shadow_resolution, true, false, false)
 }
 
 /// Граф проходов кадра.
@@ -2502,6 +2792,10 @@ fn build_terrain_hdr_frame_graph(
 /// node reads `ldr-color` and writes `frame-color`, so it never samples the
 /// attachment it writes and never touches `hdr-color`.
 ///
+/// `particles = true` inserts the opt-in `particles` node after `pbr` and
+/// before the HDR post chain/FXAA. It reads colour and depth and writes colour;
+/// the dispatch encodes no pass when the supplied frame is empty.
+///
 /// Transient-текстуры/буферы здесь не создаются: shadow map, HDR-цель,
 /// LDR/FXAA-цель, SSAO-таргеты и bloom-мипы — external-ресурсы рендерера (они
 /// живут между кадрами и пересоздаются при resize).
@@ -2511,6 +2805,7 @@ fn build_graph(
     shadow_resolution: u32,
     terrain: bool,
     fxaa: bool,
+    particles: bool,
 ) -> RenderGraphPlan {
     let mut builder = RenderGraphBuilder::new();
     let frame_color = builder
@@ -2638,6 +2933,20 @@ fn build_graph(
                 .write(depth),
         )
         .expect("frame graph: pbr node");
+    // Opt-in particles read the opaque scene colour and depth (soft fade) and
+    // write colour only. They run after all opaque geometry and before the HDR
+    // post chain / FXAA, and an empty frame encodes no pass. Default graphs do
+    // not include the node.
+    if particles {
+        builder
+            .add_node(
+                RenderNode::new("particles", FRAME_PASS_PARTICLES)
+                    .read(scene_color)
+                    .read(depth)
+                    .write(scene_color),
+            )
+            .expect("frame graph: particles node");
+    }
     if hdr {
         let ssao_ao = ssao_ao.expect("hdr frame graph: ssao-ao must exist");
         let ssao = builder
@@ -4308,6 +4617,7 @@ mod tests {
                 DEFAULT_SHADOW_RESOLUTION,
                 terrain,
                 true,
+                false,
             );
             assert_eq!(Ok(()), plan.validate());
             let names: Vec<&str> = plan.ordered_names().collect();
@@ -4352,9 +4662,80 @@ mod tests {
                 DEFAULT_SHADOW_RESOLUTION,
                 terrain,
                 false,
+                false,
             );
             assert!(default.node_by_name("fxaa").is_none());
             assert!(default.resource_id("ldr-color").is_none());
+        }
+    }
+
+    #[test]
+    fn particle_graph_runs_after_pbr_before_post_and_fxaa() {
+        for (hdr, terrain, fxaa) in [
+            (false, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, false, false),
+            (true, true, false),
+            (true, true, true),
+        ] {
+            let plan = build_graph(
+                OFFSCREEN_FORMAT,
+                hdr,
+                DEFAULT_SHADOW_RESOLUTION,
+                terrain,
+                fxaa,
+                true,
+            );
+            assert_eq!(Ok(()), plan.validate());
+            let names: Vec<&str> = plan.ordered_names().collect();
+            let position = |name: &str| {
+                names
+                    .iter()
+                    .position(|candidate| *candidate == name)
+                    .unwrap_or_else(|| panic!("{name} missing from {names:?}"))
+            };
+            let color = if hdr {
+                plan.resource_id("hdr-color").expect("hdr-color")
+            } else if fxaa {
+                plan.resource_id("ldr-color").expect("ldr-color")
+            } else {
+                plan.resource_id("frame-color").expect("frame-color")
+            };
+            let depth = plan.resource_id("depth").expect("depth");
+            let particles = plan.node_by_name("particles").expect("particles node");
+            assert!(particles.reads().contains(&color));
+            assert!(particles.reads().contains(&depth));
+            assert!(particles.writes().contains(&color));
+            assert!(
+                !particles.writes().contains(&depth),
+                "particles must not write scene depth"
+            );
+
+            assert!(position("pbr") < position("particles"));
+            assert!(position("ships") < position("particles"));
+            if terrain {
+                assert!(position("terrain") < position("particles"));
+            }
+            if hdr {
+                assert!(position("particles") < position("ssao"));
+                assert!(position("particles") < position("tonemap"));
+            }
+            if fxaa {
+                assert!(position("particles") < position("fxaa"));
+            }
+            assert!(position("particles") < position("overlay"));
+
+            // The same graph without the opt-in keeps the old node list.
+            let default = build_graph(
+                OFFSCREEN_FORMAT,
+                hdr,
+                DEFAULT_SHADOW_RESOLUTION,
+                terrain,
+                fxaa,
+                false,
+            );
+            assert!(default.node_by_name("particles").is_none());
         }
     }
 
