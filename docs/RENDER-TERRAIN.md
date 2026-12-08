@@ -302,13 +302,17 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   `without_vegetation()`. Поле `vegetation: Option<VegetationSettings>` по
   умолчанию `None`; `enabled = false` внутри настроек тоже не открывает pass.
   `VegetationSettings::sanitized()` зажимает размеры/дистанции/цвета/плотности,
-  меняет min/max местами и заменяет NaN на defaults.
+  меняет min/max местами, зажимает `leaf_detail` в `0..=1` и заменяет NaN на
+  defaults.
 - Placement детерминирован и состоит из двух источников:
   - **near field** — world-aligned сетка вокруг `camera_origin`. Размер ячейки
     выводится из `near_density` (instances/m²); ячейки за `near_radius`, вне
     мира и на склонах `normal.y < VEGETATION_MIN_NORMAL_Y` отбрасываются.
     Поэтому поворот камеры не пересоздаёт траву: каждая мировая ячейка всегда
-    даёт тот же tuft.
+    даёт тот же tuft. Low-frequency clump-маска (`GRASS_CLUMP_CELLS = 3`)
+    прореживает пустые промежутки и добавляет меньший sibling в плотных пятнах,
+    поэтому ожидаемая плотность близка к `near_density`, но шаг не выглядит
+    равномерной решёткой.
   - **far field** — прежние `tufts_per_chunk` кандидатов на выбранный
     `TerrainDrawPlan`; вероятность приёма плавно падает от `near_density` к
     `far_density` за `density_falloff` метров. Дальние чанки остаются
@@ -321,7 +325,8 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   Instance-позиции остаются world-anchored: `camera_origin` вычитается только
   при упаковке кадра.
 - Stable hash `(chunk_x, chunk_z, lod, index)` и целочисленный cell hash
-  (splitmix64, без RNG/wall clock). Высота/нормаль берутся через
+  (splitmix64, без RNG/wall clock). Тот же hash детерминированно выбирает
+  card variant. Высота/нормаль берутся через
   `Terrain::sample_at`/`normal_at`, позиция переводится в camera-relative метры
   `f64`-вычитанием `camera_origin`. Принятые кандидаты сортируются по
   расстоянию (tie-break — стабильный ordinal) и только затем обрезаются
@@ -333,23 +338,33 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   без второго draw call). Far field дополнительно использует
   `far_density`/`density_falloff`. GPU-куллинга и indirect draw нет.
 - Геометрия: три скрещённых полных quads (12 вершин, 18 индексов), каждая
-  карта покрывает весь `uv`. `VegetationCard::generate()` растеризует
-  детерминированную RGBA8 карту 128×128 из 12 сужающихся blades: тёмно-зелёное
-  основание, светлее кончик, прозрачный фон. Mip-цепь alpha-aware: RGB
-  нормализуется по alpha, alpha композитится как coverage, поэтому силуэт не
-  исчезает на дальних mip. Текстура `Rgba8UnormSrgb`, линейный sampler с
-  `ClampToEdge`.
-- `vegetation.wgsl`: `textureSample` карты и `discard` ниже
-  `alpha_cutoff`; hue берётся из карты и палитры `base_color`/`tip_color`,
-  per-instance variation ограничена. Vertex sway по `elapsed_seconds` из
-  `ViewDescription`, один directional light + ambient (gain 0.55, чтобы
-  плотная трава не уходила в bloom threshold), туман с цветом из
-  `AtmosphereSettings`. Выход линейный в sRGB/HDR. `cull_mode: None`.
+  карта покрывает весь `uv`. `VegetationCard::generate_variant(index)` растеризует
+  четыре детерминированные RGBA8 карты 128×128: 9–17 сужающихся blades, разная
+  высота/ширина/наклон и hue (balanced, tall dark, short dry, fine light),
+  тёмно-зелёное основание, светлее кончик, прозрачный фон и прозрачные поля по
+  краям. `VegetationCardAtlas::generate()` пакует их в atlas 256×256 (2×2), по
+  одному варианту на квадрант; ряд 0 карты — основание (WebGPU top-left origin),
+  поэтому корни стоят на земле. Mip-цепь alpha-aware: RGB нормализуется по
+  alpha, alpha композитится как coverage, поэтому силуэт не исчезает на дальних
+  mip. Текстура `Rgba8UnormSrgb`, линейный sampler с `ClampToEdge`; atlas
+  сохраняет прежний `texture_2d<f32>` binding, layout не меняется.
+- `vegetation.wgsl`: вариант выбирается из `transform.w`
+  (`(variant + hue) / 4`), atlas uv сдвигается в нужный квадрант,
+  `textureSample` и `discard` ниже `alpha_cutoff`. Hue берётся из карты,
+  палитры `base_color`/`tip_color` и per-instance hue; высота/ширина уже
+  различаются hash'ем, а статичный lean выводится из wind phase и не требует
+  новых полей instance. Vertex sway по `elapsed_seconds` из `ViewDescription`,
+  один directional light + ambient (gain 0.55, чтобы плотная трава не уходила
+  в bloom threshold), туман с цветом из `AtmosphereSettings`. Card lighting
+  detail (`leaf_detail`, `fog_params.z`) наклоняет нормаль по градиенту
+  яркости карты, добавляет wrap diffuse и слабую двустороннюю
+  translucency; `0` возвращает плоскую нормаль. Выход линейный в sRGB/HDR.
+  `cull_mode: None`.
 - Group 0: binding 0 — прежний `VegetationUniform` (208 байт), binding 1 —
-  карта травы, binding 2 — sampler. Instance layout не изменился: 32 байта,
+  atlas травы, binding 2 — sampler. Instance layout не изменился: 32 байта,
   16-byte alignment — `position vec4` (xyz camera-relative, w phase) и
-  `transform vec4` (yaw, height, width, variation). Vertex layout: 32 байта —
-  position/normal `vec3`, uv `vec2`.
+  `transform vec4` (yaw, height, width, packed variant+hue). Vertex layout:
+  32 байта — position/normal `vec3`, uv `vec2`.
 - Group 1: та же тройка, что у terrain self-теней (uniform с четырьмя
   camera-relative light view-proj, splits, forward, texel/bias/shadow
   strength/cascade count; `texture_depth_2d_array`; comparison sampler).
@@ -358,10 +373,11 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   биндится fallback и visibility = 1, поэтому пиксели без теней прежние.
 - Caster: при включённых self-тенях `shadow_vegetation.wgsl` рисует
   nearest-first prefix выбранного instance-буфера в те же 4 слоя после
-  terrain-кастеров, с тем же yaw/height/width, wind sway и near/far LOD.
+  terrain-кастеров, с тем же yaw/height/width, card variant, статичным lean,
+  wind sway и near/far LOD.
   `shadow_caster_distance` ограничивает дистанцию кастеров; список уже
   отсортирован по расстоянию, поэтому shadow-pass делает один draw по
-  префиксу. Fragment-stage сэмплирует карту существующим sampler, делает
+  префиксу. Fragment-stage сэмплирует atlas существующим sampler, делает
   `discard` ниже `alpha_cutoff` и не пишет цвет; `cull_mode: None`. Второй
   shadow-карты/света нет, а при выключенных тенях vegetation shadow
   pipeline/map не создаются.
@@ -548,14 +564,16 @@ shadow-карты с PBR (появилась только для custom-frame mi
 
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (244 в lib) и
+- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (255 в lib) и
   интеграционные, включая layout'ы, LOD-план, бюджет, frustum, camera-relative
   математику, мип-цепи и id-кэш текстур, normal-map генерацию/мипы/PNG/
   flat-fallback/валидацию и domain-separated hash, group-0 bindings 0–4,
   uniform/group-1 layout теней,
   `CsmFrame`-интеграцию, group-3 IBL layout, упаковку `IblUniform`/fallback,
   детерминированный vegetation placement/бюджет/склоны/дистанции, near/far
-  концентрацию и density falloff, distance LOD, альфа-карту травы и её mip-цепь,
+  концентрацию и density falloff, distance LOD, детерминизм четырёх card
+  variants и atlas 2×2, их alpha coverage/mips и отсутствие краёв-квадратов,
+  packed variant+hue bounds, clump spacing, альфа-карту травы и её mip-цепь,
   layout instance/vertex, переиспользование этих layout'ов vegetation
   shadow-caster'ом, alpha-cutoff entry `shadow_vegetation.wgsl`,
   camera-relative cascade selection, naga-валидацию `vegetation.wgsl`/
@@ -591,8 +609,8 @@ shadow-карты с PBR (появилась только для custom-frame mi
   - движение камеры с тенями переиспользует кэш-меш (0 новых сборок);
   - дефолтный кадр после shadowed terrain/HDR побайтово идентичен baseline.
 - `terrain_gpu_probe::terrain_vegetation...` (Vulkan, `--ignored`):
-  - камера в ~2 м над terrain: трава меняет 145 098 / 307 200 пикселей
-    относительно terrain без неё (31 275 instances в сцене);
+  - камера в ~2 м над terrain: трава меняет 150 034 / 307 200 пикселей
+    относительно terrain без неё (32 248 instances в сцене);
   - HDR-кадр 307 200 / 307 200 непустых, 0 пересвеченных;
   - пустая vegetation (тот же кадр с `empty()`) — 0 изменённых пикселей;
   - дефолтный sRGB space path после vegetation-кадров побайтово baseline;
@@ -600,22 +618,32 @@ shadow-карты с PBR (появилась только для custom-frame mi
     world-anchored трава в двух разных точках мира намеренно разная, а
     camera-relative упаковка instance проверяется unit-тестом.
 - `terrain_gpu_probe::terrain_vegetation_lod...` (Vulkan, `--ignored`):
-  - near-field cache: 1 rebuild, 37 982 резидентных ячейки, 31 275 instances;
+  - near-field cache: 1 rebuild, 39 224 резидентных ячейки, 32 248 instances;
   - сдвиг камеры на 0.28 м внутри ячейки не пересобирает кэш, ячейки те же;
   - переход в соседнюю ячейку увеличивает счётчик rebuild;
   - отключение mid-полосы (`mid_distance = 0.5`, `mid_density_scale = 0`)
-    оставляет 1 194 instance и меняет 144 977 / 307 200 пикселей;
+    оставляет 1 194 instance и меняет 149 970 / 307 200 пикселей;
   - пустая vegetation — 0 отличий от terrain-only; HDR 307 200 / 307 200
     непустых, 0 пересвеченных; дефолтный sRGB path побайтово baseline.
+- `terrain_gpu_probe::terrain_vegetation_variants...` (Vulkan, `--ignored`):
+  - камера ~1.2 м, atlas coverage по вариантам
+    `[0.304, 0.318, 0.264, 0.324]`, coefficient of variation `0.0779` (тонкие
+    blades, а не квадратные плитки); 32 251 instance, histogram
+    `[7946, 8123, 8032, 8150]`, hue span `1.000`;
+  - трава меняет 158 870 / 307 200 пикселей, все изменённые пиксели
+    green-dominant (`1.000`), hue std `7.293`;
+  - HDR 307 200 / 307 200 непустых, 0 пересвеченных; пустая vegetation — 0
+    отличий от baseline; camera-relative 16 км — 0; дефолтный sRGB path
+    побайтово baseline.
 - `terrain_gpu_probe::terrain_vegetation_shadows...` (Vulkan, `--ignored`):
   - плоский 4-км ground, низкая камера ~2.5 м, высокие плотные cards под
-    скользящим солнцем: 40 387 instances, из них 24 958 кастеров в пределах
+    скользящим солнцем: 41 225 instances, из них 25 431 кастер в пределах
     `shadow_caster_distance`; включение self-теней с `shadow_strength = 0.3`
-    меняет 183 894 / 307 200 пикселей относительно того же vegetation-кадра без
-    теней, все 183 894 темнее (средняя яркость 103.07 → 90.02, падение 12.7 %);
+    меняет 178 409 / 307 200 пикселей относительно того же vegetation-кадра без
+    теней, все 178 409 темнее (средняя яркость 126.24 → 111.09, падение 12.0 %);
   - пустая vegetation (`max_instances = 0`) — 0 отличий от shadowed
     terrain-only кадра;
-  - HDR: 295 524 / 307 200 непустых, 0 пересвеченных;
+  - HDR: 302 804 / 307 200 непустых, 0 пересвеченных;
   - camera-relative 16 км (terrain-only, тени включены) — 0 изменённых
     пикселей;
   - дефолтный sRGB space path после vegetation-shadow кадров побайтово baseline.
