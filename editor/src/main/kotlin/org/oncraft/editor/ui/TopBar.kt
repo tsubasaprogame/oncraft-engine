@@ -52,6 +52,16 @@ fun EditorTopBar(
     sourceMode: EditorSourceMode,
     sourceStatus: EditorSourceStatus,
     dirtyCount: Int,
+    sceneDirty: Boolean,
+    editing: Boolean,
+    sceneEditable: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    canSave: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onSave: () -> Unit,
+    onRevert: () -> Unit,
     transport: TransportState,
     buildState: BuildState,
     onSceneSelected: (String) -> Unit,
@@ -81,10 +91,23 @@ fun EditorTopBar(
                 scene = scene,
                 catalog = catalog,
                 dirtyCount = dirtyCount,
+                sceneDirty = sceneDirty,
                 onSceneSelected = onSceneSelected,
             )
             SourceSwitch(mode = sourceMode, onSelected = onSourceSelected)
-            PrototypeBadge(status = sourceStatus)
+            PrototypeBadge(status = sourceStatus, sceneEditable = sceneEditable)
+            if (editing) {
+                EditToolbar(
+                    canUndo = canUndo,
+                    canRedo = canRedo,
+                    canSave = canSave,
+                    canRevert = sceneDirty,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
+                    onSave = onSave,
+                    onRevert = onRevert,
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (sourceMode != EditorSourceMode.DEMO) LiveStatusChip(status = sourceStatus)
             TransportGroup(transport = transport, onTransport = onTransport)
@@ -128,6 +151,7 @@ private fun SceneIdentity(
     scene: EditorScene,
     catalog: List<EditorScene>,
     dirtyCount: Int,
+    sceneDirty: Boolean,
     onSceneSelected: (String) -> Unit,
 ) {
     val colors = editorColors
@@ -143,7 +167,16 @@ private fun SceneIdentity(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (dirtyCount > 0) {
+            if (sceneDirty) {
+                Text(
+                    "*",
+                    color = colors.warn,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("dirty-marker"),
+                )
+            }
+            if (dirtyCount > 0 || sceneDirty) {
                 Text(
                     "MODIFIED",
                     color = colors.warn,
@@ -246,7 +279,7 @@ private fun SourceSwitch(
 }
 
 @Composable
-private fun PrototypeBadge(status: EditorSourceStatus) {
+private fun PrototypeBadge(status: EditorSourceStatus, sceneEditable: Boolean) {
     val colors = editorColors
     val tint = when (status.mode) {
         EditorSourceMode.DEMO -> colors.warn
@@ -260,7 +293,8 @@ private fun PrototypeBadge(status: EditorSourceStatus) {
     val label = when (status.mode) {
         EditorSourceMode.DEMO -> "PROTOTYPE · DEMO DATA"
         EditorSourceMode.SCENE -> when (status.connection) {
-            EditorConnectionState.CONNECTED -> "SCENE · READ-ONLY"
+            EditorConnectionState.CONNECTED ->
+                if (sceneEditable) "SCENE · EDITABLE" else "SCENE · READ-ONLY"
             EditorConnectionState.CONNECTING -> "SCENE · LOADING"
             EditorConnectionState.ERROR -> "SCENE · ERROR"
             else -> "SCENE · OFFLINE"
@@ -313,6 +347,59 @@ private fun LiveStatusChip(status: EditorSourceStatus) {
                 maxLines = 1,
             )
         }
+    }
+}
+
+@Composable
+private fun EditToolbar(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    canSave: Boolean,
+    canRevert: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onSave: () -> Unit,
+    onRevert: () -> Unit,
+) {
+    val colors = editorColors
+    Row(
+        Modifier
+            .height(26.dp)
+            .border(1.dp, colors.line)
+            .background(colors.panel3)
+            .testTag("edit-toolbar"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EditAction("Undo", "undo edit", canUndo, colors.muted, onUndo)
+        EditAction("Redo", "redo edit", canRedo, colors.muted, onRedo)
+        Box(Modifier.width(1.dp).height(16.dp).background(colors.line))
+        EditAction("Save", "save scene", canSave, colors.accent2, onSave)
+        EditAction("Revert", "revert scene", canRevert, colors.warn, onRevert)
+    }
+}
+
+@Composable
+private fun EditAction(
+    label: String,
+    description: String,
+    enabled: Boolean,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val colors = editorColors
+    Box(
+        Modifier
+            .fillMaxHeight()
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (enabled) tint else colors.faint.copy(alpha = 0.55f),
+            fontSize = 8.sp,
+        )
     }
 }
 

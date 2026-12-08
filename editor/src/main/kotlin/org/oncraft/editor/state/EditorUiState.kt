@@ -5,6 +5,12 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.oncraft.editor.data.SceneDocumentMapper
+import org.oncraft.editor.edit.SceneEditCommand
+import org.oncraft.editor.edit.SceneEditOutcome
+import org.oncraft.editor.edit.SceneEditSession
+import org.oncraft.editor.edit.SceneSaveOutcome
+import org.oncraft.editor.edit.TransformChannel
 import org.oncraft.editor.model.AssetCategory
 import org.oncraft.editor.model.BuildState
 import org.oncraft.editor.model.CameraMode
@@ -18,6 +24,8 @@ import org.oncraft.editor.model.SplatLayer
 import org.oncraft.editor.model.ToggleSetting
 import org.oncraft.editor.model.TransportState
 import org.oncraft.editor.model.ViewportTool
+import org.oncraft.scene.model.ScenePropertyValue
+import org.oncraft.scene.model.SceneVector3
 
 /**
  * Observable UI state for the editor shell.
@@ -82,6 +90,28 @@ class EditorUiState(initialScene: EditorScene) {
     var dirtyKeys by mutableStateOf<Set<String>>(emptySet())
         private set
 
+    /**
+     * Copy-on-write SCENE editing. Null for DEMO and LIVE snapshots, both of
+     * which stay local/read-only respectively.
+     */
+    var editSession by mutableStateOf<SceneEditSession?>(null)
+        private set
+
+    /** Last rejected edit or save message; cleared by a successful operation. */
+    var editError by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Observable counter bumped whenever the immutable document snapshot is
+     * remapped. Inspector composables read this value so a document-only change
+     * (undo/redo/save) cannot be skipped as an unchanged parameter set.
+     */
+    var editRevision by mutableStateOf(0L)
+        private set
+
+    private var editMapper: SceneDocumentMapper? = null
+    private var editSourceLabel: String = scene.file
+
     val console = mutableStateListOf(*scene.console.toTypedArray())
 
     private val numberOverrides = mutableStateMapOf<String, Float>()
@@ -92,6 +122,21 @@ class EditorUiState(initialScene: EditorScene) {
     val selectedNode: SceneNode? get() = selectedNodeId?.let(scene::node)
 
     val dirtyCount: Int get() = dirtyKeys.size
+
+    /** True when the SCENE edit session has unsaved changes. */
+    val sceneDirty: Boolean get() = editSession?.dirty == true
+
+    /** Writable SCENE fields are editable only for a non-bundled document. */
+    val sceneEditable: Boolean get() = editSession?.editable == true
+
+    val canUndoEdit: Boolean get() = editSession?.canUndo == true
+
+    val canRedoEdit: Boolean get() = editSession?.canRedo == true
+
+    val canSaveScene: Boolean get() = editSession?.let { it.editable && it.saveEnabled && it.dirty } == true
+
+    /** Explanation shown next to a disabled Save action. */
+    val saveBlockedReason: String? get() = editSession?.saveBlockedReason
 
     private val numberFields: List<NumberField>
         get() = buildList {
@@ -229,9 +274,124 @@ class EditorUiState(initialScene: EditorScene) {
     }
 
     fun setNodeVisible(node: SceneNode, value: Boolean) {
+        editSession?.let { session ->
+            if (session.editable) {
+                applyEdit(session.execute(SceneEditCommand.SetEntityActive(node.id, value)))
+            }
+            return
+        }
         if (!editable) return
         nodeVisibility[node.id] = value
         markDirty("visibility.${node.id}")
+    }
+
+    // === SCENE editing ===
+
+    /**
+     * Attach the immutable document session that backs SCENE mode. The session
+     * owns the only mutable document state; this UI state mirrors it into the
+     * read-only [EditorScene] snapshot the shell renders.
+     */
+    fun attachSceneEditSession(
+        session: SceneEditSession,
+        mapper: SceneDocumentMapper,
+        sourceLabel: String,
+    ) {
+        editSession = session
+        editMapper = mapper
+        editSourceLabel = sourceLabel
+        editError = null
+        syncEditedScene()
+    }
+
+    fun setTransform(entityId: String, channel: TransformChannel, value: SceneVector3) {
+        val session = editSession ?: return
+        applyEdit(session.execute(SceneEditCommand.SetTransform(entityId, channel, value)))
+    }
+
+    fun setProperty(
+        entityId: String,
+        componentId: String,
+        propertyName: String,
+        value: ScenePropertyValue,
+    ) {
+        val session = editSession ?: return
+        applyEdit(
+            session.execute(
+                SceneEditCommand.SetProperty(entityId, componentId, propertyName, value),
+            ),
+        )
+    }
+
+    fun renameEntity(entityId: String, name: String) {
+        val session = editSession ?: return
+        applyEdit(session.execute(SceneEditCommand.RenameEntity(entityId, name)))
+    }
+
+    fun setEntityActive(entityId: String, active: Boolean) {
+        val session = editSession ?: return
+        applyEdit(session.execute(SceneEditCommand.SetEntityActive(entityId, active)))
+    }
+
+    fun undoEdit() {
+        val session = editSession ?: return
+        applyEdit(session.undo())
+    }
+
+    fun redoEdit() {
+        val session = editSession ?: return
+        applyEdit(session.redo())
+    }
+
+    fun revertScene() {
+        val session = editSession ?: return
+        applyEdit(session.revertAll())
+    }
+
+    fun saveScene() {
+        val session = editSession ?: return
+        when (val outcome = session.save()) {
+            is SceneSaveOutcome.Saved -> {
+                editError = null
+                syncEditedScene()
+                appendConsole(
+                    ConsoleLevel.INFO,
+                    "scene saved — ${outcome.path.fileName} · ${session.document.entities.size} entities",
+                )
+            }
+
+            is SceneSaveOutcome.Failed -> editError = outcome.error.message
+        }
+    }
+
+    /** Surface a local parse error (for example a non-numeric text field). */
+    fun reportEditError(message: String) {
+        editError = message
+    }
+
+    fun clearEditError() {
+        editError = null
+    }
+
+    private fun applyEdit(outcome: SceneEditOutcome) {
+        when (outcome) {
+            is SceneEditOutcome.Applied -> {
+                editError = null
+                syncEditedScene()
+            }
+
+            is SceneEditOutcome.Rejected -> editError = outcome.error.message
+        }
+    }
+
+    private fun syncEditedScene() {
+        val session = editSession ?: return
+        val next = (editMapper ?: SceneDocumentMapper()).map(session.document, editSourceLabel)
+        scene = next
+        if (next.node(selectedNodeId ?: "") == null) {
+            selectedNodeId = next.nodes.firstOrNull()?.id
+        }
+        editRevision = session.revision
     }
 
     fun resetDemoValues() {

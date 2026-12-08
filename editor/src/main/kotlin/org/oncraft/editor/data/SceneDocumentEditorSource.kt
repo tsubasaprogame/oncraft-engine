@@ -83,6 +83,12 @@ class SceneDocumentEditorSource(
         )
     }
 
+    private data class LoadedScene(
+        val document: SceneDocument,
+        val path: Path?,
+        val readOnlyReason: String?,
+    )
+
     private fun load() {
         try {
             when (val result = loadDocument()) {
@@ -96,9 +102,20 @@ class SceneDocumentEditorSource(
         }
     }
 
-    private fun loadDocument(): Result<SceneDocument> {
-        val path = scenePath ?: bundledScenePath()
-        if (path != null) return service.load(path)
+    private fun loadDocument(): Result<LoadedScene> {
+        // An explicitly configured path is the only potentially writable scene.
+        scenePath?.let { explicit ->
+            return service.load(explicit).map { document ->
+                LoadedScene(document, explicit, readOnlyReason = null)
+            }
+        }
+
+        val bundled = bundledScenePath()
+        if (bundled != null) {
+            return service.load(bundled).map { document ->
+                LoadedScene(document, path = null, readOnlyReason = BUNDLED_READ_ONLY_REASON)
+            }
+        }
 
         // Packaged jars have no file path for a classpath resource. Decode the
         // bundled text instead of extracting a temporary file (no writes).
@@ -108,24 +125,33 @@ class SceneDocumentEditorSource(
                     "Bundled scene not found: $bundledResource",
                 ),
             )
-        return service.decode(text)
+        return service.decode(text).map { document ->
+            LoadedScene(document, path = null, readOnlyReason = BUNDLED_READ_ONLY_REASON)
+        }
     }
 
-    private fun publish(document: SceneDocument) {
+    private fun publish(loaded: LoadedScene) {
         if (!running.get()) return
+        val document = loaded.document
         val scene = mapper.map(document, label)
+        val editable = loaded.readOnlyReason == null
         _state.value = EditorSourceState(
             status = EditorSourceStatus(
                 mode = EditorSourceMode.SCENE,
                 connection = EditorConnectionState.CONNECTED,
-                detail = "scene ${document.id} · ${document.entities.size} entities · read-only",
+                detail = "scene ${document.id} · ${document.entities.size} entities · " +
+                    if (editable) "editable" else "read-only",
             ),
             scene = scene,
+            document = document,
+            documentPath = loaded.path,
+            readOnlyReason = loaded.readOnlyReason,
         )
         log(
             ConsoleLevel.INFO,
             "scene loaded — ${document.name.ifBlank { document.id }} · " +
-                "${document.entities.size} entities · $label",
+                "${document.entities.size} entities · $label" +
+                if (editable) " · editable" else " · read-only",
         )
     }
 
@@ -167,6 +193,10 @@ class SceneDocumentEditorSource(
 
     companion object {
         const val DEFAULT_SCENE_RESOURCE: String = "scenes/verdant-basin.scene.json"
+
+        /** Shown wherever Save is disabled for the bundled resource. */
+        const val BUNDLED_READ_ONLY_REASON: String =
+            "bundled classpath scene is read-only — open a scene file to save"
 
         private const val STOP_JOIN_MILLIS = 500L
 

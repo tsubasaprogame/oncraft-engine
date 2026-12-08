@@ -1,9 +1,12 @@
 # :editor — Compose Desktop engine editor shell
 
-Read-only first slice of the engine editor described in `docs/ENGINE-PROGRAM.md`
+First editing slice of the engine editor described in `docs/ENGINE-PROGRAM.md`
 (workstream I). It ports the approved layout from
 `ui-web/prototypes/engine-editor-v1.html` to Compose Desktop using the B8 dark
 visual language. B8 itself and `:ui-desktop` are untouched.
+
+DEMO stays local, SCENE edits are copy-on-write with undo/redo and an atomic
+save to an explicitly configured scene file, and LIVE stays strictly read-only.
 
 Run:
 
@@ -25,9 +28,15 @@ Run:
   overlay shows snapshot sequence/tick/counts. This is not a GPU viewport.
 - Right: inspector with Properties / Render stats tabs. Scene selections show
   the entity's reflection-derived property rows (label, value, group) plus the
-  scene-document identity; live selections show live ship/body properties; live
-  snapshot identity is shown separately. Terrain/material/GPU fields that the
-  document or render contract does not carry render as `—`.
+  scene-document identity. When the scene was loaded from a writable file the
+  rows become editors (numeric fields, vector axes, toggles, enums/selects,
+  entity name). Enter or focus loss commits one undoable command, Escape
+  reverts the field, and rejected values appear on a dedicated error line.
+  Live selections stay read-only. Terrain/material/GPU fields that the document
+  or render contract does not carry render as `—`.
+- Editing chrome: `*` dirty marker, Undo/Redo buttons (`Ctrl+Z`, `Ctrl+Y` /
+  `Ctrl+Shift+Z`), Save and Revert. Save is disabled with the reason shown when
+  the bundled classpath scene or a non-writable path is loaded.
 - Bottom: asset browser (category filter, selection) and console. The asset
   browser remains demo/static because there is no live asset index yet.
 
@@ -42,8 +51,16 @@ Run:
   lives at `editor/src/main/resources/scenes/verdant-basin.scene.json`; the
   `oncraft.editor.scene` system property or environment variable can point at
   another `.scene.json`. Entity trees, node visibility, and reflection-driven
-  property rows are mapped read-only. Load errors set
+  property rows are mapped from the immutable document. Load errors set
   `EditorConnectionState.ERROR` and are logged, never thrown at the UI.
+- `SceneEditSession` owns every mutation of a SCENE document. Commands validate
+  through reflection descriptors and `SceneValidator`; copy-on-write preserves
+  entity order and never mutates the previous document. History is bounded to
+  100 entries and tracks a dirty flag/revision. The source itself still has no
+  save API: only the session calls `SceneDocumentService.save(...)`, which uses
+  `<name>.tmp` plus `ATOMIC_MOVE` when the loaded path is a real writable file.
+  The bundled classpath scene is read-only: edits and save are rejected before
+  any file is written and the disabled reason is visible in the inspector.
 - `LiveEditorSource` consumes the versioned render contract (`RenderSnapshot`
   and `RenderSnapshotDelta`) over loopback TCP, port `4747` by default
   (`-Doncraft.render.port` overrides it). One daemon worker owns the socket;
@@ -54,7 +71,8 @@ Run:
   wgpu backend or a real viewport.
 - The live socket is opened read-only: only the input stream is used. The
   editor sends no commands, no full-snapshot requests and no scene writes.
-  Scene-document loading also never writes: there is no save API on the source.
+  Scene editing never touches the live source and LIVE mode exposes no edit
+  controls.
 
 Note: `RenderTcpServer` is a single-client transport, so connecting the editor
 to a bridge that is already serving the game renderer replaces that client.
@@ -68,7 +86,10 @@ sliders, reset, asset selection/filter, console clear, unknown-value rendering,
 live status/tree/inspector values, demo↔live switching and protocol errors in
 the console. Scene-source tests cover the bundled document, tree/property
 mapping, selection, defaults, unknown values, error states and the
-no-write/no-save contract.
+no-write/no-save contract. Edit tests cover command apply/undo/redo/revert,
+bounded history, descriptor validation, copy-on-write identity, atomic save
+round-trip, bundled read-only refusal, and Compose editing with dirty marker,
+save enablement and keyboard shortcuts.
 
 Source tests cover snapshot-to-scene mapping with null unknowns, snapshot plus
 delta updates, reconnect after a dropped feed, read-only socket behaviour,
@@ -76,7 +97,7 @@ clean shutdown and the demo source.
 
 ## Next step
 
-Add editing commands with undo/redo on top of the scene document model, then a
-real editor viewport (editor renderer or offscreen target). The read-only
-contract — unknowns render as `—`, sources never write, live reconnects are
-honest — must stay intact.
+Wire a live editor viewport (editor renderer or offscreen target) that reflects
+the edited document, or build prefab/scene composition on top of the command
+model. The contract — unknowns render as `—`, live stays read-only, saves are
+atomic only to real files — must stay intact.

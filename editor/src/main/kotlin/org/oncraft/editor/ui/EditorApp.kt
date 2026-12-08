@@ -1,6 +1,7 @@
 package org.oncraft.editor.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +41,8 @@ import org.oncraft.editor.data.EditorSourceMode
 import org.oncraft.editor.data.EditorSourceState
 import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.data.SceneDocumentEditorSource
+import org.oncraft.editor.data.SceneDocumentMapper
+import org.oncraft.editor.edit.SceneEditSession
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.state.EditorUiState
 
@@ -83,6 +95,7 @@ fun EditorApp(
     val resolvedSceneSource = remember(sceneSource) {
         sceneSource ?: SceneDocumentEditorSource()
     }
+    val sceneDocumentMapper = remember { SceneDocumentMapper() }
     val placeholderScene = remember(initialScene) {
         EditorScenes.unboundScene.copy(
             id = "scene-unbound",
@@ -117,6 +130,23 @@ fun EditorApp(
     val loadedScene = sceneState.scene
     LaunchedEffect(loadedScene) {
         loadedScene?.let(sceneUiState::applyScene)
+    }
+    val loadedDocument = sceneState.document
+    val loadedDocumentPath = sceneState.documentPath
+    val loadedReadOnlyReason = sceneState.readOnlyReason
+    LaunchedEffect(loadedDocument, loadedDocumentPath, loadedReadOnlyReason) {
+        if (loadedDocument != null) {
+            sceneUiState.attachSceneEditSession(
+                session = SceneEditSession(
+                    initialDocument = loadedDocument,
+                    path = loadedDocumentPath,
+                    readOnlyReason = loadedReadOnlyReason,
+                ),
+                mapper = sceneDocumentMapper,
+                sourceLabel = loadedScene?.file
+                    ?: SceneDocumentEditorSource.DEFAULT_SCENE_RESOURCE,
+            )
+        }
     }
     val state = when (mode) {
         EditorSourceMode.DEMO -> demoUiState
@@ -171,14 +201,62 @@ fun EditorApp(
         }
     }
 
+    // Observe the edit-session revision so save (which can leave the mapped
+    // snapshot structurally equal) still refreshes the dirty marker and tools.
+    @Suppress("UNUSED_VARIABLE")
+    val editRevision = state.editRevision
+    val editFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { editFocus.requestFocus() }
+    }
     EditorTheme {
-        Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .focusRequester(editFocus)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown || !state.sceneEditable) {
+                        false
+                    } else {
+                        val ctrl = event.isCtrlPressed
+                        when {
+                            ctrl && event.key == Key.Z && !event.isShiftPressed -> {
+                                state.undoEdit()
+                                true
+                            }
+
+                            ctrl && event.key == Key.Y -> {
+                                state.redoEdit()
+                                true
+                            }
+
+                            ctrl && event.isShiftPressed && event.key == Key.Z -> {
+                                state.redoEdit()
+                                true
+                            }
+
+                            else -> false
+                        }
+                    }
+                },
+        ) {
             EditorTopBar(
                 scene = state.scene,
                 catalog = if (mode == EditorSourceMode.DEMO) catalog else listOf(state.scene),
                 sourceMode = mode,
                 sourceStatus = sourceStatus,
                 dirtyCount = state.dirtyCount,
+                sceneDirty = state.sceneDirty,
+                editing = state.editSession != null,
+                sceneEditable = state.sceneEditable,
+                canUndo = state.canUndoEdit,
+                canRedo = state.canRedoEdit,
+                canSave = state.canSaveScene,
+                onUndo = state::undoEdit,
+                onRedo = state::redoEdit,
+                onSave = state::saveScene,
+                onRevert = state::revertScene,
                 transport = state.transport,
                 buildState = state.buildState,
                 onSceneSelected = demoSource::select,

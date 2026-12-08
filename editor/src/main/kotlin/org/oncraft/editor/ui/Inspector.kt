@@ -17,7 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -25,15 +30,28 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +59,8 @@ import kotlin.math.roundToInt
 import org.oncraft.editor.data.EditorConnectionState
 import org.oncraft.editor.data.EditorSourceMode
 import org.oncraft.editor.data.EditorSourceStatus
+import org.oncraft.editor.edit.SceneEditSession
+import org.oncraft.editor.edit.TransformChannel
 import org.oncraft.editor.model.ConsoleLevel
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.model.InspectorTab
@@ -50,6 +70,13 @@ import org.oncraft.editor.model.SceneNode
 import org.oncraft.editor.model.SplatLayer
 import org.oncraft.editor.model.ToggleSetting
 import org.oncraft.editor.state.EditorUiState
+import org.oncraft.scene.model.SceneEntity
+import org.oncraft.scene.model.ScenePropertyValue
+import org.oncraft.scene.model.SceneValueType
+import org.oncraft.scene.model.SceneVector3
+import org.oncraft.scene.reflection.BuiltInSceneDescriptors
+import org.oncraft.scene.reflection.InspectorField
+import org.oncraft.scene.reflection.ScenePropertyDescriptor
 
 @Composable
 fun InspectorPanel(
@@ -59,6 +86,8 @@ fun InspectorPanel(
     modifier: Modifier = Modifier,
 ) {
     val colors = editorColors
+    @Suppress("UNUSED_VARIABLE")
+    val editRevision = state.editRevision
     Column(
         modifier
             .fillMaxHeight()
@@ -67,8 +96,9 @@ fun InspectorPanel(
     ) {
         PanelHead("Inspector", if (state.selectedNode != null) "1 selection" else "—")
         InspectorTabs(state)
-        DemoBanner(scene, sourceStatus)
+        DemoBanner(scene, sourceStatus, state.sceneEditable)
         SelectionNotice(state)
+        EditErrorLine(state)
         when (state.inspectorTab) {
             InspectorTab.PROPERTIES -> PropertiesTab(scene, state, sourceStatus, Modifier.weight(1f))
             InspectorTab.RENDER_STATS -> RenderStatsTab(scene, sourceStatus, Modifier.weight(1f))
@@ -113,7 +143,11 @@ private fun InspectorTabs(state: EditorUiState) {
 }
 
 @Composable
-private fun DemoBanner(scene: EditorScene, status: EditorSourceStatus) {
+private fun DemoBanner(
+    scene: EditorScene,
+    status: EditorSourceStatus,
+    sceneEditable: Boolean,
+) {
     val colors = editorColors
     val demo = status.mode == EditorSourceMode.DEMO
     val tint = if (demo) colors.warn else colors.accent
@@ -130,7 +164,7 @@ private fun DemoBanner(scene: EditorScene, status: EditorSourceStatus) {
         Text(
             when (status.mode) {
                 EditorSourceMode.DEMO -> "PROTOTYPE"
-                EditorSourceMode.SCENE -> "SCENE · READ-ONLY"
+                EditorSourceMode.SCENE -> if (sceneEditable) "SCENE · EDITABLE" else "SCENE · READ-ONLY"
                 EditorSourceMode.LIVE -> "LIVE · READ-ONLY"
             },
             color = tint,
@@ -143,7 +177,11 @@ private fun DemoBanner(scene: EditorScene, status: EditorSourceStatus) {
                 demo -> "demo data — not bound to FlightSession"
                 status.mode == EditorSourceMode.SCENE ->
                     if (status.connection == EditorConnectionState.CONNECTED) {
-                        "versioned scene document — unavailable values render as —"
+                        if (sceneEditable) {
+                            "versioned scene document — edits are undoable"
+                        } else {
+                            "versioned scene document — unavailable values render as —"
+                        }
                     } else {
                         "${status.detail} — unavailable values render as —"
                     }
@@ -184,6 +222,30 @@ private fun SelectionNotice(state: EditorUiState) {
 }
 
 @Composable
+private fun EditErrorLine(state: EditorUiState) {
+    val colors = editorColors
+    val error = state.editError ?: return
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.danger.copy(alpha = 0.08f))
+            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .testTag("edit-error"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        StatusDot(colors.danger)
+        Text(
+            error,
+            color = colors.danger,
+            fontSize = 7.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun PropertiesTab(
     scene: EditorScene,
     state: EditorUiState,
@@ -198,8 +260,12 @@ private fun PropertiesTab(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 2.dp),
     ) {
-        EntityHead(scene, state.selectedNode, sourceStatus.mode)
+        EntityHead(scene, state, state.selectedNode, sourceStatus.mode)
         when {
+            state.sceneEditable -> {
+                EditableSceneFields(state)
+                SceneDocumentSummary(scene)
+            }
             sceneDocument -> {
                 SceneNodeProperties(state.selectedNode)
                 SceneDocumentSummary(scene)
@@ -271,8 +337,15 @@ private fun PropertiesTab(
 }
 
 @Composable
-private fun EntityHead(scene: EditorScene, node: SceneNode?, mode: EditorSourceMode) {
+private fun EntityHead(
+    scene: EditorScene,
+    state: EditorUiState,
+    node: SceneNode?,
+    mode: EditorSourceMode,
+) {
     val colors = editorColors
+    val session = state.editSession
+    val editableEntity = node?.let { session?.entity(it.id) }?.takeIf { state.sceneEditable }
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -293,14 +366,27 @@ private fun EntityHead(scene: EditorScene, node: SceneNode?, mode: EditorSourceM
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    node?.name ?: "Scene",
-                    color = colors.ink,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("entity-name"),
-                )
+                if (editableEntity != null) {
+                    CommitTextField(
+                        value = editableEntity.name,
+                        enabled = true,
+                        testTag = "entity-name-field",
+                        description = "entity name",
+                        textColor = colors.ink,
+                        fontSize = 12f,
+                        width = 150.dp,
+                        onCommit = { state.renameEntity(editableEntity.id, it) },
+                    )
+                } else {
+                    Text(
+                        node?.name ?: "Scene",
+                        color = colors.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("entity-name"),
+                    )
+                }
                 Text(
                     when (mode) {
                         EditorSourceMode.DEMO -> "demo"
@@ -322,6 +408,19 @@ private fun EntityHead(scene: EditorScene, node: SceneNode?, mode: EditorSourceM
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        if (editableEntity != null) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text("active", color = colors.faint, fontSize = 6.5.sp)
+                Switch(
+                    checked = editableEntity.active,
+                    onCheckedChange = { state.setEntityActive(editableEntity.id, it) },
+                    colors = editorSwitchColors(),
+                    modifier = Modifier
+                        .semantics { contentDescription = "entity-active" }
+                        .testTag("entity-active"),
+                )
+            }
+        }
     }
 }
 
@@ -338,6 +437,461 @@ private fun entityType(node: SceneNode?, scene: EditorScene): String {
         NodeKind.DATA -> "Data component · ${node.type}"
         NodeKind.SCENE -> "Scene root · read-only"
     }
+}
+
+/**
+ * Editable reflection fields for the selected SCENE entity.
+ *
+ * The session is the only writer; every committed field becomes exactly one
+ * command. Read-only descriptors (for example the derived terrain chunk count)
+ * stay as plain values.
+ */
+@Composable
+private fun EditableSceneFields(state: EditorUiState) {
+    val colors = editorColors
+    // Observe the document revision: the session itself is not Compose state.
+    @Suppress("UNUSED_VARIABLE")
+    val revision = state.editRevision
+    val session = state.editSession ?: return
+    val entity = state.selectedNodeId?.let(session::entity) ?: return
+    val knownIds = session.inspector.components().map { it.id }.toSet()
+
+    SectionHeader("Entity", "reflection metadata")
+    session.inspector.components()
+        .filter { descriptor -> descriptor.id == BuiltInSceneDescriptors.TRANSFORM || entity.components.containsKey(descriptor.id) }
+        .forEach { component ->
+            SectionHeader(component.displayName, component.id)
+            session.inspector.fields(component.id)
+                .filter { it.readable }
+                .forEach { field -> EditableFieldRow(session, state, entity, field) }
+        }
+
+    val pluginComponents = entity.components.keys.filter { it !in knownIds }.sorted()
+    if (pluginComponents.isNotEmpty()) {
+        SectionHeader("Plugin components", "no descriptors")
+        pluginComponents.forEach { componentId ->
+            Text(componentId, color = colors.muted, fontSize = 8.sp)
+            StatGrid(
+                entity.components.getValue(componentId).properties.toSortedMap().map { (name, value) ->
+                    name to displayValue(value, null)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditableFieldRow(
+    session: SceneEditSession,
+    state: EditorUiState,
+    entity: SceneEntity,
+    field: InspectorField,
+) {
+    val colors = editorColors
+    val value = session.currentValue(entity.id, field.componentId, field.name)
+    val editable = field.writable && state.sceneEditable
+
+    when {
+        field.enumValues.isNotEmpty() -> EditableSelectField(state, entity, field, value, editable)
+        field.type == SceneValueType.BOOL -> Row(
+            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(field.label, color = colors.muted, fontSize = 8.5.sp, modifier = Modifier.weight(1f))
+            if (value == null) {
+                Text("—", color = colors.faint, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp)
+            }
+            Switch(
+                checked = value?.boolean == true,
+                onCheckedChange = { checked ->
+                    state.setProperty(
+                        entity.id,
+                        field.componentId,
+                        field.name,
+                        ScenePropertyValue.boolean(checked),
+                    )
+                },
+                enabled = editable && value != null,
+                colors = editorSwitchColors(),
+                modifier = Modifier
+                    .semantics { contentDescription = "toggle:${field.componentId}.${field.name}" }
+                    .testTag("field:${field.componentId}.${field.name}"),
+            )
+        }
+
+        field.type == SceneValueType.VECTOR3 -> EditableVectorField(state, entity, field, value, editable)
+        field.type == SceneValueType.FLOAT || field.type == SceneValueType.INT ->
+            EditableNumberField(state, entity, field, value, editable)
+        field.type == SceneValueType.STRING -> Row(
+            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(field.label, color = colors.muted, fontSize = 8.5.sp, modifier = Modifier.weight(1f))
+            if (editable && value != null) {
+                CommitTextField(
+                    value = value.text.orEmpty(),
+                    enabled = true,
+                    testTag = "field:${field.componentId}.${field.name}",
+                    description = "field:${field.componentId}.${field.name}",
+                    textColor = colors.ink,
+                    fontSize = 8.5f,
+                    onCommit = { text ->
+                        state.setProperty(
+                            entity.id,
+                            field.componentId,
+                            field.name,
+                            ScenePropertyValue.string(text),
+                        )
+                    },
+                )
+            } else {
+                Text(
+                    displayValue(value, field.descriptor) ?: "—",
+                    color = if (value != null) colors.ink else colors.faint,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 8.5.sp,
+                )
+            }
+        }
+
+        else -> ReadOnlyFieldRow(field, value)
+    }
+}
+
+@Composable
+private fun EditableNumberField(
+    state: EditorUiState,
+    entity: SceneEntity,
+    field: InspectorField,
+    value: ScenePropertyValue?,
+    editable: Boolean,
+) {
+    val colors = editorColors
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(field.label, color = colors.muted, fontSize = 8.5.sp, modifier = Modifier.weight(1f))
+        if (editable && value != null) {
+            CommitTextField(
+                value = numberText(value.number),
+                enabled = true,
+                testTag = "field:${field.componentId}.${field.name}",
+                description = "field:${field.componentId}.${field.name}",
+                textColor = colors.ink,
+                fontSize = 8.5f,
+                onCommit = { raw -> commitNumber(state, entity.id, field, raw) },
+            )
+        } else {
+            Text(
+                displayValue(value, field.descriptor) ?: "—",
+                color = if (value != null) colors.ink else colors.faint,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 8.5.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditableVectorField(
+    state: EditorUiState,
+    entity: SceneEntity,
+    field: InspectorField,
+    value: ScenePropertyValue?,
+    editable: Boolean,
+) {
+    val colors = editorColors
+    val vector = value?.vector
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(field.label, color = colors.muted, fontSize = 8.5.sp)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (vector == null) {
+                Text("—", color = colors.faint, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp)
+            } else {
+                listOf("x" to vector.x, "y" to vector.y, "z" to vector.z).forEach { (axis, axisValue) ->
+                    Column(Modifier.weight(1f)) {
+                        Text(axis.uppercase(), color = colors.faint, fontSize = 6.5.sp)
+                        if (editable) {
+                            CommitTextField(
+                                value = numberText(axisValue),
+                                enabled = true,
+                                testTag = "field:${field.componentId}.${field.name}.$axis",
+                                description = "field:${field.componentId}.${field.name}.$axis",
+                                textColor = colors.ink,
+                                fontSize = 8.5f,
+                                onCommit = { raw ->
+                                    commitVectorAxis(
+                                        state,
+                                        entity.id,
+                                        field,
+                                        vector,
+                                        axis,
+                                        raw,
+                                    )
+                                },
+                            )
+                        } else {
+                            Text(
+                                numberText(axisValue),
+                                color = colors.ink,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 8.5.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditableSelectField(
+    state: EditorUiState,
+    entity: SceneEntity,
+    field: InspectorField,
+    value: ScenePropertyValue?,
+    editable: Boolean,
+) {
+    val colors = editorColors
+    var open by remember { mutableStateOf(false) }
+    val current = enumText(field.type, value)
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(field.label, color = colors.muted, fontSize = 8.5.sp, modifier = Modifier.weight(1f))
+        Box {
+            Row(
+                Modifier
+                    .border(1.dp, colors.line)
+                    .background(colors.panel3)
+                    .clickable(enabled = editable && value != null) { open = true }
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .semantics { contentDescription = "select:${field.componentId}.${field.name}" }
+                    .testTag("field:${field.componentId}.${field.name}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    current ?: "—",
+                    color = if (current != null) colors.ink else colors.faint,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 8.5.sp,
+                )
+                GlyphIcon(Glyph.CHEVRON_DOWN, colors.faint, size = 8.dp)
+            }
+            DropdownMenu(
+                expanded = open,
+                onDismissRequest = { open = false },
+                modifier = Modifier.background(colors.panel),
+            ) {
+                field.enumValues.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option, color = colors.ink, fontSize = 9.sp) },
+                        onClick = {
+                            open = false
+                            commitEnum(state, entity.id, field, option)
+                        },
+                        modifier = Modifier.testTag("option:${field.componentId}.${field.name}:$option"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadOnlyFieldRow(field: InspectorField, value: ScenePropertyValue?) {
+    val colors = editorColors
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(field.label, color = colors.faint, fontSize = 8.5.sp, modifier = Modifier.weight(1f))
+        Text(
+            displayValue(value, field.descriptor) ?: "—",
+            color = if (value != null) colors.muted else colors.faint,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 8.5.sp,
+        )
+    }
+}
+
+private fun commitNumber(
+    state: EditorUiState,
+    entityId: String,
+    field: InspectorField,
+    raw: String,
+) {
+    val text = raw.trim()
+    if (field.type == SceneValueType.INT) {
+        val parsed = text.toIntOrNull()
+        if (parsed == null) {
+            state.reportEditError("${field.label} must be an integer")
+            return
+        }
+        state.setProperty(entityId, field.componentId, field.name, ScenePropertyValue.integer(parsed))
+    } else {
+        val parsed = text.toDoubleOrNull()
+        if (parsed == null || !parsed.isFinite()) {
+            state.reportEditError("${field.label} must be a finite number")
+            return
+        }
+        state.setProperty(entityId, field.componentId, field.name, ScenePropertyValue.float(parsed))
+    }
+}
+
+private fun commitVectorAxis(
+    state: EditorUiState,
+    entityId: String,
+    field: InspectorField,
+    current: SceneVector3,
+    axis: String,
+    raw: String,
+) {
+    val parsed = raw.trim().toDoubleOrNull()
+    if (parsed == null || !parsed.isFinite()) {
+        state.reportEditError("${field.label}.$axis must be a finite number")
+        return
+    }
+    val vector = when (axis) {
+        "x" -> current.copy(x = parsed)
+        "y" -> current.copy(y = parsed)
+        else -> current.copy(z = parsed)
+    }
+    state.setProperty(
+        entityId,
+        field.componentId,
+        field.name,
+        ScenePropertyValue.vector(vector),
+    )
+}
+
+private fun commitEnum(
+    state: EditorUiState,
+    entityId: String,
+    field: InspectorField,
+    option: String,
+) {
+    val property = when (field.type) {
+        SceneValueType.INT -> option.toIntOrNull()?.let(ScenePropertyValue::integer)
+        SceneValueType.FLOAT -> option.toDoubleOrNull()?.let(ScenePropertyValue::float)
+        SceneValueType.ENUM -> ScenePropertyValue.enumValue(option)
+        else -> ScenePropertyValue.string(option)
+    }
+    if (property == null) {
+        state.reportEditError("${field.label} has an invalid option '$option'")
+        return
+    }
+    state.setProperty(entityId, field.componentId, field.name, property)
+}
+
+private fun enumText(type: SceneValueType, value: ScenePropertyValue?): String? = when (type) {
+    SceneValueType.INT -> value?.integer?.toString()
+    SceneValueType.FLOAT -> value?.number?.let(::numberText)
+    SceneValueType.ENUM, SceneValueType.STRING -> value?.text
+    else -> null
+}
+
+private fun numberText(value: Double?): String {
+    if (value == null || !value.isFinite()) return "—"
+    if (value == 0.0) return "0"
+    return java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+}
+
+private fun displayValue(value: ScenePropertyValue?, descriptor: ScenePropertyDescriptor?): String? {
+    if (value == null || !value.isValid()) return null
+    val unit = descriptor?.unit.orEmpty()
+    return when (value.type) {
+        SceneValueType.FLOAT -> value.number?.let(::numberText)?.plus(unit)
+        SceneValueType.INT -> value.integer?.let { "$it$unit" }
+        SceneValueType.BOOL -> value.boolean?.let { if (it) "true" else "false" }
+        SceneValueType.STRING, SceneValueType.ENUM -> value.text
+        SceneValueType.VECTOR3 -> value.vector?.let { vector ->
+            "(${numberText(vector.x)}, ${numberText(vector.y)}, ${numberText(vector.z)})"
+        }
+        SceneValueType.ASSET -> value.assetRef?.let { ref ->
+            ref.custom?.takeIf { it.isNotBlank() } ?: ref.standard?.takeIf { it.isNotBlank() }
+        }
+    }
+}
+
+@Composable
+private fun CommitTextField(
+    value: String,
+    enabled: Boolean,
+    testTag: String,
+    description: String,
+    textColor: Color,
+    fontSize: Float,
+    width: androidx.compose.ui.unit.Dp = 86.dp,
+    onCommit: (String) -> Unit,
+) {
+    val colors = editorColors
+    var text by remember(value) { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+
+    fun commit() {
+        if (text != value) onCommit(text)
+    }
+
+    BasicTextField(
+        value = text,
+        onValueChange = { if (enabled) text = it },
+        enabled = enabled,
+        singleLine = true,
+        textStyle = TextStyle(color = textColor, fontSize = fontSize.sp),
+        cursorBrush = SolidColor(colors.accent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { commit() }),
+        modifier = Modifier
+            .width(width)
+            .testTag(testTag)
+            .semantics { contentDescription = description }
+            .onFocusChanged { focusState ->
+                if (focused && !focusState.isFocused) commit()
+                focused = focusState.isFocused
+            }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.Enter, Key.NumPadEnter -> {
+                        commit()
+                        true
+                    }
+
+                    Key.Escape -> {
+                        text = value
+                        true
+                    }
+
+                    else -> false
+                }
+            },
+        decorationBox = { inner ->
+            Box(
+                Modifier
+                    .background(colors.panel3)
+                    .border(1.dp, if (focused) colors.accent.copy(alpha = 0.6f) else colors.lineSoft)
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+            ) {
+                if (text.isEmpty()) {
+                    Text("—", color = colors.faint, fontSize = fontSize.sp)
+                }
+                inner()
+            }
+        },
+    )
 }
 
 @Composable
@@ -656,23 +1210,31 @@ private fun BudgetBar(label: String, value: String, fraction: Float?) {
 @Composable
 private fun InspectorFooter(state: EditorUiState, status: EditorSourceStatus) {
     val colors = editorColors
+    val session = state.editSession
     ThinDivider()
     Row(
         Modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .height(if (session != null && !session.editable) 40.dp else 32.dp)
             .background(colors.panel)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             when {
+                session != null && session.editable &&
+                    state.sceneDirty -> "Scene edits · unsaved (rev ${session.revision})"
+                session != null && session.editable -> "Scene edits · saved"
+                session != null && session.saveBlockedReason != null ->
+                    "Save disabled — ${session.saveBlockedReason}"
                 state.editable -> "Local demo changes: ${state.dirtyCount}"
                 status.mode == EditorSourceMode.SCENE -> "Read-only scene document"
                 else -> "Read-only live values"
             },
-            color = colors.muted,
+            color = if (session != null && session.saveBlockedReason != null) colors.warn else colors.muted,
             fontSize = 8.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("dirty-state"),
         )
         Spacer(Modifier.weight(1f))
