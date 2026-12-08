@@ -403,6 +403,66 @@ private static final long serialVersionUID = 0L;
     return result == null ? org.oncraft.render.schema.v2.RenderMessageType.UNRECOGNIZED : result;
   }
 
+  public static final int RENDER_ORIGIN_FIELD_NUMBER = 100;
+  private org.oncraft.render.schema.v2.RenderOrigin renderOrigin_;
+  /**
+   * <pre>
+   * v1 additive floating-origin fields. `space_unit` is optional so an absent
+   * v1 value stays absent rather than becoming 0.0 on the wire.
+   * </pre>
+   *
+   * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+   * @return Whether the renderOrigin field is set.
+   */
+  @java.lang.Override
+  public boolean hasRenderOrigin() {
+    return ((bitField0_ & 0x00000020) != 0);
+  }
+  /**
+   * <pre>
+   * v1 additive floating-origin fields. `space_unit` is optional so an absent
+   * v1 value stays absent rather than becoming 0.0 on the wire.
+   * </pre>
+   *
+   * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+   * @return The renderOrigin.
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderOrigin getRenderOrigin() {
+    return renderOrigin_ == null ? org.oncraft.render.schema.v2.RenderOrigin.getDefaultInstance() : renderOrigin_;
+  }
+  /**
+   * <pre>
+   * v1 additive floating-origin fields. `space_unit` is optional so an absent
+   * v1 value stays absent rather than becoming 0.0 on the wire.
+   * </pre>
+   *
+   * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderOriginOrBuilder getRenderOriginOrBuilder() {
+    return renderOrigin_ == null ? org.oncraft.render.schema.v2.RenderOrigin.getDefaultInstance() : renderOrigin_;
+  }
+
+  public static final int SPACE_UNIT_FIELD_NUMBER = 101;
+  private double spaceUnit_ = 0D;
+  /**
+   * <code>optional double space_unit = 101;</code>
+   * @return Whether the spaceUnit field is set.
+   */
+  @java.lang.Override
+  public boolean hasSpaceUnit() {
+    return ((bitField0_ & 0x00000040) != 0);
+  }
+  /**
+   * <code>optional double space_unit = 101;</code>
+   * @return The spaceUnit.
+   */
+  @java.lang.Override
+  public double getSpaceUnit() {
+    return spaceUnit_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -455,6 +515,12 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000010) != 0)) {
       output.writeEnum(13, type_);
+    }
+    if (((bitField0_ & 0x00000020) != 0)) {
+      output.writeMessage(100, getRenderOrigin());
+    }
+    if (((bitField0_ & 0x00000040) != 0)) {
+      output.writeDouble(101, spaceUnit_);
     }
     getUnknownFields().writeTo(output);
   }
@@ -516,6 +582,14 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeEnumSize(13, type_);
     }
+    if (((bitField0_ & 0x00000020) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(100, getRenderOrigin());
+    }
+    if (((bitField0_ & 0x00000040) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeDoubleSize(101, spaceUnit_);
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -569,6 +643,17 @@ private static final long serialVersionUID = 0L;
     if (hasType() != other.hasType()) return false;
     if (hasType()) {
       if (type_ != other.type_) return false;
+    }
+    if (hasRenderOrigin() != other.hasRenderOrigin()) return false;
+    if (hasRenderOrigin()) {
+      if (!getRenderOrigin()
+          .equals(other.getRenderOrigin())) return false;
+    }
+    if (hasSpaceUnit() != other.hasSpaceUnit()) return false;
+    if (hasSpaceUnit()) {
+      if (java.lang.Double.doubleToLongBits(getSpaceUnit())
+          != java.lang.Double.doubleToLongBits(
+              other.getSpaceUnit())) return false;
     }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
@@ -624,6 +709,15 @@ private static final long serialVersionUID = 0L;
     if (hasType()) {
       hash = (37 * hash) + TYPE_FIELD_NUMBER;
       hash = (53 * hash) + type_;
+    }
+    if (hasRenderOrigin()) {
+      hash = (37 * hash) + RENDER_ORIGIN_FIELD_NUMBER;
+      hash = (53 * hash) + getRenderOrigin().hashCode();
+    }
+    if (hasSpaceUnit()) {
+      hash = (37 * hash) + SPACE_UNIT_FIELD_NUMBER;
+      hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+          java.lang.Double.doubleToLongBits(getSpaceUnit()));
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -762,6 +856,7 @@ private static final long serialVersionUID = 0L;
         getInteractionFieldBuilder();
         getJumpPointsFieldBuilder();
         getStarFieldBuilder();
+        getRenderOriginFieldBuilder();
       }
     }
     @java.lang.Override
@@ -815,6 +910,12 @@ private static final long serialVersionUID = 0L;
         starBuilder_ = null;
       }
       type_ = 0;
+      renderOrigin_ = null;
+      if (renderOriginBuilder_ != null) {
+        renderOriginBuilder_.dispose();
+        renderOriginBuilder_ = null;
+      }
+      spaceUnit_ = 0D;
       return this;
     }
 
@@ -922,6 +1023,16 @@ private static final long serialVersionUID = 0L;
       if (((from_bitField0_ & 0x00001000) != 0)) {
         result.type_ = type_;
         to_bitField0_ |= 0x00000010;
+      }
+      if (((from_bitField0_ & 0x00002000) != 0)) {
+        result.renderOrigin_ = renderOriginBuilder_ == null
+            ? renderOrigin_
+            : renderOriginBuilder_.build();
+        to_bitField0_ |= 0x00000020;
+      }
+      if (((from_bitField0_ & 0x00004000) != 0)) {
+        result.spaceUnit_ = spaceUnit_;
+        to_bitField0_ |= 0x00000040;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -1080,6 +1191,12 @@ private static final long serialVersionUID = 0L;
       if (other.hasType()) {
         setType(other.getType());
       }
+      if (other.hasRenderOrigin()) {
+        mergeRenderOrigin(other.getRenderOrigin());
+      }
+      if (other.hasSpaceUnit()) {
+        setSpaceUnit(other.getSpaceUnit());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1203,6 +1320,18 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00001000;
               break;
             } // case 104
+            case 802: {
+              input.readMessage(
+                  getRenderOriginFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00002000;
+              break;
+            } // case 802
+            case 809: {
+              spaceUnit_ = input.readDouble();
+              bitField0_ |= 0x00004000;
+              break;
+            } // case 809
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -2731,6 +2860,212 @@ private static final long serialVersionUID = 0L;
     public Builder clearType() {
       bitField0_ = (bitField0_ & ~0x00001000);
       type_ = 0;
+      onChanged();
+      return this;
+    }
+
+    private org.oncraft.render.schema.v2.RenderOrigin renderOrigin_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderOrigin, org.oncraft.render.schema.v2.RenderOrigin.Builder, org.oncraft.render.schema.v2.RenderOriginOrBuilder> renderOriginBuilder_;
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     * @return Whether the renderOrigin field is set.
+     */
+    public boolean hasRenderOrigin() {
+      return ((bitField0_ & 0x00002000) != 0);
+    }
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     * @return The renderOrigin.
+     */
+    public org.oncraft.render.schema.v2.RenderOrigin getRenderOrigin() {
+      if (renderOriginBuilder_ == null) {
+        return renderOrigin_ == null ? org.oncraft.render.schema.v2.RenderOrigin.getDefaultInstance() : renderOrigin_;
+      } else {
+        return renderOriginBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     */
+    public Builder setRenderOrigin(org.oncraft.render.schema.v2.RenderOrigin value) {
+      if (renderOriginBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        renderOrigin_ = value;
+      } else {
+        renderOriginBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00002000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     */
+    public Builder setRenderOrigin(
+        org.oncraft.render.schema.v2.RenderOrigin.Builder builderForValue) {
+      if (renderOriginBuilder_ == null) {
+        renderOrigin_ = builderForValue.build();
+      } else {
+        renderOriginBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00002000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     */
+    public Builder mergeRenderOrigin(org.oncraft.render.schema.v2.RenderOrigin value) {
+      if (renderOriginBuilder_ == null) {
+        if (((bitField0_ & 0x00002000) != 0) &&
+          renderOrigin_ != null &&
+          renderOrigin_ != org.oncraft.render.schema.v2.RenderOrigin.getDefaultInstance()) {
+          getRenderOriginBuilder().mergeFrom(value);
+        } else {
+          renderOrigin_ = value;
+        }
+      } else {
+        renderOriginBuilder_.mergeFrom(value);
+      }
+      if (renderOrigin_ != null) {
+        bitField0_ |= 0x00002000;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     */
+    public Builder clearRenderOrigin() {
+      bitField0_ = (bitField0_ & ~0x00002000);
+      renderOrigin_ = null;
+      if (renderOriginBuilder_ != null) {
+        renderOriginBuilder_.dispose();
+        renderOriginBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderOrigin.Builder getRenderOriginBuilder() {
+      bitField0_ |= 0x00002000;
+      onChanged();
+      return getRenderOriginFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderOriginOrBuilder getRenderOriginOrBuilder() {
+      if (renderOriginBuilder_ != null) {
+        return renderOriginBuilder_.getMessageOrBuilder();
+      } else {
+        return renderOrigin_ == null ?
+            org.oncraft.render.schema.v2.RenderOrigin.getDefaultInstance() : renderOrigin_;
+      }
+    }
+    /**
+     * <pre>
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * </pre>
+     *
+     * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderOrigin, org.oncraft.render.schema.v2.RenderOrigin.Builder, org.oncraft.render.schema.v2.RenderOriginOrBuilder> 
+        getRenderOriginFieldBuilder() {
+      if (renderOriginBuilder_ == null) {
+        renderOriginBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            org.oncraft.render.schema.v2.RenderOrigin, org.oncraft.render.schema.v2.RenderOrigin.Builder, org.oncraft.render.schema.v2.RenderOriginOrBuilder>(
+                getRenderOrigin(),
+                getParentForChildren(),
+                isClean());
+        renderOrigin_ = null;
+      }
+      return renderOriginBuilder_;
+    }
+
+    private double spaceUnit_ ;
+    /**
+     * <code>optional double space_unit = 101;</code>
+     * @return Whether the spaceUnit field is set.
+     */
+    @java.lang.Override
+    public boolean hasSpaceUnit() {
+      return ((bitField0_ & 0x00004000) != 0);
+    }
+    /**
+     * <code>optional double space_unit = 101;</code>
+     * @return The spaceUnit.
+     */
+    @java.lang.Override
+    public double getSpaceUnit() {
+      return spaceUnit_;
+    }
+    /**
+     * <code>optional double space_unit = 101;</code>
+     * @param value The spaceUnit to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSpaceUnit(double value) {
+
+      spaceUnit_ = value;
+      bitField0_ |= 0x00004000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>optional double space_unit = 101;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSpaceUnit() {
+      bitField0_ = (bitField0_ & ~0x00004000);
+      spaceUnit_ = 0D;
       onChanged();
       return this;
     }

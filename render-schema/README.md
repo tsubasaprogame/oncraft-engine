@@ -220,9 +220,9 @@ payload := protobuf RenderEnvelope (schema_version = 2)
 * No negotiation, default flip or automatic capability-based switch. JSON
   remains the default in both implementations.
 * No asset/resource channel and no compression or checksum.
-* `RenderSnapshot.renderOrigin` / `spaceUnit` are additive v1 DTO fields that
-  are not part of the v2 proto message; they are dropped by the binary
-  transport mapping (JSON mode keeps them).
+* `RenderSnapshot.renderOrigin` / `spaceUnit` are carried in the v2 additive
+  range (`render_origin = 100`, optional `space_unit = 101`) so binary
+  transport preserves absent-vs-zero semantics.
 * The nested message `schemaVersion` stays at the v1 DTO value (1); only the
   envelope writer sets 2. A missing nested value decodes as 2.
 * No performance measurement of protobuf encoding versus the JSON Lines path

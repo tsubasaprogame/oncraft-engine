@@ -1,8 +1,8 @@
 //! Schema v2 binary codec, envelope conversion and cross-language fixture.
 
 use oncraft_protocol::messages::{
-    RenderCommandKind, RenderMessageType, RenderServerMessage, RenderShipDelta, RenderSnapshot,
-    RenderSnapshotDelta,
+    RenderCommandKind, RenderMessageType, RenderOrigin, RenderServerMessage, RenderShipDelta,
+    RenderSnapshot, RenderSnapshotDelta,
 };
 use oncraft_protocol::v2;
 use oncraft_protocol::{
@@ -68,6 +68,15 @@ fn golden_kotlin_fixture_decodes_and_agrees_on_key_fields() {
             .reputation
             .get("traders")
     );
+    assert_eq!(
+        Some(RenderOrigin {
+            x: 1024.0,
+            y: -512.0,
+            z: 0.125,
+        }),
+        snapshot.render_origin
+    );
+    assert_eq!(Some(1000.0), snapshot.space_unit);
 
     // The committed JSON source is the canonical protobuf JSON of the same
     // envelope.
@@ -77,6 +86,8 @@ fn golden_kotlin_fixture_decodes_and_agrees_on_key_fields() {
     let snapshot_json = snapshot_from(&from_json);
     assert_eq!(snapshot.system_id, snapshot_json.system_id);
     assert_eq!(snapshot.bodies.len(), snapshot_json.bodies.len());
+    assert_eq!(snapshot.render_origin, snapshot_json.render_origin);
+    assert_eq!(snapshot.space_unit, snapshot_json.space_unit);
 }
 
 #[test]
@@ -91,8 +102,34 @@ fn snapshot_round_trips_through_envelope() {
     let snapshot = snapshot_from(&decoded);
 
     assert_eq!(original, snapshot);
+    // The fixture has no floating origin: absent stays absent, not zero.
+    assert_eq!(None, snapshot.render_origin);
+    assert_eq!(None, snapshot.space_unit);
     // The nested v1 DTO value is preserved; only the envelope is schema 2.
     assert_eq!(1, snapshot.schema_version);
+}
+
+#[test]
+fn snapshot_render_origin_and_space_unit_survive_binary_transport() {
+    let mut original = fixture_snapshot();
+    original.render_origin = Some(RenderOrigin {
+        x: 1024.0,
+        y: -512.0,
+        z: 0.125,
+    });
+    original.space_unit = Some(1000.0);
+
+    let envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(original.clone())).unwrap();
+    let decoded = decode_frame(&encode_envelope_frame(&envelope).unwrap()).unwrap();
+    let snapshot = snapshot_from(&decoded);
+
+    assert_eq!(original, snapshot);
+    assert_eq!(Some(1000.0), snapshot.space_unit);
+    let origin = snapshot.render_origin.expect("render origin");
+    assert_eq!(1024.0, origin.x);
+    assert_eq!(-512.0, origin.y);
+    assert_eq!(0.125, origin.z);
 }
 
 #[test]

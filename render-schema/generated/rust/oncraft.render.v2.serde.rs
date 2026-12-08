@@ -4025,6 +4025,141 @@ impl<'de> serde::Deserialize<'de> for RenderModuleState {
         deserializer.deserialize_struct("oncraft.render.v2.RenderModuleState", FIELDS, GeneratedVisitor)
     }
 }
+impl serde::Serialize for RenderOrigin {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if self.x != 0. {
+            len += 1;
+        }
+        if self.y != 0. {
+            len += 1;
+        }
+        if self.z != 0. {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderOrigin", len)?;
+        if self.x != 0. {
+            struct_ser.serialize_field("x", &self.x)?;
+        }
+        if self.y != 0. {
+            struct_ser.serialize_field("y", &self.y)?;
+        }
+        if self.z != 0. {
+            struct_ser.serialize_field("z", &self.z)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderOrigin {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "x",
+            "y",
+            "z",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            X,
+            Y,
+            Z,
+            __SkipField__,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "x" => Ok(GeneratedField::X),
+                            "y" => Ok(GeneratedField::Y),
+                            "z" => Ok(GeneratedField::Z),
+                            _ => Ok(GeneratedField::__SkipField__),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = RenderOrigin;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct oncraft.render.v2.RenderOrigin")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<RenderOrigin, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut x__ = None;
+                let mut y__ = None;
+                let mut z__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::X => {
+                            if x__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("x"));
+                            }
+                            x__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::Y => {
+                            if y__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("y"));
+                            }
+                            y__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::Z => {
+                            if z__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("z"));
+                            }
+                            z__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::__SkipField__ => {
+                            let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RenderOrigin {
+                    x: x__.unwrap_or_default(),
+                    y: y__.unwrap_or_default(),
+                    z: z__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("oncraft.render.v2.RenderOrigin", FIELDS, GeneratedVisitor)
+    }
+}
 impl serde::Serialize for RenderPlayer {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -5471,6 +5606,12 @@ impl serde::Serialize for RenderSnapshot {
         if self.r#type.is_some() {
             len += 1;
         }
+        if self.render_origin.is_some() {
+            len += 1;
+        }
+        if self.space_unit.is_some() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderSnapshot", len)?;
         if self.schema_version != 0 {
             struct_ser.serialize_field("schemaVersion", &self.schema_version)?;
@@ -5519,6 +5660,12 @@ impl serde::Serialize for RenderSnapshot {
                 .map_err(|_| serde::ser::Error::custom(format!("Invalid variant {}", *v)))?;
             struct_ser.serialize_field("type", &v)?;
         }
+        if let Some(v) = self.render_origin.as_ref() {
+            struct_ser.serialize_field("renderOrigin", v)?;
+        }
+        if let Some(v) = self.space_unit.as_ref() {
+            struct_ser.serialize_field("spaceUnit", v)?;
+        }
         struct_ser.end()
     }
 }
@@ -5546,6 +5693,10 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
             "jumpPoints",
             "star",
             "type",
+            "render_origin",
+            "renderOrigin",
+            "space_unit",
+            "spaceUnit",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -5563,6 +5714,8 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
             JumpPoints,
             Star,
             Type,
+            RenderOrigin,
+            SpaceUnit,
             __SkipField__,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
@@ -5598,6 +5751,8 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                             "jumpPoints" | "jump_points" => Ok(GeneratedField::JumpPoints),
                             "star" => Ok(GeneratedField::Star),
                             "type" => Ok(GeneratedField::Type),
+                            "renderOrigin" | "render_origin" => Ok(GeneratedField::RenderOrigin),
+                            "spaceUnit" | "space_unit" => Ok(GeneratedField::SpaceUnit),
                             _ => Ok(GeneratedField::__SkipField__),
                         }
                     }
@@ -5630,6 +5785,8 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                 let mut jump_points__ = None;
                 let mut star__ = None;
                 let mut r#type__ = None;
+                let mut render_origin__ = None;
+                let mut space_unit__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::SchemaVersion => {
@@ -5716,6 +5873,20 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                             }
                             r#type__ = map_.next_value::<::std::option::Option<RenderMessageType>>()?.map(|x| x as i32);
                         }
+                        GeneratedField::RenderOrigin => {
+                            if render_origin__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("renderOrigin"));
+                            }
+                            render_origin__ = map_.next_value()?;
+                        }
+                        GeneratedField::SpaceUnit => {
+                            if space_unit__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("spaceUnit"));
+                            }
+                            space_unit__ = 
+                                map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
+                            ;
+                        }
                         GeneratedField::__SkipField__ => {
                             let _ = map_.next_value::<serde::de::IgnoredAny>()?;
                         }
@@ -5735,6 +5906,8 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                     jump_points: jump_points__.unwrap_or_default(),
                     star: star__,
                     r#type: r#type__,
+                    render_origin: render_origin__,
+                    space_unit: space_unit__,
                 })
             }
         }

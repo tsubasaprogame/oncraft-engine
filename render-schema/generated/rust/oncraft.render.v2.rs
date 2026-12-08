@@ -6,6 +6,18 @@ pub struct RenderPoint {
     #[prost(float, tag = "2")]
     pub y: f32,
 }
+/// Optional floating render origin in world units (f64), carried from the v1
+/// additive snapshot field so binary transport does not drop camera-relative
+/// rendering.
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct RenderOrigin {
+    #[prost(double, tag = "1")]
+    pub x: f64,
+    #[prost(double, tag = "2")]
+    pub y: f64,
+    #[prost(double, tag = "3")]
+    pub z: f64,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderModuleState {
     #[prost(int32, tag = "1")]
@@ -465,6 +477,12 @@ pub struct RenderSnapshot {
     /// SNAPSHOT for a snapshot, matching v1's default.
     #[prost(enumeration = "RenderMessageType", optional, tag = "13")]
     pub r#type: ::core::option::Option<i32>,
+    /// v1 additive floating-origin fields. `space_unit` is optional so an absent
+    /// v1 value stays absent rather than becoming 0.0 on the wire.
+    #[prost(message, optional, tag = "100")]
+    pub render_origin: ::core::option::Option<RenderOrigin>,
+    #[prost(double, optional, tag = "101")]
+    pub space_unit: ::core::option::Option<f64>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderCommand {

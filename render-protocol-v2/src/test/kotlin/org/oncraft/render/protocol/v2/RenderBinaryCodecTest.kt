@@ -6,6 +6,7 @@ import org.oncraft.render.api.RenderChoice
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderJson
+import org.oncraft.render.api.RenderOrigin
 import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.render.api.RenderSnapshotDelta
@@ -60,6 +61,24 @@ class RenderBinaryCodecTest {
         // Writers keep the v1 DTO value; the envelope carries schema 2.
         assertEquals(1, decoded.schemaVersion)
         assertEquals(original.type, decoded.type)
+        assertNull(decoded.renderOrigin)
+        assertNull(decoded.spaceUnit)
+    }
+
+    @Test
+    fun `snapshot render origin and space unit survive binary transport`() {
+        val original = snapshot().copy(
+            renderOrigin = RenderOrigin(1024.0, -512.0, 0.125),
+            spaceUnit = 1000.0,
+        )
+
+        val decoded = roundTrip(original)
+
+        assertEquals(original.renderOrigin, decoded.renderOrigin)
+        assertEquals(1024.0, decoded.renderOrigin!!.x)
+        assertEquals(-512.0, decoded.renderOrigin!!.y)
+        assertEquals(0.125, decoded.renderOrigin!!.z)
+        assertEquals(1000.0, decoded.spaceUnit)
     }
 
     @Test
@@ -239,7 +258,12 @@ class RenderBinaryCodecTest {
 
     @Test
     fun `golden cross-language fixture is deterministic`() {
-        val original = snapshot()
+        // Include the additive v1 floating-origin fields so the cross-language
+        // fixture guards them too.
+        val original = snapshot().copy(
+            renderOrigin = RenderOrigin(1024.0, -512.0, 0.125),
+            spaceUnit = 1000.0,
+        )
         val envelope = RenderBinaryCodec.snapshotEnvelope(original)
         val frame = RenderBinaryFrame.encode(envelope.toByteArray())
         val canonicalJson = RenderBinaryCodec.canonicalEnvelopeJson(envelope) + "\n"
@@ -264,6 +288,8 @@ class RenderBinaryCodecTest {
         assertEquals("sol", decoded.systemId)
         assertEquals(11, decoded.bodies.size)
         assertEquals(200, decoded.ships.single().maxHullHp)
+        assertEquals(RenderOrigin(1024.0, -512.0, 0.125), decoded.renderOrigin)
+        assertEquals(1000.0, decoded.spaceUnit)
     }
 
     @Test

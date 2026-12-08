@@ -211,4 +211,45 @@ public interface RenderSnapshotOrBuilder extends
    * @return The type.
    */
   org.oncraft.render.schema.v2.RenderMessageType getType();
+
+  /**
+   * <pre>
+   * v1 additive floating-origin fields. `space_unit` is optional so an absent
+   * v1 value stays absent rather than becoming 0.0 on the wire.
+   * </pre>
+   *
+   * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+   * @return Whether the renderOrigin field is set.
+   */
+  boolean hasRenderOrigin();
+  /**
+   * <pre>
+   * v1 additive floating-origin fields. `space_unit` is optional so an absent
+   * v1 value stays absent rather than becoming 0.0 on the wire.
+   * </pre>
+   *
+   * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+   * @return The renderOrigin.
+   */
+  org.oncraft.render.schema.v2.RenderOrigin getRenderOrigin();
+  /**
+   * <pre>
+   * v1 additive floating-origin fields. `space_unit` is optional so an absent
+   * v1 value stays absent rather than becoming 0.0 on the wire.
+   * </pre>
+   *
+   * <code>.oncraft.render.v2.RenderOrigin render_origin = 100;</code>
+   */
+  org.oncraft.render.schema.v2.RenderOriginOrBuilder getRenderOriginOrBuilder();
+
+  /**
+   * <code>optional double space_unit = 101;</code>
+   * @return Whether the spaceUnit field is set.
+   */
+  boolean hasSpaceUnit();
+  /**
+   * <code>optional double space_unit = 101;</code>
+   * @return The spaceUnit.
+   */
+  double getSpaceUnit();
 }
