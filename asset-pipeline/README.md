@@ -17,6 +17,7 @@ Content-hash импорт cooked-ассетов, кэш, watcher, PNG importer �
 | `AssetPipeline` | фасад: `importAll()`, `pollChanges()`, `hotReload()`, `close()` |
 | `PngImporter` | проверка PNG через ImageIO и копирование в `<sha256>.png` без перекодирования |
 | `Sha256` | SHA-256 файла/байтов для контент-адресации |
+| `AssetIdRules` | стабильные id: непустая UTF-8 строка ≤ `0xFFFF` байт, порядок — беззнаковые байты |
 | `AssetPackWriter` | сборка `OCPK` v1 из явного списка байтов |
 | `AssetPackReader` | валидация заголовка/индекса и ленивое чтение payload'ов |
 | `AssetPackCooker` | manifest + cooked root → пак |
@@ -71,6 +72,10 @@ AssetPackReader.open(Path.of("build/assets.ocpk")).use { pack ->
   выход offset/length за файл и несовпадение хэша отклоняются;
 - запись атомарная: tmp-файл рядом + move с заменой.
 
+`AssetIdRules` — единственные правила логического id для writer'а: непустая
+строка не длиннее `0xFFFF` UTF-8 байт, сортировка по беззнаковым байтам. Те же
+ограничения использует Rust `AssetId`; Kotlin не дублирует runtime-registry.
+
 `AssetPackReader` при открытии читает только заголовок и индекс. Payload
 читается из `FileChannel` по `payloadOffset`, поэтому остальные записи не
 загружаются. `AssetPackReader.fromBytes` использует тот же парсер для тестов и
@@ -105,19 +110,26 @@ payloadOffset. Это удобно для ревью и для Rust-тестов
 
 Исходники: `asset-pipeline/src/test/fixtures/asset-pack/`.
 
-Пересобрать пак Kotlin-writer'ом:
+Пересобрать оба пака Kotlin-writer'ом:
 
 ```powershell
-.\gradlew.bat :asset-pipeline:generateAssetPackFixture
+.\gradlew.bat :asset-pipeline:generateAssetPackFixtures
 ```
 
-Задача обновляет:
+Задачи обновляют:
 
 - `render-client-rs/crates/oncraft-asset/tests/fixtures/asset-pack-v1.ocpk`
-- `render-client-rs/crates/oncraft-asset/tests/fixtures/asset-pack-v1.json`
+- `.../asset-pack-v1.json`
+- `.../asset-pack-large-v1.ocpk` (второй manifest с 12 KiB `data/noise.bin`)
+- `.../asset-pack-large-v1.json`
 
-Rust-крейт `oncraft-asset` читает тот же файл, проверяет хэши и отдаёт
-payload'ы заимствованными срезами. Отдельный wgpu-тест в
+Отдельные задачи: `:asset-pipeline:generateAssetPackFixture` и
+`:asset-pipeline:generateAssetPackLargeFixture`.
+
+Rust-крейт `oncraft-asset` читает те же файлы, проверяет хэши и отдаёт
+payload'ы заимствованными срезами либо позиционными чтениями
+`FileAssetPack::read_at`. Registry-тесты проверяют handles/refcount'ы,
+поколения, reload/unload, LRU и статистику; отдельный wgpu-тест в
 `oncraft-wgpu-renderer/tests/asset_pack_upload.rs` загружает PNG из пака в
 текстуру.
 

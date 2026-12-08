@@ -7,6 +7,8 @@
 
 - Kotlin writer/reader: `:asset-pipeline`, `org.oncraft.asset.pipeline`.
 - Rust reader: `oncraft-asset` в `render-client-rs/crates/oncraft-asset`.
+- Rust runtime: `AssetId`, `AssetHandle`, `AssetStore`, `FileAssetPack` в том же
+  крейте.
 - Cross-language fixture: `render-client-rs/crates/oncraft-asset/tests/fixtures/`.
 - Исходники fixture: `asset-pipeline/src/test/fixtures/asset-pack/`.
 
@@ -109,7 +111,8 @@ Reader обязан отклонить:
 - несовпадение SHA-256 при чтении payload.
 
 Заголовок и индекс проверяются при открытии. Payload и его хэш — лениво:
-`AssetPackReader.payload(...)` / `AssetPack::payload(...)`. Полная проверка —
+`AssetPackReader.payload(...)`, `AssetPack::payload(...)` или
+`FileAssetPack::payload(...)` / `AssetStore::load(...)`. Полная проверка —
 `verifyHashes()` / `verify_hashes()`.
 
 ## 4. Kotlin API (`:asset-pipeline`)
@@ -141,13 +144,21 @@ writer.write(Path.of("build/assets.ocpk"))
 - `AssetPackDescription` / `AssetPackJson` — sidecar JSON с размерами, хэшами,
   kind, sourcePath, metadata и payloadOffset.
 - `AssetPackCookCli` — offline CLI; Gradle-задача
-  `:asset-pipeline:generateAssetPackFixture` пересобирает committed fixture.
+  `:asset-pipeline:generateAssetPackFixtures` пересобирает committed fixtures.
 
 Маппинг manifest → pack: `TEXTURE→TEXTURE`, `MODEL→MODEL`, `SOUND→AUDIO`,
 `DATA→RAW`. `UNKNOWN` cooker отклоняет, чтобы не выпустить пак с неверным
 типом.
 
+`AssetIdRules` фиксирует runtime-правила стабильного id: непустая строка не
+длиннее `0xFFFF` UTF-8 байт, сравнение — беззнаковые UTF-8 байты. Writer
+использует те же правила, поэтому id из Kotlin и Rust сортируются одинаково.
+Kotlin не дублирует runtime-registry: handles, refcount'ы и LRU живут только в
+Rust-клиенте.
+
 ## 5. Rust API (`oncraft-asset`)
+
+### 5.1 Memory и file reader
 
 ```rust
 let bytes = oncraft_asset::read_file(std::path::Path::new("assets.ocpk"))?;
@@ -161,43 +172,113 @@ assert_eq!(0, entry.payload_offset() % oncraft_asset::PAYLOAD_ALIGNMENT);
 - `AssetPack::parse(&[u8])` валидирует заголовок и индекс.
 - `entries()`, `entry(id)`, `payload(id)`, `payload_of(entry)`,
   `verify_hashes()`.
-- `Entry` отдаёт `id`, `kind`, `byte_length`, `sha256`, `sha256_hex`,
-  `source_path`, `metadata`, `payload_offset`.
-- `read_file(path)` — единственная файловая операция; сам парсер работает с
-  буфером.
-- Крейт `#![forbid(unsafe_code)]`; SHA-256 реализован внутри, без crypto
-  зависимостей.
-- Payload возвращается заимствованным срезом входного буфера, без копирования
-  и без загрузки остальных записей.
+- `Entry` владеет id/source/metadata строками, поэтому индекс можно держать
+  без ссылки на весь файл. `id()`/`asset_id()`, `kind`, `byte_length`,
+  `sha256`, `sha256_hex`, `source_path`, `metadata`, `payload_offset`.
+- `read_file(path)` — прочитать весь пак в память.
+- Payload memory-reader'а возвращается заимствованным срезом входного буфера,
+  без копирования и без загрузки остальных записей.
+
+```rust
+let pack = oncraft_asset::FileAssetPack::open(std::path::Path::new("assets.ocpk"))?;
+let entry = pack.entry("data/noise").expect("entry");
+
+// Позиционные чтения: заголовок/индекс уже в памяти, payload — нет.
+let first = pack.read_at(entry.payload_offset(), 1024)?;
+let rest = pack.read_at(entry.payload_offset() + 1024, entry.byte_length() - 1024)?;
+// Целый payload читается и проверяется по SHA-256.
+let payload: Vec<u8> = pack.payload("data/noise")?;
+```
+
+- `FileAssetPack::open` читает только 64-байтовый заголовок и индекс.
+- `read_at(offset, length)` отклоняет диапазон за `fileSize` и короткий файл;
+  произвольные (не обязательно выровненные) диапазоны разрешены.
+- `payload`/`payload_of` читают одну запись и проверяют SHA-256; `open` хэши не
+  трогает.
+- Оба reader'а работают с одним и тем же валидатором индекса и одинаковыми
+  кодами ошибок.
+
+### 5.2 Handles, refcount'ы и LRU
+
+```rust
+use oncraft_asset::{AssetId, AssetStore};
+
+let mut store =
+    AssetStore::open_file_with_budget(std::path::Path::new("assets.ocpk"), 8 * 1024 * 1024)?;
+let id = AssetId::new("textures/earth")?;
+let handle = store.load(&id)?;            // refcount 1, generation 1
+let view = store.get(handle.clone())?;    // kind + &[u8]
+let shared = store.acquire(handle.clone())?;
+store.release(handle)?;
+store.release(shared)?;                   // refcount 0, payload остаётся в LRU
+let stats = store.stats();
+```
+
+- `AssetId` — стабильный логический id; `AssetHandle { id, generation }` —
+  сильный handle. Поля доступны через `id()` и `generation()`.
+- `load(id)` читает запись (или берёт закэшированные байты) и возвращает handle.
+  Повторный `load` при живом refcount'е делит поколение и увеличивает refcount;
+  `load` из нулевого refcount'а начинает новую эпоху и увеличивает поколение.
+- `acquire`/`release` меняют refcount. На нуле handle'ы этой эпохи мертвы:
+  `is_alive` = false, `get`/`acquire`/`release` возвращают `StaleHandle`.
+- `get(handle)` отдаёт `AssetView` (`id`, `generation`, `kind`, `bytes`);
+  `get_bytes` — только срез. View не продлевает refcount.
+- `unload(id)` разрешён только при refcount 0, выбрасывает байты и меняет
+  поколение. При живых handle'ах — `StoreError::InUse`.
+- `reload(id)` перечитывает payload с проверкой SHA-256, меняет поколение и
+  сбрасывает refcount; все прежние handle'ы становятся stale. Если чтение или
+  хэш не удались, состояние store не меняется.
+- LRU хранит payload-байты в пределах `byte_budget` (`DEFAULT_BYTE_BUDGET` =
+  64 MiB). Вытесняются только idle-записи (refcount 0), самые старые по
+  `last_used`; pinned-записи не вытесняются, поэтому resident-байты могут
+  временно превышать бюджет. `set_byte_budget` сразу применяет новый лимит.
+- `stats()` детерминирован: `entries`, `resident_bytes`, `handles`,
+  `hits`, `misses`, `evictions`, `reloads`, `unloads`. `hits`/`misses` считают
+  материализацию payload'а в `load`/`reload`.
+- Крейт `#![forbid(unsafe_code)]`; внешних зависимостей нет. Store рассчитан
+  на один поток (`&mut self` для владения), синхронизация — забота вызывающего
+  кода.
 
 ## 6. Fixture
 
 `asset-pipeline/src/test/fixtures/asset-pack/` содержит manifest и cooked
-файлы. `:asset-pipeline:generateAssetPackFixture` прогоняет их через Kotlin
+файлы. `:asset-pipeline:generateAssetPackFixtures` прогоняет их через Kotlin
 writer и обновляет:
 
 - `render-client-rs/crates/oncraft-asset/tests/fixtures/asset-pack-v1.ocpk`
 - `.../asset-pack-v1.json`
 
-Rust-тесты читают пак, сверяют `fileSha256`, каждую запись и payload'ы с
+Второй fixture (`manifest-large.json`) добавляет 12 KiB `data/noise.bin` и
+пишется тем же writer'ом:
+
+- `.../asset-pack-large-v1.ocpk`
+- `.../asset-pack-large-v1.json`
+
+Он нужен для streaming/LRU-тестов: payload заметно больше пака с четырьмя
+мелкими записями. Обе задачи можно запустить отдельно
+(`generateAssetPackFixture`, `generateAssetPackLargeFixture`).
+
+Rust-тесты читают паки, сверяют `fileSha256`, каждую запись и payload'ы с
 исходными cooked-файлами. `oncraft-wgpu-renderer/tests/asset_pack_upload.rs`
 декодирует PNG из пака и загружает его в wgpu (реальный adapter, иначе NOOP).
 
-## 7. Ограничения v1 и следующие шаги
+## 7. Ограничения и следующие шаги
 
-Сейчас формат намеренно простой:
-
-- нет сжатия (BC7/KTX2/BC6H появятся как отдельный importer и, возможно,
-  новое значение kind/metadata, без изменения контейнера);
-- нет handles/refcount и таблицы зависимостей во время выполнения;
-- нет streaming/chunked чтения: writer собирает пак в один буфер, Kotlin reader
-  возвращает `ByteArray` и ограничен `Int.MAX_VALUE` на payload;
-- нет hot reload: watcher обновляет manifest и cooked-артефакты, но пак
-  пересобирается отдельно;
-- нет версионирования отдельных записей: при несовместимом изменении формата
+- Нет сжатия: BC7/KTX2/BC6H должны появиться отдельным importer'ом и, возможно,
+  новым значением kind/metadata, без изменения контейнера.
+- Нет hot reload: `AssetStore::reload` перечитывает текущий источник и
+  инвалидирует handles, но watcher не подменяет открытый пак и не пересобирает
+  OCPK. Пересборка пака по manifest в watcher'е — отдельный шаг.
+- Нет GPU residency: store отдаёт байты, загрузка в текстуры/буферы остаётся у
+  renderer'а. `asset_pack_upload.rs` — smoke-тест этого перехода, а не
+  frame-graph.
+- Нет weak-handle'ов и потокобезопасного registry: модель сильная, один поток
+  владеет `&mut AssetStore`; `is_alive` — явная проверка.
+- Нет версионирования отдельных записей: при несовместимом изменении формата
   нужен `version = 2` и отдельная ветка reader'а, миграций v1 нет.
+- Kotlin reader по-прежнему возвращает `ByteArray` и ограничен `Int.MAX_VALUE`
+  на payload; streaming — только в Rust-клиенте.
 
-Следующий практический шаг — handles/refcount поверх reader'а и пересборка
-пака по manifest в watcher'е, затем streaming по payloadOffset без чтения
-всего файла. BC7/KTX2 должны остаться новым importer'ом и metadata, а не
-изменением базовой раскладки OCPK v1.
+Следующие практические шаги: hot reload пака с инвалидацией handles без
+перезапуска store, GPU residency-слой поверх `AssetStore`, затем KTX2/BC7 как
+новый importer и metadata.

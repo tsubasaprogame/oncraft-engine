@@ -104,16 +104,10 @@ class AssetPackWriter(entries: List<AssetPackInput>) {
         val seen = HashSet<String>()
         val prepared = ArrayList<PreparedEntry>(entries.size)
         for (entry in entries) {
-            if (entry.id.isEmpty()) {
-                throw AssetPackException("asset pack id must not be empty")
-            }
             if (!seen.add(entry.id)) {
                 throw AssetPackException("duplicate asset pack id '${entry.id}'")
             }
-            val idBytes = entry.id.toByteArray(StandardCharsets.UTF_8)
-            if (idBytes.size > 0xFFFF) {
-                throw AssetPackException("asset pack id is too long: ${idBytes.size} bytes")
-            }
+            val idBytes = AssetIdRules.requireValid(entry.id)
             val sourceBytes = entry.sourcePath?.toByteArray(StandardCharsets.UTF_8) ?: ByteArray(0)
             if (sourceBytes.size > 0xFFFF) {
                 throw AssetPackException("source path for '${entry.id}' is too long")

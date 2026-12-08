@@ -1,16 +1,32 @@
-//! Читатель детерминированного cooked-пака `OCPK` v1.
+//! Читатель детерминированного cooked-пака `OCPK` v1 и runtime-слой ассетов.
 //!
 //! Формат — один файл: 64-байтовый заголовок, отсортированный индекс и
-//! payload-блобы, выровненные на 64 байта. Крейт не использует `unsafe`,
-//! не читает файловую систему сам (кроме помощника [`read_file`]) и
-//! возвращает payload как заимствованный срез входного буфера.
+//! payload-блобы, выровненные на 64 байта. Крейт не использует `unsafe` и
+//! поддерживает два режима:
+//!
+//! - [`AssetPack`] разбирает пак из памяти и возвращает payload как
+//!   заимствованный срез входного буфера;
+//! - [`FileAssetPack`] открывает пак по пути, читает только заголовок/индекс и
+//!   отдаёт payload позиционными чтениями [`FileAssetPack::read_at`].
+//!
+//! Поверх обоих режимов [`AssetStore`] реализует `AssetId`/`AssetHandle` с
+//! generational-семантикой, refcount'ами, LRU-кэшем payload-байтов и
+//! детерминированной статистикой.
 //!
 //! ```no_run
-//! # fn main() -> Result<(), oncraft_asset::PackError> {
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let bytes = oncraft_asset::read_file(std::path::Path::new("assets.ocpk"))?;
-//! let pack = oncraft_asset::AssetPack::parse(&bytes)?;
-//! let texture = pack.payload("textures/earth")?;
-//! # let _ = texture;
+//! {
+//!     let pack = oncraft_asset::AssetPack::parse(&bytes)?;
+//!     let texture = pack.payload("textures/earth")?;
+//!     assert!(!texture.is_empty());
+//! }
+//!
+//! let mut store = oncraft_asset::AssetStore::from_bytes_with_budget(bytes, 64 * 1024 * 1024)?;
+//! let id = oncraft_asset::AssetId::new("textures/earth")?;
+//! let handle = store.load(&id)?;
+//! assert!(!store.get_bytes(handle.clone())?.is_empty());
+//! store.release(handle)?;
 //! # Ok(())
 //! # }
 //! ```
@@ -19,7 +35,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod file_pack;
+pub mod id;
+pub mod registry;
 pub mod sha256;
+
+pub use file_pack::FileAssetPack;
+pub use id::{AssetHandle, AssetId, AssetIdError, Generation};
+pub use registry::{AssetStore, AssetStoreStats, AssetView, StoreError, DEFAULT_BYTE_BUDGET};
 
 use std::path::Path;
 
@@ -146,6 +169,17 @@ pub enum PackError {
         id: String,
     },
     NotFound(String),
+    /// Запрошенный диапазон выходит за объявленный размер пака.
+    ReadOutOfRange {
+        offset: u64,
+        length: u64,
+        file_size: u64,
+    },
+    /// Файл короче диапазона, записанного в заголовке/индексе.
+    ShortRead {
+        offset: u64,
+        expected: usize,
+    },
     Io(String),
 }
 
@@ -244,6 +278,18 @@ impl std::fmt::Display for PackError {
             }
             Self::HashMismatch { id } => write!(formatter, "SHA-256 mismatch for '{id}'"),
             Self::NotFound(id) => write!(formatter, "asset pack entry '{id}' not found"),
+            Self::ReadOutOfRange {
+                offset,
+                length,
+                file_size,
+            } => write!(
+                formatter,
+                "read range {offset}+{length} is outside the asset pack ({file_size} bytes)"
+            ),
+            Self::ShortRead { offset, expected } => write!(
+                formatter,
+                "short read at offset {offset}: expected {expected} bytes"
+            ),
             Self::Io(message) => write!(formatter, "asset pack I/O: {message}"),
         }
     }
@@ -251,21 +297,30 @@ impl std::fmt::Display for PackError {
 
 impl std::error::Error for PackError {}
 
-/// Одна запись индекса. Все строки заимствованы из входного буфера.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Entry<'a> {
-    id: &'a str,
+/// Одна запись индекса.
+///
+/// Строки принадлежат записи, а не входному буферу: и memory-reader, и
+/// file-backed reader, и runtime registry держат индекс без ссылки на весь
+/// файл. Payload по-прежнему читается только по запросу.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    id: AssetId,
     kind: AssetKind,
     byte_length: u64,
     sha256: [u8; 32],
-    source_path: Option<&'a str>,
-    metadata: Option<&'a str>,
+    source_path: Option<String>,
+    metadata: Option<String>,
     payload_offset: u64,
 }
 
-impl<'a> Entry<'a> {
-    pub fn id(&self) -> &'a str {
-        self.id
+impl Entry {
+    pub fn id(&self) -> &str {
+        self.id.as_str()
+    }
+
+    /// Стабильный id в виде типизированного ключа runtime-слоя.
+    pub fn asset_id(&self) -> &AssetId {
+        &self.id
     }
 
     pub fn kind(&self) -> AssetKind {
@@ -286,13 +341,13 @@ impl<'a> Entry<'a> {
     }
 
     /// Необязательный исходный путь из манифеста.
-    pub fn source_path(&self) -> Option<&'a str> {
-        self.source_path
+    pub fn source_path(&self) -> Option<&str> {
+        self.source_path.as_deref()
     }
 
     /// Необязательные UTF-8 метаданные (обычно JSON).
-    pub fn metadata(&self) -> Option<&'a str> {
-        self.metadata
+    pub fn metadata(&self) -> Option<&str> {
+        self.metadata.as_deref()
     }
 
     /// Абсолютное смещение payload в файле.
@@ -306,28 +361,14 @@ impl<'a> Entry<'a> {
 pub struct AssetPack<'a> {
     data: &'a [u8],
     header: Header,
-    entries: Vec<Entry<'a>>,
+    entries: Vec<Entry>,
 }
 
 impl<'a> AssetPack<'a> {
     /// Разобрать и валидировать заголовок и индекс. Payload'ы не хэшируются
     /// до обращения к [`Self::payload`].
     pub fn parse(data: &'a [u8]) -> Result<Self, PackError> {
-        let header = Header::parse(data)?;
-        let index_start = HEADER_SIZE;
-        let index_end = index_start
-            .checked_add(
-                usize::try_from(header.index_size)
-                    .map_err(|_| PackError::IndexTooLarge(header.index_size))?,
-            )
-            .ok_or(PackError::IndexTooLarge(header.index_size))?;
-        let index = data
-            .get(index_start..index_end)
-            .ok_or(PackError::Truncated {
-                what: "asset pack index",
-                offset: index_start,
-            })?;
-        let entries = parse_entries(index, &header)?;
+        let (header, entries) = parse_index(data)?;
         Ok(Self {
             data,
             header,
@@ -335,7 +376,7 @@ impl<'a> AssetPack<'a> {
         })
     }
 
-    pub fn entries(&self) -> &[Entry<'a>] {
+    pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
 
@@ -347,9 +388,9 @@ impl<'a> AssetPack<'a> {
         self.header.payload_offset
     }
 
-    pub fn entry(&self, id: &str) -> Option<&Entry<'a>> {
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries
-            .binary_search_by(|entry| entry.id.as_bytes().cmp(id.as_bytes()))
+            .binary_search_by(|entry| entry.id.as_str().as_bytes().cmp(id.as_bytes()))
             .ok()
             .map(|index| &self.entries[index])
     }
@@ -363,45 +404,8 @@ impl<'a> AssetPack<'a> {
     }
 
     /// Payload конкретной записи; проверяет SHA-256 и границы.
-    pub fn payload_of(&self, entry: &Entry<'a>) -> Result<&'a [u8], PackError> {
-        let start =
-            usize::try_from(entry.payload_offset).map_err(|_| PackError::PayloadOutOfRange {
-                id: entry.id.to_owned(),
-                offset: entry.payload_offset,
-                length: entry.byte_length,
-                file_size: self.header.file_size,
-            })?;
-        let length =
-            usize::try_from(entry.byte_length).map_err(|_| PackError::PayloadOutOfRange {
-                id: entry.id.to_owned(),
-                offset: entry.payload_offset,
-                length: entry.byte_length,
-                file_size: self.header.file_size,
-            })?;
-        let end = start
-            .checked_add(length)
-            .ok_or_else(|| PackError::PayloadOutOfRange {
-                id: entry.id.to_owned(),
-                offset: entry.payload_offset,
-                length: entry.byte_length,
-                file_size: self.header.file_size,
-            })?;
-        let bytes = self
-            .data
-            .get(start..end)
-            .ok_or_else(|| PackError::PayloadOutOfRange {
-                id: entry.id.to_owned(),
-                offset: entry.payload_offset,
-                length: entry.byte_length,
-                file_size: self.header.file_size,
-            })?;
-        let actual = sha256::digest(bytes);
-        if actual != entry.sha256 {
-            return Err(PackError::HashMismatch {
-                id: entry.id.to_owned(),
-            });
-        }
-        Ok(bytes)
+    pub fn payload_of(&self, entry: &Entry) -> Result<&'a [u8], PackError> {
+        checked_payload(self.data, entry, self.header.file_size)
     }
 
     /// Проверить хэши всех payload'ов, ничего не кэшируя.
@@ -419,15 +423,15 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, PackError> {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Header {
-    entry_count: u32,
-    index_size: u64,
-    payload_offset: u64,
-    file_size: u64,
+pub(crate) struct Header {
+    pub(crate) entry_count: u32,
+    pub(crate) index_size: u64,
+    pub(crate) payload_offset: u64,
+    pub(crate) file_size: u64,
 }
 
 impl Header {
-    fn parse(data: &[u8]) -> Result<Self, PackError> {
+    pub(crate) fn parse(data: &[u8], actual_file_size: u64) -> Result<Self, PackError> {
         if data.len() < HEADER_SIZE {
             return Err(PackError::Truncated {
                 what: "asset pack header",
@@ -463,10 +467,10 @@ impl Header {
         }
         let payload_offset = read_u64(data, 32)?;
         let file_size = read_u64(data, 40)?;
-        if file_size != data.len() as u64 {
+        if file_size != actual_file_size {
             return Err(PackError::FileSizeMismatch {
                 declared: file_size,
-                actual: data.len() as u64,
+                actual: actual_file_size,
             });
         }
         if data[48..HEADER_SIZE].iter().any(|byte| *byte != 0) {
@@ -523,10 +527,30 @@ impl Header {
     }
 }
 
-fn parse_entries<'a>(index: &'a [u8], header: &Header) -> Result<Vec<Entry<'a>>, PackError> {
+/// Разобрать заголовок и индекс из полного буфера пака.
+pub(crate) fn parse_index(data: &[u8]) -> Result<(Header, Vec<Entry>), PackError> {
+    let header = Header::parse(data, data.len() as u64)?;
+    let index_start = HEADER_SIZE;
+    let index_end = index_start
+        .checked_add(
+            usize::try_from(header.index_size)
+                .map_err(|_| PackError::IndexTooLarge(header.index_size))?,
+        )
+        .ok_or(PackError::IndexTooLarge(header.index_size))?;
+    let index = data
+        .get(index_start..index_end)
+        .ok_or(PackError::Truncated {
+            what: "asset pack index",
+            offset: index_start,
+        })?;
+    let entries = parse_entries(index, &header)?;
+    Ok((header, entries))
+}
+
+pub(crate) fn parse_entries(index: &[u8], header: &Header) -> Result<Vec<Entry>, PackError> {
     let mut entries = Vec::with_capacity(header.entry_count as usize);
     let mut cursor = 0usize;
-    let mut previous_id: Option<&'a str> = None;
+    let mut previous_id: Option<&str> = None;
     let mut expected_offset = header.payload_offset;
     let mut last_end = header.payload_offset;
 
@@ -584,15 +608,16 @@ fn parse_entries<'a>(index: &'a [u8], header: &Header) -> Result<Vec<Entry<'a>>,
         let metadata_end = metadata_start + metadata_length;
         let id = std::str::from_utf8(&record[id_start..id_end])
             .map_err(|_| PackError::InvalidUtf8 { field: "id" })?;
+        let asset_id = AssetId::new(id).map_err(|_| PackError::EmptyId { entry: number })?;
         let source_path = if source_length == 0 {
             None
         } else {
             Some(
-                std::str::from_utf8(&record[source_start..source_end]).map_err(|_| {
-                    PackError::InvalidUtf8 {
+                std::str::from_utf8(&record[source_start..source_end])
+                    .map_err(|_| PackError::InvalidUtf8 {
                         field: "source path",
-                    }
-                })?,
+                    })?
+                    .to_owned(),
             )
         };
         let metadata = if metadata_length == 0 {
@@ -600,7 +625,8 @@ fn parse_entries<'a>(index: &'a [u8], header: &Header) -> Result<Vec<Entry<'a>>,
         } else {
             Some(
                 std::str::from_utf8(&record[metadata_start..metadata_end])
-                    .map_err(|_| PackError::InvalidUtf8 { field: "metadata" })?,
+                    .map_err(|_| PackError::InvalidUtf8 { field: "metadata" })?
+                    .to_owned(),
             )
         };
 
@@ -653,7 +679,7 @@ fn parse_entries<'a>(index: &'a [u8], header: &Header) -> Result<Vec<Entry<'a>>,
             })?;
 
         entries.push(Entry {
-            id,
+            id: asset_id,
             kind,
             byte_length: payload_length,
             sha256: digest,
@@ -688,6 +714,31 @@ fn parse_entries<'a>(index: &'a [u8], header: &Header) -> Result<Vec<Entry<'a>>,
 fn align_up(value: u64, alignment: u64) -> Option<u64> {
     let mask = alignment.checked_sub(1)?;
     value.checked_add(mask).map(|aligned| aligned & !mask)
+}
+
+/// Проверить границы записи и SHA-256 для уже загруженного буфера.
+pub(crate) fn checked_payload<'a>(
+    data: &'a [u8],
+    entry: &Entry,
+    file_size: u64,
+) -> Result<&'a [u8], PackError> {
+    let out_of_range = || PackError::PayloadOutOfRange {
+        id: entry.id().to_owned(),
+        offset: entry.payload_offset,
+        length: entry.byte_length,
+        file_size,
+    };
+    let start = usize::try_from(entry.payload_offset).map_err(|_| out_of_range())?;
+    let length = usize::try_from(entry.byte_length).map_err(|_| out_of_range())?;
+    let end = start.checked_add(length).ok_or_else(out_of_range)?;
+    let bytes = data.get(start..end).ok_or_else(out_of_range)?;
+    let actual = sha256::digest(bytes);
+    if actual != entry.sha256 {
+        return Err(PackError::HashMismatch {
+            id: entry.id().to_owned(),
+        });
+    }
+    Ok(bytes)
 }
 
 fn read_u16(data: &[u8], offset: usize) -> Result<u16, PackError> {
