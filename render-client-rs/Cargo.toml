@@ -7,6 +7,11 @@ members = ["crates/protocol", "crates/client-core", "crates/native", "crates/wgp
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Schema v2 binary transport codec. prost/pbjson versions mirror
+# render-schema/codegen; upgrade them together with the committed generated
+# sources.
+prost = "0.14.6"
+pbjson = "0.9.0"
 # wgpu 30.x pinned exactly: a major or minor bump changes pipeline and surface
 # contracts and must land with its own backend matrix, not with an effect.
 wgpu = "=30.0.2"

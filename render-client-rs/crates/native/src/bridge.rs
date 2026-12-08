@@ -24,7 +24,7 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -33,9 +33,14 @@ use oncraft_client_core::commands::SubmitError;
 use oncraft_client_core::runtime::{ActionError, ClientRuntime, RuntimeEvent};
 use oncraft_client_core::{Action, SnapshotState};
 use oncraft_protocol::{
-    decode_server_line, encode_command_line, CommandAck, JsonLinesDecoder, RenderCommandKind,
-    RenderLocationKind, RenderMessageType, RenderServerMessage, RenderSnapshot, RenderWorldPhase,
+    decode_server_line, encode_command_line, encode_envelope_frame, envelope_from_command,
+    envelope_from_hello, payload_from_envelope, v2, BinaryFrameDecoder, CommandAck,
+    EnvelopePayload, JsonLinesDecoder, RenderCommandKind, RenderLocationKind, RenderMessageType,
+    RenderServerMessage, RenderSnapshot, RenderWorldPhase, FRAME_MAGIC,
+    RENDER_BINARY_PROTOCOL_VERSION, RENDER_V2_CAPABILITIES,
 };
+
+use crate::cli::ProtocolMode;
 
 /// Размер порции чтения. Лимит сообщения (8 MiB) проверяет декодер;
 /// чанк лишь ограничивает память одного `read`.
@@ -43,6 +48,10 @@ const READ_CHUNK: usize = 64 * 1024;
 
 /// Сколько ждать TCP-соединения.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+const PROTOCOL_JSON: u8 = 0;
+const PROTOCOL_BINARY: u8 = 1;
+const PROTOCOL_UNDECIDED: u8 = 2;
 
 /// Ошибка отправки команды.
 #[derive(Debug)]
@@ -79,6 +88,11 @@ impl From<oncraft_protocol::ProtocolError> for SendError {
 /// Состояние, общее для всех соединений сессии и потока чтения.
 struct Shared {
     runtime: Mutex<ClientRuntime>,
+    /// Serialises command writes and the auto-mode hello, so frames cannot
+    /// interleave on the wire.
+    write_lock: Mutex<()>,
+    /// Effective transport: JSON, binary or undecided (auto before first byte).
+    protocol: AtomicU8,
     last_event: Mutex<Option<RuntimeEvent>>,
     /// ACK queue for the window title/acceptance; `last_event` can be
     /// overwritten by the next snapshot before the frame polls it.
@@ -93,6 +107,8 @@ impl Shared {
     fn new() -> Self {
         Self {
             runtime: Mutex::new(ClientRuntime::new()),
+            write_lock: Mutex::new(()),
+            protocol: AtomicU8::new(PROTOCOL_JSON),
             last_event: Mutex::new(None),
             acks: Mutex::new(VecDeque::new()),
             last_error: Mutex::new(None),
@@ -156,12 +172,24 @@ impl NativeSession {
         lock(&self.shared.last_error).clone()
     }
 
-    /// Подключиться к мосту. Каждый вызов — новое поколение.
+    /// Подключиться к мосту по JSON Lines (schema v1, default).
     pub fn connect(
         &mut self,
         host: &str,
         port: u16,
         timeout: Duration,
+    ) -> io::Result<BridgeClient> {
+        self.connect_with_protocol(host, port, timeout, ProtocolMode::Json)
+    }
+
+    /// Подключиться к мосту с выбранным транспортом. Каждый вызов — новое
+    /// поколение.
+    pub fn connect_with_protocol(
+        &mut self,
+        host: &str,
+        port: u16,
+        timeout: Duration,
+        protocol: ProtocolMode,
     ) -> io::Result<BridgeClient> {
         let address = resolve(host, port)?;
         let stream = TcpStream::connect_timeout(&address, timeout)?;
@@ -173,13 +201,25 @@ impl NativeSession {
             runtime.begin_connection();
         }
 
+        let initial = match protocol {
+            ProtocolMode::Json => PROTOCOL_JSON,
+            ProtocolMode::Binary => PROTOCOL_BINARY,
+            ProtocolMode::Auto => PROTOCOL_UNDECIDED,
+        };
+        self.shared.protocol.store(initial, Ordering::SeqCst);
+
         let reader_stream = stream.try_clone()?;
+        let hello_writer = stream.try_clone()?;
         let shared = Arc::clone(&self.shared);
         shared.closed.store(false, Ordering::SeqCst);
         shared.stop.store(false, Ordering::SeqCst);
+        if protocol == ProtocolMode::Binary {
+            let mut hello_probe = hello_writer.try_clone()?;
+            switch_to_binary(&shared, &mut hello_probe)?;
+        }
         let reader = thread::Builder::new()
             .name("oncraft-native-reader".to_string())
-            .spawn(move || read_loop(reader_stream, shared))?;
+            .spawn(move || read_loop(reader_stream, hello_writer, shared, protocol))?;
 
         Ok(BridgeClient {
             shared: Arc::clone(&self.shared),
@@ -188,6 +228,29 @@ impl NativeSession {
             generation: self.generation,
         })
     }
+}
+
+fn hello_frame() -> Result<Vec<u8>, oncraft_protocol::ProtocolError> {
+    let hello = v2::RenderClientHello {
+        protocol_version: RENDER_BINARY_PROTOCOL_VERSION,
+        capabilities: RENDER_V2_CAPABILITIES
+            .iter()
+            .map(|capability| capability.to_string())
+            .collect(),
+        client: format!("oncraft-native/{}", env!("CARGO_PKG_VERSION")),
+    };
+    encode_envelope_frame(&envelope_from_hello(&hello))
+}
+
+/// Sends the binary hello and latches the connection to binary. The protocol
+/// flag changes under the write lock, so concurrent commands cannot slip a
+/// JSON line in after the hello.
+fn switch_to_binary(shared: &Shared, writer: &mut TcpStream) -> io::Result<()> {
+    let _guard = lock(&shared.write_lock);
+    shared.protocol.store(PROTOCOL_BINARY, Ordering::SeqCst);
+    let frame = hello_frame().map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    writer.write_all(&frame)?;
+    writer.flush()
 }
 
 fn queue_error(error: SubmitError) -> SendError {
@@ -244,6 +307,15 @@ impl BridgeClient {
         self.shared.closed.load(Ordering::SeqCst)
     }
 
+    /// Effective transport at this instant (`json`, `binary` or `undecided`).
+    pub fn protocol(&self) -> &'static str {
+        match self.shared.protocol.load(Ordering::SeqCst) {
+            PROTOCOL_BINARY => "binary",
+            PROTOCOL_JSON => "json",
+            _ => "undecided",
+        }
+    }
+
     pub fn pending_count(&self) -> usize {
         lock(&self.shared.runtime).pending_count()
     }
@@ -296,12 +368,24 @@ impl BridgeClient {
         &mut self,
         command: &oncraft_protocol::RenderCommand,
     ) -> Result<String, SendError> {
-        let line = encode_command_line(command)?;
-        self.writer
-            .write_all(line.as_bytes())
-            .and_then(|_| self.writer.write_all(b"\n"))
-            .and_then(|_| self.writer.flush())
-            .map_err(SendError::Io)?;
+        let _guard = lock(&self.shared.write_lock);
+        // Re-read under the lock: auto mode may have switched to binary while
+        // this command was being prepared.
+        let protocol = self.shared.protocol.load(Ordering::SeqCst);
+        if protocol == PROTOCOL_BINARY {
+            let frame = encode_envelope_frame(&envelope_from_command(command)?)?;
+            self.writer
+                .write_all(&frame)
+                .and_then(|_| self.writer.flush())
+                .map_err(SendError::Io)?;
+        } else {
+            let line = encode_command_line(command)?;
+            self.writer
+                .write_all(line.as_bytes())
+                .and_then(|_| self.writer.write_all(b"\n"))
+                .and_then(|_| self.writer.flush())
+                .map_err(SendError::Io)?;
+        }
         Ok(command.command_id.clone())
     }
 
@@ -328,8 +412,26 @@ impl Drop for BridgeClient {
     }
 }
 
-fn read_loop(mut stream: TcpStream, shared: Arc<Shared>) {
-    let mut decoder = JsonLinesDecoder::new();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WireFormat {
+    Json,
+    Binary,
+}
+
+fn read_loop(
+    mut stream: TcpStream,
+    mut hello_writer: TcpStream,
+    shared: Arc<Shared>,
+    protocol: ProtocolMode,
+) {
+    let mut json = JsonLinesDecoder::new();
+    let mut binary = BinaryFrameDecoder::new();
+    let mut auto_pending: Vec<u8> = Vec::new();
+    let mut format = match protocol {
+        ProtocolMode::Json => Some(WireFormat::Json),
+        ProtocolMode::Binary => Some(WireFormat::Binary),
+        ProtocolMode::Auto => None,
+    };
     let mut chunk = vec![0u8; READ_CHUNK];
 
     loop {
@@ -337,7 +439,23 @@ fn read_loop(mut stream: TcpStream, shared: Arc<Shared>) {
             break;
         }
         let read = match stream.read(&mut chunk) {
-            Ok(0) => break,
+            Ok(0) => {
+                match format {
+                    Some(WireFormat::Binary) => {
+                        if let Err(error) = binary.finish() {
+                            record_error(&shared, error.to_string());
+                        }
+                    }
+                    None if !auto_pending.is_empty() => {
+                        record_error(
+                            &shared,
+                            "truncated binary frame before protocol detection".to_string(),
+                        );
+                    }
+                    _ => {}
+                }
+                break;
+            }
             Ok(read) => read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => {
@@ -345,22 +463,91 @@ fn read_loop(mut stream: TcpStream, shared: Arc<Shared>) {
                 break;
             }
         };
-        match decoder.push(&chunk[..read]) {
-            Ok(messages) => {
-                for message in messages {
-                    handle_message(&shared, message);
-                    shared.received.fetch_add(1, Ordering::SeqCst);
+        let bytes = &chunk[..read];
+
+        let step = match format {
+            Some(WireFormat::Json) => push_json(&shared, &mut json, bytes),
+            Some(WireFormat::Binary) => push_binary(&shared, &mut binary, bytes),
+            None => {
+                auto_pending.extend_from_slice(bytes);
+                match auto_pending.first().copied() {
+                    None => Ok(()),
+                    Some(b'{') => {
+                        format = Some(WireFormat::Json);
+                        shared.protocol.store(PROTOCOL_JSON, Ordering::SeqCst);
+                        let pending = std::mem::take(&mut auto_pending);
+                        push_json(&shared, &mut json, &pending)
+                    }
+                    Some(first) if first == FRAME_MAGIC[0] => {
+                        if auto_pending.len() < FRAME_MAGIC.len() {
+                            Ok(())
+                        } else if auto_pending[..FRAME_MAGIC.len()] != FRAME_MAGIC {
+                            let mut found = [0u8; 4];
+                            found.copy_from_slice(&auto_pending[..FRAME_MAGIC.len()]);
+                            Err(oncraft_protocol::ProtocolError::BadFrameMagic(found))
+                        } else {
+                            // Auto sends hello only after binary is detected.
+                            match switch_to_binary(&shared, &mut hello_writer) {
+                                Ok(()) => {
+                                    format = Some(WireFormat::Binary);
+                                    let pending = std::mem::take(&mut auto_pending);
+                                    push_binary(&shared, &mut binary, &pending)
+                                }
+                                Err(error) => Err(oncraft_protocol::ProtocolError::Encoding(
+                                    format!("hello write failed: {error}"),
+                                )),
+                            }
+                        }
+                    }
+                    Some(first) => Err(oncraft_protocol::ProtocolError::BadFrameMagic([
+                        first, 0, 0, 0,
+                    ])),
                 }
             }
-            Err(error) => {
-                // Соединение непригодно: частичный снапшот наружу не отдаём.
-                record_error(&shared, error.to_string());
-                break;
-            }
+        };
+        if let Err(error) = step {
+            // Соединение непригодно: частичный снапшот наружу не отдаём.
+            record_error(&shared, error.to_string());
+            break;
         }
     }
 
     shared.closed.store(true, Ordering::SeqCst);
+}
+
+fn push_json(
+    shared: &Shared,
+    decoder: &mut JsonLinesDecoder,
+    bytes: &[u8],
+) -> Result<(), oncraft_protocol::ProtocolError> {
+    for message in decoder.push(bytes)? {
+        handle_message(shared, message);
+        shared.received.fetch_add(1, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+fn push_binary(
+    shared: &Shared,
+    decoder: &mut BinaryFrameDecoder,
+    bytes: &[u8],
+) -> Result<(), oncraft_protocol::ProtocolError> {
+    for envelope in decoder.push(bytes)? {
+        let message = match payload_from_envelope(&envelope)? {
+            EnvelopePayload::Snapshot(snapshot) => RenderServerMessage::Snapshot(snapshot),
+            EnvelopePayload::Delta(delta) => RenderServerMessage::SnapshotDelta(delta),
+            EnvelopePayload::Ack(ack) => RenderServerMessage::CommandAck(ack),
+            EnvelopePayload::Error(error) => RenderServerMessage::ProtocolError(error),
+            EnvelopePayload::Command(_) | EnvelopePayload::Hello(_) => {
+                return Err(oncraft_protocol::ProtocolError::EnvelopeConversion(
+                    "server sent a client message".to_string(),
+                ));
+            }
+        };
+        handle_message(shared, message);
+        shared.received.fetch_add(1, Ordering::SeqCst);
+    }
+    Ok(())
 }
 
 fn handle_message(shared: &Shared, message: RenderServerMessage) {
@@ -755,5 +942,139 @@ mod tests {
             .join("../../fixtures/command-v1.json");
         let error = read_snapshot_file(&path).unwrap_err();
         assert!(error.contains("expected SNAPSHOT"), "unexpected: {error}");
+    }
+
+    // ---- Schema v2 binary transport ---------------------------------------
+
+    fn snapshot_envelope() -> oncraft_protocol::v2::RenderEnvelope {
+        let snapshot =
+            match oncraft_protocol::decode_server_line(&fixture("snapshot-v1.json")).unwrap() {
+                oncraft_protocol::RenderServerMessage::Snapshot(snapshot) => snapshot,
+                other => panic!("fixture is not a snapshot: {other:?}"),
+            };
+        oncraft_protocol::envelope_from_server_message(
+            &oncraft_protocol::RenderServerMessage::Snapshot(snapshot),
+        )
+        .unwrap()
+    }
+
+    fn read_envelope(
+        stream: &mut TcpStream,
+        decoder: &mut oncraft_protocol::BinaryFrameDecoder,
+    ) -> oncraft_protocol::v2::RenderEnvelope {
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = stream.read(&mut buffer).unwrap();
+            assert!(read > 0, "stream ended while waiting for an envelope");
+            if let Some(envelope) = decoder.push(&buffer[..read]).unwrap().into_iter().next() {
+                return envelope;
+            }
+        }
+    }
+
+    #[test]
+    fn binary_protocol_sends_hello_and_reads_frames() {
+        let frame = oncraft_protocol::encode_envelope_frame(&snapshot_envelope()).unwrap();
+        let (port, server) = spawn_server(move |mut stream| {
+            let mut decoder = oncraft_protocol::BinaryFrameDecoder::new();
+            let hello = read_envelope(&mut stream, &mut decoder);
+            match oncraft_protocol::payload_from_envelope(&hello).unwrap() {
+                oncraft_protocol::EnvelopePayload::Hello(hello) => {
+                    assert_eq!(2, hello.protocol_version);
+                    assert!(hello.capabilities.iter().any(|c| c == "binary"));
+                }
+                other => panic!("expected hello, got {other:?}"),
+            }
+
+            stream.write_all(&frame).unwrap();
+            stream.flush().unwrap();
+
+            let command = read_envelope(&mut stream, &mut decoder);
+            match oncraft_protocol::payload_from_envelope(&command).unwrap() {
+                oncraft_protocol::EnvelopePayload::Command(command) => {
+                    assert_eq!(RenderCommandKind::StartTurn, command.kind);
+                }
+                other => panic!("expected command, got {other:?}"),
+            }
+            thread::sleep(Duration::from_millis(100));
+        });
+
+        let mut session = NativeSession::new();
+        let mut client = session
+            .connect_with_protocol("127.0.0.1", port, CONNECT_TIMEOUT, ProtocolMode::Binary)
+            .unwrap();
+        assert_eq!("binary", client.protocol());
+        assert!(wait_until(Duration::from_secs(2), || client.received() >= 1));
+        let summary = client.summary().expect("snapshot");
+        assert_eq!("sol", summary.system_id);
+        assert_eq!(11, summary.bodies);
+        client.send(RenderCommandKind::StartTurn).unwrap();
+        client.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn auto_protocol_detects_binary_and_sends_hello_after_detection() {
+        let frame = oncraft_protocol::encode_envelope_frame(&snapshot_envelope()).unwrap();
+        let (port, server) = spawn_server(move |mut stream| {
+            // Binary server writes first; auto must detect the magic, then
+            // send its hello.
+            stream.write_all(&frame).unwrap();
+            stream.flush().unwrap();
+            let mut decoder = oncraft_protocol::BinaryFrameDecoder::new();
+            let hello = read_envelope(&mut stream, &mut decoder);
+            assert_eq!(
+                oncraft_protocol::EnvelopePayload::Hello(oncraft_protocol::v2::RenderClientHello {
+                    protocol_version: 2,
+                    capabilities: oncraft_protocol::RENDER_V2_CAPABILITIES
+                        .iter()
+                        .map(|value| value.to_string())
+                        .collect(),
+                    client: format!("oncraft-native/{}", env!("CARGO_PKG_VERSION")),
+                }),
+                oncraft_protocol::payload_from_envelope(&hello).unwrap()
+            );
+        });
+
+        let mut session = NativeSession::new();
+        let client = session
+            .connect_with_protocol("127.0.0.1", port, CONNECT_TIMEOUT, ProtocolMode::Auto)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(2), || client.received() >= 1));
+        assert!(wait_until(Duration::from_secs(2), || client.protocol() == "binary"));
+        assert_eq!(
+            Some("sol"),
+            client.summary().map(|s| s.system_id).as_deref()
+        );
+        client.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn auto_protocol_falls_back_to_json_for_a_v1_server() {
+        let snapshot = fixture("snapshot-v1.json");
+        let (port, server) = spawn_server(move |mut stream| {
+            stream.write_all(snapshot.as_bytes()).unwrap();
+            stream.write_all(b"\n").unwrap();
+            stream.flush().unwrap();
+
+            let mut reader = std::io::BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let command = oncraft_protocol::decode_command_line(line.trim_end()).unwrap();
+            assert_eq!(RenderCommandKind::StartTurn, command.kind);
+            thread::sleep(Duration::from_millis(100));
+        });
+
+        let mut session = NativeSession::new();
+        let mut client = session
+            .connect_with_protocol("127.0.0.1", port, CONNECT_TIMEOUT, ProtocolMode::Auto)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(2), || client.received() >= 1));
+        assert_eq!("json", client.protocol());
+        assert_eq!(11, client.summary().unwrap().bodies);
+        client.send(RenderCommandKind::StartTurn).unwrap();
+        client.shutdown();
+        server.join().unwrap();
     }
 }

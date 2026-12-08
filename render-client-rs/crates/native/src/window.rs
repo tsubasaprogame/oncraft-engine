@@ -46,7 +46,7 @@ use crate::benchmark::{
     FrameCounts,
 };
 use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
-use crate::cli::{AdapterPreference, Args};
+use crate::cli::{AdapterPreference, Args, ProtocolMode};
 use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
     InputState, Key, PointerButton,
@@ -80,6 +80,8 @@ pub struct WindowOptions {
     pub hidden: bool,
     /// Замер кадров и общий отчёт бенчмарка v1.
     pub benchmark: Option<BenchmarkOptions>,
+    /// Render transport: JSON Lines, binary schema v2 or auto.
+    pub protocol: ProtocolMode,
 }
 
 impl Default for WindowOptions {
@@ -95,6 +97,7 @@ impl Default for WindowOptions {
             camera_distance: None,
             hidden: false,
             benchmark: None,
+            protocol: ProtocolMode::Json,
         }
     }
 }
@@ -270,6 +273,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         camera_distance: args.camera_distance,
         hidden: args.hidden,
         benchmark,
+        protocol: args.protocol,
     };
     run(options, args.host.clone(), args.port)
 }
@@ -349,6 +353,7 @@ struct WindowApp {
     options: WindowOptions,
     host: String,
     port: u16,
+    protocol: ProtocolMode,
     window: Option<Arc<Window>>,
     renderer: Option<WgpuRenderer>,
     session: NativeSession,
@@ -422,6 +427,7 @@ impl WindowApp {
         if let Some(distance) = options.camera_distance {
             camera.set_zoom(oncraft_client_core::BASE_CAMERA_DISTANCE / distance);
         }
+        let protocol = options.protocol;
         let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
             Ok(atlas) => Some(atlas),
             Err(error) => {
@@ -437,6 +443,7 @@ impl WindowApp {
             options,
             host,
             port,
+            protocol,
             window: None,
             renderer: None,
             session: NativeSession::new(),
@@ -501,7 +508,12 @@ impl WindowApp {
             return;
         }
         self.last_connect_attempt = Some(Instant::now());
-        match self.session.connect(&self.host, self.port, CONNECT_TIMEOUT) {
+        match self.session.connect_with_protocol(
+            &self.host,
+            self.port,
+            CONNECT_TIMEOUT,
+            self.protocol,
+        ) {
             Ok(client) => {
                 println!(
                     "connected to {}:{} (generation {})",

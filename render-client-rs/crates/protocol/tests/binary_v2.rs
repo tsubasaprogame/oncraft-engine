@@ -1,0 +1,299 @@
+//! Schema v2 binary codec, envelope conversion and cross-language fixture.
+
+use oncraft_protocol::messages::{
+    RenderCommandKind, RenderMessageType, RenderServerMessage, RenderShipDelta, RenderSnapshot,
+    RenderSnapshotDelta,
+};
+use oncraft_protocol::v2;
+use oncraft_protocol::{
+    decode_command_line, decode_frame, decode_server_line, encode_envelope_frame,
+    envelope_from_command, envelope_from_hello, envelope_from_server_message,
+    payload_from_envelope, BinaryFrameDecoder, EnvelopePayload, ProtocolError, FRAME_MAGIC,
+    MAX_RENDER_FRAME_PAYLOAD,
+};
+use std::path::PathBuf;
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(name)
+}
+
+fn fixture_text(name: &str) -> String {
+    std::fs::read_to_string(fixture(name))
+        .unwrap()
+        .trim_end_matches(['\r', '\n'])
+        .to_string()
+}
+
+fn fixture_snapshot() -> RenderSnapshot {
+    match decode_server_line(&fixture_text("snapshot-v1.json")).unwrap() {
+        RenderServerMessage::Snapshot(snapshot) => snapshot,
+        other => panic!("fixture is not a snapshot: {other:?}"),
+    }
+}
+
+fn snapshot_from(envelope: &v2::RenderEnvelope) -> RenderSnapshot {
+    match payload_from_envelope(envelope).unwrap() {
+        EnvelopePayload::Snapshot(snapshot) => snapshot,
+        other => panic!("expected snapshot, got {other:?}"),
+    }
+}
+
+#[test]
+fn golden_kotlin_fixture_decodes_and_agrees_on_key_fields() {
+    let bytes = std::fs::read(fixture("envelope-v2.bin")).unwrap();
+    let envelope = decode_frame(&bytes).unwrap();
+    assert_eq!(2, envelope.schema_version);
+
+    let snapshot = snapshot_from(&envelope);
+    assert_eq!("sol", snapshot.system_id);
+    assert_eq!(1, snapshot.sequence);
+    assert_eq!(0, snapshot.tick);
+    assert_eq!(11, snapshot.bodies.len());
+    assert_eq!(1, snapshot.ships.len());
+    assert_eq!(200, snapshot.ships[0].max_hull_hp);
+    assert_eq!("starter_ship", snapshot.ships[0].model_id);
+    let interaction = snapshot.interaction.as_ref().expect("interaction");
+    assert_eq!(
+        Some("Ranger"),
+        interaction.player.as_ref().map(|p| p.name.as_str())
+    );
+    assert_eq!(
+        Some(&-1),
+        interaction
+            .player
+            .as_ref()
+            .unwrap()
+            .reputation
+            .get("traders")
+    );
+
+    // The committed JSON source is the canonical protobuf JSON of the same
+    // envelope.
+    let json = std::fs::read_to_string(fixture("envelope-v2.json")).unwrap();
+    let from_json: v2::RenderEnvelope = serde_json::from_str(&json).unwrap();
+    assert_eq!(envelope, from_json);
+    let snapshot_json = snapshot_from(&from_json);
+    assert_eq!(snapshot.system_id, snapshot_json.system_id);
+    assert_eq!(snapshot.bodies.len(), snapshot_json.bodies.len());
+}
+
+#[test]
+fn snapshot_round_trips_through_envelope() {
+    let original = fixture_snapshot();
+    let envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(original.clone())).unwrap();
+    assert_eq!(2, envelope.schema_version);
+
+    let frame = encode_envelope_frame(&envelope).unwrap();
+    let decoded = decode_frame(&frame).unwrap();
+    let snapshot = snapshot_from(&decoded);
+
+    assert_eq!(original, snapshot);
+    // The nested v1 DTO value is preserved; only the envelope is schema 2.
+    assert_eq!(1, snapshot.schema_version);
+}
+
+#[test]
+fn delta_command_ack_error_and_hello_round_trip() {
+    let delta = RenderSnapshotDelta {
+        schema_version: 1,
+        sequence: 9,
+        base_sequence: 8,
+        tick: 90,
+        ships: vec![RenderShipDelta {
+            id: "player".to_string(),
+            position: Some(oncraft_protocol::RenderPoint { x: 12.0, y: 34.0 }),
+            heading: Some(1.5),
+            speed: Some(4.0),
+            hull_hp: Some(90),
+            shield_hp: None,
+            autopilot_target: None,
+            clears_autopilot: true,
+        }],
+        added_ships: vec![],
+        removed_ship_ids: vec!["gone".to_string()],
+        combat: None,
+        clears_combat: true,
+        location: None,
+        interaction: None,
+        clears_interaction: false,
+        r#type: RenderMessageType::SnapshotDelta,
+    };
+    let decoded = decode_frame(
+        &encode_envelope_frame(
+            &envelope_from_server_message(&RenderServerMessage::SnapshotDelta(delta.clone()))
+                .unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        EnvelopePayload::Delta(delta),
+        payload_from_envelope(&decoded).unwrap()
+    );
+
+    let command = decode_command_line(&fixture_text("command-v1.json")).unwrap();
+    let decoded =
+        decode_frame(&encode_envelope_frame(&envelope_from_command(&command).unwrap()).unwrap())
+            .unwrap();
+    match payload_from_envelope(&decoded).unwrap() {
+        EnvelopePayload::Command(decoded) => {
+            assert_eq!(command, decoded);
+            assert_eq!(RenderCommandKind::SetAutopilot, decoded.kind);
+        }
+        other => panic!("expected command, got {other:?}"),
+    }
+
+    let ack = match decode_server_line(&fixture_text("command-ack-v1.json")).unwrap() {
+        RenderServerMessage::CommandAck(ack) => ack,
+        other => panic!("expected ack, got {other:?}"),
+    };
+    let decoded = decode_frame(
+        &encode_envelope_frame(
+            &envelope_from_server_message(&RenderServerMessage::CommandAck(ack.clone())).unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    match payload_from_envelope(&decoded).unwrap() {
+        EnvelopePayload::Ack(decoded) => {
+            assert_eq!(ack, decoded);
+            assert!(decoded.accepted);
+        }
+        other => panic!("expected ack, got {other:?}"),
+    }
+
+    let error = match decode_server_line(&fixture_text("protocol-error-v1.json")).unwrap() {
+        RenderServerMessage::ProtocolError(error) => error,
+        other => panic!("expected error, got {other:?}"),
+    };
+    let decoded = decode_frame(
+        &encode_envelope_frame(
+            &envelope_from_server_message(&RenderServerMessage::ProtocolError(error.clone()))
+                .unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    match payload_from_envelope(&decoded).unwrap() {
+        EnvelopePayload::Error(decoded) => assert_eq!(error, decoded),
+        other => panic!("expected error, got {other:?}"),
+    }
+
+    let hello = v2::RenderClientHello {
+        protocol_version: 2,
+        capabilities: vec!["binary".to_string(), "snapshot-delta".to_string()],
+        client: "oncraft-native/test".to_string(),
+    };
+    let decoded =
+        decode_frame(&encode_envelope_frame(&envelope_from_hello(&hello)).unwrap()).unwrap();
+    assert_eq!(
+        EnvelopePayload::Hello(hello),
+        payload_from_envelope(&decoded).unwrap()
+    );
+}
+
+#[test]
+fn absent_schema_version_decodes_as_two_and_choice_defaults_true() {
+    let hello = v2::RenderClientHello::default();
+    let envelope = v2::RenderEnvelope {
+        schema_version: 0,
+        message: Some(v2::render_envelope::Message::Hello(hello)),
+    };
+    let _ = envelope; // envelope schema is not validated by the codec.
+
+    let snapshot = v2::RenderSnapshot {
+        sequence: 3,
+        tick: 4,
+        system_id: "sol".to_string(),
+        interaction: Some(v2::RenderInteraction {
+            dialogue: Some(v2::RenderDialogue {
+                session_id: "s".to_string(),
+                dialogue_id: "d".to_string(),
+                npc_id: "n".to_string(),
+                title: "t".to_string(),
+                speaker: "sp".to_string(),
+                body: "b".to_string(),
+                choices: vec![v2::RenderChoice {
+                    id: "ok".to_string(),
+                    text: "yes".to_string(),
+                    enabled: None,
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let envelope = v2::RenderEnvelope {
+        schema_version: 0,
+        message: Some(v2::render_envelope::Message::Snapshot(snapshot)),
+    };
+    let decoded = snapshot_from(&envelope);
+    assert_eq!(2, decoded.schema_version);
+    let mut choices = decoded.interaction.unwrap().dialogue.unwrap().choices;
+    let choice = choices.remove(0);
+    assert!(choice.enabled);
+    assert_eq!(RenderMessageType::Snapshot, decoded.r#type);
+}
+
+#[test]
+fn frame_validation_rejects_bad_magic_zero_length_oversize_and_truncation() {
+    assert_eq!(
+        ProtocolError::BadFrameMagic([0x58, 0x58, 0x58, 0x58]),
+        decode_frame(&[0x58, 0x58, 0x58, 0x58, 0, 0, 0, 1, 9]).unwrap_err()
+    );
+    assert_eq!(
+        ProtocolError::ZeroLengthFrame,
+        decode_frame(&[FRAME_MAGIC, [0, 0, 0, 0]].concat()).unwrap_err()
+    );
+
+    let oversized = MAX_RENDER_FRAME_PAYLOAD as u32 + 1;
+    let header = [FRAME_MAGIC, oversized.to_be_bytes()].concat();
+    assert_eq!(
+        ProtocolError::FrameTooLarge {
+            bytes: oversized as u64
+        },
+        decode_frame(&header).unwrap_err()
+    );
+    assert_eq!(
+        ProtocolError::TruncatedFrame,
+        decode_frame(&FRAME_MAGIC).unwrap_err()
+    );
+
+    let mut too_short = Vec::new();
+    too_short.extend_from_slice(&FRAME_MAGIC);
+    too_short.extend_from_slice(&4u32.to_be_bytes());
+    too_short.extend_from_slice(&[1, 2]);
+    assert_eq!(
+        ProtocolError::TruncatedFrame,
+        decode_frame(&too_short).unwrap_err()
+    );
+}
+
+#[test]
+fn incremental_decoder_handles_split_frames_and_truncated_tail() {
+    let frame = std::fs::read(fixture("envelope-v2.bin")).unwrap();
+    let mut decoder = BinaryFrameDecoder::new();
+    let mut decoded = Vec::new();
+    for byte in &frame {
+        decoded.extend(decoder.push(&[*byte]).unwrap());
+    }
+    assert_eq!(1, decoded.len());
+    assert_eq!(0, decoder.pending_bytes());
+    decoder.finish().unwrap();
+
+    let mut decoder = BinaryFrameDecoder::new();
+    let split = frame.len() - 3;
+    assert!(decoder.push(&frame[..split]).unwrap().is_empty());
+    assert!(decoder.pending_bytes() > 0);
+    assert_eq!(ProtocolError::TruncatedFrame, decoder.finish().unwrap_err());
+
+    let mut decoder = BinaryFrameDecoder::new();
+    assert_eq!(
+        ProtocolError::BadFrameMagic([0x4F, 0x58, 0x00, 0x00]),
+        decoder.push(&[0x4F, 0x58]).unwrap_err()
+    );
+}

@@ -175,6 +175,16 @@ public final class RenderContractV2Proto {
   static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_oncraft_render_v2_RenderSnapshotDelta_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_oncraft_render_v2_RenderEnvelope_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_oncraft_render_v2_RenderEnvelope_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_oncraft_render_v2_RenderClientHello_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_oncraft_render_v2_RenderClientHello_fieldAccessorTable;
 
   public static com.google.protobuf.Descriptors.FileDescriptor
       getDescriptor() {
@@ -350,25 +360,37 @@ public final class RenderContractV2Proto {
       " \001(\0132$.oncraft.render.v2.RenderInteracti" +
       "on\022\032\n\022clears_interaction\030\014 \001(\010\0227\n\004type\030\r" +
       " \001(\0162$.oncraft.render.v2.RenderMessageTy" +
-      "peH\000\210\001\001B\007\n\005_typeJ\005\010d\020\310\001*g\n\021RenderMessage" +
-      "Type\022\014\n\010SNAPSHOT\020\000\022\013\n\007COMMAND\020\001\022\017\n\013COMMA" +
-      "ND_ACK\020\002\022\022\n\016PROTOCOL_ERROR\020\003\022\022\n\016SNAPSHOT" +
-      "_DELTA\020\004*/\n\020RenderWorldPhase\022\014\n\010PLANNING" +
-      "\020\000\022\r\n\tRESOLVING\020\001*G\n\024RenderActivityStatu" +
-      "s\022\r\n\tAVAILABLE\020\000\022\n\n\006ACTIVE\020\001\022\024\n\020READY_TO" +
-      "_TURN_IN\020\002*\257\003\n\021RenderCommandKind\022\016\n\nSTAR" +
-      "T_TURN\020\000\022\021\n\rSET_AUTOPILOT\020\001\022\r\n\tHYPERJUMP" +
-      "\020\002\022\020\n\014START_COMBAT\020\003\022\016\n\nEND_COMBAT\020\004\022\025\n\021" +
-      "SET_WEAPON_TARGET\020\005\022\027\n\023CLEAR_WEAPON_TARG" +
-      "ET\020\006\022\023\n\017REQUEST_LANDING\020\007\022\024\n\020COMPLETE_LA" +
-      "NDING\020\010\022\013\n\007TAKEOFF\020\t\022\022\n\016ENTER_FACILITY\020\n" +
-      "\022\022\n\016LEAVE_FACILITY\020\013\022\026\n\022START_HUB_DIALOG" +
-      "UE\020\014\022\023\n\017CHOOSE_DIALOGUE\020\r\022\022\n\016CLOSE_DIALO" +
-      "GUE\020\016\022\023\n\017ACCEPT_ACTIVITY\020\017\022\023\n\017CHOOSE_ACT" +
-      "IVITY\020\020\022\024\n\020TURN_IN_ACTIVITY\020\021\022\023\n\017BUY_MAR" +
-      "KET_ITEM\020\022\022\024\n\020SELL_MARKET_ITEM\020\023\022\n\n\006REFU" +
-      "EL\020\024B7\n\034org.oncraft.render.schema.v2B\025Re" +
-      "nderContractV2ProtoP\001b\006proto3"
+      "peH\000\210\001\001B\007\n\005_typeJ\005\010d\020\310\001\"\366\002\n\016RenderEnvelo" +
+      "pe\0225\n\010snapshot\030\001 \001(\0132!.oncraft.render.v2" +
+      ".RenderSnapshotH\000\0227\n\005delta\030\002 \001(\0132&.oncra" +
+      "ft.render.v2.RenderSnapshotDeltaH\000\022,\n\003ac" +
+      "k\030\003 \001(\0132\035.oncraft.render.v2.CommandAckH\000" +
+      "\0227\n\005error\030\004 \001(\0132&.oncraft.render.v2.Rend" +
+      "erProtocolErrorH\000\0223\n\007command\030\005 \001(\0132 .onc" +
+      "raft.render.v2.RenderCommandH\000\0225\n\005hello\030" +
+      "\006 \001(\0132$.oncraft.render.v2.RenderClientHe" +
+      "lloH\000\022\026\n\016schema_version\030d \001(\005B\t\n\007message" +
+      "\"S\n\021RenderClientHello\022\030\n\020protocol_versio" +
+      "n\030\001 \001(\005\022\024\n\014capabilities\030\002 \003(\t\022\016\n\006client\030" +
+      "\003 \001(\t*g\n\021RenderMessageType\022\014\n\010SNAPSHOT\020\000" +
+      "\022\013\n\007COMMAND\020\001\022\017\n\013COMMAND_ACK\020\002\022\022\n\016PROTOC" +
+      "OL_ERROR\020\003\022\022\n\016SNAPSHOT_DELTA\020\004*/\n\020Render" +
+      "WorldPhase\022\014\n\010PLANNING\020\000\022\r\n\tRESOLVING\020\001*" +
+      "G\n\024RenderActivityStatus\022\r\n\tAVAILABLE\020\000\022\n" +
+      "\n\006ACTIVE\020\001\022\024\n\020READY_TO_TURN_IN\020\002*\257\003\n\021Ren" +
+      "derCommandKind\022\016\n\nSTART_TURN\020\000\022\021\n\rSET_AU" +
+      "TOPILOT\020\001\022\r\n\tHYPERJUMP\020\002\022\020\n\014START_COMBAT" +
+      "\020\003\022\016\n\nEND_COMBAT\020\004\022\025\n\021SET_WEAPON_TARGET\020" +
+      "\005\022\027\n\023CLEAR_WEAPON_TARGET\020\006\022\023\n\017REQUEST_LA" +
+      "NDING\020\007\022\024\n\020COMPLETE_LANDING\020\010\022\013\n\007TAKEOFF" +
+      "\020\t\022\022\n\016ENTER_FACILITY\020\n\022\022\n\016LEAVE_FACILITY" +
+      "\020\013\022\026\n\022START_HUB_DIALOGUE\020\014\022\023\n\017CHOOSE_DIA" +
+      "LOGUE\020\r\022\022\n\016CLOSE_DIALOGUE\020\016\022\023\n\017ACCEPT_AC" +
+      "TIVITY\020\017\022\023\n\017CHOOSE_ACTIVITY\020\020\022\024\n\020TURN_IN" +
+      "_ACTIVITY\020\021\022\023\n\017BUY_MARKET_ITEM\020\022\022\024\n\020SELL" +
+      "_MARKET_ITEM\020\023\022\n\n\006REFUEL\020\024B7\n\034org.oncraf" +
+      "t.render.schema.v2B\025RenderContractV2Prot" +
+      "oP\001b\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -566,6 +588,18 @@ public final class RenderContractV2Proto {
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderSnapshotDelta_descriptor,
         new java.lang.String[] { "SchemaVersion", "Sequence", "BaseSequence", "Tick", "Ships", "AddedShips", "RemovedShipIds", "Combat", "ClearsCombat", "Location", "Interaction", "ClearsInteraction", "Type", });
+    internal_static_oncraft_render_v2_RenderEnvelope_descriptor =
+      getDescriptor().getMessageTypes().get(30);
+    internal_static_oncraft_render_v2_RenderEnvelope_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_oncraft_render_v2_RenderEnvelope_descriptor,
+        new java.lang.String[] { "Snapshot", "Delta", "Ack", "Error", "Command", "Hello", "SchemaVersion", "Message", });
+    internal_static_oncraft_render_v2_RenderClientHello_descriptor =
+      getDescriptor().getMessageTypes().get(31);
+    internal_static_oncraft_render_v2_RenderClientHello_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_oncraft_render_v2_RenderClientHello_descriptor,
+        new java.lang.String[] { "ProtocolVersion", "Capabilities", "Client", });
   }
 
   // @@protoc_insertion_point(outer_class_scope)

@@ -27,7 +27,7 @@ pub use bridge::{
     read_snapshot, read_snapshot_file, write_snapshot_file, BridgeClient, BridgeSummary,
     NativeSession, PlayerSummary, SendError, CONNECT_TIMEOUT,
 };
-pub use cli::{parse, Args, CliAction, CliError, USAGE};
+pub use cli::{parse, Args, CliAction, CliError, ProtocolMode, USAGE};
 pub use input::{
     actions_for_click, actions_for_key, nearest_landable, pending_assignments, pick_ship, Click,
     InputState, Key, PointerButton, PICK_RADIUS_PX,

@@ -1,0 +1,285 @@
+{
+  "snapshot": {
+    "schemaVersion": 1,
+    "sequence": "1",
+    "tick": "0",
+    "systemId": "sol",
+    "worldPhase": "PLANNING",
+    "ships": [{
+      "id": "219bcf81-0113-4b73-9ffd-52d1bf36eecc",
+      "player": true,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "heading": 0.0,
+      "speed": 0.0,
+      "hullHp": 200,
+      "maxHullHp": 200,
+      "shieldHp": 100,
+      "maxShieldHp": 100,
+      "modelId": "starter_ship",
+      "modules": [{
+        "slotIndex": 0,
+        "moduleId": "laser_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 1,
+        "moduleId": "laser_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 2,
+        "moduleId": "missile_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 3,
+        "moduleId": "missile_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 4,
+        "moduleId": "engine_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 5,
+        "moduleId": "engine_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 6,
+        "moduleId": "shield_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 7,
+        "moduleId": "hull_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 8,
+        "moduleId": "scanner_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 9,
+        "moduleId": "locator_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }, {
+        "slotIndex": 10,
+        "moduleId": "reactor_mk1",
+        "enabled": true,
+        "energyAllocation": 100,
+        "broken": false
+      }],
+      "weapons": [{
+        "slotIndex": 0,
+        "moduleId": "laser_mk1",
+        "damage": 8,
+        "range": 200,
+        "initiative": 5,
+        "damageType": "ENERGY"
+      }, {
+        "slotIndex": 1,
+        "moduleId": "laser_mk1",
+        "damage": 8,
+        "range": 200,
+        "initiative": 5,
+        "damageType": "ENERGY"
+      }, {
+        "slotIndex": 2,
+        "moduleId": "missile_mk1",
+        "damage": 20,
+        "range": 60,
+        "initiative": 2,
+        "damageType": "EXPLOSIVE"
+      }, {
+        "slotIndex": 3,
+        "moduleId": "missile_mk1",
+        "damage": 20,
+        "range": 60,
+        "initiative": 2,
+        "damageType": "EXPLOSIVE"
+      }],
+      "shieldReductionPercent": 10
+    }],
+    "bodies": [{
+      "id": "earth",
+      "kind": "PLANET",
+      "position": {
+        "x": 740.0,
+        "y": 500.0
+      },
+      "radius": 50.0,
+      "modelId": "habitable"
+    }, {
+      "id": "luna",
+      "kind": "MOON",
+      "position": {
+        "x": 790.0,
+        "y": 500.0
+      },
+      "radius": 10.0,
+      "modelId": "moon"
+    }, {
+      "id": "mars",
+      "kind": "PLANET",
+      "position": {
+        "x": 778.6827,
+        "y": 786.94244
+      },
+      "radius": 40.0,
+      "modelId": "desert"
+    }, {
+      "id": "phobos",
+      "kind": "MOON",
+      "position": {
+        "x": 808.6827,
+        "y": 786.94244
+      },
+      "radius": 5.0,
+      "modelId": "moon"
+    }, {
+      "id": "deimos",
+      "kind": "MOON",
+      "position": {
+        "x": 781.86584,
+        "y": 831.8297
+      },
+      "radius": 4.0,
+      "modelId": "moon"
+    }, {
+      "id": "jupiter",
+      "kind": "PLANET",
+      "position": {
+        "x": 3.2909584,
+        "y": 871.05273
+      },
+      "radius": 130.0,
+      "modelId": "gas_giant"
+    }, {
+      "id": "io",
+      "kind": "MOON",
+      "position": {
+        "x": 78.290955,
+        "y": 871.05273
+      },
+      "radius": 10.0,
+      "modelId": "moon"
+    }, {
+      "id": "europa",
+      "kind": "MOON",
+      "position": {
+        "x": 54.61968,
+        "y": 950.9925
+      },
+      "radius": 9.0,
+      "modelId": "moon"
+    }, {
+      "id": "ganymede",
+      "kind": "MOON",
+      "position": {
+        "x": -46.646664,
+        "y": 980.16846
+      },
+      "radius": 12.0,
+      "modelId": "moon"
+    }, {
+      "id": "callisto",
+      "kind": "MOON",
+      "position": {
+        "x": -140.25795,
+        "y": 891.51514
+      },
+      "radius": 11.0,
+      "modelId": "moon"
+    }, {
+      "id": "earth_station",
+      "kind": "STATION",
+      "position": {
+        "x": 737.30505,
+        "y": 535.8652
+      },
+      "radius": 30.0,
+      "modelId": "station"
+    }],
+    "location": {
+      "kind": "SPACE",
+      "systemId": "sol",
+      "facilities": [],
+      "landableTargetIds": []
+    },
+    "interaction": {
+      "credits": "1000",
+      "player": {
+        "playerId": "local_player",
+        "name": "Ranger",
+        "reputation": {
+          "traders": -1
+        }
+      },
+      "activities": [{
+        "activityId": "mechanics_showcase",
+        "title": "Стенд механик",
+        "body": "Один квест, прогоняющий все примитивы ACTIVITY: гейтинг опций, ввод, последовательность, счётчик посещений, автопереход, тик ресурса, недельный сброс, сумма статов, старение, механики, точка сбора, мини-игра, плейсхолдеры, условный текст, цель и локация.",
+        "objective": "Собраться у шлюза",
+        "status": "ACTIVE",
+        "readyToTurnIn": false,
+        "canAccept": false,
+        "canTurnIn": false,
+        "currentStepId": "patrol_sync",
+        "progress": 0,
+        "choices": [],
+        "reward": {
+          "credits": "300",
+          "items": [],
+          "reputation": {
+          },
+          "unlocks": [],
+          "nextActivityIds": []
+        }
+      }]
+    },
+    "jumpPoints": [{
+      "id": "jp_ac",
+      "targetSystemId": "alpha_centauri",
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "radius": 20.0
+    }, {
+      "id": "jp_ironhold",
+      "targetSystemId": "ironhold",
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "radius": 20.0
+    }, {
+      "id": "jp_sirius",
+      "targetSystemId": "sirius",
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "radius": 20.0
+    }],
+    "type": "SNAPSHOT"
+  },
+  "schemaVersion": 2
+}

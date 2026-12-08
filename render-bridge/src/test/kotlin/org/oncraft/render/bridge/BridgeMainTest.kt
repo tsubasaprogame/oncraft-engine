@@ -47,6 +47,25 @@ class BridgeMainTest {
     }
 
     @Test
+    fun `render protocol parses documented values and defaults to json`() {
+        assertEquals(RenderProtocolMode.JSON, RenderProtocolMode.parse(null))
+        assertEquals(RenderProtocolMode.JSON, RenderProtocolMode.parse(""))
+        assertEquals(RenderProtocolMode.JSON, RenderProtocolMode.parse(" JSON "))
+        assertEquals(RenderProtocolMode.JSON, RenderProtocolMode.parse("json-lines"))
+        assertEquals(RenderProtocolMode.JSON, RenderProtocolMode.parse("v1"))
+        assertEquals(RenderProtocolMode.BINARY, RenderProtocolMode.parse("binary"))
+        assertEquals(RenderProtocolMode.BINARY, RenderProtocolMode.parse("bin"))
+        assertEquals(RenderProtocolMode.BINARY, RenderProtocolMode.parse("v2"))
+        assertEquals(RenderProtocolMode.DUAL, RenderProtocolMode.parse("dual"))
+        assertEquals(RenderProtocolMode.DUAL, RenderProtocolMode.parse("auto"))
+
+        val error = assertFailsWith<IllegalArgumentException> {
+            RenderProtocolMode.parse("carrier-pigeon")
+        }
+        assertTrue(error.message.orEmpty().contains("oncraft.render.protocol"))
+    }
+
+    @Test
     fun `only non-empty tick batches request snapshot publication`() {
         var publications = 0
 

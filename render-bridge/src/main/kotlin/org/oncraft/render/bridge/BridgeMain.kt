@@ -67,6 +67,8 @@ fun main() = runBlocking {
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
         onCommand = gate::submit,
+        disconnectedAckRetention = 256,
+        protocolMode = RenderProtocolMode.parse(System.getProperty("oncraft.render.protocol")),
     )
     val benchmarkShipCount = BenchmarkScene.parseShipCount(System.getProperty("oncraft.render.shipCount"))
     val runtime = BridgeRuntime(

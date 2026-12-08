@@ -64,6 +64,7 @@ tasks.named<JavaExec>("run") {
         "oncraft.render.startNear",
         "oncraft.render.combatStand",
         "oncraft.render.timeScale",
+        "oncraft.render.protocol",
         "oncraft.engine.path",
         "oncraft.saves.dir",
         "oncraft.seed",
@@ -78,6 +79,7 @@ tasks.test {
 
 dependencies {
     api(project(":render-api"))
+    api(project(":render-protocol-v2"))
     api(project(":slices-root"))
     implementation(project(":engine-core"))
     implementation(libs.kotlin.coroutines.core)

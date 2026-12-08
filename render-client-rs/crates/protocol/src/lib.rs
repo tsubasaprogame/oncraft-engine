@@ -7,13 +7,27 @@
 //! Источник истины полей — `render-api/.../RenderContract.kt`. Направление
 //! совместимости одно: Rust подстраивается под Kotlin, не наоборот.
 
+pub mod binary;
+pub mod envelope;
 pub mod error;
 pub mod json_lines;
 pub mod messages;
+pub mod v2;
 
+pub use binary::{
+    decode_frame, encode_envelope, encode_frame, BinaryFrameDecoder, FRAME_HEADER_BYTES,
+    FRAME_MAGIC, MAX_RENDER_FRAME_PAYLOAD,
+};
+pub use envelope::{
+    encode_envelope_frame, envelope_from_command, envelope_from_hello,
+    envelope_from_server_message, payload_from_envelope, EnvelopePayload,
+};
 pub use error::ProtocolError;
 pub use json_lines::JsonLinesDecoder;
 pub use messages::*;
+pub use v2::{
+    RENDER_BINARY_PROTOCOL_VERSION, RENDER_BINARY_SCHEMA_VERSION, RENDER_V2_CAPABILITIES,
+};
 
 use serde::Deserialize;
 

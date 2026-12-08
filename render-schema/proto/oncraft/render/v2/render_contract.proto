@@ -389,3 +389,27 @@ message RenderSnapshotDelta {
 
   reserved 100 to 199;
 }
+
+// Binary transport envelope (schema v2). The payload is the protobuf-encoded
+// envelope; the frame is magic "OC2\0" + u32 big-endian length + payload.
+// Exactly one oneof field is set. `schema_version` is a plain int32 because
+// proto3 cannot express a non-zero default; writers set 2.
+message RenderEnvelope {
+  oneof message {
+    RenderSnapshot snapshot = 1;
+    RenderSnapshotDelta delta = 2;
+    CommandAck ack = 3;
+    RenderProtocolError error = 4;
+    RenderCommand command = 5;
+    RenderClientHello hello = 6;
+  }
+  int32 schema_version = 100; // writers set 2
+}
+
+// First frame a binary client may send. Capabilities are advisory; this slice
+// only logs them and does not change gameplay or schema v1 behavior.
+message RenderClientHello {
+  int32 protocol_version = 1; // 2
+  repeated string capabilities = 2;
+  string client = 3;
+}

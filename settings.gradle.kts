@@ -95,6 +95,8 @@ include(":asset-pipeline")
 
 // Внешний рендер: контракт без доменных и UI-зависимостей.
 include(":render-api")
+// Opt-in binary schema v2 transport (envelope + frame codec).
+include(":render-protocol-v2")
 include(":render-snapshot-client")
 include(":demo-bot")
 include(":render-bridge")
