@@ -20,7 +20,7 @@ use oncraft_client_core::{
 };
 use oncraft_wgpu_renderer::{
     CsmSettings, DirectionalLight, HdrPostSettings, IblSettings, NativeBackend, RendererOptions,
-    TerrainFrame, TerrainTextures, VegetationSettings, WgpuRenderer,
+    TerrainFrame, TerrainNormalMaps, TerrainTextures, VegetationSettings, WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -1144,5 +1144,244 @@ fn terrain_self_shadows_are_visible_and_keep_the_default_path_identical() {
     assert_eq!(
         baseline, final_default,
         "the default path must stay identical after shadowed terrain frames"
+    );
+}
+
+/// Optional detail normal maps: they must visibly perturb both lighting
+/// branches, keep the default terrain/space frames byte-identical, stay
+/// readable in HDR and preserve camera-relative precision at 16 km.
+#[test]
+#[ignore]
+fn terrain_normal_maps_change_pixels_and_keep_defaults_identical() {
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = wave_terrain();
+    let camera_world = Vec3::new(0.0, 420.0, 1_500.0);
+    let view_proj = relative_view(Vec3::ZERO - camera_world);
+    let frame = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera_world.x),
+            f64::from(camera_world.y),
+            f64::from(camera_world.z),
+        ],
+        view_proj,
+        LodCamera::new(camera_world),
+    )
+    .with_max_chunks(128)
+    .with_material(oncraft_wgpu_renderer::TerrainMaterial {
+        // Larger texels than the default make the detail normals visible at
+        // the probe distance without touching production settings.
+        uv_scale: 4.0,
+        ..oncraft_wgpu_renderer::TerrainMaterial::default()
+    })
+    .with_light(DirectionalLight {
+        direction: [0.35, 1.0, 0.25],
+        color: [1.0, 0.97, 0.92],
+        intensity: 3.0,
+        ambient: [0.05, 0.06, 0.07],
+    });
+    assert!(frame.normal_maps.is_none());
+
+    // Reference: the default terrain uses the geometric normal.
+    renderer
+        .render_with_terrain(&prepared, &view, &frame)
+        .expect("terrain without normal maps");
+    let plain = renderer.read_offscreen_rgba().expect("plain readback").2;
+    assert_eq!(0, renderer.terrain_normal_map_uploads());
+    assert!(!renderer.terrain_normal_maps_bound());
+
+    // Detail normals must visibly change the simplified lighting branch.
+    let normals = TerrainNormalMaps::default();
+    let normal_frame = frame.clone().with_normal_maps(&normals);
+    renderer
+        .render_with_terrain(&prepared, &view, &normal_frame)
+        .expect("normal-mapped terrain frame");
+    let lit = renderer
+        .read_offscreen_rgba()
+        .expect("normal-mapped readback")
+        .2;
+    let changed = changed_pixels(&plain, &lit, 10);
+    println!("normal maps changed pixels vs plain: {changed}/{total}");
+    assert!(
+        changed > 2_000,
+        "detail normals must visibly change simplified terrain; changed {changed}"
+    );
+    assert!(
+        changed < total * 9 / 10,
+        "detail normals must stay local to terrain; changed {changed}/{total}"
+    );
+    assert_eq!(1, renderer.terrain_normal_map_uploads());
+    assert_eq!(Some(normals.id()), renderer.terrain_normal_map_id());
+    assert!(renderer.terrain_normal_maps_bound());
+
+    // Same id reuses the GPU array.
+    renderer
+        .render_with_terrain(&prepared, &view, &normal_frame)
+        .expect("cached normal-mapped terrain frame");
+    assert_eq!(1, renderer.terrain_normal_map_uploads());
+
+    // PBR branch uses the perturbed normal too.
+    let pbr = frame.clone().with_pbr_lighting(true);
+    renderer
+        .render_with_terrain(&prepared, &view, &pbr)
+        .expect("PBR terrain without normal maps");
+    let pbr_plain = renderer
+        .read_offscreen_rgba()
+        .expect("PBR plain readback")
+        .2;
+    let pbr_normal = pbr.clone().with_normal_maps(&normals);
+    renderer
+        .render_with_terrain(&prepared, &view, &pbr_normal)
+        .expect("PBR terrain with normal maps");
+    let pbr_lit = renderer
+        .read_offscreen_rgba()
+        .expect("PBR normal readback")
+        .2;
+    let pbr_changed = changed_pixels(&pbr_plain, &pbr_lit, 10);
+    println!("normal maps changed PBR pixels: {pbr_changed}/{total}");
+    assert!(
+        pbr_changed > 2_000,
+        "detail normals must visibly change PBR terrain; changed {pbr_changed}"
+    );
+
+    // Albedo + normal maps coexist without re-uploading the shared arrays and
+    // remain readable in the default sRGB path.
+    let textures = TerrainTextures::default();
+    let combined = normal_frame.clone().with_textures(&textures);
+    renderer
+        .render_with_terrain(&prepared, &view, &combined)
+        .expect("textured and normal-mapped terrain frame");
+    let combined_pixels = renderer.read_offscreen_rgba().expect("combined readback").2;
+    let combined_non_black = non_black_pixels(&combined_pixels);
+    let combined_blown_out = blown_out_pixels(&combined_pixels);
+    println!(
+        "textured + normal terrain non-black: {combined_non_black}/{total}, blown out: {combined_blown_out}"
+    );
+    assert!(
+        combined_non_black > total / 4,
+        "textured + normal terrain must not be black: {combined_non_black}/{total}"
+    );
+    assert!(
+        combined_blown_out < total / 4,
+        "textured + normal terrain must not be blown out: {combined_blown_out}"
+    );
+    assert_eq!(1, renderer.terrain_texture_uploads());
+    assert_eq!(1, renderer.terrain_normal_map_uploads());
+
+    // HDR with detail normals stays readable after ACES.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &combined, HdrPostSettings::default())
+        .expect("HDR textured and normal-mapped terrain frame");
+    let hdr = renderer
+        .read_offscreen_rgba()
+        .expect("HDR normal readback")
+        .2;
+    let hdr_non_black = non_black_pixels(&hdr);
+    let hdr_blown_out = blown_out_pixels(&hdr);
+    println!("HDR normal terrain non-black: {hdr_non_black}/{total}, blown out: {hdr_blown_out}");
+    assert!(
+        hdr_non_black > total / 4,
+        "HDR normal terrain must not be black: {hdr_non_black}/{total}"
+    );
+    assert!(
+        hdr_blown_out < total / 4,
+        "HDR normal terrain must not be blown out: {hdr_blown_out}"
+    );
+    assert_eq!(1, renderer.terrain_normal_map_uploads());
+
+    // An empty frame with normal maps opens no pass.
+    renderer
+        .render_with_terrain(&prepared, &view, &combined.clone().empty())
+        .expect("empty normal-mapped terrain frame");
+    let empty = renderer
+        .read_offscreen_rgba()
+        .expect("empty normal readback")
+        .2;
+    assert_eq!(
+        baseline, empty,
+        "an empty terrain frame with normal maps must not change a single pixel"
+    );
+
+    // Camera-relative precision with normal maps: the same relative view at
+    // two chunk-aligned 16 km positions must rasterise identically.
+    let large = flat_large_terrain();
+    let direction = Vec3::new(-1.0, -0.28, 0.0);
+    let precision_view = relative_view(direction);
+    let tiny_normals = TerrainNormalMaps::default();
+    let render_precise = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 300.0, 0.0);
+        let frame = TerrainFrame::new(
+            &large,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            precision_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_chunks(128)
+        .with_normal_maps(&tiny_normals);
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("precision normal terrain frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("precision normal readback")
+            .2
+    };
+    let near_camera = render_precise(&mut renderer, -256.0);
+    let far_camera = render_precise(&mut renderer, 15_616.0);
+    let precision_changed = changed_pixels(&near_camera, &far_camera, 2);
+    println!("camera-relative 16 km with normal maps changed pixels: {precision_changed}");
+    assert_eq!(
+        0, precision_changed,
+        "camera-relative detail normals must not jitter at 16 km"
+    );
+
+    // The default terrain frame without normal maps is still byte-identical,
+    // and so is the default space path.
+    renderer
+        .render_with_terrain(&prepared, &view, &frame)
+        .expect("plain terrain after normal maps");
+    let plain_again = renderer
+        .read_offscreen_rgba()
+        .expect("plain readback after normal maps")
+        .2;
+    assert_eq!(
+        plain, plain_again,
+        "the default terrain path must stay byte-identical after normal maps"
+    );
+    assert!(!renderer.terrain_normal_maps_bound());
+
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default space path must stay identical after normal maps"
     );
 }

@@ -4,14 +4,17 @@
 //! chunks and draws them with one directional light, an ambient term and four
 //! splat base colours. An optional [`TerrainTextures`] material adds four
 //! tiling albedo layers sampled through one `texture_2d_array`; without it the
-//! original colour-only path is used unchanged. Opt-in [`TerrainFrame::with_pbr_lighting`]
+//! original colour-only path is used unchanged. Optional
+//! [`TerrainNormalMaps`] add four tangent-space detail layers whose tangent
+//! frame is derived per fragment from screen-space derivatives, so the vertex
+//! layout stays 48 bytes. Opt-in [`TerrainFrame::with_pbr_lighting`]
 //! switches the fragment shader to the same Cook-Torrance direct-light model as
 //! `pbr.wgsl` and consumes an optional [`Ibl`] in group 3 (SH9 diffuse plus a
 //! prefiltered cubemap). The default simplified path stays byte-identical.
 //! Opt-in deterministic instanced grass ([`TerrainFrame::with_vegetation`])
 //! reuses the selected chunk/LOD list and adds one instanced draw in a second
-//! pass inside the `terrain` graph node. There are no normal maps, SSAO
-//! sampling, grass shadows or water yet; those are later slices. Terrain
+//! pass inside the `terrain` graph node. There is no SSAO sampling, grass
+//! shadows or water yet; those are later slices. Terrain
 //! self-shadows are opt-in through [`TerrainFrame::with_shadows`].
 //!
 //! ## Camera-relative meters
@@ -128,7 +131,9 @@ use crate::renderer::DEPTH_FORMAT;
 use crate::shadow::{
     CsmFrame, CsmSettings, CASCADE_COUNT, DEFAULT_DEPTH_BIAS, DEFAULT_SHADOW_RESOLUTION,
 };
-use crate::terrain_texture::{TerrainTextures, TERRAIN_TEXTURE_LAYERS};
+use crate::terrain_texture::{
+    TerrainNormalMaps, TerrainTextures, TERRAIN_NORMAL_LAYERS, TERRAIN_TEXTURE_LAYERS,
+};
 use crate::vegetation::{VegetationRenderer, VegetationSettings};
 
 /// Bytes per packed terrain vertex. The struct is 16-byte aligned so one
@@ -295,7 +300,9 @@ pub struct TerrainFrameUniform {
     pub light_direction: [f32; 4],
     /// Linear RGB light colour premultiplied by intensity, `w` unused.
     pub light_color: [f32; 4],
-    /// Linear RGB ambient irradiance, `w` unused.
+    /// Linear RGB ambient irradiance, `w` = normal-map flag (`0` use the
+    /// geometric normal, `1` sample and perturb with the detail normal array).
+    /// Reuses the unused lane so the group-0 uniform layout is unchanged.
     pub ambient: [f32; 4],
     pub sand: [f32; 4],
     pub grass: [f32; 4],
@@ -361,7 +368,11 @@ impl TerrainFrameUniform {
                 ambient[0] * ambient_scale,
                 ambient[1] * ambient_scale,
                 ambient[2] * ambient_scale,
-                0.0,
+                if frame.normal_maps.is_some() {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
             sand: finite_color(frame.material.sand, TerrainMaterial::default().sand),
             grass: finite_color(frame.material.grass, TerrainMaterial::default().grass),
@@ -730,6 +741,11 @@ pub struct TerrainFrame<'a> {
     /// Optional tiling albedo layers. `None` keeps the colour-only path and
     /// samples the built-in white fallback array with the texture flag off.
     pub textures: Option<&'a TerrainTextures>,
+    /// Optional tiling tangent-space normal layers. `None` (the default) uses
+    /// the geometric vertex normal exactly and binds the flat fallback array.
+    /// Independent of [`Self::textures`]: detail normals also work with the
+    /// colour-only splat path.
+    pub normal_maps: Option<&'a TerrainNormalMaps>,
     /// Highest LOD index this frame may use, clamped by the terrain config.
     pub max_lod: u32,
     /// Maximum number of chunk meshes drawn this frame. `0` is a safe empty
@@ -778,6 +794,7 @@ impl<'a> TerrainFrame<'a> {
             light: DirectionalLight::default(),
             material: TerrainMaterial::default(),
             textures: None,
+            normal_maps: None,
             max_lod: terrain.config().max_lod(),
             max_chunks: DEFAULT_MAX_TERRAIN_CHUNKS,
             frustum: Some(TerrainFrustum::from_view_proj(view_proj)),
@@ -814,6 +831,24 @@ impl<'a> TerrainFrame<'a> {
     /// Explicitly use the colour-only path with the white fallback array.
     pub fn without_textures(mut self) -> Self {
         self.textures = None;
+        self
+    }
+
+    /// Attach optional tiling tangent-space normal maps.
+    ///
+    /// Normal maps are independent of [`Self::textures`] and perturb the
+    /// geometric normal in both the simplified and PBR lighting branches. They
+    /// never change the vertex layout: the tangent frame is built per fragment
+    /// from screen-space derivatives of the camera-relative position and UV.
+    /// Without this call the shader uses the geometric normal exactly.
+    pub fn with_normal_maps(mut self, normal_maps: &'a TerrainNormalMaps) -> Self {
+        self.normal_maps = Some(normal_maps);
+        self
+    }
+
+    /// Remove detail normals and bind the flat fallback array.
+    pub fn without_normal_maps(mut self) -> Self {
+        self.normal_maps = None;
         self
     }
 
@@ -1291,12 +1326,68 @@ fn create_terrain_pipeline(
     })
 }
 
+/// Group 0: frame uniform, albedo array/sampler, normal array/sampler.
+///
+/// Bindings 0..2 keep their original meaning and order. Bindings 3 and 4 add
+/// the optional tangent-space normal array and its sampling sampler, so the
+/// group is complete even when no normal maps are attached (flat fallback).
+fn terrain_frame_bind_group_layout_entries() -> [wgpu::BindGroupLayoutEntry; 5] {
+    [
+        // Binding 0 stays the frame uniform: the old layout is a prefix of the
+        // textured layout.
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 3,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 4,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+    ]
+}
+
 fn create_terrain_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     uniform: &wgpu::Buffer,
-    texture_view: &wgpu::TextureView,
-    sampler: &wgpu::Sampler,
+    albedo_view: &wgpu::TextureView,
+    albedo_sampler: &wgpu::Sampler,
+    normal_view: &wgpu::TextureView,
+    normal_sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("oncraft-terrain-bg"),
@@ -1308,11 +1399,19 @@ fn create_terrain_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(texture_view),
+                resource: wgpu::BindingResource::TextureView(albedo_view),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
-                resource: wgpu::BindingResource::Sampler(sampler),
+                resource: wgpu::BindingResource::Sampler(albedo_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(normal_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(normal_sampler),
             },
         ],
     })
@@ -1730,21 +1829,76 @@ fn create_white_terrain_texture(
     (texture, view)
 }
 
+/// Flat `1x1x4` tangent-space normal array used whenever a frame has no
+/// [`TerrainNormalMaps`]. `(128, 128, 255, 255)` decodes to an approximately
+/// `+Z` normal, so a sample never introduces a visible perturbation. The array
+/// exists only to keep group 0 valid and the pipeline layout independent of the
+/// normal-map toggle.
+fn create_flat_terrain_normals(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-terrain-normal-flat"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: TERRAIN_NORMAL_LAYERS as u32,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        // Linear data, not sRGB: the shader decodes `0.5 + 0.5 * n` itself.
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let flat = [128u8, 128, 255, 255].repeat(TERRAIN_NORMAL_LAYERS);
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &flat,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: TERRAIN_NORMAL_LAYERS as u32,
+        },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some("oncraft-terrain-normal-flat-view"),
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    (texture, view)
+}
+
+/// Cached group-0 material. Albedo and normal maps have independent ids; the
+/// bind group is rebuilt when either changes, while the upload counters track
+/// the two arrays separately.
 struct GpuTerrainTextures {
-    id: u64,
-    _texture: wgpu::Texture,
-    _view: wgpu::TextureView,
+    albedo_id: Option<u64>,
+    normal_id: Option<u64>,
+    _albedo_texture: Option<wgpu::Texture>,
+    _albedo_view: Option<wgpu::TextureView>,
+    _normal_texture: Option<wgpu::Texture>,
+    _normal_view: Option<wgpu::TextureView>,
     bind_group: wgpu::BindGroup,
 }
 
 fn upload_terrain_textures(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    layout: &wgpu::BindGroupLayout,
-    uniform: &wgpu::Buffer,
-    sampler: &wgpu::Sampler,
     textures: &TerrainTextures,
-) -> GpuTerrainTextures {
+) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("oncraft-terrain-albedo"),
         size: wgpu::Extent3d {
@@ -1793,13 +1947,62 @@ fn upload_terrain_textures(
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
     });
-    let bind_group = create_terrain_bind_group(device, layout, uniform, &view, sampler);
-    GpuTerrainTextures {
-        id: textures.id(),
-        _texture: texture,
-        _view: view,
-        bind_group,
+    (texture, view)
+}
+
+fn upload_terrain_normals(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    normals: &TerrainNormalMaps,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-terrain-normals"),
+        size: wgpu::Extent3d {
+            width: normals.width(),
+            height: normals.height(),
+            depth_or_array_layers: TERRAIN_NORMAL_LAYERS as u32,
+        },
+        mip_level_count: normals.mip_level_count().max(1),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        // Tangent-space data is linear; do not apply the sRGB transfer function.
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, mip) in normals.mips().iter().enumerate() {
+        for (layer, bytes) in mip.layers().iter().enumerate() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(mip.width() * 4),
+                    rows_per_image: Some(mip.height()),
+                },
+                wgpu::Extent3d {
+                    width: mip.width(),
+                    height: mip.height(),
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
     }
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some("oncraft-terrain-normals-view"),
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    (texture, view)
 }
 
 struct GpuTerrainMesh {
@@ -1826,11 +2029,18 @@ pub(crate) struct TerrainRenderer {
     fallback_bind_group: wgpu::BindGroup,
     _fallback_texture: wgpu::Texture,
     _fallback_view: wgpu::TextureView,
-    /// One cached textured material set. Rebuilt only when the id changes.
+    /// Flat normal array bound whenever a frame has no [`TerrainNormalMaps`].
+    _fallback_normal_texture: wgpu::Texture,
+    _fallback_normal_view: wgpu::TextureView,
+    /// One cached group-0 material set. Rebuilt when the albedo or normal id
+    /// changes.
     active_textures: Option<GpuTerrainTextures>,
     /// `true` when the last prepared frame selects the textured shader branch.
     textures_bound: bool,
     texture_uploads: u64,
+    /// `true` when the last prepared frame samples detail normals.
+    normals_bound: bool,
+    normal_map_uploads: u64,
     /// Group-1 layout: shadow uniform, depth array, comparison sampler.
     terrain_shadow_bgl: wgpu::BindGroupLayout,
     terrain_shadow_sampler: wgpu::Sampler,
@@ -1887,36 +2097,7 @@ impl TerrainRenderer {
         let texture_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("oncraft-terrain-frame-bgl"),
-                entries: &[
-                    // Binding 0 stays the frame uniform: the old layout is a
-                    // prefix of the textured layout.
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2Array,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
+                entries: &terrain_frame_bind_group_layout_entries(),
             });
         let texture_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("oncraft-terrain-sampler"),
@@ -1929,11 +2110,15 @@ impl TerrainRenderer {
             ..Default::default()
         });
         let (fallback_texture, fallback_view) = create_white_terrain_texture(device, queue);
+        let (fallback_normal_texture, fallback_normal_view) =
+            create_flat_terrain_normals(device, queue);
         let fallback_bind_group = create_terrain_bind_group(
             device,
             &texture_bind_group_layout,
             &frame_uniform,
             &fallback_view,
+            &texture_sampler,
+            &fallback_normal_view,
             &texture_sampler,
         );
         // Group 1 is always present in the layout. Without a shadowed frame it
@@ -2035,9 +2220,13 @@ impl TerrainRenderer {
             fallback_bind_group,
             _fallback_texture: fallback_texture,
             _fallback_view: fallback_view,
+            _fallback_normal_texture: fallback_normal_texture,
+            _fallback_normal_view: fallback_normal_view,
             active_textures: None,
             textures_bound: false,
             texture_uploads: 0,
+            normals_bound: false,
+            normal_map_uploads: 0,
             terrain_shadow_bgl,
             terrain_shadow_sampler,
             fallback_shadow_bind_group,
@@ -2114,12 +2303,32 @@ impl TerrainRenderer {
 
     /// Cached texture id, even while the current frame is untextured.
     pub(crate) fn active_texture_id(&self) -> Option<u64> {
-        self.active_textures.as_ref().map(|textures| textures.id)
+        self.active_textures
+            .as_ref()
+            .and_then(|textures| textures.albedo_id)
     }
 
     /// Whether the last prepared frame sampled terrain textures.
     pub(crate) fn textures_bound(&self) -> bool {
         self.textures_bound
+    }
+
+    /// Number of GPU terrain normal-map arrays uploaded since creation.
+    pub(crate) fn normal_map_uploads(&self) -> u64 {
+        self.normal_map_uploads
+    }
+
+    /// Cached normal-map id, even while the current frame has no detail
+    /// normals.
+    pub(crate) fn active_normal_map_id(&self) -> Option<u64> {
+        self.active_textures
+            .as_ref()
+            .and_then(|textures| textures.normal_id)
+    }
+
+    /// Whether the last prepared frame sampled detail normal maps.
+    pub(crate) fn normal_maps_bound(&self) -> bool {
+        self.normals_bound
     }
 
     /// Active terrain shadow cascades for the last prepared frame; `0` means
@@ -2217,13 +2426,14 @@ impl TerrainRenderer {
             self.ibl_uploads = self.ibl_uploads.saturating_add(1);
         }
 
-        // The texture cache is keyed by the caller-provided id; the same id
-        // reuses the bind group even across untextured frames.
-        if let Some(textures) = frame.textures {
-            self.ensure_textures(device, queue, textures);
-            self.textures_bound = true;
-        } else {
-            self.textures_bound = false;
+        // The group-0 material cache is keyed by the caller-provided albedo
+        // and normal ids; the same ids reuse the bind group even across frames
+        // where one of the two is absent. Untextured and normal-map-free frames
+        // bind the white/flat fallbacks and keep the original arithmetic.
+        self.textures_bound = frame.textures.is_some();
+        self.normals_bound = frame.normal_maps.is_some();
+        if frame.textures.is_some() || frame.normal_maps.is_some() {
+            self.ensure_textures(device, queue, frame.textures, frame.normal_maps);
         }
 
         queue.write_buffer(
@@ -2360,29 +2570,79 @@ impl TerrainRenderer {
         self.shadow_map_allocations = self.shadow_map_allocations.saturating_add(1);
     }
 
+    /// Rebuild the group-0 material when a requested albedo or normal id is
+    /// new. Arrays absent from the current frame stay cached and bound (the
+    /// shader flags keep them unused), matching the albedo cache behaviour
+    /// from before detail normals existed.
     fn ensure_textures(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        textures: &TerrainTextures,
+        albedo: Option<&TerrainTextures>,
+        normals: Option<&TerrainNormalMaps>,
     ) {
-        if self
-            .active_textures
-            .as_ref()
-            .is_some_and(|active| active.id == textures.id())
-        {
+        let mut previous = self.active_textures.take();
+        let cached_albedo_id = previous.as_ref().and_then(|active| active.albedo_id);
+        let cached_normal_id = previous.as_ref().and_then(|active| active.normal_id);
+        let requested_albedo_id = albedo.map(TerrainTextures::id);
+        let requested_normal_id = normals.map(TerrainNormalMaps::id);
+        let albedo_changed = requested_albedo_id.is_some_and(|id| Some(id) != cached_albedo_id);
+        let normal_changed = requested_normal_id.is_some_and(|id| Some(id) != cached_normal_id);
+        if !albedo_changed && !normal_changed {
+            self.active_textures = previous;
             return;
         }
-        let uploaded = upload_terrain_textures(
+
+        let (albedo_texture, albedo_view) = if albedo_changed {
+            albedo
+                .map(|textures| upload_terrain_textures(device, queue, textures))
+                .map(|(texture, view)| {
+                    self.texture_uploads = self.texture_uploads.saturating_add(1);
+                    (Some(texture), Some(view))
+                })
+                .unwrap_or((None, None))
+        } else {
+            previous
+                .as_mut()
+                .map(|active| (active._albedo_texture.take(), active._albedo_view.take()))
+                .unwrap_or((None, None))
+        };
+        let (normal_texture, normal_view) = if normal_changed {
+            normals
+                .map(|normals| upload_terrain_normals(device, queue, normals))
+                .map(|(texture, view)| {
+                    self.normal_map_uploads = self.normal_map_uploads.saturating_add(1);
+                    (Some(texture), Some(view))
+                })
+                .unwrap_or((None, None))
+        } else {
+            previous
+                .as_mut()
+                .map(|active| (active._normal_texture.take(), active._normal_view.take()))
+                .unwrap_or((None, None))
+        };
+        drop(previous);
+
+        let albedo_id = requested_albedo_id.or(cached_albedo_id);
+        let normal_id = requested_normal_id.or(cached_normal_id);
+        let bind_group = create_terrain_bind_group(
             device,
-            queue,
             &self.texture_bind_group_layout,
             &self.frame_uniform,
+            albedo_view.as_ref().unwrap_or(&self._fallback_view),
             &self.texture_sampler,
-            textures,
+            normal_view.as_ref().unwrap_or(&self._fallback_normal_view),
+            &self.texture_sampler,
         );
-        self.active_textures = Some(uploaded);
-        self.texture_uploads = self.texture_uploads.saturating_add(1);
+        self.active_textures = Some(GpuTerrainTextures {
+            albedo_id,
+            normal_id,
+            _albedo_texture: albedo_texture,
+            _albedo_view: albedo_view,
+            _normal_texture: normal_texture,
+            _normal_view: normal_view,
+            bind_group,
+        });
     }
 
     /// LRU trim. Meshes referenced by the current frame stay resident even if
@@ -2462,7 +2722,7 @@ impl TerrainRenderer {
             } else {
                 &self.pipeline
             });
-            let bind_group = if self.textures_bound {
+            let bind_group = if self.textures_bound || self.normals_bound {
                 self.active_textures
                     .as_ref()
                     .map(|textures| &textures.bind_group)
@@ -2920,6 +3180,87 @@ mod tests {
         let removed = textured.without_textures();
         assert!(removed.textures.is_none());
         assert_eq!(0.0, TerrainFrameUniform::new(&removed).params[3]);
+    }
+
+    #[test]
+    fn normal_maps_are_opt_in_and_use_the_spare_uniform_lane() {
+        let terrain = test_terrain();
+        let normals = TerrainNormalMaps::default();
+        let plain = test_frame(&terrain);
+        assert!(plain.normal_maps.is_none());
+        assert_eq!(0.0, TerrainFrameUniform::new(&plain).ambient[3]);
+        assert_eq!(208, std::mem::size_of::<TerrainFrameUniform>());
+
+        let with_normals = plain.clone().with_normal_maps(&normals);
+        assert_eq!(Some(&normals), with_normals.normal_maps);
+        let packed = TerrainFrameUniform::new(&with_normals);
+        assert_eq!(1.0, packed.ambient[3]);
+        assert_eq!(
+            0.0, packed.params[3],
+            "detail normals must not enable the albedo texture branch"
+        );
+        assert!(
+            packed.ambient[..3].iter().all(|value| value.is_finite()),
+            "the normal flag must not disturb ambient RGB"
+        );
+        assert_eq!(
+            packed.light_direction[3],
+            TerrainFrameUniform::new(&plain).light_direction[3],
+            "the PBR flag is independent of detail normals"
+        );
+
+        let removed = with_normals.clone().without_normal_maps();
+        assert!(removed.normal_maps.is_none());
+        assert_eq!(0.0, TerrainFrameUniform::new(&removed).ambient[3]);
+
+        // Albedo and normal maps are independent opt-ins.
+        let textures = TerrainTextures::default();
+        let both = plain
+            .clone()
+            .with_textures(&textures)
+            .with_normal_maps(&normals);
+        let packed = TerrainFrameUniform::new(&both);
+        assert_eq!(1.0, packed.params[3]);
+        assert_eq!(1.0, packed.ambient[3]);
+        assert_eq!(
+            0.0,
+            TerrainFrameUniform::new(&plain.with_normal_maps(&normals)).params[3]
+        );
+    }
+
+    #[test]
+    fn group_zero_keeps_existing_bindings_and_adds_normals_after_them() {
+        let entries = terrain_frame_bind_group_layout_entries();
+        assert_eq!(5, entries.len());
+        let bindings: Vec<u32> = entries.iter().map(|entry| entry.binding).collect();
+        assert_eq!(vec![0, 1, 2, 3, 4], bindings);
+        assert_eq!(wgpu::ShaderStages::VERTEX_FRAGMENT, entries[0].visibility);
+        assert!(matches!(
+            entries[0].ty,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                ..
+            }
+        ));
+        for (index, entry) in entries.iter().enumerate().skip(1) {
+            assert_eq!(wgpu::ShaderStages::FRAGMENT, entry.visibility);
+            if index % 2 == 1 {
+                assert!(matches!(
+                    entry.ty,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    }
+                ));
+            } else {
+                assert!(matches!(
+                    entry.ty,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+                ));
+            }
+        }
     }
 
     #[test]

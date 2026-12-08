@@ -12,6 +12,13 @@
 // caller material it is a white 1x1x4 fallback, so the bind group stays valid
 // and the colour-only result is unchanged.
 //
+// Optional RGBA8 tangent-space normal maps occupy the same four layers and are
+// sampled with the same tiled UV. `terrain.ambient.w = 1` enables the
+// perturbation; the tangent frame is derived from screen-space derivatives of
+// the camera-relative position and UV, so the 48-byte vertex layout is
+// unchanged. When the flag is 0 the geometric normal is used exactly and the
+// original arithmetic is preserved. There is no SSAO sampling here.
+//
 // Lighting has two branches. The default (`light_direction.w = 0`) is the
 // original simplified model: one directional light, constant ambient and a
 // small roughness-driven Blinn specular. With `light_direction.w = 1` the
@@ -25,7 +32,7 @@
 // bias and the active cascade count. Group 1 is always bound; the unshadowed
 // path uses a 1x1x1 fallback with cascade count 0 and keeps the original
 // arithmetic. Only direct light is attenuated; ambient stays unshadowed. There
-// is no normal-map or SSAO sampling here. Output is linear radiance; the
+// is no SSAO sampling here. Output is linear radiance; the
 // default `Rgba8UnormSrgb` target encodes it, while the opt-in HDR path writes
 // `Rgba16Float` and lets the existing tonemap handle it.
 
@@ -53,6 +60,15 @@ var<uniform> terrain: TerrainUniforms;
 var terrain_albedo: texture_2d_array<f32>;
 @group(0) @binding(2)
 var terrain_albedo_sampler: sampler;
+
+// Optional tangent-space detail normals, same sand/grass/rock/snow order as
+// the albedo array. The group is always complete: without caller normal maps
+// the renderer binds a flat 1x1x4 array and `terrain.ambient.w = 0` keeps the
+// geometric normal exactly.
+@group(0) @binding(3)
+var terrain_normals: texture_2d_array<f32>;
+@group(0) @binding(4)
+var terrain_normal_sampler: sampler;
 
 // Terrain self-shadow cascade data. The layout matches `TerrainShadowUniform`:
 // four light view-projection matrices, one split vec4, the camera-relative
@@ -271,6 +287,48 @@ fn shadow_visibility(relative_position: vec3<f32>, n_dot_l: f32) -> f32 {
     return sum / 9.0;
 }
 
+/// Decode an RGBA8 tangent-space normal sample: `0.5 + 0.5 * n -> n`.
+fn decode_tangent_normal(sample: vec3<f32>) -> vec3<f32> {
+    return sample * 2.0 - vec3<f32>(1.0);
+}
+
+/// Build a world-axis-aligned tangent frame from screen-space derivatives.
+///
+/// Terrain has no vertex tangents and the vertex layout stays 48 bytes. The
+/// position and UV are linear across a triangle, so `dp/dx`, `dp/dy`, `duv/dx`
+/// and `duv/dy` recover the tangent and bitangent without new attributes.
+/// Degenerate UVs or a normal-parallel tangent fall back to an arbitrary but
+/// stable frame; callers guard the final perturbed normal against NaN.
+fn tangent_basis(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>) -> mat3x3<f32> {
+    let position_dx = dpdx(position);
+    let position_dy = dpdy(position);
+    let uv_dx = dpdx(uv);
+    let uv_dy = dpdy(uv);
+    let determinant = uv_dx.x * uv_dy.y - uv_dy.x * uv_dx.y;
+    if (abs(determinant) > 1e-10) {
+        let tangent_raw = (position_dx * uv_dy.y - position_dy * uv_dx.y) / determinant;
+        let tangent_length = length(tangent_raw);
+        if (tangent_length > 1e-8) {
+            let tangent_unit = tangent_raw / tangent_length;
+            // Gram-Schmidt against the geometric normal keeps the frame
+            // orthonormal even when the UV tangent is not exactly tangential.
+            let projected = tangent_unit - normal * dot(normal, tangent_unit);
+            let projected_length = length(projected);
+            if (projected_length > 1e-8) {
+                let tangent = projected / projected_length;
+                return mat3x3<f32>(tangent, cross(normal, tangent), normal);
+            }
+        }
+    }
+    let reference = select(
+        vec3<f32>(0.0, 1.0, 0.0),
+        vec3<f32>(1.0, 0.0, 0.0),
+        abs(normal.y) > 0.99,
+    );
+    let tangent = normalize(cross(reference, normal));
+    return mat3x3<f32>(tangent, cross(normal, tangent), normal);
+}
+
 /// Exponential height fog toward the atmosphere fog colour.
 ///
 /// `relative_position` is camera-relative metres, so its length is the camera
@@ -297,20 +355,34 @@ fn atmosphere_fog(color: vec3<f32>, relative_position: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    var normal = vec3<f32>(0.0, 1.0, 0.0);
+    var geometric_normal = vec3<f32>(0.0, 1.0, 0.0);
     let normal_length = length(input.normal);
     if (normal_length > 1e-6) {
-        normal = input.normal / normal_length;
+        geometric_normal = input.normal / normal_length;
     }
 
     // Four linear splat colours. Weights are normalized by terrain core.
     // Sampling happens outside the branch so derivatives are uniform even if a
     // backend does not see the uniform-buffer flag as uniform control flow.
     let weights = input.splat;
+    let weight_total = weights.x + weights.y + weights.z + weights.w;
     let sand_sample = textureSample(terrain_albedo, terrain_albedo_sampler, input.uv, 0).rgb;
     let grass_sample = textureSample(terrain_albedo, terrain_albedo_sampler, input.uv, 1).rgb;
     let rock_sample = textureSample(terrain_albedo, terrain_albedo_sampler, input.uv, 2).rgb;
     let snow_sample = textureSample(terrain_albedo, terrain_albedo_sampler, input.uv, 3).rgb;
+    // Normal samples stay in the same order and tiling as the albedo layers.
+    let sand_normal = decode_tangent_normal(
+        textureSample(terrain_normals, terrain_normal_sampler, input.uv, 0).rgb,
+    );
+    let grass_normal = decode_tangent_normal(
+        textureSample(terrain_normals, terrain_normal_sampler, input.uv, 1).rgb,
+    );
+    let rock_normal = decode_tangent_normal(
+        textureSample(terrain_normals, terrain_normal_sampler, input.uv, 2).rgb,
+    );
+    let snow_normal = decode_tangent_normal(
+        textureSample(terrain_normals, terrain_normal_sampler, input.uv, 3).rgb,
+    );
 
     var albedo = terrain.sand.rgb * weights.x
         + terrain.grass.rgb * weights.y
@@ -325,12 +397,35 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             + grass_sample * terrain.grass.rgb * weights.y
             + rock_sample * terrain.rock.rgb * weights.z
             + snow_sample * terrain.snow.rgb * weights.w;
-        let weight_total = weights.x + weights.y + weights.z + weights.w;
         albedo = textured / max(weight_total, 1e-6);
     }
 
+    // Detail normals are opt-in. `ambient.w = 0` keeps the geometric normal
+    // exactly, so the default pixel arithmetic is unchanged. The blended
+    // tangent-space normal is decoded per layer, normalized, transformed into
+    // the camera-relative/world frame and guarded against NaN/zero length.
+    var shading_normal = geometric_normal;
+    if (terrain.ambient.w > 0.5) {
+        let blended_normal = sand_normal * weights.x
+            + grass_normal * weights.y
+            + rock_normal * weights.z
+            + snow_normal * weights.w;
+        let tangent_normal_raw = blended_normal / max(weight_total, 1e-6);
+        let tangent_normal_length = length(tangent_normal_raw);
+        var tangent_normal = vec3<f32>(0.0, 0.0, 1.0);
+        if (tangent_normal_length > 1e-6 && tangent_normal_length < 1e6) {
+            tangent_normal = tangent_normal_raw / tangent_normal_length;
+        }
+        let basis = tangent_basis(geometric_normal, input.relative_position, input.uv);
+        let perturbed = basis * tangent_normal;
+        let perturbed_length = length(perturbed);
+        if (perturbed_length > 1e-6 && perturbed_length < 1e6) {
+            shading_normal = perturbed / perturbed_length;
+        }
+    }
+
     let light = normalize(terrain.light_direction.xyz);
-    let n_dot_l = max(dot(normal, light), 0.0);
+    let n_dot_l = max(dot(shading_normal, light), 0.0);
     let to_camera = -input.relative_position;
     let view_length = length(to_camera);
     var view = vec3<f32>(0.0, 0.0, 1.0);
@@ -343,9 +438,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // PBR branch: Cook-Torrance direct light, then constant ambient or IBL.
         // The light colour is already premultiplied by intensity on the CPU.
         let roughness = clamp(terrain.params.x, 0.04, 1.0);
-        let n_dot_v = max(dot(normal, view), 1e-4);
+        let n_dot_v = max(dot(shading_normal, view), 1e-4);
         let half_vector = normalize(view + light);
-        let n_dot_h = max(dot(normal, half_vector), 0.0);
+        let n_dot_h = max(dot(shading_normal, half_vector), 0.0);
         let h_dot_v = max(dot(half_vector, view), 0.0);
         let f0 = vec3<f32>(0.04);
         let fresnel = fresnel_schlick(h_dot_v, f0);
@@ -367,7 +462,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         var ambient = albedo * terrain.ambient.rgb;
         if (terrain_ibl.params.z > 0.5) {
             let intensity = terrain_ibl.params.x;
-            let irradiance = sh_irradiance(normal) * intensity;
+            let irradiance = sh_irradiance(shading_normal) * intensity;
             let fresnel_ibl = fresnel_schlick(n_dot_v, f0);
             let diffuse_weight_ibl = vec3<f32>(1.0) - fresnel_ibl;
             let diffuse_ibl = diffuse_weight_ibl * albedo / PI * irradiance;
@@ -375,7 +470,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             // a mirror and the last mip to roughness 1.
             let max_mip = max(terrain_ibl.params.y, 0.0);
             let mip = roughness * max_mip;
-            let reflected = reflect(-view, normal);
+            let reflected = reflect(-view, shading_normal);
             let specular_ibl = textureSampleLevel(
                 terrain_env_cube,
                 terrain_env_sampler,
@@ -398,7 +493,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let specular_power = 8.0 + 56.0 * gloss;
         let specular_strength = (0.015 + 0.035 * gloss) * n_dot_l;
         var specular = terrain.light_color.rgb
-            * pow(max(dot(normal, half_vector), 0.0), specular_power)
+            * pow(max(dot(shading_normal, half_vector), 0.0), specular_power)
             * specular_strength;
 
         if (terrain_shadow.params.w > 0.0) {
@@ -410,7 +505,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Subtle slope/height shaping: steeper faces darken a little, high
         // ground picks up a faint uplift. This is not a second lighting model
         // and does not replace the splat weights.
-        let slope = clamp(1.0 - normal.y, 0.0, 1.0);
+        let slope = clamp(1.0 - geometric_normal.y, 0.0, 1.0);
         let height_scale = max(terrain.params.z, 1.0);
         let world_height = input.relative_position.y + terrain.camera_origin.y;
         let height01 = clamp(world_height / height_scale, 0.0, 1.0);

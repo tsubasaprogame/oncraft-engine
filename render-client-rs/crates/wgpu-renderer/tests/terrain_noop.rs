@@ -9,8 +9,8 @@ use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    CsmSettings, HdrPostSettings, IblSettings, RendererOptions, TerrainFrame, TerrainShadowCamera,
-    TerrainTextures, VegetationSettings, WgpuRenderer,
+    CsmSettings, HdrPostSettings, IblSettings, RendererOptions, TerrainFrame, TerrainNormalMaps,
+    TerrainShadowCamera, TerrainTextures, VegetationSettings, WgpuRenderer,
 };
 
 const WIDTH: u32 = 320;
@@ -411,6 +411,116 @@ fn noop_vegetation_pipeline_prepares_instances_and_empty_opens_no_pass() {
         .render(&prepared, &view)
         .expect("default frame after vegetation");
     assert!(!renderer.terrain_vegetation_active());
+    assert_eq!(0, renderer.terrain_draw_count());
+}
+
+#[test]
+fn noop_terrain_normal_maps_upload_cache_and_stay_optional() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with terrain normal-map bindings");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let plain = frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(4);
+
+    // Default frames bind the flat fallback and upload nothing.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("terrain frame without normal maps");
+    assert_eq!(0, renderer.terrain_normal_map_uploads());
+    assert_eq!(None, renderer.terrain_normal_map_id());
+    assert!(!renderer.terrain_normal_maps_bound());
+    assert!(!renderer.terrain_textures_bound());
+
+    // Detail normals alone are valid and use the white albedo fallback.
+    let normals = TerrainNormalMaps::default();
+    let with_normals = plain.clone().with_normal_maps(&normals);
+    renderer
+        .render_with_terrain(&prepared, &view, &with_normals)
+        .expect("normal-mapped terrain frame");
+    assert_eq!(1, renderer.terrain_normal_map_uploads());
+    assert_eq!(Some(normals.id()), renderer.terrain_normal_map_id());
+    assert!(renderer.terrain_normal_maps_bound());
+    assert!(!renderer.terrain_textures_bound());
+    assert_eq!(0, renderer.terrain_texture_uploads());
+
+    // Same id reuses the GPU array.
+    let cloned = normals.clone();
+    renderer
+        .render_with_terrain(&prepared, &view, &plain.clone().with_normal_maps(&cloned))
+        .expect("cached normal-mapped terrain frame");
+    assert_eq!(1, renderer.terrain_normal_map_uploads());
+
+    // Adding albedo uploads only the albedo array and keeps the normals.
+    let textures = TerrainTextures::default();
+    let both = plain
+        .clone()
+        .with_textures(&textures)
+        .with_normal_maps(&normals);
+    renderer
+        .render_with_terrain(&prepared, &view, &both)
+        .expect("textured and normal-mapped terrain frame");
+    assert_eq!(1, renderer.terrain_texture_uploads());
+    assert_eq!(1, renderer.terrain_normal_map_uploads());
+    assert!(renderer.terrain_textures_bound());
+    assert!(renderer.terrain_normal_maps_bound());
+
+    // Changing only the normal id must not re-upload the albedo array.
+    let layers = normals.mip(0).unwrap().layers().to_owned();
+    let renamed = TerrainNormalMaps::from_rgba8(
+        normals.width(),
+        normals.height(),
+        layers,
+        normals.id().wrapping_add(1),
+    )
+    .unwrap();
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &plain
+                .clone()
+                .with_textures(&textures)
+                .with_normal_maps(&renamed),
+        )
+        .expect("new normal id with unchanged albedo");
+    assert_eq!(1, renderer.terrain_texture_uploads());
+    assert_eq!(2, renderer.terrain_normal_map_uploads());
+    assert_eq!(Some(renamed.id()), renderer.terrain_normal_map_id());
+
+    // Removing normals keeps the cache and binds the flat fallback again.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain.clone().with_textures(&textures))
+        .expect("albedo without detail normals");
+    assert_eq!(2, renderer.terrain_normal_map_uploads());
+    assert_eq!(Some(renamed.id()), renderer.terrain_normal_map_id());
+    assert!(!renderer.terrain_normal_maps_bound());
+    assert!(renderer.terrain_textures_bound());
+
+    // HDR shares the same material group without another upload.
+    let hdr_frame = plain
+        .clone()
+        .with_textures(&textures)
+        .with_normal_maps(&renamed);
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &hdr_frame, HdrPostSettings::default())
+        .expect("HDR textured and normal-mapped terrain frame");
+    assert_eq!(1, renderer.terrain_texture_uploads());
+    assert_eq!(2, renderer.terrain_normal_map_uploads());
+
+    // Empty frames open no pass and do not touch either cache.
+    renderer
+        .render_with_terrain(&prepared, &view, &both.clone().empty())
+        .expect("empty normal-mapped terrain frame");
+    assert_eq!(0, renderer.terrain_draw_count());
+    assert_eq!(1, renderer.terrain_texture_uploads());
+    assert_eq!(2, renderer.terrain_normal_map_uploads());
+
+    // The default space path still constructs and draws after the group grew.
+    renderer
+        .render(&prepared, &view)
+        .expect("default frame after normal maps");
     assert_eq!(0, renderer.terrain_draw_count());
 }
 

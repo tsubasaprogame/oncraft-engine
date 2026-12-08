@@ -100,7 +100,8 @@ pub use terrain_render::{
     TERRAIN_VERTEX_BYTES,
 };
 pub use terrain_texture::{
-    TerrainTextureError, TerrainTextureMip, TerrainTextures, DEFAULT_TERRAIN_TEXTURE_SIZE,
+    TerrainNormalMaps, TerrainNormalMip, TerrainTextureError, TerrainTextureMip, TerrainTextures,
+    DEFAULT_TERRAIN_NORMAL_SIZE, DEFAULT_TERRAIN_TEXTURE_SIZE, TERRAIN_NORMAL_LAYERS,
     TERRAIN_TEXTURE_LAYERS,
 };
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};

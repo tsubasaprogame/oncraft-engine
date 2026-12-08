@@ -691,6 +691,24 @@ impl WgpuRenderer {
         self.terrain.textures_bound()
     }
 
+    /// Number of GPU terrain normal-map arrays uploaded since renderer
+    /// creation. Reusing the same [`crate::TerrainNormalMaps::id`] does not
+    /// increase this counter.
+    pub fn terrain_normal_map_uploads(&self) -> u64 {
+        self.terrain.normal_map_uploads()
+    }
+
+    /// Cached terrain normal-map id. Survives frames without detail normals;
+    /// the GPU array is dropped only when a different id replaces it.
+    pub fn terrain_normal_map_id(&self) -> Option<u64> {
+        self.terrain.active_normal_map_id()
+    }
+
+    /// Whether the last prepared terrain frame sampled detail normal maps.
+    pub fn terrain_normal_maps_bound(&self) -> bool {
+        self.terrain.normal_maps_bound()
+    }
+
     /// Active cascades for the last prepared terrain frame; `0` when terrain
     /// self-shadows are off, empty, or invalid.
     pub fn terrain_shadow_cascades(&self) -> u32 {
