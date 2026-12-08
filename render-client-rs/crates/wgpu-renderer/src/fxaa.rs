@@ -38,14 +38,29 @@
 pub struct FrameOptions {
     /// Run the `fxaa` node on the final LDR/tonemapped image, before `overlay`.
     pub fxaa: bool,
+    /// Run the `particles` node when the caller supplied a non-empty
+    /// [`crate::ParticleFrame`]. `false` keeps the pre-particle graph.
+    pub particles: bool,
 }
 
 impl FrameOptions {
     /// Explicitly disabled options, identical to [`Self::default`].
-    pub const NONE: Self = Self { fxaa: false };
+    pub const NONE: Self = Self {
+        fxaa: false,
+        particles: false,
+    };
 
     /// Options with FXAA enabled.
-    pub const FXAA: Self = Self { fxaa: true };
+    pub const FXAA: Self = Self {
+        fxaa: true,
+        particles: false,
+    };
+
+    /// Options with particles enabled.
+    pub const PARTICLES: Self = Self {
+        fxaa: false,
+        particles: true,
+    };
 
     /// Enable FXAA for this frame.
     pub fn with_fxaa(mut self) -> Self {
@@ -53,9 +68,20 @@ impl FrameOptions {
         self
     }
 
+    /// Enable the opt-in particle pass for this frame.
+    pub fn with_particles(mut self) -> Self {
+        self.particles = true;
+        self
+    }
+
     /// Whether this frame opted into the FXAA pass.
     pub fn fxaa_enabled(self) -> bool {
         self.fxaa
+    }
+
+    /// Whether this frame opted into the particle pass.
+    pub fn particles_enabled(self) -> bool {
+        self.particles
     }
 }
 
@@ -367,9 +393,17 @@ mod tests {
         let options = FrameOptions::default();
         assert!(!options.fxaa);
         assert!(!options.fxaa_enabled());
+        assert!(!options.particles);
+        assert!(!options.particles_enabled());
         assert_eq!(FrameOptions::NONE, options);
         assert!(FrameOptions::FXAA.fxaa_enabled());
         assert!(FrameOptions::default().with_fxaa().fxaa_enabled());
+        assert!(FrameOptions::PARTICLES.particles_enabled());
+        assert!(FrameOptions::default().with_particles().particles_enabled());
+        assert!(FrameOptions::default()
+            .with_fxaa()
+            .with_particles()
+            .particles_enabled());
     }
 
     #[test]

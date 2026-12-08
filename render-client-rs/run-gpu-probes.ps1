@@ -26,6 +26,7 @@ $probes = @(
     "camera_frame_gpu_probe",
     "shared_shadow_gpu_probe",
     "terrain_gpu_probe",
+    "particles_gpu_probe",
     "atmosphere_gpu_probe",
     "acceptance_scenes",
     "vegetation_gpu_probe",

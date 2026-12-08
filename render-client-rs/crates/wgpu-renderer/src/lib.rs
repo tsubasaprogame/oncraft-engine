@@ -21,6 +21,7 @@ pub mod ibl;
 pub mod instance_batch;
 pub mod model_asset;
 pub mod overlay;
+pub mod particles;
 pub mod pbr;
 mod post;
 pub mod render_graph;
@@ -75,6 +76,12 @@ pub use model_asset::{
 pub use overlay::{
     build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,
     OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
+};
+pub use particles::{
+    Particle, ParticleBlend, ParticleEmitter, ParticleFrame, ParticleInstance, ParticleTexture,
+    MAX_PARTICLE_ATLAS_CELLS, MAX_PARTICLE_COLOR, MAX_PARTICLE_SIZE, MAX_PARTICLE_SOFTNESS,
+    MAX_PARTICLE_TEXTURE_SIZE, PARTICLE_INSTANCE_ATTRIBUTES, PARTICLE_INSTANCE_BYTES,
+    PARTICLE_QUAD_ATTRIBUTES, PARTICLE_SOFT_DISC_SIZE,
 };
 pub use pbr::{
     cube_mesh, sphere_mesh, srgb_to_linear_channel, DirectionalLight, Material, MaterialUniform,
