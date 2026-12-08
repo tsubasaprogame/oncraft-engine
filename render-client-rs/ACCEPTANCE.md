@@ -29,8 +29,12 @@ takes a few seconds after the first build.
 | `morrowind.png` | rolling 16 km terrain with ruins and vegetation |
 | `battlefield.png` | large terrain with 72 PBR draws, vegetation and a sea |
 
-Each frame prints the CPU submit time. `gpu_pass_ms` is empty in headless mode
-(no timestamp queries), so the harness says so instead of inventing a number.
+Each frame prints the CPU submit time. When the adapter exposes
+`TIMESTAMP_QUERY` + `TIMESTAMP_QUERY_INSIDE_ENCODERS` (the host Vulkan adapter
+does), the harness also prints the asynchronous GPU total and per-graph-node
+times. Without those features `gpu_total_ms` stays `None` and `gpu_pass_ms`
+stays empty; the harness says so instead of inventing a number. See
+[docs/RENDER-PERF.md](../docs/RENDER-PERF.md).
 
 ## Scenes
 

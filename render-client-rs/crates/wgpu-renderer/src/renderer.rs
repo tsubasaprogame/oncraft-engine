@@ -31,6 +31,7 @@ use crate::cloud;
 use crate::cloud2d;
 use crate::device::{create_instance, AdapterChoice, RendererOptions};
 use crate::error::RenderError;
+use crate::gpu_timing::{timestamp_feature_request, GpuTimers};
 use crate::hdr::{HdrTarget, HDR_FORMAT};
 use crate::instance_batch;
 use crate::model_asset;
@@ -277,6 +278,10 @@ pub struct WgpuRenderer {
     terrain_frame_graph: RenderGraphPlan,
     /// Terrain variant of the HDR graph.
     terrain_hdr_frame_graph: RenderGraphPlan,
+    /// Optional encoder-level timestamp ring. `None` when the adapter or device
+    /// does not expose the required features; the frame path then stays
+    /// byte-for-byte the same and `FrameTimings::gpu_total_ms` stays `None`.
+    timers: Option<GpuTimers>,
 }
 
 impl WgpuRenderer {
@@ -290,7 +295,9 @@ impl WgpuRenderer {
         let lifecycle = RenderLifecycle::new(options.frames_in_flight, [width, height])?;
         let instance = create_instance(options.requested_backend);
         let adapter = request_adapter(&instance, &options, None)?;
-        let (device, queue) = request_device(&adapter)?;
+        let timestamp_features = timestamp_feature_request(adapter.features());
+        let (device, queue) = request_device(&adapter, timestamp_features)?;
+        let timers = GpuTimers::new(&device, &queue);
         let adapter = AdapterChoice::from_adapter(&adapter);
 
         let target = RenderTarget::Offscreen {
@@ -372,6 +379,7 @@ impl WgpuRenderer {
             hdr_frame_graph,
             terrain_frame_graph,
             terrain_hdr_frame_graph,
+            timers,
         })
     }
 
@@ -390,7 +398,9 @@ impl WgpuRenderer {
         let instance = create_instance(options.requested_backend);
         let surface = instance.create_surface(window)?;
         let adapter = request_adapter(&instance, &options, Some(&surface))?;
-        let (device, queue) = request_device(&adapter)?;
+        let timestamp_features = timestamp_feature_request(adapter.features());
+        let (device, queue) = request_device(&adapter, timestamp_features)?;
+        let timers = GpuTimers::new(&device, &queue);
         let adapter_choice = AdapterChoice::from_adapter(&adapter);
 
         let capabilities = surface.get_capabilities(&adapter);
@@ -493,11 +503,21 @@ impl WgpuRenderer {
             hdr_frame_graph,
             terrain_frame_graph,
             terrain_hdr_frame_graph,
+            timers,
         })
     }
 
     pub fn adapter_choice(&self) -> &AdapterChoice {
         &self.adapter
+    }
+
+    /// Whether this renderer can record GPU timestamps.
+    ///
+    /// `false` means the adapter did not expose both timestamp features (or
+    /// device creation fell back without them). In that case every
+    /// [`FrameTimings`] has an empty `gpu_pass_ms` and no `gpu_total_ms`.
+    pub fn gpu_timers_available(&self) -> bool {
+        self.timers.is_some()
     }
 
     pub fn size(&self) -> [u32; 2] {
@@ -1506,7 +1526,24 @@ impl WgpuRenderer {
             Ok(()),
             "frame graph must validate before encoding"
         );
+        // Optional GPU markers. Collecting the previous ring slot is a
+        // non-blocking poll; when the adapter lacks timestamp support both
+        // `timing_base` and `timing_query_set` stay `None` and not a single
+        // timestamp command is recorded.
+        let timing_base = match self.timers.as_mut() {
+            Some(timers) => timers.begin_frame(&self.device, frame_graph.nodes().len()),
+            None => None,
+        };
+        let timing_query_set = timing_base.and_then(|_| {
+            self.timers
+                .as_ref()
+                .map(|timers| timers.query_set().clone())
+        });
+        let mut timing_labels: Vec<String> = Vec::new();
         for node in frame_graph.nodes() {
+            if let (Some(base), Some(query_set)) = (timing_base, timing_query_set.as_ref()) {
+                encoder.write_timestamp(query_set, base + timing_labels.len() as u32 * 2);
+            }
             match node.pass_index() {
                 FRAME_PASS_SKY => self.encode_sky_pass(
                     &mut encoder,
@@ -1607,17 +1644,38 @@ impl WgpuRenderer {
                 FRAME_PASS_OVERLAY => self.encode_overlay_pass(&mut encoder, &color_view),
                 pass => unreachable!("unregistered frame graph pass {pass}"),
             }
+            if let (Some(base), Some(query_set)) = (timing_base, timing_query_set.as_ref()) {
+                encoder.write_timestamp(query_set, base + timing_labels.len() as u32 * 2 + 1);
+                timing_labels.push(node.name().to_string());
+            }
         }
+        let timing_slot = match self.timers.as_mut() {
+            Some(timers) => timers.encode_resolve(&mut encoder, timing_labels),
+            None => None,
+        };
         self.queue.submit(Some(encoder.finish()));
+        if let (Some(timers), Some(slot)) = (self.timers.as_mut(), timing_slot) {
+            timers.arm(slot);
+        }
         if let Some(surface_texture) = surface_frame {
             self.queue.present(surface_texture);
         }
 
+        // Samples are asynchronous: the value belongs to an earlier frame. A
+        // frame without a completed sample stays empty instead of repeating an
+        // old number or inventing zero.
+        let gpu = match self.timers.as_mut() {
+            Some(timers) => timers.take_latest(),
+            None => None,
+        };
+        let (gpu_total_ms, gpu_pass_ms) = match gpu {
+            Some(sample) => (Some(sample.total_ms), sample.pass_ms),
+            None => (None, BTreeMap::new()),
+        };
         Ok(FrameTimings {
             cpu_submit_ms: started.elapsed().as_secs_f64() * 1000.0,
-            // GPU-таймеры появятся только вместе с TIMESTAMP_QUERY и A/B.
-            // Пустая карта честнее нулевых значений.
-            gpu_pass_ms: BTreeMap::new(),
+            gpu_total_ms,
+            gpu_pass_ms,
         })
     }
 
@@ -2627,16 +2685,30 @@ fn request_adapter(
     .map_err(RenderError::from)
 }
 
-fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), RenderError> {
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+fn request_device(
+    adapter: &wgpu::Adapter,
+    required_features: wgpu::Features,
+) -> Result<(wgpu::Device, wgpu::Queue), RenderError> {
+    let descriptor = |features| wgpu::DeviceDescriptor {
         label: Some("oncraft-wgpu"),
-        required_features: wgpu::Features::empty(),
+        required_features: features,
         required_limits: wgpu::Limits::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
-    }))
-    .map_err(RenderError::from)
+    };
+    match pollster::block_on(adapter.request_device(&descriptor(required_features))) {
+        Ok(pair) => Ok(pair),
+        // An adapter that advertises timestamps but rejects them at device
+        // creation must not fail the whole renderer. Retry once without
+        // optional features; `GpuTimers::new` then sees the empty set and
+        // reports no GPU timings.
+        Err(_) if !required_features.is_empty() => {
+            pollster::block_on(adapter.request_device(&descriptor(wgpu::Features::empty())))
+                .map_err(RenderError::from)
+        }
+        Err(error) => Err(RenderError::from(error)),
+    }
 }
 
 fn create_texture(

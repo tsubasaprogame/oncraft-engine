@@ -52,6 +52,9 @@
 | `AutopilotPreviewBenchmarkTest` | аллокации превью пути | `AutopilotPreviewBenchmarkTest.kt` |
 | `RenderStats.frameMillis` | фактическое время кадра | `render/RenderStats.kt`, F3 |
 
+Для Rust/wgpu-рендерера GPU-таймеры и бюджетный отчёт ведутся отдельно:
+[`RENDER-PERF.md`](RENDER-PERF.md).
+
 ---
 
 ## 3. Актуальные цифры

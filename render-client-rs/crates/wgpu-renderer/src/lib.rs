@@ -14,6 +14,7 @@ pub mod cloud;
 pub mod cloud2d;
 pub mod device;
 pub mod error;
+pub mod gpu_timing;
 mod hdr;
 pub mod ibl;
 pub mod instance_batch;
@@ -52,6 +53,11 @@ pub use device::{
     NativeBackend, RendererOptions,
 };
 pub use error::{is_surface_recoverable, RenderError};
+pub use gpu_timing::{
+    pass_timings, percentile, query_base_for_slot, timestamp_feature_request, GpuPassTiming,
+    GpuTimers, TimestampSupport, TimingSummary, FRAME_BUDGET_MS, GPU_BUDGET_MS, MAX_TIMED_PASSES,
+    REQUIRED_TIMESTAMP_FEATURES, TIMING_RING_SLOTS,
+};
 pub use hdr::HDR_FORMAT;
 pub use ibl::{
     brdf_approx, cubemap_direction, f32_to_f16_bits, generate_cubemap, sanitize_cubemap_size,
