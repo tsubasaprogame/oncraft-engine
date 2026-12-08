@@ -134,6 +134,7 @@ class BridgeRuntimeTest {
             Socket(InetAddress.getLoopbackAddress(), server.localPort).use { first ->
                 first.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(first.getInputStream(), Charsets.UTF_8))
+                awaitActiveClient(server)
                 runtime.publishSnapshot()
                 assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
                 first.shutdownOutput()
@@ -521,6 +522,7 @@ class BridgeRuntimeTest {
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
 
+                awaitActiveClient(server)
                 runBlocking { runtime.initialize() }
                 val initial = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
 
@@ -557,6 +559,7 @@ class BridgeRuntimeTest {
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
 
+                awaitActiveClient(server)
                 runBlocking { runtime.initialize() }
                 val error = assertIs<org.oncraft.render.api.RenderProtocolError>(
                     RenderJson.decodeServerMessage(reader.readLine()),
@@ -885,6 +888,15 @@ class BridgeRuntimeTest {
             galaxy,
             LocationTransitionService(wrapped) { session },
         )
+    }
+
+    private fun awaitActiveClient(server: RenderTcpServer) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (server.hasActiveClient()) return
+            Thread.sleep(5)
+        }
+        error("server did not register the connected client")
     }
 
     private fun drain(runtime: BridgeRuntime) = runBlocking {

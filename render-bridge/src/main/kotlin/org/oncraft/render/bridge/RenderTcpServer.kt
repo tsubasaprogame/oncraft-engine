@@ -104,6 +104,9 @@ class RenderTcpServer(
     val localPort: Int
         get() = serverSocket?.localPort ?: port
 
+    /** Test/diagnostic hook: the accept loop has registered a writer. */
+    internal fun hasActiveClient(): Boolean = activeClient.get() != null
+
     fun start() {
         check(serverSocket == null) { "Render TCP server is already started" }
         val socket = ServerSocket()
