@@ -30,6 +30,10 @@
 //! `render*` entry points pass that default, so they keep their previous
 //! graphs, pass sets and bytes. When FXAA is disabled no pass is encoded and
 //! [`crate::FrameTimings::fxaa_pixels`] stays `0`.
+//!
+//! [`FrameOptions`] also carries the opt-in [`FrameOptions::taa`] flag. TAA is
+//! implemented in [`crate::taa`] and runs before FXAA when both are enabled; it
+//! does not change any FXAA arithmetic.
 
 /// Opt-in per-frame toggles that are not part of the scene description.
 ///
@@ -41,6 +45,10 @@ pub struct FrameOptions {
     /// Run the `particles` node when the caller supplied a non-empty
     /// [`crate::ParticleFrame`]. `false` keeps the pre-particle graph.
     pub particles: bool,
+    /// Run the opt-in temporal anti-aliasing node. TAA runs after tonemap (or
+    /// after the last sRGB writer) and before FXAA/overlay, so both may be
+    /// enabled in the same frame: TAA first, then FXAA.
+    pub taa: bool,
 }
 
 impl FrameOptions {
@@ -48,18 +56,28 @@ impl FrameOptions {
     pub const NONE: Self = Self {
         fxaa: false,
         particles: false,
+        taa: false,
     };
 
     /// Options with FXAA enabled.
     pub const FXAA: Self = Self {
         fxaa: true,
         particles: false,
+        taa: false,
     };
 
     /// Options with particles enabled.
     pub const PARTICLES: Self = Self {
         fxaa: false,
         particles: true,
+        taa: false,
+    };
+
+    /// Options with temporal anti-aliasing enabled.
+    pub const TAA: Self = Self {
+        fxaa: false,
+        particles: false,
+        taa: true,
     };
 
     /// Enable FXAA for this frame.
@@ -74,6 +92,12 @@ impl FrameOptions {
         self
     }
 
+    /// Enable opt-in temporal anti-aliasing for this frame.
+    pub fn with_taa(mut self) -> Self {
+        self.taa = true;
+        self
+    }
+
     /// Whether this frame opted into the FXAA pass.
     pub fn fxaa_enabled(self) -> bool {
         self.fxaa
@@ -82,6 +106,11 @@ impl FrameOptions {
     /// Whether this frame opted into the particle pass.
     pub fn particles_enabled(self) -> bool {
         self.particles
+    }
+
+    /// Whether this frame opted into the TAA pass.
+    pub fn taa_enabled(self) -> bool {
+        self.taa
     }
 }
 
@@ -395,15 +424,20 @@ mod tests {
         assert!(!options.fxaa_enabled());
         assert!(!options.particles);
         assert!(!options.particles_enabled());
+        assert!(!options.taa);
+        assert!(!options.taa_enabled());
         assert_eq!(FrameOptions::NONE, options);
         assert!(FrameOptions::FXAA.fxaa_enabled());
         assert!(FrameOptions::default().with_fxaa().fxaa_enabled());
         assert!(FrameOptions::PARTICLES.particles_enabled());
         assert!(FrameOptions::default().with_particles().particles_enabled());
+        assert!(FrameOptions::TAA.taa_enabled());
+        assert!(FrameOptions::default().with_taa().taa_enabled());
         assert!(FrameOptions::default()
             .with_fxaa()
             .with_particles()
-            .particles_enabled());
+            .with_taa()
+            .taa_enabled());
     }
 
     #[test]

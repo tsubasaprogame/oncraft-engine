@@ -31,10 +31,10 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// Maximum number of graph nodes that fit into one timing slot.
 ///
-/// The current graphs use at most 13 nodes (`sky`, `scene`, `clouds`, `ships`,
-/// `terrain`, `shadow`, `pbr`, `ssao`, `ssao-blur`, `bloom`, `tonemap`,
-/// `fxaa`, `overlay`); 16 leaves room for additions without changing the ring
-/// layout.
+/// The current graphs use at most 15 nodes (`sky`, `scene`, `clouds`, `ships`,
+/// `terrain`, `shadow`, `pbr`, `particles`, `ssao`, `ssao-blur`, `bloom`,
+/// `tonemap`, `taa`, `fxaa`, `overlay`); 16 leaves room for additions without
+/// changing the ring layout.
 pub const MAX_TIMED_PASSES: usize = 16;
 
 /// Completed timing slots kept in flight before a slot can be reused.
