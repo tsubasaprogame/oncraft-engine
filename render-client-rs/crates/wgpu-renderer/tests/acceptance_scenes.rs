@@ -178,6 +178,7 @@ fn grass_settings() -> VegetationSettings {
         fog_height_falloff: 0.00022,
         base_color: [0.02, 0.05, 0.01],
         tip_color: [0.09, 0.20, 0.04],
+        ..VegetationSettings::default()
     }
 }
 
@@ -197,6 +198,7 @@ fn water_settings(level: f32, radius: f32, grid_quads: u32) -> WaterSettings {
         sun_specular: 1.2,
         fog_density: 0.00006,
         fog_height_falloff: 0.00022,
+        ..WaterSettings::default()
     }
 }
 
