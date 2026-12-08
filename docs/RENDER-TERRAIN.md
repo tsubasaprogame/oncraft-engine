@@ -4,7 +4,8 @@
 opt-in каскадные self-тени, opt-in PBR/IBL-освещение, плотный
 детерминированный alpha-card слой растительности с near/far-полями,
 distance LOD, тенями от травы в существующей CSM и opt-in
-camera-centred плоскость воды реализованы в `wgpu-renderer`. Документ
+camera-centred плоскость воды с depth-aware преломлением, пеной и
+Fresnel-отражением неба реализованы в `wgpu-renderer`. Документ
 фиксирует координатную схему, кэш и границы; общий план —
 [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы мира —
 [WORLD-UNITS.md](WORLD-UNITS.md).
@@ -118,10 +119,11 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
   пиксели; отдельного узла графа и второго света/камеры нет.
 - Если вода включена и кадр непустой, внутри того же узла `terrain` после
   terrain- и vegetation-pass открывается третий pass с `LoadOp::Load` для
-  color и depth, depth test `LessEqual` и без записи depth. Вода использует
-  отдельный pipeline/bind group, поэтому группы terrain 0/1/2/3 и vegetation
-  не меняются. Пустая/выключенная вода не открывает pass; пустой terrain-кадр
-  не рисует воду даже при `enabled = true`.
+  color и read-only depth attachment, depth test `LessEqual` и без записи
+  depth. Вода использует отдельный pipeline и группы 0/1 (uniform + inverse
+  view-projection и общая depth-текстура), поэтому группы terrain 0/1/2/3 и
+  vegetation не меняются. Пустая/выключенная вода не открывает pass; пустой
+  terrain-кадр не рисует воду даже при `enabled = true`.
 - Дефолтный граф без terrain не содержит узла `terrain`; старые методы
   рендерера не меняются.
 - Пустой `TerrainFrame` выбирает terrain-вариант графа, но не открывает pass;
@@ -200,7 +202,8 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 - текстурных PBR-каналов (AO/metalness/roughness) для terrain;
 - SSAO-сэмплинга в шейдере (но post-SSAO затемняет terrain как часть HDR-кадра);
 - GPU-куллинга, indirect draw, стриминга и асинхронной загрузки;
-- отражений/преломления воды, foam, underwater-рендеринга и теней от воды;
+- screen-space отражений/преломления цвета сцены, planar reflection,
+  underwater-рендеринга и теней от воды (глубинное преломление и foam есть);
 - теней от растительности вне выбранных terrain-чанков/каскадов: карта пишет
   только текущий draw list;
 - общей shadow-карты с PBR CSM: корабли/объекты не отбрасывают тень на terrain
@@ -368,9 +371,12 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 - Включение: `TerrainFrame::with_water(WaterSettings { enabled: true, .. })`,
   снятие — `without_water()`. Поле `water: Option<WaterSettings>` по умолчанию
   `None`; `WaterSettings::default()` безопасно выключен. `sanitized()` зажимает
-  уровень/радиус/сетку/цвета/opacity/волны/Fresnel/specular/туман и заменяет
+  уровень/радиус/сетку/цвета/opacity/волны/Fresnel/specular/туман, а также
+  `refraction_depth`/`refraction_strength`, `foam_thickness`/`foam_strength`/
+  `foam_color`, `fresnel_base`/`fresnel_power`/`reflection_strength`, и заменяет
   NaN/∞ на defaults. `radius = 0`, `grid_quads = 0`, `opacity = 0` или
-  `enabled = false` не открывают pass.
+  `enabled = false` не открывают pass; `foam_thickness = 0` или
+  `foam_strength = 0` выключают только пену.
 - `WaterFrame::from_terrain` собирается из существующего `TerrainFrame`:
   тот же camera-relative `view_proj`, `camera_origin`, `DirectionalLight` и
   опциональная `AtmosphereSettings` (zenith/horizon/fog цвета). Второй камеры
@@ -388,31 +394,59 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   (locations 0/1/2). Индексный буфер статичен для `grid_quads` и
   перезаливается только при смене размера; вершины пересобираются каждый кадр,
   потому что волны анимированы, а сетка следует за камерой.
-- `water.wgsl` — отдельный pipeline и bind group. Group 0: `WaterUniform`
-  (240 байт, mat4 + одиннадцать vec4) с камерой, светом, deep/shallow/sky/fog
-  цветами, opacity/Fresnel/specular, параметрами волн и тумана. Текстур нет.
-  Fragment смешивает deep/shallow по углу обзора, подмешивает приблизительное
-  небо (zenith/horizon + солнечный glow) по Schlick Fresnel, добавляет
-  Blinn-Phong блик, затем тот же экспоненциальный height fog, что у terrain.
-  Выход — линейная радиантность и alpha `WaterSettings::opacity`; sRGB-цель
-  кодирует сама, HDR пишет `Rgba16Float` и идёт через ACES.
-- Pass использует `ALPHA_BLENDING`, `depth_compare = LessEqual` и
-  `depth_write_enabled = false`, поэтому вода корректно перекрывается terrain
-  и vegetation через общий depth buffer, но не перекрывает более позднюю
-  непрозрачную геометрию. Прозрачность сортируется одним draw call'ом; вода
-  рисуется после terrain/vegetation в узле `terrain`, до shadow/PBR/overlay.
+- `water.wgsl` — отдельный pipeline и два bind group. Group 0: `WaterUniform`
+  (288 байт, mat4 + четырнадцать vec4) с камерой, светом, deep/shallow/foam/
+  sky/fog цветами, opacity/Fresnel/specular, параметрами волн, тумана и
+  depth-response. Group 1: `WaterDepthUniform` (64 байта — camera-relative
+  `inverse(view_proj)`), общая depth-текстура сцены `Depth32Float` и
+  non-filtering sampler. Текстур цвета нет. Group 1 создаётся лениво в
+  `prepare`; при resize depth-таргета renderer вызывает
+  `invalidate_water_depth_binding()`, и следующий кадр биндит новое view.
+  Terrain group 0/1/2/3 и vegetation groups не меняются.
+- Fragment сэмплирует depth под фрагментом воды (с малым normal-driven
+  смещением UV — это глубинное преломление, не текстура цвета сцены),
+  восстанавливает camera-relative позицию сцены через inverse view-projection
+  и считает вертикальную толщу воды
+  `thickness = surface_y - scene_y` (метры, clamp ≥ 0). Depth `1.0` и
+  вырожденная/нефинитная реконструкция дают deep-fallback, а все компоненты
+  проходят `finite_or`, поэтому NaN в цвет не попадает.
+- `thickness` управляет:
+  - shallow tint: тонкая вода смешивается к `shallow_color`, толстая — к
+    deep/angle-цвету через `water_depth_fade` (smoothstep до
+    `refraction_depth`);
+  - alpha: `opacity * (1 - refraction_strength * (1 - depth_fade))` — у берега
+    вода прозрачнее, в глубине непрозрачна;
+  - пеной: `water_foam_amount` даёт band `1 - smoothstep(0.5·T, T, thickness)`,
+    промодулированный детерминированным `water_foam_noise(world_xz, time)`
+    (две sine-октавы, без RNG/wall clock). Пена подмешивает `foam_color` и
+    поднимает alpha до `foam * 0.9`.
+- Отражение: `reflect(-view, normal)` выбирает zenith/horizon цвет из
+  `AtmosphereSettings` (или документированный fallback), к нему добавляется
+  солнечный glow из `light_color`; всё умножается на `reflection_strength`.
+  Schlick `F0 + (1-F0)(1-N·V)^power` с `fresnel_base`/`fresnel_power` и
+  `fresnel_strength` даёт view-dependent отклик: у grazing углов отражение
+  сильнее, у вертикального взгляда виден в основном water body. SSR/planar
+  reflection и второй render target не добавляются.
+- Pass использует `ALPHA_BLENDING`, read-only depth attachment
+  (`depth_ops: None`, без записи depth), `depth_compare = LessEqual`, поэтому
+  вода корректно перекрывается terrain и vegetation через общий depth buffer,
+  но не перекрывает более позднюю непрозрачную геометрию. Чтение той же
+  depth-текстуры в шейдере опирается на `READ_ONLY_DEPTH_STENCIL` (Vulkan);
+  копии depth нет. Прозрачность сортируется одним draw call'ом; вода рисуется
+  после terrain/vegetation в узле `terrain`, до shadow/PBR/overlay.
 - Diagnostics: `terrain_water_active()`, `terrain_water_vertices()`,
   `terrain_water_indices()`, `terrain_water_grid_quads()`.
-- Ограничения среза: нет screen-space reflections, refraction, foam,
-  underwater-рендеринга и теней от воды; нет water LOD/GPU-куллинга и
-  стриминга. Один слой воды на кадр. Camera-centred сетка даёт резкую границу
-  на радиусе; за ней вода не продолжается. Мировые волны при двух разных
-  камерах на 16 км законно имеют разную фазу — camera-relative точность
-  проверяется на плоской воде (`wave_amplitude = 0`).
+- Ограничения среза: нет screen-space reflections/refraction цвета сцены,
+  planar-отражений, underwater-рендеринга и теней от воды; нет water
+  LOD/GPU-куллинга и стриминга. Один слой воды на кадр. Camera-centred сетка
+  даёт резкую границу на радиусе; за ней вода не продолжается. Волны и пена
+  привязаны к мировым координатам, поэтому при двух разных камерах на 16 км
+  законно имеют разную фазу — camera-relative точность проверяется на плоской
+  воде с выключенной пеной (`wave_amplitude = 0`, `foam_strength = 0`).
 
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (231 в lib) и
+- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (235 в lib) и
   интеграционные, включая layout'ы, LOD-план, бюджет, frustum, camera-relative
   математику, мип-цепи и id-кэш текстур, normal-map генерацию/мипы/PNG/
   flat-fallback/валидацию и domain-separated hash, group-0 bindings 0–4,
@@ -426,7 +460,10 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   `shadow_vegetation.wgsl`/`water.wgsl` и NOOP-конструирование terrain/
   vegetation/water/PBR/IBL/shadow pipeline, санитизацию воды, счётчики
   сетки/индексов, конечность волн/нормалей, детерминизм, f64-упаковку
-  camera-relative и layout `WaterVertex`/`WaterUniform`.
+  camera-relative, layout `WaterVertex`/`WaterUniform`/`WaterDepthUniform`,
+  group-1 depth bind layout (uniform + `texture_depth_2d` + non-filtering
+  sampler), толщину/`water_depth_fade`/`water_foam_amount` и детерминированный
+  `water_foam_noise`.
 - `terrain_gpu_probe` (Vulkan, `--ignored`):
   - terrain меняет 195 895 / 307 200 пикселей;
   - текстуры меняют те же 195 895 пикселей относительно untextured terrain,
@@ -491,13 +528,16 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 - `terrain_gpu_probe::terrain_water...` (Vulkan, `--ignored`):
   - сетка 128×128: 16 641 вершина, 98 304 индекса;
   - вода меняет 35 730 / 307 200 пикселей относительно terrain-only;
+  - depth-aware преломление/пена меняют 35 640 / 307 200 пикселей
+    относительно той же плоскости со старым constant-opacity откликом
+    (`refraction_strength = 0`, `foam_strength = 0`);
   - плоскость ниже рельефа (`water_level = 10` при высотах 52…76 м) — 0
     изменённых пикселей благодаря общему depth buffer;
   - плоскость выше рельефа (`water_level = 200`) меняет 203 520 пикселей;
   - HDR: 307 200 / 307 200 непустых, 0 пересвеченных;
   - выключенная вода — 0 отличий, пустой terrain с водой — baseline;
-  - camera-relative 16 км на плоской воде (`wave_amplitude = 0`) — 0
-    изменённых пикселей;
+  - camera-relative 16 км на плоской воде с выключенной пеной
+    (`wave_amplitude = 0`, `foam_strength = 0`) — 0 изменённых пикселей;
   - дефолтный sRGB space path после water-кадров побайтово baseline.
 
 ## 7. Следующий шаг
@@ -506,10 +546,11 @@ Terrain уже пишет и сэмплит собственные CSM-тени,
 общий `Ibl`, рисует плотную детерминированную траву на near/far-полях с
 distance LOD, поддерживает opt-in detail normal maps без изменения 48-байтной
 вершины, пишет выбранные vegetation cards в ту же terrain CSM, которую
-сэмплирует трава, и добавляет opt-in camera-centred воду с Fresnel/небом/
-солнечным бликом и атмосферным туманом. Следующий срез — **отражения и
-преломление воды** (screen-space reflection/refraction с тем же depth buffer)
-либо **water LOD/бесконечная сетка** вместо резкой границы радиуса. GPU-куллинг/
+сэмплирует трава, и добавляет opt-in camera-centred воду с depth-aware
+преломлением, shoreline-пеной, Schlick-Fresnel отражением неба и атмосферным
+туманом. Следующий срез — **screen-space reflection и цветовое преломление
+сцены** по тому же depth buffer (SSR/refraction colour), либо **water
+LOD/бесконечная сетка** вместо резкой границы радиуса. GPU-куллинг/
 indirect draw и стриминг травы остаются отдельной оптимизацией, не визуальным
 срезом. Общую shadow-карту с PBR и металличность terrain в этот срез не
 вводить.

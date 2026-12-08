@@ -1690,14 +1690,33 @@ fn water_settings() -> WaterSettings {
         grid_quads: 128,
         deep_color: [0.012, 0.055, 0.095],
         shallow_color: [0.055, 0.24, 0.28],
+        refraction_depth: 6.0,
+        refraction_strength: 0.8,
+        foam_thickness: 3.0,
+        foam_strength: 0.6,
+        foam_color: [0.80, 0.88, 0.92],
         opacity: 0.85,
         wave_amplitude: 0.8,
         wave_frequency: 0.08,
         wave_speed: 1.2,
         fresnel_strength: 1.0,
+        fresnel_base: 0.02,
+        fresnel_power: 5.0,
+        reflection_strength: 1.15,
         sun_specular: 1.5,
         fog_density: 0.00035,
         fog_height_falloff: 0.0009,
+    }
+}
+
+/// The same water without the new depth-aware response: no thin-water alpha
+/// ramp, no shallow tint fade and no foam. Used to prove the effects change
+/// pixels relative to plain water.
+fn plain_water_settings() -> WaterSettings {
+    WaterSettings {
+        refraction_strength: 0.0,
+        foam_strength: 0.0,
+        ..water_settings()
     }
 }
 
@@ -1777,6 +1796,23 @@ fn terrain_water_changes_pixels_and_keeps_default_paths_identical() {
     assert!(
         changed > 2_000,
         "water must cover visible low ground, changed {changed}"
+    );
+
+    // Depth-aware refraction/foam must be visible against the same plane with
+    // the old constant-opacity response.
+    let plain_water = plain.clone().with_water(plain_water_settings());
+    renderer
+        .render_with_terrain(&prepared, &view, &plain_water)
+        .expect("plain water frame");
+    let plain_water_pixels = renderer
+        .read_offscreen_rgba()
+        .expect("plain water readback")
+        .2;
+    let refracted_changed = changed_pixels(&plain_water_pixels, &with_water, 8);
+    println!("depth-aware refraction/foam changed pixels vs plain water: {refracted_changed}");
+    assert!(
+        refracted_changed > 1_000,
+        "depth-aware refraction/foam must change visible water, changed {refracted_changed}"
     );
 
     // Below-ground plane: the shared depth buffer hides every fragment.
@@ -1878,7 +1914,11 @@ fn terrain_water_changes_pixels_and_keeps_default_paths_identical() {
         water_level: 25.0,
         radius: 1_024.0,
         grid_quads: 32,
+        // Foam is world-anchored like the waves, so two different 16 km worlds
+        // legitimately show different foam. Disable it here to isolate the
+        // camera-relative geometry/depth reconstruction.
         wave_amplitude: 0.0,
+        foam_strength: 0.0,
         ..WaterSettings::default()
     };
     let render_precision = |renderer: &mut WgpuRenderer, camera_x: f32| {

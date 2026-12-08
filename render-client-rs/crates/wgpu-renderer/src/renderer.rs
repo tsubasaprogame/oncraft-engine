@@ -1169,6 +1169,7 @@ impl WgpuRenderer {
                     &self.queue,
                     terrain_frame,
                     view.elapsed_seconds,
+                    &self.depth.view,
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
             let atmosphere_frame = terrain_frame.atmosphere_frame();
@@ -1719,6 +1720,9 @@ impl WgpuRenderer {
             }
         }
         self.depth = DepthTarget::new(&self.device, width, height);
+        // Water group 1 samples the shared depth texture; the old view died
+        // with the previous target, so the next prepare must rebind the new one.
+        self.terrain.invalidate_water_depth_binding();
         // HDR-цель повторяет размер кадра, а tonemap bind group ссылается на
         // новое представление текстуры.
         self.hdr = HdrTarget::new(&self.device, width, height);

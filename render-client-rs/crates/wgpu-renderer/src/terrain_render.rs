@@ -2401,6 +2401,12 @@ impl TerrainRenderer {
         self.water.grid_quads()
     }
 
+    /// Forget the water group-1 depth binding after the renderer replaced its
+    /// depth texture. The next prepared frame rebinds the new view.
+    pub(crate) fn invalidate_water_depth_binding(&mut self) {
+        self.water.invalidate_depth_binding();
+    }
+
     /// Number of GPU terrain texture arrays uploaded since renderer creation.
     pub(crate) fn texture_uploads(&self) -> u64 {
         self.texture_uploads
@@ -2475,6 +2481,7 @@ impl TerrainRenderer {
         queue: &wgpu::Queue,
         frame: &TerrainFrame<'_>,
         elapsed_seconds: f32,
+        depth_view: &wgpu::TextureView,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
         // Group 2 is always bound. A frame without atmosphere writes the
@@ -2515,7 +2522,8 @@ impl TerrainRenderer {
         // Water reuses the same camera/light/atmosphere and the selected
         // non-empty frame. It is independent of the chunk draw list; the
         // non-empty gate above keeps empty terrain frames pixel-identical.
-        self.water.prepare(device, queue, frame, elapsed_seconds);
+        self.water
+            .prepare(device, queue, frame, elapsed_seconds, depth_view);
 
         // Group 3 is always bound. IBL is consumed only by the PBR lighting
         // branch; attaching a bake without the flag restores the zero fallback.

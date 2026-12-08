@@ -23,15 +23,35 @@
 //! ## Shading
 //!
 //! `shaders/water.wgsl` mixes deep and shallow linear colours, blends in an
-//! approximate sky reflection (zenith/horizon plus a sun glow) with a Schlick
-//! Fresnel term, adds a Blinn-Phong sun highlight and applies the same
-//! exponential height fog as terrain. Output is linear radiance plus
-//! `WaterSettings::opacity` alpha; the pass uses standard alpha blending and
+//! approximate sky reflection (zenith/horizon plus a sun glow) with a
+//! physically shaped Schlick Fresnel term, adds a Blinn-Phong sun highlight and
+//! applies the same exponential height fog as terrain. Output is linear radiance
+//! plus a depth-dependent alpha; the pass uses standard alpha blending and
 //! writes no depth, so terrain and vegetation in the shared depth buffer occlude
 //! it correctly.
 //!
-//! There are no screen-space reflections, refraction, foam, underwater
-//! rendering or water shadows in this slice.
+//! ## Depth-aware refraction and foam
+//!
+//! Group 1 binds the shared scene `Depth32Float` texture (as a read-only depth
+//! attachment in the same pass), a non-filtering sampler and the camera-relative
+//! inverse view-projection. For every water fragment the shader samples the
+//! scene depth, reconstructs the camera-relative scene position under the water
+//! and computes
+//!
+//! ```text
+//! thickness = water_surface_y - scene_y   (metres, clamped to >= 0)
+//! ```
+//!
+//! A background depth (`1.0`) or a degenerate reconstruction falls back to the
+//! deep-water thickness, so the shader never produces NaN. Thickness drives a
+//! shallow tint and a transparent-to-opaque alpha ramp (`refraction_depth`,
+//! `refraction_strength`) plus a deterministic wave-modulated foam band
+//! (`foam_thickness`, `foam_strength`, `foam_color`). The depth sample is
+//! displaced slightly by the wave normal; this is depth refraction only, not a
+//! colour refraction texture.
+//!
+//! There are no screen-space reflections, planar reflections, a second render
+//! target or underwater rendering in this slice.
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
@@ -72,6 +92,21 @@ pub const MAX_WATER_FRESNEL: f32 = 8.0;
 /// Largest accepted sun-specular multiplier.
 pub const MAX_WATER_SUN_SPECULAR: f32 = 64.0;
 
+/// Largest accepted depth at which thin water becomes fully deep-tinted.
+pub const MAX_WATER_REFRACTION_DEPTH: f32 = 4_096.0;
+
+/// Smallest accepted depth ramp; keeps the shader division/smoothstep stable.
+pub const MIN_WATER_REFRACTION_DEPTH: f32 = 0.05;
+
+/// Largest accepted foam band width in metres.
+pub const MAX_WATER_FOAM_THICKNESS: f32 = 4_096.0;
+
+/// Largest accepted Schlick exponent.
+pub const MAX_WATER_FRESNEL_POWER: f32 = 16.0;
+
+/// Largest accepted sky-reflection multiplier.
+pub const MAX_WATER_REFLECTION_STRENGTH: f32 = 8.0;
+
 /// Default sky zenith used when the frame has no atmosphere.
 pub const DEFAULT_WATER_SKY_ZENITH: [f32; 3] = [0.10, 0.26, 0.62];
 
@@ -106,6 +141,18 @@ pub struct WaterSettings {
     pub deep_color: [f32; 3],
     /// Linear RGB colour of shallow water at steep view angles.
     pub shallow_color: [f32; 3],
+    /// Water thickness in metres at which the body reaches its deep colour and
+    /// full opacity. Thinner water is lighter and more transparent.
+    pub refraction_depth: f32,
+    /// How strongly thin water lowers alpha, `0..=1`; `0` keeps the previous
+    /// constant-opacity response.
+    pub refraction_strength: f32,
+    /// Width of the shoreline foam band in metres. `0` disables foam.
+    pub foam_thickness: f32,
+    /// Foam intensity in `0..=1`.
+    pub foam_strength: f32,
+    /// Linear RGB colour of shoreline foam.
+    pub foam_color: [f32; 3],
     /// Alpha written by the water fragment in `0..=1`.
     pub opacity: f32,
     /// Vertex wave amplitude in metres.
@@ -116,6 +163,12 @@ pub struct WaterSettings {
     pub wave_speed: f32,
     /// Multiplier on the Schlick Fresnel grazing term.
     pub fresnel_strength: f32,
+    /// Normal-incidence reflectance `F0` used by Schlick, `0..=1`.
+    pub fresnel_base: f32,
+    /// Schlick exponent; physically 5, larger values tighten the grazing lobe.
+    pub fresnel_power: f32,
+    /// Multiplier on the reflected sky radiance.
+    pub reflection_strength: f32,
     /// Multiplier on the Blinn-Phong sun highlight.
     pub sun_specular: f32,
     /// Exponential fog density in inverse metres.
@@ -141,6 +194,26 @@ impl WaterSettings {
             grid_quads: self.grid_quads.clamp(1, MAX_WATER_GRID_QUADS),
             deep_color: sanitize_color(self.deep_color, default.deep_color),
             shallow_color: sanitize_color(self.shallow_color, default.shallow_color),
+            refraction_depth: sanitize_scalar(
+                self.refraction_depth,
+                default.refraction_depth,
+                MIN_WATER_REFRACTION_DEPTH,
+                MAX_WATER_REFRACTION_DEPTH,
+            ),
+            refraction_strength: sanitize_scalar(
+                self.refraction_strength,
+                default.refraction_strength,
+                0.0,
+                1.0,
+            ),
+            foam_thickness: sanitize_scalar(
+                self.foam_thickness,
+                default.foam_thickness,
+                0.0,
+                MAX_WATER_FOAM_THICKNESS,
+            ),
+            foam_strength: sanitize_scalar(self.foam_strength, default.foam_strength, 0.0, 1.0),
+            foam_color: sanitize_color(self.foam_color, default.foam_color),
             opacity: sanitize_scalar(self.opacity, default.opacity, 0.0, 1.0),
             wave_amplitude: sanitize_scalar(
                 self.wave_amplitude,
@@ -165,6 +238,19 @@ impl WaterSettings {
                 default.fresnel_strength,
                 0.0,
                 MAX_WATER_FRESNEL,
+            ),
+            fresnel_base: sanitize_scalar(self.fresnel_base, default.fresnel_base, 0.0, 1.0),
+            fresnel_power: sanitize_scalar(
+                self.fresnel_power,
+                default.fresnel_power,
+                1.0,
+                MAX_WATER_FRESNEL_POWER,
+            ),
+            reflection_strength: sanitize_scalar(
+                self.reflection_strength,
+                default.reflection_strength,
+                0.0,
+                MAX_WATER_REFLECTION_STRENGTH,
             ),
             sun_specular: sanitize_scalar(
                 self.sun_specular,
@@ -201,11 +287,19 @@ impl Default for WaterSettings {
             grid_quads: DEFAULT_WATER_GRID_QUADS,
             deep_color: [0.012, 0.055, 0.095],
             shallow_color: [0.055, 0.24, 0.28],
+            refraction_depth: 8.0,
+            refraction_strength: 0.75,
+            foam_thickness: 2.5,
+            foam_strength: 0.55,
+            foam_color: [0.78, 0.86, 0.90],
             opacity: 0.85,
             wave_amplitude: 0.6,
             wave_frequency: 0.08,
             wave_speed: 1.2,
             fresnel_strength: 1.0,
+            fresnel_base: 0.02,
+            fresnel_power: 5.0,
+            reflection_strength: 1.15,
             sun_specular: 1.5,
             fog_density: 0.00035,
             fog_height_falloff: 0.0009,
@@ -289,6 +383,70 @@ pub(crate) fn water_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &WATER_VERTEX_ATTRIBUTES,
     }
+}
+
+/// Group 1: inverse view-projection, the shared scene depth and a
+/// non-filtering sampler.
+///
+/// The depth texture is also the pass's read-only depth attachment. wgpu allows
+/// that combination on backends with `READ_ONLY_DEPTH_STENCIL` (Vulkan does), so
+/// the water pass samples the scene depth it is tested against without a copy.
+fn water_depth_bind_group_layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+    [
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+            count: None,
+        },
+    ]
+}
+
+fn create_water_depth_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    depth_view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-water-depth-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(depth_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
 }
 
 /// One built water grid, ready for upload or inspection in tests.
@@ -435,6 +593,109 @@ fn sanitize_finite(value: f64) -> f64 {
     }
 }
 
+/// Largest water column accepted by the CPU thickness helper (metres).
+pub const MAX_WATER_THICKNESS: f32 = 1_000_000.0;
+
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    if !(edge1 > edge0) || !value.is_finite() {
+        return 0.0;
+    }
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Vertical water column in metres between the water surface and the scene.
+///
+/// `surface_relative_y` and `scene_relative_y` are camera-relative metres. A
+/// background depth (or a non-finite reconstruction) returns
+/// `deep_fallback`, so the shader treats open water as deep. The result is
+/// always finite and non-negative.
+pub fn water_thickness(
+    surface_relative_y: f32,
+    scene_relative_y: f32,
+    background: bool,
+    deep_fallback: f32,
+) -> f32 {
+    let fallback = if deep_fallback.is_finite() {
+        deep_fallback.clamp(0.0, MAX_WATER_THICKNESS)
+    } else {
+        0.0
+    };
+    if background {
+        return fallback;
+    }
+    let thickness = surface_relative_y - scene_relative_y;
+    if thickness.is_finite() {
+        thickness.clamp(0.0, MAX_WATER_THICKNESS)
+    } else {
+        fallback
+    }
+}
+
+/// `0` in infinitely thin water, `1` once the column reaches `refraction_depth`.
+///
+/// This is the same smoothstep the shader applies to the reconstructed
+/// thickness; it drives both the shallow tint and the alpha ramp.
+pub fn water_depth_fade(thickness: f32, refraction_depth: f32) -> f32 {
+    if !thickness.is_finite() {
+        return 1.0;
+    }
+    let depth = if refraction_depth.is_finite() {
+        refraction_depth.clamp(MIN_WATER_REFRACTION_DEPTH, MAX_WATER_REFRACTION_DEPTH)
+    } else {
+        MIN_WATER_REFRACTION_DEPTH
+    };
+    smoothstep(0.0, depth, thickness.max(0.0))
+}
+
+/// Deterministic wave/noise modulation for the foam band, `0..=1`.
+///
+/// Two stable sine octaves in world XZ and elapsed seconds. There is no RNG or
+/// wall clock: the same world position and time always produce the same value.
+pub fn water_foam_noise(world_x: f64, world_z: f64, elapsed_seconds: f64) -> f32 {
+    let x = sanitize_finite(world_x);
+    let z = sanitize_finite(world_z);
+    let time = sanitize_finite(elapsed_seconds);
+    let cross = (x * 0.9 + time * 0.8).sin() * (z * 1.1 - time * 0.6).cos();
+    let diagonal = ((x + z) * 1.9 - time * 1.3).sin();
+    let first = 0.5 + 0.5 * cross;
+    let second = 0.5 + 0.5 * diagonal;
+    (0.65 * first + 0.35 * second).clamp(0.0, 1.0) as f32
+}
+
+/// Shoreline foam coverage, `0..=1`.
+///
+/// The band is wide near thickness `0` and fades to zero at `foam_thickness`.
+/// `noise` (see [`water_foam_noise`]) breaks up the band deterministically;
+/// `foam_thickness <= 0` or `foam_strength == 0` disables it.
+pub fn water_foam_amount(
+    thickness: f32,
+    foam_thickness: f32,
+    foam_strength: f32,
+    noise: f32,
+) -> f32 {
+    if !thickness.is_finite()
+        || !foam_thickness.is_finite()
+        || !foam_strength.is_finite()
+        || foam_thickness <= 0.0
+        || foam_strength <= 0.0
+    {
+        return 0.0;
+    }
+    let band = 1.0
+        - smoothstep(
+            foam_thickness * 0.5,
+            foam_thickness.clamp(0.0, MAX_WATER_FOAM_THICKNESS),
+            thickness.max(0.0),
+        );
+    let modulation = if noise.is_finite() {
+        0.35 + 0.65 * noise.clamp(0.0, 1.0)
+    } else {
+        0.35
+    };
+    (band * foam_strength.clamp(0.0, 1.0) * modulation).clamp(0.0, 1.0)
+}
+
 /// Build the camera-centred vertex grid for one frame.
 ///
 /// Positions are `world - camera_origin` computed in `f64` and only then cast
@@ -500,6 +761,47 @@ pub fn build_water_mesh(
         water_grid_indices(settings.sanitized().grid_quads)
     };
     WaterMesh { vertices, indices }
+}
+
+/// Group-1 uniform: the camera-relative inverse view-projection used to
+/// reconstruct scene positions from the shared depth texture.
+///
+/// The matrix is 64 bytes, a multiple of 16. A singular or non-finite
+/// projection falls back to the identity, and the shader still clamps every
+/// reconstruction, so the matrix can never introduce NaN into the water colour.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct WaterDepthUniform {
+    pub inverse_view_proj: [[f32; 4]; 4],
+}
+
+/// Size of [`WaterDepthUniform`] in bytes: 64.
+pub const WATER_DEPTH_UNIFORM_BYTES: usize = std::mem::size_of::<WaterDepthUniform>();
+
+impl WaterDepthUniform {
+    /// Invert the camera-relative view-projection without ever emitting NaN.
+    pub fn new(view_proj: Mat4) -> Self {
+        let inverse = view_proj.inverse();
+        let finite = inverse
+            .to_cols_array()
+            .iter()
+            .all(|value| value.is_finite());
+        let matrix = if finite { inverse } else { Mat4::IDENTITY };
+        Self {
+            inverse_view_proj: matrix.to_cols_array_2d(),
+        }
+    }
+
+    /// Defined disabled uniform bound before the first water frame.
+    pub fn disabled() -> Self {
+        Self::new(Mat4::IDENTITY)
+    }
+}
+
+impl Default for WaterDepthUniform {
+    fn default() -> Self {
+        Self::disabled()
+    }
 }
 
 /// One prepared water payload: the terrain camera plus water/sky settings.
@@ -571,15 +873,25 @@ impl WaterFrame {
         })
     }
 
-    /// Pack the CPU payload into the group-0 GPU uniform.
+    /// Pack the CPU payload into the group-0 GPU uniform at time `0`.
     pub fn uniform(&self) -> WaterUniform {
-        WaterUniform::new(self)
+        self.uniform_at(0.0)
+    }
+
+    /// Pack the group-0 uniform with the elapsed time used by foam noise.
+    pub fn uniform_at(&self, elapsed_seconds: f32) -> WaterUniform {
+        WaterUniform::new(self, elapsed_seconds)
+    }
+
+    /// Pack the group-1 inverse view-projection uniform.
+    pub fn depth_uniform(&self) -> WaterDepthUniform {
+        WaterDepthUniform::new(self.view_proj)
     }
 }
 
 /// GPU uniform for the water pass. Every member after the matrix is a `vec4`,
 /// so the Rust and WGSL layouts are 16-byte aligned: 64 bytes of matrix plus
-/// eleven rows = 240 bytes.
+/// fourteen rows = 288 bytes.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct WaterUniform {
@@ -595,6 +907,8 @@ pub struct WaterUniform {
     pub deep_color: [f32; 4],
     /// Linear RGB shallow-water colour, `w` unused.
     pub shallow_color: [f32; 4],
+    /// Linear RGB shoreline foam colour, `w` unused.
+    pub foam_color: [f32; 4],
     /// Linear RGB sky zenith, `w` unused.
     pub sky_zenith: [f32; 4],
     /// Linear RGB sky horizon, `w` unused.
@@ -607,15 +921,27 @@ pub struct WaterUniform {
     pub params1: [f32; 4],
     /// `x` fog density, `y` height falloff, `z` grid radius, `w` enabled.
     pub params2: [f32; 4],
+    /// `x` refraction depth, `y` refraction strength, `z` foam thickness,
+    /// `w` foam strength.
+    pub params3: [f32; 4],
+    /// `x` Fresnel `F0`, `y` Schlick exponent, `z` reflection strength,
+    /// `w` elapsed seconds for foam noise.
+    pub params4: [f32; 4],
 }
 
-/// Size of [`WaterUniform`] in bytes: 240, a multiple of 16.
+/// Size of [`WaterUniform`] in bytes: 288, a multiple of 16.
 pub const WATER_UNIFORM_BYTES: usize = std::mem::size_of::<WaterUniform>();
 
 impl WaterUniform {
-    /// Pack a sanitized water frame. All scalar fields are finite.
-    pub fn new(frame: &WaterFrame) -> Self {
+    /// Pack a sanitized water frame with the elapsed time for foam noise. All
+    /// scalar fields are finite.
+    pub fn new(frame: &WaterFrame, elapsed_seconds: f32) -> Self {
         let settings = frame.settings.sanitized();
+        let elapsed = if elapsed_seconds.is_finite() {
+            elapsed_seconds.max(0.0)
+        } else {
+            0.0
+        };
         let direction = glam::Vec3::from(frame.light_direction);
         let direction = if direction.is_finite() && direction.length_squared() > 1e-12 {
             direction.normalize()
@@ -634,6 +960,7 @@ impl WaterUniform {
             light_color: color4(frame.light_color),
             deep_color: color4(settings.deep_color),
             shallow_color: color4(settings.shallow_color),
+            foam_color: color4(settings.foam_color),
             sky_zenith: color4(frame.sky_zenith),
             sky_horizon: color4(frame.sky_horizon),
             fog_color: color4(frame.fog_color),
@@ -655,6 +982,18 @@ impl WaterUniform {
                 settings.radius,
                 if settings.enabled { 1.0 } else { 0.0 },
             ],
+            params3: [
+                settings.refraction_depth,
+                settings.refraction_strength,
+                settings.foam_thickness,
+                settings.foam_strength,
+            ],
+            params4: [
+                settings.fresnel_base,
+                settings.fresnel_power,
+                settings.reflection_strength,
+                elapsed,
+            ],
         }
     }
 
@@ -670,6 +1009,7 @@ impl WaterUniform {
             light_color: [0.0; 4],
             deep_color: color4(settings.deep_color),
             shallow_color: color4(settings.shallow_color),
+            foam_color: color4(settings.foam_color),
             sky_zenith: color4(DEFAULT_WATER_SKY_ZENITH),
             sky_horizon: color4(DEFAULT_WATER_SKY_HORIZON),
             fog_color: color4(DEFAULT_WATER_FOG_COLOR),
@@ -689,6 +1029,18 @@ impl WaterUniform {
                 settings.fog_density,
                 settings.fog_height_falloff,
                 settings.radius,
+                0.0,
+            ],
+            params3: [
+                settings.refraction_depth,
+                settings.refraction_strength,
+                settings.foam_thickness,
+                settings.foam_strength,
+            ],
+            params4: [
+                settings.fresnel_base,
+                settings.fresnel_power,
+                settings.reflection_strength,
                 0.0,
             ],
         }
@@ -802,12 +1154,19 @@ fn ensure_index_capacity(
     *capacity = new_capacity;
 }
 
-/// GPU water state: one group-0 uniform, sRGB/HDR pipelines and one grid.
+/// GPU water state: group-0/group-1 uniforms, sRGB/HDR pipelines and one grid.
 pub(crate) struct WaterRenderer {
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// Group 1: inverse view-projection plus the shared scene depth.
+    depth_layout: wgpu::BindGroupLayout,
+    depth_uniform: wgpu::Buffer,
+    depth_sampler: wgpu::Sampler,
+    /// Rebuilt lazily in `prepare`; invalidated when the renderer replaces its
+    /// depth texture on resize.
+    depth_bind_group: Option<wgpu::BindGroup>,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
     index_buffer: wgpu::Buffer,
@@ -855,9 +1214,34 @@ impl WaterRenderer {
                 resource: uniform.as_entire_binding(),
             }],
         });
+        let depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-water-depth-bgl"),
+            entries: &water_depth_bind_group_layout_entries(),
+        });
+        let depth_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-water-depth-uniform"),
+            size: WATER_DEPTH_UNIFORM_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(
+            &depth_uniform,
+            0,
+            bytemuck::bytes_of(&WaterDepthUniform::disabled()),
+        );
+        let depth_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-water-depth-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-water-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout), Some(&depth_layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -885,6 +1269,10 @@ impl WaterRenderer {
             hdr_pipeline,
             uniform,
             bind_group,
+            depth_layout,
+            depth_uniform,
+            depth_sampler,
+            depth_bind_group: None,
             vertex_buffer: create_vertex_buffer(device, vertex_capacity),
             vertex_capacity,
             index_buffer: create_index_buffer(device, index_capacity),
@@ -907,6 +1295,7 @@ impl WaterRenderer {
         queue: &wgpu::Queue,
         frame: &TerrainFrame<'_>,
         elapsed_seconds: f32,
+        depth_view: &wgpu::TextureView,
     ) {
         self.active = false;
         self.vertex_count = 0;
@@ -951,11 +1340,31 @@ impl WaterRenderer {
         queue.write_buffer(
             &self.uniform,
             0,
-            bytemuck::bytes_of(&WaterUniform::new(&water_frame)),
+            bytemuck::bytes_of(&WaterUniform::new(&water_frame, elapsed as f32)),
         );
+        queue.write_buffer(
+            &self.depth_uniform,
+            0,
+            bytemuck::bytes_of(&water_frame.depth_uniform()),
+        );
+        if self.depth_bind_group.is_none() {
+            self.depth_bind_group = Some(create_water_depth_bind_group(
+                device,
+                &self.depth_layout,
+                &self.depth_uniform,
+                depth_view,
+                &self.depth_sampler,
+            ));
+        }
         self.vertex_count = vertices.len();
         self.grid_quads = quads;
         self.active = true;
+    }
+
+    /// Drop the group-1 bind group after the renderer replaces its depth
+    /// texture. The next prepared water frame binds the new view.
+    pub(crate) fn invalidate_depth_binding(&mut self) {
+        self.depth_bind_group = None;
     }
 
     pub(crate) fn clear(&mut self) {
@@ -979,9 +1388,9 @@ impl WaterRenderer {
         self.grid_quads
     }
 
-    /// Encode the water pass after terrain and vegetation. Both colour and
-    /// depth are loaded; depth writes are disabled and alpha blending composites
-    /// water over the already drawn scene.
+    /// Encode the water pass after terrain and vegetation. Colour is loaded and
+    /// depth is attached read-only (the shader samples the same texture); alpha
+    /// blending composites water over the already drawn scene.
     pub(crate) fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -992,6 +1401,12 @@ impl WaterRenderer {
         if !self.active || self.index_count == 0 {
             return;
         }
+        let Some(depth_bind_group) = &self.depth_bind_group else {
+            // `prepare` creates this together with the grid; a missing group
+            // means the depth target changed without a new prepare. Skipping
+            // the draw is safer than binding an incomplete group.
+            return;
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("oncraft-terrain-water"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1005,10 +1420,10 @@ impl WaterRenderer {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                }),
+                // Read-only: the fragment shader samples the same texture as
+                // `texture_depth_2d`. On backends with read-only depth support
+                // (Vulkan) this is one shared depth buffer, not a copy.
+                depth_ops: None,
                 stencil_ops: None,
             }),
             ..Default::default()
@@ -1019,6 +1434,7 @@ impl WaterRenderer {
             &self.pipeline
         });
         pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, depth_bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.index_count, 0, 0..1);
@@ -1060,11 +1476,19 @@ mod tests {
             grid_quads: 0,
             deep_color: [f32::NAN, -1.0, 1_000.0],
             shallow_color: [f32::INFINITY, 0.5, -0.1],
+            refraction_depth: f32::NAN,
+            refraction_strength: -2.0,
+            foam_thickness: -1.0,
+            foam_strength: 9.0,
+            foam_color: [f32::NAN, 0.5, -3.0],
             opacity: 9.0,
             wave_amplitude: f32::NAN,
             wave_frequency: f32::INFINITY,
             wave_speed: -3.0,
             fresnel_strength: f32::NAN,
+            fresnel_base: 2.0,
+            fresnel_power: f32::NAN,
+            reflection_strength: -3.0,
             sun_specular: 1_000.0,
             fog_density: -1.0,
             fog_height_falloff: f32::NAN,
@@ -1078,11 +1502,20 @@ mod tests {
         assert_eq!(0.0, sanitized.deep_color[1]);
         assert_eq!(MAX_WATER_COLOR, sanitized.deep_color[2]);
         assert_eq!(0.0, sanitized.shallow_color[2]);
+        assert_eq!(default.refraction_depth, sanitized.refraction_depth);
+        assert_eq!(0.0, sanitized.refraction_strength);
+        assert_eq!(0.0, sanitized.foam_thickness);
+        assert_eq!(1.0, sanitized.foam_strength);
+        assert_eq!(default.foam_color[0], sanitized.foam_color[0]);
+        assert_eq!(0.0, sanitized.foam_color[2]);
         assert_eq!(1.0, sanitized.opacity);
         assert_eq!(default.wave_amplitude, sanitized.wave_amplitude);
         assert_eq!(default.wave_frequency, sanitized.wave_frequency);
         assert_eq!(0.0, sanitized.wave_speed);
         assert_eq!(default.fresnel_strength, sanitized.fresnel_strength);
+        assert_eq!(1.0, sanitized.fresnel_base);
+        assert_eq!(default.fresnel_power, sanitized.fresnel_power);
+        assert_eq!(0.0, sanitized.reflection_strength);
         assert_eq!(MAX_WATER_SUN_SPECULAR, sanitized.sun_specular);
         assert_eq!(0.0, sanitized.fog_density);
         assert_eq!(default.fog_height_falloff, sanitized.fog_height_falloff);
@@ -1240,7 +1673,7 @@ mod tests {
             .collect();
         assert_eq!(vec![0, 1, 2], locations);
 
-        assert_eq!(240, std::mem::size_of::<WaterUniform>());
+        assert_eq!(288, std::mem::size_of::<WaterUniform>());
         assert_eq!(WATER_UNIFORM_BYTES, std::mem::size_of::<WaterUniform>());
         assert_eq!(0, WATER_UNIFORM_BYTES % 16);
         assert_eq!(16, std::mem::align_of::<WaterUniform>());
@@ -1250,12 +1683,26 @@ mod tests {
         assert_eq!(96, std::mem::offset_of!(WaterUniform, light_color));
         assert_eq!(112, std::mem::offset_of!(WaterUniform, deep_color));
         assert_eq!(128, std::mem::offset_of!(WaterUniform, shallow_color));
-        assert_eq!(144, std::mem::offset_of!(WaterUniform, sky_zenith));
-        assert_eq!(160, std::mem::offset_of!(WaterUniform, sky_horizon));
-        assert_eq!(176, std::mem::offset_of!(WaterUniform, fog_color));
-        assert_eq!(192, std::mem::offset_of!(WaterUniform, params0));
-        assert_eq!(208, std::mem::offset_of!(WaterUniform, params1));
-        assert_eq!(224, std::mem::offset_of!(WaterUniform, params2));
+        assert_eq!(144, std::mem::offset_of!(WaterUniform, foam_color));
+        assert_eq!(160, std::mem::offset_of!(WaterUniform, sky_zenith));
+        assert_eq!(176, std::mem::offset_of!(WaterUniform, sky_horizon));
+        assert_eq!(192, std::mem::offset_of!(WaterUniform, fog_color));
+        assert_eq!(208, std::mem::offset_of!(WaterUniform, params0));
+        assert_eq!(224, std::mem::offset_of!(WaterUniform, params1));
+        assert_eq!(240, std::mem::offset_of!(WaterUniform, params2));
+        assert_eq!(256, std::mem::offset_of!(WaterUniform, params3));
+        assert_eq!(272, std::mem::offset_of!(WaterUniform, params4));
+
+        assert_eq!(64, std::mem::size_of::<WaterDepthUniform>());
+        assert_eq!(
+            WATER_DEPTH_UNIFORM_BYTES,
+            std::mem::size_of::<WaterDepthUniform>()
+        );
+        assert_eq!(16, std::mem::align_of::<WaterDepthUniform>());
+        assert_eq!(
+            0,
+            std::mem::offset_of!(WaterDepthUniform, inverse_view_proj)
+        );
     }
 
     #[test]
@@ -1265,10 +1712,18 @@ mod tests {
             water_level: 42.0,
             opacity: 0.6,
             fresnel_strength: 2.0,
+            fresnel_base: 0.03,
+            fresnel_power: 6.0,
+            reflection_strength: 1.4,
             sun_specular: 3.0,
             wave_amplitude: 1.25,
             wave_frequency: 0.2,
             wave_speed: 4.0,
+            refraction_depth: 9.0,
+            refraction_strength: 0.5,
+            foam_thickness: 3.0,
+            foam_strength: 0.4,
+            foam_color: [0.8, 0.9, 1.0],
             fog_density: 0.01,
             fog_height_falloff: 0.02,
             radius: 512.0,
@@ -1284,10 +1739,13 @@ mod tests {
             sky_horizon: DEFAULT_WATER_SKY_HORIZON,
             fog_color: DEFAULT_WATER_FOG_COLOR,
         };
-        let uniform = frame.uniform();
+        let uniform = frame.uniform_at(2.5);
         assert_eq!([42.0, 0.6, 2.0, 3.0], uniform.params0);
         assert_eq!([1.25, 0.2, 4.0, 0.0], uniform.params1);
         assert_eq!([0.01, 0.02, 512.0, 1.0], uniform.params2);
+        assert_eq!([9.0, 0.5, 3.0, 0.4], uniform.params3);
+        assert_eq!([0.03, 6.0, 1.4, 2.5], uniform.params4);
+        assert_eq!([0.8, 0.9, 1.0, 1.0], uniform.foam_color);
         assert_eq!([16_000.0, 420.0, 16_000.0, 0.0], uniform.camera_origin);
         assert_eq!([2.0, 2.0, 2.0, 1.0], uniform.light_color);
         assert!(uniform
@@ -1299,16 +1757,28 @@ mod tests {
             .chain(uniform.light_color.iter())
             .chain(uniform.deep_color.iter())
             .chain(uniform.shallow_color.iter())
+            .chain(uniform.foam_color.iter())
             .chain(uniform.sky_zenith.iter())
             .chain(uniform.sky_horizon.iter())
             .chain(uniform.fog_color.iter())
             .chain(uniform.params0.iter())
             .chain(uniform.params1.iter())
             .chain(uniform.params2.iter())
+            .chain(uniform.params3.iter())
+            .chain(uniform.params4.iter())
             .all(|value| value.is_finite()));
 
-        let disabled = WaterUniform::disabled();
-        assert_eq!(0.0, disabled.params2[3]);
+        let depth = frame.depth_uniform();
+        assert!(depth
+            .inverse_view_proj
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite()));
+        assert_eq!(
+            WaterDepthUniform::disabled().inverse_view_proj,
+            Mat4::IDENTITY.to_cols_array_2d()
+        );
+        assert_eq!(0.0, WaterUniform::disabled().params2[3]);
     }
 
     #[test]
@@ -1320,5 +1790,100 @@ mod tests {
         let mesh = build_water_mesh(settings, [0.0; 3], 0.0);
         assert!(mesh.vertices.is_empty());
         assert!(mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn thickness_helper_is_non_negative_finite_and_background_safe() {
+        assert_eq!(6.0, water_thickness(10.0, 4.0, false, 8.0));
+        assert_eq!(0.0, water_thickness(10.0, 10.0, false, 8.0));
+        assert_eq!(
+            0.0,
+            water_thickness(10.0, 12.0, false, 8.0),
+            "geometry above the surface has no water column"
+        );
+        assert_eq!(
+            8.0,
+            water_thickness(10.0, 4.0, true, 8.0),
+            "background depth uses the deep fallback"
+        );
+        assert_eq!(
+            8.0,
+            water_thickness(f32::NAN, 4.0, false, 8.0),
+            "a non-finite surface falls back instead of producing NaN"
+        );
+        assert!(water_thickness(f32::INFINITY, f32::NEG_INFINITY, false, 8.0).is_finite());
+    }
+
+    #[test]
+    fn depth_fade_ramps_from_transparent_to_deep() {
+        assert_eq!(0.0, water_depth_fade(0.0, 8.0));
+        assert_eq!(1.0, water_depth_fade(8.0, 8.0));
+        assert_eq!(1.0, water_depth_fade(100.0, 8.0));
+        let middle = water_depth_fade(4.0, 8.0);
+        assert!(middle > 0.0 && middle < 1.0);
+        assert!(water_depth_fade(2.0, 8.0) < middle);
+        assert_eq!(0.0, water_depth_fade(-5.0, 8.0));
+        assert_eq!(
+            1.0,
+            water_depth_fade(1.0, 0.0),
+            "zero depth is clamped to the safe minimum, not divided by zero"
+        );
+        assert_eq!(1.0, water_depth_fade(f32::NAN, 8.0));
+    }
+
+    #[test]
+    fn foam_is_bounded_shore_weighted_and_deterministic() {
+        let shore = water_foam_amount(0.0, 2.5, 0.55, 0.5);
+        let middle = water_foam_amount(2.0, 2.5, 0.55, 0.5);
+        let deep = water_foam_amount(2.5, 2.5, 0.55, 0.5);
+        assert!(shore > middle);
+        assert!(middle > 0.0);
+        assert_eq!(0.0, deep, "foam ends at the band width");
+        assert_eq!(0.0, water_foam_amount(0.0, 0.0, 1.0, 0.5));
+        assert_eq!(0.0, water_foam_amount(0.0, 2.5, 0.0, 0.5));
+        assert_eq!(0.0, water_foam_amount(f32::NAN, 2.5, 1.0, 0.5));
+
+        let noise = water_foam_noise(123.5, -88.25, 7.0);
+        assert!((0.0..=1.0).contains(&noise));
+        assert_eq!(noise, water_foam_noise(123.5, -88.25, 7.0));
+        assert_ne!(noise, water_foam_noise(123.5, -88.25, 8.0));
+        assert!(water_foam_noise(f64::NAN, f64::INFINITY, f64::NAN).is_finite());
+    }
+
+    #[test]
+    fn depth_bind_group_binds_inverse_projection_depth_and_non_filtering_sampler() {
+        let entries = water_depth_bind_group_layout_entries();
+        assert_eq!(3, entries.len());
+        assert_eq!(0, entries[0].binding);
+        assert!(matches!(
+            entries[0].ty,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            }
+        ));
+        assert_eq!(1, entries[1].binding);
+        match entries[1].ty {
+            wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension,
+                multisampled,
+            } => {
+                assert_eq!(wgpu::TextureSampleType::Depth, sample_type);
+                assert_eq!(wgpu::TextureViewDimension::D2, view_dimension);
+                assert!(!multisampled);
+            }
+            other => panic!("depth binding must be a texture, got {other:?}"),
+        }
+        assert_eq!(2, entries[2].binding);
+        assert!(matches!(
+            entries[2].ty,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering)
+        ));
+        for entry in entries {
+            assert_eq!(wgpu::ShaderStages::FRAGMENT, entry.visibility);
+            assert_eq!(None, entry.count);
+        }
     }
 }
