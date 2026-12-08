@@ -110,6 +110,17 @@
 //! slope depending on its winding. Acne is handled by a constant plus
 //! slope-scaled pipeline depth bias and the same receiver-space compare bias as
 //! PBR, not by back-face storage.
+//!
+//! ## Shared PBR/terrain/vegetation CSM
+//!
+//! When the renderer sees a `ViewDescription.custom_frame` with a matching
+//! non-empty [`TerrainFrame`], it prepares one [`CsmFrame`] from that camera and
+//! calls [`TerrainRenderer::prepare_shared_shadow`]. Terrain and vegetation then
+//! bind the **PBR** shadow map (one texture, one comparison sampler) and draw
+//! their casters into the same layers after the PBR meshes. `TerrainFrame::
+//! shadows` is not used to allocate a second map in this mode; the terrain
+//! camera lens is the shared `CameraFrame` lens. Without a custom frame or
+//! without terrain the original separate terrain self-shadow path is unchanged.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -447,7 +458,13 @@ pub struct TerrainShadowUniform {
 
 impl TerrainShadowUniform {
     fn new(camera: &TerrainShadowCamera, csm: &CsmFrame) -> Self {
-        let forward = camera.unit_forward();
+        Self::from_forward(camera.unit_forward(), csm)
+    }
+
+    /// Pack the group-1 uniform from a shared [`CsmFrame`] and the camera
+    /// forward axis. Used by the shared PBR/terrain/vegetation map, where the
+    /// cascade set is computed once by the renderer.
+    fn from_forward(forward: Vec3, csm: &CsmFrame) -> Self {
         Self {
             light_view_proj: csm.light_view_proj.map(|matrix| matrix.to_cols_array_2d()),
             cascade_splits: csm.splits,
@@ -1905,6 +1922,31 @@ impl TerrainShadowGpu {
         }
     }
 }
+
+/// Depth-only pipelines that draw terrain chunks and alpha-tested vegetation
+/// cards into the shared PBR shadow map.
+///
+/// The pipelines reuse the existing terrain/vegetation vertex layouts and
+/// shaders but take the shared map's per-cascade bind group layout, so a bind
+/// group created by [`crate::shadow::ShadowRenderer`] is valid for them without
+/// a second map, sampler or light. They are built on the first shared frame
+/// and never allocate a depth texture.
+struct TerrainSharedCasters {
+    pipeline: wgpu::RenderPipeline,
+    vegetation_pipeline: wgpu::RenderPipeline,
+}
+
+/// Group-1 binding for the terrain/vegetation colour shaders in shared mode.
+///
+/// The uniform carries the same [`CsmFrame`] matrices the PBR path uses; the
+/// texture view and comparison sampler point at the PBR shadow map. Only the
+/// 304-byte uniform is terrain-specific, so there is no second cascade set or
+/// map allocation.
+struct TerrainSharedShadow {
+    uniform: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
 /// White `1x1x4` array used whenever a frame has no [`TerrainTextures`].
 ///
 /// Sampling it and multiplying by the material tints reproduces the tinted
@@ -2194,6 +2236,12 @@ pub(crate) struct TerrainRenderer {
     /// Cascades prepared for the current frame; disabled when shadows are off.
     shadow_csm: CsmFrame,
     shadow_map_allocations: u64,
+    /// Shared PBR/terrain/vegetation CSM pipelines and group-1 binding. Built
+    /// only when the renderer supplies a shared custom-frame map; the default
+    /// path and terrain-only scenes keep `shadow`/its own map.
+    shared_casters: Option<TerrainSharedCasters>,
+    shared_shadow: Option<TerrainSharedShadow>,
+    shared_shadow_active: bool,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
     cache: BTreeMap<TerrainCacheKey, GpuTerrainMesh>,
@@ -2381,6 +2429,9 @@ impl TerrainRenderer {
             shadow: None,
             shadow_csm: CsmFrame::default(),
             shadow_map_allocations: 0,
+            shared_casters: None,
+            shared_shadow: None,
+            shared_shadow_active: false,
             pipeline,
             hdr_pipeline,
             cache: BTreeMap::new(),
@@ -2401,6 +2452,7 @@ impl TerrainRenderer {
     pub(crate) fn clear(&mut self) {
         self.draws.clear();
         self.shadow_csm = CsmFrame::default();
+        self.shared_shadow_active = false;
         self.vegetation.clear();
         self.water.clear();
     }
@@ -2411,6 +2463,7 @@ impl TerrainRenderer {
         self.cache.clear();
         self.lod_state.clear();
         self.shadow_csm = CsmFrame::default();
+        self.shared_shadow_active = false;
         self.vegetation.clear();
         self.vegetation.clear_placement_cache();
         self.water.clear();
@@ -2556,6 +2609,7 @@ impl TerrainRenderer {
         frame: &TerrainFrame<'_>,
         elapsed_seconds: f32,
         depth_view: &wgpu::TextureView,
+        shared_shadows: bool,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
         // Group 2 is always bound. A frame without atmosphere writes the
@@ -2572,6 +2626,7 @@ impl TerrainRenderer {
         // Any early return leaves the shadow path disabled for this frame, so
         // no shadow pass is encoded for empty frames or frames without draws.
         self.shadow_csm = CsmFrame::default();
+        self.shared_shadow_active = false;
         if frame.is_empty() {
             self.draws.clear();
             self.vegetation.clear();
@@ -2723,14 +2778,17 @@ impl TerrainRenderer {
         // Cascades are recomputed from the camera-relative frame only when the
         // caller opted in. `shadow_csm_frame` returns None for invalid camera
         // inputs, so an enabled-but-unusable frame allocates nothing and keeps
-        // the fallback group bound.
-        if let Some(settings) = frame.shadows {
-            let settings = settings.sanitized();
-            if let Some(csm) = frame.shadow_csm_frame() {
-                self.ensure_shadow_resources(device, queue, settings);
-                if let Some(shadow) = &self.shadow {
-                    shadow.write(queue, &frame.shadow_camera, &csm);
-                    self.shadow_csm = csm;
+        // the fallback group bound. A shared custom-frame scene already owns
+        // the single PBR map, so it never allocates a terrain map here.
+        if !shared_shadows {
+            if let Some(settings) = frame.shadows {
+                let settings = settings.sanitized();
+                if let Some(csm) = frame.shadow_csm_frame() {
+                    self.ensure_shadow_resources(device, queue, settings);
+                    if let Some(shadow) = &self.shadow {
+                        shadow.write(queue, &frame.shadow_camera, &csm);
+                        self.shadow_csm = csm;
+                    }
                 }
             }
         }
@@ -2763,6 +2821,147 @@ impl TerrainRenderer {
             settings,
         ));
         self.shadow_map_allocations = self.shadow_map_allocations.saturating_add(1);
+    }
+
+    /// Bind terrain and vegetation to the single shared PBR shadow map.
+    ///
+    /// The renderer computes one [`CsmFrame`] from the shared `CameraFrame` and
+    /// passes it here. This method only writes the terrain-specific group-1
+    /// uniform (the same matrices) and creates the two depth pipelines that let
+    /// terrain chunks and alpha-tested cards draw into the PBR map's layers.
+    /// It never creates a depth texture and never increments the terrain
+    /// shadow-map allocation counter.
+    pub(crate) fn prepare_shared_shadow(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shadow: &crate::shadow::ShadowRenderer,
+        csm: &CsmFrame,
+        forward: Vec3,
+    ) {
+        if self.shared_casters.is_none() {
+            let caster_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-terrain-shared-shadow-caster-layout"),
+                bind_group_layouts: &[Some(shadow.pass_bind_group_layout())],
+                immediate_size: 0,
+            });
+            let pipeline = create_terrain_shadow_pipeline(device, &caster_layout);
+            let vegetation_layout =
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("oncraft-vegetation-shared-shadow-caster-layout"),
+                    bind_group_layouts: &[
+                        Some(self.vegetation.bind_group_layout()),
+                        Some(shadow.pass_bind_group_layout()),
+                    ],
+                    immediate_size: 0,
+                });
+            let vegetation_pipeline = create_vegetation_shadow_pipeline(device, &vegetation_layout);
+            self.shared_casters = Some(TerrainSharedCasters {
+                pipeline,
+                vegetation_pipeline,
+            });
+        }
+
+        if self.shared_shadow.is_none() {
+            let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("oncraft-terrain-shared-shadow-uniform"),
+                size: std::mem::size_of::<TerrainShadowUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(
+                &uniform,
+                0,
+                bytemuck::bytes_of(&TerrainShadowUniform::default()),
+            );
+            let bind_group = create_terrain_shadow_bind_group(
+                device,
+                &self.terrain_shadow_bgl,
+                &uniform,
+                shadow.view(),
+                shadow.sampler(),
+            );
+            self.shared_shadow = Some(TerrainSharedShadow {
+                uniform,
+                bind_group,
+            });
+        }
+
+        if let Some(shared) = &self.shared_shadow {
+            queue.write_buffer(
+                &shared.uniform,
+                0,
+                bytemuck::bytes_of(&TerrainShadowUniform::from_forward(forward, csm)),
+            );
+        }
+        self.shadow_csm = *csm;
+        self.shared_shadow_active = true;
+    }
+
+    /// Group-1 bind group for the terrain and vegetation colour passes.
+    /// Shared mode takes precedence; otherwise the own terrain map or the
+    /// `1x1x1` fallback is used, so the layout is always complete.
+    fn shadow_bind_group(&self) -> &wgpu::BindGroup {
+        if self.shared_shadow_active {
+            if let Some(shared) = &self.shared_shadow {
+                return &shared.bind_group;
+            }
+        }
+        if self.shadow_csm.is_enabled() {
+            if let Some(shadow) = &self.shadow {
+                return &shadow.bind_group;
+            }
+        }
+        &self.fallback_shadow_bind_group
+    }
+
+    /// Draw terrain chunks, then the nearest-first alpha-tested vegetation
+    /// cards, into an already-open shared cascade pass.
+    ///
+    /// The renderer calls this after the PBR cube/sphere batches, which keeps
+    /// the documented `pbr → terrain → vegetation` order in every layer. The
+    /// pass already has group 0 bound to the cascade light matrix; vegetation
+    /// rebinds group 0/1 for its own pipeline layout and is the last caster.
+    pub(crate) fn encode_shared_casters_into(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        cascade: usize,
+        shadow: &crate::shadow::ShadowRenderer,
+    ) {
+        let Some(casters) = &self.shared_casters else {
+            return;
+        };
+        if !self.draws.is_empty() {
+            pass.set_pipeline(&casters.pipeline);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            for (index, draw) in self.draws.iter().enumerate() {
+                let Some(mesh) = self.cache.get(&draw.key) else {
+                    continue;
+                };
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let instance = index as u32;
+                pass.draw_indexed(0..draw.index_count, 0, instance..instance + 1);
+            }
+        }
+        if self.vegetation.active() && self.vegetation.caster_count() > 0 {
+            if let Some(bind_group) = shadow.cascade_bind_group(cascade) {
+                pass.set_pipeline(&casters.vegetation_pipeline);
+                pass.set_bind_group(0, self.vegetation.bind_group(), &[]);
+                pass.set_bind_group(1, bind_group, &[]);
+                pass.set_vertex_buffer(0, self.vegetation.vertex_buffer().slice(..));
+                pass.set_vertex_buffer(1, self.vegetation.instance_buffer().slice(..));
+                pass.set_index_buffer(
+                    self.vegetation.index_buffer().slice(..),
+                    wgpu::IndexFormat::Uint16,
+                );
+                pass.draw_indexed(
+                    0..crate::vegetation::VEGETATION_INDEX_COUNT as u32,
+                    0,
+                    0..self.vegetation.caster_count() as u32,
+                );
+            }
+        }
     }
 
     /// Rebuild the group-0 material when a requested albedo or normal id is
@@ -2878,8 +3077,9 @@ impl TerrainRenderer {
         }
         // Self-shadow depth first: each active cascade layer is cleared and
         // filled with the selected chunk draws before the colour pass samples
-        // the array. This is a no-op when `prepare` found no valid cascades.
-        if self.shadow_csm.is_enabled() {
+        // the array. In shared mode the renderer already encoded PBR, terrain
+        // and vegetation casters into the one map, so this path is skipped.
+        if self.shadow_csm.is_enabled() && !self.shared_shadow_active {
             if let Some(shadow) = &self.shadow {
                 shadow.encode(
                     encoder,
@@ -2928,16 +3128,9 @@ impl TerrainRenderer {
             };
             pass.set_bind_group(0, bind_group, &[]);
             // The shadow pipeline layout is static: a disabled frame binds the
-            // 1x1x1 fallback so group 1 is always complete.
-            let shadow_bind_group = if self.shadow_csm.is_enabled() {
-                self.shadow
-                    .as_ref()
-                    .map(|shadow| &shadow.bind_group)
-                    .unwrap_or(&self.fallback_shadow_bind_group)
-            } else {
-                &self.fallback_shadow_bind_group
-            };
-            pass.set_bind_group(1, shadow_bind_group, &[]);
+            // 1x1x1 fallback so group 1 is always complete. A shared frame
+            // binds the single PBR/terrain/vegetation map here.
+            pass.set_bind_group(1, self.shadow_bind_group(), &[]);
             pass.set_bind_group(2, &self.atmosphere_bind_group, &[]);
             pass.set_bind_group(3, self.ibl.bind_group(), &[]);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
@@ -2957,16 +3150,13 @@ impl TerrainRenderer {
         // the terrain. An empty list opens no pass at all. Group 1 is the same
         // CSM group the terrain colour pass sampled (or its fallback), so grass
         // receives both terrain and vegetation casters from one light/map.
-        let shadow_bind_group = if self.shadow_csm.is_enabled() {
-            self.shadow
-                .as_ref()
-                .map(|shadow| &shadow.bind_group)
-                .unwrap_or(&self.fallback_shadow_bind_group)
-        } else {
-            &self.fallback_shadow_bind_group
-        };
-        self.vegetation
-            .encode(encoder, color_view, depth_view, hdr, shadow_bind_group);
+        self.vegetation.encode(
+            encoder,
+            color_view,
+            depth_view,
+            hdr,
+            self.shadow_bind_group(),
+        );
 
         // Third pass inside the same `terrain` graph node: water after terrain
         // and vegetation. Colour and depth are loaded; alpha blending and
@@ -3419,6 +3609,45 @@ mod tests {
             entries[2].ty,
             wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
         ));
+    }
+
+    #[test]
+    fn shared_shadow_uniform_reuses_one_camera_frame_csm() {
+        let terrain = test_terrain();
+        let eye = Vec3::new(15_616.0, 420.0, 512.0);
+        let camera = CameraFrame::from_look_at(
+            eye,
+            eye + Vec3::new(0.0, -0.5, -10.0),
+            CAMERA_FOV_Y,
+            0.5,
+            50_000.0,
+            800.0,
+            600.0,
+        )
+        .expect("valid camera frame");
+        let frame = TerrainFrame::from_camera_frame(&terrain, &camera)
+            .without_frustum()
+            .with_shadows(CsmSettings::default());
+
+        // Terrain's own preparation and the renderer's shared preparation must
+        // derive the same cascade set from the one `CameraFrame`.
+        let terrain_csm = frame.shadow_csm_frame().expect("terrain csm");
+        let shared_csm = CsmFrame::compute(
+            camera.render_eye(),
+            camera.forward,
+            frame.light.unit_direction(),
+            camera.aspect,
+            camera.near,
+            camera.far,
+            CsmSettings::default(),
+        );
+        assert_eq!(terrain_csm, shared_csm);
+
+        let from_camera = TerrainShadowUniform::new(&frame.shadow_camera, &terrain_csm);
+        let from_shared = TerrainShadowUniform::from_forward(camera.forward, &shared_csm);
+        assert_eq!(from_camera, from_shared);
+        assert_eq!(4.0, from_shared.params[3]);
+        assert_eq!(camera.far, from_shared.cascade_splits[CASCADE_COUNT - 1]);
     }
 
     #[test]

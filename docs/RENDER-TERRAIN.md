@@ -225,8 +225,9 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
   underwater-рендеринга и теней от воды (глубинное преломление и foam есть);
 - теней от растительности вне выбранных terrain-чанков/каскадов: карта пишет
   только текущий draw list;
-- общей shadow-карты с PBR CSM: корабли/объекты не отбрасывают тень на terrain
-  и наоборот. Это унификация следующего среза, не второй directional light.
+- общей shadow-карты в *space* (без `CameraFrame`): корабли/объекты не
+  отбрасывают тень на terrain. Для mixed custom-frame сцены она уже есть,
+  см. 5.7; это не второй directional light.
 
 ## 5.2 Атмосфера и дистанционный туман
 
@@ -365,7 +366,7 @@ Layout групп 0/1/2 при этом не меняется, флаг PBR жи
 
 Пока нет: GPU-куллинга/indirect draw и асинхронной подкачки за пределами
 near-field cell cache, анимации времени суток/погоды, объёмного тумана и общей
-shadow-карты с PBR.
+shadow-карты с PBR (появилась только для custom-frame mixed сцен, см. 5.7).
 
 ## 5.5 Opt-in detail normal maps
 
@@ -479,9 +480,42 @@ shadow-карты с PBR.
   законно имеют разную фазу — camera-relative точность проверяется на плоской
   воде с выключенной пеной (`wave_amplitude = 0`, `foam_strength = 0`).
 
+## 5.7 Общая CSM для PBR, terrain и vegetation
+
+- Включается автоматически, когда `ViewDescription.custom_frame` задан, а
+  `TerrainFrame` построен из той же рамки (`TerrainFrame::from_camera_frame`) и
+  не пуст, и у PBR-кадра не выключены тени. Space-путь без custom frame и
+  custom-frame кадр без terrain сохраняют прежние отдельные карты.
+- `CsmFrame::compute` вызывается один раз из `CameraFrame`: eye
+  `Vec3::ZERO`, `forward`/`aspect`/`near`/`far` берутся у рамки. Кадр
+  camera-relative, поэтому `TerrainShadowCamera::far` override в shared-режиме
+  не применяется — линза общая.
+- Используется одна 4-слойная `Depth32Float` карта, один comparison sampler и
+  один набор матриц. Это уже существующая карта PBR: terrain второй карты не
+  аллоцирует (`terrain_shadow_map_allocations` не растёт). В каждый слой в
+  одном pass пишутся кастеры в порядке **PBR cube/sphere → terrain chunks →
+  vegetation cards**; terrain/vegetation depth pipelines остаются прежними, но
+  их pipeline layout использует bind-group layout PBR shadow-pass.
+- PBR, terrain и vegetation в color-pass'ах биндят одну карту и один сэмплер:
+  PBR — group 0 bindings 1/2, terrain/vegetation — group 1 bindings 1/2.
+  Layout'ы групп 0–3 terrain, vegetation и PBR не меняются; меняется только
+  содержимое group 1 (та же `TerrainShadowUniform`, те же `CsmFrame`-матрицы).
+  PBR props получают тени от terrain/vegetation, terrain/grass — от props.
+- Shared caster-pass кодируется внутри узла `terrain` до terrain color-pass;
+  узел `shadow` в этом режиме не открывает pass. Порядок графа не меняется.
+  Пустой terrain/vegetation не открывает дополнительных pass'ов.
+- Diagnostics: `shared_shadow_active()`, `shared_shadow_map_allocated()`,
+  `shared_shadow_map_allocations()` (ровно `1`), `shared_shadow_cascade_count()`,
+  `shared_shadow_casters()` / `_pbr_casters()` / `_terrain_casters()` /
+  `_vegetation_casters()`; `SHARED_CASTER_ORDER` фиксирует порядок.
+- Ограничения: одна линза `CameraFrame` для всех каскадов (per-frame
+  `TerrainShadowCamera` не учитывается); vegetation casters по-прежнему
+  ограничены `shadow_caster_distance`; space-сцена без custom frame остаётся
+  на раздельных картах.
+
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (235 в lib) и
+- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (244 в lib) и
   интеграционные, включая layout'ы, LOD-план, бюджет, frustum, camera-relative
   математику, мип-цепи и id-кэш текстур, normal-map генерацию/мипы/PNG/
   flat-fallback/валидацию и domain-separated hash, group-0 bindings 0–4,
@@ -575,6 +609,19 @@ shadow-карты с PBR.
   относительном виде дают 0 изменённых пикселей с включёнными PBR и
   terrain self-тенями; HDR-кадр читаем; после custom-frame кадров дефолтный
   sRGB space path побайтово равен исходному.
+- `shared_shadow_gpu_probe::shared_csm...` (Vulkan, `--ignored`):
+  одна карта (`shared_shadow_map_allocations() == 1`,
+  `terrain_shadow_map_allocations() == 0`); кастеры `[pbr, terrain,
+  vegetation]` = 2 / 24 / 18 334; включение shared CSM меняет 12 965 / 307 200
+  пикселей, средняя яркость 101.13 → 99.10; HDR 306 426 / 307 200 непустых,
+  7 пересвеченных; camera-relative пара на 16 км — 0 изменённых пикселей;
+  дефолтный sRGB space path после shared-кадров побайтово baseline.
+- `acceptance_scenes::four_game...` переводит смешанные FlatOut/Morrowind/
+  Battlefield на `CameraFrame` + `TerrainFrame::from_camera_frame` +
+  `CameraFrame::render_model` для props; shared casters, например Battlefield,
+  `[72, 56, 0]` (высокая камера вне `shadow_caster_distance` травы — трава
+  получает тени, но не кастует), обе сцены остаются читаемыми и дефолтный
+  space path побайтово не меняется.
 - `terrain_gpu_probe::terrain_water...` (Vulkan, `--ignored`):
   - сетка 128×128: 16 641 вершина, 98 304 индекса;
   - вода меняет 35 730 / 307 200 пикселей относительно terrain-only;
@@ -602,5 +649,7 @@ shoreline-пеной, Schlick-Fresnel отражением неба и атмо�
 тому же depth buffer (SSR/refraction colour), либо **water LOD/бесконечная
 сетка** вместо резкой границы радиуса. GPU-куллинг/indirect draw, caster
 residency budget и полноценный streaming травы за пределами near-field cache
-остаются отдельной оптимизацией, не визуальным срезом. Общую shadow-карту с PBR
-и металличность terrain в этот срез не вводить.
+остаются отдельной оптимизацией, не визуальным срезом. Общая shadow-карта
+реализована только для custom-frame mixed сцен (5.7); распространять её на
+space-путь без `CameraFrame` и вводить металличность terrain в этот срез не
+нужно.

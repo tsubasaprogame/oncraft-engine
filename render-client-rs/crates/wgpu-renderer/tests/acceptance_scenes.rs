@@ -29,7 +29,8 @@ use std::path::PathBuf;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Quat, Vec3};
 use oncraft_client_core::{
-    CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
+    CameraFrame, CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig,
+    ViewDescription, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
 };
 use oncraft_wgpu_renderer::{
     AtmosphereSettings, CsmSettings, DirectionalLight, HdrPostSettings, Ibl, IblSettings, Material,
@@ -72,12 +73,6 @@ fn scene_camera(distance: f32) -> CameraView {
     }
 }
 
-fn scene_view(distance: f32, elapsed_seconds: f32) -> ViewDescription {
-    let mut view = ViewDescription::new(scene_camera(distance), WIDTH, HEIGHT);
-    view.elapsed_seconds = elapsed_seconds;
-    view
-}
-
 /// Camera-relative view for a terrain-only scene: the eye is at the origin and
 /// only the direction differs, matching the terrain shader convention.
 fn relative_view(direction: Vec3, near: f32, far: f32) -> Mat4 {
@@ -91,11 +86,44 @@ fn relative_view(direction: Vec3, near: f32, far: f32) -> Mat4 {
     projection * view
 }
 
-/// Convert the world-space PBR view-projection into the camera-relative
-/// terrain view-projection used by the terrain shader. For any world point `w`:
-/// `world_vp * w == (world_vp * T(eye)) * (w - eye)`.
-fn mixed_terrain_view(world_view_proj: Mat4, eye: Vec3) -> Mat4 {
-    world_view_proj * Mat4::from_translation(eye)
+/// Mixed PBR + terrain scenes use one camera-relative [`CameraFrame`] for the
+/// space view, props, terrain, vegetation, shadows and post. The eye matches
+/// the old `scene_camera(distance)` orbit position, but PBR models must be
+/// converted with `CameraFrame::render_model` because the matrix is relative.
+fn scene_frame(distance: f32) -> CameraFrame {
+    let eye = Vec3::new(0.0, 0.7 * distance, distance);
+    CameraFrame::from_look_at(
+        eye,
+        Vec3::ZERO,
+        CAMERA_FOV_Y,
+        CAMERA_NEAR,
+        CAMERA_FAR,
+        WIDTH as f32,
+        HEIGHT as f32,
+    )
+    .expect("valid acceptance camera frame")
+}
+
+/// The `ViewDescription` for a mixed scene: the legacy `CameraView` still
+/// drives the HUD/space overlay, while `custom_frame` drives every 3D pass.
+fn scene_frame_view(distance: f32, frame: CameraFrame, elapsed_seconds: f32) -> ViewDescription {
+    let mut view =
+        ViewDescription::new(scene_camera(distance), WIDTH, HEIGHT).with_camera_frame(frame);
+    view.elapsed_seconds = elapsed_seconds;
+    view
+}
+
+/// Convert world-space props into the frame's camera-relative space. This is
+/// the public contract for mixed scenes; without it a custom-frame PBR draw
+/// would be placed relative to the origin and miss the terrain.
+fn relative_draws(frame: &CameraFrame, draws: Vec<PbrDraw>) -> Vec<PbrDraw> {
+    draws
+        .into_iter()
+        .map(|mut draw| {
+            draw.model = frame.render_model(draw.model);
+            draw
+        })
+        .collect()
 }
 
 fn light() -> DirectionalLight {
@@ -661,37 +689,31 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
     // --------------------------------------------------------------- FlatOut
     renderer.clear_terrain_cache();
     let flatout = flatout_terrain();
-    let flatout_view = scene_view(80.0, 3.0);
-    let eye = flatout_view.current.eye();
-    let flatout_frame = TerrainFrame::new(
-        &flatout,
-        [f64::from(eye.x), f64::from(eye.y), f64::from(eye.z)],
-        mixed_terrain_view(flatout_view.current.view_projection(), eye),
-        LodCamera::new(eye),
-    )
-    .with_max_chunks(96)
-    .with_material(terrain_material())
-    .with_textures(&textures)
-    .with_normal_maps(&normal_maps)
-    .with_light(light)
-    .with_shadows(CsmSettings::default())
-    .with_atmosphere(bluish_atmosphere())
-    .with_pbr_lighting(true)
-    .with_ibl(ibl.clone());
-    let flatout_cars = car_draws(&flatout);
+    let flatout_frame = scene_frame(80.0);
+    let flatout_terrain = TerrainFrame::from_camera_frame(&flatout, &flatout_frame)
+        .with_max_chunks(96)
+        .with_material(terrain_material())
+        .with_textures(&textures)
+        .with_normal_maps(&normal_maps)
+        .with_light(light)
+        .with_shadows(CsmSettings::default())
+        .with_atmosphere(bluish_atmosphere())
+        .with_pbr_lighting(true)
+        .with_ibl(ibl.clone());
+    let flatout_cars = relative_draws(&flatout_frame, car_draws(&flatout));
     let flatout_pbr = PbrFrame::with_draws(light, flatout_cars)
         .with_ibl(ibl.clone())
         .with_shadows(true);
 
     let mut flatout_pixels = Vec::new();
     for frame in 0..3 {
-        let view = scene_view(80.0, 3.0 + frame as f32 * 0.5);
+        let view = scene_frame_view(80.0, flatout_frame, 3.0 + frame as f32 * 0.5);
         let timings = renderer
             .render_with_pbr_and_terrain_hdr(
                 &prepared,
                 &view,
                 &flatout_pbr,
-                &flatout_frame,
+                &flatout_terrain,
                 HdrPostSettings::default(),
             )
             .expect("flatout HDR frame");
@@ -699,11 +721,12 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
         flatout_pixels = renderer.read_offscreen_rgba().expect("flatout readback").2;
     }
     println!(
-        "[flatout] counts: pbr draws {}, terrain draws {}, vegetation {}, shadow cascades {}",
+        "[flatout] counts: pbr draws {}, terrain draws {}, vegetation {}, shadow cascades {}, shared casters {:?}",
         flatout_pbr.draws.len(),
         renderer.terrain_draw_count(),
         renderer.terrain_vegetation_instances(),
         renderer.terrain_shadow_cascades(),
+        renderer.shared_shadow_casters(),
     );
     assert!(
         renderer.terrain_draw_count() > 0,
@@ -712,6 +735,19 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
     assert!(
         flatout_pbr.draws.len() >= 8,
         "flatout: expected at least 8 PBR draws"
+    );
+    assert!(
+        renderer.shared_shadow_active(),
+        "flatout: mixed scene must use the shared CSM"
+    );
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert!(
+        renderer.shared_shadow_pbr_casters() >= 8,
+        "flatout: props must cast into the shared CSM"
+    );
+    assert!(
+        renderer.shared_shadow_terrain_casters() > 0,
+        "flatout: terrain must cast into the shared CSM"
     );
     assert_readable("flatout", &flatout_pixels, &baseline);
     let path = output_path("flatout");
@@ -728,31 +764,28 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
     // -------------------------------------------------------------- Morrowind
     renderer.clear_terrain_cache();
     let morrowind = morrowind_terrain();
-    let morrowind_view = scene_view(250.0, 4.0);
-    let eye = morrowind_view.current.eye();
-    let morrowind_frame = TerrainFrame::new(
-        &morrowind,
-        [f64::from(eye.x), f64::from(eye.y), f64::from(eye.z)],
-        mixed_terrain_view(morrowind_view.current.view_projection(), eye),
-        LodCamera::new(eye),
-    )
-    .with_max_chunks(192)
-    .with_material(terrain_material())
-    .with_textures(&textures)
-    .with_normal_maps(&normal_maps)
-    .with_light(light)
-    .with_shadows(CsmSettings::default())
-    .with_atmosphere(bluish_atmosphere())
-    .with_pbr_lighting(true)
-    .with_ibl(ibl.clone())
-    .with_vegetation(grass_settings());
-    let morrowind_props = PbrFrame::with_draws(light, ruin_draws(&morrowind))
+    let morrowind_camera = scene_frame(250.0);
+    let morrowind_frame = TerrainFrame::from_camera_frame(&morrowind, &morrowind_camera)
+        .with_max_chunks(192)
+        .with_material(terrain_material())
+        .with_textures(&textures)
+        .with_normal_maps(&normal_maps)
+        .with_light(light)
+        .with_shadows(CsmSettings::default())
+        .with_atmosphere(bluish_atmosphere())
+        .with_pbr_lighting(true)
         .with_ibl(ibl.clone())
-        .with_shadows(true);
+        .with_vegetation(grass_settings());
+    let morrowind_props = PbrFrame::with_draws(
+        light,
+        relative_draws(&morrowind_camera, ruin_draws(&morrowind)),
+    )
+    .with_ibl(ibl.clone())
+    .with_shadows(true);
 
     let mut morrowind_pixels = Vec::new();
     for frame in 0..3 {
-        let view = scene_view(250.0, 4.0 + frame as f32 * 0.5);
+        let view = scene_frame_view(250.0, morrowind_camera, 4.0 + frame as f32 * 0.5);
         let timings = renderer
             .render_with_pbr_and_terrain_hdr(
                 &prepared,
@@ -769,12 +802,13 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
             .2;
     }
     println!(
-        "[morrowind] counts: pbr draws {}, terrain draws {}, vegetation {}, shadow cascades {}, atmosphere {}",
+        "[morrowind] counts: pbr draws {}, terrain draws {}, vegetation {}, shadow cascades {}, atmosphere {}, shared casters {:?}",
         morrowind_props.draws.len(),
         renderer.terrain_draw_count(),
         renderer.terrain_vegetation_instances(),
         renderer.terrain_shadow_cascades(),
         renderer.terrain_atmosphere_active(),
+        renderer.shared_shadow_casters(),
     );
     assert!(
         renderer.terrain_draw_count() > 0,
@@ -793,6 +827,12 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
         renderer.terrain_atmosphere_active(),
         "morrowind: atmosphere missing"
     );
+    assert!(renderer.shared_shadow_active(), "morrowind: shared CSM off");
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert!(
+        renderer.shared_shadow_pbr_casters() > 0 && renderer.shared_shadow_terrain_casters() > 0,
+        "morrowind: props and terrain must cast into the shared CSM"
+    );
     assert_readable("morrowind", &morrowind_pixels, &baseline);
     let path = output_path("morrowind");
     save_png(&path, WIDTH, HEIGHT, &morrowind_pixels);
@@ -808,32 +848,29 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
     // ------------------------------------------------------------- Battlefield
     renderer.clear_terrain_cache();
     let battlefield = battlefield_terrain();
-    let battlefield_view = scene_view(200.0, 5.0);
-    let eye = battlefield_view.current.eye();
-    let battlefield_frame = TerrainFrame::new(
-        &battlefield,
-        [f64::from(eye.x), f64::from(eye.y), f64::from(eye.z)],
-        mixed_terrain_view(battlefield_view.current.view_projection(), eye),
-        LodCamera::new(eye),
-    )
-    .with_max_chunks(192)
-    .with_material(terrain_material())
-    .with_textures(&textures)
-    .with_normal_maps(&normal_maps)
-    .with_light(light)
-    .with_shadows(CsmSettings::default())
-    .with_atmosphere(bluish_atmosphere())
-    .with_pbr_lighting(true)
-    .with_ibl(ibl.clone())
-    .with_vegetation(grass_settings())
-    .with_water(water_settings(10.0, 4_000.0, 64));
-    let battlefield_props = PbrFrame::with_draws(light, battlefield_draws(&battlefield))
+    let battlefield_camera = scene_frame(200.0);
+    let battlefield_frame = TerrainFrame::from_camera_frame(&battlefield, &battlefield_camera)
+        .with_max_chunks(192)
+        .with_material(terrain_material())
+        .with_textures(&textures)
+        .with_normal_maps(&normal_maps)
+        .with_light(light)
+        .with_shadows(CsmSettings::default())
+        .with_atmosphere(bluish_atmosphere())
+        .with_pbr_lighting(true)
         .with_ibl(ibl.clone())
-        .with_shadows(true);
+        .with_vegetation(grass_settings())
+        .with_water(water_settings(10.0, 4_000.0, 64));
+    let battlefield_props = PbrFrame::with_draws(
+        light,
+        relative_draws(&battlefield_camera, battlefield_draws(&battlefield)),
+    )
+    .with_ibl(ibl.clone())
+    .with_shadows(true);
 
     let mut battlefield_pixels = Vec::new();
     for frame in 0..3 {
-        let view = scene_view(200.0, 5.0 + frame as f32 * 0.5);
+        let view = scene_frame_view(200.0, battlefield_camera, 5.0 + frame as f32 * 0.5);
         let timings = renderer
             .render_with_pbr_and_terrain_hdr(
                 &prepared,
@@ -850,12 +887,13 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
             .2;
     }
     println!(
-        "[battlefield] counts: pbr draws {}, terrain draws {}, vegetation {}, water verts {}, shadow cascades {}",
+        "[battlefield] counts: pbr draws {}, terrain draws {}, vegetation {}, water verts {}, shadow cascades {}, shared casters {:?}",
         battlefield_props.draws.len(),
         renderer.terrain_draw_count(),
         renderer.terrain_vegetation_instances(),
         renderer.terrain_water_vertices(),
         renderer.terrain_shadow_cascades(),
+        renderer.shared_shadow_casters(),
     );
     assert!(
         renderer.terrain_draw_count() > 0,
@@ -873,6 +911,15 @@ fn four_game_acceptance_scenes_render_and_keep_the_default_path() {
     assert!(
         renderer.terrain_water_active() && renderer.terrain_water_vertices() > 0,
         "battlefield: water missing"
+    );
+    assert!(
+        renderer.shared_shadow_active(),
+        "battlefield: shared CSM off"
+    );
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert!(
+        renderer.shared_shadow_pbr_casters() >= 64 && renderer.shared_shadow_terrain_casters() > 0,
+        "battlefield: props and terrain must share the map"
     );
     assert_readable("battlefield", &battlefield_pixels, &baseline);
     let path = output_path("battlefield");

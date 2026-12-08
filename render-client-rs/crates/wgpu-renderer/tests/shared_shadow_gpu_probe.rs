@@ -1,0 +1,314 @@
+//! GPU probe for the shared PBR/terrain/vegetation cascaded shadow map.
+//!
+//! One `CameraFrame` and one `CsmFrame` drive the PBR map, terrain chunks and
+//! alpha-tested vegetation cards: PBR props cast onto terrain, terrain and
+//! grass cast onto props/grass, and the whole scene stays camera-relative at
+//! 16 km. The probe also proves the default space path is byte-identical and
+//! that the HDR frame stays readable.
+//!
+//! `#[ignore]`: creates a Vulkan device. Run:
+//! `RUST_MIN_STACK=33554432 cargo test -p oncraft-wgpu-renderer --test shared_shadow_gpu_probe -- --ignored --nocapture --test-threads=1`
+
+use glam::{Mat4, Quat, Vec3};
+use oncraft_client_core::{
+    CameraFrame, CameraView, Heightmap, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
+    CAMERA_FOV_Y,
+};
+use oncraft_wgpu_renderer::{
+    CsmSettings, DirectionalLight, HdrPostSettings, Material, NativeBackend, PbrDraw, PbrFrame,
+    RendererOptions, TerrainFrame, VegetationSettings, WgpuRenderer, SHARED_CASTER_ORDER,
+};
+
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
+const TOTAL: usize = (WIDTH as usize) * (HEIGHT as usize);
+
+fn renderer() -> WgpuRenderer {
+    WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer")
+}
+
+/// 64 km, 128 chunks of 512 m, flat at 20 m. Two origins 15,872 m apart (31
+/// chunks) sit in identical relative positions, so LOD/chunk selection matches.
+fn terrain() -> Terrain {
+    let mut config = TerrainConfig::new(65_536.0, 128, 128, 100.0, 3).unwrap();
+    config.base_segments = 4;
+    let heightmap = Heightmap::flat(129, 129, 0.2).unwrap();
+    Terrain::new(config, heightmap).unwrap()
+}
+
+fn camera(eye: Vec3, target: Vec3, far: f32) -> CameraFrame {
+    CameraFrame::from_look_at(
+        eye,
+        target,
+        CAMERA_FOV_Y,
+        0.5,
+        far,
+        WIDTH as f32,
+        HEIGHT as f32,
+    )
+    .expect("valid camera frame")
+}
+
+fn view(frame: CameraFrame, elapsed_seconds: f32) -> ViewDescription {
+    let mut view =
+        ViewDescription::new(CameraView::default(), WIDTH, HEIGHT).with_camera_frame(frame);
+    view.elapsed_seconds = elapsed_seconds;
+    view
+}
+
+fn light() -> DirectionalLight {
+    // Low sun from the left/front: prop shadows fall toward the camera.
+    DirectionalLight {
+        direction: [-0.45, 0.7, -0.25],
+        color: [1.0, 0.96, 0.9],
+        intensity: 3.0,
+        ambient: [0.03, 0.035, 0.045],
+    }
+}
+
+fn pbr(frame: &CameraFrame, camera_relative_target: Vec3) -> PbrFrame {
+    let cube_world = Mat4::from_scale_rotation_translation(
+        Vec3::splat(12.0),
+        Quat::from_rotation_y(0.4),
+        frame.eye + camera_relative_target,
+    );
+    PbrFrame::with_draws(
+        light(),
+        vec![
+            PbrDraw::cube(
+                frame.render_model(cube_world),
+                Material::new([0.75, 0.35, 0.12, 1.0], 0.0, 0.55, [0.0; 3]),
+            ),
+            PbrDraw::sphere(
+                frame.render_model(Mat4::from_scale_rotation_translation(
+                    Vec3::splat(7.0),
+                    Quat::IDENTITY,
+                    frame.eye + camera_relative_target + Vec3::new(-38.0, -4.0, 6.0),
+                )),
+                Material::new([0.2, 0.55, 0.85, 1.0], 0.4, 0.3, [0.0; 3]),
+            ),
+        ],
+    )
+}
+
+fn grass() -> VegetationSettings {
+    VegetationSettings {
+        enabled: true,
+        tufts_per_chunk: 24,
+        max_instances: 32_768,
+        min_height: 0.9,
+        max_height: 2.4,
+        min_width: 0.8,
+        max_width: 1.8,
+        max_distance: 600.0,
+        near_radius: 96.0,
+        near_density: 0.9,
+        far_density: 0.02,
+        density_falloff: 48.0,
+        shadow_caster_distance: 600.0,
+        ..VegetationSettings::default()
+    }
+}
+
+fn changed_pixels(left: &[u8], right: &[u8], threshold: i32) -> usize {
+    let (left, _) = left.as_chunks::<4>();
+    let (right, _) = right.as_chunks::<4>();
+    left.iter()
+        .zip(right.iter())
+        .filter(|(left, right)| {
+            let difference = (0..3)
+                .map(|channel| (i32::from(left[channel]) - i32::from(right[channel])).abs())
+                .sum::<i32>();
+            difference > threshold
+        })
+        .count()
+}
+
+fn average_luma(rgba: &[u8]) -> f64 {
+    let (pixels, _) = rgba.as_chunks::<4>();
+    let sum: f64 = pixels
+        .iter()
+        .map(|pixel| {
+            0.2126 * f64::from(pixel[0])
+                + 0.7152 * f64::from(pixel[1])
+                + 0.0722 * f64::from(pixel[2])
+        })
+        .sum();
+    sum / pixels.len() as f64
+}
+
+fn non_black_pixels(rgba: &[u8]) -> usize {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| (0..3).map(|channel| pixel[channel] as u32).sum::<u32>() > 30)
+        .count()
+}
+
+fn blown_out_pixels(rgba: &[u8]) -> usize {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| (0..3).all(|channel| pixel[channel] >= 250))
+        .count()
+}
+
+#[test]
+#[ignore]
+fn shared_csm_casts_props_terrain_and_vegetation_into_one_map() {
+    let mut renderer = renderer();
+    let prepared = PreparedFrame::default();
+    let mut default_view = ViewDescription::new(CameraView::default(), WIDTH, HEIGHT);
+    default_view.elapsed_seconds = 1.0;
+
+    renderer
+        .render(&prepared, &default_view)
+        .expect("baseline space frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = terrain();
+    let frame = camera(
+        Vec3::new(0.0, 24.0, 160.0),
+        Vec3::new(0.0, 20.0, 0.0),
+        2_000.0,
+    );
+    let scene_view = view(frame, 2.0);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(96)
+        .with_light(light())
+        .with_vegetation(grass());
+    let shadowed_pbr = pbr(&frame, Vec3::new(0.0, 20.0, -100.0));
+    let unshadowed_pbr = shadowed_pbr.clone().without_shadows();
+    let unshadowed_terrain = terrain_frame.clone().without_shadows();
+
+    // A/B: same camera and geometry, no CSM at all versus the shared CSM.
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &scene_view, &unshadowed_pbr, &unshadowed_terrain)
+        .expect("unshadowed mixed frame");
+    let unshadowed = renderer
+        .read_offscreen_rgba()
+        .expect("unshadowed readback")
+        .2;
+
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &scene_view, &shadowed_pbr, &terrain_frame)
+        .expect("shared CSM mixed frame");
+    let shadowed = renderer.read_offscreen_rgba().expect("shadowed readback").2;
+
+    assert!(renderer.shared_shadow_active(), "shared CSM must be active");
+    assert!(renderer.shared_shadow_map_allocated());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert_eq!(4, renderer.shared_shadow_cascade_count());
+    assert_eq!(["pbr", "terrain", "vegetation"], SHARED_CASTER_ORDER);
+    let [pbr_casters, terrain_casters, vegetation_casters] = renderer.shared_shadow_casters();
+    println!(
+        "shared casters: pbr {pbr_casters}, terrain {terrain_casters}, vegetation {vegetation_casters}"
+    );
+    assert_eq!(2, pbr_casters);
+    assert!(terrain_casters > 0, "terrain must cast into the shared map");
+    assert!(
+        vegetation_casters > 0,
+        "vegetation must cast into the shared map"
+    );
+    // The terrain-only map is never allocated in shared mode.
+    assert!(!renderer.terrain_shadow_map_allocated());
+    assert_eq!(0, renderer.terrain_shadow_map_allocations());
+
+    let changed = changed_pixels(&unshadowed, &shadowed, 8);
+    let unshadowed_luma = average_luma(&unshadowed);
+    let shadowed_luma = average_luma(&shadowed);
+    println!(
+        "shared shadows changed {changed}/{TOTAL} pixels; luma {unshadowed_luma:.3} -> {shadowed_luma:.3}"
+    );
+    assert!(
+        changed > 500,
+        "shared shadows must visibly change the frame, changed {changed}"
+    );
+    assert!(
+        shadowed_luma < unshadowed_luma,
+        "shadows must darken the frame: {unshadowed_luma:.3} -> {shadowed_luma:.3}"
+    );
+
+    // HDR shares the same map/bindings and stays readable.
+    renderer
+        .render_with_pbr_and_terrain_hdr(
+            &prepared,
+            &scene_view,
+            &shadowed_pbr,
+            &terrain_frame,
+            HdrPostSettings::default(),
+        )
+        .expect("shared CSM HDR frame");
+    let hdr = renderer.read_offscreen_rgba().expect("HDR readback").2;
+    let non_black = non_black_pixels(&hdr);
+    let blown_out = blown_out_pixels(&hdr);
+    println!("shared CSM HDR non-black: {non_black}/{TOTAL}, blown out: {blown_out}");
+    assert!(non_black > TOTAL / 4);
+    assert!(blown_out < TOTAL / 4);
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    // 16 km camera-relative pair. Same relative geometry and relative view,
+    // no vegetation (world-anchored grass deliberately differs between world
+    // points); terrain and PBR props must produce identical pixels.
+    let near = camera(
+        Vec3::new(0.0, 320.0, 0.0),
+        Vec3::new(0.0, 20.0, -2_000.0),
+        50_000.0,
+    );
+    let far = camera(
+        Vec3::new(15_872.0, 320.0, 0.0),
+        Vec3::new(15_872.0, 20.0, -2_000.0),
+        50_000.0,
+    );
+    assert_eq!(near.view_proj, far.view_proj);
+    assert_ne!(near.eye, far.eye);
+    let near_terrain = TerrainFrame::from_camera_frame(&terrain, &near)
+        .with_max_chunks(64)
+        .with_light(light())
+        .with_shadows(CsmSettings::default())
+        .without_vegetation();
+    let far_terrain = TerrainFrame::from_camera_frame(&terrain, &far)
+        .with_max_chunks(64)
+        .with_light(light())
+        .with_shadows(CsmSettings::default())
+        .without_vegetation();
+    let near_pbr = pbr(&near, Vec3::new(0.0, 30.0, -120.0));
+    let far_pbr = pbr(&far, Vec3::new(0.0, 30.0, -120.0));
+    let near_view = view(near, 3.0);
+    let far_view = view(far, 3.0);
+
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &near_view, &near_pbr, &near_terrain)
+        .expect("16 km near frame");
+    let near_pixels = renderer.read_offscreen_rgba().expect("near readback").2;
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &far_view, &far_pbr, &far_terrain)
+        .expect("16 km far frame");
+    let far_pixels = renderer.read_offscreen_rgba().expect("far readback").2;
+    let jitter = changed_pixels(&near_pixels, &far_pixels, 2);
+    println!("camera-relative 16 km shared CSM changed pixels: {jitter}");
+    assert_eq!(0, jitter, "shared CSM must not jitter at 16 km");
+
+    // Default path after every shared frame stays byte-identical.
+    renderer
+        .render(&prepared, &default_view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default sRGB space path must stay byte-identical after shared CSM frames"
+    );
+}
