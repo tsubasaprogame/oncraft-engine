@@ -43,6 +43,47 @@ impl AdapterPreference {
     }
 }
 
+/// Render transport selected by `--protocol` / `oncraft.render.protocol`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtocolMode {
+    /// Schema v1 JSON Lines. Default, byte-compatible with existing clients.
+    Json,
+    /// Schema v2 binary frames; sends a hello on connect.
+    Binary,
+    /// Decode whichever first byte arrives (`{` = JSON, OC2 magic = binary)
+    /// and send hello only after binary is detected.
+    Auto,
+}
+
+impl ProtocolMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "json" | "json-lines" | "v1" => Some(Self::Json),
+            "binary" | "bin" | "v2" => Some(Self::Binary),
+            "auto" | "dual" => Some(Self::Auto),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Binary => "binary",
+            Self::Auto => "auto",
+        }
+    }
+}
+
+fn protocol_from_env() -> Result<ProtocolMode, CliError> {
+    match std::env::var("oncraft.render.protocol") {
+        Ok(value) => ProtocolMode::parse(&value).ok_or_else(|| CliError::InvalidValue {
+            flag: "oncraft.render.protocol".to_string(),
+            value,
+        }),
+        Err(_) => Ok(ProtocolMode::Json),
+    }
+}
+
 /// Параметры запуска.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Args {
@@ -68,6 +109,8 @@ pub struct Args {
     pub backend: NativeBackend,
     /// Запрошенный адаптер: обычный или программный WARP.
     pub adapter: AdapterPreference,
+    /// Render transport: JSON Lines (default), binary schema v2 or auto.
+    pub protocol: ProtocolMode,
     /// Вертикальная синхронизация.
     pub vsync: bool,
     /// Включён ли звук в окне.
@@ -111,6 +154,7 @@ impl Default for Args {
             height: 720,
             backend: NativeBackend::Auto,
             adapter: AdapterPreference::Auto,
+            protocol: ProtocolMode::Json,
             vsync: true,
             audio: true,
             audio_dir: None,
@@ -186,6 +230,7 @@ Window (winit + wgpu):
   --benchmark-seed <N>     scene seed recorded in the report
 
 Common:
+  --protocol <MODE>        json (default), binary or auto; env oncraft.render.protocol
   --host <HOST>            bridge host, default 127.0.0.1
   --port <PORT>            bridge port, default 4747
   -h, --help               show this help
@@ -195,7 +240,10 @@ Exit codes: 0 — success; 2 — failure.
 
 /// Разобрать аргументы без имени программы.
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliError> {
-    let mut parsed = Args::default();
+    let mut parsed = Args {
+        protocol: protocol_from_env()?,
+        ..Args::default()
+    };
     let mut iter = args.into_iter();
     let mut adapter_set = false;
 
@@ -240,6 +288,14 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                         value,
                     })?;
                 adapter_set = true;
+            }
+            "--protocol" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.protocol =
+                    ProtocolMode::parse(&value).ok_or_else(|| CliError::InvalidValue {
+                        flag: flag.clone(),
+                        value,
+                    })?;
             }
             "--demo" => parsed.demo = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
@@ -442,6 +498,27 @@ mod tests {
         assert!(args.dump_snapshot.is_none());
         assert!(args.connect_seconds.is_none());
         assert!(args.frames.is_none());
+        assert_eq!(ProtocolMode::Json, args.protocol);
+    }
+
+    #[test]
+    fn protocol_flag_accepts_json_binary_and_auto() {
+        assert_eq!(
+            ProtocolMode::Json,
+            run_args(&["--protocol", "json"]).protocol
+        );
+        assert_eq!(
+            ProtocolMode::Binary,
+            run_args(&["--protocol", "binary"]).protocol
+        );
+        assert_eq!(
+            ProtocolMode::Auto,
+            run_args(&["--protocol", "auto"]).protocol
+        );
+        assert!(matches!(
+            parse_args(&["--protocol", "carrier-pigeon"]).unwrap_err(),
+            CliError::InvalidValue { .. }
+        ));
     }
 
     #[test]

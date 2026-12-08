@@ -1,0 +1,378 @@
+package org.oncraft.render.protocol.v2
+
+import org.junit.jupiter.api.Test
+import org.oncraft.render.api.CommandAck
+import org.oncraft.render.api.RenderChoice
+import org.oncraft.render.api.RenderCommand
+import org.oncraft.render.api.RenderCommandKind
+import org.oncraft.render.api.RenderJson
+import org.oncraft.render.api.RenderOrigin
+import org.oncraft.render.api.RenderProtocolError
+import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.api.RenderSnapshotDelta
+import org.oncraft.render.api.RenderShipDelta
+import org.oncraft.render.api.RenderWorldPhase
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class RenderBinaryCodecTest {
+    private val fixtures: Path = Path.of(
+        System.getProperty("oncraft.projectRoot") ?: ".",
+        "render-client-rs",
+        "fixtures",
+    )
+
+    private fun fixture(name: String): String =
+        Files.readString(fixtures.resolve(name)).trimEnd('\r', '\n')
+
+    private fun snapshot(): RenderSnapshot =
+        assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture("snapshot-v1.json")))
+
+    private fun roundTrip(snapshot: RenderSnapshot): RenderSnapshot {
+        val frame = RenderBinaryFrame.encode(RenderBinaryCodec.snapshotEnvelope(snapshot).toByteArray())
+        val envelope = RenderBinaryCodec.decodeEnvelopeFrame(frame)
+        return assertIs<RenderSnapshot>(RenderBinaryCodec.decodeServerMessage(envelope))
+    }
+
+    @Test
+    fun `snapshot round trips through the real v1 fixture`() {
+        val original = snapshot()
+
+        val decoded = roundTrip(original)
+
+        assertEquals(original.sequence, decoded.sequence)
+        assertEquals(original.tick, decoded.tick)
+        assertEquals(original.systemId, decoded.systemId)
+        assertEquals(original.worldPhase, decoded.worldPhase)
+        assertEquals(original.ships.map { it.id }, decoded.ships.map { it.id })
+        assertEquals(original.bodies.map { it.id }, decoded.bodies.map { it.id })
+        assertEquals(original.jumpPoints.map { it.id }, decoded.jumpPoints.map { it.id })
+        assertEquals(original.interaction?.player?.reputation, decoded.interaction?.player?.reputation)
+        assertEquals(original.interaction?.credits, decoded.interaction?.credits)
+        assertEquals(original.interaction?.activities?.map { it.activityId }, decoded.interaction?.activities?.map { it.activityId })
+        assertEquals(RenderWorldPhase.PLANNING, decoded.worldPhase)
+        // Writers keep the v1 DTO value; the envelope carries schema 2.
+        assertEquals(1, decoded.schemaVersion)
+        assertEquals(original.type, decoded.type)
+        assertNull(decoded.renderOrigin)
+        assertNull(decoded.spaceUnit)
+    }
+
+    @Test
+    fun `snapshot render origin and space unit survive binary transport`() {
+        val original = snapshot().copy(
+            renderOrigin = RenderOrigin(1024.0, -512.0, 0.125),
+            spaceUnit = 1000.0,
+        )
+
+        val decoded = roundTrip(original)
+
+        assertEquals(original.renderOrigin, decoded.renderOrigin)
+        assertEquals(1024.0, decoded.renderOrigin!!.x)
+        assertEquals(-512.0, decoded.renderOrigin!!.y)
+        assertEquals(0.125, decoded.renderOrigin!!.z)
+        assertEquals(1000.0, decoded.spaceUnit)
+    }
+
+    @Test
+    fun `delta round trips and keeps optional presence`() {
+        val delta = RenderSnapshotDelta(
+            sequence = 7,
+            baseSequence = 6,
+            tick = 70,
+            ships = listOf(
+                RenderShipDelta(
+                    id = "player",
+                    position = org.oncraft.render.api.RenderPoint(12f, 34f),
+                    hullHp = 90,
+                    clearsAutopilot = true,
+                ),
+            ),
+            removedShipIds = listOf("gone"),
+            clearsCombat = true,
+        )
+
+        val frame = RenderBinaryFrame.encode(RenderBinaryCodec.deltaEnvelope(delta).toByteArray())
+        val decoded = assertIs<RenderSnapshotDelta>(
+            RenderBinaryCodec.decodeServerMessage(RenderBinaryCodec.decodeEnvelopeFrame(frame)),
+        )
+
+        assertEquals(7, decoded.sequence)
+        assertEquals(6, decoded.baseSequence)
+        assertEquals(70, decoded.tick)
+        assertEquals("player", decoded.ships.single().id)
+        assertEquals(90, decoded.ships.single().hullHp)
+        assertNull(decoded.ships.single().shieldHp)
+        assertTrue(decoded.ships.single().clearsAutopilot)
+        assertEquals(listOf("gone"), decoded.removedShipIds)
+        assertTrue(decoded.clearsCombat)
+        assertEquals(org.oncraft.render.api.RenderMessageType.SNAPSHOT_DELTA, decoded.type)
+    }
+
+    @Test
+    fun `command round trips`() {
+        val command = assertIs<RenderCommand>(
+            runCatching { RenderJson.decodeCommand(fixture("command-v1.json")) }.getOrThrow(),
+        )
+
+        val frame = RenderBinaryFrame.encode(RenderBinaryCodec.commandEnvelope(command).toByteArray())
+        val decoded = RenderBinaryCodec.decodeCommand(RenderBinaryCodec.decodeEnvelopeFrame(frame))
+
+        assertEquals(command, decoded)
+        assertEquals(RenderCommandKind.SET_AUTOPILOT, decoded.kind)
+        assertEquals(10, decoded.x)
+        assertEquals(10, decoded.y)
+    }
+
+    @Test
+    fun `ack round trips`() {
+        val ack = assertIs<CommandAck>(
+            RenderJson.decodeServerMessage(fixture("command-ack-v1.json")),
+        )
+
+        val frame = RenderBinaryFrame.encode(RenderBinaryCodec.ackEnvelope(ack).toByteArray())
+        val decoded = assertIs<CommandAck>(
+            RenderBinaryCodec.decodeServerMessage(RenderBinaryCodec.decodeEnvelopeFrame(frame)),
+        )
+
+        assertEquals("fixture-set-autopilot-1", decoded.commandId)
+        assertTrue(decoded.accepted)
+        assertNull(decoded.code)
+        assertEquals(org.oncraft.render.api.RenderMessageType.COMMAND_ACK, decoded.type)
+    }
+
+    @Test
+    fun `protocol error round trips`() {
+        val error = assertIs<RenderProtocolError>(
+            RenderJson.decodeServerMessage(fixture("protocol-error-v1.json")),
+        )
+
+        val frame = RenderBinaryFrame.encode(RenderBinaryCodec.errorEnvelope(error).toByteArray())
+        val decoded = assertIs<RenderProtocolError>(
+            RenderBinaryCodec.decodeServerMessage(RenderBinaryCodec.decodeEnvelopeFrame(frame)),
+        )
+
+        assertEquals("INVALID_MESSAGE", decoded.code)
+        assertEquals(error.message, decoded.message)
+        assertEquals(org.oncraft.render.api.RenderMessageType.PROTOCOL_ERROR, decoded.type)
+    }
+
+    @Test
+    fun `hello round trips`() {
+        val hello = RenderHello(
+            protocolVersion = 2,
+            capabilities = listOf("binary", "snapshot-delta"),
+            client = "oncraft-native/test",
+        )
+
+        val frame = RenderBinaryFrame.encode(RenderBinaryCodec.helloEnvelope(hello).toByteArray())
+        val decoded = RenderBinaryCodec.decodeHello(RenderBinaryCodec.decodeEnvelopeFrame(frame))
+
+        assertEquals(hello, decoded)
+    }
+
+    @Test
+    fun `decoding ignores unknown json fields and applies v1 defaults`() {
+        // Unknown fields, absent schemaVersion, absent RenderChoice.enabled and
+        // an unknown message-level field all come through the proto JSON layer.
+        val json = """
+            {
+              "sequence": 3,
+              "tick": 4,
+              "systemId": "sol",
+              "worldPhase": "PLANNING",
+              "ships": [],
+              "bodies": [],
+              "futureField": {"nested": true},
+              "interaction": {
+                "credits": 0,
+                "dialogue": {
+                  "sessionId": "s",
+                  "dialogueId": "d",
+                  "npcId": "n",
+                  "title": "t",
+                  "speaker": "sp",
+                  "body": "b",
+                  "choices": [{"id": "ok", "text": "yes"}]
+                }
+              }
+            }
+        """.trimIndent()
+        val builder = org.oncraft.render.schema.v2.RenderSnapshot.newBuilder()
+        com.google.protobuf.util.JsonFormat.parser()
+            .ignoringUnknownFields()
+            .merge(json, builder)
+        val envelope = org.oncraft.render.schema.v2.RenderEnvelope.newBuilder()
+            .setSnapshot(builder)
+            .build()
+
+        val decoded = assertIs<RenderSnapshot>(RenderBinaryCodec.decodeServerMessage(envelope))
+
+        assertEquals(2, decoded.schemaVersion, "absent schemaVersion must decode as 2")
+        val choice: RenderChoice = decoded.interaction!!.dialogue!!.choices.single()
+        assertEquals(true, choice.enabled, "v1 RenderChoice.enabled defaults to true")
+        assertEquals(org.oncraft.render.api.RenderMessageType.SNAPSHOT, decoded.type)
+    }
+
+    @Test
+    fun `envelope without a message is rejected`() {
+        val empty = org.oncraft.render.schema.v2.RenderEnvelope.newBuilder()
+            .setSchemaVersion(2)
+            .build()
+
+        assertFailsWith<RenderCodecException> {
+            RenderBinaryCodec.decodeServerMessage(empty)
+        }
+        assertFailsWith<RenderCodecException> {
+            RenderBinaryCodec.decodeCommand(empty)
+        }
+        assertFailsWith<RenderCodecException> {
+            RenderBinaryCodec.decodeHello(empty)
+        }
+    }
+
+    @Test
+    fun `wrong envelope variant is rejected`() {
+        val hello = RenderBinaryCodec.helloEnvelope(RenderHello())
+        assertFailsWith<RenderCodecException> { RenderBinaryCodec.decodeCommand(hello) }
+        val command = RenderBinaryCodec.commandEnvelope(
+            RenderCommand(commandId = "c", kind = RenderCommandKind.START_TURN),
+        )
+        assertFailsWith<RenderCodecException> { RenderBinaryCodec.decodeServerMessage(command) }
+        assertFailsWith<RenderCodecException> { RenderBinaryCodec.decodeHello(command) }
+    }
+
+    @Test
+    fun `invalid protobuf payload is rejected`() {
+        assertFailsWith<RenderCodecException> {
+            RenderBinaryCodec.decodeEnvelope(byteArrayOf(0x7F, 0x7F, 0x7F))
+        }
+    }
+
+    @Test
+    fun `golden cross-language fixture is deterministic`() {
+        // Include the additive v1 floating-origin fields so the cross-language
+        // fixture guards them too.
+        val original = snapshot().copy(
+            renderOrigin = RenderOrigin(1024.0, -512.0, 0.125),
+            spaceUnit = 1000.0,
+        )
+        val envelope = RenderBinaryCodec.snapshotEnvelope(original)
+        val frame = RenderBinaryFrame.encode(envelope.toByteArray())
+        val canonicalJson = RenderBinaryCodec.canonicalEnvelopeJson(envelope) + "\n"
+
+        val binPath = fixtures.resolve("envelope-v2.bin")
+        val jsonPath = fixtures.resolve("envelope-v2.json")
+        if (System.getProperty("oncraft.writeFixtures") == "true") {
+            Files.write(binPath, frame)
+            Files.writeString(jsonPath, canonicalJson)
+        }
+
+        assertTrue(Files.exists(binPath), "missing $binPath; run with -Doncraft.writeFixtures=true")
+        assertTrue(Files.exists(jsonPath), "missing $jsonPath; run with -Doncraft.writeFixtures=true")
+        assertEquals(frame.toList(), Files.readAllBytes(binPath).toList())
+        // Git may check the text fixture out with CRLF on Windows; the canonical
+        // envelope JSON is LF-only, so compare normalized line endings.
+        assertEquals(canonicalJson, Files.readString(jsonPath).replace("\r\n", "\n"))
+
+        val decoded = assertIs<RenderSnapshot>(
+            RenderBinaryCodec.decodeServerMessage(
+                RenderBinaryCodec.decodeEnvelopeFrame(Files.readAllBytes(binPath)),
+            ),
+        )
+        assertEquals("sol", decoded.systemId)
+        assertEquals(11, decoded.bodies.size)
+        assertEquals(200, decoded.ships.single().maxHullHp)
+        assertEquals(RenderOrigin(1024.0, -512.0, 0.125), decoded.renderOrigin)
+        assertEquals(1000.0, decoded.spaceUnit)
+    }
+
+    @Test
+    fun `frame writer and reader round trip`() {
+        val payload = byteArrayOf(1, 2, 3)
+        val output = ByteArrayOutputStream()
+        RenderBinaryFrame.write(output, payload)
+
+        val decoded = RenderBinaryFrame.read(ByteArrayInputStream(output.toByteArray()))
+
+        assertEquals(payload.toList(), decoded?.toList())
+        assertNull(RenderBinaryFrame.read(ByteArrayInputStream(ByteArray(0))))
+    }
+
+    @Test
+    fun `frame validation rejects bad magic`() {
+        val bad = byteArrayOf(0x4F, 0x43, 0x32, 0x01, 0, 0, 0, 1, 9)
+        assertFailsWith<RenderBinaryFrame.BadMagic> {
+            RenderBinaryFrame.read(ByteArrayInputStream(bad))
+        }
+    }
+
+    @Test
+    fun `frame validation rejects zero length`() {
+        val zero = RenderBinaryFrame.MAGIC + byteArrayOf(0, 0, 0, 0)
+        assertFailsWith<RenderBinaryFrame.ZeroLength> {
+            RenderBinaryFrame.read(ByteArrayInputStream(zero))
+        }
+    }
+
+    @Test
+    fun `frame validation rejects oversized payload before reading it`() {
+        val length = RenderBinaryFrame.MAX_PAYLOAD_BYTES + 1
+        val header = RenderBinaryFrame.MAGIC + byteArrayOf(
+            (length ushr 24).toByte(),
+            (length ushr 16).toByte(),
+            (length ushr 8).toByte(),
+            length.toByte(),
+        )
+        val error = assertFailsWith<RenderBinaryFrame.TooLarge> {
+            RenderBinaryFrame.read(ByteArrayInputStream(header))
+        }
+        assertEquals(length.toLong(), error.bytes)
+    }
+
+    @Test
+    fun `frame validation rejects truncated header and payload`() {
+        assertFailsWith<RenderBinaryFrame.Truncated> {
+            RenderBinaryFrame.read(ByteArrayInputStream(RenderBinaryFrame.MAGIC))
+        }
+        val headerOnly = RenderBinaryFrame.MAGIC + byteArrayOf(0, 0, 0, 4) + byteArrayOf(1, 2)
+        assertFailsWith<RenderBinaryFrame.Truncated> {
+            RenderBinaryFrame.read(ByteArrayInputStream(headerOnly))
+        }
+    }
+
+    @Test
+    fun `frame writer rejects empty and oversized payloads`() {
+        assertFailsWith<IllegalArgumentException> { RenderBinaryFrame.encode(ByteArray(0)) }
+        assertFailsWith<IllegalArgumentException> {
+            RenderBinaryFrame.encode(ByteArray(RenderBinaryFrame.MAX_PAYLOAD_BYTES + 1))
+        }
+    }
+
+    @Test
+    fun `decodeEnvelopeFrame validates magic and declared length`() {
+        val frame = RenderBinaryFrame.encode(RenderBinaryCodec.snapshotEnvelope(snapshot()).toByteArray())
+        assertFailsWith<RenderCodecException> {
+            RenderBinaryCodec.decodeEnvelopeFrame(frame.copyOf().also { it[0] = 0 })
+        }
+        assertFailsWith<RenderCodecException> {
+            RenderBinaryCodec.decodeEnvelopeFrame(byteArrayOf(1, 2, 3))
+        }
+        val lengthCorrupted = frame.copyOf().also { bytes ->
+            bytes[4] = 0
+            bytes[5] = 0
+            bytes[6] = 0
+            bytes[7] = 1
+        }
+        assertFailsWith<RenderCodecException> {
+            RenderBinaryCodec.decodeEnvelopeFrame(lengthCorrupted)
+        }
+    }
+}

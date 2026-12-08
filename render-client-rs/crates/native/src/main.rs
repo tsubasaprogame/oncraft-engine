@@ -74,7 +74,7 @@ fn run_with(args: Args) -> i32 {
             break;
         }
 
-        match session.connect(&args.host, args.port, CONNECT_TIMEOUT) {
+        match session.connect_with_protocol(&args.host, args.port, CONNECT_TIMEOUT, args.protocol) {
             Ok(client) => {
                 failures = 0;
                 println!(

@@ -476,6 +476,69 @@ public object RenderSnapshotKt {
     public fun hasType(): kotlin.Boolean {
       return _builder.hasType()
     }
+
+    /**
+     * ```
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * ```
+     *
+     * `.oncraft.render.v2.RenderOrigin render_origin = 100;`
+     */
+    public var renderOrigin: org.oncraft.render.schema.v2.RenderOrigin
+      @JvmName("getRenderOrigin")
+      get() = _builder.getRenderOrigin()
+      @JvmName("setRenderOrigin")
+      set(value) {
+        _builder.setRenderOrigin(value)
+      }
+    /**
+     * ```
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * ```
+     *
+     * `.oncraft.render.v2.RenderOrigin render_origin = 100;`
+     */
+    public fun clearRenderOrigin() {
+      _builder.clearRenderOrigin()
+    }
+    /**
+     * ```
+     * v1 additive floating-origin fields. `space_unit` is optional so an absent
+     * v1 value stays absent rather than becoming 0.0 on the wire.
+     * ```
+     *
+     * `.oncraft.render.v2.RenderOrigin render_origin = 100;`
+     * @return Whether the renderOrigin field is set.
+     */
+    public fun hasRenderOrigin(): kotlin.Boolean {
+      return _builder.hasRenderOrigin()
+    }
+
+    /**
+     * `optional double space_unit = 101;`
+     */
+    public var spaceUnit: kotlin.Double
+      @JvmName("getSpaceUnit")
+      get() = _builder.getSpaceUnit()
+      @JvmName("setSpaceUnit")
+      set(value) {
+        _builder.setSpaceUnit(value)
+      }
+    /**
+     * `optional double space_unit = 101;`
+     */
+    public fun clearSpaceUnit() {
+      _builder.clearSpaceUnit()
+    }
+    /**
+     * `optional double space_unit = 101;`
+     * @return Whether the spaceUnit field is set.
+     */
+    public fun hasSpaceUnit(): kotlin.Boolean {
+      return _builder.hasSpaceUnit()
+    }
   }
 }
 @kotlin.jvm.JvmSynthetic
@@ -493,4 +556,7 @@ public val org.oncraft.render.schema.v2.RenderSnapshotOrBuilder.interactionOrNul
 
 public val org.oncraft.render.schema.v2.RenderSnapshotOrBuilder.starOrNull: org.oncraft.render.schema.v2.RenderStar?
   get() = if (hasStar()) getStar() else null
+
+public val org.oncraft.render.schema.v2.RenderSnapshotOrBuilder.renderOriginOrNull: org.oncraft.render.schema.v2.RenderOrigin?
+  get() = if (hasRenderOrigin()) getRenderOrigin() else null
 

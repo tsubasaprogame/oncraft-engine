@@ -72,4 +72,6 @@ include(":primitive-catalog")
 include(":primitive-catalog-ksp")
 
 include(":render-api")
+// Opt-in binary schema v2 transport (envelope + frame codec).
+include(":render-protocol-v2")
 include(":render-bridge")

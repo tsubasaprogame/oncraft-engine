@@ -6,6 +6,18 @@ pub struct RenderPoint {
     #[prost(float, tag = "2")]
     pub y: f32,
 }
+/// Optional floating render origin in world units (f64), carried from the v1
+/// additive snapshot field so binary transport does not drop camera-relative
+/// rendering.
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct RenderOrigin {
+    #[prost(double, tag = "1")]
+    pub x: f64,
+    #[prost(double, tag = "2")]
+    pub y: f64,
+    #[prost(double, tag = "3")]
+    pub z: f64,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderModuleState {
     #[prost(int32, tag = "1")]
@@ -465,6 +477,12 @@ pub struct RenderSnapshot {
     /// SNAPSHOT for a snapshot, matching v1's default.
     #[prost(enumeration = "RenderMessageType", optional, tag = "13")]
     pub r#type: ::core::option::Option<i32>,
+    /// v1 additive floating-origin fields. `space_unit` is optional so an absent
+    /// v1 value stays absent rather than becoming 0.0 on the wire.
+    #[prost(message, optional, tag = "100")]
+    pub render_origin: ::core::option::Option<RenderOrigin>,
+    #[prost(double, optional, tag = "101")]
+    pub space_unit: ::core::option::Option<f64>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderCommand {
@@ -570,6 +588,48 @@ pub struct RenderSnapshotDelta {
     /// Absent means SNAPSHOT_DELTA.
     #[prost(enumeration = "RenderMessageType", optional, tag = "13")]
     pub r#type: ::core::option::Option<i32>,
+}
+/// Binary transport envelope (schema v2). The payload is the protobuf-encoded
+/// envelope; the frame is magic "OC2\0" + u32 big-endian length + payload.
+/// Exactly one oneof field is set. `schema_version` is a plain int32 because
+/// proto3 cannot express a non-zero default; writers set 2.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RenderEnvelope {
+    /// writers set 2
+    #[prost(int32, tag = "100")]
+    pub schema_version: i32,
+    #[prost(oneof = "render_envelope::Message", tags = "1, 2, 3, 4, 5, 6")]
+    pub message: ::core::option::Option<render_envelope::Message>,
+}
+/// Nested message and enum types in `RenderEnvelope`.
+pub mod render_envelope {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Message {
+        #[prost(message, tag = "1")]
+        Snapshot(super::RenderSnapshot),
+        #[prost(message, tag = "2")]
+        Delta(super::RenderSnapshotDelta),
+        #[prost(message, tag = "3")]
+        Ack(super::CommandAck),
+        #[prost(message, tag = "4")]
+        Error(super::RenderProtocolError),
+        #[prost(message, tag = "5")]
+        Command(super::RenderCommand),
+        #[prost(message, tag = "6")]
+        Hello(super::RenderClientHello),
+    }
+}
+/// First frame a binary client may send. Capabilities are advisory; this slice
+/// only logs them and does not change gameplay or schema v1 behavior.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RenderClientHello {
+    /// 2
+    #[prost(int32, tag = "1")]
+    pub protocol_version: i32,
+    #[prost(string, repeated, tag = "2")]
+    pub capabilities: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(string, tag = "3")]
+    pub client: ::prost::alloc::string::String,
 }
 /// Discriminator carried by every wire message. SNAPSHOT is zero so that an
 /// absent `type` on a snapshot still decodes as SNAPSHOT, matching v1.

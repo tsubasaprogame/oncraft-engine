@@ -1,8 +1,9 @@
 # Render schema v2 — prototype
 
-Status: **additive prototype**, 2026-12-07. Nothing here is wired into
-`:render-api`, `:render-bridge`, `render-client-rs` or the live bridge yet.
-The live contract and schema version 1 are unchanged.
+Status: **wired opt-in binary transport**, 2026-12-08. Schema v1 JSON Lines
+remains the default for the live bridge and the native client. The binary
+transport is additive and selected explicitly (`oncraft.render.protocol` /
+`--protocol`), so old clients see exactly the v1 bytes.
 
 ## Decision: Protobuf (proto3)
 
@@ -193,17 +194,41 @@ Both suites cover:
 * `RenderChoice.enabled` presence/default;
 * the generated Kotlin DSL (`renderPoint { ... }`).
 
-### What is not wired
+## Binary transport (opt-in)
 
-* No changes to `:render-api`, `:render-bridge`, `:render-lwjgl`,
-  `render-client-rs` protocol, or `RENDER_SCHEMA_VERSION` in the live code.
-* No binary framing, length-prefix, capability negotiation or transport
-  integration.
-* The Kotlin module is not in the root `settings.gradle.kts`; the Rust crate is
-  not in the `render-client-rs` workspace. They are standalone test harnesses.
-* No server-side mapper from domain/render DTOs to the generated types yet.
-* No performance measurement of protobuf encoding versus the current JSON
-  Lines path.
+`:render-protocol-v2` and `oncraft-protocol` implement the same frozen frame:
+
+```text
+frame   := "OC2\0" | payload_len u32 big-endian | payload[payload_len]
+payload := protobuf RenderEnvelope (schema_version = 2)
+```
+
+* Max payload 8 MiB; zero length, oversize, bad magic and truncated frames are
+  rejected.
+* Kotlin server modes: `json` (default, byte-identical to v1), `binary`, and
+  `dual` (starts JSON, switches the connection on its first binary frame).
+* Rust client modes: `json` (default), `binary` (hello on connect), and `auto`
+  (first byte `{` = JSON, OC2 magic = binary; hello only after detection).
+* Per-connection counters (messages/bytes in/out, decode/encode errors, mode,
+  last message type) are logged on disconnect and exposed read-only.
+* The cross-language fixture is `render-client-rs/fixtures/envelope-v2.bin`
+  (Kotlin-produced frame) with its canonical JSON source
+  `envelope-v2.json`; both Kotlin and Rust tests decode it.
+
+### What this slice does not do
+
+* No negotiation, default flip or automatic capability-based switch. JSON
+  remains the default in both implementations.
+* No asset/resource channel and no compression or checksum.
+* `RenderSnapshot.renderOrigin` / `spaceUnit` are carried in the v2 additive
+  range (`render_origin = 100`, optional `space_unit = 101`) so binary
+  transport preserves absent-vs-zero semantics.
+* The nested message `schemaVersion` stays at the v1 DTO value (1); only the
+  envelope writer sets 2. A missing nested value decodes as 2.
+* No performance measurement of protobuf encoding versus the JSON Lines path
+  yet.
+* Regenerate Kotlin/Rust together; the generated sources are committed and
+  excluded from line-coverage gates.
 
 ## Migration plan to v2
 
