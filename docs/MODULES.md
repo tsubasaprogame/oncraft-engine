@@ -40,6 +40,7 @@
 | `:social-model` | Социальные действия, эффекты, риски и конфиги |
 | `:market-model` | Рынки и предложения |
 | `:replay-model` | Autosave, snapshots, command log и replay contracts |
+| `:scene-model` | Versioned scene document (v1), atomic loader/saver и reflection-дескрипторы для инспектора |
 | `:minigame-model` | Контракт мини-игр и их реализации без зависимости от Activity/UI |
 
 ## Движки предметной области

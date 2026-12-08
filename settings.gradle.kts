@@ -30,6 +30,9 @@ include(":player-engine")
 include(":multiplayer-model")
 include(":multiplayer-engine")
 include(":save-model")
+// Versioned authoring scene format and reflection metadata for the editor.
+// Separate from GameSave v1: a scene document is an input asset, not runtime state.
+include(":scene-model")
 include(":app")
 include(":dialogue-model")
 include(":dialogue-engine")
