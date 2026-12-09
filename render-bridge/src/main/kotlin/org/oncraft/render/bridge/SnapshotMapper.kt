@@ -4,7 +4,9 @@ import org.oncraft.combat.model.NoOpWeaponResolver
 import org.oncraft.combat.model.WeaponResolver
 import org.oncraft.render.api.RenderBody
 import org.oncraft.render.api.RenderBodyKind
+import org.oncraft.render.api.RenderCamera
 import org.oncraft.render.api.RenderCombat
+import org.oncraft.render.api.RenderEntity
 import org.oncraft.render.api.RenderInteraction
 import org.oncraft.render.api.RenderJumpPoint
 import org.oncraft.render.api.RenderLanding
@@ -34,6 +36,14 @@ class SnapshotMapper(
         location: RenderLocation = RenderLocation(),
         pendingLanding: RenderLanding? = null,
         interaction: RenderInteraction? = null,
+        /**
+         * Generic scene channel: машины, трасса, пропсы. Пустой список
+         * оставляет space-снапшот без новых полей. Порядок нормализуется по
+         * `id`, чтобы кадры не зависели от порядка провайдера.
+         */
+        entities: List<RenderEntity> = emptyList(),
+        /** `null` — прежняя ORBIT-камера; space-путь не меняется. */
+        camera: RenderCamera? = null,
     ): RenderSnapshot {
         val moduleDurability = moduleDurabilitySnapshot()
         val tick = session.gameTime.tick
@@ -221,6 +231,8 @@ class SnapshotMapper(
                 radius = session.map.starRadius?.toFloat()
                     ?: (minOf(session.map.width, session.map.height) * 0.012f),
             ),
+            entities = entities.sortedBy { it.id },
+            camera = camera,
         )
     }
 }

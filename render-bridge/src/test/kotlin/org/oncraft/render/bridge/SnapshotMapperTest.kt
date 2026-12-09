@@ -12,13 +12,20 @@ import org.oncraft.entity.model.Coordinates
 import org.oncraft.entity.model.Slot
 import org.oncraft.entity.model.SlotType
 import org.oncraft.render.api.RenderBodyKind
+import org.oncraft.render.api.RenderCamera
+import org.oncraft.render.api.RenderCameraMode
+import org.oncraft.render.api.RenderColor
+import org.oncraft.render.api.RenderEntity
 import org.oncraft.render.api.RenderFacility
+import org.oncraft.render.api.RenderJson
 import org.oncraft.render.api.RenderLanding
 import org.oncraft.render.api.RenderLocation
 import org.oncraft.render.api.RenderInteraction
 import org.oncraft.render.api.RenderLocationKind
+import org.oncraft.render.api.RenderMeshKind
 import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShot
+import org.oncraft.render.api.RenderVector3
 import org.oncraft.render.api.RenderWeapon
 import org.oncraft.render.api.RenderWeaponTarget
 import org.oncraft.ship.model.ShipInstance
@@ -100,6 +107,56 @@ class SnapshotMapperTest {
         )
         assertEquals(300f, first.bodies[0].position.x)
         assertEquals(300f, first.bodies[1].position.x)
+    }
+
+    @Test
+    fun `attaches generic entities and camera without changing the space path`() {
+        val player = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(id = "player", templateId = "scout"),
+            coordinates = Coordinates(10, 20),
+        )
+        val session = SystemSession(
+            map = StarSystem(id = "race"),
+            playerShipId = player.shipId,
+            initialState = SystemState("race", mapOf(player.shipId to player)),
+        )
+        val car = RenderEntity(
+            id = "car-b",
+            mesh = RenderMeshKind.BOX,
+            position = RenderVector3(16_000.0, 0.75, -80.0),
+            baseColor = RenderColor(0.8f, 0.1f, 0.05f, 1f),
+            metallic = 0.5f,
+            roughness = 0.3f,
+            layer = "cars",
+        )
+        val cone = RenderEntity(
+            id = "car-a",
+            mesh = RenderMeshKind.CAPSULE,
+            position = RenderVector3(1.0, 2.0, 3.0),
+            emissive = RenderColor(0.1f, 0.8f, 1f, 1f),
+        )
+        val camera = RenderCamera(
+            mode = RenderCameraMode.CHASE,
+            targetId = "car-b",
+            distance = 12.0,
+            height = 4.0,
+        )
+        val mapper = SnapshotMapper()
+
+        val withChannel = mapper.map(session, entities = listOf(car, cone), camera = camera)
+        val plain = mapper.map(session)
+
+        assertEquals(listOf("car-a", "car-b"), withChannel.entities.map { it.id })
+        assertEquals(camera, withChannel.camera)
+        assertEquals("race", withChannel.systemId)
+        assertEquals(listOf("player"), withChannel.ships.map { it.id })
+
+        assertEquals(emptyList(), plain.entities)
+        assertEquals(null, plain.camera)
+        val encoded = RenderJson.encode(plain)
+        assertFalse(encoded.contains("\"entities\""))
+        assertFalse(encoded.contains("\"camera\""))
     }
 
     @Test

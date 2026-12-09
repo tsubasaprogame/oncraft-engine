@@ -12,10 +12,15 @@
 //! месте, когда появятся свободная камера и зум.
 
 use oncraft_client_core::{
-    prepare_frame, BodyKind, CameraView, FrameInput, PreparedFrame, SnapshotState, VisualBody,
-    VisualShip,
+    chase_camera_frame, orbit_camera_frame, prepare_entities, prepare_frame, BodyKind, CameraFrame,
+    CameraView, ChaseCameraSpec, EntityMesh, FrameInput, PreparedEntity, PreparedFrame,
+    RenderOrigin, SnapshotState, ViewDescription, VisualBody, VisualEntity, VisualShip,
+    WorldPosition,
 };
-use oncraft_protocol::RenderBodyKind;
+use oncraft_protocol::{
+    RenderBodyKind, RenderCamera, RenderCameraMode, RenderEntity, RenderMeshKind,
+};
+use oncraft_wgpu_renderer::{DirectionalLight, Material, PbrDraw, PbrFrame, PbrMesh};
 
 /// Визуальные корабли из авторитетного состояния.
 pub fn visual_ships(state: &SnapshotState) -> Vec<VisualShip> {
@@ -81,6 +86,166 @@ pub fn visual_bodies(state: &SnapshotState) -> Vec<VisualBody> {
     bodies.chain(star).chain(jumps).collect()
 }
 
+/// Generic entities in deterministic `id` order.
+///
+/// The protocol channel is optional; absent means an empty vec. Positions stay
+/// in `f64` world metres until the floating origin is subtracted.
+pub fn visual_entities(state: &SnapshotState) -> Vec<VisualEntity> {
+    let mut entities: Vec<VisualEntity> = state
+        .snapshot
+        .entities
+        .iter()
+        .map(|entity| VisualEntity {
+            id: entity.id.clone(),
+            mesh: entity_mesh(entity.mesh),
+            position: WorldPosition {
+                x: entity.position.x,
+                y: entity.position.y,
+                z: entity.position.z,
+            },
+            rotation: [entity.rotation.x, entity.rotation.y, entity.rotation.z],
+            scale: [entity.scale.x, entity.scale.y, entity.scale.z],
+            base_color: [
+                entity.base_color.r,
+                entity.base_color.g,
+                entity.base_color.b,
+                entity.base_color.a,
+            ],
+            metallic: entity.metallic,
+            roughness: entity.roughness,
+            emissive: entity
+                .emissive
+                .map_or([0.0; 3], |color| [color.r, color.g, color.b]),
+            layer: entity.layer.clone(),
+        })
+        .collect();
+    entities.sort_by(|left, right| left.id.cmp(&right.id));
+    entities
+}
+
+fn entity_mesh(mesh: RenderMeshKind) -> EntityMesh {
+    match mesh {
+        RenderMeshKind::Box => EntityMesh::Box,
+        RenderMeshKind::Sphere => EntityMesh::Sphere,
+        RenderMeshKind::Capsule => EntityMesh::Capsule,
+    }
+}
+
+fn entity_world_position(entity: &RenderEntity) -> WorldPosition {
+    WorldPosition {
+        x: entity.position.x,
+        y: entity.position.y,
+        z: entity.position.z,
+    }
+}
+
+/// Deterministic chase spec for a camera + target pair.
+///
+/// The target's yaw is the base; `yawOffset` and `pitchOffset` are additive.
+/// Immediate follow (no smoothing) keeps the frame a pure function of input.
+fn chase_spec(camera: &RenderCamera, target: &RenderEntity) -> ChaseCameraSpec {
+    ChaseCameraSpec::new(target.rotation.y).with_optional(
+        camera.distance,
+        camera.height,
+        camera.yaw_offset,
+        camera.pitch_offset,
+        camera.fov,
+    )
+}
+
+/// Camera-relative chase frame for the snapshot, if it asks for one.
+///
+/// Returns `None` for ORBIT, for a missing target id, or for an unknown target
+/// entity. The caller then keeps the existing space camera path unchanged.
+pub fn chase_frame_for(
+    state: &SnapshotState,
+    view_width: f32,
+    view_height: f32,
+    origin: RenderOrigin,
+) -> Option<CameraFrame> {
+    let camera = state.snapshot.camera.as_ref()?;
+    if camera.mode != RenderCameraMode::Chase {
+        return None;
+    }
+    let target_id = camera.target_id.as_deref()?;
+    let target = state
+        .snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.id == target_id)?;
+    let mut spec = chase_spec(camera, target);
+    spec.view_width = view_width;
+    spec.view_height = view_height;
+    chase_camera_frame(origin, entity_world_position(target), &spec).ok()
+}
+
+/// World-space camera eye of the chase camera, for floating-origin rebasing.
+///
+/// `None` when the snapshot does not request a resolvable CHASE camera.
+pub fn chase_eye_world(state: &SnapshotState) -> Option<WorldPosition> {
+    let camera = state.snapshot.camera.as_ref()?;
+    if camera.mode != RenderCameraMode::Chase {
+        return None;
+    }
+    let target_id = camera.target_id.as_deref()?;
+    let target = state
+        .snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.id == target_id)?;
+    Some(chase_spec(camera, target).eye_world(entity_world_position(target)))
+}
+
+/// Map one prepared entity onto the renderer's PBR mesh material.
+///
+/// `CAPSULE` currently uses the sphere mesh with the entity transform: the
+/// renderer has no capsule mesh yet, so a capsule is drawn as an ellipsoid.
+/// This is an explicit approximation until a capsule mesh is added.
+fn entity_draw(entity: &PreparedEntity) -> PbrDraw {
+    let mesh = match entity.mesh {
+        EntityMesh::Box => PbrMesh::Cube,
+        EntityMesh::Sphere | EntityMesh::Capsule => PbrMesh::Sphere,
+    };
+    PbrDraw {
+        mesh,
+        model: entity.model,
+        material: Material::from_srgb(
+            entity.base_color,
+            entity.metallic,
+            entity.roughness,
+            entity.emissive,
+        ),
+    }
+}
+
+/// Build the PBR frame for a snapshot, or `None` when it has no entities.
+///
+/// An empty entity list returns `None`, so the live space path never gains an
+/// empty PBR pass and existing frames stay byte-identical. The camera is the
+/// snapshot's CHASE frame when present, otherwise the current orbit camera
+/// reconstructed as a camera-relative frame.
+pub fn pbr_frame_for(state: &SnapshotState, view: &ViewDescription) -> Option<PbrFrame> {
+    let entities = visual_entities(state);
+    if entities.is_empty() {
+        return None;
+    }
+    let frame = match view.custom_frame {
+        Some(frame) => frame,
+        None => orbit_camera_frame(
+            &view.current,
+            view.current.view_width,
+            view.current.view_height,
+        )
+        .ok()?,
+    };
+    let prepared = prepare_entities(&entities, view.render_origin, &frame);
+    if prepared.is_empty() {
+        return None;
+    }
+    let draws = prepared.iter().map(entity_draw).collect();
+    Some(PbrFrame::with_draws(DirectionalLight::default(), draws))
+}
+
 /// Камера, сфокусированная на корабле игрока.
 ///
 /// Если игрока в снапшоте нет, камера остаётся в начале координат: пустой
@@ -120,7 +285,12 @@ pub fn frame_for(state: &SnapshotState, camera: &CameraView) -> PreparedFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oncraft_protocol::{decode_server_line, RenderJumpPoint, RenderPoint, RenderServerMessage};
+    use oncraft_protocol::{
+        decode_server_line, RenderColor, RenderJumpPoint, RenderMessageType, RenderPoint,
+        RenderServerMessage, RenderSnapshot, RenderVector3, RenderWorldPhase,
+        RENDER_SCHEMA_VERSION,
+    };
+    use oncraft_wgpu_renderer::PbrMesh;
 
     fn fixture_state() -> SnapshotState {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -251,5 +421,201 @@ mod tests {
         let frame = frame_for(&state, &camera);
         assert!(frame.visible.is_empty());
         assert_eq!(0, frame.culled);
+    }
+
+    fn render_entity(
+        id: &str,
+        mesh: RenderMeshKind,
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f64,
+    ) -> RenderEntity {
+        RenderEntity {
+            id: id.to_string(),
+            mesh,
+            position: RenderVector3 { x, y, z },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: yaw,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 3.0,
+                y: 1.2,
+                z: 6.0,
+            },
+            base_color: RenderColor {
+                r: 0.8,
+                g: 0.1,
+                b: 0.05,
+                a: 1.0,
+            },
+            metallic: 0.55,
+            roughness: 0.28,
+            emissive: None,
+            layer: Some("cars".to_string()),
+        }
+    }
+
+    fn entity_snapshot(mode: RenderCameraMode) -> SnapshotState {
+        let car = render_entity(
+            "b-car",
+            RenderMeshKind::Box,
+            25.0,
+            0.5,
+            100.0,
+            std::f64::consts::FRAC_PI_2,
+        );
+        let prop = render_entity("a-prop", RenderMeshKind::Capsule, 0.0, 5.0, 0.0, 0.0);
+        let snapshot = RenderSnapshot {
+            schema_version: RENDER_SCHEMA_VERSION,
+            sequence: 41,
+            tick: 7,
+            system_id: "race".to_string(),
+            world_phase: RenderWorldPhase::Planning,
+            ships: Vec::new(),
+            bodies: Vec::new(),
+            combat: None,
+            location: Default::default(),
+            interaction: None,
+            jump_points: Vec::new(),
+            star: None,
+            r#type: RenderMessageType::Snapshot,
+            render_origin: Some(oncraft_protocol::RenderOrigin {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            }),
+            space_unit: None,
+            entities: vec![car, prop],
+            camera: Some(RenderCamera {
+                mode,
+                target_id: Some("b-car".to_string()),
+                distance: Some(12.0),
+                height: Some(4.0),
+                yaw_offset: 0.0,
+                pitch_offset: 0.0,
+                fov: None,
+            }),
+        };
+        SnapshotState::from_full(snapshot)
+    }
+
+    fn view_with(frame: CameraFrame, width: f32, height: f32) -> ViewDescription {
+        let camera = CameraView {
+            view_width: width,
+            view_height: height,
+            ..CameraView::default()
+        };
+        ViewDescription::new(camera, width as u32, height as u32)
+            .with_camera_frame(frame)
+            .with_render_origin(frame.render_origin)
+    }
+
+    #[test]
+    fn chase_camera_and_two_entities_produce_two_pbr_draws() {
+        let state = entity_snapshot(RenderCameraMode::Chase);
+        let entities = visual_entities(&state);
+        assert_eq!(
+            vec!["a-prop", "b-car"],
+            entities
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            "entities are ordered by id, not by input order"
+        );
+
+        let frame =
+            chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).expect("chase frame");
+        let view = view_with(frame, 1280.0, 720.0);
+        let pbr = pbr_frame_for(&state, &view).expect("entity PBR frame");
+
+        assert_eq!(2, pbr.draws.len());
+        assert_eq!(PbrMesh::Sphere, pbr.draws[0].mesh, "capsule fallback");
+        assert_eq!(PbrMesh::Cube, pbr.draws[1].mesh, "b-car is a box");
+
+        // The camera looks exactly at the target.
+        let target = WorldPosition::new(25.0, 0.5, 100.0).unwrap();
+        let target_relative = RenderOrigin::ZERO.relative_f32(target);
+        let expected_forward = (target_relative - frame.eye).normalize();
+        assert!((frame.forward - expected_forward).length() < 1e-5);
+
+        // Both transforms match the origin-relative target minus the eye.
+        for (draw, entity) in pbr.draws.iter().zip(entities.iter()) {
+            let relative = RenderOrigin::ZERO.relative_f32(entity.position);
+            let expected = relative - frame.eye;
+            assert!(
+                (draw.model.w_axis.truncate() - expected).length() < 1e-4,
+                "{}: {:?} != {expected:?}",
+                entity.id,
+                draw.model.w_axis
+            );
+        }
+    }
+
+    #[test]
+    fn chase_camera_follows_a_moving_target() {
+        let mut state = entity_snapshot(RenderCameraMode::Chase);
+        let first = chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).unwrap();
+        state.snapshot.entities[0].position.z += 200.0;
+        let second = chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).unwrap();
+
+        assert!((second.eye - first.eye).length() > 199.0);
+        let target = WorldPosition::new(25.0, 0.5, 300.0).unwrap();
+        let target_relative = RenderOrigin::ZERO.relative_f32(target);
+        let expected_forward = (target_relative - second.eye).normalize();
+        assert!((second.forward - expected_forward).length() < 1e-5);
+    }
+
+    #[test]
+    fn chase_camera_and_entity_transforms_are_stable_at_sixteen_km() {
+        let mut state = entity_snapshot(RenderCameraMode::Chase);
+        let origin = RenderOrigin::new(16_000.0, 0.0, 0.0).unwrap();
+        // Car at x = 16025, i.e. 25 m from the rebased origin.
+        state.snapshot.entities[0].position.x = 16_025.0;
+        state.snapshot.entities[1].position.x = 16_000.0;
+
+        let frame = chase_frame_for(&state, 1280.0, 720.0, origin).expect("chase frame");
+        assert!(frame.eye.length() < 200.0, "{:?}", frame.eye);
+
+        let view = view_with(frame, 1280.0, 720.0);
+        let pbr = pbr_frame_for(&state, &view).expect("entity PBR frame");
+        assert_eq!(2, pbr.draws.len());
+
+        let target = WorldPosition::new(16_025.0, 0.5, 100.0).unwrap();
+        let expected_translation = origin.relative_f32(target) - frame.eye;
+        // Sorted order is a-prop then b-car.
+        assert!(
+            (pbr.draws[1].model.w_axis.truncate() - expected_translation).length() < 1e-4,
+            "{:?} != {expected_translation:?}",
+            pbr.draws[1].model.w_axis
+        );
+        assert!(pbr.draws.iter().all(|draw| draw.model.is_finite()));
+    }
+
+    #[test]
+    fn orbit_and_missing_chase_target_fall_back_to_the_space_camera() {
+        let orbit = entity_snapshot(RenderCameraMode::Orbit);
+        assert!(chase_frame_for(&orbit, 800.0, 600.0, RenderOrigin::ZERO).is_none());
+
+        let camera = camera_following_player(&orbit, 800.0, 600.0);
+        let view = ViewDescription::new(camera, 800, 600);
+        let pbr = pbr_frame_for(&orbit, &view).expect("orbit fallback still draws entities");
+        assert_eq!(2, pbr.draws.len());
+
+        let mut missing = entity_snapshot(RenderCameraMode::Chase);
+        missing.snapshot.camera.as_mut().unwrap().target_id = Some("nope".to_string());
+        assert!(chase_frame_for(&missing, 800.0, 600.0, RenderOrigin::ZERO).is_none());
+        assert!(pbr_frame_for(&missing, &view).is_some());
+    }
+
+    #[test]
+    fn snapshots_without_entities_keep_the_legacy_frame_path() {
+        let state = fixture_state();
+        assert!(visual_entities(&state).is_empty());
+        let camera = camera_following_player(&state, 800.0, 600.0);
+        let view = ViewDescription::new(camera, 800, 600);
+        assert!(pbr_frame_for(&state, &view).is_none());
     }
 }
