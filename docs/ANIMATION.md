@@ -70,14 +70,46 @@ Determinism: the same construction and `setParameter`/`update` sequence produces
 times, weights and poses on the same JVM. No wall clock, RNG, hash-order iteration or concurrency is
 involved.
 
+## JSON format v1
+
+`animation-format` is a separate module that adds a versioned JSON document format for skeletons and
+clips. Jackson lives only there; `:animation-core` stays dependency-free.
+
+```kotlin
+AnimationJson.writeSkeleton(skeleton, id = "humanoid", name = "Humanoid")
+AnimationJson.readSkeleton(json)
+AnimationJson.writeClip(clip, skeleton)
+AnimationJson.readClip(json, skeleton)
+```
+
+- Every document declares `schemaVersion` (currently `1`) and explicit units: `metres`, `seconds`,
+  `radians`. Unsupported versions or units are rejected.
+- Skeleton bones keep their input order because `parentIndex` indexes that order. Bind poses are
+  stored as TRS (`translation`, `rotation`, `scale`).
+- Clip channels are written sorted by bone index and keys inside each track are written in time
+  order. Canonical output has stable field order and indented JSON.
+- The reader constructs the normal `Skeleton`/`AnimationClip` types, so existing core validation
+  (duplicate names, cycles, parent range, root count, sorted keys, duration bounds) still applies.
+  Format-level failures throw `AnimationFormatException`; core validation failures throw
+  `AnimationException`.
+- Unknown JSON fields are ignored for additive evolution. Missing required fields, unsupported
+  versions/units, non-finite numbers, duplicate channels and unknown bone indices are rejected.
+  A clip document does not embed a skeleton, so pass a skeleton to `readClip`/`writeClip` to validate
+  bone indices.
+- Quaternions are written exactly as the core stores them and are **not** normalised by the format
+  layer. A value that the core accepted stays bit-identical across write and read.
+
+Limitations: state-machine graphs, transitions, parameter sets, clip graphs, events and blend trees
+are not serialized yet. Only skeletons and single clips have a document schema.
+
 ## Not implemented
 
 - GPU skinning / bone palettes and the render contract.
 - Morph targets, IK, constraints, additive layers, blend trees, root motion extraction.
 - State-machine events/notifications, transition interruption, per-state blend masks and
   parameter-driven blend spaces.
-- Clip authoring/import formats and serialization. Clips and state graphs are constructed in Kotlin
-  for now.
+- State-machine/clip-graph serialization. Skeleton and single-clip JSON v1 is available in
+  `:animation-format`; clips and state graphs are otherwise still constructed in Kotlin.
 
 ## Tests
 

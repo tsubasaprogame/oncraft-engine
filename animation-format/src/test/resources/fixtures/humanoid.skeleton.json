@@ -1,0 +1,75 @@
+{
+  "schemaVersion" : 1,
+  "id" : "humanoid",
+  "name" : "Humanoid",
+  "units" : {
+    "length" : "metres",
+    "time" : "seconds",
+    "angle" : "radians"
+  },
+  "allowMultipleRoots" : false,
+  "bones" : [ {
+    "name" : "root",
+    "parentIndex" : -1,
+    "bindPose" : {
+      "translation" : {
+        "x" : 0.0,
+        "y" : 0.0,
+        "z" : 0.0
+      },
+      "rotation" : {
+        "x" : 0.0,
+        "y" : 0.0,
+        "z" : 0.0,
+        "w" : 1.0
+      },
+      "scale" : {
+        "x" : 1.0,
+        "y" : 1.0,
+        "z" : 1.0
+      }
+    }
+  }, {
+    "name" : "hips",
+    "parentIndex" : 0,
+    "bindPose" : {
+      "translation" : {
+        "x" : 0.0,
+        "y" : 1.0,
+        "z" : 0.0
+      },
+      "rotation" : {
+        "x" : 0.0,
+        "y" : 0.0,
+        "z" : 0.0,
+        "w" : 1.0
+      },
+      "scale" : {
+        "x" : 1.0,
+        "y" : 1.0,
+        "z" : 1.0
+      }
+    }
+  }, {
+    "name" : "chest",
+    "parentIndex" : 1,
+    "bindPose" : {
+      "translation" : {
+        "x" : 0.0,
+        "y" : 1.5,
+        "z" : 0.0
+      },
+      "rotation" : {
+        "x" : 0.0,
+        "y" : 0.70710677,
+        "z" : 0.0,
+        "w" : 0.70710677
+      },
+      "scale" : {
+        "x" : 1.0,
+        "y" : 1.1,
+        "z" : 1.0
+      }
+    }
+  } ]
+}

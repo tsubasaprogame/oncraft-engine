@@ -11,6 +11,8 @@ include(":physics")
 include(":physics-jolt")
 // Deterministic CPU skeletal animation (no GPU, native or UI dependencies).
 include(":animation-core")
+// Versioned JSON skeleton/clip format. Keeps Jackson out of :animation-core.
+include(":animation-format")
 include(":entity-model")
 include(":template-model")
 include(":item-model")
