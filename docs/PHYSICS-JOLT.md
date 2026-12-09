@@ -191,20 +191,23 @@ The determinism test in `:physics-jolt` creates two worlds with identical body o
 Current limits:
 
 * Native support is Windows x86-64 only in this module; other platforms report unavailable.
-* No character controllers, vehicles, soft bodies, joints/constraints, sensors, compound
-  shapes, terrains or mesh shapes yet.
-* No explicit mass/inertia override; mass comes from Jolt's shape density.
+* No character controllers, soft bodies, generic joints/constraints, sensors, compound shapes,
+  terrains or mesh shapes yet. Wheeled vehicles and the race simulation are covered by
+  [RACE-PHYSICS.md](RACE-PHYSICS.md).
+* Mass comes from Jolt's shape density by default; `JoltBodyDef.mass` optionally overrides it.
 * No serialization / save / replay integration and no engine-loop or render-scene wiring.
 * At most 32 distinct collision filter combinations per world.
 * Contact events cover begin/end per body pair, not per contact point or impulse magnitude.
 
 Planned next steps, in order:
 
-1. Wrap Jolt's `CharacterVirtual` (or `Character` constraints) and `VehicleConstraint` in the
-   same `BodyId`/world lifecycle.
-2. Add an opt-in bridge from the engine loop (`:slices-session` / `:render-bridge`) so a 3D
+1. Wrap Jolt's `CharacterVirtual` (or `Character` constraints) in the same `BodyId`/world
+   lifecycle.
+2. Publish race snapshots and add a native chase camera; see the next step in
+   [RACE-PHYSICS.md](RACE-PHYSICS.md).
+3. Add an opt-in bridge from the engine loop (`:slices-session` / `:render-bridge`) so a 3D
    scene can advance the world without making `:physics-jolt` a required dependency.
-3. Add deterministic scene serialization only after defining a versioned format outside
+4. Add deterministic scene serialization only after defining a versioned format outside
    GameSave v1; the native Jolt state is not a save format.
 
 [Jolt Physics]: https://github.com/jrouwe/JoltPhysics
