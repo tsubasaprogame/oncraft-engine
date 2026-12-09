@@ -29,6 +29,7 @@ use crate::body_batch;
 use crate::city_background::CityBackground;
 use crate::cloud;
 use crate::cloud2d;
+use crate::culling::{CullingStats, Frustum};
 use crate::device::{create_instance, AdapterChoice, RendererOptions};
 use crate::error::RenderError;
 use crate::fxaa::{FrameOptions, FxaaRenderer, FxaaTarget};
@@ -330,6 +331,8 @@ pub struct WgpuRenderer {
     /// Instances encoded by the `particles` node in the last prepared frame.
     /// `0` when the pass is disabled, empty or unsupported.
     particles_drawn: usize,
+    /// Frustum-culling counters for the ship instance batch of the last frame.
+    ship_culling: CullingStats,
     /// Last frame used the single PBR map for terrain/vegetation casters and
     /// receivers (custom `CameraFrame` + matching terrain frame).
     shared_shadow_active: bool,
@@ -477,6 +480,7 @@ impl WgpuRenderer {
             terrain,
             particles,
             particles_drawn: 0,
+            ship_culling: CullingStats::default(),
             shared_shadow_active: false,
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
@@ -634,6 +638,7 @@ impl WgpuRenderer {
             terrain,
             particles,
             particles_drawn: 0,
+            ship_culling: CullingStats::default(),
             shared_shadow_active: false,
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
@@ -1335,6 +1340,38 @@ impl WgpuRenderer {
         self.terrain.vegetation_cache_cells()
     }
 
+    /// Frustum-culling and LOD counters for the last prepared vegetation list.
+    ///
+    /// `input` counts accepted tufts before the frustum test and the instance
+    /// budget, `visible` is the uploaded instance count (equal to
+    /// [`Self::terrain_vegetation_instances`]), `culled` includes invalid
+    /// transforms and the budget-truncated tail, and `lod_counts[0..2]` splits
+    /// visible tufts into the near and mid distance bands. All zero when no
+    /// vegetation pass is prepared.
+    pub fn terrain_vegetation_culling_stats(&self) -> CullingStats {
+        self.terrain.vegetation_culling_stats()
+    }
+
+    /// Frustum-culling counters for the last prepared PBR instance list.
+    ///
+    /// Culling is opt-in through [`PbrFrame::with_frustum_culling`], so the
+    /// default frame reports `input == visible` and `culled == 0`. When
+    /// enabled the same buffer feeds the shared CSM caster pass, so the
+    /// counters also describe the casters that were dropped.
+    pub fn pbr_culling_stats(&self) -> CullingStats {
+        self.pbr.culling_stats()
+    }
+
+    /// Frustum-culling counters for the ship instance batch of the last frame.
+    ///
+    /// Ships use the legacy `CameraView`/space-scene space, which matches the
+    /// `view_proj` used for the test. Frames driven by an explicit
+    /// `CameraFrame` skip ship culling (the batch stays in world space), so
+    /// their counters report `input == visible`.
+    pub fn ship_culling_stats(&self) -> CullingStats {
+        self.ship_culling
+    }
+
     /// Whether the last prepared terrain frame will encode the water pass.
     /// Disabled/inert water, empty terrain frames and frames without terrain
     /// report `false` and open no pass.
@@ -1730,10 +1767,26 @@ impl WgpuRenderer {
             Some(scene) => body_batch::pack_body_in_space(body, scene),
             None => body_batch::pack_body(body),
         };
-        let instances = match &space_scene {
+        let mut instances = match &space_scene {
             Some(scene) => instance_batch::pack_ships_in_space(&frame.visible, scene),
             None => instance_batch::pack_ships(&frame.visible),
         };
+        // Ships are packed in the same space as `view_proj`, so a plain CPU
+        // frustum test is exact. A custom `CameraFrame` path leaves ships in
+        // world space (there is no space scene), so culling is skipped there
+        // instead of misplacing the batch.
+        if custom_frame.is_none() {
+            let frustum = Frustum::from_view_proj(view_proj);
+            let culled = instance_batch::cull_ship_instances(&instances, Some(&frustum));
+            self.ship_culling = culled.stats;
+            instances = culled.instances;
+        } else {
+            self.ship_culling = CullingStats {
+                input: instances.len(),
+                visible: instances.len(),
+                ..CullingStats::default()
+            };
+        }
         self.ensure_ship_capacity(instances.len());
         if !instances.is_empty() {
             self.queue.write_buffer(

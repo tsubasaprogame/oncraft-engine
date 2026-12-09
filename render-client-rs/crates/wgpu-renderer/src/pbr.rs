@@ -35,6 +35,9 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
+use crate::culling::{
+    cull_instances, CullingStats, Frustum, InstanceBounds, InstanceCull, InstancedLod,
+};
 use crate::ibl::{
     create_ibl_bind_group_layout, create_ibl_sampler, sync_ibl_gpu, Ibl, IblGpu, IblSettings,
 };
@@ -338,6 +341,28 @@ impl PbrDraw {
     }
 }
 
+/// Conservative render-space bounds of one PBR draw.
+///
+/// The cube mesh spans `[-1, 1]` on every axis and the sphere mesh is a unit
+/// sphere, so the transformed bounds come from the model matrix columns. A
+/// non-finite matrix yields non-finite bounds, which [`cull_instances`]
+/// records as invalid instead of passing NaN to the GPU.
+fn pbr_cull_item(draw: &PbrDraw) -> InstanceCull {
+    let model = draw.model;
+    let center = model.w_axis.truncate();
+    let x = model.x_axis.truncate().abs();
+    let y = model.y_axis.truncate().abs();
+    let z = model.z_axis.truncate().abs();
+    let extent = match draw.mesh {
+        PbrMesh::Cube => x + y + z,
+        PbrMesh::Sphere => Vec3::new(x.length(), y.length(), z.length()),
+    };
+    InstanceCull::new(
+        InstanceBounds::aabb(center - extent, center + extent),
+        InstancedLod::Near,
+    )
+}
+
 /// One frame of PBR content. The renderer draws nothing when `draws` is empty,
 /// so callers that do not use PBR keep the existing frame path untouched.
 #[derive(Clone, Debug, PartialEq)]
@@ -350,6 +375,14 @@ pub struct PbrFrame {
     /// Opt-in image-based lighting. `None` keeps the constant-ambient shader
     /// path exactly as it was before IBL existed.
     pub ibl: Option<Ibl>,
+    /// Opt-in CPU frustum culling for the instanced PBR draws.
+    ///
+    /// `false` (the default) keeps every draw because the same instance buffer
+    /// also feeds the shared CSM caster pass: culling by the colour camera
+    /// would drop shadows cast into view from just off screen. When enabled,
+    /// the visible list keeps the caller's order and the velocity history
+    /// indices, but off-screen props no longer cast into the CSM either.
+    pub frustum_culling: bool,
 }
 
 impl Default for PbrFrame {
@@ -359,6 +392,7 @@ impl Default for PbrFrame {
             draws: Vec::new(),
             shadows: true,
             ibl: None,
+            frustum_culling: false,
         }
     }
 }
@@ -370,6 +404,7 @@ impl PbrFrame {
             draws: Vec::new(),
             shadows: true,
             ibl: None,
+            frustum_culling: false,
         }
     }
 
@@ -379,6 +414,7 @@ impl PbrFrame {
             draws,
             shadows: true,
             ibl: None,
+            frustum_culling: false,
         }
     }
 
@@ -419,6 +455,15 @@ impl PbrFrame {
 
     pub fn push(&mut self, draw: PbrDraw) -> &mut Self {
         self.draws.push(draw);
+        self
+    }
+
+    /// Opt into CPU frustum culling for the instanced PBR draws.
+    ///
+    /// The transparent path is not affected; see the field docs for the CSM
+    /// caster caveat. Frames without a valid view-projection cull nothing.
+    pub fn with_frustum_culling(mut self, enabled: bool) -> Self {
+        self.frustum_culling = enabled;
         self
     }
 }
@@ -891,6 +936,8 @@ pub(crate) struct PbrRenderer {
     velocity_cube_instances: InstanceBuffer,
     velocity_sphere_instances: InstanceBuffer,
     velocity_prepared: bool,
+    /// Frustum-culling counters for the last prepared PBR list.
+    culling: CullingStats,
 }
 
 impl PbrRenderer {
@@ -1139,6 +1186,7 @@ impl PbrRenderer {
                 VELOCITY_INSTANCE_BYTES,
             ),
             velocity_prepared: false,
+            culling: CullingStats::default(),
         }
     }
 
@@ -1148,12 +1196,18 @@ impl PbrRenderer {
         self.prev_cube_models.clear();
         self.prev_sphere_models.clear();
         self.velocity_prepared = false;
+        self.culling = CullingStats::default();
     }
 
     /// Number of instances the last prepare uploaded for both meshes. Used by
     /// the shared-CSM diagnostics to report how many PBR casters were drawn.
     pub(crate) fn instance_count(&self) -> usize {
         self.cube_count as usize + self.sphere_count as usize
+    }
+
+    /// Frustum-culling counters for the last prepared PBR list.
+    pub(crate) fn culling_stats(&self) -> CullingStats {
+        self.culling
     }
 
     /// Upload the frame uniform and instances. Called before the command
@@ -1183,27 +1237,59 @@ impl PbrRenderer {
         };
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
         self.sync_ibl(device, queue, frame.ibl.as_ref());
+        // Convert world-space callers into the render space first; the frustum
+        // and the draw bounds must share the same space. Frames that are
+        // already render-space and not culled keep borrowing `frame.draws`.
+        let converted: Vec<PbrDraw>;
+        let draws: &[PbrDraw] = match space {
+            Some(space) => {
+                converted = frame
+                    .draws
+                    .iter()
+                    .map(|draw| {
+                        let mut draw = *draw;
+                        // The space scene opted into a floating origin.
+                        // Callers keep authoring PBR in world space; only the
+                        // small relative translation is cast to f32.
+                        let translation = draw.model.w_axis;
+                        let relative = space.relative_f32_point(Vec3::new(
+                            translation.x,
+                            translation.y,
+                            translation.z,
+                        ));
+                        draw.model.w_axis =
+                            glam::Vec4::new(relative.x, relative.y, relative.z, translation.w);
+                        draw
+                    })
+                    .collect();
+                &converted
+            }
+            None => &frame.draws,
+        };
+        let culled: crate::culling::CullingResult<PbrDraw>;
+        let visible: &[PbrDraw] = if frame.frustum_culling {
+            let frustum = Frustum::from_view_proj(view_proj);
+            culled = cull_instances(Some(&frustum), draws, pbr_cull_item);
+            self.culling = culled.stats;
+            &culled.instances
+        } else {
+            self.culling = CullingStats {
+                input: draws.len(),
+                visible: draws.len(),
+                culled: 0,
+                invalid: 0,
+                lod_counts: [draws.len(), 0, 0],
+            };
+            draws
+        };
         let mut cube = Vec::new();
         let mut sphere = Vec::new();
         let mut cube_models = Vec::new();
         let mut sphere_models = Vec::new();
         let mut velocity_cube = Vec::new();
         let mut velocity_sphere = Vec::new();
-        for draw in &frame.draws {
-            let mut draw = *draw;
-            if let Some(space) = space {
-                // The space scene opted into a floating origin. Callers keep
-                // authoring PBR in world space; only the small relative
-                // translation is cast to f32.
-                let translation = draw.model.w_axis;
-                let relative = space.relative_f32_point(Vec3::new(
-                    translation.x,
-                    translation.y,
-                    translation.z,
-                ));
-                draw.model.w_axis =
-                    glam::Vec4::new(relative.x, relative.y, relative.z, translation.w);
-            }
+        for draw in visible {
+            let draw = *draw;
             let instance = PbrInstance::from_draw(&draw);
             let material = draw.material.uniform();
             let velocity = VelocityInstance {

@@ -12,6 +12,7 @@ pub mod body_batch;
 mod city_background;
 pub mod cloud;
 pub mod cloud2d;
+pub mod culling;
 pub mod device;
 pub mod error;
 pub mod fxaa;
@@ -51,6 +52,12 @@ pub use body_batch::{
 };
 pub use cloud::CloudUniform;
 pub use cloud2d::Cloud2dUniform;
+pub use culling::{
+    cull_instances, projected_sphere_radius_pixels, select_distance_lod, select_screen_size_lod,
+    CullingResult, CullingStats, Frustum, FrustumClassification, InstanceBounds, InstanceCull,
+    InstancedLod, LodThresholds, DEFAULT_LOD_MAX_DISTANCE, DEFAULT_LOD_MID_DISTANCE,
+    DEFAULT_LOD_MID_PIXELS, DEFAULT_LOD_NEAR_PIXELS, FRUSTUM_PLANE_COUNT, INSTANCED_LOD_LEVELS,
+};
 pub use device::{
     backend_name, capabilities_from, create_instance, AdapterChoice, BackendSelection,
     NativeBackend, RendererOptions,
@@ -69,7 +76,10 @@ pub use ibl::{
     DEFAULT_IBL_CUBEMAP_SIZE, MAX_IBL_CUBEMAP_SIZE, MIN_IBL_CUBEMAP_SIZE, PREFILTER_SAMPLES,
     SH_COEFFICIENT_COUNT, SH_PROJECTION_SAMPLES,
 };
-pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
+pub use instance_batch::{
+    cull_ship_instances, ship_instance_bounds, ShipInstance, NPC_COLOR, PLAYER_COLOR,
+    SHIP_INSTANCE_BYTES,
+};
 pub use model_asset::{
     default_layered_sky_dir, default_models_dir, load_earth, load_layered_sky, EarthAsset,
     ModelAsset, TextureAsset, SKY_TEXTURE_FILES,
@@ -129,12 +139,13 @@ pub use terrain_texture::{
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};
 pub use vegetation::{
     decode_vegetation_appearance, place_vegetation, place_vegetation_with_cache,
-    vegetation_appearance, vegetation_hash, vegetation_lod_band, vegetation_mesh,
-    vegetation_variant, VegetationCard, VegetationCardAtlas, VegetationCellCache,
-    VegetationInstance, VegetationLodBand, VegetationPlacement, VegetationPlacementStats,
-    VegetationSettings, VegetationUniform, VegetationVertex, DEFAULT_MAX_VEGETATION_INSTANCES,
-    DEFAULT_VEGETATION_ALPHA_CUTOFF, DEFAULT_VEGETATION_DENSITY_FALLOFF,
-    DEFAULT_VEGETATION_FAR_DENSITY, DEFAULT_VEGETATION_FAR_SCALE, DEFAULT_VEGETATION_FOG_COLOR,
+    place_vegetation_with_cache_and_frustum, vegetation_appearance, vegetation_hash,
+    vegetation_lod_band, vegetation_mesh, vegetation_variant, VegetationCard, VegetationCardAtlas,
+    VegetationCellCache, VegetationInstance, VegetationLodBand, VegetationPlacement,
+    VegetationPlacementStats, VegetationSettings, VegetationUniform, VegetationVertex,
+    DEFAULT_MAX_VEGETATION_INSTANCES, DEFAULT_VEGETATION_ALPHA_CUTOFF,
+    DEFAULT_VEGETATION_DENSITY_FALLOFF, DEFAULT_VEGETATION_FAR_DENSITY,
+    DEFAULT_VEGETATION_FAR_SCALE, DEFAULT_VEGETATION_FOG_COLOR,
     DEFAULT_VEGETATION_MID_DENSITY_SCALE, DEFAULT_VEGETATION_MID_DISTANCE,
     DEFAULT_VEGETATION_NEAR_DENSITY, DEFAULT_VEGETATION_NEAR_RADIUS,
     DEFAULT_VEGETATION_SHADOW_CASTER_DISTANCE, DEFAULT_VEGETATION_TUFTS_PER_CHUNK,
