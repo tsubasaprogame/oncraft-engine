@@ -53,6 +53,8 @@ fun PrefabBrowser(
     val colors = editorColors
     val selected = state.selectedPrefab
     val blockedReason = state.prefabInsertBlockedReason
+    val formIssues = state.prefabFormPlan.issues
+    val instanceIssue = state.prefabFormPlan.issue("instance")
     Column(
         modifier
             .fillMaxWidth()
@@ -151,11 +153,27 @@ fun PrefabBrowser(
             Box(
                 Modifier
                     .height(23.dp)
+                    .testTag("prefab-reset")
+                    .clickable(enabled = selected != null) { state.resetPrefabForm() }
+                    .semantics { contentDescription = "reset prefab form" }
+                    .border(1.dp, colors.lineSoft)
+                    .padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "Reset",
+                    color = if (selected != null) colors.muted else colors.faint.copy(alpha = 0.6f),
+                    fontSize = 8.sp,
+                )
+            }
+            Box(
+                Modifier
+                    .height(23.dp)
                     .testTag("prefab-insert")
-                    .clickable(enabled = blockedReason == null) { state.insertSelectedPrefab() }
+                    .clickable(enabled = state.prefabInsertEnabled) { state.insertSelectedPrefab() }
                     .semantics { contentDescription = "insert prefab" }
                     .background(
-                        if (blockedReason == null) {
+                        if (state.prefabInsertEnabled) {
                             colors.accentSoft.copy(alpha = 0.7f)
                         } else {
                             Color.Transparent
@@ -163,29 +181,62 @@ fun PrefabBrowser(
                     )
                     .border(
                         1.dp,
-                        if (blockedReason == null) colors.accent.copy(alpha = 0.55f) else colors.lineSoft,
+                        if (state.prefabInsertEnabled) {
+                            colors.accent.copy(alpha = 0.55f)
+                        } else {
+                            colors.lineSoft
+                        },
                     )
                     .padding(horizontal = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "Insert",
-                    color = if (blockedReason == null) colors.accent2 else colors.faint.copy(alpha = 0.6f),
+                    color = if (state.prefabInsertEnabled) {
+                        colors.accent2
+                    } else {
+                        colors.faint.copy(alpha = 0.6f)
+                    },
                     fontSize = 8.sp,
                 )
             }
+        }
+        if (instanceIssue != null) {
+            Row(
+                Modifier.fillMaxWidth().height(15.dp).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    instanceIssue,
+                    color = colors.danger,
+                    fontSize = 6.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("prefab-error:instance"),
+                )
+            }
+        }
+        if (selected != null && state.prefabForm != null) {
+            ThinDivider()
+            PrefabOverrideForm(state = state, enabled = blockedReason == null)
         }
         Row(
             Modifier.fillMaxWidth().height(17.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                blockedReason ?: when (sourceMode) {
-                    EditorSourceMode.SCENE -> "insertion is one undoable command"
-                    EditorSourceMode.DEMO -> "open a scene document to insert a prefab"
-                    EditorSourceMode.LIVE -> "live snapshots are read-only"
+                blockedReason ?: when {
+                    formIssues.isNotEmpty() ->
+                        "fix ${formIssues.size} form issue(s) before insert"
+                    sourceMode == EditorSourceMode.SCENE -> "insertion is one undoable command"
+                    sourceMode == EditorSourceMode.DEMO -> "open a scene document to insert a prefab"
+                    else -> "live snapshots are read-only"
                 },
-                color = if (blockedReason != null) colors.warn else colors.faint,
+                color = if (blockedReason != null || formIssues.isNotEmpty()) {
+                    colors.warn
+                } else {
+                    colors.faint
+                },
                 fontSize = 6.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

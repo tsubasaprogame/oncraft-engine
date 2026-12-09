@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import java.nio.file.Path
 import org.junit.jupiter.api.Test
@@ -77,6 +78,78 @@ class PrefabUiTest {
         waitForIdle()
         onNodeWithTag("tree-node:camp-a/outpost").assertExists()
         onNodeWithTag("dirty-marker").assertExists()
+    }
+
+    @Test
+    fun `parameter transform and component overrides insert and are visible in the inspector`() = editorUiTest {
+        openEditableScene()
+
+        onNodeWithTag("prefab:wayfarer-outpost").performClick()
+
+        val water = onNodeWithTag("prefab-param:waterLevel")
+        water.performScrollTo().performClick()
+        water.performTextReplacement("41.5")
+
+        // Reset restores the prefab default before the real edit.
+        onNodeWithTag("prefab-reset").performClick()
+        waitForIdle()
+        onNodeWithTag("prefab-param:waterLevel").assertTextContains("26")
+
+        onNodeWithTag("prefab-instance-id").performTextReplacement("camp-a")
+        onNodeWithTag("prefab-param:waterLevel").performScrollTo().performClick()
+        onNodeWithTag("prefab-param:waterLevel").performTextReplacement("41.5")
+        val positionX = onNodeWithTag("prefab-transform:position.x")
+        positionX.performScrollTo().performClick()
+        positionX.performTextReplacement("8")
+
+        val exposureToggle = onNodeWithTag(
+            "prefab-override:outpost/lighting/lighting/exposure:enabled",
+        )
+        exposureToggle.performScrollTo().performClick()
+        val exposure = onNodeWithTag("prefab-override:outpost/lighting/lighting/exposure")
+        exposure.performScrollTo().performClick()
+        exposure.performTextReplacement("1.9")
+
+        onNodeWithTag("prefab-insert").assertIsEnabled().performClick()
+        waitForIdle()
+
+        onNodeWithTag("dirty-marker").assertExists()
+        onNodeWithTag("tree-node:camp-a/outpost").assertExists()
+        onNodeWithTag("tree-node:camp-a/outpost/pool").assertExists()
+
+        onNodeWithTag("tree-node:camp-a/outpost").performClick()
+        onNodeWithTag("field:transform.position.x").performScrollTo().assertTextContains("8")
+
+        onNodeWithTag("tree-node:camp-a/outpost/pool").performClick()
+        onNodeWithTag("field:water.waterLevel").performScrollTo().assertTextContains("41.5")
+
+        onNodeWithTag("tree-node:camp-a/outpost/lighting").performClick()
+        onNodeWithTag("field:lighting.exposure").performScrollTo().assertTextContains("1.9")
+    }
+
+    @Test
+    fun `invalid prefab form shows inline errors and does not insert`() = editorUiTest {
+        openEditableScene()
+
+        onNodeWithTag("prefab:wayfarer-outpost").performClick()
+        onNodeWithTag("prefab-instance-id").performTextReplacement("camp-bad")
+        val water = onNodeWithTag("prefab-param:waterLevel")
+        water.performScrollTo().performClick()
+        water.performTextReplacement("999")
+        waitForIdle()
+
+        onNodeWithTag("prefab-error:param:waterLevel").assertExists()
+        onNodeWithTag("prefab-insert").assertIsNotEnabled()
+        onNodeWithTag("dirty-marker").assertDoesNotExist()
+        assertTrue(
+            onAllNodesWithTag("tree-node:camp-bad/outpost").fetchSemanticsNodes().isEmpty(),
+            "invalid prefab input must not insert an instance",
+        )
+
+        onNodeWithTag("prefab-instance-id").performTextReplacement("   ")
+        waitForIdle()
+        onNodeWithTag("prefab-error:instance").assertExists()
+        onNodeWithTag("prefab-insert").assertIsNotEnabled()
     }
 
     @Test

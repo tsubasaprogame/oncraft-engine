@@ -24,11 +24,13 @@ import org.oncraft.editor.model.SplatLayer
 import org.oncraft.editor.model.ToggleSetting
 import org.oncraft.editor.model.TransportState
 import org.oncraft.editor.model.ViewportTool
+import org.oncraft.editor.prefab.PrefabInsertForm
+import org.oncraft.editor.prefab.PrefabInsertPlan
+import org.oncraft.editor.prefab.PrefabOverrideTarget
 import org.oncraft.scene.model.ScenePropertyValue
 import org.oncraft.scene.model.SceneVector3
 import org.oncraft.scene.model.SceneIds
 import org.oncraft.scene.prefab.PrefabIds
-import org.oncraft.scene.prefab.PrefabInstanceSpec
 import org.oncraft.scene.prefab.ScenePrefab
 
 /**
@@ -115,11 +117,13 @@ class EditorUiState(
         private set
 
     /**
-     * Instance id used for the next insertion. Seeded with a deterministic
-     * free name for the selected prefab and advanced after every insertion.
+     * Insert-time parameter/transform/override form for the selected prefab.
+     * Immutable updates are published through this observable state.
      */
-    var prefabInstanceId by mutableStateOf(
-        prefabs.firstOrNull()?.let { prefabDefaultInstanceId(it) }.orEmpty(),
+    var prefabForm by mutableStateOf(
+        prefabs.firstOrNull()?.let { prefab ->
+            PrefabInsertForm.defaults(prefab, prefabDefaultInstanceId(prefab))
+        },
     )
         private set
 
@@ -162,6 +166,19 @@ class EditorUiState(
 
     val selectedPrefab: ScenePrefab?
         get() = prefabCatalog.firstOrNull { it.id == selectedPrefabId }
+
+    /** Current instance id text; backed by [prefabForm]. */
+    val prefabInstanceId: String
+        get() = prefabForm?.instanceId.orEmpty()
+
+    /** Parsed command input plus inline issues for the current document. */
+    val prefabFormPlan: PrefabInsertPlan
+        get() = prefabForm?.plan(editSession?.document)
+            ?: PrefabInsertPlan(spec = null, issues = emptyList())
+
+    /** Insert is enabled only when the source is editable and the form is valid. */
+    val prefabInsertEnabled: Boolean
+        get() = prefabInsertBlockedReason == null && prefabFormPlan.valid
 
     /**
      * Why the Insert action is disabled; null when a prefab can be inserted.
@@ -341,7 +358,7 @@ class EditorUiState(
         editMapper = mapper
         editSourceLabel = sourceLabel
         editError = null
-        selectedPrefab?.let { prefabInstanceId = prefabDefaultInstanceId(it) }
+        selectedPrefab?.let { prefabForm = PrefabInsertForm.defaults(it, prefabDefaultInstanceId(it)) }
         syncEditedScene()
     }
 
@@ -379,12 +396,51 @@ class EditorUiState(
     fun choosePrefab(prefabId: String) {
         val prefab = prefabCatalog.firstOrNull { it.id == prefabId } ?: return
         selectedPrefabId = prefab.id
-        prefabInstanceId = prefabDefaultInstanceId(prefab)
+        prefabForm = PrefabInsertForm.defaults(prefab, prefabDefaultInstanceId(prefab))
         editError = null
     }
 
     fun updatePrefabInstanceId(value: String) {
-        prefabInstanceId = value
+        prefabForm = prefabForm?.withInstanceId(value)
+    }
+
+    fun updatePrefabParameter(name: String, text: String) {
+        prefabForm = prefabForm?.withParameterText(name, text)
+    }
+
+    fun setPrefabParameterBoolean(name: String, value: Boolean) {
+        prefabForm = prefabForm?.withParameterBoolean(name, value)
+    }
+
+    fun updatePrefabParameterAxis(name: String, axis: String, text: String) {
+        prefabForm = prefabForm?.withParameterAxis(name, axis, text)
+    }
+
+    fun updatePrefabTransform(channel: String, axis: String, text: String) {
+        prefabForm = prefabForm?.withTransformAxis(channel, axis, text)
+    }
+
+    fun setPrefabOverrideEnabled(target: PrefabOverrideTarget, enabled: Boolean) {
+        prefabForm = prefabForm?.withOverrideEnabled(target, enabled)
+    }
+
+    fun updatePrefabOverride(target: PrefabOverrideTarget, text: String) {
+        prefabForm = prefabForm?.withOverrideText(target, text)
+    }
+
+    fun setPrefabOverrideBoolean(target: PrefabOverrideTarget, value: Boolean) {
+        prefabForm = prefabForm?.withOverrideBoolean(target, value)
+    }
+
+    fun updatePrefabOverrideAxis(target: PrefabOverrideTarget, axis: String, text: String) {
+        prefabForm = prefabForm?.withOverrideAxis(target, axis, text)
+    }
+
+    /** Restore parameter, transform and override inputs to prefab defaults. */
+    fun resetPrefabForm() {
+        val prefab = selectedPrefab ?: return
+        prefabForm = PrefabInsertForm.defaults(prefab, prefabDefaultInstanceId(prefab))
+        editError = null
     }
 
     /**
@@ -410,6 +466,10 @@ class EditorUiState(
      */
     fun insertSelectedPrefab() {
         val session = editSession
+        prefabInsertBlockedReason?.let { reason ->
+            editError = reason
+            return
+        }
         if (session == null) {
             editError = "prefab insertion requires an editable scene document"
             return
@@ -419,20 +479,26 @@ class EditorUiState(
             editError = "no prefab selected"
             return
         }
-        val instanceId = prefabInstanceId.trim()
-        if (instanceId.isBlank()) {
-            editError = "prefab instance id must not be blank"
+        val form = prefabForm
+        if (form == null) {
+            editError = "no prefab form is active"
             return
         }
+        val plan = form.plan(session.document)
+        if (!plan.valid) {
+            editError = plan.issues.firstOrNull()?.message ?: "prefab form is invalid"
+            return
+        }
+        val baseSpec = plan.spec ?: run {
+            editError = "prefab form produced no instance spec"
+            return
+        }
+        val instanceId = baseSpec.instanceId
         // Prefer the conventional `entities` folder so inserted props do not
         // become extra scene roots; fall back to the scene root when absent.
         val parentId = session.document.entity(ENTITIES_FOLDER_ID)?.id
         val nextOrder = (session.document.childrenOf(parentId).maxOfOrNull { it.order } ?: -1) + 1
-        val spec = PrefabInstanceSpec(
-            instanceId = instanceId,
-            parentId = parentId,
-            order = nextOrder,
-        )
+        val spec = baseSpec.copy(parentId = parentId, order = nextOrder)
         when (val outcome = session.execute(SceneEditCommand.InsertPrefab(prefab, spec))) {
             is SceneEditOutcome.Applied -> {
                 editError = null
@@ -444,11 +510,13 @@ class EditorUiState(
                         expandedNodeIds = expandedNodeIds + rootId
                     }
                 }
-                prefabInstanceId = prefabDefaultInstanceId(prefab)
+                prefabForm = PrefabInsertForm.defaults(prefab, prefabDefaultInstanceId(prefab))
                 appendConsole(
                     ConsoleLevel.INFO,
                     "prefab inserted — ${prefab.name.ifBlank { prefab.id }} · " +
-                        "$instanceId · ${prefab.entities.size} entities",
+                        "$instanceId · ${prefab.entities.size} entities · " +
+                        "${baseSpec.parameterValues.size} params · " +
+                        "${baseSpec.overrides.size} overrides",
                 )
             }
 

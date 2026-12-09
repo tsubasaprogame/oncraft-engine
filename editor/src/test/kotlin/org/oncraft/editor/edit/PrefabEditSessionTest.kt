@@ -8,7 +8,11 @@ import org.oncraft.editor.data.BundledPrefabs
 import org.oncraft.scene.model.SceneDocument
 import org.oncraft.scene.model.SceneDocumentService
 import org.oncraft.scene.model.SceneEntity
+import org.oncraft.scene.model.ScenePropertyValue
+import org.oncraft.scene.model.SceneTransform
+import org.oncraft.scene.model.SceneVector3
 import org.oncraft.scene.prefab.PrefabInstanceSpec
+import org.oncraft.scene.prefab.PrefabOverride
 import org.oncraft.scene.prefab.ScenePrefab
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -137,8 +141,76 @@ class PrefabEditSessionTest {
     }
 
     @Test
+    fun `parameter transform and component overrides produce expected entities and undo redo restores exactly`() {
+        val session = session()
+        val prefab = bundledPrefab()
+        val baseline = session.document
+        val spec = PrefabInstanceSpec(
+            instanceId = "outpost-a",
+            order = 1,
+            transform = SceneTransform(
+                position = SceneVector3(10.0, 0.0, -4.0),
+                rotation = SceneVector3(0.0, 45.0, 0.0),
+                scale = SceneVector3(2.0, 2.0, 2.0),
+            ),
+            parameterValues = mapOf(
+                "waterLevel" to ScenePropertyValue.float(31.5),
+                "waterEnabled" to ScenePropertyValue.boolean(false),
+                "shadowResolution" to ScenePropertyValue.integer(4096),
+            ),
+            overrides = listOf(
+                PrefabOverride(
+                    entityId = "outpost/pool",
+                    componentId = "water",
+                    propertyName = "radius",
+                    value = ScenePropertyValue.float(25.0),
+                ),
+                PrefabOverride(
+                    entityId = "outpost/lighting",
+                    componentId = "lighting",
+                    propertyName = "exposure",
+                    value = ScenePropertyValue.float(1.7),
+                ),
+            ),
+        )
+
+        val outcome = session.execute(SceneEditCommand.InsertPrefab(prefab, spec))
+        assertTrue(outcome is SceneEditOutcome.Applied, "insertion failed: $outcome")
+        val inserted = session.document
+
+        val root = session.document.entity("outpost-a/outpost")
+        assertTrue(root != null)
+        assertEquals(SceneVector3(10.0, 0.0, -4.0), root.transform.position)
+        assertEquals(SceneVector3(0.0, 45.0, 0.0), root.transform.rotation)
+        assertEquals(SceneVector3(2.0, 2.0, 2.0), root.transform.scale)
+
+        val pool = session.document.entity("outpost-a/outpost/pool")
+        assertTrue(pool != null)
+        assertEquals(31.5, pool.property("water", "waterLevel")?.number)
+        assertEquals(false, session.inspector.currentValue(pool, "water", "enabled")?.boolean)
+        assertEquals(25.0, pool.property("water", "radius")?.number)
+
+        val lighting = session.document.entity("outpost-a/outpost/lighting")
+        assertTrue(lighting != null)
+        assertEquals(4096, lighting.property("lighting", "shadowResolution")?.integer)
+        assertEquals(1.7, lighting.property("lighting", "exposure")?.number)
+        assertEquals(1, session.undoDepth)
+        assertTrue(session.dirty)
+
+        assertTrue(session.undo() is SceneEditOutcome.Applied)
+        assertEquals(baseline, session.document)
+        assertFalse(session.dirty)
+
+        assertTrue(session.redo() is SceneEditOutcome.Applied)
+        assertEquals(inserted, session.document)
+        assertTrue(session.dirty)
+    }
+
+    @Test
     fun `read only session refuses prefab insertion`() {
-        val session = session(readOnly = true)
+        val path = writableFile()
+        val beforeText = Files.readString(path)
+        val session = session(path, readOnly = true)
         val prefab = bundledPrefab()
         val before = session.document
 
@@ -151,5 +223,7 @@ class PrefabEditSessionTest {
         assertEquals(before, session.document)
         assertFalse(session.canUndo)
         assertFalse(session.dirty)
+        assertEquals(beforeText, Files.readString(path))
+        assertFalse(Files.exists(path.resolveSibling(path.fileName.toString() + ".tmp")))
     }
 }
