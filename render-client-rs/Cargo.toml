@@ -1,6 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/protocol", "crates/client-core", "crates/native", "crates/wgpu-renderer", "crates/oncraft-asset"]
+members = [
+    "crates/protocol",
+    "crates/client-core",
+    "crates/native",
+    "crates/wgpu-renderer",
+    "crates/oncraft-asset",
+    "crates/scene-preview",
+]
 
 # Зависимости фиксируются на уровне workspace (правило плана wgpu:
 # обновление версии — отдельное изменение с полной матрицей, не попутное).

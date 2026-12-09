@@ -1,0 +1,268 @@
+{
+  "version": 1,
+  "id": "verdant-basin",
+  "name": "Verdant Basin",
+  "metadata": {
+    "description": "Bundled read-only authoring scene for the Compose editor shell.",
+    "author": "oncraft",
+    "tags": [
+      "editor",
+      "demo",
+      "outdoor"
+    ],
+    "playerStartEntityId": "entities/player-start"
+  },
+  "entities": [
+    {
+      "id": "world",
+      "name": "World",
+      "parentId": null,
+      "order": 0,
+      "active": true,
+      "layer": "default",
+      "tags": [
+        "root"
+      ],
+      "transform": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      },
+      "components": {
+        "lighting": {
+          "enabled": true,
+          "properties": {
+            "sunDirection": {
+              "type": "VECTOR3",
+              "value": {
+                "x": 0.45,
+                "y": 1.0,
+                "z": 0.3
+              }
+            },
+            "sunIntensity": {
+              "type": "FLOAT",
+              "value": 3.0
+            },
+            "exposure": {
+              "type": "FLOAT",
+              "value": 1.15
+            }
+          }
+        },
+        "sky": {
+          "enabled": true,
+          "properties": {
+            "fogDensity": {
+              "type": "FLOAT",
+              "value": 0.00035
+            },
+            "starIntensity": {
+              "type": "FLOAT",
+              "value": 1.6
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain",
+      "name": "Terrain",
+      "parentId": "world",
+      "order": 0,
+      "active": true,
+      "transform": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      },
+      "components": {
+        "terrain": {
+          "enabled": true,
+          "properties": {
+            "worldSizeMeters": {
+              "type": "FLOAT",
+              "value": 16384.0
+            },
+            "chunksX": {
+              "type": "INT",
+              "value": 64
+            },
+            "chunksZ": {
+              "type": "INT",
+              "value": 64
+            },
+            "heightScaleMeters": {
+              "type": "FLOAT",
+              "value": 512.0
+            },
+            "maxLodLevels": {
+              "type": "INT",
+              "value": 4
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "water",
+      "name": "Water",
+      "parentId": "world",
+      "order": 1,
+      "active": true,
+      "transform": {
+        "position": {
+          "x": 0.0,
+          "y": 24.5,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      },
+      "components": {
+        "water": {
+          "enabled": true,
+          "properties": {
+            "enabled": {
+              "type": "BOOL",
+              "value": true
+            },
+            "waterLevel": {
+              "type": "FLOAT",
+              "value": 24.5
+            },
+            "waveAmplitude": {
+              "type": "FLOAT",
+              "value": 0.6
+            },
+            "waveFrequency": {
+              "type": "FLOAT",
+              "value": 0.08
+            },
+            "opacity": {
+              "type": "FLOAT",
+              "value": 0.85
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vegetation",
+      "name": "Vegetation",
+      "parentId": "world",
+      "order": 2,
+      "active": true,
+      "components": {
+        "vegetation": {
+          "enabled": true,
+          "properties": {
+            "enabled": {
+              "type": "BOOL",
+              "value": true
+            },
+            "windStrength": {
+              "type": "FLOAT",
+              "value": 0.35
+            },
+            "maxDistance": {
+              "type": "FLOAT",
+              "value": 1200.0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "entities",
+      "name": "Entities",
+      "parentId": "world",
+      "order": 3,
+      "active": true
+    },
+    {
+      "id": "entities/player-start",
+      "name": "Player Start",
+      "parentId": "entities",
+      "order": 0,
+      "active": true,
+      "layer": "gameplay",
+      "tags": [
+        "spawn"
+      ],
+      "transform": {
+        "position": {
+          "x": 120.0,
+          "y": 24.5,
+          "z": -48.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 180.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      }
+    },
+    {
+      "id": "entities/watchtower",
+      "name": "Watchtower",
+      "parentId": "entities",
+      "order": 1,
+      "active": false,
+      "transform": {
+        "position": {
+          "x": 32.0,
+          "y": 26.0,
+          "z": -12.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 45.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      }
+    }
+  ]
+}

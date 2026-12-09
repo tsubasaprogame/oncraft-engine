@@ -55,6 +55,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Motion | Opt-in depth prepass and per-object PBR motion vectors feeding TAA |
 | World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
 | Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
+| Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers |
 
 ### Physics
 
@@ -118,7 +119,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `*-model` / `*-engine` | Domain: entity, ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat |
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
-| `render-client-rs` | Rust + wgpu render client, OCPK asset reader and GPU probes |
+| `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `audio-engine` | Audio facade and no-op fallback |
 
 ## Build and test
@@ -144,6 +145,23 @@ Jolt native smoke tests (Windows x86-64):
 ```powershell
 .\gradlew.bat :physics-jolt:test
 ```
+
+### Headless scene preview
+
+`oncraft-scene-preview` renders a versioned `SceneDocument` v1 to a PNG without a
+window or GPU surface. It is the renderer behind the editor viewport and can be
+used for CI previews or asset review:
+
+```bash
+cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-scene-preview -- \
+  --scene scene.json --out preview.png --width 1280 --height 720 \
+  --camera 0,40,96,45,28
+```
+
+`--scene -` reads the document from stdin. Exit codes: `0` success, `2` usage,
+`3` scene error, `4` render/IO error. The preview subset covers lighting, sky,
+terrain, water and transform-composed entity markers; unsupported components are
+reported on stderr rather than faked.
 
 ### GPU probes
 
