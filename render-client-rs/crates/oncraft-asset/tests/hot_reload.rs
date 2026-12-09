@@ -440,7 +440,11 @@ fn metadata_only_watcher_detects_replacements_without_hashing() {
     assert_eq!(None, fingerprint.sha256);
     assert!(!watcher.content_hash());
 
-    std::fs::write(&path, build_pack(&[entry("x", AssetKind::Raw, b"two")])).unwrap();
+    std::fs::write(
+        &path,
+        build_pack(&[entry("x", AssetKind::Raw, b"two-longer")]),
+    )
+    .unwrap();
     assert!(matches!(
         watcher.poll(&mut store).unwrap(),
         WatchOutcome::Swapped(_)
