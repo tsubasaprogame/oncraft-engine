@@ -90,9 +90,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 
 - `animation-core` - deterministic CPU skeletal animation: validated bone
   hierarchies, TRS transforms, keyed clips with loop/clamp sampling, shortest-path
-  slerp, a playback player and normalized two-clip blending.
+  slerp, a playback player, normalized two-clip blending and a state machine with
+  typed parameters, conditions, priorities and crossfades.
 - Pure Kotlin/JVM; no wall clock, RNG, GPU or native dependencies. GPU skinning,
-  bone palettes, morph targets and IK are follow-up work.
+  bone palettes, morph targets, IK and blend trees are follow-up work.
 - See [`docs/ANIMATION.md`](docs/ANIMATION.md) for conventions and limits.
 
 ### Assets

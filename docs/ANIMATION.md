@@ -32,13 +32,52 @@ scope for this layer.
 - `AnimationPlayer(skeleton, clip, speed, loop)` exposes `advance`, `seek`, `reset`,
   `evaluateLocal()` and `evaluate()` (local + world `Pose`).
 - `AnimationBlender.blend(...)` normalises two clamped `0..1` weights, interpolates local
-  transforms and recomposes the hierarchy. `(0, 0)` returns the bind pose.
+  transforms and recomposes the hierarchy. `(0, 0)` returns the bind pose. `blendLocal(...)` exposes
+  the same blending in local space.
+
+## State machine
+
+`AnimationStateMachine(skeleton, states, initialState, transitions = emptyList(), parameters = AnimationParameterSet())`
+is a deterministic graph over clips. It has no wall clock and no global state.
+
+- `AnimationParameterSet` declares typed `FLOAT`, `BOOL` and `STRING` parameters with default
+  values. Typed getters throw `AnimationException` for unknown names or type mismatches; `*OrNull`
+  lookups return `null`. Setter methods (and `AnimationStateMachine.setParameter`) only accept
+  declared names; `reset()` restores defaults.
+- `AnimationState(name, clip, loop, speed, startTimeSeconds)` validates the name, a finite
+  non-negative speed and a finite non-negative start time. Every state clip is validated against
+  the machine's skeleton when the machine is constructed.
+- `AnimationTransition(from, to, conditions, durationSeconds, priority)` requires distinct
+  endpoints and a finite non-negative duration. Conditions are `Numeric` (equals, not-equals,
+  greater, greater-or-equal, less, less-or-equal), `BoolEquals` and `StringEquals`; all conditions
+  are ANDed. An empty condition list makes the transition unconditional. A missing or
+  type-mismatched parameter makes a condition false and never throws at runtime.
+- Selection is deterministic: the highest priority wins, and equal priorities keep the earliest
+  transition in the constructor list. Transitions are evaluated once per `update` (including
+  `update(0f)`) and are not re-evaluated during an active crossfade; the update after completion
+  evaluates transitions from the new current state.
+- `update(dt)` advances each active clip by `dt * state.speed` with the state's loop mode: looping
+  clips wrap, non-looping clips clamp at the end. `evaluateLocal()` and `evaluate()` reuse the
+  existing clip-sampling and blend math.
+- A crossfade keeps both clips playing. `crossfadeWeight` is the incoming weight in `0..1` and `0`
+  when idle. `durationSeconds == 0` switches instantly in the same update, and that update's delta
+  is applied to the newly entered state. `currentState`, `nextState`, `currentTimeSeconds` and
+  `nextTimeSeconds` are read-only.
+- `reset()` returns to the initial state and clears the crossfade. Parameter values are inputs and
+  are left unchanged; call `parameters.reset()` to restore their defaults.
+
+Determinism: the same construction and `setParameter`/`update` sequence produces bit-identical
+times, weights and poses on the same JVM. No wall clock, RNG, hash-order iteration or concurrency is
+involved.
 
 ## Not implemented
 
 - GPU skinning / bone palettes and the render contract.
-- Morph targets, IK, constraints, additive layers, state-machine graphs, root motion extraction.
-- Clip authoring/import formats and serialization. Clips are constructed in Kotlin for now.
+- Morph targets, IK, constraints, additive layers, blend trees, root motion extraction.
+- State-machine events/notifications, transition interruption, per-state blend masks and
+  parameter-driven blend spaces.
+- Clip authoring/import formats and serialization. Clips and state graphs are constructed in Kotlin
+  for now.
 
 ## Tests
 
