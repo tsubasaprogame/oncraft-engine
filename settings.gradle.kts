@@ -9,6 +9,8 @@ include(":engine-core")
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
 include(":physics-jolt")
+// Deterministic CPU skeletal animation (no GPU, native or UI dependencies).
+include(":animation-core")
 include(":entity-model")
 include(":template-model")
 include(":item-model")
