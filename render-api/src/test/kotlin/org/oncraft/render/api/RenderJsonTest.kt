@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class RenderJsonTest {
     @Test
@@ -109,6 +110,32 @@ class RenderJsonTest {
         // Assert
         assertEquals(command, restoredCommand)
         assertEquals(ack, restoredAck)
+    }
+
+    @Test
+    fun `race vehicle input is an additive command payload`() {
+        val command = RenderCommand(
+            commandId = "race-1",
+            kind = RenderCommandKind.SET_VEHICLE_INPUT,
+            throttle = 1.0,
+            steer = -0.5,
+            brake = 0.25,
+            handbrake = true,
+            reset = true,
+        )
+
+        val encoded = RenderJson.encode(command)
+        assertTrue(encoded.contains("\"kind\":\"SET_VEHICLE_INPUT\""))
+        assertTrue(encoded.contains("\"throttle\":1.0"))
+        assertTrue(encoded.contains("\"handbrake\":true"))
+        assertEquals(command, RenderJson.decodeCommand(encoded))
+
+        // Old commands stay valid: the new fields are optional.
+        val legacy = RenderJson.decodeCommand(
+            """{"schemaVersion":1,"commandId":"c","kind":"START_TURN","type":"COMMAND"}""",
+        )
+        assertEquals(null, legacy.throttle)
+        assertEquals(null, legacy.reset)
     }
 
     @Test

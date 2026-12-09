@@ -30,6 +30,13 @@ enum class RenderCommandKind {
     BUY_MARKET_ITEM,
     SELL_MARKET_ITEM,
     REFUEL,
+
+    /**
+     * Race-demo vehicle input. All payload fields are optional and additive:
+     * a command may update only throttle/steer/brake, request a handbrake
+     * change, or teleport the car back to the start.
+     */
+    SET_VEHICLE_INPUT,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -392,6 +399,16 @@ data class RenderCommand(
     val sessionId: String? = null,
     val choiceId: String? = null,
     val quantity: Int? = null,
+    /**
+     * Race-demo vehicle input, additive schema-v1 payload for
+     * [RenderCommandKind.SET_VEHICLE_INPUT]. Omitted fields keep the previous
+     * value; throttle/steer are clamped to `-1..1`, brake to `0..1`.
+     */
+    val throttle: Double? = null,
+    val steer: Double? = null,
+    val brake: Double? = null,
+    val handbrake: Boolean? = null,
+    val reset: Boolean? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

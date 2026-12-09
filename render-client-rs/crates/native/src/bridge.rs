@@ -35,12 +35,13 @@ use oncraft_client_core::{Action, SnapshotState};
 use oncraft_protocol::{
     decode_server_line, encode_command_line, encode_envelope_frame, envelope_from_command,
     envelope_from_hello, payload_from_envelope, v2, BinaryFrameDecoder, CommandAck,
-    EnvelopePayload, JsonLinesDecoder, RenderCommandKind, RenderLocationKind, RenderMessageType,
-    RenderServerMessage, RenderSnapshot, RenderWorldPhase, FRAME_MAGIC,
+    EnvelopePayload, JsonLinesDecoder, RenderCameraMode, RenderCommandKind, RenderLocationKind,
+    RenderMessageType, RenderServerMessage, RenderSnapshot, RenderWorldPhase, FRAME_MAGIC,
     RENDER_BINARY_PROTOCOL_VERSION, RENDER_V2_CAPABILITIES,
 };
 
 use crate::cli::ProtocolMode;
+use crate::input::{vehicle_input_command, RaceInput};
 
 /// Размер порции чтения. Лимит сообщения (8 MiB) проверяет декодер;
 /// чанк лишь ограничивает память одного `read`.
@@ -364,6 +365,24 @@ impl BridgeClient {
         self.write_command(&command)
     }
 
+    /// Отправить непрерывный ввод машины `SET_VEHICLE_INPUT`.
+    ///
+    /// Команда не проверяется по снапшоту: гоночная сцена не использует
+    /// space-правила. `reset` — одноразовый флаг, его нельзя повторять в
+    /// heartbeat-командах.
+    pub fn send_vehicle_input(
+        &mut self,
+        input: &RaceInput,
+        reset: bool,
+    ) -> Result<String, SendError> {
+        let command = lock(&self.shared.runtime)
+            .issue_with(now_ms(), |command_id| {
+                vehicle_input_command(command_id, input, reset)
+            })
+            .map_err(queue_error)?;
+        self.write_command(&command)
+    }
+
     fn write_command(
         &mut self,
         command: &oncraft_protocol::RenderCommand,
@@ -578,6 +597,10 @@ pub struct BridgeSummary {
     pub facility_id: Option<String>,
     pub ships: usize,
     pub bodies: usize,
+    /// Generic entities (race cars, track pieces); old snapshots have none.
+    pub entities: usize,
+    /// Optional snapshot camera mode; `None` is the legacy orbit camera.
+    pub camera: Option<RenderCameraMode>,
     pub player: Option<PlayerSummary>,
 }
 
@@ -619,6 +642,8 @@ impl BridgeSummary {
             facility_id: snapshot.location.facility_id.clone(),
             ships: snapshot.ships.len(),
             bodies: snapshot.bodies.len(),
+            entities: snapshot.entities.len(),
+            camera: snapshot.camera.as_ref().map(|camera| camera.mode),
             player,
         }
     }

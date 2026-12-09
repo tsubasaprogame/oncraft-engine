@@ -381,6 +381,20 @@ class CommandGateTest {
     }
 
     @Test
+    fun `race vehicle input is rejected by the space bridge`() {
+        val gate = CommandGate()
+        val ack = gate.submit(
+            RenderCommand(
+                commandId = "race-input",
+                kind = RenderCommandKind.SET_VEHICLE_INPUT,
+                throttle = 1.0,
+            ),
+        )
+        assertEquals(false, ack?.accepted)
+        assertEquals("UNSUPPORTED_COMMAND", ack?.code)
+    }
+
+    @Test
     fun `structural validation rejects blank targets and invalid slot indexes`() {
         // Arrange
         val session = combatSession()

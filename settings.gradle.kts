@@ -77,3 +77,6 @@ include(":render-api")
 // Opt-in binary schema v2 transport (envelope + frame codec).
 include(":render-protocol-v2")
 include(":render-bridge")
+
+// Runnable FlatOut-style race demo over Jolt + the native renderer.
+include(":race-demo")

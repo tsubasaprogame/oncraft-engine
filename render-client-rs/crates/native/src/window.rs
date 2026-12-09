@@ -49,7 +49,7 @@ use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
 use crate::cli::{AdapterPreference, Args, ProtocolMode};
 use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
-    InputState, Key, PointerButton,
+    InputState, Key, PointerButton, RaceInput, RaceKeyState,
 };
 use crate::render_loop::{chase_eye_world, chase_frame_for, frame_for, pbr_frame_for};
 
@@ -58,6 +58,8 @@ const RECONNECT_DELAY: Duration = Duration::from_millis(500);
 /// Верхняя граница интервала кадра. Vsync всё равно ограничит презентацию,
 /// но таймер не даёт циклу крутиться без сна при скрытом окне.
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+/// Race heartbeat: 15 Hz keeps input alive without flooding the command queue.
+const RACE_HEARTBEAT: Duration = Duration::from_millis(66);
 
 /// Параметры окна и рендерера.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +75,8 @@ pub struct WindowOptions {
     /// Снапшот для bridge-free демо: проверяет все пайплайны и шейдеры без
     /// Kotlin-моста и сети.
     pub demo: Option<SnapshotState>,
+    /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
+    pub race: bool,
     /// Начальные параметры камеры для сравнимых с эталоном кадров.
     pub camera_yaw: Option<f32>,
     pub camera_distance: Option<f32>,
@@ -93,6 +97,7 @@ impl Default for WindowOptions {
             audio: AudioOptions::default(),
             exit_after: None,
             demo: None,
+            race: false,
             camera_yaw: None,
             camera_distance: None,
             hidden: false,
@@ -269,6 +274,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         },
         exit_after: args.connect_seconds.map(Duration::from_secs),
         demo,
+        race: args.race,
         camera_yaw: args.camera_yaw,
         camera_distance: args.camera_distance,
         hidden: args.hidden,
@@ -362,6 +368,11 @@ struct WindowApp {
     demo: Option<SnapshotState>,
     camera: OrbitCamera,
     input: InputState,
+    /// Race mode held keys and heartbeat state.
+    race_keys: RaceKeyState,
+    race_reset: bool,
+    race_last_sent: Option<Instant>,
+    race_last_input: RaceInput,
     audio: NativeAudioEngine,
     audio_scene: AudioScene,
     /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
@@ -455,6 +466,10 @@ impl WindowApp {
                 input.ship_screen = std::env::var_os("ONCRAFT_SHIP_SCREEN").is_some();
                 input
             },
+            race_keys: RaceKeyState::default(),
+            race_reset: false,
+            race_last_sent: None,
+            race_last_input: RaceInput::default(),
             audio,
             audio_scene: AudioScene::new(),
             hud_atlas,
@@ -623,6 +638,66 @@ impl WindowApp {
         let actions = actions_for_key(key, &state, &presentation, &mut self.input);
         if self.send_actions(actions) > 0 {
             self.audio.apply(&AudioCommand::PlayUi);
+        }
+    }
+
+    /// Race mode owns W/S/A/D/Space/R and never falls through to space HUD
+    /// actions. R is an edge-triggered reset; the others are held axes.
+    fn handle_race_key(&mut self, key: Key, pressed: bool) {
+        if key == Key::R {
+            if pressed {
+                self.race_reset = true;
+                self.send_race_input(true);
+            }
+            return;
+        }
+        if !self.race_keys.set_key(key, pressed) {
+            return;
+        }
+        if self.race_keys.input() != self.race_last_input {
+            self.send_race_input(true);
+        }
+    }
+
+    /// Send the current vehicle input. `force` bypasses the heartbeat window,
+    /// so a key change or reset is not delayed by up to one heartbeat period.
+    fn send_race_input(&mut self, force: bool) {
+        if !self.options.race || self.demo.is_some() || !self.connected() {
+            return;
+        }
+        if !force
+            && self
+                .race_last_sent
+                .is_some_and(|last| last.elapsed() < RACE_HEARTBEAT)
+        {
+            return;
+        }
+        let input = self.race_keys.input();
+        let reset = self.race_reset;
+        let result = self
+            .client
+            .as_mut()
+            .map(|client| client.send_vehicle_input(&input, reset));
+        match result {
+            Some(Ok(_)) => {
+                self.race_reset = false;
+                self.race_last_sent = Some(Instant::now());
+                self.race_last_input = input;
+            }
+            Some(Err(SendError::Io(error))) => {
+                self.last_error = Some(format!("send failed: {error}"));
+                if let Some(client) = self.client.take() {
+                    client.shutdown();
+                }
+            }
+            Some(Err(error)) => eprintln!("race input rejected: {error}"),
+            None => {}
+        }
+    }
+
+    fn poll_race_input(&mut self) {
+        if self.options.race && self.demo.is_none() {
+            self.send_race_input(false);
         }
     }
 
@@ -1188,11 +1263,22 @@ impl ApplicationHandler for WindowApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state != ElementState::Pressed || event.repeat {
+                if event.repeat {
                     return;
                 }
+                let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    self.handle_key(code);
+                    if self.options.race {
+                        if let Some(key) = key_from_code(code) {
+                            if RaceKeyState::is_race_key(key) {
+                                self.handle_race_key(key, pressed);
+                            }
+                        }
+                        return;
+                    }
+                    if pressed {
+                        self.handle_key(code);
+                    }
                 }
             }
             WindowEvent::RedrawRequested => self.draw(event_loop),
@@ -1209,6 +1295,7 @@ impl ApplicationHandler for WindowApp {
             return;
         }
         self.poll_connection();
+        self.poll_race_input();
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -1274,6 +1361,10 @@ fn key_from_code(code: KeyCode) -> Option<Key> {
     match code {
         KeyCode::Space => Some(Key::Space),
         KeyCode::KeyA => Some(Key::A),
+        KeyCode::KeyW => Some(Key::W),
+        KeyCode::KeyS => Some(Key::S),
+        KeyCode::KeyD => Some(Key::D),
+        KeyCode::KeyR => Some(Key::R),
         KeyCode::KeyC => Some(Key::C),
         KeyCode::KeyX => Some(Key::X),
         KeyCode::KeyL => Some(Key::L),
@@ -1327,6 +1418,7 @@ mod tests {
         assert!(options.renderer.vsync);
         assert!(!options.renderer.force_fallback_adapter);
         assert!(options.demo.is_none());
+        assert!(!options.race);
         assert!(!options.hidden);
         assert!(options.exit_after.is_none());
     }
@@ -1335,6 +1427,10 @@ mod tests {
     fn key_codes_map_to_the_lwjgl_layout() {
         assert_eq!(Some(Key::Space), key_from_code(KeyCode::Space));
         assert_eq!(Some(Key::A), key_from_code(KeyCode::KeyA));
+        assert_eq!(Some(Key::W), key_from_code(KeyCode::KeyW));
+        assert_eq!(Some(Key::S), key_from_code(KeyCode::KeyS));
+        assert_eq!(Some(Key::D), key_from_code(KeyCode::KeyD));
+        assert_eq!(Some(Key::R), key_from_code(KeyCode::KeyR));
         assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Digit5));
         assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Numpad5));
         assert_eq!(Some(Key::Enter), key_from_code(KeyCode::NumpadEnter));

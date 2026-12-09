@@ -126,6 +126,17 @@ impl ClientRuntime {
         self.commands.issue(kind, now_ms)
     }
 
+    /// Создать команду с payload-ом, собранным замыканием.
+    ///
+    /// Идентификатор выдаёт `CommandRuntime`; замыкание не может подменить id
+    /// так, чтобы команда не попала в ожидание подтверждения.
+    pub fn issue_with<F>(&mut self, now_ms: u64, build: F) -> Result<RenderCommand, SubmitError>
+    where
+        F: FnOnce(String) -> RenderCommand,
+    {
+        self.commands.issue_with(now_ms, build)
+    }
+
     /// Поставить в ожидание уже собранную команду.
     pub fn register_command(
         &mut self,

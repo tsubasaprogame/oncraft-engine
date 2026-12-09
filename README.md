@@ -127,6 +127,21 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `audio-engine` | Audio facade and no-op fallback |
 
+## Runnable race demo
+
+A content-free FlatOut-style vertical slice is included: Jolt wheeled vehicle,
+a deterministic 120×80 m track with walls/obstacles/checkpoints, fixed 60 Hz
+simulation, render entities and a chase camera.
+
+```powershell
+.\play-race.bat
+.\play-race.bat -SmokeTest
+```
+
+Controls: `W/S` throttle, `A/D` steer, `Space` handbrake, `R` reset. The demo
+uses JSON Lines (entities and camera are not yet part of binary v2). It requires
+the Jolt native library, currently Windows x86-64.
+
 ## Build and test
 
 Prerequisites: JDK 17+, Gradle wrapper, Rust toolchain, and a Vulkan/DX12-capable

@@ -119,6 +119,8 @@ pub struct Args {
     pub audio_dir: Option<PathBuf>,
     /// Окно без моста: синтетический снапшот для GPU-приёмки в песочнице.
     pub demo: bool,
+    /// Race demo input: W/S throttle, A/D steer, Space handbrake, R reset.
+    pub race: bool,
     /// Не показывать окно (нужно автоматическому smoke-прогону).
     pub hidden: bool,
     /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
@@ -159,6 +161,7 @@ impl Default for Args {
             audio: true,
             audio_dir: None,
             demo: false,
+            race: false,
             hidden: false,
             scene: None,
             camera_yaw: None,
@@ -215,6 +218,7 @@ Window (winit + wgpu):
   --backend <NAME>         auto, dx12, vulkan or gl; default auto
   --adapter <NAME>         auto or warp; warp is the DX12 software adapter
   --demo                   render an embedded snapshot without a bridge
+  --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --scene <FILE>           snapshot JSON for --demo
   --camera-yaw <RAD>       initial camera yaw in radians
   --camera-distance <N>    initial camera distance (30 = zoom 1)
@@ -298,6 +302,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                     })?;
             }
             "--demo" => parsed.demo = true,
+            "--race" => parsed.race = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
             "--camera-yaw" => {
                 parsed.camera_yaw = Some(parse_finite_float(&mut iter, &flag)?);
@@ -333,6 +338,17 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             other => return Err(CliError::UnknownFlag(other.to_string())),
         }
+    }
+
+    if parsed.race && parsed.snapshot.is_some() {
+        return Err(CliError::Conflict(
+            "--race needs a live race-demo bridge; --snapshot replays a file".to_string(),
+        ));
+    }
+    if parsed.race && parsed.demo {
+        return Err(CliError::Conflict(
+            "--race cannot be combined with --demo".to_string(),
+        ));
     }
 
     if parsed.window {
@@ -499,6 +515,26 @@ mod tests {
         assert!(args.connect_seconds.is_none());
         assert!(args.frames.is_none());
         assert_eq!(ProtocolMode::Json, args.protocol);
+        assert!(!args.race);
+    }
+
+    #[test]
+    fn race_mode_parses_and_conflicts_with_offline_sources() {
+        let headless = run_args(&["--race", "--connect-seconds", "4"]);
+        assert!(headless.race);
+        let window = run_args(&["--window", "--race"]);
+        assert!(window.race);
+
+        for items in [
+            vec!["--race", "--demo"],
+            vec!["--window", "--race", "--demo"],
+            vec!["--race", "--snapshot", "in.json"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must conflict"
+            );
+        }
     }
 
     #[test]
