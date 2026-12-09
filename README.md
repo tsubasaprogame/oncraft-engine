@@ -1,54 +1,189 @@
 # OnCraft Engine
 
-Deterministic engine core for a single-player space RPG: domain models and
-engines, slice bootstrap, session API, save/replay contracts, a versioned render
-contract with a loopback bridge, and a Rust + wgpu render client.
+[![CI](https://github.com/tsubasaprogame/oncraft-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/tsubasaprogame/oncraft-engine/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-This repository contains **engine code only**. Game content, story, design
-documents, UI clients and local tooling are not part of it.
+Deterministic engine core in **Kotlin/JVM** and a high-performance **Rust + wgpu**
+renderer for a single-player space RPG.
 
-## Structure
+The Kotlin side owns simulation, save/replay and the versioned render contract.
+The Rust side owns rendering, GPU timing and the render client. There is no ECS
+or scene-tree rewrite: existing deterministic domain steps stay authoritative.
+
+This repository is **engine-only**. Game content, story, design documents, the
+editor, UI clients and local tooling are not part of this export.
+
+## Architecture
+
+```text
+Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
+┌─────────────────────────────┐   loopback   ┌──────────────────────────────┐
+│ domain models and engines   │   TCP        │ render graph                 │
+│ slices bootstrap            │◄────────────►│ PBR / IBL / CSM              │
+│ EngineApp phases            │  schema v1   │ terrain / vegetation / water │
+│ save + replay               │  JSON Lines  │ atmosphere / particles / AA  │
+│ FlightSession boundary      │  v2 binary   │ GPU timestamps / probes      │
+└─────────────────────────────┘   opt-in     └──────────────────────────────┘
+```
+
+- **30 Hz fixed simulation**, stable system order, seeded RNG, no wall clock in
+  deterministic paths.
+- `RootSlices.bootstrap` loads core → content → registry → domain → player →
+  session → root slices.
+- `FlightSession` is the UI boundary; gameplay commands cross the render bridge
+  through `CommandGate`, with duplicate-command idempotency.
+- `EngineApp` schedules Startup → Input → Command → Simulation → PostSimulation
+  → Extraction → Shutdown. The legacy manual loop remains available behind
+  `oncraft.engine.path=legacy` for parity checks.
+
+## Engine capabilities
+
+### Renderer (`render-client-rs`)
+
+| Area | Implemented |
+|---|---|
+| Render graph | Ordered nodes, transient/external resources, validation, GPU timestamp markers |
+| PBR | Cook–Torrance metallic/roughness, directional light, IBL, normal maps |
+| Shadows | 4-cascade CSM, shared map for PBR/terrain/vegetation, self-shadows |
+| HDR | `Rgba16Float`, ACES tonemap, bloom, SSAO + blur/composite |
+| Terrain | 16 km world, LOD chunks, splat textures, normal maps, self-shadowing, fog |
+| Vegetation | Alpha-card grass, 4 natural variants, density, cell cache, LOD, CSM |
+| Water | Depth-aware refraction/foam, SSR/reflection, graded LOD rings |
+| Sky | Atmosphere, aerial perspective/fog, star field, clouds |
+| Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR |
+| Anti-aliasing | FXAA and camera-only TAA with history, neighborhood clamp and reset rules |
+| Motion | Opt-in depth prepass and per-object PBR motion vectors feeding TAA |
+| World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
+| Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
+
+### Physics
+
+- `physics` — deterministic 2D physics (float32, cross-machine determinism tests).
+- `physics-jolt` — opt-in 3D backend using **Jolt Physics 8.0.0** through Jolt JNI.
+  Rigid bodies, box/sphere/capsule/plane/convex-hull shapes, collision layers,
+  CCD, impulses/forces, raycasts, contact begin/end events and a fixed-step
+  accumulator with single-threaded job execution.
+  - Native library: Windows x86-64, `ReleaseSp` classifier, loaded via
+    `snaploader`.
+  - Deterministic on the same binary/platform/build/worker count; bit-exact
+    results across platforms are not promised.
+  - Character controllers, vehicles, joints and soft bodies are follow-up work.
+
+### Assets
+
+- `asset-pipeline` — SHA-256 content manifest, PNG import, cache and hot reload.
+- **OCPK v1** cooked packs: deterministic sorted index, 64-byte header,
+  64-byte payload alignment, per-entry SHA-256, atomic write.
+- `oncraft-asset` (Rust) — zero-`unsafe` reader with borrowed payloads,
+  generational handles, refcounts, LRU byte budget, positional streaming reads,
+  atomic pack hot reload and a caller-driven watcher.
+- Kotlin writer + Rust reader share committed cross-language fixtures.
+
+### Scene and prefab authoring
+
+- `scene-model` — versioned `SceneDocument` v1, separate from `GameSave` v1:
+  flat entities with `parentId`/`order`, typed property bags, asset refs,
+  canonical ordering, validation codes, atomic save and a migration hook.
+- Scene reflection metadata — descriptors for `transform`, `terrain`, `water`,
+  `vegetation`, `lighting` and `sky` with types, defaults, ranges, enums,
+  read/write capability and inspector groups.
+- `ScenePrefab` v1 — typed parameters, bindings, single-root entities and
+  deterministic instantiation with stable ids, parent remapping, transform
+  composition and explicit-override precedence. Nested prefabs are rejected in v1.
+
+### Render protocol
+
+- **Schema v1 (default)** — JSON Lines over loopback TCP, typed
+  snapshots/deltas/commands/acks/errors, `RENDER_SCHEMA_VERSION = 1`.
+- **Schema v2 (opt-in binary)** — protobuf `RenderEnvelope` in
+  `"OC2\0" + u32 big-endian length` frames, 8 MiB limit. Supports snapshots,
+  deltas, commands, acks, errors and a client hello; preserves `renderOrigin` and
+  `spaceUnit`.
+- Kotlin bridge modes: `json` (default), `binary`, `dual` (starts JSON, switches
+  a connection after its first binary frame).
+- Rust client modes: `json`, `binary`, `auto`; JSON remains the default.
+- Per-connection metrics: messages/bytes in/out, decode/encode errors, effective
+  protocol and last message type.
+
+## Repository map
 
 | Path | Role |
 |---|---|
-| `core`, `i18n`, `tick-model`, `save-model`, `replay-model` | Foundation: results, time, persistence contracts |
-| `engine-core` | Engine plugins, phases and deterministic frame schedules |
-| `asset-pipeline` | SHA-256 content manifest, PNG import, cache and hot reload |
-| `render-schema` | Prototype render contract v2 (protobuf) and Kotlin/Rust round-trip harness |
+| `core`, `i18n`, `tick-model`, `save-model`, `replay-model` | Results, time, persistence and replay contracts |
+| `engine-core` | Plugins, phases and deterministic schedules |
+| `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
+| `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
+| `scene-model` | SceneDocument v1, prefabs, validation and reflection metadata |
+| `render-schema` | Protobuf schema v2 and Kotlin/Rust round-trip harness |
 | `*-model` / `*-engine` | Domain: entity, ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat |
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
-| `render-api`, `render-bridge` | Versioned `RenderSnapshot` schema and TCP JSON Lines bridge |
-| `render-client-rs` | Rust + wgpu render client (Vulkan/DX12/GL): PBR, CSM, IBL, HDR/ACES, SSAO/bloom, terrain LOD, atmosphere/fog, vegetation and water |
+| `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
+| `render-client-rs` | Rust + wgpu render client, scene preview tooling and probes |
 | `audio-engine` | Audio facade and no-op fallback |
 
-## Build
+## Build and test
+
+Prerequisites: JDK 17+, Gradle wrapper, Rust toolchain, and a Vulkan/DX12-capable
+GPU for GPU probes. CI runs on Windows.
 
 Kotlin engine:
 
-```bash
-./gradlew build
+```powershell
+.\gradlew.bat build -x :render-lwjgl:jacocoTestCoverageVerification
 ```
 
-Rust render client:
+Rust renderer and schema:
 
 ```bash
 cargo test --manifest-path render-client-rs/Cargo.toml
 cargo test --manifest-path render-schema/rust/Cargo.toml
 ```
 
-A handful of audio/model asset tests are marked `#[ignore]`: they require the
-private game content repository and are not part of the engine-only export.
+Jolt native smoke tests (Windows x86-64):
 
-The render bridge and the Rust client are separate processes; the bridge owns
-the game loop and publishes snapshots over loopback TCP (JSON Lines, schema 1).
+```powershell
+.\gradlew.bat :physics-jolt:test
+```
+
+### GPU probes
+
+GPU probes are opt-in and run serially. Use a larger stack for the shared-shadow
+probe:
+
+```powershell
+$env:RUST_MIN_STACK = "33554432"
+cargo test --manifest-path render-client-rs/Cargo.toml -p oncraft-wgpu-renderer `
+  --test terrain_gpu_probe -- --ignored --nocapture --test-threads=1
+cargo test --manifest-path render-client-rs/Cargo.toml -p oncraft-wgpu-renderer `
+  --test motion_gpu_probe -- --ignored --nocapture --test-threads=1
+cargo test --manifest-path render-client-rs/Cargo.toml -p oncraft-wgpu-renderer `
+  --test acceptance_scenes -- --ignored --nocapture --test-threads=1
+```
+
+`render-client-rs/run-gpu-probes.ps1` runs the probe set. See
+[`render-client-rs/ACCEPTANCE.md`](render-client-rs/ACCEPTANCE.md) for scene
+coverage and [`render-schema/README.md`](render-schema/README.md) for the wire
+contract.
+
+### Public export
+
+Game content, the editor UI, internal design documents and save files are not
+part of this repository. A handful of audio/model asset tests are marked
+`#[ignore]` because they require private game content. The render bridge and the
+Rust client remain separate processes.
+
+## Status
+
+Active development. Schema v1 and save/replay v1 are the stable contracts.
+Schema v2 binary transport is opt-in; the JSON path remains the default. New
+engine capabilities are added as additive modules and versioned documents.
 
 ## License and attribution
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
-If you use or redistribute this engine or a derivative work, you must keep the
-copyright notice and the [NOTICE](NOTICE) file with the distribution, so the
-author is credited. Third-party components and their licenses are listed in
-NOTICE.
+If you use or redistribute this engine or a derivative work, keep the copyright
+notice and the [NOTICE](NOTICE) file with the distribution so the author is
+credited. Third-party components and their licenses are listed in NOTICE.
 
 Copyright 2026 tsubasaprogame.
