@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "generator": "oncraft-forza-telemetry/1",
+  "source": {
+    "game": "FH6",
+    "frames": 25120,
+    "analysedFrames": 25010,
+    "laps": 1,
+    "durationSeconds": 461.41,
+    "carOrdinal": 1352,
+    "carClass": 3,
+    "performanceIndex": 700,
+    "drivetrainType": 2
+  },
+  "engine": {
+    "maxPower": {
+      "value": 942.36,
+      "unit": "hp",
+      "samples": 6700,
+      "confidence": 1.0,
+      "method": "99th percentile of reported power_w"
+    },
+    "maxTorque": {
+      "value": 1133.5,
+      "unit": "Nm",
+      "samples": 6700,
+      "confidence": 1.0,
+      "method": "99th percentile of reported torque_nm"
+    },
+    "maxRpm": {
+      "value": 8000.0,
+      "unit": "rpm",
+      "samples": 9543,
+      "confidence": 1.0,
+      "method": "max of reported rpm_max and observed rpm"
+    },
+    "idleRpm": {
+      "value": 701.0,
+      "unit": "rpm",
+      "samples": 9543,
+      "confidence": 0.35,
+      "method": "minimum observed rpm above 300"
+    }
+  },
+  "drivetrain": {
+    "wheelRadius": {
+      "value": 0.3242,
+      "unit": "m",
+      "samples": 7804,
+      "confidence": 0.7,
+      "method": "median(speed_ms / mean(|wheel rot rad/s|)) on non-slip samples"
+    },
+    "gearRatios": [
+      {
+        "gear": 1,
+        "ratio": 9.536,
+        "relativeRatio": 3.3936,
+        "samples": 86,
+        "confidence": 0.999
+      },
+      {
+        "gear": 2,
+        "ratio": 6.875,
+        "relativeRatio": 2.4468,
+        "samples": 309,
+        "confidence": 0.995
+      },
+      {
+        "gear": 3,
+        "ratio": 5.154,
+        "relativeRatio": 1.8343,
+        "samples": 1284,
+        "confidence": 0.995
+      },
+      {
+        "gear": 4,
+        "ratio": 4.06,
+        "relativeRatio": 1.4449,
+        "samples": 2548,
+        "confidence": 0.998
+      },
+      {
+        "gear": 5,
+        "ratio": 3.331,
+        "relativeRatio": 1.1853,
+        "samples": 3148,
+        "confidence": 0.999
+      },
+      {
+        "gear": 6,
+        "ratio": 2.81,
+        "relativeRatio": 1.0,
+        "samples": 479,
+        "confidence": 0.999
+      }
+    ],
+    "gearRatiosNote": "Absolute ratio = engine rad/s / mean wheel rad/s; relativeRatio = ratio / top-gear ratio (top gear = 1.0)."
+  },
+  "massAndDrag": {
+    "mass": {
+      "value": 1720.0,
+      "unit": "kg",
+      "samples": 5302,
+      "confidence": 0.35,
+      "method": "manual override: 1970 Dodge Super Bee curb weight (ordinal 1352), AWD build allowance"
+    },
+    "dragArea": {
+      "value": 0.75,
+      "unit": "m^2",
+      "samples": 5302,
+      "confidence": 0.25,
+      "method": "manual override: muscle-car CdA estimate; telemetry fit was ill-conditioned"
+    },
+    "rollingResistance": {
+      "value": 0.06,
+      "unit": "1",
+      "samples": 770,
+      "confidence": 0.7,
+      "method": "median coast deceleration after removing drag: (decel - 0.5*rho*CdA*v^2/m)/g"
+    },
+    "fitSamples": 5302,
+    "fitR2": 0.94
+  },
+  "brakes": {
+    "brakeTorque": {
+      "value": 1756.7,
+      "unit": "Nm",
+      "samples": 477,
+      "confidence": 0.8,
+      "method": "median per-wheel brake torque from braking decel (drag and rolling removed)"
+    },
+    "maxDecelG": {
+      "value": 2.99,
+      "unit": "g",
+      "samples": 477,
+      "confidence": 0.8,
+      "method": "max observed braking decel / g"
+    }
+  },
+  "tires": {
+    "gripCoefficient": {
+      "value": 1.546,
+      "unit": "1",
+      "samples": 7539,
+      "confidence": 0.45,
+      "method": "least squares: lateral acceleration = a0 + a1*v^2 (grip = a0/g)"
+    },
+    "downforceTrend": {
+      "value": 0.0,
+      "unit": "1/m",
+      "samples": 7539,
+      "confidence": 0.45,
+      "method": "slope of lateral acceleration against v^2; approximate downforce trend"
+    },
+    "maxSteerAngle": {
+      "value": 35.0,
+      "unit": "deg",
+      "samples": 1,
+      "confidence": 0.2,
+      "method": "fallback: 35 deg street/race steering; yaw samples insufficient"
+    }
+  },
+  "chassis": {
+    "lengthM": 4.39,
+    "widthM": 1.84,
+    "heightM": 1.24,
+    "wheelbaseM": 2.68,
+    "approximate": true,
+    "method": "generic class/PI placeholder (not measured from the car)"
+  },
+  "warnings": [
+    "Mass/drag used a class/PI fallback; provide a longer throttle-heavy recording.",
+    "Approximate model: no tyre model and no downforce map. Forza power may be measured at the wheels.",
+    "Mass and drag area are correlated when speed barely changes; treat the split as indicative.",
+    "Mass, CdA and max steer were manually overridden from the telemetry fallbacks; power/torque/gears/grip/brakes remain telemetry-derived."
+  ]
+}

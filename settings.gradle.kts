@@ -4,6 +4,8 @@ include(":core")
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
 include(":physics-jolt")
+// Forza Data Out telemetry parsing and the telemetry-derived Jolt vehicle preset.
+include(":forza-telemetry")
 include(":entity-model")
 include(":template-model")
 include(":item-model")

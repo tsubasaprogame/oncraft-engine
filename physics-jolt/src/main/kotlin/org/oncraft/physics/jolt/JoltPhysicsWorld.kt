@@ -841,7 +841,7 @@ class JoltPhysicsWorld(
         }
         controller.transmission.apply {
             setMode(ETransmissionMode.Auto)
-            setGearRatios(2.66f, 1.78f, 1.3f, 1f, 0.74f)
+            setGearRatios(*config.gearRatios.toFloatArray())
             setReverseGearRatios(-2.9f)
         }
         controller.setNumDifferentials(axles.size)
@@ -850,7 +850,7 @@ class JoltPhysicsWorld(
             controller.getDifferential(index).apply {
                 setLeftWheel(axle.left)
                 setRightWheel(axle.right)
-                setDifferentialRatio(3.42f)
+                setDifferentialRatio(config.differentialRatio)
                 setEngineTorqueRatio(torquePerAxle)
                 setLeftRightSplit(0.5f)
             }

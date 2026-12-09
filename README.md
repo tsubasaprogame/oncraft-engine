@@ -70,10 +70,21 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   - Deterministic on the same binary/platform/build/worker count; bit-exact
     results across platforms are not promised.
   - Character controllers, vehicles, joints and soft bodies are follow-up work.
-- `physics-jolt` race foundation — Jolt `VehicleConstraint` +
+- `physics-jolt` race foundation - Jolt `VehicleConstraint` +
   `WheeledVehicleController`, chassis/wheel setup, throttle/steer/brake,
   track boundaries/obstacles, checkpoint order, lap progress and a deterministic
   fixed-step `RaceSimulation`.
+
+### Telemetry
+
+- `forza-telemetry` - Forza Data Out parser (324-byte packets), JSONL session
+  reader and UDP recorder, deterministic physics estimator (power, torque,
+  gears, wheel radius, grip, brakes) and `ForzaCarPreset` v1.
+- `JoltPresetMapper` converts a preset into a `physics-jolt` wheeled-vehicle
+  config; the race demo loads one with `-Doncraft.race.preset=<json>`.
+- A recorded Forza Horizon sprint is reduced to
+  `config/forza-superbee.preset.json` (1970 Dodge Super Bee, A/700/AWD). Raw
+  telemetry and session logs are not part of the public export.
 
 ### Assets
 
@@ -118,6 +129,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `core`, `i18n`, `tick-model`, `save-model`, `replay-model` | Results, time, persistence and replay contracts |
 | `engine-core` | Plugins, phases and deterministic schedules |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
+| `forza-telemetry` | Forza Data Out parser, session recorder, physics estimator and Jolt preset mapper |
 | `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
 | `scene-model` | SceneDocument v1, prefabs, validation and reflection metadata |
 | `render-schema` | Protobuf schema v2 and Kotlin/Rust round-trip harness |
@@ -130,7 +142,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 ## Runnable race demo
 
 A content-free FlatOut-style vertical slice is included: Jolt wheeled vehicle,
-a deterministic 120×80 m track with walls/obstacles/checkpoints, fixed 60 Hz
+a deterministic 120x80 m track with walls/obstacles/checkpoints, fixed 60 Hz
 simulation, render entities and a chase camera.
 
 ```powershell
@@ -141,6 +153,19 @@ simulation, render entities and a chase camera.
 Controls: `W/S` throttle, `A/D` steer, `Space` handbrake, `R` reset. The demo
 uses JSON Lines (entities and camera are not yet part of binary v2). It requires
 the Jolt native library, currently Windows x86-64.
+
+The telemetry-derived preset runs through the same launcher with a preset path:
+
+```powershell
+.\play-forza.bat
+.\play-forza.bat -SmokeTest
+```
+
+It loads `config/forza-superbee.preset.json`: 1970 Dodge Super Bee (A/700/AWD),
+1720 kg, 942 hp, 6 gears. Power, torque, gear ratios, grip and brakes are
+telemetry-derived; mass, drag area and max steer are explicit manual overrides
+because the recorded sprint did not excite those fits enough. The preset carries
+warnings describing that split.
 
 ## Build and test
 

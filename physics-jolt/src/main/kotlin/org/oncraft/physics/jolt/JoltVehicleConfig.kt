@@ -100,6 +100,13 @@ data class JoltVehicleConfig(
     val engineMinRpm: Float = 1000f,
     val brakeTorque: Float = 3000f,
     val handBrakeTorque: Float = 6000f,
+    /**
+     * Forward gearbox ratios in Jolt's transmission convention. The total engine-to-wheel ratio
+     * is `gearRatios[i] * differentialRatio`. Defaults match the values previously hard-coded in
+     * [JoltPhysicsWorld].
+     */
+    val gearRatios: List<Float> = DEFAULT_GEAR_RATIOS,
+    val differentialRatio: Float = DEFAULT_DIFFERENTIAL_RATIO,
     val driveMode: JoltDriveMode = JoltDriveMode.REAR_WHEEL_DRIVE,
     val maxPitchRollAngle: Float = (60f * PI / 180f).toFloat(),
     val collisionFilter: CollisionFilter3 = CollisionFilter3(),
@@ -131,6 +138,13 @@ data class JoltVehicleConfig(
         require(handBrakeTorque.isFinite() && handBrakeTorque >= 0f) {
             "Hand brake torque must be finite and non-negative"
         }
+        require(gearRatios.isNotEmpty()) { "At least one forward gear ratio is required" }
+        require(gearRatios.all { it.isFinite() && it > 0f }) {
+            "Gear ratios must be finite and positive"
+        }
+        require(differentialRatio.isFinite() && differentialRatio > 0f) {
+            "Differential ratio must be finite and positive"
+        }
         require(maxPitchRollAngle.isFinite() && maxPitchRollAngle in 0f..PI.toFloat()) {
             "Max pitch/roll angle must be finite and in 0..Pi"
         }
@@ -139,6 +153,9 @@ data class JoltVehicleConfig(
     fun copyWithFilter(filter: CollisionFilter3): JoltVehicleConfig = copy(collisionFilter = filter)
 
     companion object {
+        const val DEFAULT_DIFFERENTIAL_RATIO: Float = 3.42f
+        val DEFAULT_GEAR_RATIOS: List<Float> = listOf(2.66f, 1.78f, 1.3f, 1f, 0.74f)
+
         /** Front-left, front-right, rear-left, rear-right wheels for the default box chassis. */
         fun defaultWheels(): List<JoltWheelConfig> = listOf(
             JoltWheelConfig(position = Vec3(-0.85f, -0.25f, 1.45f)),

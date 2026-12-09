@@ -4,6 +4,7 @@ param(
     [switch]$BridgeOnly,
     [switch]$ClientOnly,
     [switch]$Race,
+    [string]$Preset = '',
     [int]$Port = 4747,
     [ValidateSet('auto', 'dx12', 'vulkan', 'gl')]
     [string]$Backend = 'auto',
@@ -406,6 +407,9 @@ try {
     }
 
     $bridgeExtra = "-Doncraft.render.port=$Port"
+    if ($Race -and -not [string]::IsNullOrWhiteSpace($Preset)) {
+        $bridgeExtra = "$bridgeExtra -Doncraft.race.preset=$Preset"
+    }
     if ($SmokeTest -and -not $Race) {
         $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
     }
