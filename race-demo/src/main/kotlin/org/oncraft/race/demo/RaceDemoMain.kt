@@ -2,9 +2,12 @@ package org.oncraft.race.demo
 
 import java.io.IOException
 import java.net.BindException
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.LockSupport
 import kotlin.system.exitProcess
+import org.oncraft.forza.telemetry.ForzaPresetJson
+import org.oncraft.forza.telemetry.JoltPresetMapper
 
 private const val DEFAULT_PORT = 4747
 private const val TICKS_PER_SECOND = 60L
@@ -21,7 +24,24 @@ private const val LOG_EVERY_TICKS = 300L
  */
 fun main() {
     val port = configuredPort()
-    val simulation = RaceDemoSimulation()
+    val presetPath = configuredPresetPath()
+    val simulation = if (presetPath == null) {
+        RaceDemoSimulation()
+    } else {
+        try {
+            val preset = ForzaPresetJson.read(presetPath)
+            val vehicle = JoltPresetMapper.toVehicleConfig(preset)
+            println(
+                "race-demo: telemetry preset '${presetPath}' mass=${preset.massAndDrag.mass.value} " +
+                    "${preset.massAndDrag.mass.unit} power=${preset.engine.maxPower.value} " +
+                    "${preset.engine.maxPower.unit} gears=${preset.drivetrain.gearRatios.size}",
+            )
+            RaceDemoSimulation(vehicleConfig = vehicle)
+        } catch (error: Exception) {
+            System.err.println("race-demo: cannot load preset '$presetPath': ${error.message}")
+            exitProcess(2)
+        }
+    }
     val server = RaceDemoServer(port, simulation)
 
     try {
@@ -102,6 +122,14 @@ private fun runSimulationLoop(
             nextTick = System.nanoTime()
         }
     }
+}
+
+private fun configuredPresetPath(): Path? {
+    val raw = System.getProperty("oncraft.race.preset")?.trim()
+    if (raw.isNullOrEmpty()) {
+        return null
+    }
+    return Path.of(raw)
 }
 
 private fun configuredPort(): Int {
