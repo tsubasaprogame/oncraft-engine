@@ -77,7 +77,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn temporary_path(path: &Path, file_name: &str) -> PathBuf {
-    let suffix = format!(".{}.{}.tmp", std::process::id(), file_name);
+    // Keep the temporary name non-hidden and non-dot: some Windows
+    // controlled-folder configurations reject dot-prefixed files in %TEMP%.
+    let suffix = format!("oncraft-preview-{}-{file_name}.tmp", std::process::id());
     path.with_file_name(suffix)
 }
 
@@ -103,5 +105,16 @@ mod tests {
     #[test]
     fn wrong_pixel_count_is_rejected() {
         assert!(encode_rgba_png(2, 2, &[0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn temporary_name_is_not_dot_prefixed() {
+        let temporary = temporary_path(Path::new("C:/tmp/scene.png"), "scene.png");
+        let name = temporary
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("name");
+        assert!(name.starts_with("oncraft-preview-"));
+        assert!(!name.starts_with('.'));
     }
 }
