@@ -52,6 +52,30 @@ class SnapshotDeltaTest {
     )
 
     @Test
+    fun `entity or camera change requires a full snapshot`() {
+        val count = SnapshotDeltaBuilder.MIN_FULL_SHIP_COUNT + 4
+        val base = snapshot(1, (0 until count).map { ship("s$it") })
+        val withCar = base.copy(
+            sequence = 2,
+            entities = listOf(RenderEntity(id = "car", mesh = RenderMeshKind.BOX)),
+        )
+        val builder = SnapshotDeltaBuilder()
+        builder.rememberFull(base)
+
+        assertNull(
+            builder.build(withCar),
+            "дельта не несёт entities: изменение обязано поднять полный кадр",
+        )
+
+        builder.rememberFull(withCar)
+        val otherCamera = withCar.copy(
+            sequence = 3,
+            camera = RenderCamera(mode = RenderCameraMode.CHASE, targetId = "car"),
+        )
+        assertNull(builder.build(otherCamera))
+    }
+
+    @Test
     fun `first delta without base needs a full snapshot`() {
         val builder = SnapshotDeltaBuilder()
         assertNull(builder.build(snapshot(1, listOf(ship("player")))))

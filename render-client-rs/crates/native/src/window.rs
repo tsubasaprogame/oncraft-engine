@@ -51,7 +51,7 @@ use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
     InputState, Key, PointerButton,
 };
-use crate::render_loop::frame_for;
+use crate::render_loop::{chase_eye_world, chase_frame_for, frame_for, pbr_frame_for};
 
 /// Пауза перед повторным подключением.
 const RECONNECT_DELAY: Duration = Duration::from_millis(500);
@@ -883,27 +883,33 @@ impl WindowApp {
         } else {
             f64::from(MAP_TO_WORLD)
         };
-        if state.is_some() {
-            let camera_world = WorldPosition::new(
-                f64::from(camera.focus_x) * world_units_per_map_unit,
-                0.0,
-                -f64::from(camera.focus_y) * world_units_per_map_unit,
-            )
-            .unwrap_or(WorldPosition::ZERO);
-            self.floating_origin.update(camera_world);
+        if let Some(state) = &state {
+            // CHASE scenes are authored in world metres rather than map units:
+            // rebase on the chase eye, not on the space camera focus.
+            if let Some(eye) = chase_eye_world(state) {
+                self.floating_origin.update(eye);
+            } else {
+                let camera_world = WorldPosition::new(
+                    f64::from(camera.focus_x) * world_units_per_map_unit,
+                    0.0,
+                    -f64::from(camera.focus_y) * world_units_per_map_unit,
+                )
+                .unwrap_or(WorldPosition::ZERO);
+                self.floating_origin.update(camera_world);
+            }
         } else {
             self.floating_origin.reset();
         }
 
-        let (frame, presentation) = match state {
+        let (frame, presentation) = match &state {
             Some(state) => {
                 self.input
-                    .reconcile(&state, &PresentationModel::from_state(&state));
-                let pending = pending_assignments(&state, &mut self.input);
+                    .reconcile(state, &PresentationModel::from_state(state));
+                let pending = pending_assignments(state, &mut self.input);
                 self.send_actions(pending);
                 (
-                    frame_for(&state, &camera),
-                    Some(PresentationModel::from_state(&state)),
+                    frame_for(state, &camera),
+                    Some(PresentationModel::from_state(state)),
                 )
             }
             None => (oncraft_client_core::PreparedFrame::default(), None),
@@ -926,6 +932,18 @@ impl WindowApp {
         view.elapsed_seconds = elapsed_seconds;
         view.space_unit_meters = space_unit_meters;
         view.render_origin = self.floating_origin.origin();
+        let chase = state.as_ref().and_then(|state| {
+            chase_frame_for(
+                state,
+                self.size[0] as f32,
+                self.size[1] as f32,
+                self.floating_origin.origin(),
+            )
+        });
+        if let Some(frame) = chase {
+            view = view.with_camera_frame(frame);
+        }
+        let pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
         let counts = FrameCounts {
             submitted: frame.input_count() as u64,
             visible: (frame.visible.len() + frame.bodies.len()) as u64,
@@ -936,7 +954,16 @@ impl WindowApp {
             let Some(renderer) = self.renderer.as_mut() else {
                 return;
             };
-            renderer.render_with_presentation(&frame, &view, presentation.as_ref())
+            match pbr.as_ref() {
+                // An empty entity channel keeps the original call and image.
+                Some(pbr) => renderer.render_with_presentation_and_pbr(
+                    &frame,
+                    &view,
+                    presentation.as_ref(),
+                    Some(pbr),
+                ),
+                None => renderer.render_with_presentation(&frame, &view, presentation.as_ref()),
+            }
         };
         match render_result {
             Ok(timings) => {

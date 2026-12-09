@@ -1,6 +1,7 @@
 package org.oncraft.physics.jolt
 
 import com.github.stephengold.joltjni.AllHitCastRayCollector
+import com.github.stephengold.joltjni.Body
 import com.github.stephengold.joltjni.BodyCreationSettings
 import com.github.stephengold.joltjni.BodyInterface
 import com.github.stephengold.joltjni.BodyLockRead
@@ -12,6 +13,7 @@ import com.github.stephengold.joltjni.CustomContactListener
 import com.github.stephengold.joltjni.JobSystemSingleThreaded
 import com.github.stephengold.joltjni.Jolt
 import com.github.stephengold.joltjni.JoltPhysicsObject
+import com.github.stephengold.joltjni.LinearCurve
 import com.github.stephengold.joltjni.ObjectLayerPairFilterTable
 import com.github.stephengold.joltjni.ObjectVsBroadPhaseLayerFilterTable
 import com.github.stephengold.joltjni.PhysicsSystem
@@ -22,9 +24,20 @@ import com.github.stephengold.joltjni.RayCastSettings
 import com.github.stephengold.joltjni.SphereShape
 import com.github.stephengold.joltjni.SubShapeIdPair
 import com.github.stephengold.joltjni.TempAllocatorMalloc
+import com.github.stephengold.joltjni.VehicleCollisionTester
+import com.github.stephengold.joltjni.VehicleCollisionTesterRay
+import com.github.stephengold.joltjni.VehicleConstraint
+import com.github.stephengold.joltjni.VehicleConstraintSettings
+import com.github.stephengold.joltjni.VehicleStepListener
+import com.github.stephengold.joltjni.WheelSettingsWv
+import com.github.stephengold.joltjni.WheeledVehicleController
+import com.github.stephengold.joltjni.WheeledVehicleControllerSettings
 import com.github.stephengold.joltjni.enumerate.EActivation
 import com.github.stephengold.joltjni.enumerate.EMotionQuality
 import com.github.stephengold.joltjni.enumerate.EMotionType
+import com.github.stephengold.joltjni.enumerate.EOverrideMassProperties
+import com.github.stephengold.joltjni.enumerate.ESpringMode
+import com.github.stephengold.joltjni.enumerate.ETransmissionMode
 import com.github.stephengold.joltjni.readonly.ConstShape
 import java.util.ArrayDeque
 
@@ -71,6 +84,10 @@ class JoltPhysicsWorld(
     private val contactEvents = ArrayList<JoltContactEvent>()
     private val activeContacts = HashMap<Long, Pair<BodyId, BodyId>>()
 
+    private val vehicleSlots = ArrayList<VehicleSlot>()
+    private val freeVehicleSlots = ArrayDeque<Int>()
+    private val vehicleByChassisSlot = HashMap<Int, VehicleId>()
+
     private var accumulator = 0.0
     private var gravityValue = config.gravity
     private var closed = false
@@ -85,6 +102,10 @@ class JoltPhysicsWorld(
 
     val bodyCount: Int
         get() = liveBodyCount
+
+    /** Number of live vehicles. */
+    val vehicleCount: Int
+        get() = vehicleSlots.count { it.alive }
 
     val fixedStepSeconds: Float
         get() = config.fixedStepSeconds
@@ -161,6 +182,18 @@ class JoltPhysicsWorld(
                 if (definition.ccd) {
                     setMotionQuality(EMotionQuality.LinearCast)
                 }
+                definition.mass?.let { mass ->
+                    val massProperties = getMassProperties()
+                    try {
+                        massProperties.scaleToMass(mass)
+                        setMassPropertiesOverride(massProperties)
+                        setOverrideMassProperties(
+                            EOverrideMassProperties.MassAndInertiaProvided,
+                        )
+                    } finally {
+                        massProperties.close()
+                    }
+                }
             }
 
             val activation = if (definition.type == JoltBodyType.DYNAMIC) {
@@ -196,9 +229,21 @@ class JoltPhysicsWorld(
         }
     }
 
-    /** Destroys a body immediately. Destroying an already destroyed handle is rejected. */
+    /**
+     * Destroys a body immediately. Destroying an already destroyed handle is rejected.
+     *
+     * A vehicle chassis must be destroyed through its [JoltVehicle]; destroying it directly
+     * would leave the native vehicle constraint with a dangling body pointer.
+     */
     fun destroyBody(id: BodyId) {
         val slot = requireSlot(id)
+        check(!vehicleByChassisSlot.containsKey(id.index)) {
+            "Body $id is a vehicle chassis; close the vehicle instead"
+        }
+        destroyBodySlot(slot, id.index)
+    }
+
+    private fun destroyBodySlot(slot: Slot, index: Int) {
         val nativeId = slot.nativeId
         nativeToSlot.remove(nativeId)
         try {
@@ -211,7 +256,7 @@ class JoltPhysicsWorld(
                 runCatching { shape.close() }
             }
             slot.shape = null
-            freeSlots.addLast(id.index)
+            freeSlots.addLast(index)
             liveBodyCount--
             removeActiveContacts(nativeId)
         }
@@ -316,6 +361,188 @@ class JoltPhysicsWorld(
     }
 
     fun isActive(id: BodyId): Boolean = bodyInterface.isActive(requireSlot(id).nativeId)
+
+    // ---------------------------------------------------------------------------------------
+    // Vehicles
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Creates a wheeled vehicle: a dynamic chassis body plus Jolt's [VehicleConstraint] and
+     * [WheeledVehicleController].
+     *
+     * The returned [JoltVehicle] is owned by this world. Close it explicitly, or close the
+     * world to release every vehicle before its bodies are destroyed.
+     */
+    fun createVehicle(
+        config: JoltVehicleConfig = JoltVehicleConfig(),
+        transform: PhysicsTransform3 = PhysicsTransform3.IDENTITY,
+    ): JoltVehicle {
+        ensureOpen()
+        val axles = drivenAxles(config)
+        val chassis = createBody(
+            JoltBodyDef(
+                shape = config.chassis.toJoltShape(),
+                type = JoltBodyType.DYNAMIC,
+                transform = transform,
+                material = PhysicsMaterial3(friction = config.chassisFriction),
+                filter = config.collisionFilter,
+                ccd = true,
+                angularDamping = 0.05f,
+                mass = config.mass,
+            ),
+        )
+
+        val wheelSettings = ArrayList<WheelSettingsWv>(config.wheels.size)
+        var controllerSettings: WheeledVehicleControllerSettings? = null
+        var constraintSettings: VehicleConstraintSettings? = null
+        var constraint: VehicleConstraint? = null
+        var stepListener: VehicleStepListener? = null
+        var tester: VehicleCollisionTesterRay? = null
+        var constraintAdded = false
+        var listenerAdded = false
+        var created = false
+        var allocatedSlot: Int? = null
+        try {
+            // The wheel collision tester uses the same Jolt object layer as the chassis, so
+            // wheel casts obey the same collision filter as the vehicle body.
+            val objectLayer = filterSlotFor(config.collisionFilter)
+            val nativeBody = bodyFor(chassis)
+
+            for (wheel in config.wheels) {
+                wheelSettings += createWheelSettings(wheel, config)
+            }
+
+            controllerSettings = WheeledVehicleControllerSettings()
+            configureController(controllerSettings, config, axles)
+
+            constraintSettings = VehicleConstraintSettings().apply {
+                setUp(Vec3.UNIT_Y.toJoltVec3())
+                setForward(Vec3(0f, 0f, 1f).toJoltVec3())
+                setMaxPitchRollAngle(config.maxPitchRollAngle)
+                setController(controllerSettings)
+                addWheels(*wheelSettings.toTypedArray())
+            }
+
+            constraint = VehicleConstraint(nativeBody, constraintSettings).apply {
+                tester = VehicleCollisionTesterRay(objectLayer, Vec3.UNIT_Y.toJoltVec3())
+                setVehicleCollisionTester(tester)
+            }
+
+            system.addConstraint(constraint)
+            constraintAdded = true
+            stepListener = constraint.stepListener
+            system.addStepListener(stepListener)
+            listenerAdded = true
+
+            val index = if (freeVehicleSlots.isEmpty()) {
+                vehicleSlots.add(VehicleSlot())
+                vehicleSlots.lastIndex
+            } else {
+                freeVehicleSlots.removeFirst()
+            }
+            allocatedSlot = index
+            val slot = vehicleSlots[index]
+            slot.alive = true
+            slot.chassis = chassis
+            slot.constraint = constraint
+            slot.stepListener = stepListener
+            slot.tester = tester
+            slot.controller = constraint.controller as WheeledVehicleController
+            slot.input = JoltVehicleInput.IDLE
+
+            val id = VehicleId(index, slot.generation)
+            val vehicle = JoltVehicle(this, id, config, chassis)
+            slot.vehicle = vehicle
+            vehicleByChassisSlot[chassis.index] = id
+            created = true
+            return vehicle
+        } finally {
+            // Wheel settings and settings objects are copied into the native constraint.
+            wheelSettings.forEach { runCatching { it.close() } }
+            runCatching { constraintSettings?.close() }
+            runCatching { controllerSettings?.close() }
+
+            if (!created) {
+                allocatedSlot?.let { index ->
+                    val slot = vehicleSlots[index]
+                    slot.alive = false
+                    slot.generation = (slot.generation + 1) and Int.MAX_VALUE
+                    freeVehicleSlots.addLast(index)
+                }
+                if (listenerAdded) {
+                    runCatching { stepListener?.let(system::removeStepListener) }
+                }
+                if (constraintAdded) {
+                    runCatching { constraint?.let(system::removeConstraint) }
+                }
+                runCatching { stepListener?.close() }
+                runCatching { constraint?.close() }
+                runCatching { tester?.close() }
+                if (!closed) {
+                    runCatching { destroyBody(chassis) }
+                }
+            }
+        }
+    }
+
+    /** Tests whether [id] still refers to a live vehicle. */
+    fun isVehicleAlive(id: VehicleId): Boolean {
+        ensureOpen()
+        return id.index in vehicleSlots.indices &&
+            vehicleSlots[id.index].alive &&
+            vehicleSlots[id.index].generation == id.generation
+    }
+
+    /** Chassis body handle of a live vehicle. */
+    fun vehicleChassis(id: VehicleId): BodyId = requireVehicleSlot(id).chassis
+
+    fun vehicleTransform(id: VehicleId): PhysicsTransform3 =
+        transform(requireVehicleSlot(id).chassis)
+
+    fun vehicleLinearVelocity(id: VehicleId): Vec3 =
+        linearVelocity(requireVehicleSlot(id).chassis)
+
+    fun vehicleAngularVelocity(id: VehicleId): Vec3 =
+        angularVelocity(requireVehicleSlot(id).chassis)
+
+    fun vehicleInput(id: VehicleId): JoltVehicleInput = requireVehicleSlot(id).input
+
+    /** Applies driver input; it stays in effect until replaced or the vehicle is reset. */
+    fun setVehicleInput(id: VehicleId, input: JoltVehicleInput) {
+        val slot = requireVehicleSlot(id)
+        slot.input = input
+        slot.controller?.setDriverInput(input.throttle, input.steer, input.brake, input.handbrake)
+        if (input != JoltVehicleInput.IDLE) {
+            // A settled vehicle sleeps; Jolt's controller only vetoes sleep on the step after
+            // input arrives, so wake the chassis explicitly.
+            bodyInterface.activateBody(requireSlot(slot.chassis).nativeId)
+        }
+    }
+
+    /**
+     * Teleports a vehicle, clears linear/angular velocity, resets the controller to idle
+     * (neutral gear, idle RPM) and clears driver input.
+     */
+    fun resetVehicle(id: VehicleId, transform: PhysicsTransform3) {
+        val slot = requireVehicleSlot(id)
+        setTransform(slot.chassis, transform)
+        setLinearVelocity(slot.chassis, Vec3.ZERO)
+        setAngularVelocity(slot.chassis, Vec3.ZERO)
+        activate(slot.chassis)
+        slot.input = JoltVehicleInput.IDLE
+        slot.controller?.let { controller ->
+            controller.setDriverInput(0f, 0f, 0f, 0f)
+            controller.engine?.setCurrentRpm(controller.engine.minRpm)
+            controller.transmission?.set(0, 1f)
+        }
+    }
+
+    /** Destroys a vehicle, its native constraint and its chassis body. */
+    fun destroyVehicle(id: VehicleId) {
+        ensureOpen()
+        val slot = requireVehicleSlot(id)
+        destroyVehicleResources(slot, id.index)
+    }
 
     /**
      * Advances the accumulator by [deltaSeconds] and runs at most [JoltPhysicsConfig.maxSubSteps]
@@ -441,6 +668,13 @@ class JoltPhysicsWorld(
         }
         closed = true
         try {
+            // Vehicles must be detached before their chassis bodies are destroyed.
+            for (index in vehicleSlots.indices) {
+                val vehicleSlot = vehicleSlots[index]
+                if (vehicleSlot.alive) {
+                    destroyVehicleResources(vehicleSlot, index)
+                }
+            }
             for (slot in slots) {
                 if (!slot.alive) continue
                 val nativeId = slot.nativeId
@@ -498,6 +732,178 @@ class JoltPhysicsWorld(
         }
         return slot
     }
+
+    private fun requireVehicleSlot(id: VehicleId): VehicleSlot {
+        ensureOpen()
+        require(id.index in vehicleSlots.indices) { "Unknown vehicle handle: $id" }
+        val slot = vehicleSlots[id.index]
+        check(slot.alive && slot.generation == id.generation) {
+            "Stale or destroyed vehicle handle: $id"
+        }
+        return slot
+    }
+
+    private fun bodyFor(id: BodyId): Body {
+        val slot = requireSlot(id)
+        val lock = BodyLockRead(system.getBodyLockInterface(), slot.nativeId)
+        try {
+            check(lock.succeeded()) { "Body $id is not available to the body lock interface" }
+            return lock.body as Body
+        } finally {
+            runCatching { lock.releaseLock() }
+            runCatching { lock.close() }
+        }
+    }
+
+    private fun destroyVehicleResources(slot: VehicleSlot, index: Int) {
+        val constraint = slot.constraint
+        val listener = slot.stepListener
+        try {
+            if (listener != null) {
+                runCatching { system.removeStepListener(listener) }
+            }
+            if (constraint != null) {
+                runCatching { system.removeConstraint(constraint) }
+            }
+        } finally {
+            runCatching { listener?.close() }
+            runCatching { constraint?.close() }
+            runCatching { slot.tester?.close() }
+
+            slot.vehicle?.markClosed()
+            slot.vehicle = null
+            vehicleByChassisSlot.remove(slot.chassis.index)
+
+            val chassisSlot = slots.getOrNull(slot.chassis.index)
+            if (
+                chassisSlot != null &&
+                chassisSlot.alive &&
+                chassisSlot.generation == slot.chassis.generation
+            ) {
+                destroyBodySlot(chassisSlot, slot.chassis.index)
+            }
+
+            slot.alive = false
+            slot.constraint = null
+            slot.stepListener = null
+            slot.tester = null
+            slot.controller = null
+            slot.generation = (slot.generation + 1) and Int.MAX_VALUE
+            freeVehicleSlots.addLast(index)
+        }
+    }
+
+    private fun drivenAxles(config: JoltVehicleConfig): List<Axle> {
+        val front = config.wheels.indices.filter { config.wheels[it].position.z > 0f }
+        val rear = config.wheels.indices.filter { config.wheels[it].position.z < 0f }
+
+        fun axle(indices: List<Int>): Axle? {
+            if (indices.isEmpty()) return null
+            val sorted = indices.sortedBy { config.wheels[it].position.x }
+            return Axle(
+                left = sorted.first(),
+                right = if (sorted.size >= 2) sorted.last() else -1,
+            )
+        }
+
+        return when (config.driveMode) {
+            JoltDriveMode.REAR_WHEEL_DRIVE -> listOfNotNull(axle(rear)).also {
+                require(it.isNotEmpty()) {
+                    "Rear-wheel drive requires at least one wheel with position.z < 0"
+                }
+            }
+
+            JoltDriveMode.FRONT_WHEEL_DRIVE -> listOfNotNull(axle(front)).also {
+                require(it.isNotEmpty()) {
+                    "Front-wheel drive requires at least one wheel with position.z > 0"
+                }
+            }
+
+            JoltDriveMode.ALL_WHEEL_DRIVE -> buildList {
+                axle(front)?.let(::add)
+                axle(rear)?.let(::add)
+                require(isNotEmpty()) {
+                    "All-wheel drive requires front or rear wheels"
+                }
+            }
+        }
+    }
+
+    private fun configureController(
+        controller: WheeledVehicleControllerSettings,
+        config: JoltVehicleConfig,
+        axles: List<Axle>,
+    ) {
+        controller.engine.apply {
+            setMaxTorque(config.engineMaxTorque)
+            setMinRpm(config.engineMinRpm)
+            setMaxRpm(config.engineMaxRpm)
+        }
+        controller.transmission.apply {
+            setMode(ETransmissionMode.Auto)
+            setGearRatios(2.66f, 1.78f, 1.3f, 1f, 0.74f)
+            setReverseGearRatios(-2.9f)
+        }
+        controller.setNumDifferentials(axles.size)
+        val torquePerAxle = 1f / axles.size
+        axles.forEachIndexed { index, axle ->
+            controller.getDifferential(index).apply {
+                setLeftWheel(axle.left)
+                setRightWheel(axle.right)
+                setDifferentialRatio(3.42f)
+                setEngineTorqueRatio(torquePerAxle)
+                setLeftRightSplit(0.5f)
+            }
+        }
+    }
+
+    private fun createWheelSettings(
+        wheel: JoltWheelConfig,
+        config: JoltVehicleConfig,
+    ): WheelSettingsWv = WheelSettingsWv().apply {
+        setPosition(wheel.position.toJoltVec3())
+        setRadius(wheel.radius)
+        setWidth(wheel.width)
+        setSuspensionMinLength(wheel.suspensionMinLength)
+        setSuspensionMaxLength(wheel.suspensionMaxLength)
+        setSuspensionDirection(Vec3(0f, -1f, 0f).toJoltVec3())
+        setSuspensionForcePoint(wheel.position.toJoltVec3())
+        setEnableSuspensionForcePoint(true)
+        setSteeringAxis(Vec3.UNIT_Y.toJoltVec3())
+        setWheelUp(Vec3.UNIT_Y.toJoltVec3())
+        setWheelForward(Vec3(0f, 0f, 1f).toJoltVec3())
+
+        // Only front wheels steer; only rear wheels use the hand brake.
+        setMaxSteerAngle(if (wheel.position.z > 0f) config.maxSteerAngle else 0f)
+        setMaxBrakeTorque(config.brakeTorque)
+        setMaxHandBrakeTorque(if (wheel.position.z < 0f) config.handBrakeTorque else 0f)
+
+        suspensionSpring.apply {
+            setMode(ESpringMode.FrequencyAndDamping)
+            setFrequency(wheel.suspensionFrequencyHz)
+            setDamping(wheel.suspensionDamping)
+        }
+
+        val longitudinal = LinearCurve().apply {
+            addPoint(0f, 0f)
+            addPoint(0.06f, 1.2f * config.wheelFriction)
+            addPoint(0.2f, 1.0f * config.wheelFriction)
+        }
+        val lateral = LinearCurve().apply {
+            addPoint(0f, 0f)
+            addPoint(3f, 1.2f * config.wheelFriction)
+            addPoint(20f, 1.0f * config.wheelFriction)
+        }
+        try {
+            setLongitudinalFriction(longitudinal)
+            setLateralFriction(lateral)
+        } finally {
+            longitudinal.close()
+            lateral.close()
+        }
+    }
+
+    private data class Axle(val left: Int, val right: Int)
 
     private fun ensureOpen() {
         check(!closed) { "JoltPhysicsWorld is closed" }
@@ -640,6 +1046,18 @@ class JoltPhysicsWorld(
         var type: JoltBodyType = JoltBodyType.STATIC
         var filter: CollisionFilter3 = CollisionFilter3()
         var shape: JoltPhysicsObject? = null
+    }
+
+    private class VehicleSlot {
+        var generation: Int = 0
+        var alive: Boolean = false
+        var chassis: BodyId = BodyId(0, 0)
+        var constraint: VehicleConstraint? = null
+        var stepListener: VehicleStepListener? = null
+        var tester: VehicleCollisionTester? = null
+        var controller: WheeledVehicleController? = null
+        var vehicle: JoltVehicle? = null
+        var input: JoltVehicleInput = JoltVehicleInput.IDLE
     }
 
     private data class FilterKey(val layer: Int, val mask: Int)

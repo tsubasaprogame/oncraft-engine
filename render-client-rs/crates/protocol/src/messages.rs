@@ -98,6 +98,121 @@ pub struct RenderOrigin {
     pub z: f64,
 }
 
+/// 3D vector in world/render units. `f64` for positions keeps a 16 km scene
+/// exact until the floating origin has been subtracted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderVector3 {
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    #[serde(default)]
+    pub z: f64,
+}
+
+/// sRGB colour, channels in `0..1`. Alpha is kept but the baseline PBR path is
+/// opaque.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderColor {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl Default for RenderColor {
+    fn default() -> Self {
+        Self {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        }
+    }
+}
+
+/// Primitive used by the client to draw a generic entity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderMeshKind {
+    #[default]
+    Box,
+    Sphere,
+    Capsule,
+}
+
+/// Generic non-space entity: car, track piece or prop.
+///
+/// `position` is world metres (`y` up); `rotation` is Euler radians. Every
+/// field except `id` has a safe default, and unknown JSON fields are ignored
+/// like the rest of the v1 contract.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderEntity {
+    pub id: String,
+    #[serde(default)]
+    pub mesh: RenderMeshKind,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default = "default_entity_scale")]
+    pub scale: RenderVector3,
+    #[serde(default)]
+    pub base_color: RenderColor,
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
+    #[serde(default)]
+    pub emissive: Option<RenderColor>,
+    #[serde(default)]
+    pub layer: Option<String>,
+}
+
+fn default_entity_scale() -> RenderVector3 {
+    RenderVector3 {
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+    }
+}
+
+fn default_roughness() -> f32 {
+    0.5
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderCameraMode {
+    #[default]
+    Orbit,
+    Chase,
+}
+
+/// Optional per-frame camera. `ORBIT` keeps the existing space behaviour;
+/// `CHASE` follows `target_id` with the supplied lens and offsets.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderCamera {
+    #[serde(default)]
+    pub mode: RenderCameraMode,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub distance: Option<f64>,
+    #[serde(default)]
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub yaw_offset: f32,
+    #[serde(default)]
+    pub pitch_offset: f32,
+    #[serde(default)]
+    pub fov: Option<f32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderModuleState {
@@ -434,6 +549,16 @@ pub struct RenderSnapshot {
     /// Absent in old v1 snapshots; the client then keeps legacy units.
     #[serde(default)]
     pub space_unit: Option<f64>,
+    /// Generic non-space entities (cars, tracks, props).
+    ///
+    /// Additive schema-v1 field: absent decodes as an empty list, and an empty
+    /// list serializes without the key. Binary schema v2 (protobuf) does not
+    /// know this channel yet, so a v2 round-trip drops it; JSON Lines keeps it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<RenderEntity>,
+    /// Optional per-frame camera. `None` is the existing ORBIT space camera.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<RenderCamera>,
 }
 
 fn default_schema_version() -> u32 {
@@ -462,6 +587,10 @@ fn snapshot_delta_type() -> RenderMessageType {
 
 /// Сообщение сервер → клиент. Дискриминатор `type` разбирается в
 /// [`crate::decode_server_line`], поэтому варианты не несут serde-тега.
+///
+/// Variants stay inline to mirror the wire DTOs; boxing the snapshot would
+/// change every caller without helping this short-lived message.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum RenderServerMessage {
     Snapshot(RenderSnapshot),

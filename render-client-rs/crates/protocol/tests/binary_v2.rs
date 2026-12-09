@@ -1,8 +1,9 @@
 //! Schema v2 binary codec, envelope conversion and cross-language fixture.
 
 use oncraft_protocol::messages::{
-    RenderCommandKind, RenderMessageType, RenderOrigin, RenderServerMessage, RenderShipDelta,
-    RenderSnapshot, RenderSnapshotDelta,
+    RenderCamera, RenderCameraMode, RenderColor, RenderCommandKind, RenderEntity, RenderMeshKind,
+    RenderMessageType, RenderOrigin, RenderServerMessage, RenderShipDelta, RenderSnapshot,
+    RenderSnapshotDelta, RenderVector3,
 };
 use oncraft_protocol::v2;
 use oncraft_protocol::{
@@ -38,6 +39,62 @@ fn snapshot_from(envelope: &v2::RenderEnvelope) -> RenderSnapshot {
         EnvelopePayload::Snapshot(snapshot) => snapshot,
         other => panic!("expected snapshot, got {other:?}"),
     }
+}
+
+#[test]
+fn binary_v2_drops_entities_and_camera_until_the_proto_schema_learns_them() {
+    let mut snapshot = fixture_snapshot();
+    snapshot.entities = vec![RenderEntity {
+        id: "car".to_string(),
+        mesh: RenderMeshKind::Box,
+        position: RenderVector3 {
+            x: 16_000.0,
+            y: 0.5,
+            z: -80.0,
+        },
+        rotation: RenderVector3 {
+            x: 0.0,
+            y: 0.5,
+            z: 0.0,
+        },
+        scale: RenderVector3 {
+            x: 3.0,
+            y: 1.2,
+            z: 6.0,
+        },
+        base_color: RenderColor {
+            r: 0.8,
+            g: 0.1,
+            b: 0.05,
+            a: 1.0,
+        },
+        metallic: 0.55,
+        roughness: 0.28,
+        emissive: None,
+        layer: Some("cars".to_string()),
+    }];
+    snapshot.camera = Some(RenderCamera {
+        mode: RenderCameraMode::Chase,
+        target_id: Some("car".to_string()),
+        distance: Some(12.0),
+        height: Some(4.0),
+        yaw_offset: 0.0,
+        pitch_offset: 0.0,
+        fov: None,
+    });
+
+    let envelope = envelope_from_server_message(&RenderServerMessage::Snapshot(snapshot.clone()))
+        .expect("v1 snapshot converts to v2");
+    let restored = snapshot_from(&envelope);
+
+    // The v1 JSON channel carries the fields...
+    assert_eq!(1, snapshot.entities.len());
+    assert!(snapshot.camera.is_some());
+    // ...but the committed protobuf message does not; the round-trip is lossy
+    // by design until a separate v2 schema change adds the channel.
+    assert!(restored.entities.is_empty());
+    assert!(restored.camera.is_none());
+    assert_eq!(snapshot.schema_version, restored.schema_version);
 }
 
 #[test]

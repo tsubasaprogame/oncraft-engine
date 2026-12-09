@@ -7,6 +7,36 @@ import kotlin.test.assertIs
 
 class RenderJsonTest {
     @Test
+    fun `render origin and space unit round trip additively`() {
+        val withWorldUnits = RenderSnapshot(
+            sequence = 9,
+            tick = 1,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            renderOrigin = RenderOrigin(15_900.0, 4.0, -8.0),
+            spaceUnit = 10.0,
+        )
+        val restored = RenderJson.decodeServerMessage(RenderJson.encode(withWorldUnits))
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(withWorldUnits, restored)
+        assertEquals(RENDER_SCHEMA_VERSION, restored.schemaVersion)
+        assertEquals(RenderOrigin(15_900.0, 4.0, -8.0), restored.renderOrigin)
+        assertEquals(10.0, restored.spaceUnit)
+
+        // Старый снапшот без новых полей должен декодироваться с defaults.
+        val old = """
+            {"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+             "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[]}
+        """.trimIndent()
+        val legacy = RenderJson.decodeServerMessage(old)
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(null, legacy.renderOrigin)
+        assertEquals(null, legacy.spaceUnit)
+    }
+
+    @Test
     fun `snapshot survives json round trip`() {
         // Arrange
         val snapshot = RenderSnapshot(
@@ -536,6 +566,102 @@ class RenderJsonTest {
         assertEquals(null, oldOffer.interaction?.market?.offers?.single()?.stock)
         assertEquals(0, oldOffer.interaction?.market?.offers?.single()?.sellPrice)
         assertEquals(emptyList(), oldOffer.interaction?.market?.offers?.single()?.sellableInstanceIds)
+    }
+
+    @Test
+    fun `generic entities and chase camera survive schema one json round trip`() {
+        val car = RenderEntity(
+            id = "car-2",
+            mesh = RenderMeshKind.BOX,
+            position = RenderVector3(16_000.0015, 0.75, -80.0),
+            rotation = RenderVector3(0.0, 0.5, 0.0),
+            scale = RenderVector3(3.0, 1.2, 6.0),
+            baseColor = RenderColor(0.8f, 0.1f, 0.05f, 1f),
+            metallic = 0.55f,
+            roughness = 0.28f,
+            layer = "cars",
+        )
+        val prop = RenderEntity(
+            id = "prop-1",
+            mesh = RenderMeshKind.CAPSULE,
+            position = RenderVector3(0.0, 8.0, 4.0),
+            scale = RenderVector3(1.0, 2.0, 1.0),
+            emissive = RenderColor(0.1f, 0.8f, 1.0f, 1f),
+        )
+        val camera = RenderCamera(
+            mode = RenderCameraMode.CHASE,
+            targetId = "car-2",
+            distance = 12.0,
+            height = 4.0,
+            yawOffset = 0.1f,
+            pitchOffset = -0.15f,
+            fov = 1.0f,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 21,
+            tick = 500,
+            systemId = "race",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            entities = listOf(car, prop),
+            camera = camera,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        val restored = RenderJson.decodeServerMessage(encoded)
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(RENDER_SCHEMA_VERSION, restored.schemaVersion)
+        assertEquals(RenderMeshKind.CAPSULE, restored.entities[1].mesh)
+        assertEquals(RenderCameraMode.CHASE, restored.camera?.mode)
+        assertEquals("car-2", restored.camera?.targetId)
+        assertEquals(16_000.0015, restored.entities[0].position.x)
+    }
+
+    @Test
+    fun `entities and camera are additive schema one fields`() {
+        val snapshot = RenderSnapshot(
+            sequence = 22,
+            tick = 0,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertEquals(false, encoded.contains("\"entities\""))
+        assertEquals(false, encoded.contains("\"camera\""))
+
+        // Старый снапшот без канала декодируется в пустой список и null.
+        val legacy = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+                 "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[]}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(emptyList(), legacy.entities)
+        assertEquals(null, legacy.camera)
+    }
+
+    @Test
+    fun `unknown entity fields are ignored by jackson`() {
+        val json = """
+            {"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+             "systemId":"race","worldPhase":"PLANNING","ships":[],"bodies":[],
+             "entities":[{"id":"car","mesh":"SPHERE","position":{"x":1.0,"y":2.0,"z":3.0},
+             "futureField":42}],"camera":{"mode":"CHASE","targetId":"car","futureLens":1.4}}
+        """.trimIndent()
+
+        val restored = RenderJson.decodeServerMessage(json)
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals("car", restored.entities.single().id)
+        assertEquals(RenderMeshKind.SPHERE, restored.entities.single().mesh)
+        assertEquals(RenderCameraMode.CHASE, restored.camera?.mode)
     }
 
     @Test

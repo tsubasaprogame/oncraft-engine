@@ -100,6 +100,12 @@ impl WorldPosition {
         [self.x, self.y, self.z]
     }
 
+    /// Convenience `f32` view for camera math. Do not use it for positions
+    /// that still need the floating-origin subtraction.
+    pub fn to_vec3(self) -> Vec3 {
+        Vec3::new(self.x as f32, self.y as f32, self.z as f32)
+    }
+
     /// Checked addition. Prefer this over bare `+` on untrusted input.
     pub fn checked_add(self, other: Self) -> Result<Self, WorldUnitsError> {
         Self::new(self.x + other.x, self.y + other.y, self.z + other.z)

@@ -53,6 +53,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR |
 | Anti-aliasing | FXAA and camera-only TAA with history, neighborhood clamp and reset rules |
 | Motion | Opt-in depth prepass and per-object PBR motion vectors feeding TAA |
+| Generic entities | Additive `RenderEntity` BOX/SPHERE/CAPSULE channel with ORBIT/CHASE camera for non-space scenes |
 | World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
 | Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
 | Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers |
@@ -69,6 +70,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   - Deterministic on the same binary/platform/build/worker count; bit-exact
     results across platforms are not promised.
   - Character controllers, vehicles, joints and soft bodies are follow-up work.
+- `physics-jolt` race foundation — Jolt `VehicleConstraint` +
+  `WheeledVehicleController`, chassis/wheel setup, throttle/steer/brake,
+  track boundaries/obstacles, checkpoint order, lap progress and a deterministic
+  fixed-step `RaceSimulation`.
 
 ### Assets
 

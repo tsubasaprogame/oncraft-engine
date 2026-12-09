@@ -65,6 +65,61 @@ fn drop_null_keys(value: Value) -> Value {
 }
 
 #[test]
+fn generic_entities_and_camera_are_additive_schema_one_fields() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":31,"tick":7,
+        "systemId":"race","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "entities":[
+            {"id":"car-2","mesh":"BOX","position":{"x":16000.0015,"y":0.75,"z":-80.0},
+             "rotation":{"x":0.0,"y":0.5,"z":0.0},"scale":{"x":3.0,"y":1.2,"z":6.0},
+             "baseColor":{"r":0.8,"g":0.1,"b":0.05,"a":1.0},
+             "metallic":0.55,"roughness":0.28,"layer":"cars","futureField":42},
+            {"id":"prop-1","mesh":"CAPSULE","position":{"x":0.0,"y":8.0,"z":4.0},
+             "emissive":{"r":0.1,"g":0.8,"b":1.0,"a":1.0}}
+        ],
+        "camera":{"mode":"CHASE","targetId":"car-2","distance":12.0,"height":4.0,
+                  "yawOffset":0.1,"pitchOffset":-0.15,"fov":1.0,"futureLens":1.4}
+    }"#;
+    let message = decode_server_line(line).unwrap();
+    let RenderServerMessage::Snapshot(snapshot) = message else {
+        panic!("fixture must decode as SNAPSHOT");
+    };
+
+    assert_eq!(snapshot.entities.len(), 2);
+    let car = &snapshot.entities[0];
+    assert_eq!("car-2", car.id);
+    assert_eq!(car.mesh, oncraft_protocol::RenderMeshKind::Box);
+    assert_eq!(car.position.x, 16_000.001_5);
+    assert_eq!(car.scale.z, 6.0);
+    assert_eq!(car.base_color.r, 0.8);
+    assert_eq!(car.layer.as_deref(), Some("cars"));
+    assert!(car.emissive.is_none());
+    assert_eq!(
+        snapshot.entities[1].mesh,
+        oncraft_protocol::RenderMeshKind::Capsule
+    );
+
+    let camera = snapshot.camera.as_ref().expect("camera");
+    assert_eq!(camera.mode, oncraft_protocol::RenderCameraMode::Chase);
+    assert_eq!(camera.target_id.as_deref(), Some("car-2"));
+    assert_eq!(camera.distance, Some(12.0));
+    assert_eq!(camera.fov, Some(1.0));
+
+    // The fixture has no entities/camera and must keep decoding as empty/None.
+    let plain = fixture("snapshot-v1.json");
+    let RenderServerMessage::Snapshot(plain) = decode_server_line(&plain).unwrap() else {
+        panic!("fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.entities.is_empty());
+    assert!(plain.camera.is_none());
+
+    // The additive channel never appears when empty.
+    let encoded = serde_json::to_string(&plain).unwrap();
+    assert!(!encoded.contains("\"entities\""));
+    assert!(!encoded.contains("\"camera\""));
+}
+
+#[test]
 fn command_fixture_round_trips() {
     let line = fixture("command-v1.json");
     let command = decode_command_line(&line).unwrap();

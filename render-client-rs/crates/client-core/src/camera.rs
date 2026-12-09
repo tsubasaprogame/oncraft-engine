@@ -631,6 +631,132 @@ impl OrbitCamera {
 pub const MIN_ZOOM: f32 = BASE_CAMERA_DISTANCE / MAX_CAMERA_DISTANCE;
 pub const MAX_ZOOM: f32 = BASE_CAMERA_DISTANCE / MIN_CAMERA_DISTANCE;
 
+/// Дистанция CHASE-камеры по умолчанию, метры.
+pub const DEFAULT_CHASE_DISTANCE: f64 = 12.0;
+/// Высота CHASE-камеры по умолчанию над целью, метры.
+pub const DEFAULT_CHASE_HEIGHT: f64 = 4.0;
+
+/// Параметры следящей камеры для не space-сцен.
+///
+/// Камера ставится за целью по её yaw и смотрит точно в позицию цели. Решение
+/// немедленное (без сглаживания): кадр — чистая функция входа, поэтому его
+/// можно сравнивать в тестах и между запусками.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChaseCameraSpec {
+    /// Горизонтальная дистанция до цели, метры.
+    pub distance: f64,
+    /// Высота над целью, метры.
+    pub height: f64,
+    /// Базовый yaw (обычно поворот цели) плюс смещение, радианы.
+    pub yaw: f64,
+    /// Наклон: положительный поднимает камеру над плоскостью высоты.
+    pub pitch: f64,
+    pub fov_y_radians: f32,
+    pub view_width: f32,
+    pub view_height: f32,
+}
+
+impl ChaseCameraSpec {
+    /// Спецификация с детерминированными default-ами.
+    pub fn new(yaw: f64) -> Self {
+        Self {
+            distance: DEFAULT_CHASE_DISTANCE,
+            height: DEFAULT_CHASE_HEIGHT,
+            yaw,
+            pitch: 0.0,
+            fov_y_radians: CAMERA_FOV_Y,
+            view_width: 1920.0,
+            view_height: 1080.0,
+        }
+    }
+
+    /// Заполнить необязательные поля камеры, не подменяя отсутствующие
+    /// значения нулями.
+    pub fn with_optional(
+        mut self,
+        distance: Option<f64>,
+        height: Option<f64>,
+        yaw_offset: f32,
+        pitch_offset: f32,
+        fov: Option<f32>,
+    ) -> Self {
+        if let Some(distance) = distance.filter(|value| value.is_finite() && *value > 0.0) {
+            self.distance = distance;
+        }
+        if let Some(height) = height.filter(|value| value.is_finite()) {
+            self.height = height;
+        }
+        if yaw_offset.is_finite() {
+            self.yaw += f64::from(yaw_offset);
+        }
+        if pitch_offset.is_finite() {
+            self.pitch += f64::from(pitch_offset);
+        }
+        if let Some(fov) = fov.filter(|value| value.is_finite() && *value > 0.0) {
+            self.fov_y_radians = fov;
+        }
+        self
+    }
+
+    /// Мировая позиция глаза до вычитания render origin.
+    pub fn eye_world(&self, target: WorldPosition) -> WorldPosition {
+        let horizontal = self.distance * self.pitch.cos();
+        WorldPosition {
+            x: target.x + self.yaw.sin() * horizontal,
+            y: target.y + self.height + self.distance * self.pitch.sin(),
+            z: target.z + self.yaw.cos() * horizontal,
+        }
+    }
+}
+
+/// Построить camera-relative кадр CHASE-камеры.
+///
+/// Вычитание render origin выполняется в `f64`; в `f32` попадает только
+/// небольшой относительный вектор. Поэтому цель на 16 км не дёргается.
+pub fn chase_camera_frame(
+    origin: RenderOrigin,
+    target: WorldPosition,
+    spec: &ChaseCameraSpec,
+) -> Result<CameraFrame, CameraFrameError> {
+    if !target.is_finite() {
+        return Err(CameraFrameError::NonFiniteEye);
+    }
+    let eye_world = spec.eye_world(target);
+    let eye = origin.relative_f32(eye_world);
+    let target_relative = origin.relative_f32(target);
+    CameraFrame::from_look_at(
+        eye,
+        target_relative,
+        spec.fov_y_radians,
+        CAMERA_NEAR,
+        CAMERA_FAR,
+        spec.view_width,
+        spec.view_height,
+    )
+    .map(|frame| frame.with_render_origin(origin))
+}
+
+/// Build a camera frame from the legacy orbit [`CameraView`].
+///
+/// Used as the deterministic fallback when a snapshot carries entities but no
+/// `CHASE` camera: the image stays on the existing space camera instead of
+/// inventing a second view. Entity scenes should send `CHASE` explicitly.
+pub fn orbit_camera_frame(
+    camera: &CameraView,
+    view_width: f32,
+    view_height: f32,
+) -> Result<CameraFrame, CameraFrameError> {
+    CameraFrame::from_look_at(
+        camera.eye(),
+        camera.target(),
+        CAMERA_FOV_Y,
+        CAMERA_NEAR,
+        CAMERA_FAR,
+        view_width,
+        view_height,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -833,6 +959,90 @@ mod tests {
         assert_eq!(frame.eye, lod.position);
         assert_eq!(frame.fov_y_radians, lod.fov_y_radians);
         assert_eq!(frame.view_height, lod.viewport_height);
+    }
+
+    #[test]
+    fn chase_camera_follows_the_target_from_distance_and_height() {
+        let origin = RenderOrigin::ZERO;
+        let target = WorldPosition::new(10.0, 1.0, -4.0).unwrap();
+        let spec = ChaseCameraSpec::new(0.0);
+        let frame = chase_camera_frame(origin, target, &spec).expect("chase frame");
+
+        let eye = spec.eye_world(target);
+        assert!((eye.x - 10.0).abs() < 1e-9);
+        assert!((eye.y - 5.0).abs() < 1e-9, "height 4 above y=1");
+        assert!((eye.z - (-4.0 + DEFAULT_CHASE_DISTANCE)).abs() < 1e-9);
+
+        // The camera looks exactly at the target.
+        let expected_forward = (target.to_vec3() - eye.to_vec3()).normalize();
+        assert!((frame.forward - expected_forward).length() < 1e-5);
+        assert!(frame.validate().is_ok());
+    }
+
+    #[test]
+    fn chase_camera_immediately_follows_a_moving_target() {
+        let origin = RenderOrigin::ZERO;
+        let spec = ChaseCameraSpec::new(0.0);
+        let first =
+            chase_camera_frame(origin, WorldPosition::new(0.0, 0.0, 0.0).unwrap(), &spec).unwrap();
+        let second =
+            chase_camera_frame(origin, WorldPosition::new(0.0, 0.0, -100.0).unwrap(), &spec)
+                .unwrap();
+
+        assert!((first.eye.z - second.eye.z).abs() > 99.0);
+        assert!((first.forward - second.forward).length() < 1e-5);
+    }
+
+    #[test]
+    fn chase_camera_is_stable_at_sixteen_km_with_a_rebased_origin() {
+        let target = WorldPosition::new(16_000.0, 1.0, -80.0).unwrap();
+        let origin = RenderOrigin::new(16_000.0, 0.0, -80.0).unwrap();
+        let spec = ChaseCameraSpec::new(0.0);
+        let frame = chase_camera_frame(origin, target, &spec).expect("chase frame");
+
+        // Only the camera offset remains relative; the 16 km absolute values
+        // were subtracted in f64 before the f32 cast.
+        assert!(frame.eye.length() < 100.0, "{:?}", frame.eye);
+        assert!(frame.eye.is_finite() && frame.view_proj.is_finite());
+        let expected_forward = (Vec3::new(0.0, 1.0, 0.0) - frame.eye).normalize();
+        assert!((frame.forward - expected_forward).length() < 1e-5);
+    }
+
+    #[test]
+    fn chase_camera_offsets_are_optional_and_ignored_when_invalid() {
+        let origin = RenderOrigin::ZERO;
+        let target = WorldPosition::new(0.0, 0.0, 0.0).unwrap();
+        let base = ChaseCameraSpec::new(0.3);
+        let tuned = base.with_optional(Some(20.0), Some(7.0), 0.2, -0.1, Some(0.9));
+
+        assert_eq!(20.0, tuned.distance);
+        assert_eq!(7.0, tuned.height);
+        assert!((tuned.yaw - 0.5).abs() < 1e-6);
+        assert!((tuned.pitch + 0.1).abs() < 1e-6);
+        assert_eq!(0.9, tuned.fov_y_radians);
+
+        let fallback = base.with_optional(Some(f64::NAN), Some(f64::INFINITY), 0.2, 0.0, None);
+        assert_eq!(DEFAULT_CHASE_DISTANCE, fallback.distance);
+        assert_eq!(DEFAULT_CHASE_HEIGHT, fallback.height);
+
+        let frame = chase_camera_frame(origin, target, &fallback).expect("valid frame");
+        assert!(frame.validate().is_ok());
+        assert_eq!(
+            Err(CameraFrameError::NonFiniteEye),
+            chase_camera_frame(
+                origin,
+                WorldPosition {
+                    x: f64::NAN,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                &spec_target(),
+            )
+        );
+    }
+
+    fn spec_target() -> ChaseCameraSpec {
+        ChaseCameraSpec::new(0.0)
     }
 
     #[test]

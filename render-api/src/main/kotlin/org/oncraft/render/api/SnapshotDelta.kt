@@ -69,6 +69,11 @@ class SnapshotDeltaBuilder(
 
         if (base.systemId != current.systemId) return null
         if (base.worldPhase != current.worldPhase) return null
+        // Сущности и камера приходят только полным снапшотом: дельта не несёт
+        // этого канала. Любое изменение обязано поднять полный кадр, иначе
+        // клиент навсегда покажет устаревшую сцену.
+        if (base.entities != current.entities) return null
+        if (base.camera != current.camera) return null
         // Полный снапшот с тем же sequence — повтор; дельты не будет.
         if (base.sequence == current.sequence) return null
 

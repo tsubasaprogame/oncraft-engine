@@ -29,6 +29,14 @@ data class Quat(
         return Quat(x / length, y / length, z / length, w / length)
     }
 
+    /** Rotates [vector] by this (unit) quaternion. */
+    fun rotate(vector: Vec3): Vec3 {
+        val unit = normalized()
+        val axis = Vec3(unit.x, unit.y, unit.z)
+        val twiceCross = axis.cross(vector) * 2f
+        return vector + twiceCross * unit.w + axis.cross(twiceCross)
+    }
+
     companion object {
         val IDENTITY = Quat(0f, 0f, 0f, 1f)
     }

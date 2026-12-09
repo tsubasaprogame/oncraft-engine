@@ -11,6 +11,11 @@ data class JoltBodyDef(
     val linearDamping: Float = 0f,
     val angularDamping: Float = 0f,
     val allowSleeping: Boolean = true,
+    /**
+     * Optional mass in kilograms. Jolt normally derives mass from the shape density; when this
+     * is set the shape's inertia tensor is scaled to the requested mass.
+     */
+    val mass: Float? = null,
 ) {
     init {
         require(linearDamping.isFinite() && linearDamping >= 0f) {
@@ -21,6 +26,9 @@ data class JoltBodyDef(
         }
         require(!ccd || type == JoltBodyType.DYNAMIC) {
             "Continuous collision detection is only meaningful for dynamic bodies"
+        }
+        require(mass == null || (mass.isFinite() && mass > 0f)) {
+            "Body mass must be finite and positive when specified"
         }
     }
 }

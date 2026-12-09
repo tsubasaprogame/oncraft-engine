@@ -4,6 +4,14 @@
 //! and included directly from `render-schema/generated/rust`. They are not
 //! forked or edited here; upgrade prost/pbjson and the generated files
 //! together.
+//!
+//! ## Entities and camera are JSON schema-v1 only
+//!
+//! `RenderSnapshot.entities` and `RenderSnapshot.camera` are additive schema-v1
+//! JSON fields. The v2 protobuf message does not contain them yet, so binary
+//! transport silently drops the channel during DTO ↔ proto conversion. Entity
+//! scenes must use JSON Lines (the bridge default) until the v2 schema is
+//! extended in a separate change.
 
 #[allow(clippy::all, warnings)]
 mod generated {

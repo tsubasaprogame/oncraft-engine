@@ -577,6 +577,8 @@ fn snapshot(
         r#type: oncraft_protocol::RenderMessageType::Snapshot,
         render_origin: None,
         space_unit: None,
+        entities: Vec::new(),
+        camera: None,
     }
 }
 

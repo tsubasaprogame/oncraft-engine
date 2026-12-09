@@ -40,6 +40,79 @@ data class RenderPoint(val x: Float, val y: Float)
  */
 data class RenderOrigin(val x: Double, val y: Double, val z: Double)
 
+/**
+ * Трёхмерный вектор в мировых единицах (`Double`, f64).
+ *
+ * Для позиций сущностей используется именно `Double`: вычитание render origin
+ * выполняется до перевода в `f32`, поэтому сцена на 16 км не теряет точность.
+ */
+data class RenderVector3(
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val z: Double = 0.0,
+)
+
+/** Цвет в sRGB, каналы `0..1`. Альфа сохраняется, но базовый PBR-путь непрозрачный. */
+data class RenderColor(
+    val r: Float = 1f,
+    val g: Float = 1f,
+    val b: Float = 1f,
+    val a: Float = 1f,
+)
+
+/** Примитив, которым клиент рисует сущность. */
+enum class RenderMeshKind { BOX, SPHERE, CAPSULE }
+
+/**
+ * Универсальная сущность сцены: машина, элемент трассы, пропс.
+ *
+ * Позиция и поворот заданы в мировых единицах (метрах, `y` вверх), поворот —
+ * углы Эйлера в радианах. Поле аддитивное: пустой список сериализуется так же,
+ * как его отсутствие в старых снапшотах.
+ */
+data class RenderEntity(
+    val id: String,
+    val mesh: RenderMeshKind = RenderMeshKind.BOX,
+    val position: RenderVector3 = RenderVector3(),
+    val rotation: RenderVector3 = RenderVector3(),
+    val scale: RenderVector3 = RenderVector3(1.0, 1.0, 1.0),
+    /** Базовый цвет в sRGB. */
+    val baseColor: RenderColor = RenderColor(),
+    val metallic: Float = 0f,
+    val roughness: Float = 0.5f,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val emissive: RenderColor? = null,
+    /** Необязательный слой/тег для игрового кода; рендер его не интерпретирует. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val layer: String? = null,
+)
+
+/** Режим камеры для не space-сцен. */
+enum class RenderCameraMode { ORBIT, CHASE }
+
+/**
+ * Необязательная камера кадра.
+ *
+ * `ORBIT` сохраняет прежнее поведение космической камеры. `CHASE` следует за
+ * сущностью [targetId]: `distance` и `height` — метры, `yawOffset`/`pitchOffset`
+ * добавляются к повороту цели, `fov` — вертикальный угол обзора в радианах.
+ * Все поля, кроме режима, необязательны; отсутствующие значения клиент
+ * подставляет детерминированными default-ами.
+ */
+data class RenderCamera(
+    val mode: RenderCameraMode = RenderCameraMode.ORBIT,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val targetId: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val distance: Double? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val height: Double? = null,
+    val yawOffset: Float = 0f,
+    val pitchOffset: Float = 0f,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val fov: Float? = null,
+)
+
 data class RenderModuleState(
     val slotIndex: Int,
     val moduleId: String,
@@ -276,10 +349,36 @@ data class RenderSnapshot(
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val star: RenderStar? = null,
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
+    /**
+     * Необязательный floating origin для camera-relative рендера космоса.
+     * Аддитивное поле schema v1: старые снапшоты декодируются с `null`.
+     */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val renderOrigin: RenderOrigin? = null,
+    /**
+     * Необязательный фиксированный коэффициент «метров на единицу карты»
+     * для космической сцены. `null` — легаси-единицы клиента.
+     */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val spaceUnit: Double? = null,
+    /**
+     * Универсальные сущности сцены (машины, трасса, пропсы).
+     *
+     * Аддитивное поле schema v1: пустой список не сериализуется, поэтому
+     * старые space-снапшоты остаются байт-в-байт прежними. Позиции — мировые
+     * метры; клиент вычитает `renderOrigin` до перевода в `f32`.
+     *
+     * Binary schema v2 (protobuf) пока не знает об этом поле и при
+     * перекодировании его теряет; JSON Lines schema v1 — полный канал.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val entities: List<RenderEntity> = emptyList(),
+    /**
+     * Необязательная камера кадра. `null` — прежняя ORBIT-камера, следящая
+     * за кораблём игрока. Поле аддитивное и не сериализуется при `null`.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val camera: RenderCamera? = null,
 ) : RenderServerMessage
 
 data class RenderCommand(

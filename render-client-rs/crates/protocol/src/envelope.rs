@@ -20,6 +20,11 @@ use crate::v2::{self, RenderEnvelope};
 use v2::render_envelope::Message as EnvelopeMessage;
 
 /// Decoded envelope payload, regardless of direction.
+///
+/// The variants intentionally stay inline so they mirror the v1 DTOs one to
+/// one; the enum is short-lived and boxing would only change call-site
+/// ergonomics.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum EnvelopePayload {
     Snapshot(RenderSnapshot),
