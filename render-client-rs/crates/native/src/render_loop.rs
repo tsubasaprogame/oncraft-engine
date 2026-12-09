@@ -143,8 +143,13 @@ fn entity_world_position(entity: &RenderEntity) -> WorldPosition {
 ///
 /// The target's yaw is the base; `yawOffset` and `pitchOffset` are additive.
 /// Immediate follow (no smoothing) keeps the frame a pure function of input.
+///
+/// Entity yaw points the model's local +Z forward, while [`ChaseCameraSpec`] places
+/// the eye along the yaw direction. Add half a turn so the camera sits *behind* the
+/// target instead of on its nose; otherwise W drives toward the viewer and A/D look
+/// mirrored.
 fn chase_spec(camera: &RenderCamera, target: &RenderEntity) -> ChaseCameraSpec {
-    ChaseCameraSpec::new(target.rotation.y).with_optional(
+    ChaseCameraSpec::new(target.rotation.y + std::f64::consts::PI).with_optional(
         camera.distance,
         camera.height,
         camera.yaw_offset,
@@ -552,6 +557,22 @@ mod tests {
                 draw.model.w_axis
             );
         }
+    }
+
+    #[test]
+    fn chase_camera_sits_behind_the_target_facing_direction() {
+        let state = entity_snapshot(RenderCameraMode::Chase);
+        let frame =
+            chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).expect("chase frame");
+
+        // The fixture car is at x=25, faces +X (yaw = pi/2), so its rear is at x=13.
+        assert!(
+            (frame.eye.x - 13.0).abs() < 1e-4,
+            "camera must be 12 m behind the car: {:?}",
+            frame.eye
+        );
+        assert!((frame.eye.z - 100.0).abs() < 1e-4, "{:?}", frame.eye);
+        assert!(frame.eye.x < 25.0, "camera landed in front of the car");
     }
 
     #[test]
