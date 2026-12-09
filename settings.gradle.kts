@@ -2,6 +2,8 @@ rootProject.name = "oncraft-engine"
 
 include(":core")
 include(":physics")
+// Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
+include(":physics-jolt")
 include(":entity-model")
 include(":template-model")
 include(":item-model")
