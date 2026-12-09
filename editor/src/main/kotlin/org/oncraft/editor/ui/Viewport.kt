@@ -1,11 +1,14 @@
 package org.oncraft.editor.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +22,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -30,6 +40,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -39,19 +53,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import org.oncraft.editor.data.EditorConnectionState
 import org.oncraft.editor.data.EditorSourceMode
 import org.oncraft.editor.data.EditorSourceStatus
 import org.oncraft.editor.model.CameraMode
 import org.oncraft.editor.model.EditorScene
 import org.oncraft.editor.model.ViewportTool
+import org.oncraft.editor.preview.PreviewCamera
+import org.oncraft.editor.preview.PreviewController
+import org.oncraft.editor.preview.PreviewState
+import org.oncraft.editor.preview.ScenePreviewRenderer
 import org.oncraft.editor.state.EditorUiState
+import org.oncraft.scene.model.SceneDocument
 
 @Composable
 fun ViewportPanel(
     scene: EditorScene,
     state: EditorUiState,
     sourceStatus: EditorSourceStatus,
+    previewRenderer: ScenePreviewRenderer,
     modifier: Modifier = Modifier,
 ) {
     val colors = editorColors
@@ -63,22 +84,31 @@ fun ViewportPanel(
                 .fillMaxWidth()
                 .background(colors.bg)
                 .testTag("viewport")
-                .semantics { contentDescription = "static terrain preview" },
+                .semantics { contentDescription = "scene viewport" },
         ) {
-            TerrainPreview(
-                mode = state.cameraMode,
-                grid = state.gridOverlay,
-                gizmos = state.gizmoOverlay,
-                modifier = Modifier.fillMaxSize().testTag("viewport-preview"),
-            )
-            Text(
-                "STATIC PREVIEW",
-                color = colors.ink.copy(alpha = 0.16f),
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 6.sp,
-                modifier = Modifier.align(Alignment.Center).padding(bottom = 26.dp),
-            )
+            if (sourceStatus.mode == EditorSourceMode.SCENE) {
+                ScenePreviewViewport(
+                    document = state.editSession?.document,
+                    revision = state.editRevision,
+                    renderer = previewRenderer,
+                    modifier = Modifier.fillMaxSize().testTag("viewport-preview"),
+                )
+            } else {
+                TerrainPreview(
+                    mode = state.cameraMode,
+                    grid = state.gridOverlay,
+                    gizmos = state.gizmoOverlay,
+                    modifier = Modifier.fillMaxSize().testTag("viewport-preview"),
+                )
+                Text(
+                    "STATIC PREVIEW",
+                    color = colors.ink.copy(alpha = 0.16f),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 6.sp,
+                    modifier = Modifier.align(Alignment.Center).padding(bottom = 26.dp),
+                )
+            }
             if (sourceStatus.mode == EditorSourceMode.LIVE) {
                 LiveSnapshotOverlay(
                     scene = scene,
@@ -472,19 +502,186 @@ private fun ViewportBadge(status: EditorSourceStatus, modifier: Modifier = Modif
         Text(
             when (status.mode) {
                 EditorSourceMode.DEMO -> "Viewport: static terrain preview"
-                EditorSourceMode.SCENE -> "Viewport: scene document preview"
+                EditorSourceMode.SCENE -> "Viewport: rendered scene preview"
                 EditorSourceMode.LIVE -> "Viewport: live snapshot overlay"
             },
             color = colors.ink,
             fontSize = 8.sp,
         )
         Text(
-            if (status.mode == EditorSourceMode.DEMO) "bridge not attached" else "no GPU surface",
+            when (status.mode) {
+                EditorSourceMode.DEMO -> "bridge not attached"
+                EditorSourceMode.SCENE -> "headless preview process"
+                EditorSourceMode.LIVE -> "no GPU surface"
+            },
             color = colors.faint,
             fontSize = 7.5.sp,
         )
     }
 }
+
+@Composable
+private fun ScenePreviewViewport(
+    document: SceneDocument?,
+    revision: Long,
+    renderer: ScenePreviewRenderer,
+    modifier: Modifier = Modifier,
+) {
+    val colors = editorColors
+    val controller = remember(renderer) { PreviewController(renderer) }
+    DisposableEffect(controller) {
+        onDispose { controller.close() }
+    }
+    val previewState by controller.state.collectAsState()
+    var camera by remember { mutableStateOf(PreviewCamera.DEFAULT) }
+
+    BoxWithConstraints(modifier.background(colors.bg)) {
+        val density = LocalDensity.current
+        val renderWidth = with(density) { maxWidth.roundToPx() }
+            .coerceIn(MIN_PREVIEW_SIZE_PX, MAX_PREVIEW_SIZE_PX)
+        val renderHeight = with(density) { maxHeight.roundToPx() }
+            .coerceIn(MIN_PREVIEW_SIZE_PX, MAX_PREVIEW_SIZE_PX)
+
+        fun requestRender(next: PreviewCamera) {
+            if (document == null) {
+                controller.clear()
+            } else {
+                controller.request(document, next, renderWidth, renderHeight)
+            }
+        }
+
+        LaunchedEffect(document, revision, renderWidth, renderHeight) {
+            requestRender(camera)
+        }
+
+        (previewState as? PreviewState.Ready)?.let { ready ->
+            Image(
+                bitmap = ready.image.bitmap,
+                contentDescription = "rendered scene preview",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().testTag("viewport-preview-image"),
+            )
+        }
+
+        // Drag orbits the camera visually; the render is requested on release so
+        // mouse movement never spawns one process per pixel. The wheel zooms and
+        // relies on the controller debounce for repeated ticks.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .testTag("viewport-orbit")
+                .pointerInput(document, renderWidth, renderHeight) {
+                    detectDragGestures(
+                        onDrag = { change, drag ->
+                            change.consume()
+                            camera = camera.orbit(
+                                deltaYawDeg = drag.x * PreviewCamera.DRAG_DEGREES_PER_PIXEL,
+                                deltaPitchDeg = -drag.y * PreviewCamera.DRAG_DEGREES_PER_PIXEL,
+                            )
+                        },
+                        onDragEnd = { requestRender(camera) },
+                    )
+                }
+                .pointerInput(document, renderWidth, renderHeight) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type != PointerEventType.Scroll) continue
+                            val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                            if (delta == 0f) continue
+                            camera = camera.zoomBy(if (delta > 0f) WHEEL_ZOOM_OUT else WHEEL_ZOOM_IN)
+                            requestRender(camera)
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                },
+        )
+
+        val (statusLabel, statusTone) = when {
+            document == null -> "NO SCENE DOCUMENT" to colors.warn
+            previewState is PreviewState.Rendering -> "RENDERING" to colors.accent2
+            previewState is PreviewState.Ready -> "PREVIEW READY" to colors.ok
+            previewState is PreviewState.Unavailable -> "PREVIEW UNAVAILABLE" to colors.warn
+            else -> "PREVIEW IDLE" to colors.faint
+        }
+        Column(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 12.dp, top = 76.dp)
+                .background(colors.panel.copy(alpha = 0.86f))
+                .border(1.dp, colors.lineSoft)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .testTag("preview-status"),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                StatusDot(statusTone)
+                Text(statusLabel, color = statusTone, fontSize = 7.sp, letterSpacing = 0.7.sp)
+            }
+            Text(
+                cameraSummary(camera),
+                color = colors.faint,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 7.5.sp,
+                modifier = Modifier.testTag("preview-camera"),
+            )
+        }
+
+        val errorReason = when (val current = previewState) {
+            is PreviewState.Unavailable -> current.reason
+            else -> if (document == null) {
+                "no scene document loaded — open a scene file to preview"
+            } else {
+                null
+            }
+        }
+        if (errorReason != null) {
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+                    .background(colors.panel.copy(alpha = 0.94f))
+                    .border(1.dp, colors.warn.copy(alpha = 0.45f))
+                    .padding(14.dp)
+                    .testTag("preview-error"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    "PREVIEW UNAVAILABLE",
+                    color = colors.warn,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.4.sp,
+                )
+                Text(
+                    errorReason,
+                    color = colors.ink,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 8.5.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Text(
+                    "read-only preview — the editor stays usable",
+                    color = colors.faint,
+                    fontSize = 7.5.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun cameraSummary(camera: PreviewCamera): String = String.format(
+    Locale.US,
+    "yaw %.0f° · pitch %.0f° · %.0f m",
+    camera.yawDeg,
+    camera.pitchDeg,
+    camera.distance,
+)
+
+private const val MIN_PREVIEW_SIZE_PX = 32
+private const val MAX_PREVIEW_SIZE_PX = 1920
+private const val WHEEL_ZOOM_IN = 0.9f
+private const val WHEEL_ZOOM_OUT = 1.1f
 
 private fun toolGlyph(tool: ViewportTool): Glyph = when (tool) {
     ViewportTool.SELECT -> Glyph.SELECT

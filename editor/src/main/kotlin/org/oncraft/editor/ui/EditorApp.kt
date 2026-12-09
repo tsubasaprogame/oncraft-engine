@@ -45,6 +45,8 @@ import org.oncraft.editor.data.SceneDocumentEditorSource
 import org.oncraft.editor.data.SceneDocumentMapper
 import org.oncraft.editor.edit.SceneEditSession
 import org.oncraft.editor.model.EditorScene
+import org.oncraft.editor.preview.ProcessScenePreviewRenderer
+import org.oncraft.editor.preview.ScenePreviewRenderer
 import org.oncraft.editor.state.EditorUiState
 
 /**
@@ -62,6 +64,7 @@ fun EditorApp(
     liveSource: EditorSceneSource? = null,
     sceneSource: EditorSceneSource? = null,
     initialMode: EditorSourceMode = if (initialScene.demo) EditorSourceMode.DEMO else EditorSourceMode.LIVE,
+    previewRenderer: ScenePreviewRenderer? = null,
 ) {
     val catalog = remember(sceneCatalog, initialScene) {
         (listOf(initialScene) + sceneCatalog).distinctBy { it.id }
@@ -98,6 +101,11 @@ fun EditorApp(
     }
     val sceneDocumentMapper = remember { SceneDocumentMapper() }
     val prefabLibrary = remember { BundledPrefabs.load() }
+    // Constructing the process renderer starts nothing; the preview process is
+    // only spawned for a SCENE request from the viewport.
+    val resolvedPreviewRenderer = remember(previewRenderer) {
+        previewRenderer ?: ProcessScenePreviewRenderer()
+    }
     val placeholderScene = remember(initialScene) {
         EditorScenes.unboundScene.copy(
             id = "scene-unbound",
@@ -279,6 +287,7 @@ fun EditorApp(
                     scene = state.scene,
                     state = state,
                     sourceStatus = sourceStatus,
+                    previewRenderer = resolvedPreviewRenderer,
                     modifier = Modifier.weight(1f),
                 )
                 Box(Modifier.width(1.dp).fillMaxHeight().background(editorColors.line))
