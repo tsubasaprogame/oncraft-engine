@@ -5,7 +5,8 @@
 //! one instanced draw call for the whole frame. Vegetation also casts an
 //! alpha-tested silhouette into the existing terrain CSM layers and samples
 //! that same map at group 1; there are no second shadow maps or lights. There
-//! are no normal-map textures, IBL samples, GPU culling or indirect draw; leaf
+//! are no normal-map textures, IBL samples, GPU culling or indirect draw; the
+//! deterministic frustum cull and the distance LOD run on the CPU, and leaf
 //! lighting detail is a cheap shader-side normal tilt.
 //!
 //! ## Placement
@@ -39,6 +40,17 @@
 //! size and density, mid cards shrink toward `far_scale` and are thinned by
 //! `mid_density_scale`, and far cards beyond `max_distance` are skipped. This
 //! runs on the CPU and needs no GPU culling or indirect draw.
+//!
+//! Since frustum culling runs before the instance budget, off-screen tufts
+//! never consume slots, with one deliberate exception: tufts within
+//! [`VegetationSettings::shadow_caster_distance`] stay in the list even when
+//! the colour frustum rejects them, because the same nearest-first prefix is
+//! drawn into the shared CSM and a tuft just outside the view can still cast a
+//! visible shadow. The cull uses the terrain frame's frustum
+//! ([`crate::culling::Frustum`]) and a per-tuft card sphere padded for the
+//! shader's lean and wind sway; the surviving list keeps the same nearest-first
+//! order, sizes and card appearance. Counters are exposed through
+//! [`VegetationPlacement::culling`] and the renderer getters.
 //!
 //! ## Geometry and texture
 //!
@@ -100,6 +112,10 @@ use glam::{Mat4, Vec3};
 
 use oncraft_client_core::Terrain;
 
+use crate::culling::{
+    cull_instances_with_retention, CullingStats, Frustum, InstanceBounds, InstanceCull,
+    InstancedLod, LodThresholds, INSTANCED_LOD_LEVELS,
+};
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
 use crate::terrain_render::{camera_relative_position, TerrainDrawPlan, TerrainFrame};
@@ -260,6 +276,14 @@ pub struct VegetationSettings {
     pub shadow_caster_distance: f32,
     /// Fragments with card alpha below this value are discarded.
     pub alpha_cutoff: f32,
+    /// Deterministic CPU frustum culling for this frame. `true` (the default)
+    /// drops tufts whose animated card sphere misses the terrain frame's
+    /// frustum before the instance budget is applied, except that tufts within
+    /// `shadow_caster_distance` are retained so they can still cast into the
+    /// shared CSM. `false` restores the pre-culling behaviour, which is useful
+    /// for A/B probes; a frame built with
+    /// [`TerrainFrame::without_frustum`] also disables culling.
+    pub frustum_culling: bool,
     /// Wind sway amplitude multiplier. `0` disables motion.
     pub wind_strength: f32,
     /// Per-instance colour variation in `0..=1`.
@@ -358,6 +382,7 @@ impl VegetationSettings {
                 max_distance,
             ),
             alpha_cutoff: sanitize_scalar(self.alpha_cutoff, default.alpha_cutoff, 0.0, 1.0),
+            frustum_culling: self.frustum_culling,
             wind_strength: sanitize_scalar(
                 self.wind_strength,
                 default.wind_strength,
@@ -393,6 +418,15 @@ impl VegetationSettings {
             && settings.max_distance >= settings.min_distance
             && (near_possible || far_possible)
     }
+
+    /// Distance bands used by placement and the culling counters.
+    ///
+    /// `min_distance`/`max_distance` are the instance range, `mid_distance`
+    /// ends the full-detail band. The thresholds are sanitized, so a reversed
+    /// or non-finite range never reaches placement.
+    pub fn lod_thresholds(&self) -> LodThresholds {
+        LodThresholds::new(self.min_distance, self.mid_distance, self.max_distance)
+    }
 }
 
 impl Default for VegetationSettings {
@@ -416,6 +450,7 @@ impl Default for VegetationSettings {
             far_scale: DEFAULT_VEGETATION_FAR_SCALE,
             shadow_caster_distance: DEFAULT_VEGETATION_SHADOW_CASTER_DISTANCE,
             alpha_cutoff: DEFAULT_VEGETATION_ALPHA_CUTOFF,
+            frustum_culling: true,
             wind_strength: 0.35,
             color_variation: 0.25,
             leaf_detail: 0.55,
@@ -1009,6 +1044,15 @@ pub struct VegetationPlacementStats {
 pub struct VegetationPlacement {
     pub instances: Vec<VegetationInstance>,
     pub stats: VegetationPlacementStats,
+    /// Frustum-culling and LOD counters for [`Self::instances`]. Input counts
+    /// every accepted candidate before the frustum test and the instance
+    /// budget; `visible` is the final list length and includes shadow-only
+    /// tufts retained within `shadow_caster_distance`, so it matches both the
+    /// uploaded colour instances and the caster prefix source. `culled`
+    /// includes invalid transforms, frustum-rejected tufts beyond the caster
+    /// distance and the budget-truncated tail. `lod_counts` counts the visible
+    /// near/mid bands (shadow-only tufts included).
+    pub culling: CullingStats,
     /// Selected instances that are close enough to cast into the shared
     /// terrain CSM. The list is nearest-first, so this is a prefix of
     /// [`Self::instances`] and the caster pass can draw the same buffer.
@@ -1332,14 +1376,79 @@ pub fn vegetation_lod_band(distance: f32, settings: VegetationSettings) -> Veget
 }
 
 fn lod_band(distance: f32, settings: &VegetationSettings) -> VegetationLodBand {
-    if !distance.is_finite() || distance < settings.min_distance || distance > settings.max_distance
-    {
-        return VegetationLodBand::Far;
+    match settings.lod_thresholds().select(distance) {
+        InstancedLod::Near => VegetationLodBand::Near,
+        InstancedLod::Mid => VegetationLodBand::Mid,
+        InstancedLod::Far => VegetationLodBand::Far,
     }
-    if distance <= settings.mid_distance {
-        VegetationLodBand::Near
+}
+
+/// Conservative world-space bounds of one packed tuft.
+///
+/// `position` is camera-relative (the renderer path), so the result is too.
+/// The static crossed cards span `width` across and `height` up from the base;
+/// a sphere around that box keeps the test conservative and cheap. The radius
+/// additionally covers the shader's static lean and the maximum wind sway of the
+/// tip, so a tuft whose *animated* blade crosses the frustum edge is not
+/// culled while it still contributes visible pixels:
+///
+/// ```text
+/// radius = 0.5 * hypot(height, width)
+///        + height * (0.06 + 0.25 * wind_strength)
+/// ```
+///
+/// `0.06 * height` is the `vegetation.wgsl` lean and
+/// `0.25 * wind_strength * height` is the largest quadratic sway coefficient;
+/// the margin is added radially, so it also covers the shader's smaller `z`
+/// sway (`0.35` of `x`). The margin is intentionally conservative and may
+/// retain a card just outside the exact static box.
+fn vegetation_instance_bounds(
+    instance: &VegetationInstance,
+    settings: &VegetationSettings,
+) -> InstanceBounds {
+    let height = instance.transform[1];
+    let width = instance.transform[2];
+    let center = Vec3::new(
+        instance.position[0],
+        instance.position[1] + height * 0.5,
+        instance.position[2],
+    );
+    let radius = 0.5 * (height * height + width * width).sqrt();
+    InstanceBounds::sphere(
+        center,
+        radius + vegetation_wind_margin(height, settings.wind_strength),
+    )
+}
+
+/// Fraction of the card height moved sideways by the shader's static lean
+/// (`vegetation.wgsl`: `0.06 * height01^2 * height`).
+const VEGETATION_LEAN_HEIGHT_FRACTION: f32 = 0.06;
+
+/// Fraction of the card height moved by one unit of `wind_strength` at the tip
+/// (`vegetation.wgsl`: `0.25 * wind_strength * height01^2 * height`).
+const VEGETATION_WIND_HEIGHT_FRACTION: f32 = 0.25;
+
+/// Extra card-sphere radius for the shader's lean and wind sway.
+fn vegetation_wind_margin(height: f32, wind_strength: f32) -> f32 {
+    let height = if height.is_finite() {
+        height.max(0.0)
     } else {
-        VegetationLodBand::Mid
+        0.0
+    };
+    let wind = if wind_strength.is_finite() {
+        wind_strength.max(0.0)
+    } else {
+        0.0
+    };
+    height * (VEGETATION_LEAN_HEIGHT_FRACTION + VEGETATION_WIND_HEIGHT_FRACTION * wind)
+}
+
+/// LOD band for the culling counters. Instances are already inside the
+/// configured distance range, so only `Near`/`Mid` can be visible.
+fn culling_lod(distance: f32, settings: &VegetationSettings) -> InstancedLod {
+    match settings.lod_thresholds().select(distance) {
+        InstancedLod::Near => InstancedLod::Near,
+        _ => InstancedLod::Mid,
     }
 }
 
@@ -1360,7 +1469,9 @@ fn distance_lod_scale(distance: f32, settings: &VegetationSettings) -> f32 {
 ///
 /// This is the stateless convenience wrapper; renderers should call
 /// [`place_vegetation_with_cache`] once per frame so the near grid survives
-/// small camera moves.
+/// small camera moves. Neither wrapper frustum-culls; use
+/// [`place_vegetation_with_cache_and_frustum`] when a camera frustum is
+/// available.
 pub fn place_vegetation(
     terrain: &Terrain,
     plans: &[TerrainDrawPlan],
@@ -1384,6 +1495,38 @@ pub fn place_vegetation_with_cache(
     camera_origin: [f64; 3],
     settings: VegetationSettings,
     cache: &mut VegetationCellCache,
+) -> VegetationPlacement {
+    place_vegetation_with_cache_and_frustum(terrain, plans, camera_origin, settings, cache, None)
+}
+
+/// Generate and frustum-cull deterministic camera-relative tuft instances.
+///
+/// The candidate list is built exactly like [`place_vegetation_with_cache`],
+/// then filtered against `frustum` *before* the nearest-first sort and the
+/// [`VegetationSettings::max_instances`] budget. Keeping the cull ahead of the
+/// budget means off-screen tufts cannot consume slots that a visible tuft
+/// needs. Visible instances keep their relative order, sizes and card
+/// appearance, so the inside-frustum image is unchanged at the same LOD.
+///
+/// Shadow casters are the documented exception: a tuft rejected by the colour
+/// frustum but within
+/// [`VegetationSettings::shadow_caster_distance`] is retained. The caster pass
+/// draws the nearest-first prefix of the same buffer, so retaining these tufts
+/// prevents grass shadows from popping at the screen edge. They are also drawn
+/// by the colour pass (already depth-tested); this is cheap and keeps one
+/// instance buffer and one prefix design.
+///
+/// `frustum == None` only fills the LOD/invalid counters and keeps every
+/// candidate; combined with [`VegetationSettings::frustum_culling`] this is the
+/// A/B and legacy path. A frame built with
+/// [`TerrainFrame::without_frustum`] passes `None` as well.
+pub fn place_vegetation_with_cache_and_frustum(
+    terrain: &Terrain,
+    plans: &[TerrainDrawPlan],
+    camera_origin: [f64; 3],
+    settings: VegetationSettings,
+    cache: &mut VegetationCellCache,
+    frustum: Option<&Frustum>,
 ) -> VegetationPlacement {
     let settings = settings.sanitized();
     let mut placement = VegetationPlacement::default();
@@ -1517,6 +1660,28 @@ pub fn place_vegetation_with_cache(
         }
     }
 
+    // Cull before the budget so off-screen tufts do not consume instance
+    // slots. Tufts inside the shadow-caster distance are retained even when the
+    // colour frustum rejects them: they must still write into the shared CSM,
+    // otherwise grass just outside the view would pop out of nearby shadows.
+    // `cull_instances_with_retention` keeps the surviving candidates in input
+    // order; the nearest-first sort below then restores the documented draw
+    // order and the caster prefix.
+    let shadow_retention = settings.shadow_caster_distance > 0.0;
+    let culled = cull_instances_with_retention(
+        frustum,
+        &candidates,
+        |candidate| {
+            InstanceCull::new(
+                vegetation_instance_bounds(&candidate.instance, &settings),
+                culling_lod(candidate.distance, &settings),
+            )
+        },
+        |candidate| shadow_retention && candidate.distance <= settings.shadow_caster_distance,
+    );
+    placement.culling = culled.stats;
+    let mut candidates = culled.instances;
+
     candidates.sort_unstable_by(|left, right| {
         left.distance
             .total_cmp(&right.distance)
@@ -1528,6 +1693,7 @@ pub fn place_vegetation_with_cache(
         placement.stats.truncated = accepted - settings.max_instances;
     }
     placement.instances.reserve(candidates.len());
+    placement.culling.lod_counts = [0; INSTANCED_LOD_LEVELS];
     for candidate in candidates {
         if candidate.near {
             placement.stats.near_instances += 1;
@@ -1539,8 +1705,16 @@ pub fn place_vegetation_with_cache(
         {
             placement.shadow_casters += 1;
         }
+        placement.culling.lod_counts[culling_lod(candidate.distance, &settings).index()] += 1;
         placement.instances.push(candidate.instance);
     }
+    // The budget can drop a visible tail; keep `input == visible + culled` and
+    // make `visible` match the uploaded instance count.
+    placement.culling.visible = placement.instances.len();
+    placement.culling.culled = placement
+        .culling
+        .input
+        .saturating_sub(placement.culling.visible);
     placement
 }
 
@@ -1869,6 +2043,8 @@ pub(crate) struct VegetationRenderer {
     /// Nearest-first prefix of the colour instances that casts into the shared
     /// terrain CSM. `0` means no grass caster is drawn.
     caster_count: usize,
+    /// Frustum-culling and LOD counters for `instance_count`.
+    culling: CullingStats,
     /// Resident near-field grid; reused across small camera moves.
     near_cache: VegetationCellCache,
     active: bool,
@@ -2011,6 +2187,7 @@ impl VegetationRenderer {
             instance_capacity,
             instance_count: 0,
             caster_count: 0,
+            culling: CullingStats::default(),
             near_cache: VegetationCellCache::default(),
             active: false,
         }
@@ -2030,6 +2207,7 @@ impl VegetationRenderer {
         self.active = false;
         self.instance_count = 0;
         self.caster_count = 0;
+        self.culling = CullingStats::default();
         let Some(settings) = frame.vegetation else {
             return;
         };
@@ -2037,13 +2215,26 @@ impl VegetationRenderer {
         if !settings.is_effective() || plans.is_empty() {
             return;
         }
-        let placement = place_vegetation_with_cache(
+        // Reuse the terrain frame's already-derived frustum. `without_frustum`
+        // frames pass `None`, which keeps the legacy uncullable debug path and
+        // leaves the existing NOOP expectations untouched.
+        let frustum = if settings.frustum_culling {
+            frame
+                .frustum
+                .as_ref()
+                .map(|frustum| Frustum::from_planes(*frustum.planes()))
+        } else {
+            None
+        };
+        let placement = place_vegetation_with_cache_and_frustum(
             frame.terrain,
             plans,
             frame.camera_origin,
             settings,
             &mut self.near_cache,
+            frustum.as_ref(),
         );
+        self.culling = placement.culling;
         if placement.instances.is_empty() {
             return;
         }
@@ -2076,6 +2267,7 @@ impl VegetationRenderer {
         self.active = false;
         self.instance_count = 0;
         self.caster_count = 0;
+        self.culling = CullingStats::default();
     }
 
     /// Drop resident near-field cells after a heightmap/configuration change.
@@ -2089,6 +2281,11 @@ impl VegetationRenderer {
 
     pub(crate) fn caster_count(&self) -> usize {
         self.caster_count
+    }
+
+    /// Frustum-culling and LOD counters for the last prepared frame.
+    pub(crate) fn culling_stats(&self) -> CullingStats {
+        self.culling
     }
 
     pub(crate) fn near_cache_rebuilds(&self) -> u64 {
@@ -2331,6 +2528,17 @@ mod tests {
         let placement = place_vegetation(&terrain, &plans, [0.0, 0.0, 0.0], settings);
         assert_eq!(17, placement.instances.len());
         assert!(placement.stats.truncated > 0);
+        // The budget is applied after the cull, so the counters still match
+        // the uploaded list and keep `input == visible + culled`.
+        assert_eq!(placement.instances.len(), placement.culling.visible);
+        assert_eq!(
+            placement.culling.input,
+            placement.culling.visible + placement.culling.culled
+        );
+        assert_eq!(
+            placement.culling.visible,
+            placement.culling.lod_counts.iter().sum::<usize>()
+        );
         let repeated = place_vegetation(&terrain, &plans, [0.0, 0.0, 0.0], settings);
         assert_eq!(placement, repeated);
 
@@ -2528,6 +2736,7 @@ mod tests {
             fog_height_falloff: f32::NAN,
             base_color: [f32::NAN, -2.0, 1.0],
             tip_color: [100.0, 2.0, 3.0],
+            frustum_culling: true,
         }
         .sanitized();
         assert_eq!(MAX_VEGETATION_TUFTS_PER_CHUNK, sanitized.tufts_per_chunk);
@@ -3205,5 +3414,282 @@ mod tests {
             .length();
             assert!(distance > settings.shadow_caster_distance - 1e-3);
         }
+    }
+
+    fn ground_frustum(far: f32) -> Frustum {
+        use glam::camera::rh::{proj::directx, view::look_at_mat4};
+        let view = look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let projection = directx::perspective(std::f32::consts::FRAC_PI_3, 16.0 / 9.0, 0.1, far);
+        Frustum::from_view_proj(projection * view)
+    }
+
+    #[test]
+    fn frustum_culling_drops_offscreen_tufts_and_keeps_visible_ones_identical() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        // A camera on the flat sheet looking along -Z: tufts behind it and
+        // outside the 60-degree view must go, the ones in front must stay.
+        let camera = [0.0, 50.0, 0.0];
+        let settings = VegetationSettings {
+            max_instances: 100_000,
+            max_distance: 120.0,
+            shadow_caster_distance: 0.0,
+            ..enabled()
+        };
+        let unculled = place_vegetation(&terrain, &plans, camera, settings);
+        assert!(!unculled.instances.is_empty());
+
+        let frustum = ground_frustum(120.0);
+        let mut cache = VegetationCellCache::default();
+        let culled = place_vegetation_with_cache_and_frustum(
+            &terrain,
+            &plans,
+            camera,
+            settings,
+            &mut cache,
+            Some(&frustum),
+        );
+
+        assert!(culled.culling.input > 0);
+        assert!(culled.culling.visible > 0, "something must stay visible");
+        assert!(
+            culled.culling.culled > 0,
+            "the ground camera must cull grass behind it"
+        );
+        assert_eq!(
+            culled.culling.input,
+            culled.culling.visible + culled.culling.culled
+        );
+        assert_eq!(culled.culling.visible, culled.instances.len());
+        assert_eq!(0, culled.culling.invalid);
+
+        // Visible instances are exactly the unculled list filtered by the same
+        // frustum, in the same order, with unchanged transforms.
+        let expected: Vec<VegetationInstance> = unculled
+            .instances
+            .iter()
+            .copied()
+            .filter(|instance| {
+                frustum
+                    .classify(vegetation_instance_bounds(instance, &settings))
+                    .is_visible()
+            })
+            .collect();
+        assert_eq!(expected, culled.instances);
+
+        // Per-LOD counters split the visible list, nothing is in `Far`.
+        assert_eq!(
+            culled.instances.len(),
+            culled.culling.lod_counts[0] + culled.culling.lod_counts[1]
+        );
+        assert_eq!(0, culled.culling.lod_counts[2]);
+        for instance in &culled.instances {
+            let distance = Vec3::new(
+                instance.position[0],
+                instance.position[1],
+                instance.position[2],
+            )
+            .length();
+            let band = settings.lod_thresholds().select(distance);
+            match band {
+                InstancedLod::Near => assert!(
+                    distance <= settings.mid_distance,
+                    "near band distance {distance}"
+                ),
+                InstancedLod::Mid => assert!(
+                    distance > settings.mid_distance && distance <= settings.max_distance,
+                    "mid band distance {distance}"
+                ),
+                InstancedLod::Far => panic!("visible tuft in the far band: {distance}"),
+            }
+        }
+
+        // Repeated frames are byte-stable.
+        let mut repeated_cache = VegetationCellCache::default();
+        let repeated = place_vegetation_with_cache_and_frustum(
+            &terrain,
+            &plans,
+            camera,
+            settings,
+            &mut repeated_cache,
+            Some(&frustum),
+        );
+        assert_eq!(culled, repeated);
+
+        // Same camera and settings without a frustum: nothing is culled, which
+        // is the `without_frustum` / opt-out path.
+        let mut unculled_cache = VegetationCellCache::default();
+        let unfiltered = place_vegetation_with_cache_and_frustum(
+            &terrain,
+            &plans,
+            camera,
+            settings,
+            &mut unculled_cache,
+            None,
+        );
+        assert_eq!(unfiltered.culling.visible, unfiltered.instances.len());
+        assert_eq!(0, unfiltered.culling.culled);
+        assert_eq!(unculled.instances, unfiltered.instances);
+    }
+
+    #[test]
+    fn shadow_only_tufts_survive_the_colour_frustum_within_the_caster_distance() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let camera = [0.0, 50.0, 0.0];
+        let settings = VegetationSettings {
+            max_instances: 100_000,
+            max_distance: 500.0,
+            shadow_caster_distance: 40.0,
+            ..enabled()
+        };
+        let frustum = ground_frustum(500.0);
+        let unculled = place_vegetation(&terrain, &plans, camera, settings);
+        let retained = place_vegetation_with_cache_and_frustum(
+            &terrain,
+            &plans,
+            camera,
+            settings,
+            &mut VegetationCellCache::default(),
+            Some(&frustum),
+        );
+        let distance = |instance: &VegetationInstance| {
+            Vec3::new(
+                instance.position[0],
+                instance.position[1],
+                instance.position[2],
+            )
+            .length()
+        };
+        let in_frustum = |instance: &VegetationInstance| {
+            frustum
+                .classify(vegetation_instance_bounds(instance, &settings))
+                .is_visible()
+        };
+        let casts =
+            |instance: &VegetationInstance| distance(instance) <= settings.shadow_caster_distance;
+
+        // Retention rule: colour-visible OR inside the shadow-caster distance.
+        let expected: Vec<VegetationInstance> = unculled
+            .instances
+            .iter()
+            .copied()
+            .filter(|instance| in_frustum(instance) || casts(instance))
+            .collect();
+        assert_eq!(expected, retained.instances);
+
+        // A tuft behind the colour camera but close enough to cast survives.
+        let shadow_only: Vec<VegetationInstance> = retained
+            .instances
+            .iter()
+            .filter(|instance| !in_frustum(instance))
+            .copied()
+            .collect();
+        assert!(
+            !shadow_only.is_empty(),
+            "the ground camera must reject some tufts inside the caster distance"
+        );
+        for instance in &shadow_only {
+            assert!(
+                casts(instance),
+                "retained off-frustum tuft must be within shadow_caster_distance: {}",
+                distance(instance)
+            );
+        }
+
+        // The single-buffer prefix still draws exactly the retained casters.
+        assert!(retained.shadow_casters > 0);
+        for (index, instance) in retained.instances.iter().enumerate() {
+            assert_eq!(
+                casts(instance),
+                index < retained.shadow_casters,
+                "caster prefix mismatch at {index}"
+            );
+        }
+
+        // The far off-screen tail must still be culled.
+        let far_offscreen: Vec<VegetationInstance> = unculled
+            .instances
+            .iter()
+            .filter(|instance| !in_frustum(instance) && !casts(instance))
+            .copied()
+            .collect();
+        assert!(
+            !far_offscreen.is_empty(),
+            "the scene must contain off-frustum tufts beyond the caster distance"
+        );
+        for instance in far_offscreen {
+            assert!(!retained.instances.contains(&instance));
+        }
+
+        // Counters include the retained casters in `visible`.
+        assert_eq!(
+            retained.culling.input,
+            retained.culling.visible + retained.culling.culled
+        );
+        assert_eq!(retained.culling.visible, retained.instances.len());
+        assert_eq!(
+            retained.culling.visible,
+            retained.culling.lod_counts.iter().sum::<usize>()
+        );
+        assert_eq!(0, retained.culling.invalid);
+        assert!(retained.culling.culled < retained.culling.input);
+    }
+
+    #[test]
+    fn card_sphere_includes_lean_and_wind_margin() {
+        let instance = VegetationInstance {
+            position: [0.0, 0.0, 0.0, 0.0],
+            transform: [0.0, 2.0, 1.0, 0.0],
+        };
+        let radius_for =
+            |settings: VegetationSettings| match vegetation_instance_bounds(&instance, &settings) {
+                InstanceBounds::Sphere { radius, .. } => radius,
+                other => panic!("vegetation bounds must be a sphere, got {other:?}"),
+            };
+        let static_radius = 0.5 * (4.0f32 + 1.0).sqrt();
+        let calm = VegetationSettings {
+            wind_strength: 0.0,
+            ..enabled()
+        };
+        let breezy = VegetationSettings {
+            wind_strength: 2.0,
+            ..enabled()
+        };
+        let calm_radius = radius_for(calm);
+        let breezy_radius = radius_for(breezy);
+        // Static box + shader lean (`0.06 * height`).
+        assert!((calm_radius - (static_radius + 2.0 * 0.06)).abs() < 1e-5);
+        // Static box + lean + maximum quadratic sway
+        // (`0.25 * wind_strength * height`).
+        assert!((breezy_radius - (static_radius + 2.0 * (0.06 + 0.25 * 2.0))).abs() < 1e-5);
+        assert!(breezy_radius > calm_radius);
+
+        // The furthest animated tip (widest card edge plus the full horizontal
+        // sway budget) still fits inside the sphere.
+        let horizontal = 0.5 * instance.transform[2] + 2.0 * (0.06 + 0.25 * 2.0);
+        let tip_distance = (horizontal * horizontal + (instance.transform[1] * 0.5).powi(2)).sqrt();
+        assert!(
+            tip_distance <= breezy_radius + 1e-5,
+            "tip {tip_distance} escapes radius {breezy_radius}"
+        );
+    }
+
+    #[test]
+    fn vegetation_bounds_are_finite_for_every_accepting_setting() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let settings = enabled();
+        let placement = place_vegetation(&terrain, &plans, [0.0, 50.0, 0.0], settings);
+        assert!(!placement.instances.is_empty());
+        for instance in &placement.instances {
+            let bounds = vegetation_instance_bounds(instance, &settings);
+            assert!(bounds.is_finite(), "{bounds:?}");
+        }
+        assert_eq!(0, placement.culling.invalid);
+        assert_eq!(
+            placement.culling.visible,
+            placement.culling.lod_counts.iter().sum::<usize>()
+        );
     }
 }

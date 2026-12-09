@@ -441,6 +441,8 @@ fn vegetation_settings() -> VegetationSettings {
         fog_height_falloff: 0.0009,
         base_color: [0.035, 0.11, 0.025],
         tip_color: [0.20, 0.38, 0.09],
+        // The probe is a fixed appearance capture; keep its unculled list.
+        frustum_culling: false,
     }
 }
 
@@ -1123,6 +1125,8 @@ fn tall_shadow_vegetation() -> VegetationSettings {
         fog_height_falloff: 0.0,
         base_color: [0.035, 0.11, 0.025],
         tip_color: [0.20, 0.38, 0.09],
+        // The probe is a fixed appearance capture; keep its unculled list.
+        frustum_culling: false,
     }
 }
 

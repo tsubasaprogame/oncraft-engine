@@ -48,6 +48,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | HDR | `Rgba16Float`, ACES tonemap, bloom, SSAO + blur/composite |
 | Terrain | 16 km world, LOD chunks, splat textures, normal maps, self-shadowing, fog |
 | Vegetation | Alpha-card grass, 4 natural variants, density, cell cache, LOD, CSM |
+| Culling / LOD | Deterministic CPU frustum culling for vegetation, PBR instances and ships; distance LOD bands, per-pass stats, near shadow-caster retention |
 | Water | Depth-aware refraction/foam, SSR/reflection, graded LOD rings |
 | Sky | Atmosphere, aerial perspective/fog, star field, clouds |
 | Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR |

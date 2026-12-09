@@ -15,6 +15,10 @@ use glam::{Mat4, Vec3};
 use oncraft_client_core::camera::world_from_map;
 use oncraft_client_core::{PreparedShip, SpaceScene, SHIP_WORLD_Y};
 
+use crate::culling::{
+    cull_instances, CullingResult, Frustum, InstanceBounds, InstanceCull, InstancedLod,
+};
+
 /// Цвет корабля игрока.
 pub const PLAYER_COLOR: [f32; 4] = [0.43, 0.78, 1.0, 1.0];
 /// Цвет NPC.
@@ -91,6 +95,35 @@ pub fn as_bytes(instances: &[ShipInstance]) -> &[u8] {
     bytemuck::cast_slice(instances)
 }
 
+/// Conservative bounds of one packed ship in the batch's space.
+///
+/// The model matrix columns carry rotation and the `1.2 × 0.5 × 2.0` scale;
+/// the unit cube around the local hull is a cheap, conservative bound. A
+/// non-finite matrix yields non-finite bounds, which the culling pass records
+/// as invalid instead of uploading NaN.
+pub fn ship_instance_bounds(instance: &ShipInstance) -> InstanceBounds {
+    let model = Mat4::from_cols_array_2d(&instance.model);
+    let center = model.w_axis.truncate();
+    let x = model.x_axis.truncate().abs();
+    let y = model.y_axis.truncate().abs();
+    let z = model.z_axis.truncate().abs();
+    let extent = x + y + z;
+    InstanceBounds::aabb(center - extent, center + extent)
+}
+
+/// Cull packed ships against a frustum in the same space, preserving order.
+///
+/// `frustum == None` keeps every finite ship (the floating-origin/custom-frame
+/// debug path) while still counting invalid transforms.
+pub fn cull_ship_instances(
+    instances: &[ShipInstance],
+    frustum: Option<&Frustum>,
+) -> CullingResult<ShipInstance> {
+    cull_instances(frustum, instances, |instance| {
+        InstanceCull::new(ship_instance_bounds(instance), InstancedLod::Near)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +196,57 @@ mod tests {
         let packed = pack_ships(&[ship("a", 0.0, 0.0, 0.0, false)]);
         let bytes = as_bytes(&packed);
         assert_eq!(SHIP_INSTANCE_BYTES, bytes.len());
+    }
+
+    fn test_frustum() -> Frustum {
+        use glam::camera::rh::{proj::directx, view::look_at_mat4};
+        let view = look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let projection =
+            directx::perspective(std::f32::consts::FRAC_PI_3, 16.0 / 9.0, 0.1, 1_000.0);
+        Frustum::from_view_proj(projection * view)
+    }
+
+    #[test]
+    fn cull_ship_instances_keeps_order_and_exact_matrices() {
+        // Map y maps to world -z, so positive y is in front of the default
+        // camera; negative y is behind it.
+        let ships = vec![
+            ship("front", 0.0, 100.0, 0.0, true),
+            ship("behind", 0.0, -100.0, 0.0, false),
+            ship("far-front", 20.0, 200.0, 0.0, false),
+        ];
+        let packed = pack_ships(&ships);
+        let culled = cull_ship_instances(&packed, Some(&test_frustum()));
+        assert_eq!(3, culled.stats.input);
+        assert_eq!(2, culled.stats.visible);
+        assert_eq!(1, culled.stats.culled);
+        assert_eq!(0, culled.stats.invalid);
+        assert_eq!(2, culled.instances.len());
+        // The surviving instances are the same values in the same order, so
+        // the draw order and model matrices are unchanged.
+        assert_eq!(packed[0], culled.instances[0]);
+        assert_eq!(packed[2], culled.instances[1]);
+        assert_eq!([2, 0, 0], culled.stats.lod_counts);
+
+        // No frustum keeps the whole finite batch.
+        let unculled = cull_ship_instances(&packed, None);
+        assert_eq!(3, unculled.stats.visible);
+        assert_eq!(packed, unculled.instances);
+    }
+
+    #[test]
+    fn cull_ship_instances_rejects_non_finite_transforms() {
+        let mut packed = pack_ships(&[ship("ok", 0.0, 100.0, 0.0, true)]);
+        let mut broken = packed[0];
+        broken.model[3][0] = f32::NAN;
+        packed.insert(0, broken);
+        let culled = cull_ship_instances(&packed, Some(&test_frustum()));
+        assert_eq!(2, culled.stats.input);
+        assert_eq!(1, culled.stats.visible);
+        assert_eq!(1, culled.stats.culled);
+        assert_eq!(1, culled.stats.invalid);
+        assert_eq!(packed[1], culled.instances[0]);
+        // Deterministic on repetition.
+        assert_eq!(culled, cull_ship_instances(&packed, Some(&test_frustum())));
     }
 }

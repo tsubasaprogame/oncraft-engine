@@ -642,6 +642,15 @@ impl TerrainFrustum {
         }
     }
 
+    /// The six plane rows in left/right/bottom/top/near/far order.
+    ///
+    /// The rows are unnormalised; [`crate::culling::Frustum::from_planes`]
+    /// normalises them for sphere tests while [`Self::contains_aabb`] works
+    /// with the raw rows.
+    pub fn planes(&self) -> &[[f32; 4]; 6] {
+        &self.planes
+    }
+
     /// Does the camera-relative AABB intersect all six half-spaces?
     pub fn contains_aabb(&self, min: [f32; 3], max: [f32; 3]) -> bool {
         for plane in self.planes {
@@ -2515,6 +2524,11 @@ impl TerrainRenderer {
     /// Number of rows currently resident in the near-field cell cache.
     pub(crate) fn vegetation_cache_cells(&self) -> usize {
         self.vegetation.near_cache_cells()
+    }
+
+    /// Frustum-culling and LOD counters for the last prepared vegetation list.
+    pub(crate) fn vegetation_culling_stats(&self) -> crate::culling::CullingStats {
+        self.vegetation.culling_stats()
     }
 
     /// Whether the last prepared frame will encode a water pass.
