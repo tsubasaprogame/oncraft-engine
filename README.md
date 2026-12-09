@@ -118,7 +118,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `*-model` / `*-engine` | Domain: entity, ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat |
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
-| `render-client-rs` | Rust + wgpu render client, scene preview tooling and probes |
+| `render-client-rs` | Rust + wgpu render client, OCPK asset reader and GPU probes |
 | `audio-engine` | Audio facade and no-op fallback |
 
 ## Build and test
