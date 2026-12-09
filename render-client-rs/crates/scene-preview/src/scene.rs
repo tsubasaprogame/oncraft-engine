@@ -1022,7 +1022,7 @@ mod tests {
     #[test]
     fn parses_the_bundled_fixture_and_finds_environment_components() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../editor/src/main/resources/scenes/verdant-basin.scene.json");
+            .join("tests/fixtures/verdant-basin.scene.json");
         let json = std::fs::read_to_string(path).expect("fixture is readable");
         let scene = tiny_scene(&json).expect("fixture parses");
         assert_eq!(1, scene.document.version);

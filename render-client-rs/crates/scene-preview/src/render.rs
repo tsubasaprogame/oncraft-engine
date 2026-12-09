@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn preview_heightmap_has_visible_relief_at_camera_scale() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../editor/src/main/resources/scenes/verdant-basin.scene.json");
+            .join("tests/fixtures/verdant-basin.scene.json");
         let json = std::fs::read_to_string(path).expect("fixture is readable");
         let scene = crate::scene::SceneDocument::from_json(&json).expect("fixture parses");
         let plan = crate::scene::PreviewPlan::from_scene(&scene);

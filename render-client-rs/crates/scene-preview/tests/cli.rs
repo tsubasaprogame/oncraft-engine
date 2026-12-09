@@ -12,7 +12,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_oncraft-scene-preview");
 
 fn fixture_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../editor/src/main/resources/scenes/verdant-basin.scene.json")
+        .join("tests/fixtures/verdant-basin.scene.json")
 }
 
 fn output_dir() -> PathBuf {
