@@ -86,6 +86,15 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   `config/forza-superbee.preset.json` (1970 Dodge Super Bee, A/700/AWD). Raw
   telemetry and session logs are not part of the public export.
 
+### Animation
+
+- `animation-core` - deterministic CPU skeletal animation: validated bone
+  hierarchies, TRS transforms, keyed clips with loop/clamp sampling, shortest-path
+  slerp, a playback player and normalized two-clip blending.
+- Pure Kotlin/JVM; no wall clock, RNG, GPU or native dependencies. GPU skinning,
+  bone palettes, morph targets and IK are follow-up work.
+- See [`docs/ANIMATION.md`](docs/ANIMATION.md) for conventions and limits.
+
 ### Assets
 
 - `asset-pipeline` — SHA-256 content manifest, PNG import, cache and hot reload.
@@ -129,6 +138,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `core`, `i18n`, `tick-model`, `save-model`, `replay-model` | Results, time, persistence and replay contracts |
 | `engine-core` | Plugins, phases and deterministic schedules |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
+| `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `forza-telemetry` | Forza Data Out parser, session recorder, physics estimator and Jolt preset mapper |
 | `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
 | `scene-model` | SceneDocument v1, prefabs, validation and reflection metadata |
