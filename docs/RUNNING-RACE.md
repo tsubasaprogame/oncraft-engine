@@ -79,6 +79,54 @@ without a window. It asserts a `state:`/`final:` line with
 exits `0`. Any build, connection or assertion failure prints `SMOKE FAIL` and
 exits `1`. The demo is always stopped afterwards.
 
+## Portable Windows package
+
+Workstream K adds a self-contained Windows x86-64 archive for the race demo with
+the Forza preset selected:
+
+```bat
+gradlew.bat :packaging:distZip
+```
+
+The zip is written to
+`packaging\build\distributions\oncraft-race-demo-<version>-windows-x64.zip` and
+contains one top-level directory:
+
+```text
+play-forza.bat                       launcher (uses the bundled preset)
+scripts\Start-OnCraftPortable.ps1    portable launcher implementation
+app\bin\, app\lib\                   :race-demo installDist output and jars
+oncraft-native.exe                   release cargo build of oncraft-native
+config\forza-superbee.preset.json    Forza telemetry preset
+README.txt                           requirements, controls, preset notes
+manifest.sha256                      sorted SHA-256 of every packaged file
+```
+
+Task graph:
+
+```text
+:packaging:distZip
+  -> :race-demo:installDist          (bin scripts + lib jars, including Jolt)
+  -> :packaging:cargoBuildNative     (cargo build --release -p oncraft-native)
+  -> :packaging:classes
+```
+
+Extract anywhere and run `play-forza.bat`; the launcher resolves everything
+from `%~dp0`/`$PSScriptRoot` and accepts the same switches as the repository
+launcher (`-SmokeTest`, `-Port`, `-Backend`, `-Adapter`, `-NoVsync`,
+`-NoAudio`, `-Preset`). A JDK 17+ must be installed on the host: the package
+does not bundle a Java runtime. Logs go to `.run\logs\<stamp>-<pid>\` inside
+the extracted directory.
+
+The archive is deterministic where the JDK zip API allows it: entries are
+written in sorted order with a fixed 1980-01-01 DOS timestamp, a fixed DEFLATE
+level and no extra fields; `manifest.sha256` is generated from the actual bytes.
+The file set and hashes are stable, but the compressed byte stream depends on
+the zlib implementation of the JDK that built the archive, so compare extracted
+contents rather than raw zip bytes across JDKs. The package is Windows x86-64
+only and uses the host JDK; unit tests for the layout, launcher, manifest and
+duplicate rejection run without a GPU via `gradlew.bat :packaging:test`.
+
 ## Troubleshooting
 
 **Port already occupied** — the launcher exits with code `2` before starting

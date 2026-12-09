@@ -106,6 +106,9 @@ Core → Content → Registry → Domain → Player → Session → Root
 | `:render-api` | Версионированные DTO и JSON Lines protocol primitives |
 | `:render-bridge` | Headless GameLoop, command gate, snapshot mapper и loopback TCP server |
 | `:render-lwjgl` | Отдельный GLFW/OpenGL-клиент, interpolation, камера и benchmark |
+| `:race-demo` | Запускаемая Jolt-симуляция гонки и публикация render snapshot для нативного клиента |
+| `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
+| `:packaging` | Детерминированный переносимый Windows-архив race demo: layout, manifest и тесты без GPU |
 
 Render TCP не относится к `:multiplayer-engine`: это локальный транспорт между ядром и визуальным клиентом.
 

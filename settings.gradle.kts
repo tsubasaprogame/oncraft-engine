@@ -112,3 +112,6 @@ include(":race-demo")
 
 // Forza Horizon data-out parser/recorder and offline vehicle-preset estimator.
 include(":forza-telemetry")
+
+// Workstream K: deterministic portable Windows x86-64 package for the race demo.
+include(":packaging")
