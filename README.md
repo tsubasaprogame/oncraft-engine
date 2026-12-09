@@ -145,6 +145,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `forza-telemetry` | Forza Data Out parser, session recorder, physics estimator and Jolt preset mapper |
+| `packaging` | Deterministic portable Windows race-demo archive with manifest and launcher |
 | `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
 | `scene-model` | SceneDocument v1, prefabs, validation and reflection metadata |
 | `render-schema` | Protobuf schema v2 and Kotlin/Rust round-trip harness |
@@ -182,6 +183,22 @@ It loads `config/forza-superbee.preset.json`: 1970 Dodge Super Bee (A/700/AWD),
 telemetry-derived; mass, drag area and max steer are explicit manual overrides
 because the recorded sprint did not excite those fits enough. The preset carries
 warnings describing that split.
+
+### Portable package
+
+`.\gradlew.bat :packaging:distZip` builds a deterministic Windows x86-64 zip
+containing the race-demo distribution, the release `oncraft-native.exe`, the
+preset and a self-contained launcher:
+
+```text
+packaging/build/distributions/oncraft-race-demo-<version>-windows-x64.zip
+```
+
+The archive includes a sorted `manifest.sha256`, fixed ZIP timestamps and a
+`play-forza.bat` that works after extraction anywhere on disk. Build requires
+Rust/cargo; running the extracted package requires an external JDK 17+ (no JRE is
+bundled). `.\gradlew.bat :packaging:test` validates archive layout, hashes and
+launcher paths without a GPU.
 
 ## Build and test
 

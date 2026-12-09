@@ -32,6 +32,7 @@ saves/
 !scripts/Start-OnCraftNative.ps1
 !render-schema/generate.ps1
 !render-client-rs/run-gpu-probes.ps1
+!packaging/src/main/resources/org/oncraft/packaging/Start-OnCraftPortable.ps1
 
 # Browser HUD dependencies and generated output
 ui-web/node_modules/

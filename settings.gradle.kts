@@ -8,6 +8,9 @@ include(":physics-jolt")
 include(":animation-core")
 // Forza Data Out telemetry parsing and the telemetry-derived Jolt vehicle preset.
 include(":forza-telemetry")
+
+// Workstream K: deterministic portable Windows x86-64 package for the race demo.
+include(":packaging")
 include(":entity-model")
 include(":template-model")
 include(":item-model")
