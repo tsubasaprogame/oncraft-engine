@@ -110,9 +110,9 @@ pub use ssao::{
     SSAO_NOISE_SIZE,
 };
 pub use taa::{
-    camera_relative_view_proj, halton, jittered_view_proj, taa_format_supported, taa_jitter,
-    HISTORY_WEIGHT, MAX_CAMERA_CUT_FOV_DELTA, MAX_CAMERA_CUT_LENS_CHANGE,
-    MAX_CAMERA_CUT_TRANSLATION, MIN_CAMERA_CUT_FORWARD_DOT,
+    camera_relative_view_proj, halton, jittered_view_proj, sanitize_velocity, taa_format_supported,
+    taa_jitter, HISTORY_WEIGHT, MAX_CAMERA_CUT_FOV_DELTA, MAX_CAMERA_CUT_LENS_CHANGE,
+    MAX_CAMERA_CUT_TRANSLATION, MAX_VELOCITY_UV, MIN_CAMERA_CUT_FORWARD_DOT,
 };
 pub use terrain_render::{
     camera_relative_position, pack_terrain_vertices, TerrainCacheKey, TerrainDrawPlan,

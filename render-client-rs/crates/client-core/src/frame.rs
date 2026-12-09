@@ -149,6 +149,9 @@ pub struct FrameTimings {
     /// Пиксели, обработанные opt-in TAA-проходом в этом кадре. `0`, когда TAA
     /// выключен, формат цели не поддерживается или кадр не закодирован.
     pub taa_pixels: usize,
+    /// Пиксели, покрытые opt-in `velocity`-узлом (per-object motion vectors
+    /// для PBR-инстансов). `0`, когда motion vectors выключены.
+    pub motion_vectors_pixels: usize,
 }
 
 /// Вход для подготовки кадра.

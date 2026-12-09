@@ -225,6 +225,48 @@ struct DepthTarget {
     view: wgpu::TextureView,
 }
 
+/// Opt-in per-object screen-space velocity target. `rg` is
+/// `prev_uv - cur_uv`, `b` is validity (`0` = no object vector, use the
+/// camera-only fallback). `Rgba16Float` keeps fast objects precise and gives
+/// the shader an explicit validity lane, so a legitimate zero vector is not
+/// confused with a missing surface.
+pub(crate) const VELOCITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+struct VelocityTarget {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: [u32; 2],
+}
+
+impl VelocityTarget {
+    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let texture = create_texture(
+            device,
+            "oncraft-velocity",
+            VELOCITY_FORMAT,
+            width,
+            height,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            _texture: texture,
+            view,
+            size: [width, height],
+        }
+    }
+
+    fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+
+    fn size(&self) -> [u32; 2] {
+        self.size
+    }
+}
+
 /// Единственный тип, владеющий GPU-ресурсами.
 pub struct WgpuRenderer {
     adapter: AdapterChoice,
@@ -239,6 +281,12 @@ pub struct WgpuRenderer {
     resources: RenderResources,
     target: RenderTarget,
     depth: DepthTarget,
+    /// Opt-in per-object motion-vector target. Allocated with the renderer and
+    /// resized with the frame; only the `velocity` node binds it.
+    velocity: VelocityTarget,
+    /// Pixels covered by the `velocity` node in the last prepared frame. `0`
+    /// when motion vectors are disabled or the graph did not include the node.
+    motion_vectors_pixels: usize,
     /// Linear offscreen target for the opt-in HDR path. Created with every
     /// renderer and resized with the frame, but never bound by default calls.
     hdr: HdrTarget,
@@ -300,7 +348,7 @@ pub struct WgpuRenderer {
     /// Индекс: бит 0 — HDR-вариант, бит 1 — terrain-узел, бит 2 — `fxaa`,
     /// бит 3 — `particles`, бит 4 — `taa`. Дефолтные методы выбирают вариант
     /// без FXAA, частиц и TAA, поэтому их план прежний.
-    frame_graphs: [RenderGraphPlan; 32],
+    frame_graphs: [RenderGraphPlan; 128],
     /// Optional encoder-level timestamp ring. `None` when the adapter or device
     /// does not expose the required features; the frame path then stays
     /// byte-for-byte the same and `FrameTimings::gpu_total_ms` stays `None`.
@@ -336,6 +384,7 @@ impl WgpuRenderer {
         let depth = DepthTarget::new(&device, width, height);
         let hdr = HdrTarget::new(&device, width, height);
         let ldr = FxaaTarget::new(&device, OFFSCREEN_FORMAT, width, height);
+        let velocity = VelocityTarget::new(&device, width, height);
         let mut fxaa = FxaaRenderer::new(&device, OFFSCREEN_FORMAT);
         if let Some(fxaa) = fxaa.as_mut() {
             fxaa.rebind(&device, ldr.view());
@@ -347,6 +396,7 @@ impl WgpuRenderer {
             height,
             ldr.view(),
             &depth.view,
+            velocity.view(),
         );
         let resources = RenderResources::new(
             &device,
@@ -392,6 +442,8 @@ impl WgpuRenderer {
                 index & 4 != 0,
                 index & 8 != 0,
                 index & 16 != 0,
+                index & 32 != 0,
+                index & 64 != 0,
             )
         });
 
@@ -405,6 +457,8 @@ impl WgpuRenderer {
             resources,
             target,
             depth,
+            velocity,
+            motion_vectors_pixels: 0,
             hdr,
             tonemap,
             color_format: OFFSCREEN_FORMAT,
@@ -487,11 +541,20 @@ impl WgpuRenderer {
         let depth = DepthTarget::new(&device, width, height);
         let hdr = HdrTarget::new(&device, width, height);
         let ldr = FxaaTarget::new(&device, format, width, height);
+        let velocity = VelocityTarget::new(&device, width, height);
         let mut fxaa = FxaaRenderer::new(&device, format);
         if let Some(fxaa) = fxaa.as_mut() {
             fxaa.rebind(&device, ldr.view());
         }
-        let taa = TaaRenderer::new(&device, format, width, height, ldr.view(), &depth.view);
+        let taa = TaaRenderer::new(
+            &device,
+            format,
+            width,
+            height,
+            ldr.view(),
+            &depth.view,
+            velocity.view(),
+        );
         let resources = RenderResources::new(
             &device,
             &queue,
@@ -536,6 +599,8 @@ impl WgpuRenderer {
                 index & 4 != 0,
                 index & 8 != 0,
                 index & 16 != 0,
+                index & 32 != 0,
+                index & 64 != 0,
             )
         });
 
@@ -549,6 +614,8 @@ impl WgpuRenderer {
             resources,
             target: RenderTarget::Surface { surface, config },
             depth,
+            velocity,
+            motion_vectors_pixels: 0,
             hdr,
             tonemap,
             color_format: format,
@@ -1201,6 +1268,17 @@ impl WgpuRenderer {
         self.taa_jitter
     }
 
+    /// Pixels covered by the `velocity` node in the last prepared frame. `0`
+    /// when motion vectors are disabled or the graph excluded the node.
+    pub fn motion_vectors_pixels(&self) -> usize {
+        self.motion_vectors_pixels
+    }
+
+    /// Size of the per-object velocity target; `[0, 0]` when never allocated.
+    pub fn motion_vectors_target_size(&self) -> [u32; 2] {
+        self.velocity.size()
+    }
+
     /// Instances encoded by the `particles` node in the last prepared frame.
     /// `0` when the pass is disabled, empty or the frame had no drawable
     /// particles.
@@ -1487,6 +1565,7 @@ impl WgpuRenderer {
         self.fxaa_pixels = 0;
         self.particles_drawn = 0;
         self.taa_pixels = 0;
+        self.motion_vectors_pixels = 0;
         let started = Instant::now();
 
         if view.render_size != self.lifecycle.size() {
@@ -1569,13 +1648,15 @@ impl WgpuRenderer {
         // needs the world/render-unit eye to move history between frames.
         let taa_eye = custom_frame.map(|frame| frame.eye).unwrap_or(camera_eye);
         let mut render_view_proj = view_proj;
+        let mut previous_render_view_proj = view_proj;
         let mut taa_active = false;
         if options.taa && self.taa.is_some() {
             let scene_key = u64::from(custom_frame.is_some())
                 | (u64::from(terrain.is_some()) << 1)
                 | (u64::from(pbr.is_some()) << 2)
                 | (u64::from(hdr.is_some()) << 3)
-                | (u64::from(fxaa_active) << 4);
+                | (u64::from(fxaa_active) << 4)
+                | (u64::from(options.motion_vectors) << 5);
             let input = TaaFrameInput {
                 view_proj,
                 relative_view_proj,
@@ -1593,10 +1674,12 @@ impl WgpuRenderer {
                 format: self.color_format,
                 scene_key,
                 history_reset: view.history_reset,
+                motion_vectors: options.motion_vectors,
             };
             if let Some(taa) = self.taa.as_mut() {
                 if let Some(taa_frame) = taa.begin_frame(&self.queue, input) {
                     render_view_proj = taa_frame.view_proj;
+                    previous_render_view_proj = taa_frame.prev_view_proj;
                     self.taa_jitter = taa_frame.jitter_px;
                     taa_active = true;
                 }
@@ -2084,10 +2167,12 @@ impl WgpuRenderer {
                 &self.device,
                 &self.queue,
                 render_view_proj,
+                previous_render_view_proj,
                 camera_eye,
                 pbr_frame,
                 pbr_csm,
                 space_scene.as_ref(),
+                options.motion_vectors,
             );
         } else {
             self.pbr.clear();
@@ -2170,13 +2255,16 @@ impl WgpuRenderer {
         // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
         // Его задаёт граф кадра, а не последовательность вызовов ниже.
         // Bit 0 — HDR, bit 1 — terrain, bit 2 — FXAA, bit 3 — particles,
-        // bit 4 — TAA. Default calls set none of them, so they select the
-        // exact previous plans.
+        // bit 4 — TAA, bit 5 — depth prepass, bit 6 — motion vectors.
+        // Default calls set none of them, so they select the exact previous
+        // plans.
         let graph_index = usize::from(hdr_settings.is_some())
             | (usize::from(terrain.is_some()) << 1)
             | (usize::from(fxaa_active) << 2)
             | (usize::from(particles_active) << 3)
-            | (usize::from(taa_active) << 4);
+            | (usize::from(taa_active) << 4)
+            | (usize::from(options.depth_prepass) << 5)
+            | (usize::from(options.motion_vectors) << 6);
         let frame_graph = &self.frame_graphs[graph_index];
         let pipelines = if hdr_settings.is_some() {
             &self.hdr_pipelines
@@ -2291,12 +2379,23 @@ impl WgpuRenderer {
                         self.pbr.encode_shadow(&mut encoder, &self.shadow, csm);
                     }
                 }
+                FRAME_PASS_DEPTH_PREPASS => {
+                    self.pbr
+                        .encode_depth_prepass(&mut encoder, &self.depth.view);
+                }
                 FRAME_PASS_PBR => self.pbr.encode(
                     &mut encoder,
                     scene_color_view,
                     &self.depth.view,
                     hdr_settings.is_some(),
+                    options.depth_prepass,
                 ),
+                FRAME_PASS_VELOCITY => {
+                    self.pbr
+                        .encode_velocity(&mut encoder, self.velocity.view(), &self.depth.view);
+                    let [width, height] = self.lifecycle.size();
+                    self.motion_vectors_pixels = (width as usize).saturating_mul(height as usize);
+                }
                 FRAME_PASS_PARTICLES => self.particles.encode(
                     &mut encoder,
                     scene_color_view,
@@ -2377,6 +2476,7 @@ impl WgpuRenderer {
             fxaa_pixels: self.fxaa_pixels,
             particles_drawn: self.particles_drawn,
             taa_pixels: self.taa_pixels,
+            motion_vectors_pixels: self.motion_vectors_pixels,
         })
     }
 
@@ -2441,6 +2541,77 @@ impl WgpuRenderer {
         drop(mapped);
         staging.unmap();
         Ok((width, height, rgba))
+    }
+
+    /// Read the opt-in velocity target as `[rg, valid, 0, 0]` floats.
+    ///
+    /// This is an acceptance/debug helper (like [`Self::read_offscreen_rgba`]),
+    /// not a render path. It decodes the `Rgba16Float` texels on the CPU so a
+    /// probe can verify the exact motion-vector values.
+    pub fn read_velocity_vectors(&self) -> Result<(u32, u32, Vec<[f32; 4]>), RenderError> {
+        let [width, height] = self.velocity.size();
+        let unpadded = width * 8;
+        let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-velocity-readback"),
+            size: (padded * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("oncraft-velocity-readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.velocity._texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let slice = staging.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|_| RenderError::Shutdown)?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|_| RenderError::Shutdown)?;
+        let mut vectors = Vec::with_capacity((width * height) as usize);
+        for row in 0..height {
+            let start = (row * padded) as usize;
+            let row_bytes = &mapped[start..start + unpadded as usize];
+            let (texels, _) = row_bytes.as_chunks::<2>();
+            for texel in texels {
+                let bits = u16::from_le_bytes(*texel);
+                vectors.push(f16_to_f32(bits));
+            }
+        }
+        drop(mapped);
+        staging.unmap();
+        let mut pixels = Vec::with_capacity((width * height) as usize);
+        let (chunks, _) = vectors.as_chunks::<4>();
+        for values in chunks {
+            pixels.push(*values);
+        }
+        Ok((width, height, pixels))
     }
 
     fn acquire_surface_texture(&self) -> Result<Option<wgpu::SurfaceTexture>, RenderError> {
@@ -2806,6 +2977,10 @@ impl WgpuRenderer {
         if let Some(fxaa) = self.fxaa.as_mut() {
             fxaa.rebind(&self.device, self.ldr.view());
         }
+        // The motion-vector target follows the frame; TAA rebinds it so the
+        // resolve never samples a texture from the previous extent.
+        self.velocity = VelocityTarget::new(&self.device, width, height);
+        self.motion_vectors_pixels = 0;
         // TAA history follows the frame and the recreated depth/LDR views. A
         // resize always invalidates history.
         if let Some(taa) = self.taa.as_mut() {
@@ -2816,6 +2991,7 @@ impl WgpuRenderer {
                 height,
                 self.ldr.view(),
                 &self.depth.view,
+                self.velocity.view(),
             );
         }
         self.taa_pixels = 0;
@@ -2872,6 +3048,8 @@ const FRAME_PASS_OVERLAY: usize = 11;
 const FRAME_PASS_FXAA: usize = 12;
 const FRAME_PASS_PARTICLES: usize = 13;
 const FRAME_PASS_TAA: usize = 14;
+const FRAME_PASS_DEPTH_PREPASS: usize = 15;
+const FRAME_PASS_VELOCITY: usize = 16;
 
 /// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
 #[cfg(test)]
@@ -2880,6 +3058,8 @@ fn build_frame_graph(color_format: wgpu::TextureFormat, shadow_resolution: u32) 
         color_format,
         false,
         shadow_resolution,
+        false,
+        false,
         false,
         false,
         false,
@@ -2901,6 +3081,8 @@ fn build_terrain_frame_graph(
         false,
         false,
         false,
+        false,
+        false,
     )
 }
 
@@ -2919,6 +3101,8 @@ fn build_hdr_frame_graph(
         false,
         false,
         false,
+        false,
+        false,
     )
 }
 
@@ -2933,6 +3117,8 @@ fn build_terrain_hdr_frame_graph(
         true,
         shadow_resolution,
         true,
+        false,
+        false,
         false,
         false,
         false,
@@ -2973,6 +3159,7 @@ fn build_terrain_hdr_frame_graph(
 /// Transient-текстуры/буферы здесь не создаются: shadow map, HDR-цель,
 /// LDR/FXAA-цель, SSAO-таргеты и bloom-мипы — external-ресурсы рендерера (они
 /// живут между кадрами и пересоздаются при resize).
+#[allow(clippy::too_many_arguments)]
 fn build_graph(
     color_format: wgpu::TextureFormat,
     hdr: bool,
@@ -2981,6 +3168,8 @@ fn build_graph(
     fxaa: bool,
     particles: bool,
     taa: bool,
+    depth_prepass: bool,
+    motion_vectors: bool,
 ) -> RenderGraphPlan {
     let mut builder = RenderGraphBuilder::new();
     let frame_color = builder
@@ -3032,6 +3221,21 @@ fn build_graph(
                     TextureExtent::Target,
                 ))
                 .expect("taa frame graph: taa-color must be unique"),
+        )
+    } else {
+        None
+    };
+    // Opt-in per-object motion vectors. `Rgba16Float` carries a UV delta plus
+    // an explicit validity lane; only the PBR velocity pass writes it.
+    let velocity = if motion_vectors {
+        Some(
+            builder
+                .add_resource(ResourceDesc::external_texture(
+                    "velocity",
+                    VELOCITY_FORMAT,
+                    TextureExtent::Target,
+                ))
+                .expect("motion-vector frame graph: velocity must be unique"),
         )
     } else {
         None
@@ -3111,16 +3315,40 @@ fn build_graph(
     builder
         .add_node(RenderNode::new("shadow", FRAME_PASS_SHADOW).write(shadow_map))
         .expect("frame graph: shadow node");
-    builder
-        .add_node(
-            RenderNode::new("pbr", FRAME_PASS_PBR)
-                .read(scene_color)
-                .read(depth)
-                .read(shadow_map)
-                .write(scene_color)
-                .write(depth),
-        )
-        .expect("frame graph: pbr node");
+    // Opt-in depth prepass: writes the PBR depth before the colour pass. The
+    // node is inserted only when the caller opted in; an empty PBR frame still
+    // passes through it but the dispatch opens no pass.
+    if depth_prepass {
+        builder
+            .add_node(
+                RenderNode::new("depth-prepass", FRAME_PASS_DEPTH_PREPASS)
+                    .read(depth)
+                    .write(depth),
+            )
+            .expect("frame graph: depth-prepass node");
+    }
+    let mut pbr_node = RenderNode::new("pbr", FRAME_PASS_PBR)
+        .read(scene_color)
+        .read(depth)
+        .read(shadow_map)
+        .write(scene_color);
+    // With a prepass the prepass owns the depth write; the colour pass runs
+    // `Equal` without writes, so it only declares the read.
+    if !depth_prepass {
+        pbr_node = pbr_node.write(depth);
+    }
+    builder.add_node(pbr_node).expect("frame graph: pbr node");
+    // Opt-in per-object velocity pass, after the PBR colour pass wrote the
+    // depth it tests against and before TAA consumes it. No node when disabled.
+    if motion_vectors {
+        builder
+            .add_node(
+                RenderNode::new("velocity", FRAME_PASS_VELOCITY)
+                    .read(depth)
+                    .write(velocity.expect("motion-vector frame graph: velocity must exist")),
+            )
+            .expect("frame graph: velocity node");
+    }
     // Opt-in particles read the opaque scene colour and depth (soft fade) and
     // write colour only. They run after all opaque geometry and before the HDR
     // post chain / FXAA, and an empty frame encodes no pass. Default graphs do
@@ -3178,6 +3406,9 @@ fn build_graph(
             .read(ldr_color.expect("taa graph: ldr-color must exist"))
             .read(depth)
             .write(taa_color.expect("taa graph: taa-color must exist"));
+        if let Some(velocity) = velocity {
+            node = node.read(velocity);
+        }
         if !fxaa {
             node = node.write(frame_color);
         }
@@ -3519,6 +3750,24 @@ fn create_overlay_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+/// Decode one IEEE 754 binary16 value (used by the velocity readback probe).
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exponent = i32::from((bits >> 10) & 0x1f);
+    let fraction = f32::from(bits & 0x03ff);
+    if exponent == 0 {
+        sign * fraction * 2.0f32.powi(-24)
+    } else if exponent == 31 {
+        if fraction == 0.0 {
+            sign * f32::INFINITY
+        } else {
+            f32::NAN
+        }
+    } else {
+        sign * (1.0 + fraction / 1024.0) * 2.0f32.powi(exponent - 15)
+    }
 }
 
 fn request_adapter(
@@ -4826,6 +5075,8 @@ mod tests {
                 true,
                 false,
                 false,
+                false,
+                false,
             );
             assert_eq!(Ok(()), plan.validate());
             let names: Vec<&str> = plan.ordered_names().collect();
@@ -4872,6 +5123,8 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
+                false,
             );
             assert!(default.node_by_name("fxaa").is_none());
             assert!(default.resource_id("ldr-color").is_none());
@@ -4896,6 +5149,8 @@ mod tests {
                 fxaa,
                 false,
                 true,
+                false,
+                false,
             );
             assert_eq!(Ok(()), plan.validate());
             let names: Vec<&str> = plan.ordered_names().collect();
@@ -4941,6 +5196,8 @@ mod tests {
                 fxaa,
                 false,
                 false,
+                false,
+                false,
             );
             assert!(default.node_by_name("taa").is_none());
             assert!(default.resource_id("taa-color").is_none());
@@ -4964,6 +5221,8 @@ mod tests {
                 terrain,
                 fxaa,
                 true,
+                false,
+                false,
                 false,
             );
             assert_eq!(Ok(()), plan.validate());
@@ -5012,6 +5271,8 @@ mod tests {
                 DEFAULT_SHADOW_RESOLUTION,
                 terrain,
                 fxaa,
+                false,
+                false,
                 false,
                 false,
             );
