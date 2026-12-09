@@ -1,0 +1,1131 @@
+//! Self-contained GPU skeletal skinning foundation.
+//!
+//! This module is deliberately additive: it does not change `PbrFrame`,
+//! `RenderEntity`, `RenderSnapshot` or the binary render contract. A later
+//! contract extension can feed a [`SkinnedFrame`] into [`SkinningRenderer`]
+//! without touching the existing space/PBR paths.
+//!
+//! ## Coordinate and skinning conventions
+//!
+//! * Right-handed, **Y-up** world; +Z is forward, matching
+//!   `docs/ANIMATION.md`.
+//! * Bone transforms are column-major [`Mat4`] values. The GPU palette entry
+//!   for bone `b` is `world[b] * inverse_bind_pose[b]`.
+//! * A vertex has up to [`MAX_SKIN_INFLUENCES`] influences. Weights must be
+//!   finite, non-negative and sum to `1.0` within [`WEIGHT_SUM_EPSILON`].
+//! * Up to [`MAX_SKIN_JOINTS`] joints are accepted per mesh. The frame-level
+//!   storage buffer concatenates every draw's palette, so the limit is per
+//!   draw, not per frame.
+//!
+//! ## GPU layout
+//!
+//! * Group 0, binding 0 — frame uniform (camera + one directional light).
+//! * Group 0, binding 1 — read-only storage buffer with one `mat4x4<f32>` per
+//!   palette joint.
+//! * Vertex buffer 0 — [`SkinnedVertex`] (`position`, `normal`, `uv`,
+//!   `joint_indices`, `weights`).
+//! * Vertex buffer 1 — [`SkinnedInstance`] (`model`, normal matrix, material,
+//!   palette offset). Each draw uploads one instance.
+//!
+//! The colour path reuses the PBR metallic/roughness material and directional
+//! light conventions. It is depth-tested, supports the sRGB and HDR colour
+//! targets, and intentionally does not cast or sample CSM shadows yet.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat3, Mat4, Vec3};
+
+use crate::pbr::{DirectionalLight, Material, MaterialUniform, PbrFrameUniform};
+use crate::renderer::DEPTH_FORMAT;
+
+/// Maximum influences stored per vertex. The shader unrolls exactly four.
+pub const MAX_SKIN_INFLUENCES: usize = 4;
+
+/// Maximum joints in one mesh/draw palette.
+pub const MAX_SKIN_JOINTS: usize = 128;
+
+/// Accepted absolute error for the sum of a vertex's four weights.
+pub const WEIGHT_SUM_EPSILON: f32 = 1.0e-3;
+
+/// One skinned mesh vertex. The layout is 64 bytes and maps directly to the
+/// vertex shader locations 0..=4.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct SkinnedVertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+    /// Indices into the draw's bone palette. All four indices must be
+    /// `< SkinnedMesh::joint_count`, even when the corresponding weight is
+    /// zero.
+    pub joint_indices: [u32; 4],
+    /// Linear blend weights. Must be finite, non-negative and sum to `1.0`.
+    pub weights: [f32; 4],
+}
+
+pub const SKINNED_VERTEX_BYTES: usize = std::mem::size_of::<SkinnedVertex>();
+
+impl SkinnedVertex {
+    pub const fn new(
+        position: [f32; 3],
+        normal: [f32; 3],
+        uv: [f32; 2],
+        joint_indices: [u32; 4],
+        weights: [f32; 4],
+    ) -> Self {
+        Self {
+            position,
+            normal,
+            uv,
+            joint_indices,
+            weights,
+        }
+    }
+
+    /// Convenience for rigid vertices that belong to exactly one joint.
+    pub const fn single_joint(
+        position: [f32; 3],
+        normal: [f32; 3],
+        uv: [f32; 2],
+        joint: u32,
+    ) -> Self {
+        Self::new(position, normal, uv, [joint, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+    }
+
+    /// Validate this vertex against a mesh joint count. `vertex` only labels
+    /// the returned error; callers that validate a whole mesh pass its index.
+    pub fn validate(&self, vertex: usize, joint_count: u32) -> Result<(), SkinningError> {
+        if !self.position.iter().all(|value| value.is_finite()) {
+            return Err(SkinningError::InvalidVertex {
+                vertex,
+                reason: "position must be finite",
+            });
+        }
+        if !self.normal.iter().all(|value| value.is_finite()) {
+            return Err(SkinningError::InvalidVertex {
+                vertex,
+                reason: "normal must be finite",
+            });
+        }
+        if !self.uv.iter().all(|value| value.is_finite()) {
+            return Err(SkinningError::InvalidVertex {
+                vertex,
+                reason: "uv must be finite",
+            });
+        }
+        let mut sum = 0.0f32;
+        for weight in &self.weights {
+            if !weight.is_finite() || *weight < 0.0 {
+                return Err(SkinningError::InvalidVertex {
+                    vertex,
+                    reason: "weights must be finite and non-negative",
+                });
+            }
+            sum += *weight;
+        }
+        if (sum - 1.0).abs() > WEIGHT_SUM_EPSILON {
+            return Err(SkinningError::InvalidVertex {
+                vertex,
+                reason: "weights must sum to 1.0",
+            });
+        }
+        for joint in self.joint_indices {
+            if joint >= joint_count {
+                return Err(SkinningError::InvalidVertex {
+                    vertex,
+                    reason: "joint index out of range",
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Validated CPU skinned mesh with 32-bit indices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkinnedMesh {
+    pub vertices: Vec<SkinnedVertex>,
+    pub indices: Vec<u32>,
+    /// Number of bones addressable by `vertices[*].joint_indices`.
+    pub joint_count: u32,
+}
+
+impl SkinnedMesh {
+    /// Validate and construct a mesh. Empty geometry, non-triangle index
+    /// counts, out-of-range indices and invalid skin weights are rejected.
+    pub fn new(
+        vertices: Vec<SkinnedVertex>,
+        indices: Vec<u32>,
+        joint_count: u32,
+    ) -> Result<Self, SkinningError> {
+        let mesh = Self {
+            vertices,
+            indices,
+            joint_count,
+        };
+        mesh.validate()?;
+        Ok(mesh)
+    }
+
+    pub fn validate(&self) -> Result<(), SkinningError> {
+        if self.vertices.is_empty() || self.indices.is_empty() {
+            return Err(SkinningError::EmptyMesh);
+        }
+        if self.joint_count == 0 || self.joint_count as usize > MAX_SKIN_JOINTS {
+            return Err(SkinningError::InvalidJointCount {
+                joint_count: self.joint_count,
+            });
+        }
+        if !self.indices.len().is_multiple_of(3) {
+            return Err(SkinningError::IndexCountNotTriangle {
+                index_count: self.indices.len(),
+            });
+        }
+        let vertex_count = self.vertices.len();
+        for index in &self.indices {
+            if *index as usize >= vertex_count {
+                return Err(SkinningError::IndexOutOfRange {
+                    index: *index,
+                    vertex_count,
+                });
+            }
+        }
+        for (vertex, value) in self.vertices.iter().enumerate() {
+            value.validate(vertex, self.joint_count)?;
+        }
+        Ok(())
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+}
+
+/// Index into [`SkinnedFrame::meshes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SkinnedMeshHandle(u32);
+
+impl SkinnedMeshHandle {
+    pub const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// One draw of a skinned mesh. The palette is the complete bone palette for
+/// this draw, in joint-index order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkinnedDraw {
+    pub mesh: SkinnedMeshHandle,
+    pub model: Mat4,
+    pub material: Material,
+    pub bone_palette: Vec<Mat4>,
+}
+
+impl SkinnedDraw {
+    pub fn new(
+        mesh: SkinnedMeshHandle,
+        model: Mat4,
+        material: Material,
+        bone_palette: Vec<Mat4>,
+    ) -> Self {
+        Self {
+            mesh,
+            model,
+            material,
+            bone_palette,
+        }
+    }
+}
+
+/// One frame of skinned content. An empty frame is a no-op, exactly like an
+/// empty [`crate::pbr::PbrFrame`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SkinnedFrame {
+    pub light: DirectionalLight,
+    pub meshes: Vec<SkinnedMesh>,
+    pub draws: Vec<SkinnedDraw>,
+}
+
+impl SkinnedFrame {
+    pub fn new(light: DirectionalLight) -> Self {
+        Self {
+            light,
+            meshes: Vec::new(),
+            draws: Vec::new(),
+        }
+    }
+
+    pub fn with_content(
+        light: DirectionalLight,
+        meshes: Vec<SkinnedMesh>,
+        draws: Vec<SkinnedDraw>,
+    ) -> Self {
+        Self {
+            light,
+            meshes,
+            draws,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.draws.is_empty()
+    }
+
+    pub fn draw_count(&self) -> usize {
+        self.draws.len()
+    }
+
+    pub fn push(&mut self, draw: SkinnedDraw) -> &mut Self {
+        self.draws.push(draw);
+        self
+    }
+
+    /// Validate meshes, handles, palette lengths, palette finiteness and model
+    /// matrices before anything reaches the GPU.
+    pub fn validate(&self) -> Result<(), SkinningError> {
+        for mesh in &self.meshes {
+            mesh.validate()?;
+        }
+        for (draw_index, draw) in self.draws.iter().enumerate() {
+            if !matrix_is_finite(draw.model) {
+                return Err(SkinningError::NonFiniteModel { draw: draw_index });
+            }
+            let mesh = self.meshes.get(draw.mesh.index() as usize).ok_or(
+                SkinningError::MeshHandleOutOfRange {
+                    handle: draw.mesh.index(),
+                    mesh_count: self.meshes.len(),
+                },
+            )?;
+            if draw.bone_palette.len() != mesh.joint_count as usize {
+                return Err(SkinningError::PaletteLengthMismatch {
+                    expected: mesh.joint_count as usize,
+                    actual: draw.bone_palette.len(),
+                });
+            }
+            if draw.bone_palette.len() > MAX_SKIN_JOINTS {
+                return Err(SkinningError::PaletteTooLarge {
+                    joints: draw.bone_palette.len(),
+                });
+            }
+            for (joint, matrix) in draw.bone_palette.iter().enumerate() {
+                if !matrix_is_finite(*matrix) {
+                    return Err(SkinningError::NonFinitePalette {
+                        draw: draw_index,
+                        joint,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Compose local bone transforms into world-space transforms.
+///
+/// `parent_indices[i]` is the parent of bone `i`, or `-1` for a root. Exactly
+/// the same inputs always produce bit-identical output: bones are resolved
+/// recursively and the returned vector keeps the input order. Multiple roots
+/// are allowed.
+pub fn compose_world_transforms(
+    local: &[Mat4],
+    parent_indices: &[i32],
+) -> Result<Vec<Mat4>, SkinningError> {
+    if local.is_empty() {
+        return Err(SkinningError::EmptyPalette);
+    }
+    if local.len() > MAX_SKIN_JOINTS {
+        return Err(SkinningError::PaletteTooLarge {
+            joints: local.len(),
+        });
+    }
+    if local.len() != parent_indices.len() {
+        return Err(SkinningError::PaletteLengthMismatch {
+            expected: local.len(),
+            actual: parent_indices.len(),
+        });
+    }
+    for (index, matrix) in local.iter().enumerate() {
+        if !matrix_is_finite(*matrix) {
+            return Err(SkinningError::NonFiniteTransform { index });
+        }
+    }
+
+    let mut world = vec![Mat4::IDENTITY; local.len()];
+    // 0 = unresolved, 1 = on the current parent chain, 2 = resolved.
+    let mut state = vec![0u8; local.len()];
+    for index in 0..local.len() {
+        resolve_world_transform(index, local, parent_indices, &mut world, &mut state)?;
+    }
+    Ok(world)
+}
+
+fn resolve_world_transform(
+    index: usize,
+    local: &[Mat4],
+    parent_indices: &[i32],
+    world: &mut [Mat4],
+    state: &mut [u8],
+) -> Result<(), SkinningError> {
+    match state[index] {
+        2 => return Ok(()),
+        1 => return Err(SkinningError::ParentCycle { bone: index }),
+        _ => {}
+    }
+    state[index] = 1;
+    let parent = parent_indices[index];
+    let transform = if parent == -1 {
+        local[index]
+    } else {
+        if parent < -1 || parent as usize >= local.len() {
+            return Err(SkinningError::ParentOutOfRange {
+                bone: index,
+                parent,
+                bone_count: local.len(),
+            });
+        }
+        let parent = parent as usize;
+        resolve_world_transform(parent, local, parent_indices, world, state)?;
+        world[parent] * local[index]
+    };
+    world[index] = transform;
+    state[index] = 2;
+    Ok(())
+}
+
+/// Build the GPU palette: `palette[i] = world[i] * inverse_bind_pose[i]`.
+pub fn compose_bone_palette(
+    world: &[Mat4],
+    inverse_bind_pose: &[Mat4],
+) -> Result<Vec<Mat4>, SkinningError> {
+    if world.is_empty() {
+        return Err(SkinningError::EmptyPalette);
+    }
+    if world.len() > MAX_SKIN_JOINTS {
+        return Err(SkinningError::PaletteTooLarge {
+            joints: world.len(),
+        });
+    }
+    if world.len() != inverse_bind_pose.len() {
+        return Err(SkinningError::PaletteLengthMismatch {
+            expected: world.len(),
+            actual: inverse_bind_pose.len(),
+        });
+    }
+    let mut palette = Vec::with_capacity(world.len());
+    for (index, (world, inverse_bind)) in world.iter().zip(inverse_bind_pose).enumerate() {
+        if !matrix_is_finite(*world) || !matrix_is_finite(*inverse_bind) {
+            return Err(SkinningError::NonFiniteTransform { index });
+        }
+        palette.push(*world * *inverse_bind);
+    }
+    Ok(palette)
+}
+
+/// Convenience for the common path: local pose + parent indices + inverse bind
+/// matrices -> GPU bone palette.
+pub fn bone_palette_from_local(
+    local: &[Mat4],
+    parent_indices: &[i32],
+    inverse_bind_pose: &[Mat4],
+) -> Result<Vec<Mat4>, SkinningError> {
+    let world = compose_world_transforms(local, parent_indices)?;
+    compose_bone_palette(&world, inverse_bind_pose)
+}
+
+fn matrix_is_finite(matrix: Mat4) -> bool {
+    matrix.to_cols_array().iter().all(|value| value.is_finite())
+}
+
+/// GPU-facing frame block shared by the skinned pipelines. The first five
+/// members match [`PbrFrameUniform`] exactly; only the camera and the single
+/// directional light are used, so CSM data is not carried here.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct SkinningFrameUniform {
+    pub view_proj: [[f32; 4]; 4],
+    pub camera_position: [f32; 4],
+    pub light_direction: [f32; 4],
+    pub light_color: [f32; 4],
+    pub ambient: [f32; 4],
+}
+
+pub const SKINNING_FRAME_UNIFORM_BYTES: usize = std::mem::size_of::<SkinningFrameUniform>();
+
+impl SkinningFrameUniform {
+    pub fn new(view_proj: Mat4, eye: Vec3, light: &DirectionalLight) -> Self {
+        // Reuse the PBR packing rules so light sanitisation cannot drift
+        // between the skinned and non-skinned forward paths.
+        let pbr = PbrFrameUniform::new(view_proj, eye, light);
+        Self {
+            view_proj: pbr.view_proj,
+            camera_position: pbr.camera_position,
+            light_direction: pbr.light_direction,
+            light_color: pbr.light_color,
+            ambient: pbr.ambient,
+        }
+    }
+}
+
+impl Default for SkinningFrameUniform {
+    fn default() -> Self {
+        Self::new(Mat4::IDENTITY, Vec3::ZERO, &DirectionalLight::default())
+    }
+}
+
+/// Per-draw GPU block. The layout is 11 `vec4`s (176 bytes) and maps to
+/// instance shader locations 5..=15.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct SkinnedInstance {
+    pub model: [[f32; 4]; 4],
+    /// Columns of the inverse-transpose upper-left 3x3, `w` unused.
+    pub normal: [[f32; 4]; 3],
+    pub material: MaterialUniform,
+    /// `x` = first palette joint for this draw, `y` = joint count,
+    /// `z`/`w` reserved.
+    pub skin: [u32; 4],
+}
+
+pub const SKINNED_INSTANCE_BYTES: usize = std::mem::size_of::<SkinnedInstance>();
+
+impl SkinnedInstance {
+    pub fn from_draw(draw: &SkinnedDraw, palette_offset: u32) -> Self {
+        let linear = Mat3::from_mat4(draw.model);
+        let normal = if linear.determinant().abs() > 1e-8 {
+            linear.inverse().transpose()
+        } else {
+            Mat3::IDENTITY
+        };
+        let columns = normal.to_cols_array_2d();
+        Self {
+            model: draw.model.to_cols_array_2d(),
+            normal: [
+                [columns[0][0], columns[0][1], columns[0][2], 0.0],
+                [columns[1][0], columns[1][1], columns[1][2], 0.0],
+                [columns[2][0], columns[2][1], columns[2][2], 0.0],
+            ],
+            material: draw.material.uniform(),
+            skin: [palette_offset, draw.bone_palette.len() as u32, 0, 0],
+        }
+    }
+}
+
+/// Pod mirror of a [`Mat4`] for the storage-buffer upload (`glam` does not
+/// enable `bytemuck` in this workspace).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct GpuBoneMatrix {
+    columns: [[f32; 4]; 4],
+}
+
+impl From<Mat4> for GpuBoneMatrix {
+    fn from(matrix: Mat4) -> Self {
+        Self {
+            columns: matrix.to_cols_array_2d(),
+        }
+    }
+}
+
+const SKINNED_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 24,
+        shader_location: 2,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint32x4,
+        offset: 32,
+        shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 4,
+    },
+];
+
+const SKINNED_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 11] = [
+    // model columns
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 0,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 32,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 8,
+    },
+    // normal-matrix columns
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 9,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 80,
+        shader_location: 10,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 96,
+        shader_location: 11,
+    },
+    // material
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 112,
+        shader_location: 12,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 128,
+        shader_location: 13,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 144,
+        shader_location: 14,
+    },
+    // palette offset and joint count
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint32x4,
+        offset: 160,
+        shader_location: 15,
+    },
+];
+
+fn skinned_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: SKINNED_VERTEX_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &SKINNED_VERTEX_ATTRIBUTES,
+    }
+}
+
+fn skinned_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: SKINNED_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &SKINNED_INSTANCE_ATTRIBUTES,
+    }
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    color_format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[
+                Some(skinned_vertex_layout()),
+                Some(skinned_instance_layout()),
+            ],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+struct GpuSkinnedMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+}
+
+impl GpuSkinnedMesh {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, mesh: &SkinnedMesh) -> Self {
+        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: (mesh.vertices.len() * SKINNED_VERTEX_BYTES) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&vertex_buffer, 0, bytemuck::cast_slice(&mesh.vertices));
+        let index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: (mesh.indices.len() * std::mem::size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&index_buffer, 0, bytemuck::cast_slice(&mesh.indices));
+        Self {
+            vertices: vertex_buffer,
+            indices: index_buffer,
+        }
+    }
+}
+
+struct PreparedDraw {
+    mesh_index: usize,
+    instance_index: u32,
+    index_count: u32,
+}
+
+/// Standalone skinned forward renderer.
+///
+/// The renderer owns the frame uniform, palette storage, instance buffer and
+/// the two colour pipelines. Create it once, call [`Self::prepare`] with the
+/// frame's camera/light/view-projection, then call [`Self::encode`] after
+/// clearing (or loading) the caller's colour and depth attachments.
+pub struct SkinningRenderer {
+    frame_bind_group_layout: wgpu::BindGroupLayout,
+    frame_uniform: wgpu::Buffer,
+    palette_buffer: wgpu::Buffer,
+    palette_capacity: usize,
+    frame_bind_group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+    hdr_pipeline: wgpu::RenderPipeline,
+    instance_buffer: wgpu::Buffer,
+    instance_capacity: usize,
+    meshes: Vec<GpuSkinnedMesh>,
+    prepared: Vec<PreparedDraw>,
+    draw_count: u32,
+    palette_joint_count: u32,
+}
+
+impl SkinningRenderer {
+    /// Create the skinned pipelines for an sRGB target and an optional HDR
+    /// target. No GPU content is uploaded until [`Self::prepare`].
+    pub fn new(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        hdr_color_format: wgpu::TextureFormat,
+    ) -> Self {
+        let frame_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-skinning-frame-bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-skinning-frame-uniform"),
+            size: SKINNING_FRAME_UNIFORM_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let palette_capacity = MAX_SKIN_JOINTS;
+        let palette_buffer = create_palette_buffer(device, palette_capacity);
+        let frame_bind_group = create_frame_bind_group(
+            device,
+            &frame_bind_group_layout,
+            &frame_uniform,
+            &palette_buffer,
+        );
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-skinning-layout"),
+            bind_group_layouts: &[Some(&frame_bind_group_layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-skinning-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/skinning.wgsl").into()),
+        });
+        let pipeline = create_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            color_format,
+            "oncraft-skinning-pipeline",
+        );
+        let hdr_pipeline = create_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            hdr_color_format,
+            "oncraft-skinning-hdr-pipeline",
+        );
+
+        let instance_capacity = 64;
+        let instance_buffer = create_instance_buffer(device, instance_capacity);
+
+        Self {
+            frame_bind_group_layout,
+            frame_uniform,
+            palette_buffer,
+            palette_capacity,
+            frame_bind_group,
+            pipeline,
+            hdr_pipeline,
+            instance_buffer,
+            instance_capacity,
+            meshes: Vec::new(),
+            prepared: Vec::new(),
+            draw_count: 0,
+            palette_joint_count: 0,
+        }
+    }
+
+    /// Validate, upload and prepare one frame. An empty frame clears the
+    /// prepared list and leaves the GPU resources alone.
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        eye: Vec3,
+        frame: &SkinnedFrame,
+    ) -> Result<(), SkinningError> {
+        frame.validate()?;
+        self.meshes.clear();
+        self.prepared.clear();
+        self.draw_count = 0;
+        self.palette_joint_count = 0;
+        if frame.is_empty() {
+            return Ok(());
+        }
+
+        let uniform = SkinningFrameUniform::new(view_proj, eye, &frame.light);
+        queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+
+        self.meshes.reserve(frame.meshes.len());
+        for (index, mesh) in frame.meshes.iter().enumerate() {
+            self.meshes.push(GpuSkinnedMesh::new(
+                device,
+                queue,
+                &format!("oncraft-skinning-mesh-{index}"),
+                mesh,
+            ));
+        }
+
+        let mut palette =
+            Vec::with_capacity(frame.draws.iter().map(|draw| draw.bone_palette.len()).sum());
+        let mut instances = Vec::with_capacity(frame.draws.len());
+        self.prepared.reserve(frame.draws.len());
+        for draw in &frame.draws {
+            let mesh_index = draw.mesh.index() as usize;
+            let mesh = &frame.meshes[mesh_index];
+            let palette_offset = palette.len() as u32;
+            palette.extend(draw.bone_palette.iter().copied().map(GpuBoneMatrix::from));
+            let instance_index = instances.len() as u32;
+            instances.push(SkinnedInstance::from_draw(draw, palette_offset));
+            self.prepared.push(PreparedDraw {
+                mesh_index,
+                instance_index,
+                index_count: mesh.indices.len() as u32,
+            });
+        }
+
+        self.ensure_palette_capacity(device, palette.len());
+        queue.write_buffer(&self.palette_buffer, 0, bytemuck::cast_slice(&palette));
+        self.ensure_instance_capacity(device, instances.len());
+        queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
+
+        self.draw_count = instances.len() as u32;
+        self.palette_joint_count = palette.len() as u32;
+        Ok(())
+    }
+
+    /// Encode the prepared draws. The colour and depth attachments are loaded
+    /// and stored; callers own clearing. `hdr` selects the `Rgba16Float`
+    /// pipeline built in [`Self::new`].
+    pub fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        hdr: bool,
+    ) {
+        if self.draw_count == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(if hdr {
+            &self.hdr_pipeline
+        } else {
+            &self.pipeline
+        });
+        pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        for draw in &self.prepared {
+            let mesh = &self.meshes[draw.mesh_index];
+            let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                self.instance_buffer
+                    .slice(start..start + SKINNED_INSTANCE_BYTES as u64),
+            );
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..draw.index_count, 0, 0..1);
+        }
+    }
+
+    /// Draws prepared by the last [`Self::prepare`] call.
+    pub fn draw_count(&self) -> u32 {
+        self.draw_count
+    }
+
+    /// Palette entries uploaded by the last [`Self::prepare`] call, summed
+    /// over every draw.
+    pub fn palette_joint_count(&self) -> u32 {
+        self.palette_joint_count
+    }
+
+    /// GPU meshes uploaded by the last [`Self::prepare`] call.
+    pub fn mesh_count(&self) -> usize {
+        self.meshes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.draw_count == 0
+    }
+
+    fn ensure_palette_capacity(&mut self, device: &wgpu::Device, needed: usize) {
+        if needed <= self.palette_capacity {
+            return;
+        }
+        self.palette_capacity = needed.next_power_of_two().max(MAX_SKIN_JOINTS);
+        self.palette_buffer = create_palette_buffer(device, self.palette_capacity);
+        self.frame_bind_group = create_frame_bind_group(
+            device,
+            &self.frame_bind_group_layout,
+            &self.frame_uniform,
+            &self.palette_buffer,
+        );
+    }
+
+    fn ensure_instance_capacity(&mut self, device: &wgpu::Device, needed: usize) {
+        if needed <= self.instance_capacity {
+            return;
+        }
+        self.instance_capacity = needed.next_power_of_two().max(64);
+        self.instance_buffer = create_instance_buffer(device, self.instance_capacity);
+    }
+}
+
+fn create_palette_buffer(device: &wgpu::Device, joints: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-palette"),
+        size: (joints.max(1) * std::mem::size_of::<GpuBoneMatrix>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_instance_buffer(device: &wgpu::Device, instances: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-instances"),
+        size: (instances.max(1) * SKINNED_INSTANCE_BYTES) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_frame_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    frame_uniform: &wgpu::Buffer,
+    palette_buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-skinning-frame-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: palette_buffer.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+/// Errors produced by CPU validation and palette composition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SkinningError {
+    /// A mesh has no vertices or no indices.
+    EmptyMesh,
+    /// `joint_count` is zero or above [`MAX_SKIN_JOINTS`].
+    InvalidJointCount { joint_count: u32 },
+    /// The index list cannot be split into whole triangles.
+    IndexCountNotTriangle { index_count: usize },
+    /// An index points past the mesh vertex list.
+    IndexOutOfRange { index: u32, vertex_count: usize },
+    /// Per-vertex position/normal/uv/weight/joint validation failed.
+    InvalidVertex { vertex: usize, reason: &'static str },
+    /// An empty bone palette was supplied.
+    EmptyPalette,
+    /// The palette has more than [`MAX_SKIN_JOINTS`] entries.
+    PaletteTooLarge { joints: usize },
+    /// Transform and inverse-bind lists (or mesh and draw) disagree.
+    PaletteLengthMismatch { expected: usize, actual: usize },
+    /// A local, world or inverse-bind matrix contains NaN or infinity.
+    NonFiniteTransform { index: usize },
+    /// A parent index is neither `-1` nor a valid bone index.
+    ParentOutOfRange {
+        bone: usize,
+        parent: i32,
+        bone_count: usize,
+    },
+    /// The parent graph contains a cycle.
+    ParentCycle { bone: usize },
+    /// A draw references a mesh that is not in the frame.
+    MeshHandleOutOfRange { handle: u32, mesh_count: usize },
+    /// A draw model matrix contains NaN or infinity.
+    NonFiniteModel { draw: usize },
+    /// A draw palette matrix contains NaN or infinity.
+    NonFinitePalette { draw: usize, joint: usize },
+}
+
+impl std::fmt::Display for SkinningError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyMesh => write!(formatter, "skinned mesh has no geometry"),
+            Self::InvalidJointCount { joint_count } => write!(
+                formatter,
+                "joint count {joint_count} is outside 1..={MAX_SKIN_JOINTS}"
+            ),
+            Self::IndexCountNotTriangle { index_count } => {
+                write!(
+                    formatter,
+                    "index count {index_count} is not a whole triangle list"
+                )
+            }
+            Self::IndexOutOfRange {
+                index,
+                vertex_count,
+            } => write!(
+                formatter,
+                "index {index} is out of range for {vertex_count} vertices"
+            ),
+            Self::InvalidVertex { vertex, reason } => {
+                write!(formatter, "vertex {vertex}: {reason}")
+            }
+            Self::EmptyPalette => write!(formatter, "bone palette is empty"),
+            Self::PaletteTooLarge { joints } => {
+                write!(
+                    formatter,
+                    "bone palette has {joints} joints, max {MAX_SKIN_JOINTS}"
+                )
+            }
+            Self::PaletteLengthMismatch { expected, actual } => {
+                write!(
+                    formatter,
+                    "expected {expected} palette entries, got {actual}"
+                )
+            }
+            Self::NonFiniteTransform { index } => {
+                write!(formatter, "transform {index} is not finite")
+            }
+            Self::ParentOutOfRange {
+                bone,
+                parent,
+                bone_count,
+            } => write!(
+                formatter,
+                "bone {bone} has parent {parent}, outside -1..{bone_count}"
+            ),
+            Self::ParentCycle { bone } => write!(formatter, "parent cycle at bone {bone}"),
+            Self::MeshHandleOutOfRange { handle, mesh_count } => write!(
+                formatter,
+                "mesh handle {handle} is out of range for {mesh_count} meshes"
+            ),
+            Self::NonFiniteModel { draw } => write!(formatter, "draw {draw} model is not finite"),
+            Self::NonFinitePalette { draw, joint } => {
+                write!(formatter, "draw {draw} palette joint {joint} is not finite")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SkinningError {}
