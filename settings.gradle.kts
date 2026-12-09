@@ -107,3 +107,6 @@ include(":render-lwjgl")
 
 // Runnable Jolt race demo: physics simulation -> render snapshot -> native chase camera.
 include(":race-demo")
+
+// Forza Horizon data-out parser/recorder and offline vehicle-preset estimator.
+include(":forza-telemetry")
