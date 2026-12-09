@@ -16,7 +16,11 @@
 //! - `unload` требует refcount = 0, выбрасывает байты и меняет поколение.
 //! - `reload` перечитывает payload с проверкой SHA-256, меняет поколение и
 //!   сбрасывает refcount; живые handle'ы прошлой эпохи после этого stale.
+//! - `swap_file` атомарно подменяет файловый источник: новый пак сначала
+//!   валидируется, а поколения меняются только у changed/removed записей.
+//!   Неизменившиеся записи сохраняют handle'ы и закэшированные байты.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
@@ -84,6 +88,75 @@ impl From<PackError> for StoreError {
     }
 }
 
+/// Насколько глубоко проверяется заменяющий пак до подмены источника.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SwapValidation {
+    /// Только заголовок и индекс; payload-хэши откладываются до `load`.
+    Index,
+    /// Заголовок, индекс и SHA-256 каждого payload'а. Режим по умолчанию.
+    #[default]
+    Hashes,
+}
+
+/// Ошибка атомарной замены пака.
+///
+/// Любая ошибка означает, что старый источник и все слоты остались нетронутыми.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwapError {
+    /// Новый пак не открылся, не прошёл валидацию или не читается.
+    Pack(PackError),
+}
+
+impl fmt::Display for SwapError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Pack(error) => write!(formatter, "asset pack swap failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for SwapError {}
+
+impl From<PackError> for SwapError {
+    fn from(error: PackError) -> Self {
+        Self::Pack(error)
+    }
+}
+
+/// Что изменилось при успешной замене пака.
+///
+/// `changed` включает записи, у которых изменились payload, kind, source path
+/// или metadata. `removed` и `added` — разница множеств id. Все перечисленные
+/// id получили новую эпоху; `unchanged` сохранили поколение, refcount и
+/// resident-байты.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SwapReport {
+    /// id, которых не было в старом паке.
+    pub added: Vec<AssetId>,
+    /// id, чей descriptor или payload изменился.
+    pub changed: Vec<AssetId>,
+    /// id, удалённые из пака.
+    pub removed: Vec<AssetId>,
+    /// Число записей, оставшихся байт-в-байт и по descriptor'у прежними.
+    pub unchanged: usize,
+    /// Сколько живых handle'ов инвалидировано этим swap'ом.
+    pub invalidated_handles: u64,
+    /// Был ли включён режим [`SwapValidation::Hashes`] при проверке.
+    pub hashes_verified: bool,
+}
+
+impl SwapReport {
+    /// Ни одна запись не добавилась, не изменилась и не удалилась.
+    pub fn is_unchanged(&self) -> bool {
+        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+    }
+
+    /// Суммарное число затронутых записей (added + changed + removed).
+    pub fn affected_entries(&self) -> usize {
+        self.added.len() + self.changed.len() + self.removed.len()
+    }
+}
+
 /// Детерминированный снимок состояния store.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AssetStoreStats {
@@ -103,6 +176,12 @@ pub struct AssetStoreStats {
     pub reloads: u64,
     /// Сколько раз вызывался `unload`.
     pub unloads: u64,
+    /// Успешные замены пака (`swap_file` / `reload_from_file`).
+    pub swaps: u64,
+    /// Неудачные замены пака; старый пак при этом остаётся активным.
+    pub swap_failures: u64,
+    /// Живые handle'ы, инвалидированные заменами пака (накопительно).
+    pub invalidated_handles: u64,
 }
 
 /// Типизированное представление загруженного payload'а.
@@ -155,6 +234,7 @@ pub struct AssetStore {
     slots: HashMap<AssetId, Slot>,
     byte_budget: u64,
     resident_clock: u64,
+    swap_validation: SwapValidation,
     counters: Counters,
 }
 
@@ -165,6 +245,9 @@ struct Counters {
     evictions: u64,
     reloads: u64,
     unloads: u64,
+    swaps: u64,
+    swap_failures: u64,
+    invalidated_handles: u64,
 }
 
 struct Slot {
@@ -245,12 +328,37 @@ impl AssetStore {
             slots: HashMap::new(),
             byte_budget,
             resident_clock: 0,
+            swap_validation: SwapValidation::default(),
             counters: Counters::default(),
         }
     }
 
     pub fn entries(&self) -> &[Entry] {
         self.backing.entries()
+    }
+
+    /// Путь активного файлового источника; `None` для memory-store.
+    pub fn source_path(&self) -> Option<&Path> {
+        match &self.backing {
+            Backing::Memory { .. } => None,
+            Backing::File(pack) => Some(pack.path()),
+        }
+    }
+
+    /// Режим проверки, применяемый следующими [`Self::swap_file`].
+    pub fn swap_validation(&self) -> SwapValidation {
+        self.swap_validation
+    }
+
+    /// Включить или отключить полную проверку хэшей при swap'е.
+    pub fn set_swap_validation(&mut self, validation: SwapValidation) {
+        self.swap_validation = validation;
+    }
+
+    /// Builder-вариант [`Self::set_swap_validation`].
+    pub fn with_swap_validation(mut self, validation: SwapValidation) -> Self {
+        self.swap_validation = validation;
+        self
     }
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {
@@ -290,6 +398,9 @@ impl AssetStore {
             evictions: self.counters.evictions,
             reloads: self.counters.reloads,
             unloads: self.counters.unloads,
+            swaps: self.counters.swaps,
+            swap_failures: self.counters.swap_failures,
+            invalidated_handles: self.counters.invalidated_handles,
         }
     }
 
@@ -469,6 +580,122 @@ impl AssetStore {
         Ok(generation)
     }
 
+    /// Атомарно заменить активный пак содержимым `path`.
+    ///
+    /// Новый файл сначала открывается отдельным handle'ом и полностью
+    /// валидируется (см. [`SwapValidation`]); только после успеха источник
+    /// подменяется. При ошибке старый пак, слоты и cached-байты остаются
+    /// прежними, а счётчик `swap_failures` увеличивается.
+    ///
+    /// Записи с изменившимся descriptor'ом или payload'ом получают новое
+    /// поколение и теряют resident-байты: все их прежние handle'ы становятся
+    /// stale, а refcount сбрасывается. Неизменившиеся записи сохраняют
+    /// поколение, refcount и LRU-запись. Добавленные id появляются в индексе,
+    /// удалённые очищаются; их слот остаётся tombstone'ом с новым поколением,
+    /// чтобы повторное добавление id не переиспользовало старую эпоху.
+    pub fn swap_file(&mut self, path: &Path) -> Result<SwapReport, SwapError> {
+        match self.try_swap_file(path) {
+            Ok(report) => {
+                self.counters.swaps += 1;
+                Ok(report)
+            }
+            Err(error) => {
+                self.counters.swap_failures += 1;
+                Err(error)
+            }
+        }
+    }
+
+    /// То же, что [`Self::swap_file`]: явное имя для watcher'а.
+    pub fn reload_from_file(&mut self, path: &Path) -> Result<SwapReport, SwapError> {
+        self.swap_file(path)
+    }
+
+    /// Одноразовая замена с другим режимом валидации.
+    pub fn swap_file_with_validation(
+        &mut self,
+        path: &Path,
+        validation: SwapValidation,
+    ) -> Result<SwapReport, SwapError> {
+        let previous = self.swap_validation;
+        self.swap_validation = validation;
+        let result = self.swap_file(path);
+        self.swap_validation = previous;
+        result
+    }
+
+    fn try_swap_file(&mut self, path: &Path) -> Result<SwapReport, SwapError> {
+        // Свежий handle: старый пак при этом не читается и не меняется.
+        let pack = FileAssetPack::open(path)?;
+        let hashes_verified = self.swap_validation == SwapValidation::Hashes;
+        if hashes_verified {
+            pack.verify_hashes()?;
+        }
+
+        let mut report = {
+            let old = self.backing.entries();
+            diff_entries(old, pack.entries())
+        };
+        report.hashes_verified = hashes_verified;
+
+        self.invalidate_swapped(&mut report);
+        self.backing = Backing::File(pack);
+        self.enforce_budget();
+        Ok(report)
+    }
+
+    /// Сбросить эпоху у затронутых записей, убрать их из LRU и посчитать
+    /// инвалидированные handle'ы.
+    fn invalidate_swapped(&mut self, report: &mut SwapReport) {
+        let mut invalidated = 0u64;
+        for id in &report.changed {
+            if !self.slots.contains_key(id) {
+                continue;
+            }
+            let now = self.next_tick();
+            if let Some(slot) = self.slots.get_mut(id) {
+                invalidated += u64::from(slot.refcount);
+                slot.generation = next_generation(slot.generation);
+                slot.refcount = 0;
+                slot.resident = None;
+                slot.last_used = now;
+            }
+        }
+        for id in &report.removed {
+            // Tombstone вместо удаления слота: поколение должно расти
+            // монотонно, иначе повторно добавленный id мог бы совпасть с
+            // древним handle'ом.
+            if !self.slots.contains_key(id) {
+                continue;
+            }
+            let now = self.next_tick();
+            if let Some(slot) = self.slots.get_mut(id) {
+                invalidated += u64::from(slot.refcount);
+                slot.generation = next_generation(slot.generation);
+                slot.refcount = 0;
+                slot.resident = None;
+                slot.last_used = now;
+            }
+        }
+        for id in &report.added {
+            // Обычно слота ещё нет. Если id уже был в более ранней эпохе,
+            // tombstone двигает поколение дальше, как и для removed.
+            if !self.slots.contains_key(id) {
+                continue;
+            }
+            let now = self.next_tick();
+            if let Some(slot) = self.slots.get_mut(id) {
+                invalidated += u64::from(slot.refcount);
+                slot.generation = next_generation(slot.generation);
+                slot.refcount = 0;
+                slot.resident = None;
+                slot.last_used = now;
+            }
+        }
+        report.invalidated_handles += invalidated;
+        self.counters.invalidated_handles += invalidated;
+    }
+
     fn next_tick(&mut self) -> u64 {
         self.resident_clock = self.resident_clock.wrapping_add(1);
         self.resident_clock
@@ -515,6 +742,59 @@ impl AssetStore {
         self.counters.evictions += 1;
         true
     }
+}
+
+fn diff_entries(old: &[Entry], new: &[Entry]) -> SwapReport {
+    let mut report = SwapReport::default();
+    let mut old_index = 0usize;
+    let mut new_index = 0usize;
+
+    while old_index < old.len() && new_index < new.len() {
+        let old_entry = &old[old_index];
+        let new_entry = &new[new_index];
+        match old_entry.id().as_bytes().cmp(new_entry.id().as_bytes()) {
+            Ordering::Less => {
+                report.removed.push(old_entry.asset_id().clone());
+                old_index += 1;
+            }
+            Ordering::Greater => {
+                report.added.push(new_entry.asset_id().clone());
+                new_index += 1;
+            }
+            Ordering::Equal => {
+                if same_descriptor(old_entry, new_entry) {
+                    report.unchanged += 1;
+                } else {
+                    report.changed.push(new_entry.asset_id().clone());
+                }
+                old_index += 1;
+                new_index += 1;
+            }
+        }
+    }
+
+    report.removed.extend(
+        old[old_index..]
+            .iter()
+            .map(|entry| entry.asset_id().clone()),
+    );
+    report.added.extend(
+        new[new_index..]
+            .iter()
+            .map(|entry| entry.asset_id().clone()),
+    );
+    report
+}
+
+/// Одинаковы ли записи с точки зрения runtime-слоя: payload (хэш и длина),
+/// kind, source path и metadata. `payload_offset` намеренно не сравнивается:
+/// переупаковка могла сдвинуть блоб, не изменив байты.
+fn same_descriptor(left: &Entry, right: &Entry) -> bool {
+    left.kind() == right.kind()
+        && left.byte_length() == right.byte_length()
+        && left.sha256() == right.sha256()
+        && left.source_path() == right.source_path()
+        && left.metadata() == right.metadata()
 }
 
 fn next_generation(current: Generation) -> Generation {
