@@ -109,6 +109,10 @@ pub struct Material {
     /// must decode it. [`Material::from_srgb`] decodes on the CPU and leaves
     /// this `false`.
     pub base_color_is_srgb: bool,
+    /// Opt-in alpha test cutoff in `0..=1`. `0` disables the test and keeps the
+    /// original opaque path byte-identical. The depth prepass uses the same
+    /// cutoff, so alpha-tested silhouettes cut identically in both passes.
+    pub alpha_cutoff: f32,
 }
 
 impl Material {
@@ -120,6 +124,7 @@ impl Material {
             roughness,
             emissive,
             base_color_is_srgb: false,
+            alpha_cutoff: 0.0,
         }
     }
 
@@ -141,6 +146,7 @@ impl Material {
             roughness,
             emissive,
             base_color_is_srgb: false,
+            alpha_cutoff: 0.0,
         }
     }
 
@@ -158,7 +164,17 @@ impl Material {
             roughness,
             emissive,
             base_color_is_srgb: true,
+            alpha_cutoff: 0.0,
         }
+    }
+
+    /// Opt into alpha-tested opacity: fragments whose base alpha is below
+    /// `cutoff` are discarded in both the colour and depth-only prepass
+    /// pipelines. `0` restores the opaque path. The cutoff is packed into the
+    /// reserved `params.w` lane, so the instance layout does not change.
+    pub fn with_alpha_cutoff(mut self, cutoff: f32) -> Self {
+        self.alpha_cutoff = cutoff.clamp(0.0, 1.0);
+        self
     }
 
     /// Pack into the GPU-facing material block used by [`PbrInstance`].
@@ -175,7 +191,7 @@ impl Material {
                 self.metallic.clamp(0.0, 1.0),
                 self.roughness.clamp(0.04, 1.0),
                 if self.base_color_is_srgb { 1.0 } else { 0.0 },
-                0.0,
+                self.alpha_cutoff.clamp(0.0, 1.0),
             ],
         }
     }
@@ -189,6 +205,7 @@ impl Default for Material {
             roughness: 0.55,
             emissive: [0.0, 0.0, 0.0],
             base_color_is_srgb: false,
+            alpha_cutoff: 0.0,
         }
     }
 }
@@ -442,6 +459,93 @@ impl PbrInstance {
     }
 }
 
+/// Per-instance block for the dedicated velocity pass: the current and the
+/// previous render-space model matrix plus the alpha-test inputs. It is
+/// uploaded only when [`crate::FrameOptions::motion_vectors`] is enabled, so
+/// the default path allocates nothing extra.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct VelocityInstance {
+    pub model: [[f32; 4]; 4],
+    pub prev_model: [[f32; 4]; 4],
+    /// Linear RGBA base colour; only alpha participates in the test.
+    pub base_color: [f32; 4],
+    /// `w` is the alpha cutoff, matching `MaterialUniform::params.w`.
+    pub params: [f32; 4],
+}
+
+pub const VELOCITY_INSTANCE_BYTES: usize = std::mem::size_of::<VelocityInstance>();
+
+/// Uniform shared by every velocity draw: the current and previous jittered
+/// render-space view-projections.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct VelocityUniform {
+    current_view_proj: [[f32; 4]; 4],
+    previous_view_proj: [[f32; 4]; 4],
+}
+
+const VELOCITY_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 0,
+        shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 4,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 32,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 80,
+        shader_location: 8,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 96,
+        shader_location: 9,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 112,
+        shader_location: 10,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 128,
+        shader_location: 11,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 144,
+        shader_location: 12,
+    },
+];
+
+pub(crate) fn velocity_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: VELOCITY_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &VELOCITY_INSTANCE_ATTRIBUTES,
+    }
+}
+
 const PBR_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x3,
@@ -532,7 +636,16 @@ pub(crate) fn pbr_instance_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
-/// One PBR pipeline for a concrete color target format. The default sRGB path
+/// Depth behaviour for a PBR colour pipeline. The default path writes depth
+/// with `LessEqual`; a depth-prepass frame switches to `Equal` without writes
+/// so the prepass depth is authoritative and the colour pass never changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PbrDepthMode {
+    Write,
+    EqualNoWrite,
+}
+
+/// One PBR colour pipeline for a concrete target format. The default sRGB path
 /// and the opt-in HDR path use identical state except for the attachment
 /// format, which wgpu requires to match the render pass exactly.
 fn create_pbr_pipeline(
@@ -541,9 +654,60 @@ fn create_pbr_pipeline(
     layout: &wgpu::PipelineLayout,
     color_format: wgpu::TextureFormat,
     label: &str,
+    depth_mode: PbrDepthMode,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(pbr_vertex_layout()), Some(pbr_instance_layout())],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(depth_mode == PbrDepthMode::Write),
+            depth_compare: Some(match depth_mode {
+                PbrDepthMode::Write => wgpu::CompareFunction::LessEqual,
+                PbrDepthMode::EqualNoWrite => wgpu::CompareFunction::Equal,
+            }),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// Depth-only PBR pipeline used by the opt-in prepass. It shares the colour
+/// vertex shader (and therefore the exact same clip positions) and uses the
+/// `fs_depth` alpha-test entry, so alpha-tested silhouettes cut identically.
+fn create_pbr_depth_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-pbr-depth-prepass-pipeline"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
@@ -568,13 +732,9 @@ fn create_pbr_pipeline(
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some("fs_depth"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: color_format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &[],
         }),
         multiview_mask: None,
         cache: None,
@@ -665,22 +825,24 @@ impl GpuMesh {
 struct InstanceBuffer {
     buffer: wgpu::Buffer,
     capacity: usize,
+    stride: usize,
 }
 
 impl InstanceBuffer {
     const INITIAL_CAPACITY: usize = 64;
 
-    fn new(device: &wgpu::Device, label: &str) -> Self {
+    fn new(device: &wgpu::Device, label: &str, stride: usize) -> Self {
         Self {
-            buffer: Self::create(device, label, Self::INITIAL_CAPACITY),
+            buffer: Self::create(device, label, Self::INITIAL_CAPACITY, stride),
             capacity: Self::INITIAL_CAPACITY,
+            stride,
         }
     }
 
-    fn create(device: &wgpu::Device, label: &str, capacity: usize) -> wgpu::Buffer {
+    fn create(device: &wgpu::Device, label: &str, capacity: usize, stride: usize) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
-            size: (capacity.max(1) * PBR_INSTANCE_BYTES) as u64,
+            size: (capacity.max(1) * stride) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
@@ -691,7 +853,7 @@ impl InstanceBuffer {
             return;
         }
         self.capacity = needed.next_power_of_two().max(Self::INITIAL_CAPACITY);
-        self.buffer = Self::create(device, label, self.capacity);
+        self.buffer = Self::create(device, label, self.capacity, self.stride);
     }
 }
 
@@ -706,12 +868,29 @@ pub(crate) struct PbrRenderer {
     ibl: IblGpu,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
+    /// `depth_compare = Equal`, no depth writes. Used when the depth prepass
+    /// already wrote this frame's PBR depth.
+    equal_pipeline: wgpu::RenderPipeline,
+    hdr_equal_pipeline: wgpu::RenderPipeline,
+    /// Depth-only prepass pipeline (`fs_depth` + same alpha test).
+    depth_pipeline: wgpu::RenderPipeline,
     cube: GpuMesh,
     sphere: GpuMesh,
     cube_instances: InstanceBuffer,
     sphere_instances: InstanceBuffer,
     cube_count: u32,
     sphere_count: u32,
+    /// Previous render-space model matrices, indexed by the upload order of
+    /// each mesh batch. Empty when the last frame had no draws, which makes the
+    /// next frame's velocity zero instead of jumping from stale data.
+    prev_cube_models: Vec<Mat4>,
+    prev_sphere_models: Vec<Mat4>,
+    velocity_uniform: wgpu::Buffer,
+    velocity_bind_group: wgpu::BindGroup,
+    velocity_pipeline: wgpu::RenderPipeline,
+    velocity_cube_instances: InstanceBuffer,
+    velocity_sphere_instances: InstanceBuffer,
+    velocity_prepared: bool,
 }
 
 impl PbrRenderer {
@@ -798,6 +977,7 @@ impl PbrRenderer {
             &pipeline_layout,
             color_format,
             "oncraft-pbr-pipeline",
+            PbrDepthMode::Write,
         );
         let hdr_pipeline = create_pbr_pipeline(
             device,
@@ -805,7 +985,103 @@ impl PbrRenderer {
             &pipeline_layout,
             hdr_color_format,
             "oncraft-pbr-hdr-pipeline",
+            PbrDepthMode::Write,
         );
+        let equal_pipeline = create_pbr_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            color_format,
+            "oncraft-pbr-prepass-pipeline",
+            PbrDepthMode::EqualNoWrite,
+        );
+        let hdr_equal_pipeline = create_pbr_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            hdr_color_format,
+            "oncraft-pbr-hdr-prepass-pipeline",
+            PbrDepthMode::EqualNoWrite,
+        );
+        let depth_pipeline = create_pbr_depth_pipeline(device, &shader, &pipeline_layout);
+
+        // Dedicated velocity pass resources. The pipeline is built eagerly but
+        // only bound when `FrameOptions::motion_vectors` is set; the default
+        // path records no pass and leaves the target unbound.
+        let velocity_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-velocity-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let velocity_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-velocity-uniform"),
+            size: std::mem::size_of::<VelocityUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let velocity_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-velocity-bg"),
+            layout: &velocity_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: velocity_uniform.as_entire_binding(),
+            }],
+        });
+        let velocity_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-velocity-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/velocity.wgsl").into()),
+        });
+        let velocity_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-velocity-layout"),
+            bind_group_layouts: &[Some(&velocity_bgl)],
+            immediate_size: 0,
+        });
+        let velocity_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oncraft-velocity-pipeline"),
+            layout: Some(&velocity_layout),
+            vertex: wgpu::VertexState {
+                module: &velocity_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(pbr_vertex_layout()), Some(velocity_instance_layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Equal),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &velocity_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let (cube_vertices, cube_indices) = cube_mesh();
         let cube = GpuMesh::new(
             device,
@@ -830,18 +1106,48 @@ impl PbrRenderer {
             ibl,
             pipeline,
             hdr_pipeline,
+            equal_pipeline,
+            hdr_equal_pipeline,
+            depth_pipeline,
             cube,
             sphere,
-            cube_instances: InstanceBuffer::new(device, "oncraft-pbr-cube-instances"),
-            sphere_instances: InstanceBuffer::new(device, "oncraft-pbr-sphere-instances"),
+            cube_instances: InstanceBuffer::new(
+                device,
+                "oncraft-pbr-cube-instances",
+                PBR_INSTANCE_BYTES,
+            ),
+            sphere_instances: InstanceBuffer::new(
+                device,
+                "oncraft-pbr-sphere-instances",
+                PBR_INSTANCE_BYTES,
+            ),
             cube_count: 0,
             sphere_count: 0,
+            prev_cube_models: Vec::new(),
+            prev_sphere_models: Vec::new(),
+            velocity_uniform,
+            velocity_bind_group,
+            velocity_pipeline,
+            velocity_cube_instances: InstanceBuffer::new(
+                device,
+                "oncraft-velocity-cube-instances",
+                VELOCITY_INSTANCE_BYTES,
+            ),
+            velocity_sphere_instances: InstanceBuffer::new(
+                device,
+                "oncraft-velocity-sphere-instances",
+                VELOCITY_INSTANCE_BYTES,
+            ),
+            velocity_prepared: false,
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.cube_count = 0;
         self.sphere_count = 0;
+        self.prev_cube_models.clear();
+        self.prev_sphere_models.clear();
+        self.velocity_prepared = false;
     }
 
     /// Number of instances the last prepare uploaded for both meshes. Used by
@@ -852,15 +1158,18 @@ impl PbrRenderer {
 
     /// Upload the frame uniform and instances. Called before the command
     /// encoder; `queue.write_buffer` lands before the submitted pass.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view_proj: Mat4,
+        previous_view_proj: Mat4,
         eye: Vec3,
         frame: &PbrFrame,
         csm: Option<&CsmFrame>,
         space: Option<&oncraft_client_core::SpaceScene>,
+        motion_vectors: bool,
     ) {
         if frame.draws.is_empty() {
             self.clear();
@@ -876,6 +1185,10 @@ impl PbrRenderer {
         self.sync_ibl(device, queue, frame.ibl.as_ref());
         let mut cube = Vec::new();
         let mut sphere = Vec::new();
+        let mut cube_models = Vec::new();
+        let mut sphere_models = Vec::new();
+        let mut velocity_cube = Vec::new();
+        let mut velocity_sphere = Vec::new();
         for draw in &frame.draws {
             let mut draw = *draw;
             if let Some(space) = space {
@@ -892,9 +1205,38 @@ impl PbrRenderer {
                     glam::Vec4::new(relative.x, relative.y, relative.z, translation.w);
             }
             let instance = PbrInstance::from_draw(&draw);
+            let material = draw.material.uniform();
+            let velocity = VelocityInstance {
+                model: draw.model.to_cols_array_2d(),
+                prev_model: draw.model.to_cols_array_2d(),
+                base_color: material.base_color,
+                params: material.params,
+            };
             match draw.mesh {
-                PbrMesh::Cube => cube.push(instance),
-                PbrMesh::Sphere => sphere.push(instance),
+                PbrMesh::Cube => {
+                    let previous = self
+                        .prev_cube_models
+                        .get(cube_models.len())
+                        .copied()
+                        .unwrap_or(draw.model);
+                    let mut velocity = velocity;
+                    velocity.prev_model = previous.to_cols_array_2d();
+                    velocity_cube.push(velocity);
+                    cube_models.push(draw.model);
+                    cube.push(instance);
+                }
+                PbrMesh::Sphere => {
+                    let previous = self
+                        .prev_sphere_models
+                        .get(sphere_models.len())
+                        .copied()
+                        .unwrap_or(draw.model);
+                    let mut velocity = velocity;
+                    velocity.prev_model = previous.to_cols_array_2d();
+                    velocity_sphere.push(velocity);
+                    sphere_models.push(draw.model);
+                    sphere.push(instance);
+                }
             }
         }
         self.cube_instances
@@ -913,6 +1255,43 @@ impl PbrRenderer {
         }
         self.cube_count = cube.len() as u32;
         self.sphere_count = sphere.len() as u32;
+
+        if motion_vectors {
+            let uniform = VelocityUniform {
+                current_view_proj: view_proj.to_cols_array_2d(),
+                previous_view_proj: previous_view_proj.to_cols_array_2d(),
+            };
+            queue.write_buffer(&self.velocity_uniform, 0, bytemuck::bytes_of(&uniform));
+            self.velocity_cube_instances.ensure(
+                device,
+                "oncraft-velocity-cube-instances",
+                velocity_cube.len(),
+            );
+            self.velocity_sphere_instances.ensure(
+                device,
+                "oncraft-velocity-sphere-instances",
+                velocity_sphere.len(),
+            );
+            if !velocity_cube.is_empty() {
+                queue.write_buffer(
+                    &self.velocity_cube_instances.buffer,
+                    0,
+                    bytemuck::cast_slice(&velocity_cube),
+                );
+            }
+            if !velocity_sphere.is_empty() {
+                queue.write_buffer(
+                    &self.velocity_sphere_instances.buffer,
+                    0,
+                    bytemuck::cast_slice(&velocity_sphere),
+                );
+            }
+            self.velocity_prepared = true;
+        } else {
+            self.velocity_prepared = false;
+        }
+        self.prev_cube_models = cube_models;
+        self.prev_sphere_models = sphere_models;
     }
 
     /// Upload IBL resources only when the caller's bake differs from the one
@@ -931,12 +1310,16 @@ impl PbrRenderer {
 
     /// Draw the two mesh batches with the PBR pipeline. No pass is opened if
     /// the frame has no PBR draws, so existing visuals stay identical.
+    ///
+    /// `depth_prepass` selects the `Equal`/no-write variants: the prepass has
+    /// already written exactly this geometry's depth.
     pub(crate) fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
         hdr: bool,
+        depth_prepass: bool,
     ) {
         if self.cube_count == 0 && self.sphere_count == 0 {
             return;
@@ -962,13 +1345,118 @@ impl PbrRenderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(if hdr {
-            &self.hdr_pipeline
-        } else {
-            &self.pipeline
+        pass.set_pipeline(match (hdr, depth_prepass) {
+            (false, false) => &self.pipeline,
+            (true, false) => &self.hdr_pipeline,
+            (false, true) => &self.equal_pipeline,
+            (true, true) => &self.hdr_equal_pipeline,
         });
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
         pass.set_bind_group(1, self.ibl.bind_group(), &[]);
+        if self.cube_count > 0 {
+            pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
+            pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
+        }
+        if self.sphere_count > 0 {
+            pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
+            pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
+        }
+    }
+
+    /// Encode the opt-in depth-only prepass. It loads the existing scene depth
+    /// (so sky/terrain occlusion still applies), draws the opaque PBR batches
+    /// with the same vertex shader and alpha test, and stores depth. The
+    /// following colour pass runs `Equal` without writes.
+    pub(crate) fn encode_depth_prepass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        depth_view: &wgpu::TextureView,
+    ) {
+        if self.cube_count == 0 && self.sphere_count == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-depth-prepass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        self.encode_depth_into(&mut pass);
+    }
+
+    fn encode_depth_into(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.depth_pipeline);
+        pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        pass.set_bind_group(1, self.ibl.bind_group(), &[]);
+        self.draw_batches(pass);
+    }
+
+    /// Encode the dedicated per-object motion-vector pass.
+    ///
+    /// It runs after the PBR colour pass with `depth_compare = Equal`, so only
+    /// surfaces that won the colour depth test write a vector. The target is
+    /// cleared to zero (valid lane `0`); pixels without a PBR surface therefore
+    /// fall back to camera-only reprojection in TAA. The pass is opened even
+    /// when the frame has no draws so the target never carries stale vectors.
+    pub(crate) fn encode_velocity(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        velocity_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-velocity"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: velocity_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                // Read-only depth: the colour pass already wrote it.
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        if !self.velocity_prepared {
+            // No PBR draws this frame: the clear above invalidates every texel
+            // so TAA falls back to camera-only reprojection instead of reading
+            // a stale object vector.
+            return;
+        }
+        pass.set_pipeline(&self.velocity_pipeline);
+        pass.set_bind_group(0, &self.velocity_bind_group, &[]);
+        if self.cube_count > 0 {
+            pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.velocity_cube_instances.buffer.slice(..));
+            pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
+        }
+        if self.sphere_count > 0 {
+            pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.velocity_sphere_instances.buffer.slice(..));
+            pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
+        }
+    }
+
+    fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.cube_count > 0 {
             pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
             pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
@@ -1057,6 +1545,37 @@ mod tests {
         assert_eq!([0.5, 0.4, 0.3, 1.0], packed.base_color);
         assert_eq!([0.0, 2.0, 0.0, 0.0], packed.emissive);
         assert_eq!([1.0, 0.04, 0.0, 0.0], packed.params);
+    }
+
+    #[test]
+    fn alpha_cutoff_uses_the_reserved_params_lane() {
+        let opaque = Material::default().uniform();
+        assert_eq!(0.0, opaque.params[3], "opaque path keeps params.w at zero");
+
+        let tested = Material::default().with_alpha_cutoff(0.5).uniform();
+        assert_eq!(0.5, tested.params[3]);
+        let clamped = Material::default().with_alpha_cutoff(2.0).uniform();
+        assert_eq!(1.0, clamped.params[3]);
+        let negative = Material::default().with_alpha_cutoff(-1.0).uniform();
+        assert_eq!(0.0, negative.params[3]);
+    }
+
+    #[test]
+    fn velocity_instance_layout_matches_the_rust_struct() {
+        assert_eq!(160, VELOCITY_INSTANCE_BYTES);
+        assert_eq!(16, std::mem::align_of::<VelocityInstance>());
+        assert_eq!(0, std::mem::offset_of!(VelocityInstance, model));
+        assert_eq!(64, std::mem::offset_of!(VelocityInstance, prev_model));
+        assert_eq!(128, std::mem::offset_of!(VelocityInstance, base_color));
+        assert_eq!(144, std::mem::offset_of!(VelocityInstance, params));
+        let layout = velocity_instance_layout();
+        assert_eq!(VELOCITY_INSTANCE_BYTES as u64, layout.array_stride);
+        assert_eq!(wgpu::VertexStepMode::Instance, layout.step_mode);
+        let offsets: Vec<u64> = VELOCITY_INSTANCE_ATTRIBUTES
+            .iter()
+            .map(|attribute| attribute.offset)
+            .collect();
+        assert_eq!(vec![0, 16, 32, 48, 64, 80, 96, 112, 128, 144], offsets);
     }
 
     #[test]

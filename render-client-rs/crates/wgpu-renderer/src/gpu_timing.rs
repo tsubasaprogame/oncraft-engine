@@ -35,7 +35,11 @@ use std::collections::{BTreeMap, VecDeque};
 /// `terrain`, `shadow`, `pbr`, `particles`, `ssao`, `ssao-blur`, `bloom`,
 /// `tonemap`, `taa`, `fxaa`, `overlay`); 16 leaves room for additions without
 /// changing the ring layout.
-pub const MAX_TIMED_PASSES: usize = 16;
+/// Maximum graph nodes marked in one frame. The largest opt-in plan (HDR +
+/// terrain + particles + depth prepass + motion vectors + TAA + FXAA) has 17
+/// nodes, so this leaves a little headroom. Frames above the limit skip timing
+/// instead of writing past the query set.
+pub const MAX_TIMED_PASSES: usize = 20;
 
 /// Completed timing slots kept in flight before a slot can be reused.
 ///

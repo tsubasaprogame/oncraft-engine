@@ -137,12 +137,16 @@ attachment), затем меняет индексы; CPU-readback, RNG и тай
 
 ## 7. Ограничения (ghosting)
 
-- **Нет per-object motion vectors.** Reprojection знает только камеру, поэтому
-  движущиеся корабли, тела, частицы, вода и листва оставляют след (ghosting)
+- **Per-object motion vectors — opt-in.** Их можно включить через
+  `FrameOptions::motion_vectors`; PBR-инстансы пишут velocity, и TAA читает
+  `previous_uv = uv + velocity`. Это убирает след движущихся ships/props.
+  Без флага TAA остаётся camera-only, и движущиеся объекты оставляют след
   ровно настолько, насколько их экранное движение отличается от камерного.
-  Neighborhood clamp ограничивает след, но не устраняет его.
-- Нет velocity-канала/G-буфера, поэтому нельзя отличить движение объекта от
-  disocclusion; depth-reject ловит только перекрытия по глубине.
+  Terrain, vegetation, particles и space-проход `ships` пока не пишут
+  velocity и всегда используют camera-only fallback. Детали —
+  [RENDER-MOTION.md](RENDER-MOTION.md).
+- Нет G-буфера/normal-канала, поэтому object-путь не различает disocclusion
+  по нормали; depth-reject сравнивает текущую линейную глубину.
 - История в LDR (после tonemap): хайлайты клампятся, HDR-диапазон не
   накапливается. SSAO/bloom остаются без temporal-стабилизации.
 - Jitter — до 1 пикселя peak-to-peak; при очень высокочастотной геометрии
@@ -151,8 +155,8 @@ attachment), затем меняет индексы; CPU-readback, RNG и тай
 
 ## 8. Следующий шаг
 
-Добавить per-object motion vectors (velocity-канал) и depth prepass: писать
-`prev_clip`/`cur_clip` в G-буфер для PBR/terrain/vegetation/particles, заменить
-camera-only reprojection на `prev_uv = motion(uv)` и использовать depth/normal
-для более точного disocclusion. После этого TAA можно поднять в HDR-срез до
-bloom, если перепривязать post-цепочку на ping-pong HDR-цель.
+Расширить velocity-канал на terrain/vegetation/particles и использовать
+depth prepass для GPU culling/clustered lighting. После этого TAA можно
+поднять в HDR-срез до bloom, если перепривязать post-цепочку на ping-pong
+HDR-цель. Реализованный prepass/velocity описан в
+[RENDER-MOTION.md](RENDER-MOTION.md).

@@ -1,11 +1,12 @@
 //! Opt-in temporal anti-aliasing with camera jitter and history reprojection.
 //!
-//! TAA is a camera-only temporal resolve. The renderer jitters the projection
+//! TAA is a camera-first temporal resolve. The renderer jitters the projection
 //! of every 3D pass by a sub-pixel Halton `(2, 3)` offset, renders the frame,
 //! and then resolves the LDR image against the previous resolved history.
-//! Only the camera is reprojected: there are no per-object motion vectors, so
-//! moving geometry can ghost. Overlay/HUD is drawn afterwards with the exact
-//! unjittered projection and never enters history.
+//! Reprojection uses per-object motion vectors when the frame supplies them
+//! (PBR instances) and falls back to camera-only reconstruction everywhere
+//! else. Overlay/HUD is drawn afterwards with the exact unjittered projection
+//! and never enters history.
 //!
 //! ## Where it runs
 //!
@@ -25,12 +26,25 @@
 //!
 //! ## Reprojection
 //!
-//! For a pixel we read the current jittered depth, unproject it with the
+//! For a pixel we either read a per-object screen-space velocity from the
+//! `velocity` target (`previous_uv = uv + velocity`) or reconstruct the
+//! camera-only point: read the current jittered depth, unproject it with the
 //! inverse current camera-relative view-projection, move the eye-relative point
 //! into the previous frame (`world - eye_prev = rel + (eye_cur - eye_prev)`) and
 //! project it with the previous jittered camera-relative matrix. The previous
-//! depth history rejects disocclusions; a 3x3 min/max neighbourhood clamps the
-//! history colour. History weight is a stable `0.9`.
+//! depth history rejects camera-path disocclusions; a 3x3 min/max neighbourhood
+//! clamps the history colour. History weight is a stable `0.9`.
+//!
+//! ## Motion vectors
+//!
+//! [`crate::WgpuRenderer::render_with_pbr_options`] can opt into motion vectors
+//! with [`crate::FrameOptions::motion_vectors`]. PBR instances then record
+//! `prev_clip - cur_clip` in NDC/screen-UV space in a dedicated `velocity`
+//! pass. The jitter of both matrices matches the TAA matrices, so the sampled
+//! previous pixel is the one the previous frame actually rendered. A
+//! non-finite, zero-validity or out-of-range vector falls back to camera-only
+//! reprojection; terrain, vegetation and particles never write the target and
+//! therefore always take that fallback.
 //!
 //! ## Resets
 //!
@@ -123,6 +137,31 @@ pub fn camera_relative_view_proj(view_proj: Mat4, eye: Vec3, custom_frame: bool)
     }
 }
 
+/// Largest screen-space velocity accepted from the `velocity` target, in UV
+/// units. Anything larger is treated as invalid so a corrupt texel can never
+/// pull history from an arbitrary location.
+pub const MAX_VELOCITY_UV: f32 = 1.0e6;
+
+/// Sanitize a sampled motion vector.
+///
+/// `valid` is the target's validity lane; `velocity` is `prev_uv - cur_uv` in
+/// UV units. The function accepts a zero vector (a surface that did not move on
+/// screen) but rejects a zero validity lane and every non-finite or absurdly
+/// large component. The WGSL resolve mirrors these exact conditions and falls
+/// back to camera-only reprojection on `None`.
+pub fn sanitize_velocity(velocity: [f32; 2], valid: bool) -> Option<[f32; 2]> {
+    if !valid {
+        return None;
+    }
+    if !velocity[0].is_finite() || !velocity[1].is_finite() {
+        return None;
+    }
+    if velocity[0].abs() > MAX_VELOCITY_UV || velocity[1].abs() > MAX_VELOCITY_UV {
+        return None;
+    }
+    Some(velocity)
+}
+
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct TaaUniform {
@@ -136,7 +175,13 @@ struct TaaUniform {
 /// Camera snapshot kept across frames for cut detection and reprojection.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TaaCamera {
+    /// Previous/current camera-relative jittered view-projection. Used by the
+    /// camera-only reprojection path.
     relative_view_proj: Mat4,
+    /// Previous/current render-space jittered view-projection. PBR models are
+    /// authored in render space (world for the default path, camera-relative
+    /// for custom frames), so the motion-vector pass needs this matrix too.
+    render_view_proj: Mat4,
     eye: Vec3,
     forward: Vec3,
     near: f32,
@@ -162,6 +207,9 @@ pub(crate) struct TaaFrameInput {
     pub format: wgpu::TextureFormat,
     pub scene_key: u64,
     pub history_reset: bool,
+    /// Whether this frame enabled the per-object velocity target. The shader
+    /// then prefers a valid motion vector and falls back to the camera path.
+    pub motion_vectors: bool,
 }
 
 /// Jitter and matrices the renderer must use for this frame's 3D passes.
@@ -169,6 +217,10 @@ pub(crate) struct TaaFrameInput {
 pub(crate) struct TaaFrame {
     pub jitter_px: [f32; 2],
     pub view_proj: Mat4,
+    /// Previous frame's jittered render-space view-projection. Equal to
+    /// `view_proj` when history was reset or no previous frame exists, which
+    /// makes the motion-vector pass produce a zero vector.
+    pub prev_view_proj: Mat4,
 }
 
 struct TaaColor {
@@ -253,6 +305,7 @@ impl TaaRenderer {
         height: u32,
         current_color: &wgpu::TextureView,
         scene_depth: &wgpu::TextureView,
+        velocity: &wgpu::TextureView,
     ) -> Option<Self> {
         if !taa_format_supported(format) || width == 0 || height == 0 {
             return None;
@@ -289,6 +342,7 @@ impl TaaRenderer {
                     },
                     count: None,
                 },
+                texture_entry(6, wgpu::TextureSampleType::Float { filterable: false }),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -334,6 +388,7 @@ impl TaaRenderer {
                 &color[index].view,
                 &depth[index].view,
                 scene_depth,
+                velocity,
             )
         });
         Some(Self {
@@ -381,6 +436,7 @@ impl TaaRenderer {
         height: u32,
         current_color: &wgpu::TextureView,
         scene_depth: &wgpu::TextureView,
+        velocity: &wgpu::TextureView,
     ) {
         if width == 0 || height == 0 {
             return;
@@ -412,6 +468,7 @@ impl TaaRenderer {
                 &self.color[index].view,
                 &self.depth[index].view,
                 scene_depth,
+                velocity,
             );
         }
         self.history_index = 0;
@@ -438,6 +495,7 @@ impl TaaRenderer {
         }
         let current = TaaCamera {
             relative_view_proj: input.relative_view_proj,
+            render_view_proj: input.view_proj,
             eye: input.eye,
             forward: input.forward,
             near: input.near,
@@ -470,10 +528,15 @@ impl TaaRenderer {
         let jittered_relative = jittered_view_proj(input.relative_view_proj, jitter, input.size);
 
         let history_valid = !reset && self.initialized;
-        let (previous_view_proj, eye_delta) = match (history_valid, self.prev_camera) {
-            (true, Some(previous)) => (previous.relative_view_proj, current.eye - previous.eye),
-            _ => (jittered_relative, Vec3::ZERO),
-        };
+        let (previous_view_proj, previous_render_view_proj, eye_delta) =
+            match (history_valid, self.prev_camera) {
+                (true, Some(previous)) => (
+                    previous.relative_view_proj,
+                    previous.render_view_proj,
+                    current.eye - previous.eye,
+                ),
+                _ => (jittered_relative, jittered_render, Vec3::ZERO),
+            };
         let uniform = TaaUniform {
             inv_view_proj: jittered_relative.inverse().to_cols_array_2d(),
             prev_view_proj: previous_view_proj.to_cols_array_2d(),
@@ -484,7 +547,13 @@ impl TaaRenderer {
                 if history_valid { HISTORY_WEIGHT } else { 0.0 },
                 if history_valid { 1.0 } else { 0.0 },
             ],
-            size: [input.size[0] as f32, input.size[1] as f32, 0.0, 0.0],
+            // `z` selects the motion-vector reprojection branch in the shader.
+            size: [
+                input.size[0] as f32,
+                input.size[1] as f32,
+                if input.motion_vectors { 1.0 } else { 0.0 },
+                0.0,
+            ],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
 
@@ -494,6 +563,7 @@ impl TaaRenderer {
         self.pending = Some((
             TaaCamera {
                 relative_view_proj: jittered_relative,
+                render_view_proj: jittered_render,
                 ..current
             },
             write_index,
@@ -501,6 +571,7 @@ impl TaaRenderer {
         Some(TaaFrame {
             jitter_px: jitter,
             view_proj: jittered_render,
+            prev_view_proj: previous_render_view_proj,
         })
     }
 
@@ -662,6 +733,7 @@ fn create_bind_group(
     history_color: &wgpu::TextureView,
     history_depth: &wgpu::TextureView,
     scene_depth: &wgpu::TextureView,
+    velocity: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("oncraft-taa-bg"),
@@ -690,6 +762,10 @@ fn create_bind_group(
             wgpu::BindGroupEntry {
                 binding: 5,
                 resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(velocity),
             },
         ],
     })
@@ -771,6 +847,7 @@ mod tests {
     fn camera() -> TaaCamera {
         TaaCamera {
             relative_view_proj: Mat4::IDENTITY,
+            render_view_proj: Mat4::IDENTITY,
             eye: Vec3::new(1_000.0, 20.0, 30.0),
             forward: Vec3::NEG_Z,
             near: 0.5,
@@ -834,6 +911,16 @@ mod tests {
         assert_eq!(128, std::mem::offset_of!(TaaUniform, eye_delta));
         assert_eq!(144, std::mem::offset_of!(TaaUniform, params));
         assert_eq!(160, std::mem::offset_of!(TaaUniform, size));
+    }
+
+    #[test]
+    fn velocity_sanitizer_accepts_zero_and_rejects_invalid_values() {
+        assert_eq!(Some([0.0, 0.0]), sanitize_velocity([0.0, 0.0], true));
+        assert_eq!(Some([0.25, -0.5]), sanitize_velocity([0.25, -0.5], true));
+        assert_eq!(None, sanitize_velocity([0.25, -0.5], false));
+        assert_eq!(None, sanitize_velocity([f32::NAN, 0.0], true));
+        assert_eq!(None, sanitize_velocity([0.0, f32::INFINITY], true));
+        assert_eq!(None, sanitize_velocity([MAX_VELOCITY_UV * 2.0, 0.0], true));
     }
 
     #[test]

@@ -252,6 +252,11 @@ fn shadow_visibility(world: vec3<f32>, n_dot_l: f32) -> f32 {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    // Opt-in alpha test. `params.w == 0` keeps the original opaque path
+    // byte-identical; the depth prepass uses the same cutoff in `fs_depth`.
+    if (input.params.w > 0.0 && input.base_color.a < input.params.w) {
+        discard;
+    }
     // Linear material colour; decode only when the CPU marked it as sRGB.
     var base = input.base_color;
     if (input.params.z > 0.5) {
@@ -317,4 +322,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Linear output. The sRGB target decides the final encoding; an HDR target
     // plus ACES tonemap is the opt-in path. Both use the same shadow lookup.
     return vec4<f32>(color, 1.0);
+}
+
+// Depth-only prepass entry. Same vertex positions and the same alpha cutoff as
+// `fs_main`; the pipeline has no colour targets and writes depth with
+// `LessEqual`. `params.w == 0` disables the test, so opaque frames match the
+// colour pass exactly.
+@fragment
+fn fs_depth(input: VertexOutput) {
+    if (input.params.w > 0.0 && input.base_color.a < input.params.w) {
+        discard;
+    }
 }

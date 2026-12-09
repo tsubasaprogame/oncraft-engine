@@ -1,17 +1,18 @@
-//! Temporal anti-aliasing resolve (camera-only, LDR history).
+//! Temporal anti-aliasing resolve (LDR history, camera + motion vectors).
 //!
 //! The pass reads the current jittered LDR image (already tonemapped in the
-//! HDR graph) and the previous resolved history, reprojects history with the
-//! previous view-projection, clamps it to the current 3x3 neighbourhood and
-//! blends with a stable history weight. It writes the next history colour and
-//! a linear-depth history pixel. There are no motion vectors: only the camera
-//! is reprojected, so moving objects can ghost (see docs/RENDER-TAA.md).
+//! HDR graph) and the previous resolved history, reprojects history with
+//! either a per-object motion vector or the camera matrices, clamps it to the
+//! current 3x3 neighbourhood and blends with a stable history weight. It
+//! writes the next history colour and a linear-depth history pixel. See
+//! docs/RENDER-TAA.md and docs/RENDER-MOTION.md for the exact rules.
 
 struct TaaUniform {
     inv_view_proj: mat4x4<f32>,
     prev_view_proj: mat4x4<f32>,
     eye_delta: vec4<f32>,
     params: vec4<f32>,
+    // x/y size, z motion-vectors enabled, w reserved.
     size: vec4<f32>,
 };
 
@@ -21,6 +22,8 @@ struct TaaUniform {
 @group(0) @binding(3) var scene_depth: texture_depth_2d;
 @group(0) @binding(4) var history_depth: texture_2d<f32>;
 @group(0) @binding(5) var<uniform> uniforms: TaaUniform;
+// rg = prev_uv - cur_uv in UV units, b = validity, a reserved.
+@group(0) @binding(6) var velocity_texture: texture_2d<f32>;
 
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
@@ -87,40 +90,78 @@ fn resolve(frag: vec2<f32>) -> FragmentOut {
     let valid = uniforms.params.w;
     if (valid > 0.5 && history_weight > 0.0) {
         let uv = (frag + vec2<f32>(0.5, 0.5)) / uniforms.size.xy;
-        let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-        let relative = uniforms.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
-        if (abs(relative.w) > 1.0e-6) {
-            let rel = relative.xyz / relative.w;
-            let previous = uniforms.prev_view_proj * vec4<f32>(rel + uniforms.eye_delta.xyz, 1.0);
-            if (previous.w > 1.0e-6) {
-                let previous_ndc = previous.xyz / previous.w;
-                let previous_uv = vec2<f32>(
-                    previous_ndc.x * 0.5 + 0.5,
-                    0.5 - previous_ndc.y * 0.5,
-                );
-                if (all(previous_uv >= vec2<f32>(0.0, 0.0))
-                    && all(previous_uv <= vec2<f32>(1.0, 1.0)))
-                {
-                    let limit = pixel_size() - vec2<i32>(1, 1);
-                    let previous_pixel = clamp(
-                        vec2<i32>(previous_uv * uniforms.size.xy),
-                        vec2<i32>(0, 0),
-                        limit,
+        var previous_uv = vec2<f32>(0.0, 0.0);
+        var from_velocity = false;
+        var has_previous = false;
+
+        // Per-object motion vectors (PBR instances) take priority. A zero
+        // validity lane, a non-finite component or an absurd magnitude falls
+        // back to the camera path. Zero vector with valid=1 is legal: the
+        // surface did not move on screen.
+        if (uniforms.size.z > 0.5) {
+            let velocity = textureLoad(velocity_texture, pixel, 0);
+            let finite = (velocity.x == velocity.x)
+                && (velocity.y == velocity.y)
+                && (abs(velocity.x) < 1.0e6)
+                && (abs(velocity.y) < 1.0e6);
+            if (velocity.z > 0.5 && finite) {
+                previous_uv = uv + velocity.xy;
+                from_velocity = true;
+                has_previous = true;
+            }
+        }
+
+        var expected_linear = 0.0;
+        if (!has_previous) {
+            let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+            let relative = uniforms.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+            if (abs(relative.w) > 1.0e-6) {
+                let rel = relative.xyz / relative.w;
+                let previous = uniforms.prev_view_proj * vec4<f32>(rel + uniforms.eye_delta.xyz, 1.0);
+                if (previous.w > 1.0e-6) {
+                    let previous_ndc = previous.xyz / previous.w;
+                    previous_uv = vec2<f32>(
+                        previous_ndc.x * 0.5 + 0.5,
+                        0.5 - previous_ndc.y * 0.5,
                     );
-                    let stored_linear = textureLoad(history_depth, previous_pixel, 0).r;
-                    let expected_linear =
+                    expected_linear =
                         linear_depth(previous_ndc.z, uniforms.params.x, uniforms.params.y);
-                    let tolerance = 0.02 * expected_linear + 0.05;
-                    if (abs(stored_linear - expected_linear) <= tolerance) {
-                        let history = textureSampleLevel(
-                            history_color,
-                            history_sampler,
-                            previous_uv,
-                            0.0,
-                        ).rgb;
-                        color = mix(center, clamp(history, lower, upper), history_weight);
-                    }
+                    has_previous = true;
                 }
+            }
+        }
+
+        if (has_previous
+            && all(previous_uv >= vec2<f32>(0.0, 0.0))
+            && all(previous_uv <= vec2<f32>(1.0, 1.0)))
+        {
+            let limit = pixel_size() - vec2<i32>(1, 1);
+            let previous_pixel = clamp(
+                vec2<i32>(previous_uv * uniforms.size.xy),
+                vec2<i32>(0, 0),
+                limit,
+            );
+            var history_ok = true;
+            // Both paths reject depth discontinuities. The camera path knows
+            // the expected previous linear depth; the motion-vector path uses
+            // the current depth, which is valid because the vector points at
+            // the same surface in the previous frame. A moving object whose
+            // depth changed a lot is rejected instead of ghosting.
+            var expected = expected_linear;
+            if (from_velocity) {
+                expected = current_linear;
+            }
+            let stored_linear = textureLoad(history_depth, previous_pixel, 0).r;
+            let tolerance = 0.02 * expected + 0.05;
+            history_ok = abs(stored_linear - expected) <= tolerance;
+            if (history_ok) {
+                let history = textureSampleLevel(
+                    history_color,
+                    history_sampler,
+                    previous_uv,
+                    0.0,
+                ).rgb;
+                color = mix(center, clamp(history, lower, upper), history_weight);
             }
         }
     }

@@ -49,6 +49,18 @@ pub struct FrameOptions {
     /// after the last sRGB writer) and before FXAA/overlay, so both may be
     /// enabled in the same frame: TAA first, then FXAA.
     pub taa: bool,
+    /// Run a depth-only prepass for the opaque PBR batches and switch their
+    /// colour pipeline to `depth_compare = Equal` with depth writes disabled.
+    /// Off by default. The prepass writes exactly the depth the colour pass
+    /// would have written, so pixels are unchanged; the cost is a second
+    /// geometry pass, the benefit is that later colour work can use a
+    /// depth-tested `Equal` pass and the prepass can be reused by effects.
+    pub depth_prepass: bool,
+    /// Write per-object screen-space motion vectors for PBR instances and make
+    /// TAA consume them. Off by default. Pixels outside the PBR batches keep a
+    /// zero/invalid vector and fall back to camera-only reprojection, so
+    /// terrain, vegetation and particles remain camera-only (documented).
+    pub motion_vectors: bool,
 }
 
 impl FrameOptions {
@@ -57,6 +69,8 @@ impl FrameOptions {
         fxaa: false,
         particles: false,
         taa: false,
+        depth_prepass: false,
+        motion_vectors: false,
     };
 
     /// Options with FXAA enabled.
@@ -64,6 +78,8 @@ impl FrameOptions {
         fxaa: true,
         particles: false,
         taa: false,
+        depth_prepass: false,
+        motion_vectors: false,
     };
 
     /// Options with particles enabled.
@@ -71,6 +87,8 @@ impl FrameOptions {
         fxaa: false,
         particles: true,
         taa: false,
+        depth_prepass: false,
+        motion_vectors: false,
     };
 
     /// Options with temporal anti-aliasing enabled.
@@ -78,6 +96,8 @@ impl FrameOptions {
         fxaa: false,
         particles: false,
         taa: true,
+        depth_prepass: false,
+        motion_vectors: false,
     };
 
     /// Enable FXAA for this frame.
@@ -89,6 +109,18 @@ impl FrameOptions {
     /// Enable the opt-in particle pass for this frame.
     pub fn with_particles(mut self) -> Self {
         self.particles = true;
+        self
+    }
+
+    /// Enable the depth-only opaque prepass for this frame.
+    pub fn with_depth_prepass(mut self) -> Self {
+        self.depth_prepass = true;
+        self
+    }
+
+    /// Enable per-object motion vectors for PBR instances.
+    pub fn with_motion_vectors(mut self) -> Self {
+        self.motion_vectors = true;
         self
     }
 
@@ -111,6 +143,16 @@ impl FrameOptions {
     /// Whether this frame opted into the TAA pass.
     pub fn taa_enabled(self) -> bool {
         self.taa
+    }
+
+    /// Whether this frame opted into the depth prepass.
+    pub fn depth_prepass_enabled(self) -> bool {
+        self.depth_prepass
+    }
+
+    /// Whether this frame opted into per-object motion vectors.
+    pub fn motion_vectors_enabled(self) -> bool {
+        self.motion_vectors
     }
 }
 
