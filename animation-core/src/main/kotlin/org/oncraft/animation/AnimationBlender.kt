@@ -22,7 +22,61 @@ object AnimationBlender {
         if (weights.first == 0f && weights.second == 0f) {
             return skeleton.bindPose()
         }
+        return skeleton.composePose(
+            blendLocalWithWeights(
+                skeleton = skeleton,
+                first = first,
+                firstTimeSeconds = firstTimeSeconds,
+                second = second,
+                secondTimeSeconds = secondTimeSeconds,
+                weights = weights,
+                firstMode = firstMode,
+                secondMode = secondMode,
+            ),
+        )
+    }
 
+    /**
+     * Blends two clips in local space at explicit sample times, using the same clamped and
+     * normalised weights as [blend]. `(0, 0)` returns the local bind pose.
+     */
+    fun blendLocal(
+        skeleton: Skeleton,
+        first: AnimationClip,
+        firstTimeSeconds: Float,
+        second: AnimationClip,
+        secondTimeSeconds: Float,
+        firstWeight: Float,
+        secondWeight: Float,
+        firstMode: SamplingMode = SamplingMode.LOOP,
+        secondMode: SamplingMode = SamplingMode.LOOP,
+    ): List<Transform> {
+        val weights = normalizeWeights(firstWeight, secondWeight)
+        if (weights.first == 0f && weights.second == 0f) {
+            return skeleton.localBindPose()
+        }
+        return blendLocalWithWeights(
+            skeleton = skeleton,
+            first = first,
+            firstTimeSeconds = firstTimeSeconds,
+            second = second,
+            secondTimeSeconds = secondTimeSeconds,
+            weights = weights,
+            firstMode = firstMode,
+            secondMode = secondMode,
+        )
+    }
+
+    private fun blendLocalWithWeights(
+        skeleton: Skeleton,
+        first: AnimationClip,
+        firstTimeSeconds: Float,
+        second: AnimationClip,
+        secondTimeSeconds: Float,
+        weights: BlendWeights,
+        firstMode: SamplingMode,
+        secondMode: SamplingMode,
+    ): List<Transform> {
         val firstLocal = first.sampleLocal(skeleton, firstTimeSeconds, firstMode)
         val secondLocal = second.sampleLocal(skeleton, secondTimeSeconds, secondMode)
         val blendedLocal = ArrayList<Transform>(firstLocal.size)
@@ -31,7 +85,7 @@ object AnimationBlender {
                 blendTransform(firstLocal[index], secondLocal[index], weights.first, weights.second),
             )
         }
-        return skeleton.composePose(blendedLocal)
+        return blendedLocal
     }
 
     private fun blendTransform(
