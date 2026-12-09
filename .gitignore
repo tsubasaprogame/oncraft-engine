@@ -28,6 +28,7 @@ saves/
 *.ps1
 !gradlew*.ps1
 !scripts/Start-OnCraft.ps1
+!scripts/Start-OnCraftNative.ps1
 !scripts/Start-OnCraftWeb.ps1
 !render-schema/generate.ps1
 !render-client-rs/run-gpu-probes.ps1

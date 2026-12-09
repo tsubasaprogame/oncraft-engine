@@ -1,0 +1,212 @@
+# Running the native (Rust/wgpu) client
+
+`play-native.bat` is the one-command launcher for the real native client
+(`render-client-rs`, package `oncraft-native`). It starts the Kotlin render
+bridge, waits until the bridge accepts loopback connections, builds the client
+in release mode when needed, opens a 1600×900 window and stops the bridge when
+that window closes.
+
+The existing LWJGL launcher (`play.bat` → `scripts/Start-OnCraft.ps1`) is
+untouched and remains the reference implementation for that client.
+
+```bat
+play-native.bat
+```
+
+Logs are printed and written under `.run/logs/<yyyyMMdd-HHmmss>-<launcher pid>/`.
+
+## Prerequisites
+
+- Windows 10/11.
+- JDK 17 or newer. The launcher uses `JAVA_HOME`, then `java.exe` from `PATH`,
+  then scans `C:\Program Files\Eclipse Adoptium`, `C:\Program Files\Java`,
+  `C:\Program Files\Microsoft` and `%LOCALAPPDATA%\Java`.
+- Rust stable with `cargo` on `PATH` (or in `%USERPROFILE%\.cargo\bin`).
+  The first run compiles wgpu/winit and can take several minutes.
+- A GPU driver that exposes at least one of DX12, Vulkan or OpenGL through
+  wgpu. No Vulkan SDK is required for a normal run.
+- Optional: `content/assets/audio` for sound. When the directory is missing the
+  window still starts with a null audio engine.
+
+## What the launcher does
+
+1. Creates the log directory and resolves the JDK and repository root.
+2. Refuses to start if loopback port `4747` is already in use (exit code `2`).
+3. Builds `:render-bridge:classes` first (hidden, logged) so the timed wait is
+   not spent compiling, then starts `:render-bridge:run` hidden with
+   `--no-daemon`.
+4. Polls `127.0.0.1:4747` for up to 60 seconds. It fails with the bridge log
+   tail if the bridge exits or the port does not open in time.
+5. Rebuilds `oncraft-native` in release mode only when the executable is
+   missing or older than the Rust sources / `Cargo.toml` / `Cargo.lock`.
+6. Starts:
+
+   ```text
+   render-client-rs\target\release\oncraft-native.exe --window --width 1600 --height 900 --protocol auto --backend auto
+   ```
+
+   plus `--audio-dir content/assets/audio` when that directory exists.
+7. Waits for the native window to exit, then stops the bridge process tree
+   (and any process still holding the bridge port). Ctrl+C runs the same
+   cleanup, so no bridge is left behind.
+
+Useful switches:
+
+| Switch | Meaning |
+|---|---|
+| `-SmokeTest` | Start the bridge, run the client headless with `--connect-seconds 4 --presentation`, assert a state for `system=sol`, print `SMOKE PASS`/`SMOKE FAIL`, stop the bridge, exit `0`/`1`. |
+| `-BridgeOnly` | Start the bridge and wait; Ctrl+C stops it. |
+| `-ClientOnly` | Do not start a bridge. Connect the client to an already running bridge. |
+| `-Port <n>` | Use another loopback port (passed to both bridge and client). |
+| `-Backend <auto\|dx12\|vulkan\|gl>` | Force the wgpu backend; default is `auto`. |
+| `-Adapter <auto\|warp>` | Force the DX12 WARP software adapter. |
+| `-NoVsync` | Disable vertical sync. |
+| `-NoAudio` | Start the window with the null audio engine. |
+
+Examples:
+
+```bat
+play-native.bat -Backend gl
+play-native.bat -BridgeOnly
+play-native.bat -ClientOnly -Backend vulkan
+play-native.bat -SmokeTest
+```
+
+## Controls
+
+The layout is implemented in `render-client-rs/crates/native/src/input.rs` and
+mirrors the LWJGL client.
+
+Space screen:
+
+| Input | Action |
+|---|---|
+| `Space` | Start the turn while the world is in planning phase. |
+| `A` | Arm every weapon slot. |
+| `1`…`9` | Toggle one weapon slot on/off. |
+| `Tab` | Cycle hostile ships. |
+| `L` | Request landing on the nearest landable body; completes a pending landing. |
+| `C` | Toggle the ship screen. |
+| `X` | Clear weapon targets and the local selection. |
+| `Esc` | Close market/ship screen, otherwise clear the local selection. |
+| Left click | Select a ship; empty space sets an autopilot course there. With armed weapons, a hostile click starts combat or assigns the target. |
+| Right click | Context menu on a ship, body or jump point; otherwise sets an autopilot course. |
+| Right drag | Orbit the camera. |
+| Mouse wheel | Zoom in/out. |
+
+Planet and facility:
+
+| Scene | Input | Action |
+|---|---|---|
+| Planet | `1`…`9` | Enter the listed facility. |
+| Planet/facility | `T` | Take off. |
+| Facility | `J` | Start the facility hub dialogue (when available). |
+| Facility | `M` | Toggle the market. |
+| Facility | `Tab` / `↓` / `→` | Next activity. |
+| Facility | `↑` / `←` | Previous activity. |
+| Facility | `Enter` | Accept or turn in the selected activity. |
+| Facility | `1`…`9` | Pick the numbered activity choice. |
+| Facility | `Esc` | Close market/ship screen, otherwise leave the facility. |
+| Facility | `C` | Toggle the ship screen. |
+
+Dialogue:
+
+| Input | Action |
+|---|---|
+| `↑` / `↓` | Move the choice focus. |
+| `Enter` / `1`…`9` | Choose an enabled answer. |
+| `Esc` | Close the dialogue. |
+
+HUD overlays (ship screen, market, activities, dialogue) are clickable; on the
+ship screen a click selects the slot under the cursor. In the market
+`Shift`+click buys five units instead of one. Every command is applied by
+the Kotlin bridge on the next game-loop pass; the client never simulates game
+rules locally.
+
+## Logs
+
+```
+.run/logs/<stamp>-<pid>/
+  bridge-build.out.log   :render-bridge:classes output
+  bridge-build.err.log   :render-bridge:classes stderr
+  bridge.out.log         bridge runtime stdout (systems, snapshot publishing)
+  bridge.err.log         bridge runtime stderr (startup failures, stack traces)
+  build.out.log          cargo build stdout
+  build.err.log          cargo build stderr
+  client.out.log         native client stdout (connect/reconnect messages)
+  client.err.log         native client stderr (GPU/adapter/audio diagnostics)
+  smoke.out.log          smoke-test stdout (render summaries)
+  smoke.err.log          smoke-test stderr
+```
+
+The launcher prints the log directory at startup and after a failure, and shows
+the tail of the relevant log before reporting an error.
+
+## Smoke test
+
+```bat
+play-native.bat -SmokeTest
+```
+
+The smoke run uses the same bridge and headless client code as a normal session:
+
+1. The bridge is started for `system=sol`.
+2. `oncraft-native.exe --connect-seconds 4 --presentation --port 4747` runs
+   without a window and prints render summaries.
+3. The launcher asserts that at least one `state:`/`final:` line contains
+   `system=sol`.
+4. `SMOKE PASS` and exit code `0` mean the bridge delivered a real render state.
+   Any build, connection or assertion failure prints `SMOKE FAIL` and exits `1`.
+5. The bridge is always stopped afterwards.
+
+The smoke test does not open a GPU device, so it validates the protocol and
+bridge wiring but not the window, renderer or audio. Run the normal launcher for
+that.
+
+## Troubleshooting
+
+**Port already occupied** — the launcher exits with code `2` before starting
+anything. Close the previous bridge/client or start on another port
+(`play-native.bat -Port 4748`). Check with
+`Get-NetTCPConnection -LocalPort 4747 -State Listen`.
+
+**Java 17+ not found / wrong JDK** — set `JAVA_HOME` to a JDK 17+ installation,
+or install one under a scanned location. The launcher prints the JDK it chose
+(`Using JDK: ...`). `java -version` must report 17 or newer.
+
+**Bridge did not open the port within 60 seconds** — read
+`bridge.err.log` and `bridge-build.err.log`. The bridge classes are built before
+the timed wait, so a timeout usually means a startup exception (missing content,
+port conflict, bad `-Doncraft.*` property), not compilation.
+
+**The window crashes or falls back to a software adapter** — `--backend auto`
+may pick DX12 on machines where the DX12 driver is unstable. Force OpenGL with
+`play-native.bat -Backend gl`, or Vulkan with `-Backend vulkan`. For DX12
+without a hardware adapter use `-Backend dx12 -Adapter warp`. The chosen adapter
+and any surface error appear in `client.err.log`.
+
+**No audio** — the client starts with a null audio engine when
+`content/assets/audio` is absent or the device cannot be opened; this is not a
+startup failure. The reason is recorded in `client.err.log`. Pass `-NoAudio` to
+skip device probing, or verify that the audio files exist.
+
+**Ctrl+C / closing the window leaves processes** — Ctrl+C stops the children
+through the launcher's `finally` block and runs `taskkill /T /F` on the bridge
+tree, then kills the captured JVM listener if it survived. Closing the launcher
+console window with the window manager is an OS-level termination and may skip
+that cleanup; if a bridge from an older launcher is still running, stop it
+explicitly:
+
+```powershell
+Get-NetTCPConnection -LocalPort 4747 -State Listen |
+    ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+```
+
+## Limitations
+
+- One local player; the TCP bridge is not a multiplayer implementation.
+- There is no main menu or save/load picker: the session starts in the galaxy's
+  default system (`sol`) with the default player state.
+- The launcher only automates process wiring; it does not automate gameplay.
+- The native client is still a renderer/HUD client, not a full game shell. Race
+  mode, menus and save loading belong to the next step, not to this launcher.
