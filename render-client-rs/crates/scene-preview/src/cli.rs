@@ -35,6 +35,9 @@ impl std::error::Error for UsageError {}
 pub const USAGE: &str = "usage: oncraft-scene-preview --scene <path|-> --out <png> \
 --width <u32> --height <u32> [--camera <x>,<y>,<z>,<yawDeg>,<pitchDeg>]";
 
+/// Entry point for the persistent session protocol.
+pub const SESSION_USAGE: &str = "usage: oncraft-scene-preview --session";
+
 impl CliArgs {
     pub fn parse<I, S>(args: I) -> Result<Self, UsageError>
     where

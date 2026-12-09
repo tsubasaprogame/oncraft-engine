@@ -8,15 +8,24 @@ pub mod cli;
 pub mod png_out;
 pub mod render;
 pub mod scene;
+pub mod session;
+pub mod sha256;
 
 use std::io::{self, Read, Write};
 
-pub use cli::{CameraSpec, CliArgs, UsageError, USAGE};
+pub use cli::{CameraSpec, CliArgs, UsageError, SESSION_USAGE, USAGE};
 pub use png_out::{encode_rgba_png, write_atomic};
-pub use render::render_to_rgba;
+pub use render::{
+    render_to_rgba, render_to_rgba_look_at, HeadlessPreview, LookAtCamera, PreviewCamera,
+    MAX_PREVIEW_DIMENSION,
+};
 pub use scene::{
     PreviewPlan, SceneDocument, SceneError, SceneMetadata, SceneTransform, ValidatedScene,
     SCENE_FORMAT_VERSION,
+};
+pub use session::{
+    run_session, run_session_with, GpuSessionBackend, SessionBackend, SessionResponse,
+    SESSION_PROTOCOL_VERSION,
 };
 
 /// `--scene`/`--out`/`--width`/`--height` usage error.
@@ -27,13 +36,35 @@ pub const EXIT_SCENE: i32 = 3;
 pub const EXIT_RENDER: i32 = 4;
 
 /// Parse the process arguments, read stdin when requested and run the preview.
+///
+/// `--session` / `--serve` switch to the persistent line protocol: stdout is
+/// protocol-only, diagnostics go to stderr, EOF exits `0`.
 pub fn run_from_args<I, S>(args: I) -> i32
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
+    let args: Vec<String> = args.into_iter().map(Into::into).collect();
     let stdin = io::stdin();
+    let stdout = io::stdout();
     let stderr = io::stderr();
+
+    if args
+        .iter()
+        .any(|arg| arg == "--session" || arg == "--serve")
+    {
+        if args.len() != 1 {
+            let mut stderr = stderr.lock();
+            let _ = writeln!(
+                stderr,
+                "oncraft-scene-preview: --session does not accept other arguments"
+            );
+            let _ = writeln!(stderr, "{SESSION_USAGE}");
+            return EXIT_USAGE;
+        }
+        return session::run_session(stdin.lock(), stdout.lock(), stderr.lock());
+    }
+
     let mut stdin = stdin.lock();
     let mut stderr = stderr.lock();
     run(args, &mut stdin, &mut stderr)

@@ -56,7 +56,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Generic entities | Additive `RenderEntity` BOX/SPHERE/CAPSULE channel with ORBIT/CHASE camera for non-space scenes |
 | World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
 | Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
-| Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers |
+| Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers; one-shot or persistent `--session` protocol |
 
 ### Physics
 
@@ -222,6 +222,13 @@ cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-scene-preview -
 `3` scene error, `4` render/IO error. The preview subset covers lighting, sky,
 terrain, water and transform-composed entity markers; unsupported components are
 reported on stderr rather than faked.
+
+The same binary has a persistent session mode for live editor viewports:
+`--session` reads one JSON request per line from stdin and writes one response
+per line, reusing a single wgpu device and offscreen targets. Camera-only updates
+reuse the parsed scene; a changed scene rebuilds it. See
+[docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) for the v1 request/response
+schema, error codes and reuse contract.
 
 ### GPU probes
 
