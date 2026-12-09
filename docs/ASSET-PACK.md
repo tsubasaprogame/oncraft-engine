@@ -9,6 +9,9 @@
 - Rust reader: `oncraft-asset` в `render-client-rs/crates/oncraft-asset`.
 - Rust runtime: `AssetId`, `AssetHandle`, `AssetStore`, `FileAssetPack` в том же
   крейте.
+- Rust GPU residency: `oncraft-render-assets` в
+  `render-client-rs/crates/render-assets` — leases, бюджет и retirement поверх
+  `AssetStore`.
 - Cross-language fixture: `render-client-rs/crates/oncraft-asset/tests/fixtures/`.
 - Исходники fixture: `asset-pipeline/src/test/fixtures/asset-pack/`.
 
@@ -316,6 +319,35 @@ match watcher.poll(&mut store)? {        // не более одного swap
 - Watcher не проверяет, что path совпадает с `store.source_path()`; после swap
   источником становится именно этот path.
 
+### 5.5 GPU residency (`oncraft-render-assets`)
+
+Крейт `oncraft-render-assets` (`render-client-rs/crates/render-assets`) стоит
+между `AssetStore` и wgpu и не меняет OCPK. `GpuAssetCache::new(&device, &queue,
+budget)` создаёт кэш; `acquire(&store, &handle)` проверяет handle по store и
+возвращает `Resident<GpuAsset>`; на miss payload загружается в GPU:
+
+- `TEXTURE` — RGBA8 PNG → `wgpu::Texture` (`Rgba8UnormSrgb`, mip 0); в бюджет
+  идут `width * height * 4` байт;
+- `MODEL` — вершинный буфер (`VERTEX | COPY_DST`), `RAW`/`AUDIO` —
+  storage-буфер (`STORAGE | COPY_DST`); размер выравнивается до
+  `COPY_BUFFER_ALIGNMENT`.
+
+Повторный `acquire` того же `(AssetId, Generation)` — cache hit: GPU-ресурс
+делится через `Arc`, lease увеличивается. `release` уменьшает lease; на нуле
+idle-ресурс становится кандидатом на вытеснение. Вытесняются только idle-записи,
+самые старые по `last_used`, при равенстве — меньший id; порядок задаёт
+`BTreeMap`, wall clock и hash-порядок не участвуют. `set_budget`/`sweep`
+применяют лимит сразу; pinned-ресурсы могут временно превышать бюджет.
+
+`retire(&SwapReport)` удаляет только `added`/`changed`/`removed` id и возвращает
+`Retirement { retired, dropped_resources, dropped_bytes, dropped_leases,
+invalidated_handles }`; `unchanged` остаются жить. Удалённые поколения
+запоминаются, поэтому `acquire` старого handle отклоняется как
+`StaleGeneration`. `stats()` даёт `entries`, `resident_bytes`, `budget`,
+`uploads`, `cache_hits`, `evictions`, `retirements`, `leases`. Переполнение
+байтового учёта — ошибка, а битый PNG возвращает `GpuResidencyError`, не
+паникуя. Слой пока не подключён к основному frame graph рендерера.
+
 ## 6. Fixture
 
 `asset-pipeline/src/test/fixtures/asset-pack/` содержит manifest и cooked
@@ -338,6 +370,8 @@ writer и обновляет:
 Rust-тесты читают паки, сверяют `fileSha256`, каждую запись и payload'ы с
 исходными cooked-файлами. `oncraft-wgpu-renderer/tests/asset_pack_upload.rs`
 декодирует PNG из пака и загружает его в wgpu (реальный adapter, иначе NOOP).
+`oncraft-render-assets/tests/gpu_residency.rs` прогоняет тот же fixture через
+residency-слой: texture и buffer, cache hit, release и retirement.
 
 ## 7. Ограничения и следующие шаги
 
@@ -349,9 +383,10 @@ Rust-тесты читают паки, сверяют `fileSha256`, каждую
   пак читается полностью ещё до подмены.
 - Watcher caller-driven и hash/metadata-based; ОС-нотификаций и фонового
   потока нет. `interval` не спит, его использует вызывающий код.
-- Нет GPU residency: store отдаёт байты, загрузка в текстуры/буферы остаётся у
-  renderer'а. `SwapReport.changed`/`removed` — вход для будущего retirement'а
-  текстур и буферов, но сам renderer пока не подписан на swap.
+- GPU residency реализован отдельным крейтом `oncraft-render-assets`
+  (leases, бюджет, LRU и retirement по `SwapReport`), но основной frame graph
+  рендерера ещё не подписан на него: live-путь продолжает загружать ресурсы
+  напрямую.
 - Нет weak-handle'ов и потокобезопасного registry: модель сильная, один поток
   владеет `&mut AssetStore`; `is_alive` — явная проверка. Новый пак,
   установленный другим потоком, вне модели.
@@ -360,6 +395,6 @@ Rust-тесты читают паки, сверяют `fileSha256`, каждую
 - Kotlin reader по-прежнему возвращает `ByteArray` и ограничен `Int.MAX_VALUE`
   на payload; streaming — только в Rust-клиенте.
 
-Следующие практические шаги: GPU residency-слой поверх `AssetStore` с
-retirement'ом по `SwapReport` (changed/removed, `invalidated_handles`), затем
-KTX2/BC7 как новый importer и metadata.
+Следующие практические шаги: подключить `oncraft-render-assets` к live-пути
+рендерера и retirement'у по watcher'у, затем KTX2/BC7 как новый importer и
+metadata.

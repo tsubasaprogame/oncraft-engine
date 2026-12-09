@@ -1525,6 +1525,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oncraft-render-assets"
+version = "0.1.0"
+dependencies = [
+ "oncraft-asset",
+ "png",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "oncraft-scene-preview"
 version = "0.1.0"
 dependencies = [
