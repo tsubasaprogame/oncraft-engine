@@ -9,6 +9,8 @@ slf4j = "2.0.16"
 compose = "1.7.3"
 lwjgl = "3.3.6"
 protobuf = "3.25.5"
+jolt = "8.0.0"
+snaploader = "1.2.0-stable"
 
 [libraries]
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
@@ -36,6 +38,9 @@ junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-jupiter-params = { module = "org.junit.jupiter:junit-jupiter-params" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+jolt-jni = { module = "com.github.stephengold:jolt-jni-Windows64", version.ref = "jolt" }
+jolt-jni-native = { module = "com.github.stephengold:jolt-jni-Windows64", version.ref = "jolt" }
+snaploader = { module = "io.github.electrostat-lab:snaploader", version.ref = "snaploader" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

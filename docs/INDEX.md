@@ -5,7 +5,7 @@
 1. [README.md](../README.md) — возможности, запуск Compose UI и внешнего рендера.
 2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, потоки, render protocol, save/replay.
 3. [AGENTS.md](../AGENTS.md) — правила изменений и ключевые контракты.
-4. [MODULES.md](MODULES.md) — все 62 уникальных Gradle-модуля и их зависимости.
+4. [MODULES.md](MODULES.md) — все 71 уникальный Gradle-модуль и их зависимости.
 5. [AI_CONTEXT.md](../AI_CONTEXT.md) — краткий контекст для AI-агента.
 
 ## Действующие справочники
@@ -15,6 +15,7 @@
 | [QUESTS.md](QUESTS.md) | Текущая Activity/Step/Choice/Condition/Action-схема |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | GameSave v1, секции, version checks, replay-autosave |
+| [PHYSICS-JOLT.md](PHYSICS-JOLT.md) | Opt-in 3D-бэкенд Jolt: API, загрузка нативной библиотеки, детерминизм, жизненный цикл и ограничения |
 | [ASSET-PACK.md](ASSET-PACK.md) | Детерминированный cooked-пак OCPK v1: раскладка, Kotlin writer/reader, Rust reader/registry, handles, streaming, fixtures |
 | [CLI.md](CLI.md) | Почему CLI удалён и какие entry points существуют |
 | [content/README.md](../content/README.md) | Каталоги контента, загрузка и валидация |
