@@ -106,7 +106,7 @@ object ForzaFrameParser {
         steer = node.doubleOrNull("steer"),
         powerW = node.doubleOrNull("power_w"),
         torqueNm = node.doubleOrNull("torque_nm"),
-        wheelSpeed = node.doubleList("wheel_speed"),
+        wheelSpeed = node.doubleList("wheel_speed") ?: node.doubleList("wheel_omega"),
         position = node.vector("pos"),
         distance = node.doubleOrNull("dist"),
         lap = node.intOrNull("lap"),

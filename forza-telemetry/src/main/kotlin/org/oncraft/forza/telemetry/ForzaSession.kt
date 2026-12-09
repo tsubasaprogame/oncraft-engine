@@ -54,17 +54,30 @@ data class ForzaSession(
     val game: String?
         get() = frames.firstNotNullOfOrNull { it.game }
 
+    /**
+     * A moving frame is the best source for car identity: idle/menu frames often report ordinal 0
+     * and class 0 while the active session still carries the real car metadata.
+     */
+    private val representative: ForzaFrame?
+        get() = frames.firstOrNull { (it.speedMs ?: 0.0) > 1.0 && it.ordinal != null }
+            ?: frames.firstOrNull { (it.speedMs ?: 0.0) > 1.0 }
+            ?: frames.firstOrNull()
+
     val carClass: Int?
-        get() = frames.firstNotNullOfOrNull { it.carClass }
+        get() = representative?.carClass
+            ?: frames.firstNotNullOfOrNull { it.carClass }
 
     val performanceIndex: Int?
-        get() = frames.firstNotNullOfOrNull { it.performanceIndex }
+        get() = representative?.performanceIndex
+            ?: frames.firstNotNullOfOrNull { it.performanceIndex }
 
     val carOrdinal: Int?
-        get() = frames.firstNotNullOfOrNull { it.ordinal }
+        get() = representative?.ordinal
+            ?: frames.firstNotNullOfOrNull { it.ordinal }
 
     val drivetrain: Int?
-        get() = frames.firstNotNullOfOrNull { it.drivetrain }
+        get() = representative?.drivetrain
+            ?: frames.firstNotNullOfOrNull { it.drivetrain }
 }
 
 /** JSONL reader for the coach format. Also has an in-memory entry point for tests. */
