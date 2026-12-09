@@ -233,11 +233,88 @@ let stats = store.stats();
   `last_used`; pinned-записи не вытесняются, поэтому resident-байты могут
   временно превышать бюджет. `set_byte_budget` сразу применяет новый лимит.
 - `stats()` детерминирован: `entries`, `resident_bytes`, `handles`,
-  `hits`, `misses`, `evictions`, `reloads`, `unloads`. `hits`/`misses` считают
+  `hits`, `misses`, `evictions`, `reloads`, `unloads`, `swaps`,
+  `swap_failures`, `invalidated_handles`. `hits`/`misses` считают
   материализацию payload'а в `load`/`reload`.
 - Крейт `#![forbid(unsafe_code)]`; внешних зависимостей нет. Store рассчитан
   на один поток (`&mut self` для владения), синхронизация — забота вызывающего
   кода.
+
+### 5.3 Hot reload пака
+
+```rust
+use std::time::Duration;
+use oncraft_asset::{AssetStore, PackWatcher, WatchOutcome};
+
+let mut store = AssetStore::open_file_with_budget(path, 8 * 1024 * 1024)?;
+let mut watcher = PackWatcher::new(path, Duration::from_millis(500));
+watcher.prime()?;                        // store уже открыт с этого файла
+
+match watcher.poll(&mut store)? {        // не более одного swap
+    WatchOutcome::Unchanged => {}
+    WatchOutcome::Swapped(report) => {
+        // report.changed / report.removed — вход для GPU retirement.
+        let _ = report;
+    }
+    WatchOutcome::Failed(error) => eprintln!("cook error: {error}"),
+}
+```
+
+- `swap_file(path)` сначала открывает новый файл отдельным handle'ом и
+  валидирует его: заголовок/индекс всегда, payload-хэши — по
+  `SwapValidation` (`Hashes` по умолчанию, `Index` — только заголовок/индекс).
+  Только после успешной проверки источник подменяется, а старый `File`
+  закрывается. Частично записанный файл не может стать активным паком.
+- Успешный swap сравнивает старые и новые записи по id и возвращает
+  `SwapReport { added, changed, removed, unchanged, invalidated_handles,
+  hashes_verified }`. `payload_offset` в сравнении не участвует: переупаковка
+  без изменения байтов не инвалидирует handle.
+- `changed` — изменился payload (SHA-256 или длина), `kind`, `sourcePath` или
+  `metadata`. Такие записи получают следующее поколение, их resident-байты
+  удаляются из LRU, refcount сбрасывается в 0. `removed` очищаются и получают
+  следующее поколение; их слот остаётся tombstone'ом, чтобы повторное
+  добавление того же id не переиспользовало старую эпоху. `added` появляются с
+  поколением 0 и получают 1 при первом `load` (или следующее поколение
+  tombstone'а, если id уже встречался).
+- `unchanged` сохраняют поколение, refcount и закэшированные байты: живые
+  handle'ы остаются валидными, повторный `load` — cache hit.
+- **Политика in-use handle'ов:** после успешного swap'а все handle'ы
+  `changed`/`removed` записей stale, даже если у записи был refcount > 0.
+  `get`/`acquire`/`release` возвращают `StaleHandle`, `is_alive` — `false`.
+  `stats().handles` сразу уменьшается, а `invalidated_handles` накопительно
+  считает, сколько живых владений было отозвано. Вызывающий код обязан
+  прекратить использовать старые handle'ы и заново вызвать `load`; GPU-буферов
+  в этом слое нет, поэтому отзывать пока нечего.
+- Ошибка открытия/валидации/IO возвращает `SwapError` (внутри — `PackError`)
+  и увеличивает только `swap_failures`; активный пак, слоты, refcount'ы и
+  resident-байты остаются прежними.
+- `reload_from_file(path)` — псевдоним `swap_file`. `swap_file_with_validation`
+  задаёт режим проверки на один вызов. `source_path()` возвращает путь
+  активного файлового источника; после swap это новый путь. Swap разрешён и
+  для memory-store, после него store становится файловым.
+- `reload(id)` (одна запись) не менялся: он перечитывает payload текущего
+  источника, проверяет SHA-256 и инвалидирует только эту запись.
+
+### 5.4 Watcher
+
+- `PackWatcher::new(path, interval)` — caller-driven: `poll(&mut store)`
+  вызывается вручную из игрового цикла или инструмента; фонового потока и
+  sleep нет. `interval` хранится как подсказка вызывающему, `poll` его не
+  соблюдает.
+- `prime()` запоминает текущий fingerprint без swap'а — нужен, когда store уже
+  открыт с этого файла. Без `prime` первый `poll` считает файл заменой.
+- Fingerprint: длина, `modified` и по умолчанию SHA-256 всего файла.
+  Content-hash ловит замену с теми же size/timestamp (например, копирование
+  с сохранением времени), но читает пак на каждом poll'е;
+  `with_content_hash(false)` оставляет только metadata.
+- `poll` выполняет не более одного `swap_file`. `Unchanged` — fingerprint
+  совпал; `Swapped(report)` — успех; `Failed(error)` — кандидат битый, старый
+  пак сохранён. Ошибка чтения metadata (файл удалён) — `Err(PackError::Io)`.
+- Fingerprint неудачного кандидата запоминается: один битый файл даёт один
+  `Failed`, а не попытку swap'а на каждом poll'е. После изменения файла будет
+  новая попытка.
+- Watcher не проверяет, что path совпадает с `store.source_path()`; после swap
+  источником становится именно этот path.
 
 ## 6. Fixture
 
@@ -266,19 +343,23 @@ Rust-тесты читают паки, сверяют `fileSha256`, каждую
 
 - Нет сжатия: BC7/KTX2/BC6H должны появиться отдельным importer'ом и, возможно,
   новым значением kind/metadata, без изменения контейнера.
-- Нет hot reload: `AssetStore::reload` перечитывает текущий источник и
-  инвалидирует handles, но watcher не подменяет открытый пак и не пересобирает
-  OCPK. Пересборка пака по manifest в watcher'е — отдельный шаг.
+- Hot reload есть только на уровне байтов и поколений: `swap_file` заново
+  открывает и валидирует весь пак, а diff считается по индексу. Байтового
+  инкрементального обновления и mmap нет. При `SwapValidation::Hashes` новый
+  пак читается полностью ещё до подмены.
+- Watcher caller-driven и hash/metadata-based; ОС-нотификаций и фонового
+  потока нет. `interval` не спит, его использует вызывающий код.
 - Нет GPU residency: store отдаёт байты, загрузка в текстуры/буферы остаётся у
-  renderer'а. `asset_pack_upload.rs` — smoke-тест этого перехода, а не
-  frame-graph.
+  renderer'а. `SwapReport.changed`/`removed` — вход для будущего retirement'а
+  текстур и буферов, но сам renderer пока не подписан на swap.
 - Нет weak-handle'ов и потокобезопасного registry: модель сильная, один поток
-  владеет `&mut AssetStore`; `is_alive` — явная проверка.
+  владеет `&mut AssetStore`; `is_alive` — явная проверка. Новый пак,
+  установленный другим потоком, вне модели.
 - Нет версионирования отдельных записей: при несовместимом изменении формата
   нужен `version = 2` и отдельная ветка reader'а, миграций v1 нет.
 - Kotlin reader по-прежнему возвращает `ByteArray` и ограничен `Int.MAX_VALUE`
   на payload; streaming — только в Rust-клиенте.
 
-Следующие практические шаги: hot reload пака с инвалидацией handles без
-перезапуска store, GPU residency-слой поверх `AssetStore`, затем KTX2/BC7 как
-новый importer и metadata.
+Следующие практические шаги: GPU residency-слой поверх `AssetStore` с
+retirement'ом по `SwapReport` (changed/removed, `invalidated_handles`), затем
+KTX2/BC7 как новый importer и metadata.

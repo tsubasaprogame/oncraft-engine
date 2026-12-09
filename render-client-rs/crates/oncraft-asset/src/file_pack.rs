@@ -8,7 +8,7 @@
 
 use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::sha256;
 use crate::{parse_entries, Entry, Header, PackError, HEADER_SIZE};
@@ -20,6 +20,7 @@ use crate::{parse_entries, Entry, Header, PackError, HEADER_SIZE};
 #[derive(Debug)]
 pub struct FileAssetPack {
     file: File,
+    path: PathBuf,
     header: Header,
     entries: Vec<Entry>,
 }
@@ -54,9 +55,15 @@ impl FileAssetPack {
 
         Ok(Self {
             file,
+            path: path.to_path_buf(),
             header,
             entries,
         })
+    }
+
+    /// Путь, с которого был открыт пак. После swap это новый источник.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn entries(&self) -> &[Entry] {

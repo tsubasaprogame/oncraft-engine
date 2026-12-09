@@ -11,7 +11,8 @@
 //!
 //! Поверх обоих режимов [`AssetStore`] реализует `AssetId`/`AssetHandle` с
 //! generational-семантикой, refcount'ами, LRU-кэшем payload-байтов и
-//! детерминированной статистикой.
+//! детерминированной статистикой. [`PackWatcher`] опрашивает файл и атомарно
+//! подменяет источник, сохраняя поколения неизменившихся записей.
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -39,10 +40,15 @@ pub mod file_pack;
 pub mod id;
 pub mod registry;
 pub mod sha256;
+pub mod watcher;
 
 pub use file_pack::FileAssetPack;
 pub use id::{AssetHandle, AssetId, AssetIdError, Generation};
-pub use registry::{AssetStore, AssetStoreStats, AssetView, StoreError, DEFAULT_BYTE_BUDGET};
+pub use registry::{
+    AssetStore, AssetStoreStats, AssetView, StoreError, SwapError, SwapReport, SwapValidation,
+    DEFAULT_BYTE_BUDGET,
+};
+pub use watcher::{PackFingerprint, PackWatcher, WatchOutcome};
 
 use std::path::Path;
 
