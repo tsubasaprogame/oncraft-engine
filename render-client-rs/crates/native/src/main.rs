@@ -7,7 +7,9 @@ use oncraft_native::bridge::{
     write_render_snapshot_file, write_snapshot_file, BridgeSummary, NativeSession, CONNECT_TIMEOUT,
 };
 use oncraft_native::cli::{self, Args, CliAction, USAGE};
-use oncraft_protocol::{RenderActivityStatus, RenderLocationKind, RenderWorldPhase};
+use oncraft_protocol::{
+    RenderActivityStatus, RenderCameraMode, RenderLocationKind, RenderWorldPhase,
+};
 
 /// Пауза между попытками переподключения.
 const RECONNECT_DELAY: Duration = Duration::from_millis(250);
@@ -161,15 +163,17 @@ fn frames_reached(session: &NativeSession, frames: Option<u64>) -> bool {
 }
 
 fn print_summary(label: &str, summary: &BridgeSummary) {
+    let camera = summary.camera.map(camera_mode_name).unwrap_or("none");
     println!(
-        "{label}: sequence={} tick={} system={} phase={} location={} ships={} bodies={}",
+        "{label}: sequence={} tick={} system={} phase={} location={} ships={} bodies={} entities={} camera={camera}",
         summary.sequence,
         summary.tick,
         summary.system_id,
         phase_name(summary.world_phase),
         location_name(summary.location_kind),
         summary.ships,
-        summary.bodies
+        summary.bodies,
+        summary.entities
     );
     if let Some(planet) = &summary.planet_id {
         println!("  planet: {planet}");
@@ -256,6 +260,13 @@ fn phase_name(phase: RenderWorldPhase) -> &'static str {
     match phase {
         RenderWorldPhase::Planning => "PLANNING",
         RenderWorldPhase::Resolving => "RESOLVING",
+    }
+}
+
+fn camera_mode_name(mode: RenderCameraMode) -> &'static str {
+    match mode {
+        RenderCameraMode::Orbit => "ORBIT",
+        RenderCameraMode::Chase => "CHASE",
     }
 }
 

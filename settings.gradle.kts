@@ -104,3 +104,6 @@ include(":render-snapshot-client")
 include(":demo-bot")
 include(":render-bridge")
 include(":render-lwjgl")
+
+// Runnable Jolt race demo: physics simulation -> render snapshot -> native chase camera.
+include(":race-demo")

@@ -182,8 +182,9 @@ fn every_command_kind_round_trips() {
         RenderCommandKind::BuyMarketItem,
         RenderCommandKind::SellMarketItem,
         RenderCommandKind::Refuel,
+        RenderCommandKind::SetVehicleInput,
     ];
-    assert_eq!(kinds.len(), 21);
+    assert_eq!(kinds.len(), 22);
     for kind in kinds {
         let mut command = RenderCommand::new("round-trip", kind);
         command.x = Some(1);
@@ -213,6 +214,31 @@ fn enum_wire_names_are_screaming_snake_case() {
         serde_json::to_value(RenderMessageType::SnapshotDelta).unwrap(),
         "SNAPSHOT_DELTA"
     );
+}
+
+#[test]
+fn vehicle_input_command_round_trips_and_uses_additive_fields() {
+    let mut command = RenderCommand::new("race-input", RenderCommandKind::SetVehicleInput);
+    command.throttle = Some(1.0);
+    command.steer = Some(-0.5);
+    command.brake = Some(0.25);
+    command.handbrake = Some(true);
+    command.reset = Some(true);
+
+    let line = encode_command_line(&command).unwrap();
+    assert!(line.contains(r#""kind":"SET_VEHICLE_INPUT""#), "{line}");
+    assert!(line.contains(r#""throttle":1.0"#), "{line}");
+    assert!(line.contains(r#""steer":-0.5"#), "{line}");
+    assert!(line.contains(r#""handbrake":true"#), "{line}");
+    assert_eq!(decode_command_line(&line).unwrap(), command);
+
+    // A command without race fields stays byte-compatible with the old shape:
+    // no null throttle/steer/brake keys are emitted.
+    let plain = RenderCommand::new("space", RenderCommandKind::StartTurn);
+    let plain_line = encode_command_line(&plain).unwrap();
+    for key in ["throttle", "steer", "brake", "handbrake", "reset"] {
+        assert!(!plain_line.contains(key), "{key} leaked into {plain_line}");
+    }
 }
 
 #[test]

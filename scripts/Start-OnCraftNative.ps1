@@ -3,6 +3,7 @@ param(
     [switch]$SmokeTest,
     [switch]$BridgeOnly,
     [switch]$ClientOnly,
+    [switch]$Race,
     [int]$Port = 4747,
     [ValidateSet('auto', 'dx12', 'vulkan', 'gl')]
     [string]$Backend = 'auto',
@@ -28,6 +29,11 @@ $gradle = Join-Path $root 'gradlew.bat'
 $manifest = Join-Path $root 'render-client-rs\Cargo.toml'
 $exe = Join-Path $root 'render-client-rs\target\release\oncraft-native.exe'
 $audioDir = Join-Path $root 'content\assets\audio'
+
+# Race mode swaps the host application but uses the same native client, transport and logs.
+$hostProject = if ($Race) { ':race-demo:run' } else { ':render-bridge:run' }
+$hostBuildProject = if ($Race) { ':race-demo:classes' } else { ':render-bridge:classes' }
+$hostLabel = if ($Race) { 'Race demo' } else { 'Render bridge' }
 
 $bridge = $null
 $client = $null
@@ -228,7 +234,7 @@ function Wait-BridgeReady {
         if ($Process.HasExited) {
             Show-LogTail (Join-Path $LogDirectory 'bridge.err.log')
             Show-LogTail (Join-Path $LogDirectory 'bridge.out.log')
-            throw "Render bridge exited with code $($Process.ExitCode) before opening port $Port."
+            throw "$hostLabel exited with code $($Process.ExitCode) before opening port $Port."
         }
         if (Test-TcpPort -Port $Port) {
             return (Get-PortListenerPid -Port $Port)
@@ -238,7 +244,7 @@ function Wait-BridgeReady {
 
     Show-LogTail (Join-Path $LogDirectory 'bridge.err.log')
     Show-LogTail (Join-Path $LogDirectory 'bridge.out.log')
-    throw "Render bridge did not open port $Port within 60 seconds."
+    throw "$hostLabel did not open port $Port within 60 seconds."
 }
 
 function Get-NewestSourceWriteTime {
@@ -329,6 +335,11 @@ function New-ClientArguments {
             '--backend', $Backend,
             '--port', "$Port"
         )
+    }
+    if ($Race) {
+        $clientArgs += '--race'
+    }
+    if (-not $Headless) {
         if (-not [string]::IsNullOrWhiteSpace($Adapter)) {
             $clientArgs += @('--adapter', $Adapter)
         }
@@ -378,41 +389,42 @@ try {
         exit 2
     }
 
-    # Build the bridge first so the 60 s readiness bound measures runtime startup,
-    # not a cold Kotlin compilation. The build is hidden like the bridge itself.
+    # Build the host first so the 60 s readiness bound measures runtime startup,
+    # not a cold Kotlin compilation. The build is hidden like the host itself.
     $buildOut = Join-Path $logDir 'bridge-build.out.log'
     $buildErr = Join-Path $logDir 'bridge-build.err.log'
+    Write-Host "Building $hostLabel..."
     $bridgeBuild = Start-BridgeProcess `
-        -Project ':render-bridge:classes' `
+        -Project $hostBuildProject `
         -Stdout $buildOut `
         -Stderr $buildErr
     $null = $bridgeBuild.WaitForExit()
     if ($bridgeBuild.ExitCode -ne 0) {
         Show-LogTail $buildErr 40
         Show-LogTail $buildOut 20
-        throw "Render bridge build failed with code $($bridgeBuild.ExitCode). Full logs: $buildErr"
+        throw "$hostLabel build failed with code $($bridgeBuild.ExitCode). Full logs: $buildErr"
     }
 
     $bridgeExtra = "-Doncraft.render.port=$Port"
-    if ($SmokeTest) {
+    if ($SmokeTest -and -not $Race) {
         $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
     }
     $bridge = Start-BridgeProcess `
-        -Project ':render-bridge:run' `
+        -Project $hostProject `
         -ExtraArguments $bridgeExtra `
         -Stdout (Join-Path $logDir 'bridge.out.log') `
         -Stderr (Join-Path $logDir 'bridge.err.log')
 
     Write-Host "Waiting for 127.0.0.1:$Port (up to 60 s)..."
     $bridgePortPid = Wait-BridgeReady -Process $bridge -Port $Port -LogDirectory $logDir
-    Write-Host "Render bridge is listening on 127.0.0.1:$Port (pid $bridgePortPid)."
+    Write-Host "$hostLabel is listening on 127.0.0.1:$Port (pid $bridgePortPid)."
 
     if ($BridgeOnly) {
-        Write-Host 'Bridge only. Press Ctrl+C to stop it.'
+        Write-Host "$hostLabel only. Press Ctrl+C to stop it."
         while (-not $bridge.HasExited) {
             Start-Sleep -Milliseconds 500
         }
-        throw "Render bridge exited with code $($bridge.ExitCode)."
+        throw "$hostLabel exited with code $($bridge.ExitCode)."
     }
 
     Ensure-NativeClient -LogDirectory $logDir
@@ -452,10 +464,21 @@ try {
         if ($smoke.ExitCode -ne 0) {
             throw "SMOKE FAIL: native client exited with code $($smoke.ExitCode). See $smokeOut and $smokeErr"
         }
-        if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=sol\b') {
-            throw "SMOKE FAIL: no render state for system=sol was received. See $smokeOut"
+        if ($Race) {
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=race-demo\b') {
+                throw "SMOKE FAIL: no race snapshot for system=race-demo was received. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
+                throw "SMOKE FAIL: the race snapshot has no entities. See $smokeOut"
+            }
+            Write-Host "SMOKE PASS: race snapshot for system=race-demo with entities received. Logs: $logDir"
         }
-        Write-Host "SMOKE PASS: render state for system=sol received. Logs: $logDir"
+        else {
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=sol\b') {
+                throw "SMOKE FAIL: no render state for system=sol was received. See $smokeOut"
+            }
+            Write-Host "SMOKE PASS: render state for system=sol received. Logs: $logDir"
+        }
         $result = 0
     }
     else {
@@ -483,7 +506,7 @@ try {
         }
 
         if ($bridgeDied) {
-            throw "Render bridge exited with code $($bridge.ExitCode) while the native client was running."
+            throw "$hostLabel exited with code $($bridge.ExitCode) while the native client was running."
         }
         if ($client.ExitCode -ne 0) {
             Show-LogTail (Join-Path $logDir 'client.err.log')

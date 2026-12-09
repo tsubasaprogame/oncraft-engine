@@ -209,4 +209,6 @@ Get-NetTCPConnection -LocalPort 4747 -State Listen |
   default system (`sol`) with the default player state.
 - The launcher only automates process wiring; it does not automate gameplay.
 - The native client is still a renderer/HUD client, not a full game shell. Race
-  mode, menus and save loading belong to the next step, not to this launcher.
+  mode is a separate vertical slice launched with `play-race.bat`; see
+  [docs/RUNNING-RACE.md](RUNNING-RACE.md). Menus and save loading belong to the
+  next step, not to this launcher.

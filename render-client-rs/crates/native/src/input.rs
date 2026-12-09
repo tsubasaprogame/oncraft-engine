@@ -27,7 +27,7 @@ use oncraft_client_core::{
     context_options, Action, CameraView, ContextCommand, ContextOption, ContextTarget,
     PresentationModel, Screen, SnapshotState, SHIP_WORLD_Y,
 };
-use oncraft_protocol::{RenderBodyKind, RenderWorldPhase};
+use oncraft_protocol::{RenderBodyKind, RenderCommand, RenderCommandKind, RenderWorldPhase};
 
 /// Радиус попадания по кораблю в пикселях.
 pub const PICK_RADIUS_PX: f32 = 24.0;
@@ -50,6 +50,14 @@ pub enum Key {
     Down,
     Left,
     Right,
+    /// Race throttle up.
+    W,
+    /// Race throttle down / reverse.
+    S,
+    /// Race steer right.
+    D,
+    /// Race reset.
+    R,
     /// Цифры 1..=9.
     Digit(u8),
 }
@@ -59,6 +67,86 @@ pub enum Key {
 pub enum PointerButton {
     Left,
     Right,
+}
+
+/// Continuous race-demo input sent to the Kotlin Jolt simulation.
+///
+/// `throttle` and `steer` are in `-1..1`; `brake` is in `0..1`. This is the
+/// native-side intent, not authoritative physics: the bridge clamps and applies
+/// it on its own fixed 60 Hz tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RaceInput {
+    pub throttle: f64,
+    pub steer: f64,
+    pub brake: f64,
+    pub handbrake: bool,
+}
+
+/// Held-key state for race mode. R is an edge action handled by the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RaceKeyState {
+    w: bool,
+    s: bool,
+    a: bool,
+    d: bool,
+    space: bool,
+}
+
+impl RaceKeyState {
+    /// True for keys that race mode consumes and space gameplay must ignore.
+    pub fn is_race_key(key: Key) -> bool {
+        matches!(key, Key::W | Key::S | Key::A | Key::D | Key::Space | Key::R)
+    }
+
+    /// Update a held key. Returns true when [key] belongs to race mode.
+    pub fn set_key(&mut self, key: Key, pressed: bool) -> bool {
+        match key {
+            Key::W => self.w = pressed,
+            Key::S => self.s = pressed,
+            Key::A => self.a = pressed,
+            Key::D => self.d = pressed,
+            Key::Space => self.space = pressed,
+            Key::R => return true,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Current axis values. Opposite keys cancel out so the car never sees both.
+    pub fn input(&self) -> RaceInput {
+        RaceInput {
+            throttle: axis(self.w, self.s),
+            steer: axis(self.d, self.a),
+            brake: 0.0,
+            handbrake: self.space,
+        }
+    }
+}
+
+fn axis(positive: bool, negative: bool) -> f64 {
+    match (positive, negative) {
+        (true, false) => 1.0,
+        (false, true) => -1.0,
+        _ => 0.0,
+    }
+}
+
+/// Build the additive `SET_VEHICLE_INPUT` command. Only an explicit reset sets
+/// the `reset` flag; heartbeats must not teleport the car.
+pub fn vehicle_input_command(
+    command_id: impl Into<String>,
+    input: &RaceInput,
+    reset: bool,
+) -> RenderCommand {
+    let mut command = RenderCommand::new(command_id, RenderCommandKind::SetVehicleInput);
+    command.throttle = Some(input.throttle);
+    command.steer = Some(input.steer);
+    command.brake = Some(input.brake);
+    command.handbrake = Some(input.handbrake);
+    if reset {
+        command.reset = Some(true);
+    }
+    command
 }
 
 /// Локальное состояние интерфейса, которое не приходит от ядра.
@@ -770,7 +858,6 @@ mod tests {
     use oncraft_protocol::{
         decode_server_line, RenderCombat, RenderLocationKind, RenderServerMessage,
     };
-
     fn fixture() -> SnapshotState {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/snapshot-v1.json");
@@ -1347,6 +1434,76 @@ mod tests {
             Some("earth_station".to_string()),
             nearest_landable(&state),
             "the explicit landing list must win over the nearest planet"
+        );
+    }
+
+    #[test]
+    fn race_keys_map_to_vehicle_input_axes() {
+        let mut keys = RaceKeyState::default();
+        assert_eq!(RaceInput::default(), keys.input());
+        assert!(RaceKeyState::is_race_key(Key::W));
+        assert!(RaceKeyState::is_race_key(Key::R));
+        assert!(!RaceKeyState::is_race_key(Key::C));
+
+        assert!(keys.set_key(Key::W, true));
+        assert_eq!(1.0, keys.input().throttle);
+        assert!(keys.set_key(Key::S, true));
+        assert_eq!(0.0, keys.input().throttle, "opposite pedals cancel");
+        assert!(keys.set_key(Key::S, false));
+
+        assert!(keys.set_key(Key::D, true));
+        assert_eq!(1.0, keys.input().steer);
+        assert!(keys.set_key(Key::A, true));
+        assert_eq!(0.0, keys.input().steer);
+        assert!(keys.set_key(Key::A, false));
+        assert_eq!(1.0, keys.input().steer);
+
+        assert!(keys.set_key(Key::Space, true));
+        assert!(keys.input().handbrake);
+
+        assert!(keys.set_key(Key::W, false));
+        assert!(keys.set_key(Key::D, false));
+        assert!(keys.set_key(Key::Space, false));
+        assert_eq!(RaceInput::default(), keys.input());
+
+        // R is an edge action; the window turns it into `reset = true`.
+        assert!(keys.set_key(Key::R, true));
+        assert!(
+            !keys.set_key(Key::C, true),
+            "space HUD keys stay outside race mode"
+        );
+    }
+
+    #[test]
+    fn vehicle_input_command_serializes_additive_fields() {
+        let input = RaceInput {
+            throttle: 1.0,
+            steer: -0.5,
+            brake: 0.25,
+            handbrake: true,
+        };
+        let command = vehicle_input_command("1-7", &input, true);
+        assert_eq!(
+            oncraft_protocol::RenderCommandKind::SetVehicleInput,
+            command.kind
+        );
+        let line = oncraft_protocol::encode_command_line(&command).unwrap();
+        assert!(line.contains(r#""kind":"SET_VEHICLE_INPUT""#), "{line}");
+        assert!(line.contains(r#""throttle":1.0"#), "{line}");
+        assert!(line.contains(r#""steer":-0.5"#), "{line}");
+        assert!(line.contains(r#""brake":0.25"#), "{line}");
+        assert!(line.contains(r#""handbrake":true"#), "{line}");
+        assert!(line.contains(r#""reset":true"#), "{line}");
+        assert_eq!(
+            command,
+            oncraft_protocol::decode_command_line(&line).unwrap()
+        );
+
+        let heartbeat = vehicle_input_command("1-8", &input, false);
+        let heartbeat_line = oncraft_protocol::encode_command_line(&heartbeat).unwrap();
+        assert!(
+            !heartbeat_line.contains("\"reset\""),
+            "heartbeat must not repeat reset: {heartbeat_line}"
         );
     }
 }

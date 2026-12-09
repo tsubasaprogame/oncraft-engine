@@ -174,7 +174,8 @@ The vehicle and race layers inherit Jolt's determinism contract:
   shift points.
 * No terrain, mesh track, ramps or banked corners yet; the track is a flat plane with box
   walls/obstacles.
-* No engine/vehicle sound, renderer, render protocol, editor or gameplay wiring.
+* No engine/vehicle sound, editor or gameplay wiring; the visual race slice lives in
+  `:race-demo` and publishes entities/camera through the JSON render contract.
 * No native state serialization, save or replay integration.
 * Windows x86-64 only; other platforms report Jolt as unavailable.
 * `RaceSimulation` is single-car and single-threaded. Multiple vehicles are possible through
@@ -192,6 +193,8 @@ idempotent close. Tests use a JUnit assumption on unsupported native hosts.
 
 ## Next step
 
-Publish `RaceSnapshot` through a versioned race snapshot (outside `RenderSnapshot` schema 1
-until a contract is agreed) and add a native chase camera on the render side. Until then the
-simulation has no visual integration.
+The runnable slice is `:race-demo` + `play-race.bat` (see
+[docs/RUNNING-RACE.md](RUNNING-RACE.md)): `RaceSnapshot` is mapped onto the
+existing `RenderSnapshot` entity/camera channel and drawn by the native client.
+The next step is a race HUD (speed, next checkpoint, lap timer) and replacing
+the primitive box car with a real model.

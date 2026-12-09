@@ -70,6 +70,7 @@ pub enum RenderCommandKind {
     BuyMarketItem,
     SellMarketItem,
     Refuel,
+    SetVehicleInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -631,6 +632,18 @@ pub struct RenderCommand {
     pub choice_id: Option<String>,
     #[serde(default)]
     pub quantity: Option<i32>,
+    /// Race-demo vehicle input, additive schema-v1 payload for
+    /// `SET_VEHICLE_INPUT`. Omitted fields keep the previous value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub throttle: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brake: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handbrake: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<bool>,
     #[serde(default = "command_type")]
     pub r#type: RenderMessageType,
 }
@@ -648,6 +661,11 @@ impl RenderCommand {
             session_id: None,
             choice_id: None,
             quantity: None,
+            throttle: None,
+            steer: None,
+            brake: None,
+            handbrake: None,
+            reset: None,
             r#type: RenderMessageType::Command,
         }
     }
