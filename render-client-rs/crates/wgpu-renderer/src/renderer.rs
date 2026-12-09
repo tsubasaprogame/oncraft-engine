@@ -1344,10 +1344,12 @@ impl WgpuRenderer {
     ///
     /// `input` counts accepted tufts before the frustum test and the instance
     /// budget, `visible` is the uploaded instance count (equal to
-    /// [`Self::terrain_vegetation_instances`]), `culled` includes invalid
-    /// transforms and the budget-truncated tail, and `lod_counts[0..2]` splits
-    /// visible tufts into the near and mid distance bands. All zero when no
-    /// vegetation pass is prepared.
+    /// [`Self::terrain_vegetation_instances`]) and includes shadow-only tufts
+    /// retained within `shadow_caster_distance` when culling is on, `culled`
+    /// includes invalid transforms, tufts outside both the frustum and the
+    /// caster distance, and the budget-truncated tail. `lod_counts[0..2]`
+    /// splits visible tufts into the near and mid distance bands. All zero when
+    /// no vegetation pass is prepared.
     pub fn terrain_vegetation_culling_stats(&self) -> CullingStats {
         self.terrain.vegetation_culling_stats()
     }

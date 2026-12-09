@@ -119,6 +119,62 @@ fn vegetation_culling_stats_match_the_uploaded_instances() {
 }
 
 #[test]
+fn vegetation_shadow_retention_keeps_near_offscreen_casters() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer");
+    let terrain = terrain();
+    let frame = ground_camera();
+    let view = view().with_camera_frame(frame);
+    let base = TerrainFrame::from_camera_frame(&terrain, &frame).with_max_chunks(16);
+
+    // Without a caster budget, the colour frustum also decides the caster set.
+    let no_casters = base.clone().with_vegetation(VegetationSettings {
+        max_distance: 300.0,
+        shadow_caster_distance: 0.0,
+        ..vegetation_settings()
+    });
+    renderer
+        .render_with_terrain(&PreparedFrame::default(), &view, &no_casters)
+        .expect("vegetation without shadow retention");
+    let (culled_without, casters_without) = (
+        renderer.terrain_vegetation_culling_stats().culled,
+        renderer.terrain_vegetation_shadow_casters(),
+    );
+
+    // Within 60 m, off-frustum tufts are retained for the shared CSM.
+    let with_casters = base.with_vegetation(VegetationSettings {
+        max_distance: 300.0,
+        shadow_caster_distance: 60.0,
+        ..vegetation_settings()
+    });
+    renderer
+        .render_with_terrain(&PreparedFrame::default(), &view, &with_casters)
+        .expect("vegetation with shadow retention");
+    let stats = renderer.terrain_vegetation_culling_stats();
+    let instances = renderer.terrain_vegetation_instances();
+    let casters = renderer.terrain_vegetation_shadow_casters();
+
+    assert_eq!(stats.visible, instances);
+    assert_eq!(stats.input, stats.visible + stats.culled);
+    assert_eq!(0, stats.invalid);
+    assert_eq!(stats.visible, stats.lod_counts[0] + stats.lod_counts[1]);
+    assert!(
+        stats.culled > 0,
+        "tufts beyond shadow_caster_distance must still be culled"
+    );
+    assert!(
+        stats.culled < culled_without,
+        "shadow retention must keep some off-frustum tufts"
+    );
+    assert!(
+        casters > casters_without,
+        "retained off-frustum tufts must join the caster prefix: {casters} vs {casters_without}"
+    );
+    assert!(casters <= instances);
+}
+
+#[test]
 fn pbr_culling_is_opt_in_and_drops_offscreen_props() {
     let mut renderer =
         WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)

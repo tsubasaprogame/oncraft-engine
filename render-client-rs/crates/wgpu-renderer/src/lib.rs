@@ -53,10 +53,11 @@ pub use body_batch::{
 pub use cloud::CloudUniform;
 pub use cloud2d::Cloud2dUniform;
 pub use culling::{
-    cull_instances, projected_sphere_radius_pixels, select_distance_lod, select_screen_size_lod,
-    CullingResult, CullingStats, Frustum, FrustumClassification, InstanceBounds, InstanceCull,
-    InstancedLod, LodThresholds, DEFAULT_LOD_MAX_DISTANCE, DEFAULT_LOD_MID_DISTANCE,
-    DEFAULT_LOD_MID_PIXELS, DEFAULT_LOD_NEAR_PIXELS, FRUSTUM_PLANE_COUNT, INSTANCED_LOD_LEVELS,
+    cull_instances, cull_instances_with_retention, projected_sphere_radius_pixels,
+    select_distance_lod, select_screen_size_lod, CullingResult, CullingStats, Frustum,
+    FrustumClassification, InstanceBounds, InstanceCull, InstancedLod, LodThresholds,
+    DEFAULT_LOD_MAX_DISTANCE, DEFAULT_LOD_MID_DISTANCE, DEFAULT_LOD_MID_PIXELS,
+    DEFAULT_LOD_NEAR_PIXELS, FRUSTUM_PLANE_COUNT, INSTANCED_LOD_LEVELS,
 };
 pub use device::{
     backend_name, capabilities_from, create_instance, AdapterChoice, BackendSelection,

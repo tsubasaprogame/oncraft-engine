@@ -326,7 +326,9 @@ impl InstanceCull {
 pub struct CullingStats {
     /// Instances inspected.
     pub input: usize,
-    /// Instances kept for the draw.
+    /// Instances kept for the draw. Includes off-frustum instances retained by
+    /// [`cull_instances_with_retention`], because they are part of the returned
+    /// list (for example vegetation tufts kept as shadow casters).
     pub visible: usize,
     /// Instances rejected (frustum or invalid bounds).
     pub culled: usize,
@@ -352,11 +354,36 @@ pub struct CullingResult<T> {
 pub fn cull_instances<T, F>(
     frustum: Option<&Frustum>,
     instances: &[T],
-    mut describe: F,
+    describe: F,
 ) -> CullingResult<T>
 where
     T: Copy,
     F: FnMut(&T) -> InstanceCull,
+{
+    cull_instances_with_retention(frustum, instances, describe, |_| false)
+}
+
+/// Cull instances but let a caller keep selected off-frustum instances.
+///
+/// `retain` is consulted only for instances the frustum rejected (invalid
+/// bounds are always rejected) and returning `true` keeps the instance as if it
+/// were visible. This is the shadow-caster escape hatch: the vegetation path
+/// keeps tufts inside `shadow_caster_distance` so they can still cast into the
+/// shared CSM even when the colour camera no longer sees them.
+///
+/// Retained instances are reported in [`CullingStats::visible`] and in the
+/// per-LOD counters, because they are part of the returned draw list. The order
+/// of the input is preserved exactly like [`cull_instances`].
+pub fn cull_instances_with_retention<T, F, K>(
+    frustum: Option<&Frustum>,
+    instances: &[T],
+    mut describe: F,
+    mut retain: K,
+) -> CullingResult<T>
+where
+    T: Copy,
+    F: FnMut(&T) -> InstanceCull,
+    K: FnMut(&T) -> bool,
 {
     let mut stats = CullingStats {
         input: instances.len(),
@@ -371,7 +398,7 @@ where
             continue;
         }
         if let Some(frustum) = frustum {
-            if !item.bounds.classify(frustum).is_visible() {
+            if !item.bounds.classify(frustum).is_visible() && !retain(instance) {
                 stats.culled += 1;
                 continue;
             }
@@ -784,6 +811,39 @@ mod tests {
             kept,
             "visible instances must keep their relative input order"
         );
+    }
+
+    #[test]
+    fn retention_keeps_rejected_instances_and_counts_them_visible() {
+        let frustum = frustum();
+        let behind = Vec3::new(0.0, 0.0, 20.0);
+        let side = Vec3::new(1_000.0, 0.0, -10.0);
+        let front = Vec3::new(0.0, 0.0, -10.0);
+        let instances = [front, behind, side];
+        let result = cull_instances_with_retention(
+            Some(&frustum),
+            &instances,
+            |center| InstanceCull::new(InstanceBounds::sphere(*center, 1.0), InstancedLod::Near),
+            |center| *center == behind,
+        );
+        assert_eq!(3, result.stats.input);
+        assert_eq!(2, result.stats.visible);
+        assert_eq!(1, result.stats.culled);
+        assert_eq!(0, result.stats.invalid);
+        assert_eq!(vec![front, behind], result.instances);
+        assert_eq!([2, 0, 0], result.stats.lod_counts);
+        // Only the retained instance is consulted; the visible one never is.
+        let mut consulted = Vec::new();
+        let _ = cull_instances_with_retention(
+            Some(&frustum),
+            &instances,
+            |center| InstanceCull::new(InstanceBounds::sphere(*center, 1.0), InstancedLod::Near),
+            |center| {
+                consulted.push(*center);
+                true
+            },
+        );
+        assert_eq!(vec![behind, side], consulted);
     }
 
     #[test]
