@@ -100,9 +100,13 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - `asset-pipeline` — SHA-256 content manifest, PNG import, cache and hot reload.
 - **OCPK v1** cooked packs: deterministic sorted index, 64-byte header,
   64-byte payload alignment, per-entry SHA-256, atomic write.
-- `oncraft-asset` (Rust) — zero-`unsafe` reader with borrowed payloads,
+- `oncraft-asset` (Rust) - zero-`unsafe` reader with borrowed payloads,
   generational handles, refcounts, LRU byte budget, positional streaming reads,
   atomic pack hot reload and a caller-driven watcher.
+- `oncraft-render-assets` (Rust) - deterministic GPU residency over
+  `AssetStore`: generation-aware leases, byte budget with LRU eviction, PNG to
+  `Rgba8UnormSrgb` texture upload, model/raw buffers and retirement of changed
+  or removed pack entries through `SwapReport`.
 - Kotlin writer + Rust reader share committed cross-language fixtures.
 
 ### Scene and prefab authoring
@@ -147,6 +151,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
+| `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |
 | `audio-engine` | Audio facade and no-op fallback |
 
 ## Runnable race demo

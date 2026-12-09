@@ -6,6 +6,7 @@ members = [
     "crates/native",
     "crates/wgpu-renderer",
     "crates/oncraft-asset",
+    "crates/render-assets",
     "crates/scene-preview",
 ]
 
