@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::base64;
 use crate::png_out::{encode_rgba_png, write_atomic};
 use crate::render::{HeadlessPreview, LookAtCamera, PreviewCamera};
 use crate::scene::{PreviewPlan, SceneDocument};
@@ -19,6 +20,14 @@ use crate::MAX_PREVIEW_DIMENSION;
 
 /// Session protocol version understood by this binary.
 pub const SESSION_PROTOCOL_VERSION: u32 = 1;
+
+/// Largest PNG accepted for an inline (`inlinePng: true`) response. Larger
+/// frames must use `outputPath` instead of inflating a stdout line.
+pub const MAX_INLINE_PNG_BYTES: usize = 32 * 1024 * 1024;
+
+/// Largest requested width/height for inline responses. This is stricter than
+/// [`MAX_PREVIEW_DIMENSION`] because the PNG travels through the line protocol.
+pub const MAX_INLINE_DIMENSION: u32 = 4_096;
 
 /// Request JSON could not be parsed at all.
 pub const CODE_INVALID_JSON: &str = "INVALID_JSON";
@@ -46,6 +55,7 @@ pub enum SessionResponse {
 }
 
 impl SessionResponse {
+    /// Success response for the file-based (`outputPath`) mode.
     pub fn ok(
         id: impl Into<String>,
         output_path: impl Into<String>,
@@ -57,7 +67,31 @@ impl SessionResponse {
             version: SESSION_PROTOCOL_VERSION,
             id: id.into(),
             ok: true,
-            output_path: output_path.into(),
+            inline_png: false,
+            output_path: Some(output_path.into()),
+            png_base64: None,
+            width,
+            height,
+            sha256: sha256.into(),
+        })
+    }
+
+    /// Success response for the inline (`inlinePng`) mode. `sha256` covers the
+    /// raw PNG bytes, not their base64 encoding.
+    pub fn ok_inline(
+        id: impl Into<String>,
+        png_base64: impl Into<String>,
+        width: u32,
+        height: u32,
+        sha256: impl Into<String>,
+    ) -> Self {
+        Self::Ok(SessionOk {
+            version: SESSION_PROTOCOL_VERSION,
+            id: id.into(),
+            ok: true,
+            inline_png: true,
+            output_path: None,
+            png_base64: Some(png_base64.into()),
             width,
             height,
             sha256: sha256.into(),
@@ -87,10 +121,23 @@ pub struct SessionOk {
     pub version: u32,
     pub id: String,
     pub ok: bool,
-    pub output_path: String,
+    /// `true` only for inline responses. Omitted from file-mode responses so
+    /// the original v1 schema stays byte-for-byte compatible.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inline_png: bool,
+    /// Present only in file mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
+    /// Present only in inline mode: standard padded RFC 4648 base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png_base64: Option<String>,
     pub width: u32,
     pub height: u32,
     pub sha256: String,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -121,6 +168,8 @@ struct SessionRequest {
     #[serde(default)]
     output_path: Option<String>,
     #[serde(default)]
+    inline_png: bool,
+    #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
@@ -141,12 +190,20 @@ enum SceneSource {
     Path(PathBuf),
 }
 
+/// Where a successfully encoded PNG goes: an atomic file write (original v1
+/// contract) or the base64 payload of the response line.
+#[derive(Debug)]
+enum OutputTarget {
+    File(PathBuf),
+    Inline,
+}
+
 #[derive(Debug)]
 struct ParsedRequest {
     id: String,
     scene: SceneSource,
     camera: LookAtCamera,
-    output_path: PathBuf,
+    output: OutputTarget,
     width: u32,
     height: u32,
 }
@@ -272,20 +329,33 @@ fn parse_request(line: &str) -> Result<ParsedRequest, ProtocolError> {
         ));
     }
 
-    let output_path = request.output_path.ok_or_else(|| {
-        ProtocolError::new(
-            request.id.clone(),
-            CODE_INVALID_REQUEST,
-            "session request is missing outputPath".to_string(),
-        )
-    })?;
-    if output_path.trim().is_empty() {
-        return Err(ProtocolError::new(
-            request.id.clone(),
-            CODE_INVALID_REQUEST,
-            "session request outputPath must not be empty".to_string(),
-        ));
-    }
+    let output = if request.inline_png {
+        if request.output_path.is_some() {
+            return Err(ProtocolError::new(
+                request.id.clone(),
+                CODE_INVALID_REQUEST,
+                "session request with inlinePng must not set outputPath".to_string(),
+            ));
+        }
+        OutputTarget::Inline
+    } else {
+        let output_path = request.output_path.ok_or_else(|| {
+            ProtocolError::new(
+                request.id.clone(),
+                CODE_INVALID_REQUEST,
+                "session request is missing outputPath (or set inlinePng for an inline PNG)"
+                    .to_string(),
+            )
+        })?;
+        if output_path.trim().is_empty() {
+            return Err(ProtocolError::new(
+                request.id.clone(),
+                CODE_INVALID_REQUEST,
+                "session request outputPath must not be empty".to_string(),
+            ));
+        }
+        OutputTarget::File(PathBuf::from(output_path))
+    };
 
     let width = request.width.unwrap_or(DEFAULT_WIDTH);
     let height = request.height.unwrap_or(DEFAULT_HEIGHT);
@@ -305,6 +375,17 @@ fn parse_request(line: &str) -> Result<ParsedRequest, ProtocolError> {
             ),
         ));
     }
+    if matches!(output, OutputTarget::Inline)
+        && (width > MAX_INLINE_DIMENSION || height > MAX_INLINE_DIMENSION)
+    {
+        return Err(ProtocolError::new(
+            request.id.clone(),
+            CODE_INVALID_REQUEST,
+            format!(
+                "requested {width}x{height} exceeds the {MAX_INLINE_DIMENSION} pixel inline preview limit"
+            ),
+        ));
+    }
 
     Ok(ParsedRequest {
         id: request.id,
@@ -314,7 +395,7 @@ fn parse_request(line: &str) -> Result<ParsedRequest, ProtocolError> {
             target: camera.target,
             fov_y: camera.fov_y,
         },
-        output_path: PathBuf::from(output_path),
+        output,
         width,
         height,
     })
@@ -361,6 +442,7 @@ impl SessionBackend for GpuSessionBackend {
 struct SessionEngine<B> {
     backend: B,
     cached_scene: Option<(String, PreviewPlan)>,
+    inline_png_limit: usize,
 }
 
 impl<B: SessionBackend> SessionEngine<B> {
@@ -368,6 +450,18 @@ impl<B: SessionBackend> SessionEngine<B> {
         Self {
             backend,
             cached_scene: None,
+            inline_png_limit: MAX_INLINE_PNG_BYTES,
+        }
+    }
+
+    /// Test-only handle for exercising the encoded-size limit without
+    /// allocating a 32 MiB PNG.
+    #[cfg(test)]
+    fn with_inline_png_limit(backend: B, inline_png_limit: usize) -> Self {
+        Self {
+            backend,
+            cached_scene: None,
+            inline_png_limit,
         }
     }
 
@@ -436,17 +530,46 @@ impl<B: SessionBackend> SessionEngine<B> {
             Err(error) => return SessionResponse::error(id, CODE_RENDER_ERROR, error),
         };
         let sha256 = sha256_hex(&png);
-        if let Err(error) = write_atomic(&request.output_path, &png) {
-            return SessionResponse::error(id, CODE_OUTPUT_ERROR, error);
+        match request.output {
+            OutputTarget::File(output_path) => {
+                if let Err(error) = write_atomic(&output_path, &png) {
+                    return SessionResponse::error(id, CODE_OUTPUT_ERROR, error);
+                }
+                SessionResponse::ok(
+                    id,
+                    output_path.to_string_lossy(),
+                    request.width,
+                    request.height,
+                    sha256,
+                )
+            }
+            OutputTarget::Inline => {
+                self.inline_response(id, request.width, request.height, png, sha256)
+            }
         }
+    }
 
-        SessionResponse::ok(
-            id,
-            request.output_path.to_string_lossy(),
-            request.width,
-            request.height,
-            sha256,
-        )
+    fn inline_response(
+        &self,
+        id: String,
+        width: u32,
+        height: u32,
+        png: Vec<u8>,
+        sha256: String,
+    ) -> SessionResponse {
+        if png.len() > self.inline_png_limit {
+            return SessionResponse::error(
+                id,
+                CODE_RENDER_ERROR,
+                format!(
+                    "inline PNG is {} bytes, exceeding the {} byte inline limit; retry with a smaller size or use outputPath",
+                    png.len(),
+                    self.inline_png_limit
+                ),
+            );
+        }
+        let png_base64 = base64::encode(&png);
+        SessionResponse::ok_inline(id, png_base64, width, height, sha256)
     }
 
     fn rebuild_plan(&mut self, json: &str, stderr: &mut dyn Write) -> Result<PreviewPlan, String> {
@@ -556,6 +679,35 @@ mod tests {
             request["camera"]["fovY"] = serde_json::json!(fov);
         }
         serde_json::to_string(&request).expect("request JSON")
+    }
+
+    fn inline_request_line(id: &str, width: u32, height: u32) -> String {
+        serde_json::to_string(&serde_json::json!({
+            "version": 1,
+            "id": id,
+            "scene": serde_json::from_str::<Value>(TINY_SCENE).expect("scene"),
+            "camera": {"position": [0.0, 10.0, 30.0], "target": [0.0, 2.0, 0.0]},
+            "inlinePng": true,
+            "width": width,
+            "height": height
+        }))
+        .expect("request JSON")
+    }
+
+    fn file_target_of(line: &str) -> PathBuf {
+        match parse_request(line).expect("valid file request").output {
+            OutputTarget::File(path) => path,
+            OutputTarget::Inline => panic!("expected a file target"),
+        }
+    }
+
+    fn decode_png(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().expect("PNG header");
+        let mut buffer = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buffer).expect("PNG frame");
+        buffer.truncate(info.buffer_size());
+        (info.width, info.height, buffer)
     }
 
     #[derive(Default)]
@@ -701,6 +853,23 @@ mod tests {
         assert_eq!(16, ok["width"]);
         assert_eq!(12, ok["height"]);
         assert_eq!("abc", ok["sha256"]);
+        assert!(ok.get("inlinePng").is_none(), "file mode keeps v1 shape");
+        assert!(ok.get("pngBase64").is_none(), "file mode keeps v1 shape");
+
+        let inline = serde_json::to_value(SessionResponse::ok_inline("id-3", "Zm9v", 8, 6, "def"))
+            .expect("serialize");
+        assert_eq!(1, inline["version"]);
+        assert_eq!("id-3", inline["id"]);
+        assert_eq!(true, inline["ok"]);
+        assert_eq!(true, inline["inlinePng"]);
+        assert_eq!("Zm9v", inline["pngBase64"]);
+        assert_eq!(8, inline["width"]);
+        assert_eq!(6, inline["height"]);
+        assert_eq!("def", inline["sha256"]);
+        assert!(
+            inline.get("outputPath").is_none(),
+            "inline mode has no output file"
+        );
 
         let error = serde_json::to_value(SessionResponse::error(
             "id-2",
@@ -777,6 +946,131 @@ mod tests {
             .as_str()
             .expect("message")
             .contains("missing parent"));
+    }
+
+    #[test]
+    fn parses_inline_requests_and_rejects_conflicting_output_paths() {
+        let parsed =
+            parse_request(&inline_request_line("inline", 32, 24)).expect("valid inline request");
+        assert!(matches!(parsed.output, OutputTarget::Inline));
+        assert_eq!(32, parsed.width);
+        assert_eq!(24, parsed.height);
+
+        let conflicting = serde_json::json!({
+            "version": 1,
+            "id": "conflict",
+            "scene": serde_json::from_str::<Value>(TINY_SCENE).expect("scene"),
+            "camera": {"position": [0.0, 10.0, 30.0], "target": [0.0, 2.0, 0.0]},
+            "inlinePng": true,
+            "outputPath": "out.png",
+            "width": 16,
+            "height": 12
+        })
+        .to_string();
+        let error = parse_request(&conflicting).expect_err("must reject outputPath");
+        assert_eq!(CODE_INVALID_REQUEST, error.code);
+        assert!(error.message.contains("must not set outputPath"));
+    }
+
+    #[test]
+    fn inline_png_dimension_limit_is_checked_only_for_inline_requests() {
+        let error = parse_request(&inline_request_line(
+            "too-wide",
+            MAX_INLINE_DIMENSION + 1,
+            16,
+        ))
+        .expect_err("must reject an oversized inline frame");
+        assert_eq!(CODE_INVALID_REQUEST, error.code);
+        assert!(error.message.contains("inline preview limit"));
+
+        // File mode keeps the larger 16384 px preview limit.
+        let file_mode = serde_json::json!({
+            "version": 1,
+            "id": "file-wide",
+            "scene": serde_json::from_str::<Value>(TINY_SCENE).expect("scene"),
+            "camera": {"position": [0.0, 10.0, 30.0], "target": [0.0, 2.0, 0.0]},
+            "outputPath": "wide.png",
+            "width": MAX_INLINE_DIMENSION + 1,
+            "height": 16
+        })
+        .to_string();
+        let parsed = parse_request(&file_mode).expect("file mode keeps the larger limit");
+        assert!(matches!(parsed.output, OutputTarget::File(_)));
+    }
+
+    #[test]
+    fn inline_response_carries_a_verifiable_png_payload() {
+        let input = format!("{}\n", inline_request_line("inline-1", 16, 12));
+        let (code, lines, _) = run_lines(&input, FakeBackend::default());
+        assert_eq!(0, code);
+        assert_eq!(1, lines.len());
+        let response = &lines[0];
+        assert_eq!(true, response["ok"]);
+        assert_eq!(true, response["inlinePng"]);
+        assert_eq!("inline-1", response["id"]);
+        assert!(response.get("outputPath").is_none());
+        assert_eq!(16, response["width"]);
+        assert_eq!(12, response["height"]);
+
+        let encoded = response["pngBase64"].as_str().expect("pngBase64");
+        let png = base64::decode(encoded).expect("valid base64");
+        assert_eq!(
+            sha256_hex(&png),
+            response["sha256"].as_str().expect("sha256")
+        );
+        let (width, height, pixels) = decode_png(&png);
+        assert_eq!((16, 12), (width, height));
+        assert_eq!(vec![7u8; 16 * 12 * 4], pixels);
+    }
+
+    #[test]
+    fn file_mode_response_and_output_file_are_unchanged() {
+        let line = request_line("file-mode", None);
+        let output = file_target_of(&line);
+        let _ = std::fs::remove_file(&output);
+        assert!(!output.exists());
+
+        let (code, lines, _) = run_lines(&format!("{line}\n"), FakeBackend::default());
+        assert_eq!(0, code);
+        assert!(output.exists(), "file mode must still write the PNG");
+        let response = &lines[0];
+        assert_eq!(true, response["ok"]);
+        assert_eq!(
+            output.to_string_lossy().as_ref(),
+            response["outputPath"].as_str().expect("outputPath")
+        );
+        assert!(response.get("inlinePng").is_none());
+        assert!(response.get("pngBase64").is_none());
+
+        let bytes = std::fs::read(&output).expect("read PNG");
+        assert_eq!(
+            sha256_hex(&bytes),
+            response["sha256"].as_str().expect("sha256")
+        );
+        let _ = std::fs::remove_file(&output);
+    }
+
+    #[test]
+    fn oversized_inline_png_fails_without_breaking_following_requests() {
+        let mut stderr = Vec::new();
+        let mut engine = SessionEngine::with_inline_png_limit(FakeBackend::default(), 8);
+
+        let oversized = engine.handle_line(&inline_request_line("too-big", 16, 12), &mut stderr);
+        let value = serde_json::to_value(&oversized).expect("serialize");
+        assert_eq!(false, value["ok"]);
+        assert_eq!(CODE_RENDER_ERROR, value["error"]["code"]);
+        assert!(value["error"]["message"]
+            .as_str()
+            .expect("message")
+            .contains("inline limit"));
+
+        // Error isolation: the engine and its cached scene stay usable.
+        let file_line = request_line("after-inline-limit", None);
+        let output = file_target_of(&file_line);
+        let response = engine.handle_line(&file_line, &mut stderr);
+        assert!(matches!(response, SessionResponse::Ok(_)), "{response:?}");
+        assert!(output.exists());
+        let _ = std::fs::remove_file(&output);
     }
 
     #[test]

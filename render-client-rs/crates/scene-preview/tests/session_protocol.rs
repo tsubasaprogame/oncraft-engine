@@ -51,6 +51,74 @@ fn malformed_unsupported_and_blank_lines_get_error_responses_and_keep_the_proces
 }
 
 #[test]
+fn inline_requests_are_validated_before_any_gpu_work() {
+    let mut child = Command::new(BIN)
+        .arg("--session")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn session scene preview");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    let camera = json!({"position": [1.0, 2.0, 3.0], "target": [0.0, 0.0, 0.0]});
+    let scene = json!({"version": 1, "id": "scene", "entities": []});
+    let oversized = json!({
+        "version": 1,
+        "id": "inline-oversized",
+        "scene": scene,
+        "camera": camera,
+        "inlinePng": true,
+        "width": 4097,
+        "height": 16
+    });
+    let conflicting = json!({
+        "version": 1,
+        "id": "inline-conflict",
+        "scene": scene,
+        "camera": camera,
+        "inlinePng": true,
+        "outputPath": "unused.png",
+        "width": 16,
+        "height": 16
+    });
+    let bad_scene = json!({
+        "version": 1,
+        "id": "inline-bad-scene",
+        "scene": {"version": 1, "id": "x", "entities": [{"id": "a", "parentId": "missing"}]},
+        "camera": camera,
+        "inlinePng": true,
+        "width": 16,
+        "height": 16
+    });
+    writeln!(stdin, "{oversized}").expect("oversized line");
+    writeln!(stdin, "{conflicting}").expect("conflicting line");
+    writeln!(stdin, "{bad_scene}").expect("bad scene line");
+    stdin.flush().expect("flush");
+    drop(stdin);
+
+    let mut responses = Vec::new();
+    let mut line = String::new();
+    while stdout.read_line(&mut line).expect("read response") > 0 {
+        responses.push(serde_json::from_str::<Value>(&line).expect("stdout line is JSON"));
+        line.clear();
+    }
+    assert_eq!(3, responses.len());
+    assert_eq!("inline-oversized", responses[0]["id"]);
+    assert_eq!("INVALID_REQUEST", responses[0]["error"]["code"]);
+    assert_eq!("inline-conflict", responses[1]["id"]);
+    assert_eq!("INVALID_REQUEST", responses[1]["error"]["code"]);
+    // Reaching SCENE_ERROR proves an inline request does not need outputPath
+    // and that no GPU/encoder step ran for it.
+    assert_eq!("inline-bad-scene", responses[2]["id"]);
+    assert_eq!("SCENE_ERROR", responses[2]["error"]["code"]);
+
+    let status = child.wait().expect("session exits after EOF");
+    assert_eq!(Some(0), status.code(), "EOF must exit 0");
+}
+
+#[test]
 fn session_flag_rejects_other_arguments_as_a_usage_error() {
     let output = Command::new(BIN)
         .args(["--session", "--scene", "unused.json"])

@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -142,9 +143,13 @@ internal class ProcessPreviewSessionTransport(private val process: Process) : Pr
  *
  * Starts `oncraft-scene-preview --session` once, sends one request line per
  * [render] call and correlates the response by `id`. The Rust side keeps a
- * single wgpu device across requests. If the session cannot start at all (for
- * example an older binary without `--session`), this renderer reports the
- * reason through [sessionDegradedReason] and delegates to the existing one-shot
+ * single wgpu device across requests. Requests use the inline (`inlinePng`)
+ * protocol by default: the PNG travels as base64 in the response, so no
+ * temporary file is created. If the binary predates inline mode, the renderer
+ * retries once through the original `outputPath` contract and remembers the
+ * downgrade. If the session cannot start at all (for example an older binary
+ * without `--session`), this renderer reports the reason through
+ * [sessionDegradedReason] and delegates to the existing one-shot
  * [ProcessScenePreviewRenderer].
  *
  * Cancellation cannot abort a frame already executing inside the child. It is
@@ -157,6 +162,7 @@ class SessionScenePreviewRenderer(
     private val timeoutMillis: Long = ProcessScenePreviewRenderer.DEFAULT_TIMEOUT_MILLIS,
     private val service: SceneDocumentService = SceneDocumentService(),
     private val tempDirectory: Path? = null,
+    private val maxInlinePngBytes: Int = MAX_INLINE_PNG_BYTES,
     private val decoder: (ByteArray) -> Result<PreviewImage> = PreviewImageDecoder::decode,
     private val resolveBinary: () -> Path? = { PreviewBinaryResolver.resolve(explicit = binaryPath) },
     private val describeBinary: () -> String = {
@@ -184,6 +190,7 @@ class SessionScenePreviewRenderer(
 
     init {
         require(timeoutMillis > 0) { "timeoutMillis must be positive" }
+        require(maxInlinePngBytes > 0) { "maxInlinePngBytes must be positive" }
     }
 
     private enum class Outcome {
@@ -205,6 +212,17 @@ class SessionScenePreviewRenderer(
     @Volatile
     var sessionDegradedReason: String? = null
         private set
+
+    /**
+     * Non-null once the child rejected `inlinePng` and the session was
+     * downgraded to the legacy `outputPath` contract.
+     */
+    @Volatile
+    var inlineUnsupportedReason: String? = null
+        private set
+
+    @Volatile
+    private var inlineUnsupported = false
 
     override fun cancelActive() {
         // A child frame cannot be aborted mid-render; the caller's revision
@@ -245,39 +263,101 @@ class SessionScenePreviewRenderer(
             )
         }
 
-        val temp = try {
-            Files.createTempFile(tempDirectory, TEMP_PREFIX, TEMP_SUFFIX)
-        } catch (error: Exception) {
-            return Result.Failure(
-                PreviewException(
-                    PreviewErrorKind.RENDER_IO,
-                    "preview temp file could not be created: ${error.message ?: error.javaClass.simpleName}",
-                    error,
-                ),
-            )
+        val useInline = !inlineUnsupported &&
+            width <= MAX_INLINE_DIMENSION &&
+            height <= MAX_INLINE_DIMENSION
+        if (useInline) {
+            val inlineAttempt = attempt(binary, document, camera, width, height, inline = true)
+            if (inlineAttempt.outcome == Outcome.STARTUP_FAILED) {
+                degrade(inlineAttempt.reason)
+                return fallback().render(document, camera, width, height)
+            }
+            val inline = inlineAttempt.result
+            if (inline.isSuccess() || !isInlineContractRejection(inline)) return inline
+
+            // An older child ignores `inlinePng`, then rejects the missing
+            // `outputPath`. Retry once through the legacy contract. Only a
+            // successful retry proves the binary lacks inline support; if the
+            // file-mode request fails too, the inline error was genuine.
+            val retry = attempt(binary, document, camera, width, height, inline = false)
+            if (retry.outcome == Outcome.STARTUP_FAILED) {
+                degrade(retry.reason)
+                return fallback().render(document, camera, width, height)
+            }
+            if (retry.result.isSuccess()) {
+                markInlineUnsupported()
+                return retry.result
+            }
+            return inline
+        }
+
+        val fileAttempt = attempt(binary, document, camera, width, height, inline = false)
+        if (fileAttempt.outcome == Outcome.STARTUP_FAILED) {
+            degrade(fileAttempt.reason)
+            return fallback().render(document, camera, width, height)
+        }
+        return fileAttempt.result
+    }
+
+    /**
+     * One request/response round-trip. Inline attempts never create a file;
+     * file-mode attempts own one temporary PNG that is deleted before returning.
+     */
+    private fun attempt(
+        binary: Path,
+        document: SceneDocument,
+        camera: PreviewCamera,
+        width: Int,
+        height: Int,
+        inline: Boolean,
+    ): Attempt {
+        val temp = if (inline) {
+            null
+        } else {
+            try {
+                Files.createTempFile(tempDirectory, TEMP_PREFIX, TEMP_SUFFIX)
+            } catch (error: Exception) {
+                return Attempt(
+                    outcome = Outcome.RENDERED,
+                    result = Result.Failure(
+                        PreviewException(
+                            PreviewErrorKind.RENDER_IO,
+                            "preview temp file could not be created: ${error.message ?: error.javaClass.simpleName}",
+                            error,
+                        ),
+                    ),
+                )
+            }
         }
 
         try {
-            var startupFailure: String? = null
-            val result: Result<PreviewImage>? = synchronized(lock) {
+            return synchronized(lock) {
                 if (closed) {
-                    failure(PreviewErrorKind.PROCESS, "scene preview session is closed")
+                    Attempt(
+                        outcome = Outcome.RENDERED,
+                        result = failure(PreviewErrorKind.PROCESS, "scene preview session is closed"),
+                    )
                 } else {
-                    val attempt = runSession(binary, document, camera, width, height, temp)
-                    if (attempt.outcome == Outcome.STARTUP_FAILED) {
-                        startupFailure = attempt.reason
-                        null
-                    } else {
-                        attempt.result
-                    }
+                    runSession(binary, document, camera, width, height, temp, inline)
                 }
             }
-            if (result != null) return result
-
-            degrade(startupFailure ?: "session did not start")
-            return fallback().render(document, camera, width, height)
         } finally {
-            runCatching { Files.deleteIfExists(temp) }
+            if (temp != null) runCatching { Files.deleteIfExists(temp) }
+        }
+    }
+
+    private fun isInlineContractRejection(result: Result<PreviewImage>): Boolean =
+        ((result as? Result.Failure)?.error as? PreviewException)?.kind ==
+            PreviewErrorKind.INVALID_REQUEST
+
+    private fun markInlineUnsupported() {
+        synchronized(lock) {
+            inlineUnsupported = true
+            if (inlineUnsupportedReason == null) {
+                inlineUnsupportedReason =
+                    "scene preview session rejected inlinePng; using the outputPath fallback"
+                System.err.println("oncraft-editor: $inlineUnsupportedReason")
+            }
         }
     }
 
@@ -306,7 +386,8 @@ class SessionScenePreviewRenderer(
         camera: PreviewCamera,
         width: Int,
         height: Int,
-        output: Path,
+        output: Path?,
+        inline: Boolean,
     ): Attempt {
         val session = try {
             ensureTransport(binary)
@@ -321,7 +402,7 @@ class SessionScenePreviewRenderer(
 
         val id = "preview-${nextId.incrementAndGet()}"
         val request = try {
-            requestLine(id, document, camera, width, height, output)
+            requestLine(id, document, camera, width, height, output, inline)
         } catch (error: Exception) {
             return Attempt(
                 outcome = Outcome.RENDERED,
@@ -464,10 +545,6 @@ class SessionScenePreviewRenderer(
             return failure(errorKind(code), detail)
         }
 
-        val outputPath = node.path("outputPath").asText("")
-        if (outputPath.isBlank()) {
-            return failure(PreviewErrorKind.PROCESS, "preview session response has no outputPath")
-        }
         val expectedSha = node.path("sha256").asText("")
         if (expectedSha.isBlank()) {
             return failure(PreviewErrorKind.PROCESS, "preview session response has no sha256")
@@ -478,6 +555,19 @@ class SessionScenePreviewRenderer(
             return failure(PreviewErrorKind.PROCESS, "preview session response has invalid dimensions")
         }
 
+        val pngBase64 = node.path("pngBase64").asText("")
+        if (node.path("inlinePng").asBoolean(false) || pngBase64.isNotEmpty()) {
+            return inlineResponseToResult(pngBase64, expectedSha)
+        }
+
+        // Legacy outputPath responses (older binaries) stay supported.
+        val outputPath = node.path("outputPath").asText("")
+        if (outputPath.isBlank()) {
+            return failure(
+                PreviewErrorKind.PROCESS,
+                "preview session response has neither pngBase64 nor outputPath",
+            )
+        }
         val bytes = try {
             Files.readAllBytes(Path.of(outputPath))
         } catch (error: Exception) {
@@ -489,6 +579,48 @@ class SessionScenePreviewRenderer(
                 ),
             )
         }
+        return verifyAndDecode(bytes, expectedSha)
+    }
+
+    private fun inlineResponseToResult(
+        pngBase64: String,
+        expectedSha: String,
+    ): Result<PreviewImage> {
+        if (pngBase64.isEmpty()) {
+            return failure(
+                PreviewErrorKind.PROCESS,
+                "preview session inline response has no pngBase64",
+            )
+        }
+        val maxEncodedChars = (maxInlinePngBytes + 2) / 3 * 4
+        if (pngBase64.length > maxEncodedChars) {
+            return failure(
+                PreviewErrorKind.INVALID_REQUEST,
+                "preview session pngBase64 is ${pngBase64.length} chars, exceeding the " +
+                    "$maxInlinePngBytes byte inline limit",
+            )
+        }
+        val bytes = try {
+            Base64.getDecoder().decode(pngBase64)
+        } catch (error: IllegalArgumentException) {
+            return failure(
+                PreviewErrorKind.DECODE,
+                "preview session pngBase64 is not valid base64: " +
+                    (error.message ?: error.javaClass.simpleName),
+                error,
+            )
+        }
+        if (bytes.size > maxInlinePngBytes) {
+            return failure(
+                PreviewErrorKind.INVALID_REQUEST,
+                "preview session returned ${bytes.size} PNG bytes, exceeding the " +
+                    "$maxInlinePngBytes byte inline limit",
+            )
+        }
+        return verifyAndDecode(bytes, expectedSha)
+    }
+
+    private fun verifyAndDecode(bytes: ByteArray, expectedSha: String): Result<PreviewImage> {
         val actualSha = sha256Hex(bytes)
         if (!actualSha.equals(expectedSha, ignoreCase = true)) {
             return failure(
@@ -505,7 +637,8 @@ class SessionScenePreviewRenderer(
         camera: PreviewCamera,
         width: Int,
         height: Int,
-        output: Path,
+        output: Path?,
+        inline: Boolean,
     ): String {
         val sceneJson = service.encode(document)
         val sceneNode = SceneJson.mapper.readTree(sceneJson)
@@ -531,7 +664,11 @@ class SessionScenePreviewRenderer(
         )
         cameraNode.put("fovY", DEFAULT_FOV_Y_DEGREES)
 
-        root.put("outputPath", output.toString())
+        if (inline) {
+            root.put("inlinePng", true)
+        } else {
+            root.put("outputPath", requireNotNull(output) { "file mode requires an output path" }.toString())
+        }
         root.put("width", width)
         root.put("height", height)
         return protocolMapper.writeValueAsString(root)
@@ -577,6 +714,11 @@ class SessionScenePreviewRenderer(
     private companion object {
         const val SESSION_FLAG = "--session"
         const val PROTOCOL_VERSION = 1
+        /** Mirrors `MAX_INLINE_PNG_BYTES` in the Rust session protocol. */
+        const val MAX_INLINE_PNG_BYTES: Int = 32 * 1024 * 1024
+
+        /** Mirrors `MAX_INLINE_DIMENSION`; larger frames use `outputPath`. */
+        const val MAX_INLINE_DIMENSION: Int = 4_096
         const val DEFAULT_FOV_Y_DEGREES = 60.0
         const val CANCEL_POLL_MILLIS = 100L
         const val TEMP_PREFIX = "oncraft-scene-preview-session-"

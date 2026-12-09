@@ -40,6 +40,23 @@ fn request(id: &str, position: [f64; 3], out: &Path) -> String {
     .expect("request JSON")
 }
 
+fn inline_request(id: &str, position: [f64; 3]) -> String {
+    serde_json::to_string(&json!({
+        "version": 1,
+        "id": id,
+        "scene": fixture_scene(),
+        "camera": {
+            "position": position,
+            "target": [0.0, 24.0, 0.0],
+            "fovY": 60.0
+        },
+        "inlinePng": true,
+        "width": 160,
+        "height": 120
+    }))
+    .expect("request JSON")
+}
+
 fn read_response(reader: &mut BufReader<std::process::ChildStdout>) -> Value {
     let mut line = String::new();
     let read = reader.read_line(&mut line).expect("read response");
@@ -121,6 +138,78 @@ fn two_camera_requests_reuse_one_session_process_and_device() {
         changed > 100,
         "different cameras must produce different pixels, changed {changed}"
     );
+
+    drop(stdin);
+    let status = child.wait().expect("session exits after EOF");
+    assert_eq!(Some(0), status.code(), "EOF must exit cleanly");
+}
+
+#[test]
+fn two_inline_requests_decode_without_writing_files() {
+    let dir = output_dir();
+    // Inline mode must not create these; remove leftovers from earlier runs.
+    let sentinel_a = dir.join("inline-camera-a.png");
+    let sentinel_b = dir.join("inline-camera-b.png");
+    let _ = fs::remove_file(&sentinel_a);
+    let _ = fs::remove_file(&sentinel_b);
+
+    let mut child = Command::new(BIN)
+        .arg("--session")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn session scene preview");
+    let mut stdin = child.stdin.take().expect("session stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("session stdout"));
+
+    let first_request = inline_request("inline-a", [180.0, 180.0, 260.0]);
+    let second_request = inline_request("inline-b", [260.0, 220.0, 40.0]);
+    writeln!(stdin, "{first_request}").expect("write first request");
+    writeln!(stdin, "{second_request}").expect("write second request");
+    stdin.flush().expect("flush requests");
+
+    let first = read_response(&mut stdout);
+    if first["ok"].as_bool() != Some(true) {
+        let message = first["error"]["message"].as_str().unwrap_or_default();
+        if message.contains("adapter") || message.contains("wgpu") {
+            drop(stdin);
+            let status = child.wait().expect("session exits after EOF");
+            eprintln!(
+                "skipping inline GPU session test: no headless wgpu adapter ({message}); exit {status}"
+            );
+            return;
+        }
+    }
+    assert_eq!(Some(true), first["ok"].as_bool(), "first: {first}");
+    let second = read_response(&mut stdout);
+    assert_eq!(Some(true), second["ok"].as_bool(), "second: {second}");
+
+    for (response, expected_id) in [(&first, "inline-a"), (&second, "inline-b")] {
+        assert_eq!(expected_id, response["id"]);
+        assert_eq!(Some(true), response["inlinePng"].as_bool());
+        assert!(
+            response.get("outputPath").is_none(),
+            "inline responses must not carry outputPath"
+        );
+        assert_eq!(160, response["width"]);
+        assert_eq!(120, response["height"]);
+
+        let encoded = response["pngBase64"].as_str().expect("pngBase64");
+        let png = oncraft_scene_preview::base64::decode(encoded).expect("valid base64");
+        assert_eq!(
+            oncraft_scene_preview::sha256::sha256_hex(&png),
+            response["sha256"].as_str().expect("sha256")
+        );
+        let decoder = png::Decoder::new(std::io::Cursor::new(png));
+        let mut reader = decoder.read_info().expect("PNG header");
+        let mut buffer = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buffer).expect("PNG frame");
+        assert_eq!((160, 120), (info.width, info.height));
+    }
+    assert_ne!(first["sha256"], second["sha256"]);
+    assert!(!sentinel_a.exists(), "inline mode must not write a PNG");
+    assert!(!sentinel_b.exists(), "inline mode must not write a PNG");
 
     drop(stdin);
     let status = child.wait().expect("session exits after EOF");
