@@ -93,6 +93,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   hierarchies, TRS transforms, keyed clips with loop/clamp sampling, shortest-path
   slerp, a playback player, normalized two-clip blending and a state machine with
   typed parameters, conditions, priorities and crossfades.
+- `animation-format` - versioned JSON v1 for skeletons and clips: explicit units,
+  canonical field/channel/key order, finite-number validation and round-trip
+  fixtures. Jackson stays out of `animation-core`.
 - Pure Kotlin/JVM; no wall clock, RNG, GPU or native dependencies. GPU skinning,
   bone palettes, morph targets, IK and blend trees are follow-up work.
 - See [`docs/ANIMATION.md`](docs/ANIMATION.md) for conventions and limits.
@@ -145,6 +148,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `engine-core` | Plugins, phases and deterministic schedules |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
+| `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
 | `forza-telemetry` | Forza Data Out parser, session recorder, physics estimator and Jolt preset mapper |
 | `packaging` | Deterministic portable Windows race-demo archive with manifest and launcher |
 | `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |

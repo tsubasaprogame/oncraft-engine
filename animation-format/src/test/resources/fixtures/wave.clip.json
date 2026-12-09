@@ -1,0 +1,65 @@
+{
+  "schemaVersion" : 1,
+  "name" : "wave",
+  "durationSeconds" : 2.0,
+  "units" : {
+    "length" : "metres",
+    "time" : "seconds",
+    "angle" : "radians"
+  },
+  "channels" : [ {
+    "boneIndex" : 0,
+    "translation" : [ ],
+    "rotation" : [ ],
+    "scale" : [ {
+      "timeSeconds" : 0.0,
+      "value" : {
+        "x" : 1.0,
+        "y" : 1.0,
+        "z" : 1.0
+      }
+    }, {
+      "timeSeconds" : 1.0,
+      "value" : {
+        "x" : 1.2,
+        "y" : 1.2,
+        "z" : 1.2
+      }
+    } ]
+  }, {
+    "boneIndex" : 1,
+    "translation" : [ {
+      "timeSeconds" : 0.0,
+      "value" : {
+        "x" : 0.0,
+        "y" : 1.0,
+        "z" : 0.0
+      }
+    }, {
+      "timeSeconds" : 2.0,
+      "value" : {
+        "x" : 0.0,
+        "y" : 1.5,
+        "z" : 0.0
+      }
+    } ],
+    "rotation" : [ {
+      "timeSeconds" : 0.0,
+      "value" : {
+        "x" : 0.0,
+        "y" : 0.0,
+        "z" : 0.0,
+        "w" : 1.0
+      }
+    }, {
+      "timeSeconds" : 1.0,
+      "value" : {
+        "x" : 0.0,
+        "y" : 0.38268343,
+        "z" : 0.0,
+        "w" : 0.9238795
+      }
+    } ],
+    "scale" : [ ]
+  } ]
+}
