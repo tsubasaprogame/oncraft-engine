@@ -4,6 +4,7 @@
 //! save state. It parses the same authoring JSON the editor writes, builds one
 //! deterministic frame through `oncraft-wgpu-renderer` and writes a PNG.
 
+pub mod base64;
 pub mod cli;
 pub mod png_out;
 pub mod render;
@@ -25,7 +26,7 @@ pub use scene::{
 };
 pub use session::{
     run_session, run_session_with, GpuSessionBackend, SessionBackend, SessionResponse,
-    SESSION_PROTOCOL_VERSION,
+    MAX_INLINE_DIMENSION, MAX_INLINE_PNG_BYTES, SESSION_PROTOCOL_VERSION,
 };
 
 /// `--scene`/`--out`/`--width`/`--height` usage error.

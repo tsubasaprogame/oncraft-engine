@@ -182,8 +182,9 @@ GPU-тесты используют реальный `editor/src/main/resources/
   screen-space reflections за пределами штатных настроек рендерера.
 - Неизвестные компоненты и неподдерживаемые поля честно логируются, но не
   эмулируются.
-- PNG пишется целиком после readback; persistent-режим переиспользует процесс и
-  устройство, но каждый кадр по-прежнему передаётся файлом PNG (см. раздел 7).
+- PNG кодируется целиком после readback; persistent-режим переиспользует процесс
+  и устройство, а inline-ответ передаёт PNG base64-строкой без временного файла
+  (см. раздел 7).
 
 ## 7. Persistent session protocol (v1)
 
@@ -207,18 +208,34 @@ notes, warnings and process diagnostics always go to stderr, prefixed with
   instead; exactly one of the two is required.
 - `camera.position` and `camera.target` are metres. `fovY` is the vertical field
   of view in degrees (`0.1..180`); it is optional and defaults to `60`.
-- `outputPath` is required. The PNG is written through the same temporary
-  sibling + rename path as the one-shot CLI.
+- `outputPath` selects the original file mode. The PNG is written through the
+  same temporary sibling + rename path as the one-shot CLI.
+- `inlinePng` (optional, default `false`) selects inline mode: the child encodes
+  the PNG in memory and returns it as `pngBase64`, so no output file is created.
+  Inline requests must not set `outputPath`.
 - `width`/`height` are an optional extension to the required v1 fields. They
-  default to `1280x720` and accept `1..16384`.
+  default to `1280x720` and accept `1..16384`; inline requests are limited to
+  `1..4096` per axis (see below).
 - Unknown fields are ignored, matching SceneDocument parsing.
+
+Both output modes are part of protocol version `1`. The field is additive: a
+request without `inlinePng` behaves exactly as before, and a file-mode response
+has the original shape.
 
 ### Response
 
-Success:
+File mode (unchanged):
 
 ```json
 {"version":1,"id":"preview-1","ok":true,"outputPath":"C:/temp/preview.png",
+ "width":1280,"height":720,"sha256":"<png bytes digest>"}
+```
+
+Inline mode:
+
+```json
+{"version":1,"id":"preview-1","ok":true,"inlinePng":true,
+ "pngBase64":"<standard padded RFC 4648 base64>",
  "width":1280,"height":720,"sha256":"<png bytes digest>"}
 ```
 
@@ -229,17 +246,35 @@ Failure:
  "error":{"code":"SCENE_ERROR","message":"entity 'a' references missing parent 'b'"}}
 ```
 
-`sha256` is the lowercase SHA-256 of the PNG bytes that were written. The
-error `id` is the request id when it could be extracted, otherwise `""`.
+`sha256` is the lowercase SHA-256 of the raw PNG bytes; in inline mode it is
+computed before base64 encoding, so clients must decode first and then verify.
+Inline responses omit `outputPath`; file-mode responses omit `inlinePng` and
+`pngBase64`. The error `id` is the request id when it could be extracted,
+otherwise `""`.
 
 | `error.code` | Meaning |
 |---|---|
 | `INVALID_JSON` | the line is not a JSON object |
 | `UNSUPPORTED_VERSION` | missing `version`, or a version other than `1` |
-| `INVALID_REQUEST` | missing/conflicting scene fields, bad camera, size or path |
+| `INVALID_REQUEST` | missing/conflicting scene fields, bad camera, size/path, `inlinePng` combined with `outputPath`, or an inline size above `4096` |
 | `SCENE_ERROR` | scene unreadable, malformed or invalid SceneDocument |
-| `RENDER_ERROR` | no adapter, render/readback failure or PNG encoding failure |
+| `RENDER_ERROR` | no adapter, render/readback failure, PNG encoding failure, or an encoded inline PNG above the byte limit |
 | `OUTPUT_ERROR` | the PNG could not be written to `outputPath` |
+
+### Inline mode limits
+
+- Base64 uses the standard RFC 4648 alphabet with `=` padding. The preview
+  crate contains a small self-contained encoder/decoder so no new dependency is
+  added.
+- The raw PNG may be at most **32 MiB** (`MAX_INLINE_PNG_BYTES`) before
+  base64 encoding (about 44.7 MB of `pngBase64` text). A larger frame fails the
+  request with `RENDER_ERROR` and must be retried with `outputPath`; the error
+  message states the observed and allowed sizes.
+- Inline width/height may be at most **4096** per axis
+  (`MAX_INLINE_DIMENSION`). Larger requests fail during parsing with
+  `INVALID_REQUEST`, before any GPU work. File mode keeps the 16384 px limit.
+- Limit enforcement is per request: an inline error does not change the cached
+  scene, the device, or later requests.
 
 Malformed input, unsupported versions, bad scenes and render failures all
 produce an error response and keep the process alive. EOF exits `0`; a broken
@@ -279,6 +314,19 @@ configured timeout and verifies the response checksum before decoding. A
 timeout kills the child so the next request can start a fresh one; `close()`
 terminates it.
 
+Requests use inline mode by default: the editor sends `inlinePng: true`, decodes
+the base64 payload and verifies SHA-256 in memory, so no temporary PNG exists.
+Frames wider/taller than 4096 px automatically use `outputPath` without touching
+the inline state.
+
+If the child rejects the inline request with `INVALID_REQUEST` (an older binary
+ignores `inlinePng` and then misses `outputPath`), the editor retries the same
+frame once through the file contract. A successful retry proves the binary
+predates inline mode; the renderer logs it once, exposes it as
+`inlineUnsupportedReason`, and sends `outputPath` requests afterwards. If the
+file retry fails too, the original inline error is returned and inline mode
+stays enabled.
+
 `cancelActive()` cannot abort a frame that is already executing inside the
 child. The in-flight response is awaited (bounded by the timeout) and the
 controller discards it by revision. This keeps the session stream in sync.
@@ -298,15 +346,18 @@ cd ..
 ./gradlew :editor:test
 ```
 
-The GPU session test renders two sequential camera requests through one
-process and skips with a message when no headless wgpu adapter is available.
+The GPU session tests render two sequential camera requests through one
+process, once through `outputPath` and once inline (base64 + SHA-256 + PNG
+decoding), and skip with a message when no headless wgpu adapter is available.
 Kotlin session tests use an in-memory transport, so they never spawn a process
 or touch a GPU.
 
 ### Remaining limitations
 
-- The protocol still transfers a PNG file per frame; a shared GPU texture or
-  surface is not implemented yet.
+- The protocol still serializes a PNG per frame (now over the line protocol in
+  inline mode); a shared GPU texture or surface is not implemented yet.
+- Inline mode adds base64 overhead (~4/3) and a 32 MiB / 4096 px ceiling; large
+  frames must use `outputPath`.
 - There is no per-frame cancellation and no request pipelining beyond the
   single in-flight request the editor sends.
 - Session mode keeps the one-shot camera/lighting/terrain subset; it does not

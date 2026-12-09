@@ -252,7 +252,10 @@ reported on stderr rather than faked.
 The same binary has a persistent session mode for live editor viewports:
 `--session` reads one JSON request per line from stdin and writes one response
 per line, reusing a single wgpu device and offscreen targets. Camera-only updates
-reuse the parsed scene; a changed scene rebuilds it. See
+reuse the parsed scene; a changed scene rebuilds it. Requests can set
+`inlinePng: true` to receive a base64 PNG in the response instead of writing a
+temporary file; inline frames are capped at 4096 px per axis and 32 MiB per PNG,
+while larger frames use `outputPath`. See
 [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) for the v1 request/response
 schema, error codes and reuse contract.
 
