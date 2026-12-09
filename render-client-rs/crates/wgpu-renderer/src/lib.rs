@@ -29,6 +29,7 @@ pub mod render_graph;
 pub mod renderer;
 pub mod scene;
 pub mod shadow;
+pub mod skinning;
 pub mod sky;
 pub mod sprite_batch;
 mod ssao;
@@ -109,6 +110,12 @@ pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
 pub use shadow::{
     practical_splits, CsmFrame, CsmSettings, CASCADE_COUNT, DEFAULT_DEPTH_BIAS,
     DEFAULT_SHADOW_RESOLUTION, DEFAULT_SHADOW_STRENGTH, DEFAULT_SPLIT_LAMBDA, SHARED_CASTER_ORDER,
+};
+pub use skinning::{
+    bone_palette_from_local, compose_bone_palette, compose_world_transforms, SkinnedDraw,
+    SkinnedFrame, SkinnedInstance, SkinnedMesh, SkinnedMeshHandle, SkinnedVertex, SkinningError,
+    SkinningFrameUniform, SkinningRenderer, MAX_SKIN_INFLUENCES, MAX_SKIN_JOINTS,
+    SKINNED_INSTANCE_BYTES, SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES, WEIGHT_SUM_EPSILON,
 };
 pub use sky::SkyUniform;
 pub use sprite_batch::{

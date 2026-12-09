@@ -94,6 +94,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        // Skinned PBR forward path: VS performs LBS, FS is the PBR surface.
+        "skinning",
+        include_str!("../src/shaders/skinning.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "particles",
         include_str!("../src/shaders/particles.wgsl"),
         Kind::Fullscreen,

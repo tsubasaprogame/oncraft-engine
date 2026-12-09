@@ -1,0 +1,444 @@
+//! CPU/NOOP tests for the standalone skinning foundation.
+//!
+//! These tests never create a real GPU device: the NOOP backend validates
+//! descriptors, vertex layouts and WGSL without touching a driver. Real
+//! adapter rendering lives in `skinning_gpu_probe.rs`.
+
+use glam::{Mat4, Vec3};
+use oncraft_wgpu_renderer::device::create_instance;
+use oncraft_wgpu_renderer::{
+    bone_palette_from_local, compose_bone_palette, compose_world_transforms, DirectionalLight,
+    Material, NativeBackend, SkinnedDraw, SkinnedFrame, SkinnedMesh, SkinnedMeshHandle,
+    SkinnedVertex, SkinningError, SkinningRenderer, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES,
+    SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES,
+};
+use wgpu::{
+    DeviceDescriptor, ExperimentalFeatures, Features, Instance, Limits, MemoryHints,
+    RequestAdapterOptions, Trace,
+};
+
+fn noop_device() -> (Instance, wgpu::Device, wgpu::Queue) {
+    let instance = create_instance(NativeBackend::Noop);
+    let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    }))
+    .expect("noop adapter");
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        label: Some("oncraft-skinning-noop-test"),
+        required_features: Features::empty(),
+        required_limits: Limits::default(),
+        experimental_features: ExperimentalFeatures::disabled(),
+        memory_hints: MemoryHints::Performance,
+        trace: Trace::Off,
+    }))
+    .expect("noop device");
+    (instance, device, queue)
+}
+
+/// Two-joint quad in the XY plane. The two upper vertices belong to joint 1.
+fn skinned_quad(joint_count: u32) -> SkinnedMesh {
+    let vertices = vec![
+        SkinnedVertex::single_joint([-1.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0], 0),
+        SkinnedVertex::single_joint([1.0, -1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0], 0),
+        SkinnedVertex::single_joint(
+            [1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0],
+            joint_count - 1,
+        ),
+        SkinnedVertex::single_joint(
+            [-1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0],
+            joint_count - 1,
+        ),
+    ];
+    SkinnedMesh::new(vertices, vec![0, 1, 2, 0, 2, 3], joint_count).expect("valid quad")
+}
+
+fn identity_frame() -> SkinnedFrame {
+    let mesh = skinned_quad(2);
+    SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![mesh],
+        vec![SkinnedDraw::new(
+            SkinnedMeshHandle::new(0),
+            Mat4::IDENTITY,
+            Material::default(),
+            vec![Mat4::IDENTITY; 2],
+        )],
+    )
+}
+
+#[test]
+fn vertex_and_instance_layouts_are_stable() {
+    assert_eq!(64, SKINNED_VERTEX_BYTES);
+    assert_eq!(176, SKINNED_INSTANCE_BYTES);
+    assert_eq!(128, SKINNING_FRAME_UNIFORM_BYTES);
+}
+
+#[test]
+fn valid_mesh_validates_all_four_influences() {
+    let mut vertices = vec![
+        SkinnedVertex::new(
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0],
+            [0, 1, 2, 3],
+            [0.1, 0.2, 0.3, 0.4],
+        ),
+        SkinnedVertex::new(
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0],
+            [0, 1, 2, 3],
+            [0.25, 0.25, 0.25, 0.25],
+        ),
+        SkinnedVertex::new(
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0],
+            [0, 1, 2, 3],
+            [1.0, 0.0, 0.0, 0.0],
+        ),
+    ];
+    // The first vertex is slightly off 1.0 by less than the documented epsilon.
+    vertices[0].weights = [0.1, 0.2, 0.3, 0.4005];
+    let mesh = SkinnedMesh::new(vertices, vec![0, 1, 2], 4).expect("valid mesh");
+    assert_eq!(1, mesh.triangle_count());
+    assert_eq!(4, mesh.joint_count);
+}
+
+#[test]
+fn invalid_weight_sum_is_rejected() {
+    let mut mesh = skinned_quad(2);
+    mesh.vertices[0].weights = [0.5, 0.2, 0.0, 0.0];
+    let error = mesh.validate().expect_err("weights must be normalised");
+    assert!(matches!(
+        error,
+        SkinningError::InvalidVertex {
+            vertex: 0,
+            reason: "weights must sum to 1.0"
+        }
+    ));
+}
+
+#[test]
+fn negative_or_non_finite_weights_are_rejected() {
+    let mut negative = skinned_quad(2);
+    negative.vertices[1].weights = [1.5, -0.5, 0.0, 0.0];
+    assert!(matches!(
+        negative.validate(),
+        Err(SkinningError::InvalidVertex {
+            vertex: 1,
+            reason: "weights must be finite and non-negative"
+        })
+    ));
+
+    let mut non_finite = skinned_quad(2);
+    non_finite.vertices[2].weights = [f32::NAN, 0.0, 0.0, 0.0];
+    assert!(matches!(
+        non_finite.validate(),
+        Err(SkinningError::InvalidVertex {
+            vertex: 2,
+            reason: "weights must be finite and non-negative"
+        })
+    ));
+}
+
+#[test]
+fn out_of_range_joint_is_rejected() {
+    let mut mesh = skinned_quad(2);
+    mesh.vertices[3].joint_indices = [0, 2, 0, 0];
+    assert!(matches!(
+        mesh.validate(),
+        Err(SkinningError::InvalidVertex {
+            vertex: 3,
+            reason: "joint index out of range"
+        })
+    ));
+}
+
+#[test]
+fn empty_and_malformed_meshes_are_rejected() {
+    assert_eq!(
+        Err(SkinningError::EmptyMesh),
+        SkinnedMesh::new(Vec::new(), vec![0, 1, 2], 1)
+    );
+    let vertex = SkinnedVertex::single_joint([0.0; 3], [0.0, 1.0, 0.0], [0.0; 2], 0);
+    assert_eq!(
+        Err(SkinningError::EmptyMesh),
+        SkinnedMesh::new(vec![vertex], Vec::new(), 1)
+    );
+    assert_eq!(
+        Err(SkinningError::IndexCountNotTriangle { index_count: 4 }),
+        SkinnedMesh::new(vec![vertex], vec![0, 1, 2, 0], 1)
+    );
+    assert_eq!(
+        Err(SkinningError::IndexOutOfRange {
+            index: 1,
+            vertex_count: 1
+        }),
+        SkinnedMesh::new(vec![vertex], vec![0, 0, 1], 1)
+    );
+}
+
+#[test]
+fn joint_count_is_bounded() {
+    let vertex = SkinnedVertex::single_joint([0.0; 3], [0.0, 1.0, 0.0], [0.0; 2], 0);
+    assert_eq!(
+        Err(SkinningError::InvalidJointCount { joint_count: 0 }),
+        SkinnedMesh::new(vec![vertex], vec![0, 0, 0], 0)
+    );
+    let too_many = SkinnedMesh::new(vec![vertex], vec![0, 0, 0], (MAX_SKIN_JOINTS + 1) as u32);
+    assert!(matches!(
+        too_many,
+        Err(SkinningError::InvalidJointCount { .. })
+    ));
+}
+
+#[test]
+fn world_and_palette_composition_is_deterministic() {
+    let local = [
+        Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0)),
+        Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0)),
+    ];
+    let parents = [-1, 0];
+    let world = compose_world_transforms(&local, &parents).expect("valid hierarchy");
+    assert_eq!(local[0], world[0]);
+    assert_eq!(Mat4::from_translation(Vec3::new(1.0, 2.0, 0.0)), world[1]);
+
+    let inverse_bind = [Mat4::IDENTITY, Mat4::IDENTITY];
+    let palette = compose_bone_palette(&world, &inverse_bind).expect("valid palette");
+    assert_eq!(world, palette.as_slice());
+    let again = bone_palette_from_local(&local, &parents, &inverse_bind).expect("valid palette");
+    assert_eq!(palette, again, "composition must be deterministic");
+
+    // A real inverse bind shifts the rest pose back to identity.
+    let rest = Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0));
+    let rest_palette =
+        compose_bone_palette(&[rest, rest], &[rest.inverse(), rest.inverse()]).expect("palette");
+    for matrix in rest_palette {
+        let columns = matrix.to_cols_array();
+        let identity = Mat4::IDENTITY.to_cols_array();
+        assert!(
+            columns
+                .iter()
+                .zip(identity)
+                .all(|(value, expected)| (*value - expected).abs() < 1.0e-5),
+            "rest palette must be identity, got {matrix:?}"
+        );
+    }
+}
+
+#[test]
+fn invalid_hierarchies_and_palettes_are_rejected() {
+    assert_eq!(
+        Err(SkinningError::EmptyPalette),
+        compose_world_transforms(&[], &[])
+    );
+    assert_eq!(
+        Err(SkinningError::PaletteLengthMismatch {
+            expected: 2,
+            actual: 1
+        }),
+        compose_world_transforms(&[Mat4::IDENTITY; 2], &[-1])
+    );
+    assert_eq!(
+        Err(SkinningError::ParentOutOfRange {
+            bone: 1,
+            parent: 5,
+            bone_count: 2
+        }),
+        compose_world_transforms(&[Mat4::IDENTITY; 2], &[-1, 5])
+    );
+    assert_eq!(
+        Err(SkinningError::ParentCycle { bone: 0 }),
+        compose_world_transforms(&[Mat4::IDENTITY; 2], &[1, 0])
+    );
+    assert_eq!(
+        Err(SkinningError::PaletteLengthMismatch {
+            expected: 2,
+            actual: 1
+        }),
+        compose_bone_palette(&[Mat4::IDENTITY; 2], &[Mat4::IDENTITY])
+    );
+    let non_finite = [Mat4::from_scale(Vec3::new(f32::NAN, 1.0, 1.0))];
+    assert_eq!(
+        Err(SkinningError::NonFiniteTransform { index: 0 }),
+        compose_world_transforms(&non_finite, &[-1])
+    );
+}
+
+#[test]
+fn frame_counts_and_draw_validation() {
+    let mut frame = identity_frame();
+    assert_eq!(1, frame.draw_count());
+    assert!(!frame.is_empty());
+    frame.validate().expect("valid frame");
+
+    frame.draws.push(SkinnedDraw::new(
+        SkinnedMeshHandle::new(0),
+        Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0)),
+        Material::default(),
+        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    ));
+    assert_eq!(2, frame.draw_count());
+    frame.validate().expect("second draw is valid");
+
+    let mut wrong_palette = identity_frame();
+    wrong_palette.draws[0].bone_palette.pop();
+    assert_eq!(
+        Err(SkinningError::PaletteLengthMismatch {
+            expected: 2,
+            actual: 1
+        }),
+        wrong_palette.validate()
+    );
+
+    let mut wrong_handle = identity_frame();
+    wrong_handle.draws[0].mesh = SkinnedMeshHandle::new(7);
+    assert_eq!(
+        Err(SkinningError::MeshHandleOutOfRange {
+            handle: 7,
+            mesh_count: 1
+        }),
+        wrong_handle.validate()
+    );
+
+    let mut non_finite_model = identity_frame();
+    non_finite_model.draws[0].model = Mat4::from_scale(Vec3::new(f32::INFINITY, 1.0, 1.0));
+    assert_eq!(
+        Err(SkinningError::NonFiniteModel { draw: 0 }),
+        non_finite_model.validate()
+    );
+
+    let mut non_finite_palette = identity_frame();
+    non_finite_palette.draws[0].bone_palette[1] = Mat4::from_scale(Vec3::new(1.0, f32::NAN, 1.0));
+    assert_eq!(
+        Err(SkinningError::NonFinitePalette { draw: 0, joint: 1 }),
+        non_finite_palette.validate()
+    );
+}
+
+#[test]
+fn noop_pipeline_creation_and_prepare_counts() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+
+    let mesh = skinned_quad(2);
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![mesh],
+        vec![
+            SkinnedDraw::new(
+                SkinnedMeshHandle::new(0),
+                Mat4::IDENTITY,
+                Material::default(),
+                vec![Mat4::IDENTITY, Mat4::IDENTITY],
+            ),
+            SkinnedDraw::new(
+                SkinnedMeshHandle::new(0),
+                Mat4::from_translation(Vec3::new(0.5, 0.0, 0.0)),
+                Material::default(),
+                vec![Mat4::IDENTITY, Mat4::from_rotation_z(0.4)],
+            ),
+        ],
+    );
+    renderer
+        .prepare(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &frame,
+        )
+        .expect("prepare skinned frame");
+    assert_eq!(2, renderer.draw_count());
+    assert_eq!(4, renderer.palette_joint_count());
+    assert_eq!(1, renderer.mesh_count());
+    assert!(!renderer.is_empty());
+
+    // Encode into NOOP attachments: this exercises the pass, palette binding,
+    // instance layout and draw calls through wgpu-core validation.
+    let color = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-noop-color"),
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let depth = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-noop-depth"),
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-noop-encoder"),
+    });
+    {
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-noop-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+    }
+    renderer.encode(&mut encoder, &color_view, &depth_view, false);
+    queue.submit(Some(encoder.finish()));
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+    // An empty frame clears the prepared state and records no draws.
+    renderer
+        .prepare(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Vec3::ZERO,
+            &SkinnedFrame::default(),
+        )
+        .expect("empty frame");
+    assert_eq!(0, renderer.draw_count());
+    assert_eq!(0, renderer.palette_joint_count());
+    assert!(renderer.is_empty());
+}
