@@ -45,8 +45,8 @@ import org.oncraft.editor.data.SceneDocumentEditorSource
 import org.oncraft.editor.data.SceneDocumentMapper
 import org.oncraft.editor.edit.SceneEditSession
 import org.oncraft.editor.model.EditorScene
-import org.oncraft.editor.preview.ProcessScenePreviewRenderer
 import org.oncraft.editor.preview.ScenePreviewRenderer
+import org.oncraft.editor.preview.SessionScenePreviewRenderer
 import org.oncraft.editor.state.EditorUiState
 
 /**
@@ -101,10 +101,13 @@ fun EditorApp(
     }
     val sceneDocumentMapper = remember { SceneDocumentMapper() }
     val prefabLibrary = remember { BundledPrefabs.load() }
-    // Constructing the process renderer starts nothing; the preview process is
-    // only spawned for a SCENE request from the viewport.
+    // Constructing the renderer starts nothing; the persistent session (or its
+    // one-shot fallback) is only spawned for a SCENE request from the viewport.
     val resolvedPreviewRenderer = remember(previewRenderer) {
-        previewRenderer ?: ProcessScenePreviewRenderer()
+        previewRenderer ?: SessionScenePreviewRenderer()
+    }
+    DisposableEffect(resolvedPreviewRenderer) {
+        onDispose { (resolvedPreviewRenderer as? AutoCloseable)?.close() }
     }
     val placeholderScene = remember(initialScene) {
         EditorScenes.unboundScene.copy(

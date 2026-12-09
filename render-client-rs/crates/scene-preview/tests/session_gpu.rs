@@ -1,0 +1,128 @@
+//! GPU check for the persistent session: one process, one device, two camera
+//! requests. Skips cleanly when the host exposes no headless wgpu adapter.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+const BIN: &str = env!("CARGO_BIN_EXE_oncraft-scene-preview");
+
+fn output_dir() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("scene-preview-session");
+    fs::create_dir_all(&dir).expect("create session output directory");
+    dir
+}
+
+fn fixture_scene() -> Value {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/verdant-basin.scene.json");
+    let json = fs::read_to_string(path).expect("fixture is readable");
+    serde_json::from_str(&json).expect("fixture parses")
+}
+
+fn request(id: &str, position: [f64; 3], out: &Path) -> String {
+    serde_json::to_string(&json!({
+        "version": 1,
+        "id": id,
+        "scene": fixture_scene(),
+        "camera": {
+            "position": position,
+            "target": [0.0, 24.0, 0.0],
+            "fovY": 60.0
+        },
+        "outputPath": out.to_string_lossy(),
+        "width": 160,
+        "height": 120
+    }))
+    .expect("request JSON")
+}
+
+fn read_response(reader: &mut BufReader<std::process::ChildStdout>) -> Value {
+    let mut line = String::new();
+    let read = reader.read_line(&mut line).expect("read response");
+    assert!(read > 0, "session process closed stdout before responding");
+    serde_json::from_str(&line).expect("response JSON")
+}
+
+fn decode_png(path: &Path) -> Vec<u8> {
+    let file = fs::File::open(path).expect("open PNG");
+    let decoder = png::Decoder::new(file);
+    let mut reader = decoder.read_info().expect("PNG header");
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buffer).expect("PNG frame");
+    buffer.truncate(info.buffer_size());
+    buffer
+}
+
+fn changed_pixels(left: &[u8], right: &[u8]) -> usize {
+    left.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(right.as_chunks::<4>().0.iter())
+        .filter(|(left, right)| left != right)
+        .count()
+}
+
+#[test]
+fn two_camera_requests_reuse_one_session_process_and_device() {
+    let dir = output_dir();
+    let first_path = dir.join("session-camera-a.png");
+    let second_path = dir.join("session-camera-b.png");
+    let _ = fs::remove_file(&first_path);
+    let _ = fs::remove_file(&second_path);
+
+    let mut child = Command::new(BIN)
+        .arg("--session")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn session scene preview");
+    let mut stdin = child.stdin.take().expect("session stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("session stdout"));
+
+    let first_request = request("camera-a", [180.0, 180.0, 260.0], &first_path);
+    let second_request = request("camera-b", [260.0, 220.0, 40.0], &second_path);
+    writeln!(stdin, "{first_request}").expect("write first request");
+    writeln!(stdin, "{second_request}").expect("write second request");
+    stdin.flush().expect("flush requests");
+
+    let first = read_response(&mut stdout);
+    if first["ok"].as_bool() != Some(true) {
+        let message = first["error"]["message"].as_str().unwrap_or_default();
+        if message.contains("adapter") || message.contains("wgpu") {
+            drop(stdin);
+            let status = child.wait().expect("session exits after EOF");
+            eprintln!(
+                "skipping GPU session test: no headless wgpu adapter ({message}); exit {status}"
+            );
+            return;
+        }
+    }
+    assert_eq!(Some(true), first["ok"].as_bool(), "first: {first}");
+    let second = read_response(&mut stdout);
+    assert_eq!(Some(true), second["ok"].as_bool(), "second: {second}");
+    assert_eq!("camera-a", first["id"]);
+    assert_eq!("camera-b", second["id"]);
+    assert_eq!(160, first["width"]);
+    assert_eq!(120, first["height"]);
+    assert_ne!(first["sha256"], second["sha256"]);
+    assert!(first_path.exists(), "first PNG must exist");
+    assert!(second_path.exists(), "second PNG must exist");
+
+    let first_pixels = decode_png(&first_path);
+    let second_pixels = decode_png(&second_path);
+    assert_eq!(first_pixels.len(), second_pixels.len());
+    let changed = changed_pixels(&first_pixels, &second_pixels);
+    assert!(
+        changed > 100,
+        "different cameras must produce different pixels, changed {changed}"
+    );
+
+    drop(stdin);
+    let status = child.wait().expect("session exits after EOF");
+    assert_eq!(Some(0), status.code(), "EOF must exit cleanly");
+}

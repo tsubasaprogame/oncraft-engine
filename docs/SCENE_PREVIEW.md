@@ -182,12 +182,132 @@ GPU-тесты используют реальный `editor/src/main/resources/
   screen-space reflections за пределами штатных настроек рендерера.
 - Неизвестные компоненты и неподдерживаемые поля честно логируются, но не
   эмулируются.
-- PNG пишется целиком после readback; для live viewport нужен отдельный
-  протокол/общая текстура, а не запуск процесса на каждый кадр.
+- PNG пишется целиком после readback; persistent-режим переиспользует процесс и
+  устройство, но каждый кадр по-прежнему передаётся файлом PNG (см. раздел 7).
 
-## 7. Следующий шаг
+## 7. Persistent session protocol (v1)
 
-Real-time preview protocol между редактором и render-клиентом (или embedding
-`WgpuRenderer` в editor process) с обменом camera/SceneDocument-дельт и общим
-GPU-таргетом. Текущий бинарник остаётся эталоном одного кадра для скриншотов,
-acceptance-тестов и отладки композиции.
+`oncraft-scene-preview --session` (alias `--serve`) keeps one process and one
+wgpu device alive. It reads one JSON request per stdin line and writes exactly
+one JSON response per stdout line. In session mode stdout is protocol-only:
+notes, warnings and process diagnostics always go to stderr, prefixed with
+`oncraft-scene-preview:`.
+
+### Request
+
+```json
+{"version":1,"id":"preview-1",
+ "scene":{"version":1,"id":"scene","entities":[]},
+ "camera":{"position":[x,y,z],"target":[x,y,z],"fovY":60},
+ "outputPath":"C:/temp/preview.png",
+ "width":1280,"height":720}
+```
+
+- `scene` is an inline SceneDocument v1 object. `scenePath` may be used
+  instead; exactly one of the two is required.
+- `camera.position` and `camera.target` are metres. `fovY` is the vertical field
+  of view in degrees (`0.1..180`); it is optional and defaults to `60`.
+- `outputPath` is required. The PNG is written through the same temporary
+  sibling + rename path as the one-shot CLI.
+- `width`/`height` are an optional extension to the required v1 fields. They
+  default to `1280x720` and accept `1..16384`.
+- Unknown fields are ignored, matching SceneDocument parsing.
+
+### Response
+
+Success:
+
+```json
+{"version":1,"id":"preview-1","ok":true,"outputPath":"C:/temp/preview.png",
+ "width":1280,"height":720,"sha256":"<png bytes digest>"}
+```
+
+Failure:
+
+```json
+{"version":1,"id":"preview-1","ok":false,
+ "error":{"code":"SCENE_ERROR","message":"entity 'a' references missing parent 'b'"}}
+```
+
+`sha256` is the lowercase SHA-256 of the PNG bytes that were written. The
+error `id` is the request id when it could be extracted, otherwise `""`.
+
+| `error.code` | Meaning |
+|---|---|
+| `INVALID_JSON` | the line is not a JSON object |
+| `UNSUPPORTED_VERSION` | missing `version`, or a version other than `1` |
+| `INVALID_REQUEST` | missing/conflicting scene fields, bad camera, size or path |
+| `SCENE_ERROR` | scene unreadable, malformed or invalid SceneDocument |
+| `RENDER_ERROR` | no adapter, render/readback failure or PNG encoding failure |
+| `OUTPUT_ERROR` | the PNG could not be written to `outputPath` |
+
+Malformed input, unsupported versions, bad scenes and render failures all
+produce an error response and keep the process alive. EOF exits `0`; a broken
+stdout pipe also exits cleanly.
+
+### What is reused and what is rebuilt
+
+Reused for the lifetime of the process:
+
+- the child process itself;
+- the wgpu adapter, device, queue and compiled pipelines;
+- offscreen colour/depth/HDR targets, shadow resources and the preview
+  renderer allocations.
+
+Camera-only requests (same scene payload) additionally reuse the parsed
+`ValidatedScene` and `PreviewPlan`, so they do not re-validate JSON or rebuild
+markers.
+
+Rebuilt per request or scene change:
+
+- the view/camera frame, terrain frame, PBR marker frame and post settings are
+  rebuilt for every frame (same as the one-shot path);
+- a changed scene payload re-parses the document and rebuilds the
+  `PreviewPlan`, heightmap and preview terrain;
+- a changed `width`/`height` calls `WgpuRenderer::resize`, which recreates the
+  size-dependent targets but keeps the device and pipelines.
+
+The frame time stays fixed at `0` and each request renders exactly one frame.
+Two identical requests therefore produce the same pixels on the same adapter.
+
+### Editor integration
+
+`SessionScenePreviewRenderer` implements the existing `ScenePreviewRenderer`
+boundary. It starts the process once (lazily, on the first SCENE request),
+writes one request at a time, correlates response lines by `id`, enforces the
+configured timeout and verifies the response checksum before decoding. A
+timeout kills the child so the next request can start a fresh one; `close()`
+terminates it.
+
+`cancelActive()` cannot abort a frame that is already executing inside the
+child. The in-flight response is awaited (bounded by the timeout) and the
+controller discards it by revision. This keeps the session stream in sync.
+
+If the session cannot start (for example, an older binary without `--session`),
+the renderer logs the reason once, exposes it as `sessionDegradedReason` and
+falls back to the existing one-shot `ProcessScenePreviewRenderer`.
+
+### Checks
+
+```bash
+cd render-client-rs
+cargo test -p oncraft-scene-preview
+cargo fmt --check
+cargo clippy -p oncraft-scene-preview --all-targets --no-deps -- -D warnings
+cd ..
+./gradlew :editor:test
+```
+
+The GPU session test renders two sequential camera requests through one
+process and skips with a message when no headless wgpu adapter is available.
+Kotlin session tests use an in-memory transport, so they never spawn a process
+or touch a GPU.
+
+### Remaining limitations
+
+- The protocol still transfers a PNG file per frame; a shared GPU texture or
+  surface is not implemented yet.
+- There is no per-frame cancellation and no request pipelining beyond the
+  single in-flight request the editor sends.
+- Session mode keeps the one-shot camera/lighting/terrain subset; it does not
+  add gameplay, physics, animation, asset formats or scene features.

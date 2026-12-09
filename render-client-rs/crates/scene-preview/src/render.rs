@@ -29,13 +29,138 @@ const DEFAULT_OVERVIEW_PITCH_DEGREES: f32 = -38.0;
 const MAX_TERRAIN_CHUNKS: usize = 128;
 const HEIGHTMAP_SAMPLES: u32 = 513;
 
-/// Render a planned scene into tightly packed top-down RGBA8 pixels.
-pub fn render_to_rgba(
-    plan: &PreviewPlan,
+/// Camera expressed as an eye position plus a look-at target. The persistent
+/// session protocol uses this form because the editor already owns an orbit
+/// camera and can compute both points without duplicating yaw conventions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LookAtCamera {
+    pub position: [f64; 3],
+    pub target: [f64; 3],
+    /// Vertical field of view in degrees. `None` keeps the preview default.
+    pub fov_y: Option<f32>,
+}
+
+/// Camera source accepted by [`HeadlessPreview::render`].
+#[derive(Debug, Clone, Copy)]
+pub enum PreviewCamera<'a> {
+    /// One-shot CLI angles; `None` selects the deterministic overview camera.
+    Angles(Option<&'a CameraSpec>),
+    LookAt(&'a LookAtCamera),
+}
+
+/// Reusable headless renderer: one wgpu device and one offscreen target.
+///
+/// The one-shot CLI creates one of these per process. The persistent session
+/// keeps it alive across requests; camera-only changes only rebuild the view
+/// and frame descriptions, while a size change resizes the existing targets.
+pub struct HeadlessPreview {
+    renderer: WgpuRenderer,
     width: u32,
     height: u32,
-    camera: Option<&CameraSpec>,
-) -> Result<Vec<u8>, String> {
+}
+
+impl HeadlessPreview {
+    /// Create the device, pipelines and offscreen targets for `width`x`height`.
+    pub fn new(width: u32, height: u32) -> Result<Self, String> {
+        validate_render_size(width, height)?;
+        Ok(Self {
+            renderer: create_headless_renderer(width, height)?,
+            width,
+            height,
+        })
+    }
+
+    /// Current offscreen target size.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Render one frame and read it back as tightly packed RGBA8 pixels.
+    pub fn render(
+        &mut self,
+        plan: &PreviewPlan,
+        width: u32,
+        height: u32,
+        camera: &PreviewCamera<'_>,
+    ) -> Result<Vec<u8>, String> {
+        validate_render_size(width, height)?;
+        if width != self.width || height != self.height {
+            self.renderer
+                .resize(width, height)
+                .map_err(|error| format!("renderer resize failed: {error}"))?;
+            self.width = width;
+            self.height = height;
+        }
+
+        let (terrain, terrain_spec) = build_terrain(plan)?;
+        let camera_frame = build_camera_frame(plan, width, height, camera)?;
+        let mut view = ViewDescription::new(CameraView::default(), width, height)
+            .with_camera_frame(camera_frame);
+        view.elapsed_seconds = 0.0;
+        view.frame_index = 0;
+
+        let light = DirectionalLight {
+            direction: plan.lighting.sun_direction,
+            color: plan.lighting.sun_color,
+            intensity: plan.lighting.sun_intensity,
+            ambient: [0.07, 0.075, 0.09],
+        };
+        let csm = CsmSettings {
+            cascade_count: plan.lighting.cascade_count,
+            resolution: plan.lighting.shadow_resolution,
+            lambda: plan.lighting.shadow_split_lambda,
+            depth_bias: plan.lighting.shadow_depth_bias,
+            shadow_strength: plan.lighting.shadow_strength,
+        }
+        .sanitized();
+
+        let mut terrain_frame = TerrainFrame::from_camera_frame(&terrain, &camera_frame)
+            .with_light(light)
+            .with_shadows(csm)
+            .with_material(TerrainMaterial::new(
+                // SceneDocument v1 has no splat settings, so the preview uses a
+                // neutral ground palette instead of the engine's scenario data.
+                [0.12, 0.14, 0.08],
+                [0.05, 0.13, 0.03],
+                [0.11, 0.11, 0.10],
+                [0.46, 0.50, 0.57],
+            ))
+            .with_max_chunks(MAX_TERRAIN_CHUNKS)
+            .with_atmosphere(atmosphere_settings(plan));
+        if let Some(water) = &plan.water {
+            terrain_frame = terrain_frame.with_water(water_settings(water, &terrain_spec));
+        }
+
+        let pbr = PbrFrame::with_draws(light, marker_draws(&camera_frame, &plan.markers))
+            .with_shadows(true);
+        let post = HdrPostSettings {
+            exposure: plan.lighting.exposure,
+            ..HdrPostSettings::default()
+        };
+
+        self.renderer
+            .render_with_pbr_and_terrain_hdr(
+                &PreparedFrame::default(),
+                &view,
+                &pbr,
+                &terrain_frame,
+                post,
+            )
+            .map_err(|error| format!("render failed: {error}"))?;
+        let (read_width, read_height, rgba) = self
+            .renderer
+            .read_offscreen_rgba()
+            .map_err(|error| format!("readback failed: {error}"))?;
+        if read_width != width || read_height != height {
+            return Err(format!(
+                "readback returned {read_width}x{read_height}, expected {width}x{height}"
+            ));
+        }
+        Ok(rgba)
+    }
+}
+
+fn validate_render_size(width: u32, height: u32) -> Result<(), String> {
     if width == 0 || height == 0 {
         return Err("render size must be non-zero".to_string());
     }
@@ -44,72 +169,30 @@ pub fn render_to_rgba(
             "requested {width}x{height} exceeds the {MAX_PREVIEW_DIMENSION} pixel preview limit"
         ));
     }
+    Ok(())
+}
 
-    let (terrain, terrain_spec) = build_terrain(plan)?;
-    let camera_frame = build_camera(plan, width, height, camera)?;
-    let mut view =
-        ViewDescription::new(CameraView::default(), width, height).with_camera_frame(camera_frame);
-    view.elapsed_seconds = 0.0;
-    view.frame_index = 0;
+/// Render a planned scene into tightly packed top-down RGBA8 pixels using the
+/// frozen one-shot camera contract (yaw/pitch angles or the overview default).
+pub fn render_to_rgba(
+    plan: &PreviewPlan,
+    width: u32,
+    height: u32,
+    camera: Option<&CameraSpec>,
+) -> Result<Vec<u8>, String> {
+    let mut preview = HeadlessPreview::new(width, height)?;
+    preview.render(plan, width, height, &PreviewCamera::Angles(camera))
+}
 
-    let light = DirectionalLight {
-        direction: plan.lighting.sun_direction,
-        color: plan.lighting.sun_color,
-        intensity: plan.lighting.sun_intensity,
-        ambient: [0.07, 0.075, 0.09],
-    };
-    let csm = CsmSettings {
-        cascade_count: plan.lighting.cascade_count,
-        resolution: plan.lighting.shadow_resolution,
-        lambda: plan.lighting.shadow_split_lambda,
-        depth_bias: plan.lighting.shadow_depth_bias,
-        shadow_strength: plan.lighting.shadow_strength,
-    }
-    .sanitized();
-
-    let mut terrain_frame = TerrainFrame::from_camera_frame(&terrain, &camera_frame)
-        .with_light(light)
-        .with_shadows(csm)
-        .with_material(TerrainMaterial::new(
-            // SceneDocument v1 has no splat settings, so the preview uses a
-            // neutral ground palette instead of the engine's scenario data.
-            [0.12, 0.14, 0.08],
-            [0.05, 0.13, 0.03],
-            [0.11, 0.11, 0.10],
-            [0.46, 0.50, 0.57],
-        ))
-        .with_max_chunks(MAX_TERRAIN_CHUNKS)
-        .with_atmosphere(atmosphere_settings(plan));
-    if let Some(water) = &plan.water {
-        terrain_frame = terrain_frame.with_water(water_settings(water, &terrain_spec));
-    }
-
-    let pbr =
-        PbrFrame::with_draws(light, marker_draws(&camera_frame, &plan.markers)).with_shadows(true);
-    let post = HdrPostSettings {
-        exposure: plan.lighting.exposure,
-        ..HdrPostSettings::default()
-    };
-
-    let mut renderer = create_headless_renderer(width, height)?;
-    renderer
-        .render_with_pbr_and_terrain_hdr(
-            &PreparedFrame::default(),
-            &view,
-            &pbr,
-            &terrain_frame,
-            post,
-        )
-        .map_err(|error| format!("render failed: {error}"))?;
-    let (read_width, read_height, rgba) = renderer
-        .read_offscreen_rgba()
-        .map_err(|error| format!("readback failed: {error}"))?;
-    if read_width != width || read_height != height {
-        return Err(format!(
-            "readback returned {read_width}x{read_height}, expected {width}x{height}"
-        ));
-    }
-    Ok(rgba)
+/// Render a planned scene with an explicit eye/target camera (session mode).
+pub fn render_to_rgba_look_at(
+    plan: &PreviewPlan,
+    width: u32,
+    height: u32,
+    camera: &LookAtCamera,
+) -> Result<Vec<u8>, String> {
+    let mut preview = HeadlessPreview::new(width, height)?;
+    preview.render(plan, width, height, &PreviewCamera::LookAt(camera))
 }
 
 fn create_headless_renderer(width: u32, height: u32) -> Result<WgpuRenderer, String> {
@@ -138,26 +221,50 @@ fn create_headless_renderer(width: u32, height: u32) -> Result<WgpuRenderer, Str
     ))
 }
 
-fn build_camera(
+fn build_camera_frame(
     plan: &PreviewPlan,
     width: u32,
     height: u32,
-    camera: Option<&CameraSpec>,
+    camera: &PreviewCamera<'_>,
 ) -> Result<CameraFrame, String> {
     let target = Vec3::new(
         plan.camera_target[0] as f32,
         plan.camera_target[1] as f32,
         plan.camera_target[2] as f32,
     );
-    let (eye, look_target) = if let Some(camera) = camera {
-        let eye = Vec3::from(camera.eye);
-        let forward = forward_from_angles(camera.yaw_degrees, camera.pitch_degrees);
-        (eye, eye + forward)
-    } else {
-        let distance = overview_distance(plan);
-        let forward =
-            forward_from_angles(DEFAULT_OVERVIEW_YAW_DEGREES, DEFAULT_OVERVIEW_PITCH_DEGREES);
-        (target - forward * distance, target)
+    let (eye, look_target, fov_y) = match camera {
+        PreviewCamera::Angles(camera) => {
+            if let Some(camera) = camera {
+                let eye = Vec3::from(camera.eye);
+                let forward = forward_from_angles(camera.yaw_degrees, camera.pitch_degrees);
+                (eye, eye + forward, CAMERA_FOV_Y)
+            } else {
+                let distance = overview_distance(plan);
+                let forward = forward_from_angles(
+                    DEFAULT_OVERVIEW_YAW_DEGREES,
+                    DEFAULT_OVERVIEW_PITCH_DEGREES,
+                );
+                (target - forward * distance, target, CAMERA_FOV_Y)
+            }
+        }
+        PreviewCamera::LookAt(camera) => {
+            let eye = Vec3::new(
+                camera.position[0] as f32,
+                camera.position[1] as f32,
+                camera.position[2] as f32,
+            );
+            let target = Vec3::new(
+                camera.target[0] as f32,
+                camera.target[1] as f32,
+                camera.target[2] as f32,
+            );
+            let fov_y = camera
+                .fov_y
+                .map(fov_degrees_to_radians)
+                .transpose()?
+                .unwrap_or(CAMERA_FOV_Y);
+            (eye, target, fov_y)
+        }
     };
     if !eye.is_finite() || !look_target.is_finite() || (look_target - eye).length_squared() < 1.0e-8
     {
@@ -166,13 +273,22 @@ fn build_camera(
     CameraFrame::from_look_at(
         eye,
         look_target,
-        CAMERA_FOV_Y,
+        fov_y,
         CAMERA_NEAR,
         CAMERA_FAR,
         width as f32,
         height as f32,
     )
     .map_err(|error| format!("invalid camera: {error}"))
+}
+
+fn fov_degrees_to_radians(degrees: f32) -> Result<f32, String> {
+    if !degrees.is_finite() || !(0.1..180.0).contains(&degrees) {
+        return Err(format!(
+            "camera fovY must be in 0.1..180 degrees, got {degrees}"
+        ));
+    }
+    Ok(degrees.to_radians())
 }
 
 fn overview_distance(plan: &PreviewPlan) -> f32 {
