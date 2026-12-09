@@ -11,8 +11,7 @@ use std::process::{Command, Output, Stdio};
 const BIN: &str = env!("CARGO_BIN_EXE_oncraft-scene-preview");
 
 fn fixture_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/verdant-basin.scene.json")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/verdant-basin.scene.json")
 }
 
 fn output_dir() -> PathBuf {
