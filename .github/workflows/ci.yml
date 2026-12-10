@@ -49,12 +49,15 @@ jobs:
               - 'build.gradle.kts'
               - 'config/**'
               - 'content/**'
+              - '.github/workflows/ci.yml'
             rust:
               - 'render-client-rs/**'
+              - '.github/workflows/ci.yml'
             schema:
               - 'render-schema/**'
               - 'render-api/**'
               - 'render-client-rs/crates/protocol/**'
+              - '.github/workflows/ci.yml'
             licenses:
               - '**/build.gradle.kts'
               - 'build-logic/**'
@@ -67,6 +70,7 @@ jobs:
               - 'NOTICE'
               - 'LICENSE'
               - 'docs/THIRD-PARTY.md'
+              - '.github/workflows/ci.yml'
 
   kotlin:
     name: Kotlin engine
