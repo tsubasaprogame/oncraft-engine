@@ -1,0 +1,382 @@
+package org.oncraft.input
+
+import kotlin.math.abs
+
+/**
+ * Tick-driven action resolver.
+ *
+ * The owner calls [update] exactly once per engine tick with an [InputFrame]. No wall clock, thread
+ * or platform event is read here: tick [tick] is a monotonically increasing counter, and the same
+ * frame sequence always produces the same [ActionState]s and diagnostics.
+ *
+ * Resolution order:
+ * 1. Enabled contexts are visited by descending priority, then id.
+ * 2. A context owns every control referenced by its bindings and chords. A control owned by a
+ *    higher-priority context is invisible (`up` / zero) to lower contexts.
+ * 3. An active chord suppresses individual bindings of both its controls inside its context.
+ * 4. Contributions are combined per action: any active button/chord sets `isDown`; the contribution
+ *    with the largest absolute value sets `value`; ties keep the first contribution in map order.
+ *
+ * Changing the enabled-context set clears action edge history on the next [update] (see
+ * `docs/INPUT-ACTIONS.md`): held controls in the newly active context report a fresh press, actions
+ * that are no longer visible report neutral, and no action can stay stuck down.
+ *
+ * This class is not thread-safe. Drive it from one thread, normally the simulation tick thread.
+ */
+class InputActions(
+    val map: InputMap,
+) {
+    private val enabledContexts = LinkedHashMap<String, Boolean>()
+    private val buffers = LinkedHashMap<ActionId, BufferEntry>()
+    private var previousActionStates = LinkedHashMap<ActionId, ActionState>()
+    private var actionStates: Map<ActionId, ActionState> = emptyMap()
+    private var controlStates: Map<InputControl, ControlState> = emptyMap()
+    private var currentTick = 0L
+    private var lastActiveSignature: List<String> = emptyList()
+
+    init {
+        for (context in map.contexts()) {
+            enabledContexts[context.id] = context.enabledByDefault
+        }
+    }
+
+    /** Number of completed [update] calls. Starts at 0. */
+    val tick: Long get() = currentTick
+
+    /** Enabled contexts, highest priority first, then id. */
+    val activeContexts: List<InputContext>
+        get() = map.contexts().filter { enabledContexts[it.id] == true }
+
+    /**
+     * Processes one frame and advances exactly one tick.
+     *
+     * Buffers armed after the previous update are decremented deterministically; see
+     * [buffer] for the exact window.
+     */
+    fun update(frame: InputFrame) {
+        currentTick += 1
+        decrementBuffers()
+
+        val active = activeContexts
+        val signature = active.map { it.id }
+        if (signature != lastActiveSignature) {
+            // A context switch must not leave old down/edge state behind. Treat every action as
+            // neutral for edge derivation on this tick; visible held controls become fresh presses.
+            previousActionStates.clear()
+            lastActiveSignature = signature
+        }
+
+        controlStates = resolveControls(frame)
+        val contributions = resolveContributions(frame, active)
+
+        val next = LinkedHashMap<ActionId, ActionState>(map.actionIds().size)
+        for (actionId in map.actionIds()) {
+            val previous = previousActionStates[actionId] ?: ActionState.neutral(actionId)
+            val contribution = contributions[actionId]
+            val isDown = contribution?.isDown == true
+            val value = contribution?.value ?: 0f
+            val wasPressed = isDown && !previous.isDown
+            val wasReleased = !isDown && previous.isDown
+            val pressedTicks = when {
+                !isDown -> 0
+                previous.isDown -> previous.pressedTicks + 1
+                else -> 1
+            }
+            val releasedTicks = when {
+                isDown -> 0
+                previous.isDown -> 1
+                else -> previous.releasedTicks + 1
+            }
+            next[actionId] = ActionState(
+                action = actionId,
+                isDown = isDown,
+                wasPressed = wasPressed,
+                wasReleased = wasReleased,
+                value = clampUnit(value),
+                pressedTicks = pressedTicks,
+                releasedTicks = releasedTicks,
+            )
+        }
+
+        actionStates = next
+        previousActionStates = LinkedHashMap(next)
+    }
+
+    /** State of [action] after the last [update]. Unknown actions are rejected. */
+    fun action(action: ActionId): ActionState {
+        requireAction(action)
+        return actionStates[action] ?: ActionState.neutral(action)
+    }
+
+    fun action(action: String): ActionState = action(ActionId(action))
+
+    /** State of [control] after the last [update]. Unknown but unregistered controls are neutral. */
+    fun control(control: InputControl): ControlState =
+        controlStates[control] ?: ControlState(control)
+
+    /**
+     * Arms a buffer for [action] for the next [ticks] calls to [update].
+     *
+     * A call made after update `N` is consumable after updates `N+1 .. N+ticks`; re-arming replaces
+     * the previous buffer. Buffers persist across context switches and are cleared by [consumeBuffered].
+     */
+    fun buffer(action: ActionId, ticks: Int) {
+        requireAction(action)
+        if (ticks <= 0) {
+            inputFailure(
+                InputErrorCode.INVALID_BUFFER,
+                "Buffer ticks must be positive, got $ticks",
+            )
+        }
+        buffers[action] = BufferEntry(remaining = ticks, armedTick = currentTick)
+    }
+
+    /** Arms [action] only when it was pressed this tick. Returns whether it was pressed. */
+    fun bufferIfPressed(action: ActionId, ticks: Int): Boolean {
+        val pressed = action(action).wasPressed
+        if (pressed) {
+            buffer(action, ticks)
+        }
+        return pressed
+    }
+
+    /** Alias for [buffer]; documents the `buffered(action, ticks)` foundation vocabulary. */
+    fun buffered(action: ActionId, ticks: Int) {
+        buffer(action, ticks)
+    }
+
+    /** Consumes an armed buffer. Returns false when there is none or it already expired. */
+    fun consumeBuffered(action: ActionId): Boolean {
+        requireAction(action)
+        val entry = buffers[action] ?: return false
+        if (entry.remaining <= 0) {
+            buffers.remove(action)
+            return false
+        }
+        buffers.remove(action)
+        return true
+    }
+
+    /** Remaining consumable updates for [action], or 0 when nothing is buffered. */
+    fun bufferedTicks(action: ActionId): Int {
+        requireAction(action)
+        return buffers[action]?.remaining ?: 0
+    }
+
+    fun enableContext(id: String) {
+        setContextEnabled(id, true)
+    }
+
+    fun disableContext(id: String) {
+        setContextEnabled(id, false)
+    }
+
+    /**
+     * Enables or disables a context. The change is applied on the next [update], which also clears
+     * action edge history so no previously held action remains logically down.
+     */
+    fun setContextEnabled(id: String, enabled: Boolean) {
+        if (!enabledContexts.containsKey(id)) {
+            inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$id'")
+        }
+        enabledContexts[id] = enabled
+    }
+
+    fun isContextEnabled(id: String): Boolean {
+        if (!enabledContexts.containsKey(id)) {
+            inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$id'")
+        }
+        return enabledContexts[id] == true
+    }
+
+    /** Stable snapshot for logs and tests. */
+    fun diagnostics(): InputDiagnostics {
+        val contextDiagnostics = map.contexts().map { context ->
+            InputContextDiagnostic(
+                id = context.id,
+                priority = context.priority,
+                enabled = enabledContexts[context.id] == true,
+                enabledByDefault = context.enabledByDefault,
+            )
+        }
+        val actionDiagnostics = map.actionIds().map { actionId ->
+            val state = actionStates[actionId] ?: ActionState.neutral(actionId)
+            InputActionDiagnostic(
+                action = actionId,
+                isDown = state.isDown,
+                wasPressed = state.wasPressed,
+                wasReleased = state.wasReleased,
+                value = state.value,
+                pressedTicks = state.pressedTicks,
+                releasedTicks = state.releasedTicks,
+                bufferedTicks = buffers[actionId]?.remaining ?: 0,
+            )
+        }
+        val controlDiagnostics = map.controls().map { control ->
+            val state = controlStates[control] ?: ControlState(control)
+            InputControlDiagnostic(
+                control = control,
+                isDown = state.isDown,
+                wasPressed = state.wasPressed,
+                wasReleased = state.wasReleased,
+                value = state.value,
+            )
+        }
+        return InputDiagnostics(
+            tick = currentTick,
+            activeContext = activeContexts.firstOrNull()?.id,
+            contexts = contextDiagnostics,
+            actions = actionDiagnostics,
+            controls = controlDiagnostics,
+        )
+    }
+
+    private fun requireAction(action: ActionId) {
+        if (!map.hasAction(action)) {
+            inputFailure(InputErrorCode.UNKNOWN_ACTION, "Unknown action '$action'")
+        }
+    }
+
+    private fun decrementBuffers() {
+        val iterator = buffers.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next().value
+            // Skip the first update after arming so that `ticks` is the number of updates during
+            // which the consumer can actually observe the buffer.
+            if (entry.armedTick < currentTick - 1) {
+                entry.remaining -= 1
+                if (entry.remaining <= 0) {
+                    iterator.remove()
+                }
+            }
+        }
+    }
+
+    private fun resolveControls(frame: InputFrame): Map<InputControl, ControlState> {
+        val controls = LinkedHashSet<InputControl>()
+        controls.addAll(controlStates.keys)
+        controls.addAll(frame.buttonControls())
+        controls.addAll(frame.axisControls())
+
+        val next = LinkedHashMap<InputControl, ControlState>(controls.size)
+        for (control in controls.sorted()) {
+            val previous = controlStates[control] ?: ControlState(control)
+            val present = frame.contains(control)
+            if (!present && !previous.isDown && previous.value == 0f) {
+                continue
+            }
+            val value = if (control.isButton) {
+                if (frame.isDown(control)) 1f else 0f
+            } else {
+                frame.axisValue(control)
+            }
+            val isDown = value != 0f
+            next[control] = ControlState(
+                control = control,
+                isDown = isDown,
+                wasPressed = isDown && !previous.isDown,
+                wasReleased = !isDown && previous.isDown,
+                value = value,
+            )
+        }
+        return next
+    }
+
+    private fun resolveContributions(
+        frame: InputFrame,
+        active: List<InputContext>,
+    ): Map<ActionId, Accumulator> {
+        val contributions = LinkedHashMap<ActionId, Accumulator>()
+        val consumed = HashSet<InputControl>()
+
+        for (context in active) {
+            val bindings = map.bindingsInContext(context.id)
+            val chords = map.chordsInContext(context.id)
+
+            val activeChords = ArrayList<ChordBinding>()
+            for (entry in chords) {
+                val chord = entry.binding.chord
+                val visible = chord.first !in consumed && chord.second !in consumed
+                if (visible && frame.isDown(chord.first) && frame.isDown(chord.second)) {
+                    activeChords += entry.binding
+                }
+            }
+
+            val suppressed = HashSet<InputControl>()
+            for (chordBinding in activeChords) {
+                suppressed += chordBinding.chord.first
+                suppressed += chordBinding.chord.second
+            }
+
+            for (entry in bindings) {
+                val binding = entry.binding
+                if (binding.control in consumed || binding.control in suppressed) {
+                    continue
+                }
+                when {
+                    binding.control.isButton -> {
+                        if (frame.isDown(binding.control)) {
+                            contribution(contributions, entry.action).add(
+                                isDown = true,
+                                value = signedScale(binding.scale, binding.invert),
+                            )
+                        }
+                    }
+
+                    else -> {
+                        val raw = frame.axisValue(binding.control)
+                        val deadZoned = applyDeadZone(raw, binding.deadZone)
+                        val value = clampUnit(
+                            (if (binding.invert) -deadZoned else deadZoned) * binding.scale,
+                        )
+                        contribution(contributions, entry.action).add(
+                            isDown = value != 0f,
+                            value = value,
+                        )
+                    }
+                }
+            }
+
+            for (entry in chords) {
+                if (entry.binding in activeChords) {
+                    contribution(contributions, entry.action).add(
+                        isDown = true,
+                        value = signedScale(entry.binding.scale, entry.binding.invert),
+                    )
+                }
+            }
+
+            consumed += map.controlsInContext(context.id)
+        }
+        return contributions
+    }
+
+    private fun contribution(
+        contributions: MutableMap<ActionId, Accumulator>,
+        action: ActionId,
+    ): Accumulator = contributions.getOrPut(action) { Accumulator() }
+
+    private class Accumulator {
+        var isDown: Boolean = false
+        var value: Float = 0f
+        private var hasValue: Boolean = false
+
+        fun add(isDown: Boolean, value: Float) {
+            if (isDown) {
+                this.isDown = true
+            }
+            if (!hasValue || abs(value) > abs(this.value)) {
+                this.value = value
+                hasValue = true
+            }
+        }
+    }
+
+    private data class BufferEntry(
+        var remaining: Int,
+        val armedTick: Long,
+    )
+}
+
+private fun signedScale(scale: Float, invert: Boolean): Float =
+    clampUnit(if (invert) -scale else scale)

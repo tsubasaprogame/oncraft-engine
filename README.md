@@ -49,6 +49,21 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - `EngineApp` phases: Startup, Input, Command, Simulation, PostSimulation,
   Extraction, Shutdown; plain and suspend schedules are supported.
 
+### Genre-agnostic gameplay foundations
+
+- `ecs-core` - deterministic ECS with generation-checked `EntityId`, typed
+  `ComponentKey`s, stable index-ordered queries, FIFO deferred structural
+  commands and an `EcsPlugin` that provides `EcsWorld`/`EcsRunner` as typed
+  services and registers a Simulation system. Single-threaded and free of
+  archetype/rewrite assumptions.
+- `pathfinding` - deterministic grid A*/Dijkstra (4/8 neighbours, configurable
+  corner policy and diagonal cost), axial-hex A*, weighted-graph A*, per-goal
+  flow fields, search budgets and supercover line-of-sight smoothing.
+- `input-actions` - device-agnostic controls, action maps with priority
+  contexts, dead zones/rescaling/inversion, combined bindings, chords, input
+  buffering and tick-driven `wasPressed`/`wasReleased` state. No LWJGL/winit
+  dependency; platform adapters feed abstract frames.
+
 ### Renderer (`render-client-rs`)
 
 | Area | Implemented |
@@ -190,6 +205,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   no HTTP/native inference dependency is pulled in; adapters such as
   OpenAI-compatible HTTP, ONNX Runtime or llama.cpp implement `AiRuntime`
   separately. See [`docs/AI-CORE.md`](docs/AI-CORE.md).
+- `ai-openai` - OpenAI-compatible Chat Completions adapter on the JDK
+  `HttpClient`: deterministic request encoding, tool definitions and replay,
+  response/finish-reason mapping, SSE streaming, bounded response bodies,
+  request/connect timeouts and redacted stable error codes. Tests use a local
+  loopback HTTP server only. See [`docs/AI-OPENAI.md`](docs/AI-OPENAI.md).
 
 ## Repository map
 
@@ -197,6 +217,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 |---|---|
 | `core`, `i18n`, `tick-model`, `save-model`, `replay-model` | Results, time, persistence and replay contracts |
 | `engine-core` | Plugins, typed services, phases and deterministic schedules |
+| `ecs-core` | Deterministic entities, typed components, stable queries and deferred commands |
+| `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
+| `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
@@ -213,6 +236,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `net-mode` | Loopback TCP host-authoritative network mode and deterministic headless demo |
 | `net-render-demo` | Playable network mode: snapshots to render snapshots, render TCP, native input |
 | `ai-core` | Provider-neutral AI runtime, conversations, tools, orchestration and offline fallback |
+| `ai-openai` | OpenAI-compatible Chat Completions adapter with tools, SSE streaming and safe errors |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |

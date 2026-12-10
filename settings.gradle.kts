@@ -2,8 +2,19 @@ rootProject.name = "oncraft"
 
 include(":core")
 
+// Device-agnostic, deterministic action/input mapping (no native, UI or clock dependency).
+include(":input-actions")
+
 // Engine: plugins, phases and deterministic schedules.
 include(":engine-core")
+
+// Deterministic, genre-agnostic pathfinding: square grids, axial hex grids,
+// weighted graphs and per-goal flow fields. Depends on :core only.
+include(":pathfinding")
+
+// Deterministic, genre-agnostic ECS foundation: entities, typed components,
+// stable queries, deferred structural commands and engine-plugin wiring.
+include(":ecs-core")
 
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
@@ -103,6 +114,8 @@ include(":asset-pipeline")
 // Model-agnostic neural/AI runtime foundation: typed requests, tool calling,
 // deterministic offline fallback. No model, HTTP client or native inference here.
 include(":ai-core")
+// OpenAI-compatible Chat Completions adapter (JDK HttpClient, SSE streaming).
+include(":ai-openai")
 
 // Transport-agnostic, versioned network protocol foundation (schema v1).
 // No sockets, threads, gameplay integration or render contract changes yet.
