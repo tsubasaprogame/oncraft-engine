@@ -90,8 +90,9 @@ AppConfig.fromArgs
 
 - `:net-protocol` — transport-agnostic schema v1.
 - `:net-mode` — loopback TCP host-authoritative режим и deterministic `NetworkWorld`.
+- `:net-prediction` — client-side prediction/reconciliation: bounded history, replay, error metrics и socket-free demo.
 - `:net-render-demo` — мост `WorldSnapshot` → `RenderSnapshot` → render TCP; native-окно играбельно через `SET_VEHICLE_INPUT`.
-- Это loopback-транспорт и demo-слой, а не production multiplayer: нет prediction/reconciliation, NAT traversal, auth и dedicated server.
+- Это loopback-транспорт и demo-слой, а не production multiplayer: нет NAT traversal, auth и dedicated server; prediction foundation есть, но в native demo ещё не включён.
 
 Запуск и команды описаны в [README.md](README.md), приёмка — в [docs/render-acceptance.md](docs/render-acceptance.md).
 
@@ -193,7 +194,7 @@ UI использует контракт `FlightSession`: карта и сост
 ./gradlew :ai-core:test :ai-openai:test
 
 # Сеть, race, рендер-мост
-./gradlew :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
+./gradlew :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
 ./gradlew :render-api:check :render-bridge:check :render-lwjgl:check
 
 # Аудио
