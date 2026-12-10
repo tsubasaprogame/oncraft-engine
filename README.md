@@ -41,6 +41,7 @@ OnCraft — детерминированное игровое ядро и игр
 
 - PBR, 4-каскадный CSM с per-cascade culling, HDR/ACES, bloom, SSAO, TAA/FXAA.
 - Terrain 16 км, vegetation с LOD и opt-in GPU culling + indirect draw, water, sky, clouds, particles.
+- Opt-in Hi-Z occlusion для vegetation: previous-frame depth pyramid, консервативный box-тест, fallback при смене камеры.
 - PBR поддерживает opt-in GPU culling для cube/sphere-батчей (compute compact + indexed-indirect, CPU fallback).
 - GPU skinning, shared CSM для skinned-моделей, skinned depth prepass и motion vectors.
 - Deterministic render report, same-adapter golden frames, scene preview CLI, GPU timings и acceptance scenes.
@@ -223,7 +224,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/TURN-SCHEDULER.md](docs/TURN-SCHEDULER.md), [docs/CARD-CORE.md](docs/CARD-CORE.md) — turn-based/card genres.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) — AI runtime и адаптер.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим и prediction foundation.
-- [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md) — рендер.
+- [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md), [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md) — рендер.
 - [docs/QUESTS.md](docs/QUESTS.md), [docs/GALAXY.md](docs/GALAXY.md), [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — контент и сохранения.
 
 ## Текущие ограничения
