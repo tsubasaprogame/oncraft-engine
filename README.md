@@ -38,6 +38,17 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 
 ## Engine capabilities
 
+### Engine core and plugins
+
+- `engine-core` - deterministic plugin graph: `EnginePlugin` ids/dependencies/install,
+  plugin groups, typed `ServiceKey` services, descriptors (version/description/
+  features), Kahn + lexical install order, immutable schedules and diagnostics.
+- Services are build-scoped and read-only after `EngineApp` is built; existing
+  id/install-only plugins remain source-compatible. This is plugin wiring, not an
+  ECS/World rewrite.
+- `EngineApp` phases: Startup, Input, Command, Simulation, PostSimulation,
+  Extraction, Shutdown; plain and suspend schedules are supported.
+
 ### Renderer (`render-client-rs`)
 
 | Area | Implemented |
@@ -172,7 +183,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Path | Role |
 |---|---|
 | `core`, `i18n`, `tick-model`, `save-model`, `replay-model` | Results, time, persistence and replay contracts |
-| `engine-core` | Plugins, phases and deterministic schedules |
+| `engine-core` | Plugins, typed services, phases and deterministic schedules |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
