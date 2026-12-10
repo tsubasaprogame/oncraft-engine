@@ -135,6 +135,10 @@ Failures use `NetProtocolException`, which carries a stable `NetErrorCode`:
 | `FRAME_TOO_LARGE` | A framed payload exceeds the maximum frame size (8 MiB). |
 | `FRAME_TRUNCATED` | A frame header or payload ended before its declared length. |
 | `TRANSPORT_IO` | A socket or writer-queue operation failed. |
+| `AUTH_REQUIRED` | The host requires a shared-secret token and the peer sent none. |
+| `AUTH_FAILED` | The shared-secret token does not match the host's token. |
+| `TLS_CONFIGURATION` | TLS keystore, truststore or protocol configuration is invalid. |
+| `RATE_LIMITED` | The peer exceeded the host's inbound frame rate limit. |
 
 ## Sessions
 

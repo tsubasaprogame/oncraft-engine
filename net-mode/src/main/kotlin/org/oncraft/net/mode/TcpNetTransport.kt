@@ -22,11 +22,12 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Loopback-only TCP server socket.
+ * Framed TCP server socket.
  *
- * The listener binds to `127.0.0.1` and accepts `port = 0` (OS-assigned ephemeral port). The
- * actual port is exposed by [port] after binding. Accepting itself is blocking; callers that need
- * a non-blocking host run it on a daemon thread, as [NetworkHost] does.
+ * [bind] defaults to `127.0.0.1` and accepts `port = 0` (OS-assigned ephemeral port); pass an
+ * explicit address for a LAN listener. The actual port is exposed by [port] after binding.
+ * Accepting itself is blocking; callers that need a non-blocking host run it on a daemon thread,
+ * as [NetworkHost] does.
  */
 class TcpServer private constructor(
     private val serverSocket: ServerSocket,
@@ -74,8 +75,22 @@ class TcpServer private constructor(
     companion object {
         const val LOOPBACK: String = "127.0.0.1"
 
-        /** Binds the loopback listener. [port] `0` asks the OS for an ephemeral port. */
+        private val LOOPBACK_ADDRESS: InetAddress =
+            InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+
+        /** Binds the IPv4 loopback listener. [port] `0` asks the OS for an ephemeral port. */
         fun bind(
+            port: Int = 0,
+            maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
+        ): Result<TcpServer> = bind(LOOPBACK_ADDRESS, port, maxFrameBytes)
+
+        /**
+         * Binds [address]:[port]. [port] `0` asks the OS for an ephemeral port.
+         *
+         * Pass a LAN address (or `0.0.0.0`) for a LAN session; the default stays loopback.
+         */
+        fun bind(
+            address: InetAddress,
             port: Int = 0,
             maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
         ): Result<TcpServer> {
@@ -98,16 +113,14 @@ class TcpServer private constructor(
             return try {
                 val socket = ServerSocket()
                 socket.reuseAddress = true
-                socket.bind(
-                    InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port),
-                    16,
-                )
+                socket.bind(InetSocketAddress(address, port), 16)
                 Result.Success(TcpServer(socket, maxFrameBytes))
             } catch (error: IOException) {
                 Result.Failure(
                     NetProtocolException(
                         NetErrorCode.TRANSPORT_IO,
-                        "Failed to bind TCP listener on ${LOOPBACK}:$port: ${error.message}",
+                        "Failed to bind TCP listener on ${address.hostAddress}:$port: " +
+                            error.message,
                         error,
                     ),
                 )
@@ -301,7 +314,7 @@ class TcpNetTransport(
         private const val CLOSE_JOIN_MILLIS = 500L
         private val THREAD_COUNTER = AtomicLong()
 
-        /** Connects to a loopback TCP listener. */
+        /** Connects to a TCP listener. [host] defaults to IPv4 loopback. */
         fun connect(
             port: Int,
             host: String = TcpServer.LOOPBACK,

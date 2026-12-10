@@ -260,6 +260,51 @@ class NetRenderSoloSmokeTest {
     }
 
     @Test
+    fun `lan options are validated and documented`() {
+        fun runWith(vararg args: String): Pair<Int, String> {
+            val err = ByteArrayOutputStream()
+            val exit = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stdout ->
+                PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                    NetRenderCli(out = stdout, err = stderr).run(arrayOf(*args))
+                }
+            }
+            return exit to err.toString(Charsets.UTF_8)
+        }
+
+        runWith("--client", "--host-port", "4747", "--bind", "0.0.0.0").let { (exit, err) ->
+            assertEquals(NetRenderCli.EXIT_USAGE, exit)
+            assertTrue(err.contains("--bind is a host/solo option"), err)
+        }
+        runWith("--host", "--connect", "192.168.1.20").let { (exit, err) ->
+            assertEquals(NetRenderCli.EXIT_USAGE, exit)
+            assertTrue(err.contains("--connect is a client option"), err)
+        }
+        runWith("--client", "--host-port", "4747", "--announce").let { (exit, err) ->
+            assertEquals(NetRenderCli.EXIT_USAGE, exit)
+            assertTrue(err.contains("--announce is a host/solo option"), err)
+        }
+        runWith("--host", "--room-name", "Lab").let { (exit, err) ->
+            assertEquals(NetRenderCli.EXIT_USAGE, exit)
+            assertTrue(err.contains("--room-name requires --announce"), err)
+        }
+        runWith("--host", "--announce", "--room-name", "x".repeat(65)).let { (exit, err) ->
+            assertEquals(NetRenderCli.EXIT_USAGE, exit)
+            assertTrue(err.contains("--room-name"), err)
+        }
+
+        val out = ByteArrayOutputStream()
+        val exit = PrintStream(out, true, Charsets.UTF_8).use { stdout ->
+            PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(arrayOf("--help"))
+            }
+        }
+        val text = out.toString(Charsets.UTF_8)
+        assertEquals(0, exit)
+        listOf("--bind", "--connect", "--announce", "--room-name", "--grace-ticks", "--rate-limit")
+            .forEach { assertTrue(text.contains(it), "help must document $it: $text") }
+    }
+
+    @Test
     fun `help exits successfully and documents prediction`() {
         val out = ByteArrayOutputStream()
         val exit = NetRenderCli(

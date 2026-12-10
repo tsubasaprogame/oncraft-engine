@@ -2,6 +2,7 @@ package org.oncraft.net.mode
 
 import org.oncraft.core.errors.Result
 import org.oncraft.net.NetTransport
+import java.net.InetAddress
 
 /**
  * Framed transport with the small lifecycle hooks [NetworkHost] and [NetworkClient] need on top
@@ -27,9 +28,19 @@ interface FramedServer : AutoCloseable {
     fun accept(): Result<FramedNetTransport>
 }
 
-/** Binds the server side of a framed transport. */
+/**
+ * Binds the server side of a framed transport.
+ *
+ * The address overload is the LAN-capable entry point used by [NetworkHost.bind]. The default
+ * implementation ignores [address] and delegates to the historical loopback signature so existing
+ * third-party factories keep working; the bundled plaintext and TLS factories override it.
+ */
 fun interface NetServerFactory {
     fun bind(port: Int, maxFrameBytes: Int): Result<FramedServer>
+
+    /** Binds [address]:[port]. Defaults to the legacy signature for source compatibility. */
+    fun bind(address: InetAddress, port: Int, maxFrameBytes: Int): Result<FramedServer> =
+        bind(port, maxFrameBytes)
 }
 
 /** Opens the client side of a framed transport. */
@@ -52,6 +63,16 @@ fun interface NetClientTransportFactory {
 object PlaintextNetTransportFactory : NetServerFactory, NetClientTransportFactory {
     override fun bind(port: Int, maxFrameBytes: Int): Result<FramedServer> =
         when (val bound = TcpServer.bind(port, maxFrameBytes)) {
+            is Result.Failure -> bound
+            is Result.Success -> Result.Success(bound.value)
+        }
+
+    override fun bind(
+        address: InetAddress,
+        port: Int,
+        maxFrameBytes: Int,
+    ): Result<FramedServer> =
+        when (val bound = TcpServer.bind(address, port, maxFrameBytes)) {
             is Result.Failure -> bound
             is Result.Success -> Result.Success(bound.value)
         }

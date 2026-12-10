@@ -3,9 +3,13 @@ package org.oncraft.net.render
 import org.oncraft.core.errors.Result
 import org.oncraft.net.NetAuth
 import org.oncraft.net.NetCommand
+import org.oncraft.net.discovery.LanBeacon
+import org.oncraft.net.discovery.RoomAdvertisement
+import org.oncraft.net.mode.InboundRateLimiterFactory
 import org.oncraft.net.mode.NetworkClient
 import org.oncraft.net.mode.NetworkHost
 import org.oncraft.net.mode.PlaintextNetTransportFactory
+import org.oncraft.net.mode.TokenBucketRateLimiter
 import org.oncraft.net.mode.WorldSnapshot
 import org.oncraft.net.prediction.RemoteInterpolationConfig
 import org.oncraft.net.tls.TlsClientTransportFactory
@@ -13,6 +17,7 @@ import org.oncraft.net.tls.TlsConfig
 import org.oncraft.net.tls.TlsServerFactory
 import java.io.IOException
 import java.io.PrintStream
+import java.net.InetAddress
 import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -77,16 +82,27 @@ class NetRenderCli(
     private fun execute(config: Config): Int {
         var host: NetworkHost? = null
         var render: NetRenderBridge? = null
+        var beacon: LanBeacon? = null
         val clients = mutableListOf<NetworkClient>()
         return try {
             if (config.mode == RunMode.HOST || config.mode == RunMode.SOLO) {
                 val serverFactory = config.tls?.let { TlsServerFactory(it) }
                     ?: PlaintextNetTransportFactory
+                val rateLimiterFactory = if (config.rateLimitPerSecond > 0) {
+                    InboundRateLimiterFactory {
+                        TokenBucketRateLimiter(config.rateLimitPerSecond)
+                    }
+                } else {
+                    InboundRateLimiterFactory.UNLIMITED
+                }
                 when (
                     val bound = NetworkHost.bind(
                         port = config.hostPort,
                         serverFactory = serverFactory,
                         sharedSecret = config.authToken,
+                        bindAddress = config.bindAddress,
+                        reconnectGraceTicks = config.graceTicks,
+                        rateLimiterFactory = rateLimiterFactory,
                     )
                 ) {
                     is Result.Failure -> {
@@ -94,6 +110,18 @@ class NetRenderCli(
                         return EXIT_IO
                     }
                     is Result.Success -> host = bound.value
+                }
+                if (config.announce) {
+                    when (val opened = LanBeacon.open()) {
+                        is Result.Failure -> {
+                            err.println(
+                                "net-render-demo: cannot open discovery beacon: " +
+                                    opened.error.message,
+                            )
+                            return EXIT_IO
+                        }
+                        is Result.Success -> beacon = opened.value
+                    }
                 }
             }
             if (config.mode == RunMode.CLIENT || config.mode == RunMode.SOLO) {
@@ -148,20 +176,27 @@ class NetRenderCli(
                 append(" auth=").append(if (config.authToken != null) "on" else "off")
                 if (config.tls?.requireClientAuth == true) append(" client-auth=on")
             }
+            val announceInfo = if (config.announce) {
+                " announce=on room=\"${config.roomName}\" udp=${LanBeacon.DEFAULT_PORT}"
+            } else {
+                ""
+            }
             when (config.mode) {
                 RunMode.HOST -> out.println(
-                    "net-render-demo: mode=host host=127.0.0.1:${host?.port} " +
-                        "bots=${config.bots}$securityInfo",
+                    "net-render-demo: mode=host host=${config.bindAddress.hostAddress}:" +
+                        "${host?.port} " +
+                        "bots=${config.bots}$securityInfo$announceInfo",
                 )
                 RunMode.CLIENT -> out.println(
-                    "net-render-demo: mode=client host=127.0.0.1:$hostPort " +
+                    "net-render-demo: mode=client host=${config.connectHost}:$hostPort " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
                         "bots=${config.bots}$predictionInfo$securityInfo",
                 )
                 RunMode.SOLO -> out.println(
-                    "net-render-demo: mode=solo host=127.0.0.1:${host?.port} " +
+                    "net-render-demo: mode=solo host=${config.bindAddress.hostAddress}:" +
+                        "${host?.port} " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}$predictionInfo$securityInfo",
+                        "bots=${config.bots}$predictionInfo$securityInfo$announceInfo",
                 )
             }
 
@@ -189,9 +224,18 @@ class NetRenderCli(
                 prediction = prediction,
                 ticks = config.ticks,
                 smoke = config.smoke,
+                announce = beacon?.let {
+                    AnnounceConfig(
+                        beacon = it,
+                        roomName = config.roomName,
+                        tls = config.tls != null,
+                        authRequired = config.authToken != null,
+                    )
+                },
             )
         } finally {
             clients.forEach { runCatching { it.close() } }
+            beacon?.close()
             render?.close()
             host?.close()
         }
@@ -208,6 +252,7 @@ class NetRenderCli(
         prediction: NetPredictionSession?,
         ticks: Long?,
         smoke: Boolean,
+        announce: AnnounceConfig?,
     ): Int {
         val running = AtomicBoolean(true)
         val mainThread = Thread.currentThread()
@@ -230,6 +275,7 @@ class NetRenderCli(
         var lastEntities = 0
         var lastCamera = "none"
         var nextTickNanos = System.nanoTime()
+        var announceErrorLogged = false
 
         try {
             while (running.get() && (ticks == null || tick < ticks)) {
@@ -282,6 +328,27 @@ class NetRenderCli(
                         }
                     }
                     automatedClients.forEach { it.poll() }
+
+                    if (announce != null && (tick == 1L || tick % ANNOUNCE_EVERY_TICKS == 0L)) {
+                        val room = RoomAdvertisement(
+                            name = announce.roomName,
+                            gamePort = host.port,
+                            players = host.playerCount,
+                            maxPlayers = host.maxPlayers,
+                            tls = announce.tls,
+                            authRequired = announce.authRequired,
+                        )
+                        when (val sent = announce.beacon.announce(room)) {
+                            is Result.Failure -> if (!announceErrorLogged) {
+                                err.println(
+                                    "net-render-demo: discovery announce failed: " +
+                                        sent.error.message,
+                                )
+                                announceErrorLogged = true
+                            }
+                            is Result.Success -> Unit
+                        }
+                    }
                 } else {
                     localClient?.poll()
                     automatedClients.forEach { it.poll() }
@@ -406,6 +473,7 @@ class NetRenderCli(
                 val connected = NetworkClient.connect(
                     playerId = playerId,
                     port = port,
+                    host = config.connectHost,
                     transportFactory = transportFactory,
                     sharedSecret = config.authToken,
                 )
@@ -418,7 +486,7 @@ class NetRenderCli(
             }
         }
         err.println(
-            "net-render-demo: cannot connect '$playerId' to 127.0.0.1:$port: " +
+            "net-render-demo: cannot connect '$playerId' to ${config.connectHost}:$port: " +
                 (lastError?.message ?: "timeout"),
         )
         return null
@@ -558,9 +626,54 @@ class NetRenderCli(
                 is Result.Success -> Unit
             }
         }
+        val bindText = options["bind"]
+        if (bindText != null && mode == RunMode.CLIENT) {
+            throw IllegalArgumentException("--bind is a host/solo option")
+        }
+        val bindAddress = bindText?.let {
+            try {
+                InetAddress.getByName(it)
+            } catch (error: Exception) {
+                throw IllegalArgumentException("--bind is not a valid address: ${error.message}")
+            }
+        } ?: InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        if (options.containsKey("connect") && mode != RunMode.CLIENT) {
+            throw IllegalArgumentException("--connect is a client option")
+        }
+        val connectHost = options["connect"] ?: DEFAULT_CONNECT_HOST
+        if (connectHost.isBlank()) throw IllegalArgumentException("--connect must not be blank")
+
+        val announce = options.containsKey("announce")
+        if (announce && mode == RunMode.CLIENT) {
+            throw IllegalArgumentException("--announce is a host/solo option")
+        }
+        if (options.containsKey("room-name") && !announce) {
+            throw IllegalArgumentException("--room-name requires --announce")
+        }
+        val roomName = options["room-name"] ?: DEFAULT_ROOM_NAME
+        try {
+            RoomAdvertisement(name = roomName, gamePort = 1)
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("--room-name ${error.message}")
+        }
+        val graceTicks = intOption(
+            options,
+            "grace-ticks",
+            NetworkHost.DEFAULT_RECONNECT_GRACE_TICKS,
+            0,
+            MAX_GRACE_TICKS,
+        )
+        val rateLimitPerSecond = intOption(options, "rate-limit", 0, 0, MAX_RATE_LIMIT)
+
         val tls = parseTls(options, mode, authToken)
         return Config(
             mode = mode,
+            bindAddress = bindAddress,
+            connectHost = connectHost,
+            graceTicks = graceTicks,
+            rateLimitPerSecond = rateLimitPerSecond,
+            announce = announce,
+            roomName = roomName,
             hostPort = hostPort,
             renderPort = renderPort,
             playerId = playerId,
@@ -727,6 +840,20 @@ class NetRenderCli(
         val interpolationDelayTicks: Int?,
         val tls: TlsConfig?,
         val authToken: String?,
+        val bindAddress: InetAddress,
+        val connectHost: String,
+        val graceTicks: Int,
+        val rateLimitPerSecond: Int,
+        val announce: Boolean,
+        val roomName: String,
+    )
+
+    /** Beacon plus the room metadata needed for one announcement. */
+    private data class AnnounceConfig(
+        val beacon: LanBeacon,
+        val roomName: String,
+        val tls: Boolean,
+        val authRequired: Boolean,
     )
 
     companion object {
@@ -739,6 +866,11 @@ class NetRenderCli(
         private const val DEFAULT_RENDER_PORT = 4747
         private const val DEFAULT_SMOKE_TICKS = 240L
         private const val MAX_TICKS = 100_000
+        private const val DEFAULT_CONNECT_HOST = "127.0.0.1"
+        private const val DEFAULT_ROOM_NAME = "OnCraft"
+        private const val ANNOUNCE_EVERY_TICKS = 120L
+        private const val MAX_GRACE_TICKS = 1_000_000
+        private const val MAX_RATE_LIMIT = 100_000
         private const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
         private const val CONNECT_TIMEOUT_MILLIS = 5_000L
         private const val RETRY_DELAY_MILLIS = 50L
@@ -757,6 +889,7 @@ class NetRenderCli(
             "prediction",
             "tls",
             "tls-client-auth",
+            "announce",
         )
         private val VALUE_OPTIONS = setOf(
             "bots",
@@ -764,6 +897,11 @@ class NetRenderCli(
             "render-port",
             "player-id",
             "ticks",
+            "bind",
+            "connect",
+            "grace-ticks",
+            "rate-limit",
+            "room-name",
             "prediction-delay-ticks",
             "interpolation-delay-ticks",
             "tls-keystore",
@@ -787,6 +925,7 @@ Modes:
   --net-input            drive the local client from coalesced native SET_VEHICLE_INPUT commands
   --prediction           predict the local player locally and reconcile against server snapshots
   --smoke                bounded run; exit 0 after at least one snapshot with entities
+  --announce             host/solo: broadcast a LAN room announcement every two seconds
   --tls                  encrypt the host/client transport with JDK TLS
   --tls-client-auth      host requires a client certificate (configure --tls-truststore)
   --help                 print this help
@@ -794,6 +933,11 @@ Modes:
 Options:
   --bots N               deterministic bot clients (default 0, host max 8, solo/client max 7)
   --host-port P          host TCP port (default 0 -> ephemeral; --client requires 1..65535)
+  --bind ADDRESS         host/solo bind address (default 127.0.0.1; 0.0.0.0 for LAN)
+  --connect HOST         client host address (default 127.0.0.1)
+  --grace-ticks N        keep a disconnected player for N host ticks (default 600, 0 = immediate)
+  --rate-limit N         max inbound frames/second per connection (default 0 = unlimited)
+  --room-name NAME       advertised room name (default OnCraft; requires --announce)
   --render-port P        render TCP port (default 0 for host/solo, 4747 for client)
   --player-id ID         local player id (default player-1)
   --ticks N              bound the loop to N ticks (--smoke defaults to 240)
