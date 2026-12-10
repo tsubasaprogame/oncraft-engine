@@ -108,6 +108,10 @@ include(":net-protocol")
 // deterministic generic world, headless demo. No render/race integration.
 include(":net-mode")
 
+// Client-side bridge from canonical network world snapshots to the existing
+// render TCP transport, plus a solo host/client/render demo and launcher smoke.
+include(":net-render-demo")
+
 // Внешний рендер: контракт без доменных и UI-зависимостей.
 include(":render-api")
 // Opt-in binary schema v2 transport (envelope + frame codec).

@@ -5,6 +5,7 @@ param(
     [switch]$ClientOnly,
     [switch]$Race,
     [switch]$Skinned,
+    [switch]$NetRender,
     [string]$Preset = '',
     [int]$Port = 4747,
     [ValidateSet('auto', 'dx12', 'vulkan', 'gl')]
@@ -38,10 +39,32 @@ if ($Skinned) {
     $Race = $true
 }
 
-# Race mode swaps the host application but uses the same native client, transport and logs.
-$hostProject = if ($Race) { ':race-demo:run' } else { ':render-bridge:run' }
-$hostBuildProject = if ($Race) { ':race-demo:classes' } else { ':render-bridge:classes' }
-$hostLabel = if ($Race) { 'Race demo' } else { 'Render bridge' }
+# -NetRender owns its own solo host/render process; it is not the race input mode.
+if ($NetRender) {
+    $Race = $false
+    $Skinned = $false
+}
+
+# Each host mode swaps only the host application; the native client, transport and logs stay shared.
+$hostProject = if ($NetRender) {
+    ':net-render-demo:runSolo'
+}
+elseif ($Race) {
+    ':race-demo:run'
+}
+else {
+    ':render-bridge:run'
+}
+$hostBuildProject = if ($NetRender) {
+    ':net-render-demo:classes'
+}
+elseif ($Race) {
+    ':race-demo:classes'
+}
+else {
+    ':render-bridge:classes'
+}
+$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } else { 'Render bridge' }
 
 $bridge = $null
 $client = $null
@@ -413,15 +436,22 @@ try {
         throw "$hostLabel build failed with code $($bridgeBuild.ExitCode). Full logs: $buildErr"
     }
 
-    $bridgeExtra = "-Doncraft.render.port=$Port"
-    if ($Race -and -not [string]::IsNullOrWhiteSpace($Preset)) {
-        $bridgeExtra = "$bridgeExtra -Doncraft.race.preset=$Preset"
+    if ($NetRender) {
+        # Keep the demo alive until the launcher stops it: a bounded --smoke host can
+        # exit during a cold native build, before the smoke client ever connects.
+        $bridgeExtra = "-PnetRenderPort=$Port"
     }
-    if ($Skinned) {
-        $bridgeExtra = "$bridgeExtra -Doncraft.race.skinned=true"
-    }
-    if ($SmokeTest -and -not $Race) {
-        $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
+    else {
+        $bridgeExtra = "-Doncraft.render.port=$Port"
+        if ($Race -and -not [string]::IsNullOrWhiteSpace($Preset)) {
+            $bridgeExtra = "$bridgeExtra -Doncraft.race.preset=$Preset"
+        }
+        if ($Skinned) {
+            $bridgeExtra = "$bridgeExtra -Doncraft.race.skinned=true"
+        }
+        if ($SmokeTest -and -not $Race) {
+            $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
+        }
     }
     $bridge = Start-BridgeProcess `
         -Project $hostProject `
@@ -478,7 +508,22 @@ try {
         if ($smoke.ExitCode -ne 0) {
             throw "SMOKE FAIL: native client exited with code $($smoke.ExitCode). See $smokeOut and $smokeErr"
         }
-        if ($Race) {
+        if ($NetRender) {
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=net-demo\b') {
+                throw "SMOKE FAIL: no snapshot for system=net-demo was received. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
+                throw "SMOKE FAIL: the network render snapshot has no entities. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bcamera=CHASE\b') {
+                throw "SMOKE FAIL: the network render snapshot is not using the CHASE camera. See $smokeOut"
+            }
+            if ($bridge.HasExited -and $bridge.ExitCode -ne 0) {
+                throw "SMOKE FAIL: net render demo exited with code $($bridge.ExitCode). See $logDir"
+            }
+            Write-Host "SMOKE PASS: network render snapshot for system=net-demo with entities and a CHASE camera received. Logs: $logDir"
+        }
+        elseif ($Race) {
             if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=race-demo\b') {
                 throw "SMOKE FAIL: no race snapshot for system=race-demo was received. See $smokeOut"
             }
