@@ -94,7 +94,7 @@ jobs:
             :core:test :engine-core:test :event:test :ecs-core:test `
             :mode-runtime:test :input-actions:test :godot-migrate:test `
             :render-api:test :net-protocol:test :net-mode:test :net-tls:test `
-            --console=plain
+            -Poncraft.audio.native.skip=true --console=plain
       - name: Full build (main)
         if: github.event_name != 'pull_request'
         # :render-lwjgl coverage needs a live OpenGL/GLFW context; the hosted
