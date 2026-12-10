@@ -30,6 +30,14 @@ class FileGalaxySourceJumpZoneResolutionTest {
         System.getProperty("oncraft.projectRoot") ?: "..",
     )
 
+    @org.junit.jupiter.api.BeforeEach
+    fun requireContent() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            java.io.File(projectRoot, "content/galaxy/milky_way.json").isFile,
+            "private content/galaxy is not present",
+        )
+    }
+
     private fun source() = FileGalaxySource(
         projectRoot.toPath(),
         java.io.File(projectRoot, "content/systems").toPath(),

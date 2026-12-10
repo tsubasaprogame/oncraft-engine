@@ -153,6 +153,10 @@ class FileImageManifestSourceTest {
     @Test
     fun `real content manifest is valid`() {
         val base = projectRoot().resolve("content/images")
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            base.toFile().isDirectory,
+            "private content/images is not present",
+        )
         val source = FileImageManifestSource(base)
 
         val result = source.load()

@@ -41,6 +41,14 @@ import kotlin.test.assertTrue
 
 class QuestSessionContractTest {
 
+    @org.junit.jupiter.api.BeforeEach
+    fun requireContent() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            java.io.File(System.getProperty("oncraft.projectRoot") ?: ".", "content/activities").isDirectory,
+            "private content/activities is not present",
+        )
+    }
+
     @Test
     fun `commands revisions duplicates and snapshots share one boundary`() = runBlocking {
         val fixture = fixture(loadActivity())

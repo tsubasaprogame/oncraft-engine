@@ -30,6 +30,10 @@ class BarHubContractTest {
     fun `real BAR hubs use exact barkeeper IDs and earth bar starts dialogue`() = runBlocking {
         val contentRoot = Path.of(System.getProperty("oncraft.projectRoot") ?: ".").resolve("content")
         val systemsDir = contentRoot.resolve("systems")
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            Files.isDirectory(systemsDir),
+            "private content/systems is not present",
+        )
         val systemSource = FileSystemMapSource(systemsDir)
         val systems = Files.newDirectoryStream(systemsDir, "*.json").use { paths ->
             paths.map { path ->

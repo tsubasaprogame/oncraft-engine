@@ -28,6 +28,14 @@ class NpcLoadoutBalanceTest {
     private val modulesDir = File(projectRoot, "content/modules")
     private val blueprintsDir = File(projectRoot, "content/blueprints")
 
+    @org.junit.jupiter.api.BeforeEach
+    fun requireContent() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            modulesDir.isDirectory && blueprintsDir.isDirectory,
+            "private content/modules or content/blueprints is not present",
+        )
+    }
+
     private fun loadModules(): Map<String, ModuleBlueprint> =
         modulesDir.listFiles { f -> f.extension == "json" }!!.associate { file ->
             val text = file.readText()

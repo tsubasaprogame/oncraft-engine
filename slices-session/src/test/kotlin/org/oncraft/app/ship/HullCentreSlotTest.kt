@@ -7,6 +7,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
 
 /**
  * Центральный гекс каждого корпуса — это сам корпус (решение 2026-10-21).
@@ -24,6 +26,11 @@ class HullCentreSlotTest {
 
     private val projectRoot = File(System.getProperty("oncraft.projectRoot") ?: ".")
     private val hullsDir = File(projectRoot, "content/hulls")
+
+    @BeforeEach
+    fun requireContent() {
+        assumeTrue(hullsDir.isDirectory, "private content/hulls is not present")
+    }
 
     private fun loadHulls(): List<HullBlueprint> =
         hullsDir.listFiles { f -> f.extension == "json" }!!.map { file ->

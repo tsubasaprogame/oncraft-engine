@@ -56,6 +56,14 @@ import kotlin.test.assertTrue
 
 class LocationInteractionE2ETest {
 
+    @org.junit.jupiter.api.BeforeEach
+    fun requireContent() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            java.io.File(System.getProperty("oncraft.projectRoot") ?: ".", "content").isDirectory,
+            "private content is not present",
+        )
+    }
+
     @TempDir
     lateinit var tempDir: Path
 

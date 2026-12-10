@@ -49,6 +49,10 @@ class ExternalCombatE2ETest {
         val projectRoot = Paths.get(
             System.getProperty("oncraft.projectRoot") ?: "..",
         ).toAbsolutePath().normalize()
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            projectRoot.resolve("content/templates").toFile().isDirectory,
+            "private content/templates is not present",
+        )
         val templates = TemplateRegistry().apply {
             loaded(FileTemplateSource(projectRoot.resolve("content/templates")).load()).forEach(::register)
         }

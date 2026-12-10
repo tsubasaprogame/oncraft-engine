@@ -37,6 +37,14 @@ class CorelibSaveRoundTripTest {
     @TempDir
     lateinit var tempDir: Path
 
+    @org.junit.jupiter.api.BeforeEach
+    fun requireContent() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            java.io.File(System.getProperty("oncraft.projectRoot") ?: ".", "content/activities/corelib.json").isFile,
+            "private corelib content is not present",
+        )
+    }
+
     private val mapper = ObjectMapper()
         .registerModule(KotlinModule.Builder().build())
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)

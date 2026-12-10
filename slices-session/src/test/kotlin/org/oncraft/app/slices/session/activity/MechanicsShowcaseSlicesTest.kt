@@ -27,6 +27,14 @@ import kotlin.test.assertTrue
 
 class MechanicsShowcaseSlicesTest {
 
+    @org.junit.jupiter.api.BeforeEach
+    fun requireContent() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            java.io.File(System.getProperty("oncraft.projectRoot") ?: ".", "content/activities").isDirectory,
+            "private content/activities is not present",
+        )
+    }
+
     @Test
     fun `mechanics showcase completes through QuestSession`() = runBlocking {
         val activity = loadActivity()
