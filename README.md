@@ -37,6 +37,12 @@ Vulkan/DX12-capable adapter.
 .\play-net-render.bat -SmokeTest
 ```
 
+Prediction demo without a window:
+
+```powershell
+.\gradlew.bat :net-render-demo:run --args="--solo --smoke --prediction --prediction-delay-ticks 3 --bots 1 --ticks 120"
+```
+
 Targeted tests are preferred while developing:
 
 ```powershell
@@ -280,8 +286,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - `net-prediction` - client-side prediction/reconciliation foundation for the
   deterministic `NetworkWorld`: bounded per-tick history, replay of
   unacknowledged input, idempotent duplicate/old snapshot handling, error
-  metrics and a socket-free latency/loss demo. It is a module, not yet wired
-  into the native net-render client.
+  metrics and a socket-free latency/loss demo.
+- The visible net-render demo can enable it with `--prediction` and simulate
+  snapshot latency with `--prediction-delay-ticks N`; the local player is
+  rendered from prediction, remote players from the newest snapshot.
 
 ### AI runtime
 

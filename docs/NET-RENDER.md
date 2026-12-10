@@ -11,6 +11,11 @@ the render TCP transport. The bridge validates and coalesces that input, then th
 at most one generic `thrust`/`turn`/`brake` frame per host tick to its authoritative
 `NetworkWorld`.
 
+The optional `--prediction` switch wires the additive `:net-prediction` engine into the same loop.
+The local client then applies each input frame to a local prediction world immediately and
+reconciles the merged view against buffered server snapshots; the render contract and the native
+client are unchanged.
+
 ```text
 native window input ── SET_VEHICLE_INPUT ── RenderTcpServer ── NetRenderInput (validate + coalesce)
                                                                         │
@@ -29,12 +34,17 @@ NetworkClient ── NetWorldStateCodec.parse ── NetRenderMapper.map
                                          native client (CHASE camera)
 ```
 
+With `--prediction` the caller-loop box also owns a `PredictionEngine`: the same local input frame
+is applied once to the prediction world, snapshots are buffered/reconciled, and the mapper receives
+the merged predicted-local + authoritative-remote `WorldSnapshot`.
+
 ## Module layout
 
 | Module | Responsibility |
 |---|---|
 | `:net-protocol` | Existing network envelope, sessions, canonical JSON. |
 | `:net-mode` | Existing TCP host/client, deterministic `NetworkWorld`, snapshots. |
+| `:net-prediction` | Deterministic prediction engine, history, reconciliation and stats. |
 | `:net-render-demo` | Snapshot parsing, pure mapping, render TCP bridge, CLI modes, launcher task. |
 
 New sources live in `net-render-demo/src/main/kotlin/org/oncraft/net/render`:
@@ -44,12 +54,13 @@ NetRenderMapper      pure WorldSnapshot -> RenderSnapshot mapping
 NetWorldStateCodec   parser for the canonical Snapshot.state JSON
 NetRenderInput       render-command validation and latest-input coalescing
 NetRenderBridge      owner of the existing RenderTcpServer
-NetRenderCli         --host / --client / --solo / --smoke / --net-input loop
+NetPredictionSession prediction engine + delayed snapshot buffer + merged view
+NetRenderCli         --host / --client / --solo / --smoke / --net-input / --prediction loop
 NetRenderMain        process entry point
 ```
 
-The module depends on `:net-mode`, `:net-protocol`, `:render-api`, `:render-bridge`, `:core` and
-Jackson for the state parser. It does not modify the render contract, `wgpu-renderer`, skinning,
+The module depends on `:net-mode`, `:net-prediction`, `:net-protocol`, `:render-api`,
+`:render-bridge`, `:core` and Jackson for the state parser. It does not modify the render contract, `wgpu-renderer`, skinning,
 asset residency, physics or animation code.
 
 ## Snapshot mapping
@@ -127,6 +138,64 @@ wall clock, RNG or threads.
 headless smoke runs and reproducible demos. `--net-input` replaces the local script with native
 input, so the local player stands still until the window sends its first frame.
 
+## Client-side prediction (`--prediction`)
+
+`--prediction` is additive and off by default; without it the loop maps the latest authoritative
+snapshot exactly as before. It is valid for the modes with a local client (`--solo`, `--client`)
+and rejected with `--host`.
+
+```powershell
+.\play-net-render.bat                                    # unchanged default (no prediction)
+.\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction" --console=plain
+.\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction --prediction-delay-ticks 3" --console=plain
+```
+
+`NetPredictionSession` owns one `PredictionEngine` for `--player-id`. Per loop tick:
+
+1. the local input frame is read once (native coalesced input with `--net-input`, otherwise the
+   deterministic solo script);
+2. that exact frame is sent to the host and applied once to `PredictionEngine.applyLocalInput`,
+   which steps the predicted world exactly one host tick;
+3. every new authoritative snapshot is fed to the session in arrival order;
+4. the render snapshot is published from the merged view when its canonical state changed.
+
+### Snapshot delay
+
+`--prediction-delay-ticks N` (0..120, default 0) buffers server snapshots for `N` ticks before
+reconciling them, simulating latency on loopback. The first snapshot is applied immediately because
+a client cannot predict before it has authoritative state; later snapshots are released once at
+least `N` newer snapshots are buffered. With `N > 0` the predicted tick runs ahead of the applied
+server tick and reconciliation replays the unacknowledged local inputs. Duplicate and older
+snapshots reach the engine unchanged and are reported as `IGNORED_DUPLICATE` / `IGNORED_OLD`.
+
+### Merged render view
+
+The published `WorldSnapshot` is built from:
+
+- the predicted local player at `PredictionEngine.predictedTick`;
+- remote players copied from the newest authoritative snapshot;
+- both lists sorted by `playerId`.
+
+`NetRenderMapper` therefore keeps its existing `net-player-<id>` ids, palette colours, box geometry,
+`ENTITY_HEIGHT`, yaw mapping and CHASE camera. The predicted local player changes every local tick,
+so the native window shows motion between and after server snapshots; remote players still step at
+the authoritative snapshot rate. The render protocol remains schema v1 and the native client is not
+changed.
+
+### Diagnostics
+
+Prediction stats are printed at the existing bounded cadence (tick 1 and every 120 ticks), plus in
+the smoke and final summary:
+
+```text
+net-render-demo: prediction predictedTick=120 lastServerTick=117 replayCount=3 totalReplayCount=348 positionError=0.000001 headingError=0.000000 corrections=116 historySize=3 lastOutcome=RECONCILED localPlayerPresent=true errorAvailable=true maxPositionError=0.000001 finalPositionError=0.000001 maxHeadingError=0.000001 reconciliations=117 delayTicks=3 pendingSnapshots=3
+```
+
+`positionError`/`finalPositionError` are the last measured error at the applied server tick;
+`maxPositionError` is the largest measured error over the run. `corrections` counts every applied
+snapshot after initialisation, `reconciliations` excludes ignored duplicates/older snapshots, and
+`pendingSnapshots` shows the delay buffer depth.
+
 ## Run modes
 
 ### Headless host
@@ -190,6 +259,16 @@ render-client-rs\target\release\oncraft-native.exe --window --net-input --port 4
 render snapshot with entities was published. A run that produces no entity snapshot exits `1`.
 `--smoke` is valid with `--solo` and `--client`.
 
+The smoke summary also reports prediction state when the flag is enabled:
+
+```powershell
+.\gradlew.bat :net-render-demo:run --args="--solo --smoke --prediction --prediction-delay-ticks 2 --bots 1" --console=plain
+```
+
+```text
+net-render-demo: smoke ok ticks=240 published=240 entities=2 camera=CHASE mode=solo prediction=on
+```
+
 ### Help
 
 ```powershell
@@ -244,18 +323,25 @@ Coverage:
   ephemeral ports; a fake TCP reader receives a valid `RenderSnapshot` with the expected entity and
   CHASE camera. Vehicle input sent over the render socket moves and steers the host player, and
   snapshots reflect it. Invalid/unsupported commands are rejected without mutating the world.
-- `NetRenderSoloSmokeTest` — bounded `--solo --smoke` runs with and without `--net-input`, no native
-  window; asserts exit `0` and that the demo served entity snapshots and printed both actual ports.
+- `NetPredictionSessionTest` — predicted local snapshot before the next server snapshot, lockstep
+  reconciliation against a `NetworkWorld` within tolerance, delayed buffering with replay, duplicate
+  and old snapshots ignored, remote players taken from the newest snapshot, stable ordering, mapper
+  ids/colours/camera and delayed-input validation.
+- `NetRenderSoloSmokeTest` — bounded `--solo --smoke` runs with and without `--net-input` and with
+  `--prediction` (no native window); asserts exit `0`, entity snapshots, both actual ports and the
+  prediction diagnostic line. Also asserts `--prediction` is rejected for `--host`,
+  `--prediction-delay-ticks` requires `--prediction`, and `--help` documents both.
 
 All tests bind port `0`. Every test closes the client, host and render server in `finally`.
 
 ## Limits and non-goals
 
 - Loopback only (`127.0.0.1`); no LAN/WAN discovery, NAT traversal, matchmaking or TLS.
-- No client prediction, reconciliation, rollback, interpolation or lag compensation in this demo.
-  The native client displays exactly the latest authoritative snapshot and sends plain intent.
-  The additive `:net-prediction` foundation is documented in [NET-PREDICTION.md](NET-PREDICTION.md)
-  and is not wired into this bridge yet.
+- Client-side prediction is opt-in and local-player only. Remote players are not predicted or
+  interpolated; they step at the authoritative snapshot rate. There is no rollback, lag
+  compensation, input delay or multi-local-player prediction. `--prediction-delay-ticks` models
+  snapshot latency in the demo loop; it is not a network simulation. It is not enabled by the
+  default launcher and does not change the render protocol or native client.
 - No authentication or anti-cheat: any local process on the loopback render port can send
   `SET_VEHICLE_INPUT`. The host still validates and clamps values, and all authority stays in
   `NetworkWorld`.
