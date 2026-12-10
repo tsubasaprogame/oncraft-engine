@@ -143,6 +143,16 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - Per-connection metrics: messages/bytes in/out, decode/encode errors, effective
   protocol and last message type.
 
+### Network protocol
+
+- `net-protocol` - transport-agnostic schema v1: versioned envelopes, client
+  hello/welcome, ready, generic input frames with opaque commands, snapshots with
+  SHA-256 checksums, acknowledgements and disconnect.
+- Deterministic synchronous `NetSession` with handshake, duplicate/out-of-order
+  sequence rejection, session/role validation, checked tick arithmetic and an
+  in-memory loopback transport. No sockets, threads, auth or gameplay integration
+  yet; JSON only.
+
 ## Repository map
 
 | Path | Role |
@@ -160,6 +170,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `*-model` / `*-engine` | Domain: entity, ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat |
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
+| `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |
 | `audio-engine` | Audio facade and no-op fallback |

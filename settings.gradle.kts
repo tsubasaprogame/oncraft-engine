@@ -59,6 +59,9 @@ include(":engine-core")
 // Engine wave C: content-hash asset import, cache and hot reload.
 include(":asset-pipeline")
 
+// Transport-agnostic, versioned network protocol foundation (schema v1).
+include(":net-protocol")
+
 include(":session-api")
 
 include(":slices-core")
