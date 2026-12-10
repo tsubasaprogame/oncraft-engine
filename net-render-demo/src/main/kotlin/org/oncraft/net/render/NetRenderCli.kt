@@ -5,10 +5,12 @@ import org.oncraft.net.NetAuth
 import org.oncraft.net.NetCommand
 import org.oncraft.net.discovery.LanBeacon
 import org.oncraft.net.discovery.RoomAdvertisement
+import org.oncraft.net.mode.HeartbeatOptions
 import org.oncraft.net.mode.InboundRateLimiterFactory
 import org.oncraft.net.mode.NetworkClient
 import org.oncraft.net.mode.NetworkHost
 import org.oncraft.net.mode.PlaintextNetTransportFactory
+import org.oncraft.net.mode.ReconnectPolicy
 import org.oncraft.net.mode.TokenBucketRateLimiter
 import org.oncraft.net.mode.WorldSnapshot
 import org.oncraft.net.prediction.RemoteInterpolationConfig
@@ -43,6 +45,12 @@ import java.util.concurrent.locks.LockSupport
  * `--interpolation-delay-ticks N` implies `--prediction` and samples remote players from a bounded
  * authoritative history `N` ticks behind the newest snapshot instead of freezing them at snapshot
  * rate; the local predicted player is unchanged.
+ *
+ * Clients enable liveness pings and automatic reconnect by default (`--no-heartbeat`,
+ * `--no-reconnect` opt out). A reconnect installs a fresh session under the same player id; the
+ * host grace window keeps the player state while the demo pauses input, resets snapshot/prediction
+ * observation for the new session and resumes the tick loop. The host closes connections that stay
+ * silent past `--heartbeat-ticks`, which also bounds half-open TCP sockets.
  *
  * Socket threads never run simulation or mapping. The caller loop below owns every host tick,
  * network poll, render mapping and render publish. Fixed-step pacing uses a monotonic clock only
@@ -102,6 +110,7 @@ class NetRenderCli(
                         sharedSecret = config.authToken,
                         bindAddress = config.bindAddress,
                         reconnectGraceTicks = config.graceTicks,
+                        heartbeatTimeoutTicks = config.hostHeartbeatTicks,
                         rateLimiterFactory = rateLimiterFactory,
                     )
                 ) {
@@ -181,22 +190,29 @@ class NetRenderCli(
             } else {
                 ""
             }
+            val livenessInfo = buildString {
+                if (config.mode != RunMode.HOST) {
+                    append(" reconnect=").append(if (config.reconnect != null) "on" else "off")
+                    append(" heartbeat=").append(if (config.heartbeat != null) "on" else "off")
+                }
+                append(" host-heartbeat-ticks=").append(config.hostHeartbeatTicks)
+            }
             when (config.mode) {
                 RunMode.HOST -> out.println(
                     "net-render-demo: mode=host host=${config.bindAddress.hostAddress}:" +
                         "${host?.port} " +
-                        "bots=${config.bots}$securityInfo$announceInfo",
+                        "bots=${config.bots}$securityInfo$announceInfo$livenessInfo",
                 )
                 RunMode.CLIENT -> out.println(
                     "net-render-demo: mode=client host=${config.connectHost}:$hostPort " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}$predictionInfo$securityInfo",
+                        "bots=${config.bots}$predictionInfo$securityInfo$livenessInfo",
                 )
                 RunMode.SOLO -> out.println(
                     "net-render-demo: mode=solo host=${config.bindAddress.hostAddress}:" +
                         "${host?.port} " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}$predictionInfo$securityInfo$announceInfo",
+                        "bots=${config.bots}$predictionInfo$securityInfo$announceInfo$livenessInfo",
                 )
             }
 
@@ -276,11 +292,36 @@ class NetRenderCli(
         var lastCamera = "none"
         var nextTickNanos = System.nanoTime()
         var announceErrorLogged = false
+        var observedEpoch = localClient?.connectionEpoch ?: 0
+
+        fun installNewSessionIfNeeded() {
+            val client = localClient ?: return
+            if (client.connectionEpoch == observedEpoch) return
+            observedEpoch = client.connectionEpoch
+            // A reconnect is a new session: snapshot history was cleared by the client and, when
+            // the host restarted, its ticks may be lower than the ones already observed.
+            lastObservedSnapshotTick = -1L
+            latestWorld = null
+            lastPublishedTick = -1L
+            lastPublishedState = null
+            prediction?.reset()
+            out.println(
+                "net-render-demo: new session ${client.sessionId} " +
+                    "reconnects=${client.reconnectCount}",
+            )
+        }
 
         try {
             while (running.get() && (ticks == null || tick < ticks)) {
                 tick += 1
                 host?.poll()
+                if (localClient?.closed == true) {
+                    throw IllegalStateException(
+                        "local client closed: " +
+                            (localClient.lastError?.message ?: "connection lost"),
+                    )
+                }
+                val localReadyAtTickStart = localClient?.canSendInput() == true
 
                 var inputsSent = 0
                 val localFrame = when {
@@ -289,15 +330,16 @@ class NetRenderCli(
                     automateLocal -> script(automatedClients.size, tick)
                     else -> null
                 }
-                if (localClient != null && localFrame != null) {
-                    localClient.sendInput(localFrame).getOrThrow()
-                    inputsSent += 1
-                    // Exactly the same frame the host receives, applied once per host tick.
-                    prediction?.applyLocalInput(localFrame)
+                if (localClient != null && localFrame != null && localClient.canSendInput()) {
+                    if (localClient.sendInput(localFrame) is Result.Success) {
+                        inputsSent += 1
+                        // Exactly the same frame the host receives, applied once per host tick.
+                        prediction?.applyLocalInput(localFrame)
+                    }
                 }
                 automatedClients.forEachIndexed { index, client ->
-                    client.sendInput(script(index, tick)).getOrThrow()
-                    inputsSent += 1
+                    if (!client.canSendInput()) return@forEachIndexed
+                    if (client.sendInput(script(index, tick)) is Result.Success) inputsSent += 1
                 }
 
                 if (host != null) {
@@ -315,16 +357,23 @@ class NetRenderCli(
                     }
                     val report = host.tick().getOrThrow()
                     if (localClient != null) {
-                        val delivered = await(IO_TIMEOUT_MILLIS) {
-                            host.poll()
+                        if (localReadyAtTickStart) {
+                            val delivered = await(IO_TIMEOUT_MILLIS) {
+                                host.poll()
+                                localClient.poll()
+                                localClient.latestSnapshot?.tick == report.tick ||
+                                    !localClient.ready
+                            }
+                            if (!delivered) {
+                                throw IllegalStateException(
+                                    "snapshot for tick ${report.tick} did not reach " +
+                                        "${localClient.playerId}",
+                                )
+                            }
+                        } else {
+                            // Reconnecting: the host keeps ticking, so this tick has no snapshot
+                            // for this client. The next tick catches up through a new session.
                             localClient.poll()
-                            localClient.latestSnapshot?.tick == report.tick
-                        }
-                        if (!delivered) {
-                            throw IllegalStateException(
-                                "snapshot for tick ${report.tick} did not reach " +
-                                    "${localClient.playerId}",
-                            )
                         }
                     }
                     automatedClients.forEach { it.poll() }
@@ -353,6 +402,8 @@ class NetRenderCli(
                     localClient?.poll()
                     automatedClients.forEach { it.poll() }
                 }
+
+                installNewSessionIfNeeded()
 
                 if (localClient != null) {
                     // Feed every new authoritative snapshot in order. The prediction session
@@ -457,11 +508,22 @@ class NetRenderCli(
         val players = host?.worldSnapshot()?.players?.size ?: localClient?.latestSnapshot?.let {
             NetWorldStateCodec.parse(it).players.size
         } ?: 0
+        val link = localClient?.let { client ->
+            val state = when {
+                client.reconnecting -> "reconnecting"
+                client.ready -> "ready"
+                else -> "connecting"
+            }
+            " connection=$state reconnects=${client.reconnectCount}"
+        } ?: ""
         out.println(
             "net-render-demo: tick=$tick players=$players published=$published " +
-                "entities=$entities camera=$camera mode=${mode.label}",
+                "entities=$entities camera=$camera mode=${mode.label}$link",
         )
     }
+
+    private fun NetworkClient.canSendInput(): Boolean =
+        ready && !reconnecting && !closed
 
     private fun connectWithRetry(playerId: String, port: Int, config: Config): NetworkClient? {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MILLIS)
@@ -476,6 +538,8 @@ class NetRenderCli(
                     host = config.connectHost,
                     transportFactory = transportFactory,
                     sharedSecret = config.authToken,
+                    reconnect = config.reconnect,
+                    heartbeat = config.heartbeat,
                 )
             ) {
                 is Result.Success -> return connected.value
@@ -665,6 +729,99 @@ class NetRenderCli(
         )
         val rateLimitPerSecond = intOption(options, "rate-limit", 0, 0, MAX_RATE_LIMIT)
 
+        val reconnectOptions = setOf(
+            "reconnect-initial-delay-ms",
+            "reconnect-max-delay-ms",
+            "reconnect-attempts",
+        )
+        val noReconnect = options.containsKey("no-reconnect")
+        val reconnectOptionPresent = reconnectOptions.any { options.containsKey(it) }
+        if ((noReconnect || reconnectOptionPresent) && mode == RunMode.HOST) {
+            throw IllegalArgumentException(
+                "--no-reconnect and --reconnect-* are client/solo options",
+            )
+        }
+        if (noReconnect && reconnectOptionPresent) {
+            throw IllegalArgumentException("--no-reconnect cannot be combined with --reconnect-*")
+        }
+        val reconnect = if (noReconnect) {
+            null
+        } else {
+            val initialDelay = intOption(
+                options,
+                "reconnect-initial-delay-ms",
+                ReconnectPolicy.DEFAULT_INITIAL_DELAY_MILLIS.toInt(),
+                0,
+                MAX_RECONNECT_DELAY_MILLIS,
+            ).toLong()
+            ReconnectPolicy(
+                initialDelayMillis = initialDelay,
+                maxDelayMillis = intOption(
+                    options,
+                    "reconnect-max-delay-ms",
+                    maxOf(ReconnectPolicy.DEFAULT_MAX_DELAY_MILLIS, initialDelay).toInt(),
+                    0,
+                    MAX_RECONNECT_DELAY_MILLIS,
+                ).toLong(),
+                maxAttempts = intOption(options, "reconnect-attempts", 0, 0, MAX_RECONNECT_ATTEMPTS),
+            )
+        }
+
+        val noHeartbeat = options.containsKey("no-heartbeat")
+        val heartbeatOptions = setOf("heartbeat-interval-ms", "heartbeat-timeout-ms")
+        val heartbeatOptionPresent = heartbeatOptions.any { options.containsKey(it) }
+        if ((noHeartbeat || heartbeatOptionPresent) && mode == RunMode.HOST) {
+            throw IllegalArgumentException(
+                "--no-heartbeat and --heartbeat-*-ms are client/solo options",
+            )
+        }
+        if (noHeartbeat && heartbeatOptionPresent) {
+            throw IllegalArgumentException("--no-heartbeat cannot be combined with --heartbeat-*-ms")
+        }
+        val heartbeat = if (noHeartbeat) {
+            null
+        } else {
+            val interval = intOption(
+                options,
+                "heartbeat-interval-ms",
+                HeartbeatOptions.DEFAULT_INTERVAL_MILLIS.toInt(),
+                1,
+                MAX_HEARTBEAT_MILLIS,
+            ).toLong()
+            HeartbeatOptions(
+                intervalMillis = interval,
+                timeoutMillis = intOption(
+                    options,
+                    "heartbeat-timeout-ms",
+                    maxOf(HeartbeatOptions.DEFAULT_TIMEOUT_MILLIS, interval).toInt(),
+                    1,
+                    MAX_HEARTBEAT_MILLIS,
+                ).toLong(),
+            )
+        }
+        if (mode == RunMode.CLIENT && options.containsKey("heartbeat-ticks")) {
+            throw IllegalArgumentException("--heartbeat-ticks is a host/solo option")
+        }
+        val defaultHostHeartbeatTicks =
+            if (mode == RunMode.SOLO && heartbeat == null) {
+                0
+            } else {
+                NetworkHost.DEFAULT_HEARTBEAT_TIMEOUT_TICKS
+            }
+        val hostHeartbeatTicks = intOption(
+            options,
+            "heartbeat-ticks",
+            defaultHostHeartbeatTicks,
+            0,
+            MAX_GRACE_TICKS,
+        )
+        if (mode == RunMode.SOLO && heartbeat == null && hostHeartbeatTicks > 0) {
+            throw IllegalArgumentException(
+                "--heartbeat-ticks requires client heartbeats; drop --no-heartbeat " +
+                    "or set --heartbeat-ticks 0",
+            )
+        }
+
         val tls = parseTls(options, mode, authToken)
         return Config(
             mode = mode,
@@ -686,6 +843,9 @@ class NetRenderCli(
             interpolationDelayTicks = interpolationDelayTicks,
             tls = tls,
             authToken = authToken,
+            reconnect = reconnect,
+            heartbeat = heartbeat,
+            hostHeartbeatTicks = hostHeartbeatTicks,
         )
     }
 
@@ -846,6 +1006,9 @@ class NetRenderCli(
         val rateLimitPerSecond: Int,
         val announce: Boolean,
         val roomName: String,
+        val reconnect: ReconnectPolicy?,
+        val heartbeat: HeartbeatOptions?,
+        val hostHeartbeatTicks: Int,
     )
 
     /** Beacon plus the room metadata needed for one announcement. */
@@ -871,6 +1034,9 @@ class NetRenderCli(
         private const val ANNOUNCE_EVERY_TICKS = 120L
         private const val MAX_GRACE_TICKS = 1_000_000
         private const val MAX_RATE_LIMIT = 100_000
+        private const val MAX_RECONNECT_DELAY_MILLIS = 60_000
+        private const val MAX_RECONNECT_ATTEMPTS = 10_000
+        private const val MAX_HEARTBEAT_MILLIS = 300_000
         private const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
         private const val CONNECT_TIMEOUT_MILLIS = 5_000L
         private const val RETRY_DELAY_MILLIS = 50L
@@ -890,6 +1056,8 @@ class NetRenderCli(
             "tls",
             "tls-client-auth",
             "announce",
+            "no-reconnect",
+            "no-heartbeat",
         )
         private val VALUE_OPTIONS = setOf(
             "bots",
@@ -904,6 +1072,12 @@ class NetRenderCli(
             "room-name",
             "prediction-delay-ticks",
             "interpolation-delay-ticks",
+            "reconnect-initial-delay-ms",
+            "reconnect-max-delay-ms",
+            "reconnect-attempts",
+            "heartbeat-interval-ms",
+            "heartbeat-timeout-ms",
+            "heartbeat-ticks",
             "tls-keystore",
             "tls-password",
             "tls-truststore",
@@ -914,8 +1088,8 @@ class NetRenderCli(
 
         const val USAGE: String = """usage:
   oncraft-net-render-demo --host [--bots N] [--host-port P]
-  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]]
-  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]]
+  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]] [--no-reconnect] [--no-heartbeat]
+  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]] [--no-reconnect] [--no-heartbeat]
   oncraft-net-render-demo --solo --smoke [--bots N] [--ticks N] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]]
 
 Modes:
@@ -926,6 +1100,8 @@ Modes:
   --prediction           predict the local player locally and reconcile against server snapshots
   --smoke                bounded run; exit 0 after at least one snapshot with entities
   --announce             host/solo: broadcast a LAN room announcement every two seconds
+  --no-reconnect         client/solo: close on a transport failure instead of reconnecting
+  --no-heartbeat         client/solo: disable liveness pings (and solo host idle expiry)
   --tls                  encrypt the host/client transport with JDK TLS
   --tls-client-auth      host requires a client certificate (configure --tls-truststore)
   --help                 print this help
@@ -937,6 +1113,17 @@ Options:
   --connect HOST         client host address (default 127.0.0.1)
   --grace-ticks N        keep a disconnected player for N host ticks (default 600, 0 = immediate)
   --rate-limit N         max inbound frames/second per connection (default 0 = unlimited)
+  --reconnect-initial-delay-ms N
+                         first reconnect delay (default 250, 0..60000)
+  --reconnect-max-delay-ms N
+                         reconnect backoff cap (default 2000, 0..60000)
+  --reconnect-attempts N give up after N failed attempts (default 0 = retry until exit)
+  --heartbeat-interval-ms N
+                         client ping interval (default 2000, 1..300000)
+  --heartbeat-timeout-ms N
+                         close the client after N ms without any frame (default 6000)
+  --heartbeat-ticks N    host/solo: drop a connection silent for N host ticks
+                         (default 600, 0 = off; requires client heartbeats in solo)
   --room-name NAME       advertised room name (default OnCraft; requires --announce)
   --render-port P        render TCP port (default 0 for host/solo, 4747 for client)
   --player-id ID         local player id (default player-1)

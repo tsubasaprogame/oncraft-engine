@@ -81,6 +81,9 @@ enum class NetErrorCode {
 
     /** The peer exceeded the host's inbound frame rate limit. */
     RATE_LIMITED,
+
+    /** A heartbeat timed out: no frame arrived within the configured liveness window. */
+    HEARTBEAT_TIMEOUT,
 }
 
 /**

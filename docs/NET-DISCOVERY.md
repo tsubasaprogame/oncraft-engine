@@ -148,7 +148,12 @@ Connect to a discovered room with the normal client path:
 --room-name NAME     advertised room name (default OnCraft; requires --announce)
 --grace-ticks N      reconnect window in host ticks (default 600)
 --rate-limit N       max inbound frames/second per connection (0 = unlimited)
+--heartbeat-ticks N  host/solo: drop a connection silent for N ticks (default 600, 0 = off)
 ```
+
+Client liveness and reconnect flags (`--heartbeat-interval-ms`, `--heartbeat-timeout-ms`,
+`--reconnect-*`, `--no-heartbeat`, `--no-reconnect`) are documented in
+[NET-RENDER.md](NET-RENDER.md#liveness-and-automatic-reconnect).
 
 Example LAN host:
 

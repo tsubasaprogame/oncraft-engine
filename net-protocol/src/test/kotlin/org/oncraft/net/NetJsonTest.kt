@@ -43,6 +43,8 @@ class NetJsonTest {
             ),
             envelope(Ack(sequence = 2), sequence = 3, tick = 5),
             envelope(Disconnect(reason = "bye"), sequence = 4, tick = 5),
+            envelope(Ping(nonce = 123), sequence = 5, tick = 5),
+            envelope(Pong(nonce = 123), sequence = 6, tick = 5),
         )
 
         for (original in envelopes) {

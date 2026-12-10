@@ -125,6 +125,19 @@ only the local player is exact.
 The engine requires the same `stepSeconds` as the host. The wire snapshot does not carry the
 simulation step, so a mismatch cannot be detected from a snapshot alone.
 
+### Reset across a reconnect
+
+`PredictionEngine.reset()` (and `NetPredictionSession.reset()`) returns the engine to the freshly
+constructed state: predicted tick `0`, no applied server tick, empty replay and interpolation
+history, cleared statistics and visual offset. The next snapshot initialises the world again.
+
+This exists because monotonic-tick rules ignore stale snapshots: after a client reconnects to a
+restarted host whose tick counter starts over, the old epoch would otherwise reject every new
+snapshot. `NetRenderCli` calls `reset()` when `NetworkClient.connectionEpoch` changes and also
+clears its snapshot/publish observation markers. A reconnect to the *same* host process also
+resets the client view; the authoritative position still comes from the host's retained player
+state, so prediction re-initialises from it on the first new snapshot.
+
 ## Error metrics
 
 At an applied server tick `T`, before replacing the state, the engine compares the local state it had
@@ -330,7 +343,8 @@ Coverage:
   player bound, snapshot header consistency and canonical snapshot bytes.
 - `PredictionEngineTest` — initialization, step parity with a reference world, replay to the
   predicted tick, duplicate/old/ahead snapshots, replay limit and trimmed history, remote sync,
-  missing local player, wrapped error metrics, invalid snapshots, smoothing and determinism.
+  missing local player, wrapped error metrics, invalid snapshots, smoothing, determinism and
+  reset/re-initialisation from a lower host epoch.
 - `PredictionHistoryTest` — trimming, duplicate/rewound ticks, discard, contiguous ranges and state
   refresh.
 - `PredictionConfigTest` — config, player-id and step validation.
@@ -344,8 +358,8 @@ Coverage:
 - `NetPredictionSessionTest` in `:net-render-demo` — predicted snapshot before the next server
   snapshot, lockstep and delayed reconciliation against a real `NetworkWorld`, duplicate/old
   snapshot handling, remote players from the newest snapshot, remote interpolation midpoint and
-  authoritative end values, default unchanged, diagnostics, stable merged ordering and mapper
-  ids/colours/camera.
+  authoritative end values, default unchanged, diagnostics, stable merged ordering, mapper
+  ids/colours/camera and reset of buffered snapshots for a restarted host epoch.
 - `NetRenderSoloSmokeTest` — bounded `--solo --smoke --prediction` runs and an
   `--interpolation-delay-ticks` run without a native window; exits `0` and reports entities, CHASE
   camera and prediction/interpolation diagnostics. Also asserts interpolation implies prediction

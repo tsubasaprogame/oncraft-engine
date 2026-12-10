@@ -35,6 +35,12 @@ sealed interface NetEvent {
     data class Acknowledged(val sequence: Long) : NetEvent
 
     data class Disconnected(val reason: String) : NetEvent
+
+    /** A peer liveness probe was accepted; a [Pong] was queued automatically. */
+    data class PingReceived(val nonce: Long) : NetEvent
+
+    /** A peer answered a [Ping] with the same [nonce]. */
+    data class PongReceived(val nonce: Long) : NetEvent
 }
 
 /**
@@ -163,6 +169,12 @@ class NetSession(
     /** Convenience for [ClientReady]. */
     fun sendReady(): Result<NetEnvelope> = send(ClientReady)
 
+    /**
+     * Sends a liveness probe. The peer answers with [Pong] carrying the same [nonce]; the answer
+     * is queued by the peer's [receive], so no application handler is required.
+     */
+    fun sendPing(nonce: Long = 0L): Result<NetEnvelope> = send(Ping(nonce))
+
     /** Builds an [InputFrame] with the session's next sequence and current tick. */
     fun sendInput(
         commands: List<NetCommand>,
@@ -222,6 +234,8 @@ class NetSession(
             is Snapshot,
             is Ack,
             is Disconnect,
+            is Ping,
+            is Pong,
             -> receiveEstablished(envelope, payload)
         }
     }
@@ -426,6 +440,17 @@ class NetSession(
                 state = NetSessionState.DISCONNECTED
                 Result.Success(NetEvent.Disconnected(payload.reason))
             }
+            is Ping -> {
+                lastInboundSequence = envelope.sequence
+                when (val answered = send(Pong(payload.nonce))) {
+                    is Result.Failure -> answered
+                    is Result.Success -> Result.Success(NetEvent.PingReceived(payload.nonce))
+                }
+            }
+            is Pong -> {
+                lastInboundSequence = envelope.sequence
+                Result.Success(NetEvent.PongReceived(payload.nonce))
+            }
             is ClientHello, is ServerWelcome -> unexpected(payload.type)
         }
     }
@@ -501,6 +526,8 @@ class LoopbackSession private constructor(
     fun send(payload: NetPayload): Result<NetEnvelope> = session.send(payload)
 
     fun sendReady(): Result<NetEnvelope> = session.sendReady()
+
+    fun sendPing(nonce: Long = 0L): Result<NetEnvelope> = session.sendPing(nonce)
 
     fun sendInput(
         commands: List<NetCommand>,

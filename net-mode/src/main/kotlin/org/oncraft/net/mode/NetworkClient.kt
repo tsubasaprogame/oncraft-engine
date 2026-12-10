@@ -18,29 +18,65 @@ import java.util.ArrayDeque
 /**
  * Client side of the host-authoritative network mode.
  *
- * [connect] opens a loopback TCP transport, creates a [NetSession] and queues `clientHello`.
+ * [connect] opens a framed TCP transport, creates a [NetSession] and queues `clientHello`.
  * [poll] drives the handshake (`serverWelcome` -> `clientReady`), stores snapshots and
- * acknowledgements, and surfaces protocol errors. [sendInput] sends one generic command frame.
+ * acknowledgements, supervises the optional heartbeat and surfaces protocol errors. [sendInput]
+ * sends one generic command frame.
+ *
+ * With a [ReconnectPolicy], a transport failure (including a missed heartbeat) no longer closes
+ * the client. A daemon retry worker reconnects under the same [playerId] in the background, so a
+ * 60 Hz caller loop is never blocked by a dead peer; [poll] installs the new session, performs the
+ * normal handshake and accepts input again. A fresh session id is expected: the host recognises
+ * the player by id and keeps its world state for the configured grace window.
  *
  * As on the host, sockets live on transport daemon threads; [poll] and [sendInput] do not block.
  * [awaitReady] and [awaitSnapshot] are orchestration helpers used by the demo and tests and are
- * the only members that sleep.
+ * the only members that sleep. Heartbeat time is wall-clock based because it supervises a socket,
+ * not the deterministic simulation; [clockMillis] is injectable for tests.
  */
 class NetworkClient private constructor(
     val playerId: String,
-    private val transport: FramedNetTransport,
-    private val session: NetSession,
+    private val spec: ConnectionSpec,
+    private val reconnectPolicy: ReconnectPolicy?,
+    private val heartbeat: HeartbeatOptions?,
+    private val clockMillis: () -> Long,
+    private var transport: FramedNetTransport,
+    private var session: NetSession,
 ) : AutoCloseable {
+    private data class Connection(
+        val transport: FramedNetTransport,
+        val session: NetSession,
+    )
+
     private val acknowledgementLog = mutableListOf<Long>()
     private val snapshotLog = ArrayDeque<Snapshot>()
+    private val reconnectLock = Any()
 
-    var latestSnapshot: Snapshot? = null
-        private set
+    @Volatile
+    private var reconnectThread: Thread? = null
 
+    @Volatile
+    private var pendingConnection: Result<Connection>? = null
+
+    @Volatile
+    private var reconnectPending: Boolean = false
+
+    @Volatile
+    private var lastInboundMillis: Long = clockMillis()
+
+    private var lastPingMillis: Long = lastInboundMillis
+
+    /** Last error observed by [poll] or [sendInput]. Cleared after a successful reconnect. */
+    @Volatile
     var lastError: Throwable? = null
         private set
 
-    /** True once the `serverWelcome` was processed. */
+    /** Last error that abandoned a connection, retained across a successful reconnect. */
+    @Volatile
+    var lastDisconnectError: Throwable? = null
+        private set
+
+    /** True once `serverWelcome` was processed. */
     var connected: Boolean = false
         private set
 
@@ -48,7 +84,30 @@ class NetworkClient private constructor(
     var ready: Boolean = false
         private set
 
+    /** True after [close] or after a bounded [ReconnectPolicy] exhausted its attempts. */
+    @Volatile
     var closed: Boolean = false
+        private set
+
+    /** Successful automatic reconnects since this client was created. */
+    @Volatile
+    var reconnectCount: Int = 0
+        private set
+
+    /** Increments every time a new transport/session pair replaces the previous one. */
+    @Volatile
+    var connectionEpoch: Int = 0
+        private set
+
+    /** Attempts made by the current reconnect worker; reset after a successful reconnect. */
+    @Volatile
+    var reconnectAttempts: Int = 0
+        private set
+
+    /** True while a transport failure is being retried. */
+    val reconnecting: Boolean get() = !closed && reconnectPending
+
+    var latestSnapshot: Snapshot? = null
         private set
 
     val sessionId: String get() = session.sessionId
@@ -64,27 +123,47 @@ class NetworkClient private constructor(
 
     /**
      * Polls all queued envelopes. Returns the number of events processed.
-     * Never blocks; call it from the owner thread.
+     * Never blocks; call it from the owner thread. When a reconnect worker has produced a new
+     * session, this installs it and drives the handshake on the following iterations.
      */
     fun poll(): Int {
         if (closed) return 0
+        installPendingConnection()
+        if (closed) return 0
+        if (reconnectPending) {
+            startReconnectIfNeeded()
+            return 0
+        }
+
+        superviseHeartbeat()
+        if (closed) return 0
+        if (reconnectPending) {
+            startReconnectIfNeeded()
+            return 0
+        }
+
         var processed = 0
-        while (true) {
+        while (!closed && !reconnectPending) {
             when (val received = session.receive()) {
                 is Result.Failure -> {
-                    lastError = received.error
-                    if ((received.error as? NetProtocolException)?.code == NetErrorCode.TRANSPORT_CLOSED) {
-                        closed = true
+                    if (isConnectionFailure(received.error)) {
+                        handleConnectionLost(received.error)
+                    } else {
+                        lastError = received.error
                     }
                     break
                 }
                 is Result.Success -> {
                     val event = received.value ?: break
                     processed += 1
-                    handleEvent(event)
+                    lastInboundMillis = clockMillis()
+                    if (!handleEvent(event)) break
                 }
             }
         }
+
+        if (!closed && !reconnectPending) sendHeartbeatIfDue()
+        if (!closed) startReconnectIfNeeded()
         return processed
     }
 
@@ -96,7 +175,11 @@ class NetworkClient private constructor(
         if (!ready) {
             return failure(NetErrorCode.HANDSHAKE_REQUIRED, "Client handshake is not complete")
         }
-        return session.sendInput(commands, session.tick)
+        val sent = session.sendInput(commands, session.tick)
+        if (sent is Result.Failure && isConnectionFailure(sent.error)) {
+            handleConnectionLost(sent.error)
+        }
+        return sent
     }
 
     /** Gracefully sends `disconnect`, waits for the writer, then closes the socket. */
@@ -119,7 +202,8 @@ class NetworkClient private constructor(
      * Polls until the handshake completes or [timeoutMillis] expires.
      *
      * For an in-process host, poll the host in the same loop or from another thread; a remote host
-     * advances independently.
+     * advances independently. A client with an active reconnect policy keeps polling while the
+     * helper waits, so it can become ready on a new session.
      */
     fun awaitReady(timeoutMillis: Long = 5_000L): Boolean {
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
@@ -146,7 +230,25 @@ class NetworkClient private constructor(
     override fun close() {
         if (closed) return
         closed = true
+        reconnectPending = false
+        val pending = synchronized(reconnectLock) {
+            reconnectThread?.interrupt()
+            val value = pendingConnection
+            pendingConnection = null
+            value
+        }
+        if (pending is Result.Success) pending.value.session.close()
         session.close()
+    }
+
+    /**
+     * Drops the current connection as if the socket failed. Test seam for reconnect coverage;
+     * production failures arrive through [poll] or [sendInput].
+     */
+    internal fun simulateTransportFailure() {
+        handleConnectionLost(
+            NetProtocolException(NetErrorCode.TRANSPORT_IO, "Simulated transport failure"),
+        )
     }
 
     /**
@@ -160,13 +262,53 @@ class NetworkClient private constructor(
         return transport.send(envelope)
     }
 
-    private fun handleEvent(event: NetEvent) {
+    private fun superviseHeartbeat() {
+        val options = heartbeat ?: return
+        if (!ready) return
+        val now = clockMillis()
+        val idle = now - lastInboundMillis
+        if (idle > options.timeoutMillis) {
+            handleConnectionLost(
+                NetProtocolException(
+                    NetErrorCode.HEARTBEAT_TIMEOUT,
+                    "No frame from the host for $idle ms (timeout ${options.timeoutMillis} ms)",
+                ),
+            )
+        }
+    }
+
+    private fun sendHeartbeatIfDue() {
+        val options = heartbeat ?: return
+        if (!ready) return
+        val now = clockMillis()
+        if (now - lastPingMillis < options.intervalMillis) return
+        lastPingMillis = now
+        when (val ping = session.sendPing(now)) {
+            is Result.Failure -> if (isConnectionFailure(ping.error)) {
+                handleConnectionLost(ping.error)
+            }
+            is Result.Success -> Unit
+        }
+    }
+
+    private fun handleEvent(event: NetEvent): Boolean {
         when (event) {
             is NetEvent.Connected -> {
                 connected = true
                 when (val sent = session.sendReady()) {
-                    is Result.Failure -> lastError = sent.error
-                    is Result.Success -> ready = true
+                    is Result.Failure -> {
+                        if (isConnectionFailure(sent.error)) {
+                            handleConnectionLost(sent.error)
+                            return false
+                        }
+                        lastError = sent.error
+                    }
+                    is Result.Success -> {
+                        ready = true
+                        val now = clockMillis()
+                        lastInboundMillis = now
+                        lastPingMillis = now
+                    }
                 }
             }
             is NetEvent.SnapshotReceived -> {
@@ -177,15 +319,17 @@ class NetworkClient private constructor(
                 syncTick(snapshot.tick)
             }
             is NetEvent.Acknowledged -> acknowledgementLog += event.sequence
+            is NetEvent.PingReceived,
+            is NetEvent.PongReceived,
+            -> Unit
             is NetEvent.Disconnected -> {
-                lastError = NetProtocolException(
-                    NetErrorCode.DISCONNECTED,
-                    "Host disconnected: ${event.reason}",
+                handleConnectionLost(
+                    NetProtocolException(
+                        NetErrorCode.DISCONNECTED,
+                        "Host disconnected: ${event.reason}",
+                    ),
                 )
-                connected = false
-                ready = false
-                closed = true
-                session.close()
+                return false
             }
             is NetEvent.Ready,
             is NetEvent.InputReceived,
@@ -194,6 +338,114 @@ class NetworkClient private constructor(
                     NetErrorCode.UNEXPECTED_MESSAGE,
                     "Client received a server-only event",
                 )
+            }
+        }
+        return true
+    }
+
+    private fun handleConnectionLost(error: Throwable) {
+        if (closed) return
+        lastError = error
+        lastDisconnectError = error
+        connected = false
+        ready = false
+        session.close()
+        val policy = reconnectPolicy
+        if (policy == null) {
+            closed = true
+            reconnectPending = false
+            return
+        }
+        reconnectPending = true
+        startReconnectIfNeeded()
+    }
+
+    private fun startReconnectIfNeeded() {
+        val policy = reconnectPolicy ?: return
+        if (closed || !reconnectPending) return
+        synchronized(reconnectLock) {
+            if (closed || !reconnectPending) return
+            if (pendingConnection != null || reconnectThread?.isAlive == true) return
+            reconnectAttempts = 0
+            val worker = Thread({ reconnectLoop(policy) }, RECONNECT_THREAD_NAME)
+            worker.isDaemon = true
+            reconnectThread = worker
+            worker.start()
+        }
+    }
+
+    private fun reconnectLoop(policy: ReconnectPolicy) {
+        var attempt = 0
+        var delay = policy.initialDelayMillis
+        while (!closed) {
+            if (delay > 0L) {
+                try {
+                    Thread.sleep(delay)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            }
+            if (closed) return
+            attempt += 1
+            reconnectAttempts = attempt
+            when (val opened = openConnection(spec, policy.connectTimeoutMillis)) {
+                is Result.Success -> {
+                    synchronized(reconnectLock) {
+                        if (closed) {
+                            opened.value.session.close()
+                        } else {
+                            pendingConnection = opened
+                        }
+                    }
+                    return
+                }
+                is Result.Failure -> {
+                    lastError = opened.error
+                    if (policy.maxAttempts > 0 && attempt >= policy.maxAttempts) {
+                        synchronized(reconnectLock) {
+                            if (!closed) pendingConnection = opened
+                        }
+                        return
+                    }
+                    delay = policy.nextDelay(delay)
+                }
+            }
+        }
+    }
+
+    private fun installPendingConnection() {
+        val pending = synchronized(reconnectLock) {
+            val next = pendingConnection ?: return
+            pendingConnection = null
+            reconnectThread = null
+            next
+        }
+        when (pending) {
+            is Result.Success -> {
+                session.close()
+                transport = pending.value.transport
+                session = pending.value.session
+                connected = false
+                ready = false
+                reconnectPending = false
+                reconnectAttempts = 0
+                reconnectCount += 1
+                connectionEpoch += 1
+                lastError = null
+                val now = clockMillis()
+                lastInboundMillis = now
+                lastPingMillis = now
+                // Sequences and ticks restart on the new session. Keep latestSnapshot for
+                // rendering continuity, but never replay old log entries into a fresh caller.
+                snapshotLog.clear()
+                acknowledgementLog.clear()
+            }
+            is Result.Failure -> {
+                lastError = pending.error
+                closed = true
+                reconnectPending = false
+                session.close()
             }
         }
     }
@@ -208,12 +460,34 @@ class NetworkClient private constructor(
         }
     }
 
+    private fun isConnectionFailure(error: Throwable): Boolean {
+        val code = (error as? NetProtocolException)?.code ?: return false
+        return code == NetErrorCode.TRANSPORT_CLOSED ||
+            code == NetErrorCode.TRANSPORT_IO ||
+            code == NetErrorCode.FRAME_TOO_LARGE ||
+            code == NetErrorCode.FRAME_TRUNCATED ||
+            code == NetErrorCode.DISCONNECTED ||
+            code == NetErrorCode.HEARTBEAT_TIMEOUT
+    }
+
     private fun failure(code: NetErrorCode, message: String): Result.Failure =
         Result.Failure(NetProtocolException(code, message))
+
+    private data class ConnectionSpec(
+        val playerId: String,
+        val host: String,
+        val port: Int,
+        val protocolVersion: Int,
+        val playerName: String,
+        val maxFrameBytes: Int,
+        val transportFactory: NetClientTransportFactory,
+        val sharedSecret: String?,
+    )
 
     companion object {
         private const val MAX_SNAPSHOT_HISTORY = 600
         private const val FLUSH_TIMEOUT_MILLIS = 500L
+        private const val RECONNECT_THREAD_NAME = "oncraft-net-client-reconnect"
 
         /**
          * Connects to `host:port`, sends `clientHello` and returns the un-ready client.
@@ -221,6 +495,11 @@ class NetworkClient private constructor(
          * [transportFactory] defaults to plaintext loopback TCP. Pass `TlsClientTransportFactory`
          * from `:net-tls` for an encrypted connection. [sharedSecret] is sent as the additive
          * `clientHello.authToken` field; `null` sends no token.
+         *
+         * [reconnect] `null` preserves the historical behaviour: a transport failure closes the
+         * client. A [ReconnectPolicy] enables background retries under the same [playerId].
+         * [heartbeat] `null` disables liveness probes; [HeartbeatOptions] sends pings and treats a
+         * silent host as a failed connection.
          */
         fun connect(
             playerId: String,
@@ -232,10 +511,29 @@ class NetworkClient private constructor(
             maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
             transportFactory: NetClientTransportFactory = PlaintextNetTransportFactory,
             sharedSecret: String? = null,
+            reconnect: ReconnectPolicy? = null,
+            heartbeat: HeartbeatOptions? = null,
+            clockMillis: () -> Long = System::currentTimeMillis,
         ): Result<NetworkClient> {
             if (playerId.isBlank()) {
                 return Result.Failure(
                     NetProtocolException(NetErrorCode.INVALID_FIELD, "playerId must not be blank"),
+                )
+            }
+            if (connectTimeoutMillis <= 0) {
+                return Result.Failure(
+                    NetProtocolException(
+                        NetErrorCode.INVALID_FIELD,
+                        "connectTimeoutMillis must be > 0, got $connectTimeoutMillis",
+                    ),
+                )
+            }
+            if (maxFrameBytes <= 0) {
+                return Result.Failure(
+                    NetProtocolException(
+                        NetErrorCode.INVALID_FIELD,
+                        "maxFrameBytes must be > 0, got $maxFrameBytes",
+                    ),
                 )
             }
             if (sharedSecret != null) {
@@ -244,12 +542,43 @@ class NetworkClient private constructor(
                     is Result.Success -> Unit
                 }
             }
+            val spec = ConnectionSpec(
+                playerId = playerId,
+                host = host,
+                port = port,
+                protocolVersion = protocolVersion,
+                playerName = playerName,
+                maxFrameBytes = maxFrameBytes,
+                transportFactory = transportFactory,
+                sharedSecret = sharedSecret,
+            )
+            val opened = openConnection(spec, connectTimeoutMillis)
+            return when (opened) {
+                is Result.Failure -> opened
+                is Result.Success -> Result.Success(
+                    NetworkClient(
+                        playerId = playerId,
+                        spec = spec,
+                        reconnectPolicy = reconnect,
+                        heartbeat = heartbeat,
+                        clockMillis = clockMillis,
+                        transport = opened.value.transport,
+                        session = opened.value.session,
+                    ),
+                )
+            }
+        }
+
+        private fun openConnection(
+            spec: ConnectionSpec,
+            connectTimeoutMillis: Int,
+        ): Result<Connection> {
             val transport = when (
-                val opened = transportFactory.connect(
-                    host = host,
-                    port = port,
+                val opened = spec.transportFactory.connect(
+                    host = spec.host,
+                    port = spec.port,
                     connectTimeoutMillis = connectTimeoutMillis,
-                    maxFrameBytes = maxFrameBytes,
+                    maxFrameBytes = spec.maxFrameBytes,
                 )
             ) {
                 is Result.Failure -> return opened
@@ -258,21 +587,19 @@ class NetworkClient private constructor(
             val session = NetSession(
                 transport = transport,
                 role = NetRole.CLIENT,
-                playerId = playerId,
-                protocolVersion = protocolVersion,
-                playerName = playerName,
+                playerId = spec.playerId,
+                protocolVersion = spec.protocolVersion,
+                playerName = spec.playerName,
                 baseSeed = 0L,
                 sessionIdPrefix = "client",
-                authToken = sharedSecret,
+                authToken = spec.sharedSecret,
             )
-            when (val hello = session.connect(protocolVersion)) {
-                is Result.Failure -> {
-                    transport.close()
-                    return hello
-                }
-                is Result.Success -> Unit
+            val hello = session.connect(spec.protocolVersion)
+            if (hello is Result.Failure) {
+                transport.close()
+                return hello
             }
-            return Result.Success(NetworkClient(playerId, transport, session))
+            return Result.Success(Connection(transport, session))
         }
     }
 }
