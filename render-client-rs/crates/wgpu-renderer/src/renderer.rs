@@ -45,7 +45,10 @@ use crate::render_graph::{
     RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc, TextureExtent,
 };
 use crate::scene::{self, SceneUniform};
-use crate::shadow::{CsmFrame, CsmSettings, ShadowRenderer};
+use crate::shadow::{
+    CascadeCasterStats, CsmFrame, CsmSettings, ShadowCasterCounts, ShadowRenderer,
+    SharedShadowCullingStats, CASCADE_COUNT,
+};
 use crate::skinning::{SkinnedFrame, SkinningRenderer};
 use crate::sky::{self, SkyUniform};
 use crate::ssao::SsaoRenderer;
@@ -348,6 +351,8 @@ pub struct WgpuRenderer {
     shared_shadow_casters: [usize; 3],
     /// Skinned draws appended after the three base caster families.
     shared_shadow_skinned_casters: usize,
+    /// Per-cascade/per-family caster culling counters for the shared map.
+    shared_shadow_culling: SharedShadowCullingStats,
     /// Opt-in atmosphere sky. The `sky` graph node dispatches it only when the
     /// terrain frame carries [`crate::AtmosphereSettings`].
     atmosphere: AtmosphereRenderer,
@@ -497,6 +502,7 @@ impl WgpuRenderer {
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
             shared_shadow_skinned_casters: 0,
+            shared_shadow_culling: SharedShadowCullingStats::default(),
             atmosphere,
             frame_graphs,
             timers,
@@ -660,6 +666,7 @@ impl WgpuRenderer {
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
             shared_shadow_skinned_casters: 0,
+            shared_shadow_culling: SharedShadowCullingStats::default(),
             atmosphere,
             frame_graphs,
             timers,
@@ -1613,6 +1620,17 @@ impl WgpuRenderer {
         self.shared_shadow_skinned_casters
     }
 
+    /// Per-cascade/per-family caster culling counters for the last shared CSM
+    /// frame. All zero when the shared mode is inactive.
+    ///
+    /// The existing [`Self::shared_shadow_casters`] diagnostics stay unchanged:
+    /// they still report how many casters each family owned before per-cascade
+    /// selection. This value reports how many were tested and encoded in every
+    /// cascade.
+    pub fn shared_shadow_culling_stats(&self) -> SharedShadowCullingStats {
+        self.shared_shadow_culling
+    }
+
     /// Whether the last prepared terrain frame selected the outdoor atmosphere
     /// sky/fog. Default frames and terrain frames without atmosphere report
     /// `false` and keep the space sky.
@@ -1647,7 +1665,8 @@ impl WgpuRenderer {
             csm.cascade_count,
             "oncraft-shared-shadow",
             |pass, cascade| {
-                self.pbr.encode_shadow_into(pass, self.shadow.pipeline());
+                self.pbr
+                    .encode_shadow_cascade_into(pass, self.shadow.pipeline(), cascade);
                 self.terrain
                     .encode_shared_casters_into(pass, cascade, &self.shadow);
                 // Appended after the three base families so the documented
@@ -2362,6 +2381,13 @@ impl WgpuRenderer {
         } else {
             self.pbr.clear();
         }
+        // Per-cascade PBR caster selection is a shared-CSM-only step. The
+        // default PBR shadow path keeps drawing its full batches, so nothing
+        // changes when no shared CSM is active.
+        if let Some(csm) = shared_csm.as_ref() {
+            self.pbr
+                .prepare_cascade_casters(&self.device, &self.queue, csm);
+        }
 
         // GPU skinning is fully additive: with no frame (or an empty one) the
         // prepared list is cleared and no pass is opened. The graph node is
@@ -2460,6 +2486,7 @@ impl WgpuRenderer {
         self.particles_drawn = self.particles.drawn();
 
         self.shared_shadow_active = shared_shadows;
+        let mut culling = SharedShadowCullingStats::default();
         if shared_shadows {
             self.shared_shadow_used = true;
             self.shared_shadow_casters = [
@@ -2468,10 +2495,33 @@ impl WgpuRenderer {
                 self.terrain.vegetation_casters(),
             ];
             self.shared_shadow_skinned_casters = self.skinning.shadow_caster_count() as usize;
+            if let Some(csm) = shared_csm.as_ref() {
+                let active = (csm.cascade_count as usize).min(CASCADE_COUNT);
+                let pbr_stats = self.pbr.shadow_cascade_stats();
+                let vegetation_stats = self.terrain.vegetation_shadow_cascade_stats();
+                // Terrain chunks follow the selected LOD list and skinned
+                // draws have no conservative palette bound, so both families
+                // are encoded into every active cascade.
+                let terrain_counts = ShadowCasterCounts::unculled(self.terrain.draw_count());
+                let skinned_counts =
+                    ShadowCasterCounts::unculled(self.skinning.shadow_caster_count() as usize);
+                culling.active_cascades = active as u32;
+                for cascade in 0..active {
+                    let stats = CascadeCasterStats {
+                        pbr: pbr_stats[cascade],
+                        terrain: terrain_counts,
+                        vegetation: vegetation_stats[cascade],
+                        skinned: skinned_counts,
+                    };
+                    culling.cascades[cascade] = stats;
+                    culling.totals.add(stats);
+                }
+            }
         } else {
             self.shared_shadow_casters = [0; 3];
             self.shared_shadow_skinned_casters = 0;
         }
+        self.shared_shadow_culling = culling;
 
         let mut encoder = self
             .device

@@ -1321,6 +1321,11 @@ impl SkinningRenderer {
     ///
     /// It is a no-op unless the last prepared frame was non-empty, had shadows
     /// enabled and received an active shared CSM.
+    ///
+    /// Every active cascade draws every prepared skinned draw. The palette
+    /// deformation is not bounded conservatively by this module, so skinned
+    /// casters stay out of the per-cascade culling and report
+    /// `input == visible, culled == 0` in the shared-CSM counters.
     pub(crate) fn encode_shadow_into(&self, pass: &mut wgpu::RenderPass<'_>) {
         if !self.shadow_active || self.draw_count == 0 {
             return;

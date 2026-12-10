@@ -44,7 +44,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 |---|---|
 | Render graph | Ordered nodes, transient/external resources, validation, GPU timestamp markers |
 | PBR | Cook–Torrance metallic/roughness, directional light, IBL, normal maps |
-| Shadows | 4-cascade CSM, shared map for PBR/terrain/vegetation, self-shadows |
+| Shadows | 4-cascade CSM, shared map for PBR/terrain/vegetation/skinned, per-cascade caster culling, self-shadows |
 | HDR | `Rgba16Float`, ACES tonemap, bloom, SSAO + blur/composite |
 | Terrain | 16 km world, LOD chunks, splat textures, normal maps, self-shadowing, fog |
 | Vegetation | Alpha-card grass, 4 natural variants, density, cell cache, LOD, CSM |

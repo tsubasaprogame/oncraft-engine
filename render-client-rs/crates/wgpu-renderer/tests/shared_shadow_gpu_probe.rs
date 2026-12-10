@@ -312,3 +312,140 @@ fn shared_csm_casts_props_terrain_and_vegetation_into_one_map() {
         "the default sRGB space path must stay byte-identical after shared CSM frames"
     );
 }
+
+/// PBR cubes spanning the whole CSM range. The extra draw is a caster one
+/// million metres away: it is outside every cascade light frustum and outside
+/// the colour camera, so culling must drop it from all four cascades while the
+/// rendered shadow image stays byte-identical.
+fn culling_pbr(frame: &CameraFrame, include_outside: bool) -> PbrFrame {
+    let mut draws = Vec::new();
+    for (index, offset) in [
+        Vec3::new(0.0, 2.0, -60.0),
+        Vec3::new(30.0, 2.0, -180.0),
+        Vec3::new(-40.0, 2.0, -320.0),
+        Vec3::new(10.0, 2.0, -700.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let world = Mat4::from_scale_rotation_translation(
+            Vec3::splat(5.0),
+            Quat::from_rotation_y(index as f32 * 0.3),
+            frame.eye + offset,
+        );
+        draws.push(PbrDraw::cube(
+            frame.render_model(world),
+            Material::new([0.65, 0.4, 0.2, 1.0], 0.0, 0.55, [0.0; 3]),
+        ));
+    }
+    if include_outside {
+        draws.push(PbrDraw::cube(
+            Mat4::from_scale_rotation_translation(
+                Vec3::splat(5.0),
+                Quat::IDENTITY,
+                Vec3::new(1_000_000.0, 0.0, 0.0),
+            ),
+            Material::new([0.2, 0.8, 0.4, 1.0], 0.0, 0.5, [0.0; 3]),
+        ));
+    }
+    PbrFrame::with_draws(light(), draws)
+}
+
+#[test]
+#[ignore]
+fn shared_csm_caster_culling_drops_outside_casters_without_pixel_changes() {
+    let mut renderer = match WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    ) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            eprintln!("skipping shared caster culling probe: no Vulkan adapter ({error})");
+            return;
+        }
+    };
+    let prepared = PreparedFrame::default();
+    let terrain = terrain();
+    let frame = camera(
+        Vec3::new(0.0, 24.0, 160.0),
+        Vec3::new(0.0, 20.0, 0.0),
+        2_000.0,
+    );
+    let scene_view = view(frame, 2.0);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(96)
+        .with_light(light())
+        .with_vegetation(grass());
+    let control = culling_pbr(&frame, false);
+    let with_outside = culling_pbr(&frame, true);
+
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &scene_view, &control, &terrain_frame)
+        .expect("control shared CSM frame");
+    let control_pixels = renderer.read_offscreen_rgba().expect("control readback").2;
+    let control_stats = renderer.shared_shadow_culling_stats();
+    assert!(control_stats.is_active());
+    assert_eq!(4, control_stats.active_cascades);
+    assert_eq!(4 * 4, control_stats.totals.pbr.input);
+    assert!(
+        control_stats.totals.pbr.culled > 0,
+        "the four in-range cubes must be culled from at least some cascades"
+    );
+    assert_eq!(
+        control_stats.totals.pbr.input,
+        control_stats.totals.pbr.visible + control_stats.totals.pbr.culled
+    );
+    assert_eq!(
+        control_stats.totals.vegetation.input,
+        control_stats.totals.vegetation.visible + control_stats.totals.vegetation.culled
+    );
+
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &scene_view, &with_outside, &terrain_frame)
+        .expect("shared CSM frame with an outside caster");
+    let outside_pixels = renderer
+        .read_offscreen_rgba()
+        .expect("outside-caster readback")
+        .2;
+    let outside_stats = renderer.shared_shadow_culling_stats();
+    let changed = changed_pixels(&control_pixels, &outside_pixels, 0);
+    println!(
+        "caster culling: pbr {:?} -> {:?}; changed {changed}/{TOTAL} pixels",
+        control_stats.totals.pbr, outside_stats.totals.pbr
+    );
+    assert_eq!(
+        0, changed,
+        "a caster outside every cascade must not change the shadowed image"
+    );
+    assert_eq!(
+        control_stats.totals.pbr.input + 4,
+        outside_stats.totals.pbr.input
+    );
+    assert_eq!(
+        control_stats.totals.pbr.visible,
+        outside_stats.totals.pbr.visible
+    );
+    assert_eq!(
+        control_stats.totals.pbr.culled + 4,
+        outside_stats.totals.pbr.culled
+    );
+    assert_eq!(
+        control_stats.totals.vegetation,
+        outside_stats.totals.vegetation
+    );
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    // Repeating the exact frame reproduces both pixels and counters.
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &scene_view, &with_outside, &terrain_frame)
+        .expect("repeated shared CSM frame");
+    let repeated_pixels = renderer.read_offscreen_rgba().expect("repeated readback").2;
+    assert_eq!(outside_pixels, repeated_pixels);
+    assert_eq!(outside_stats, renderer.shared_shadow_culling_stats());
+}
