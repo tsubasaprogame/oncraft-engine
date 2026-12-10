@@ -348,6 +348,47 @@ invalidated_handles }`; `unchanged` остаются жить. Удалённы�
 байтового учёта — ошибка, а битый PNG возвращает `GpuResidencyError`, не
 паникуя. Слой пока не подключён к основному frame graph рендерера.
 
+### 5.6 Caller-driven hot reload residency
+
+`ResidencyWatcher` связывает `PackWatcher` и `GpuAssetCache` без фонового
+потока: вызывающий код сам зовёт `poll(&mut cache, &mut store)`.
+
+```rust
+use oncraft_render_assets::{GpuAssetCache, ResidencyPollOutcome, ResidencyWatcher};
+
+let mut watcher = ResidencyWatcher::new(PackWatcher::new(path, interval));
+watcher.prime()?;
+let result = watcher.poll(&mut cache, &mut store)?;
+if let Some(swap) = result.outcome.swap() {
+    // swap.report + swap.retirement, result.cache
+} else if let Some(error) = result.outcome.error() {
+    eprintln!("candidate rejected: {error}");
+}
+```
+
+- `Unchanged` не делает upload/retirement; residency-статистика не меняется.
+- `Swapped` вызывает `retire(&SwapReport)`: затронутые ресурсы удаляются,
+  `unchanged` остаются resident; результат содержит `SwapReport` и
+  `Retirement` плюс снимок `ResidencyStats` после обработки. Живой lease
+  затронутого ресурса отзывается (`dropped_leases`), а физический drop
+  ресурса произойдёт после того, как вызывающий код отпустит свой `Resident`.
+- `Failed(SwapError)` сохраняет активный пак и все GPU-ресурсы; ошибка
+  watcher'а возвращается как есть. `Err(PackError)` (файл нельзя прочитать)
+  также считается неудачным poll'ом и не трогает residency.
+- `ResidencyWatchStats` детерминированно накапливает `polls`, `swaps`,
+  `unchanged_polls`, `failed_polls`, `retired_resources`, `retired_bytes`,
+  `retired_leases`, `invalidated_handles`, `last_report`, `last_retirement` и
+  `last_cache_stats`. `process_outcome` позволяет подставить синтетический
+  `WatchOutcome` (fake poll source) и получить те же счётчики.
+- `GpuAssetCache::poll_watcher(&mut store, &mut watcher)` — тот же один poll
+  без накопительной статистики watcher'а.
+- Инструмент `oncraft-asset-gpu` в `oncraft-render-assets` открывает пак и
+  печатает индекс (`kind`/размер/SHA-256), `--load <id>...` грузит ресурсы
+  через `GpuAssetCache`, `--watch`/`--poll N` выполняет ровно N ручных
+  poll'ов и печатает swap/retirement. Режим по умолчанию — `--once`; daemon'а,
+  sleep и фоновых потоков нет. Инструмент не является интеграцией с
+  рендерером.
+
 ## 6. Fixture
 
 `asset-pipeline/src/test/fixtures/asset-pack/` содержит manifest и cooked
@@ -384,9 +425,10 @@ residency-слой: texture и buffer, cache hit, release и retirement.
 - Watcher caller-driven и hash/metadata-based; ОС-нотификаций и фонового
   потока нет. `interval` не спит, его использует вызывающий код.
 - GPU residency реализован отдельным крейтом `oncraft-render-assets`
-  (leases, бюджет, LRU и retirement по `SwapReport`), но основной frame graph
+  (leases, бюджет, LRU и retirement по `SwapReport`). `ResidencyWatcher`
+  связывает его с caller-driven `PackWatcher`, но основной frame graph
   рендерера ещё не подписан на него: live-путь продолжает загружать ресурсы
-  напрямую.
+  напрямую. Инструмент `oncraft-asset-gpu` — только инспекция, не интеграция.
 - Нет weak-handle'ов и потокобезопасного registry: модель сильная, один поток
   владеет `&mut AssetStore`; `is_alive` — явная проверка. Новый пак,
   установленный другим потоком, вне модели.
@@ -395,6 +437,6 @@ residency-слой: texture и buffer, cache hit, release и retirement.
 - Kotlin reader по-прежнему возвращает `ByteArray` и ограничен `Int.MAX_VALUE`
   на payload; streaming — только в Rust-клиенте.
 
-Следующие практические шаги: подключить `oncraft-render-assets` к live-пути
-рендерера и retirement'у по watcher'у, затем KTX2/BC7 как новый importer и
-metadata.
+Следующие практические шаги: подключить `ResidencyWatcher` к live-пути
+рендерера (вызов poll из игрового цикла и обновление bind group/vertex
+buffers), затем KTX2/BC7 как новый importer и metadata.

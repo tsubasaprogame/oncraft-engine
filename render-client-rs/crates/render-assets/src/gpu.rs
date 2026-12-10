@@ -16,12 +16,15 @@
 use std::fmt;
 use std::io::Cursor;
 
-use oncraft_asset::{AssetHandle, AssetKind, AssetStore, StoreError, SwapReport};
+use oncraft_asset::{
+    AssetHandle, AssetKind, AssetStore, PackError, PackWatcher, StoreError, SwapReport,
+};
 use wgpu::{BufferUsages, TextureFormat, TextureUsages};
 
 use crate::manager::{
     ResidencyError, ResidencyKind, ResidencyManager, ResidencyStats, Resident, Retirement,
 };
+use crate::residency_watcher::{apply_outcome, ResidencyPollResult};
 
 /// Формат цветовых текстур по умолчанию.
 pub const COLOR_TEXTURE_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -287,6 +290,21 @@ impl GpuAssetCache {
     /// Удалить GPU-ресурсы, затронутые swap'ом пака.
     pub fn retire(&mut self, report: &SwapReport) -> Retirement {
         self.residency.retire(report)
+    }
+
+    /// Один caller-driven poll [`PackWatcher`]'а с немедленным retirement.
+    ///
+    /// `Unchanged` ничего не делает, `Swapped` удаляет затронутые ресурсы и
+    /// возвращает [`crate::ResidencySwap`], `Failed` сохраняет все ресурсы.
+    /// Накопительную статистику watcher'а ведёт
+    /// [`crate::ResidencyWatcher`]; этот метод — более простой вариант без неё.
+    pub fn poll_watcher(
+        &mut self,
+        store: &mut AssetStore,
+        watcher: &mut PackWatcher,
+    ) -> Result<ResidencyPollResult, PackError> {
+        let outcome = watcher.poll(store)?;
+        Ok(apply_outcome(self, outcome))
     }
 
     /// Освободить lease; последний release делает ресурс idle.
