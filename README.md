@@ -76,6 +76,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   wander with explicit state, separation/alignment/cohesion, circle obstacle
   avoidance, path following, weighted blending with force clamp and a fixed-step
   world. Complements `pathfinding` global routes.
+- `turn-scheduler` - deterministic turn/round scheduling for turn-based genres:
+  initiative order with stable ids, side alternation, interrupts, explicit
+  START/ACTION/END phases, action points, timed status effects, skip/delay/stun
+  and a monotonic event log. Scheduling only; no combat rules.
 
 ### Renderer (`render-client-rs`)
 
@@ -236,6 +240,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
 | `behavior-tree` | Deterministic tick-based NPC/agent decision trees with typed blackboard |
 | `steering` | Local steering, boids, obstacle avoidance and path following |
+| `turn-scheduler` | Deterministic initiative, rounds, phases, action points and timed effects |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |

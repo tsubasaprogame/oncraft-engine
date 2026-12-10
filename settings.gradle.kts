@@ -28,6 +28,10 @@ include(":ecs-core")
 // Pure Kotlin/JVM, depends on :core only; not an ECS and not a planner.
 include(":behavior-tree")
 
+// Deterministic turn/round scheduling for turn-based genres: initiative order,
+// interrupts, phases, action points and timed status entries. Depends on :core only.
+include(":turn-scheduler")
+
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
