@@ -3,10 +3,12 @@
 //! Boundaries:
 //! * presentation only — no simulation, bridge or render-contract changes;
 //! * the main window owns vehicle input and only gives up the `F1` toggle;
-//! * the inspector is a separate winit window because the renderer does not
-//!   expose its device/surface for an in-surface egui pass (see
+//! * the default inspector is an in-surface egui overlay drawn through the
+//!   renderer's narrow overlay hook; the old second winit window remains as an
+//!   explicit fallback when the inline pass cannot be created (see
 //!   `docs/DEBUG-UI.md`).
 
+mod inline;
 mod scene_watch;
 mod state;
 mod window;
@@ -16,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
-use winit::window::WindowId;
+use winit::window::{Window, WindowId};
 
 use crate::bridge::BridgeSummary;
 use oncraft_client_core::FrameTimings;
@@ -27,7 +29,19 @@ pub use state::{
 };
 pub use window::DebugData;
 
+use inline::{inline_format_supported, InlineOverlay};
 use scene_watch::SceneWatch;
+
+/// How the inspector is presented for this run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiMode {
+    /// Flag off, or a headless-style launch (`--hidden`) where no UI exists.
+    Disabled,
+    /// Composited into the main window through the renderer overlay hook.
+    Inline,
+    /// Separate inspector window; only used when the inline pass failed.
+    FallbackWindow,
+}
 
 /// Controller for the optional inspector. It exists even when the flag is off
 /// so the window app does not need conditionals around every event.
@@ -37,6 +51,12 @@ pub struct DebugUi {
     /// created, and F1 is a no-op.
     ui_possible: bool,
     state: DebugUiState,
+    /// In-surface overlay for the main window. `None` until the first frame or
+    /// after an inline setup failure.
+    inline: Option<InlineOverlay>,
+    /// Why the inline overlay was abandoned. `Some` selects the fallback
+    /// window; the text is logged once and shown nowhere else.
+    inline_error: Option<String>,
     window: Option<window::DebugWindow>,
     window_id: Option<WindowId>,
     data: DebugData,
@@ -51,6 +71,8 @@ impl DebugUi {
             enabled,
             ui_possible,
             state: DebugUiState::default(),
+            inline: None,
+            inline_error: None,
             window: None,
             window_id: None,
             data: DebugData::default(),
@@ -58,6 +80,26 @@ impl DebugUi {
             watch_error_path: None,
             create_error: None,
         }
+    }
+
+    /// Presentation mode for this run. Pure, so tests can cover it without a
+    /// GPU, a window or an event loop.
+    pub fn mode(&self) -> UiMode {
+        if !self.enabled || !self.ui_possible {
+            UiMode::Disabled
+        } else if self.inline_error.is_some() {
+            UiMode::FallbackWindow
+        } else {
+            UiMode::Inline
+        }
+    }
+
+    pub fn uses_inline(&self) -> bool {
+        self.mode() == UiMode::Inline
+    }
+
+    pub fn uses_fallback_window(&self) -> bool {
+        self.mode() == UiMode::FallbackWindow
     }
 
     /// Used by tests and by the window summary.
@@ -81,19 +123,23 @@ impl DebugUi {
         self.window_id == Some(window_id)
     }
 
-    /// Create the inspector window if it is wanted and not alive yet.
+    /// Create the fallback inspector window if it is wanted and not alive yet.
+    ///
+    /// In inline mode this is a no-op: the second window is only opened after
+    /// [`Self::failed_inline`] selected it.
     pub fn ensure_window(&mut self, event_loop: &ActiveEventLoop) {
-        if !self.enabled || !self.ui_possible || !self.state.visible || self.window.is_some() {
-            return;
-        }
-        if self.create_error.is_some() {
+        if !self.uses_fallback_window()
+            || !self.state.visible
+            || self.window.is_some()
+            || self.create_error.is_some()
+        {
             return;
         }
         match window::DebugWindow::new(event_loop) {
             Ok(window) => {
                 self.window_id = Some(window.window_id());
                 self.window = Some(window);
-                println!("debug-ui: inspector window opened");
+                println!("debug-ui: inspector window opened (inline overlay unavailable)");
             }
             Err(error) => {
                 eprintln!("debug-ui: {error}");
@@ -122,10 +168,14 @@ impl DebugUi {
         if let Some(window) = &self.window {
             window.set_visible(false);
         }
+        if let Some(inline) = self.inline.as_mut() {
+            inline.clear_frame();
+        }
     }
 
-    /// Event for the inspector window itself. Returns true when the event was
-    /// consumed by the debug UI and therefore cannot reach vehicle controls.
+    /// Event for the fallback inspector window itself. Returns true when the
+    /// event was consumed by the debug UI and therefore cannot reach vehicle
+    /// controls.
     pub fn handle_event(&mut self, event: &WindowEvent) -> bool {
         let Some(window) = self.window.as_mut() else {
             return false;
@@ -161,6 +211,102 @@ impl DebugUi {
             }
         }
         consumed
+    }
+
+    /// Run the egui UI for the main window and stage its paint for the
+    /// renderer overlay hook. Returns true when this frame has an overlay.
+    ///
+    /// Called once per frame before the renderer is borrowed. A zero-sized
+    /// (minimized) window produces no frame; a format the overlay pipeline
+    /// cannot target selects the fallback window instead of painting with
+    /// wrong colours.
+    pub fn prepare_inline(
+        &mut self,
+        window: &Window,
+        size: [u32; 2],
+        target_format: wgpu::TextureFormat,
+    ) -> bool {
+        if !self.enabled || !self.ui_possible || self.inline_error.is_some() {
+            return false;
+        }
+        if !inline_format_supported(target_format) {
+            self.failed_inline(format!(
+                "surface format {target_format:?} is not an 8-bit LDR target"
+            ));
+            return false;
+        }
+        if !self.state.visible {
+            if let Some(inline) = self.inline.as_mut() {
+                inline.clear_frame();
+            }
+            return false;
+        }
+        if self.inline.is_none() {
+            match InlineOverlay::new(window) {
+                Ok(inline) => self.inline = Some(inline),
+                Err(error) => {
+                    self.failed_inline(error);
+                    return false;
+                }
+            }
+        }
+        let Some(inline) = self.inline.as_mut() else {
+            return false;
+        };
+        inline.run(window, size, target_format, &mut self.state, &self.data);
+        true
+    }
+
+    /// Forward one main-window event to the inline overlay. Returns true when
+    /// egui consumed it or it was the un-consumed `Esc` hide; the window then
+    /// must not route it to vehicle/HUD input.
+    pub fn handle_inline_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
+        if !self.uses_inline() || !self.state.visible {
+            return false;
+        }
+        let Some(inline) = self.inline.as_mut() else {
+            return false;
+        };
+        if inline.on_window_event(window, event) {
+            return true;
+        }
+        if is_escape_event(event) {
+            self.hide();
+            return true;
+        }
+        false
+    }
+
+    /// The inline overlay is only borrowed by the frame path; it stays owned by
+    /// this controller.
+    pub(crate) fn inline_mut(&mut self) -> Option<&mut InlineOverlay> {
+        self.inline.as_mut()
+    }
+
+    pub fn inline_error(&self) -> Option<&str> {
+        self.inline_error.as_deref()
+    }
+
+    /// Called after the window reconfigured its surface (recoverable surface
+    /// error, device/surface replacement). The egui painter is rebuilt from the
+    /// next frame's device and target format.
+    pub fn reset_inline_gpu(&mut self) {
+        if let Some(inline) = self.inline.as_mut() {
+            inline.reset_painter();
+        }
+    }
+
+    /// Permanently move this run to the fallback window. The first reason is
+    /// kept so a repeated failure cannot hide the original cause.
+    pub fn failed_inline(&mut self, reason: String) {
+        if self.inline_error.is_some() {
+            return;
+        }
+        eprintln!(
+            "debug-ui: inline overlay unavailable: {reason}; falling back to the inspector window"
+        );
+        self.inline = None;
+        self.inline_error = Some(reason);
     }
 
     /// Feed the latest live values. Called once per frame from `about_to_wait`.
@@ -289,6 +435,18 @@ pub fn is_toggle_event(event: &WindowEvent) -> bool {
     }
 }
 
+/// `Esc` hides the inspector when egui did not consume the key.
+pub fn is_escape_event(event: &WindowEvent) -> bool {
+    match event {
+        WindowEvent::KeyboardInput { event, .. }
+            if event.state == winit::event::ElementState::Pressed && !event.repeat =>
+        {
+            window::physical_code(event).is_some_and(window::is_escape)
+        }
+        _ => false,
+    }
+}
+
 /// Guard used by tests to make sure the debug clock is monotonic even if the OS
 /// clock jumps backwards.
 pub fn elapsed(previous: Option<Instant>, now: Instant) -> Duration {
@@ -349,6 +507,43 @@ mod tests {
         assert_eq!(
             Duration::from_millis(5),
             elapsed(Some(now), now + Duration::from_millis(5))
+        );
+    }
+
+    #[test]
+    fn mode_is_inline_by_default_and_falls_back_only_after_a_failure() {
+        assert_eq!(UiMode::Disabled, DebugUi::new(false, true).mode());
+        assert_eq!(
+            UiMode::Disabled,
+            DebugUi::new(true, false).mode(),
+            "hidden launches never create a UI, inline or window"
+        );
+
+        let mut ui = DebugUi::new(true, true);
+        assert_eq!(UiMode::Inline, ui.mode());
+        assert!(ui.uses_inline());
+        assert!(!ui.uses_fallback_window());
+        assert!(ui.inline_error().is_none());
+
+        ui.failed_inline("surface format Rgba16Float is not an 8-bit LDR target".to_string());
+        assert_eq!(UiMode::FallbackWindow, ui.mode());
+        assert!(ui.uses_fallback_window());
+        assert!(ui.inline_error().unwrap().contains("Rgba16Float"));
+
+        // The first reason wins: a later failure must not overwrite it.
+        ui.failed_inline("second reason".to_string());
+        assert!(ui.inline_error().unwrap().contains("Rgba16Float"));
+    }
+
+    #[test]
+    fn hide_also_drops_the_staged_inline_frame() {
+        let mut ui = DebugUi::new(true, true);
+        ui.hide();
+        assert!(!ui.state().visible);
+        assert!(ui.inline_mut().is_none(), "nothing was staged in a test");
+        assert!(
+            ui.uses_inline(),
+            "hiding does not change the presentation mode"
         );
     }
 }

@@ -1,12 +1,18 @@
 # Native debug UI (`--debug-ui`)
 
-`oncraft-native` can open an optional egui inspector next to the renderer. It is
-off by default; the normal `play-native.bat`, `-SmokeTest`, headless client,
-`--presentation`, `--race` and `--net-input` paths are unchanged.
+`oncraft-native` can show an optional egui inspector. It is off by default; the
+normal `play-native.bat`, `-SmokeTest`, headless client, `--presentation`,
+`--race` and `--net-input` paths are unchanged.
 
 The inspector is presentation-only. It reads the snapshot, frame timings and
 connection state that the window already owns, and it never calls the bridge,
 the simulation or a render-command mutator.
+
+By default the inspector is **composited into the main wgpu window**: egui runs
+on the main window's event loop and its draw commands are recorded into the
+renderer's own frame through a narrow overlay hook, on the same device, queue
+and swapchain. The older second-window presenter is kept as a fallback, not as
+the default.
 
 ## Enabling it
 
@@ -19,7 +25,7 @@ render-client-rs\target\release\oncraft-native.exe --window --net-input --debug-
 
 | Flag | Meaning |
 |---|---|
-| `--debug-ui` | Open the inspector when the window starts. Requires `--window`. |
+| `--debug-ui` | Show the inline inspector when the window starts. Requires `--window`. |
 | `--hidden` | With `--demo`, no main window is shown; the inspector is skipped too. |
 | `--connect-seconds N` | Still bounds the run, including the inspector. |
 
@@ -29,16 +35,121 @@ destruction), because it only reads the decoded `SnapshotState` and the public
 (`--debug-ui` without `--window`), matching the existing rule that window-only
 flags are not silently ignored.
 
+## Renderer overlay hook
+
+The only renderer addition is one opt-in callback on `oncraft-wgpu-renderer`:
+
+```rust
+pub struct OverlayTarget<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    pub target: &'a wgpu::TextureView, // final LDR frame-color
+    pub format: wgpu::TextureFormat,   // format of `target`
+    pub width: u32,
+    pub height: u32,
+}
+
+pub type OverlayCallback<'a> = &'a mut dyn FnMut(OverlayTarget<'_>);
+
+impl WgpuRenderer {
+    pub fn render_with_presentation_and_pbr_and_skinned_and_overlay(
+        &mut self,
+        /* the same arguments as render_with_presentation_and_pbr_and_skinned */
+        overlay: Option<OverlayCallback<'_>>,
+    ) -> Result<FrameTimings, RenderError>;
+}
+```
+
+Contract:
+
+- the callback runs **after** every scene pass and after the whole post chain
+  (SSAO, bloom, tonemap, TAA, FXAA and the glyph HUD), and **before** the single
+  `Queue::submit` of the frame;
+- it receives only the device, queue, encoder, final colour target, its format
+  and extent. There is no depth view, no swapchain, no history target and no
+  mutable renderer state, so it cannot change what the frame already encoded;
+- it may open its own render pass on `target` with `LoadOp::Load`
+  (`Load`/`Store` keeps the tonemapped scene). It must not submit the encoder,
+  present the surface, or bind a depth attachment;
+- `None` reproduces the previous call exactly: no callback, no extra pass, no
+  extra GPU resource, identical command buffer and pixels. This is covered by
+  `crates/wgpu-renderer/tests/overlay_hook_noop.rs`, including a pixel compare
+  between a frame without a hook and a frame with an empty overlay pass;
+- `WgpuRenderer::target_format()` exposes the final target format so a caller
+  can validate support before building a pipeline.
+
+The native side keeps the egui painter (`egui-wgpu::Renderer`) private to
+`debug_ui/inline.rs` and builds it lazily on the first callback from the
+`device`/`format` the hook supplies. Nothing else in the renderer is exposed.
+
 ## Hotkeys
 
 | Input | Action |
 |---|---|
-| `F1` | Toggle the inspector from the main window, or hide it from the inspector. |
-| `Esc` | Hide the inspector when the inspector has focus and egui did not consume the key. |
+| `F1` | Toggle the inline inspector (or the fallback window) from the main window. |
+| `Esc` | Hide the inspector when egui did not consume the key. |
 | `×` / `Clear overlay` | Hide the inspector and forget the opened file. |
 
 `F1` is the only key the main window gives up. Space, `W`/`S`/`A`/`D`, mouse,
 wheel and every HUD key still follow the normal layout.
+
+## Event routing
+
+Inline mode uses the main window's event stream:
+
+1. `F1` is checked first and toggles the inspector.
+2. While the inspector is visible, every other event is passed to
+   `egui-winit`. When egui reports the event as consumed (pointer over a panel,
+   text field focus, scroll inside the panel), it stops there and does not reach
+   the vehicle/HUD path.
+3. Unconsumed events continue exactly as before, so driving, camera orbit,
+   wheel zoom and HUD clicks are unaffected when the pointer is outside the
+   panel.
+4. `Esc` is handled after egui, so it hides the inspector unless a widget
+   consumed it.
+
+There is no code path that forwards inspector events to `SET_VEHICLE_INPUT` or
+to the space HUD. In fallback mode the inspector has its own window and its own
+event stream; the old behaviour (F1 in the main window, focus follows the
+clicked window) still applies.
+
+## Inline overlay and fallback
+
+Sequence per frame:
+
+```text
+about_to_wait          run watcher, request redraw
+draw
+  debug.prepare_inline  egui raw input -> run_ui -> tessellate (no GPU)
+  renderer frame        scene -> post -> glyph HUD -> overlay hook -> submit
+  overlay.paint         update textures/buffers, encode egui pass on frame-color
+  present
+```
+
+* **Resize**: the overlay reads the renderer's current extent every frame and
+  feeds `size_in_pixels` to `egui-wgpu`; the winit event still reaches
+  `egui-winit` so pointer mapping stays correct.
+* **Scale factor**: `pixels_per_point` is taken from the window and applied to
+  the egui context before raw input is produced.
+* **Minimized / zero size**: no frame is staged and no zero-width pass is
+  encoded.
+* **Device loss / surface reconfigure**: the renderer returns the existing
+  recoverable errors (`is_surface_recoverable`, `Occluded`, `SurfaceTimeout`,
+  `ZeroSize`), the window reconfigures the surface as before, and the next hook
+  call paints normally. The egui painter is dropped on every successful
+  surface reconfigure and rebuilt lazily from the new device/format, so it never
+  keeps pipelines or textures from a lost attachment. A non-recoverable render
+  error still terminates the window, exactly as without the inspector.
+* **Fallback**: if the inline pass cannot be used — currently when the final
+  target is not an 8-bit LDR format, or the egui/winit state cannot be created —
+  `DebugUi::failed_inline` logs the reason once and the controller moves to
+  `UiMode::FallbackWindow`. The next tick opens the existing second inspector
+  window. The flag, panels, hot reload and hotkeys are unchanged in that mode.
+
+The panes, widgets and data are shared by both presenters
+(`debug_ui/window.rs` draws them), so a fallback run looks and behaves like an
+inline run apart from the window it lives in.
 
 ## Panels
 
@@ -76,21 +187,6 @@ Missing timestamps are shown as `n/a (no timestamps)`, not as a fake `0 ms`.
 - panel visibility checkboxes;
 - watch status for the opened file.
 
-## Event routing
-
-The inspector has its own winit window. The main window keeps receiving its own
-keyboard, mouse and wheel events exactly as before, except `F1`, which is
-checked before the gameplay layout. The inspector's events are passed to
-`egui-winit`; when egui reports the event as consumed, it stops there. There is
-no code path that forwards inspector events to `SET_VEHICLE_INPUT` or to the
-space HUD.
-
-The inspector is created without taking focus, so opening it with `F1` does not
-interrupt driving. Clicking the inspector moves OS focus to it; the main window
-then receives no keys until focus returns. That is normal window focus, not the
-debug UI stealing individual vehicle keys. Click the main window (or press `F1`
-there) to continue driving.
-
 ## Hot reload
 
 `Open scene JSON…` parses the first non-empty line with the regular
@@ -109,33 +205,26 @@ JSON file leaves the previous inspected copy in place and shows the parse error.
 
 `notify` is released under CC0-1.0 (public domain), not MIT/Apache-2.0 as
 sometimes assumed; CC0 is more permissive. `egui`, `egui-wgpu`, `egui-winit` and
-`rfd` are MIT/Apache-2.0.
+`rfd` are MIT/Apache-2.0. No new dependency was added for the inline pass.
 
 ## Render toggles
 
 The inspector does not change FXAA, TAA, particles, CSM, vegetation or culling
 at runtime. The public `oncraft-wgpu-renderer` API exposes counters and support
 flags but no safe runtime setters, and this change deliberately does not alter
-the renderer contract. The panel reports the values that were actually
+the render contract. The panel reports the values that were actually
 rendered. Turning these features on remains a launch/build option.
 
-## Window composition limitation
+## Limitations
 
-This work stayed inside `render-client-rs/crates/native`; the renderer sources
-were not changed. `WgpuRenderer` owns its `wgpu::Device`, `Queue` and surface
-privately and exposes no accessor, so an egui render pass cannot be appended to
-the renderer's surface without changing that crate. The inspector therefore
-runs in a second winit window with its own `egui-wgpu` surface and draws the
-same live values. It is an inspector window, not an in-surface overlay.
-
-If the renderer later grows a supported overlay hook, the state/formatting half
-of this module can be reused unchanged; only `debug_ui/window.rs` needs to be
-replaced with an in-surface pass.
-
-## Other limitations
-
-- The inspector creates a second wgpu instance/device. It needs a working
-  adapter of its own and may choose a different adapter than the main renderer.
+- The inline overlay draws last, over the game HUD. It is a single overlay
+  layer: it cannot sit between HUD elements, and panel transparency shows the
+  tonemapped frame (no depth-aware composition).
+- The overlay pass is not included in the per-pass GPU timings; its cost is
+  visible in the total frame time only.
+- The fallback window is still a separate `wgpu` instance/device and may pick a
+  different adapter than the main renderer. It is only used after an inline
+  failure.
 - `--debug-ui` with `--hidden` is accepted but creates no visible UI; this keeps
   automatic hidden-demo runs unchanged.
 - The benchmark path is not debug-UI aware: do not combine `--debug-ui` with
@@ -149,27 +238,30 @@ replaced with an in-surface pass.
 ## Screenshots
 
 For a reproducible inspector screenshot, run the bundled demo and capture the
-area with the OS tool:
+main window with the OS tool:
 
 ```bat
 render-client-rs\target\release\oncraft-native.exe --window --demo --debug-ui --connect-seconds 20
 ```
 
-Then use `Win+Shift+S` (or the GPU vendor capture tool) to capture the inspector
-and the scene. The frame/GPU values are live, so two runs on WARP and on a
-hardware adapter will differ; record the backend/adapter line shown in the
-Performance panel with any screenshot.
+Then use `Win+Shift+S` (or the GPU vendor capture tool) to capture the window.
+The frame/GPU values are live, so two runs on WARP and on a hardware adapter
+will differ; record the backend/adapter line shown in the Performance panel with
+any screenshot.
 
 ## Verification
 
 ```bat
 cd render-client-rs
-cargo test -p oncraft-native
+cargo test -p oncraft-wgpu-renderer -p oncraft-native
 cargo fmt --check
-cargo clippy -p oncraft-native --all-targets --no-deps -- -D warnings
+cargo clippy -p oncraft-wgpu-renderer -p oncraft-native --all-targets --no-deps -- -D warnings
 ```
 
-Unit tests cover CLI parsing (`--debug-ui` default/conflict/help), panel toggles,
-frame-metric formatting, snapshot rows, connection labels, scene parsing,
-reload counting and watch event matching. No test creates a GPU device or a
-window.
+Unit tests cover CLI parsing (`--debug-ui` default/conflict/help), panel
+toggles, frame-metric formatting, snapshot rows, connection labels, scene
+parsing, reload counting, watch event matching, the inline/fallback mode
+decision, and the LDR-format support check. The renderer NOOP test
+`overlay_hook_noop.rs` proves the hook runs exactly once per frame when set,
+never when `None`, can encode an empty `Load`/`Store` pass, and leaves the frame
+pixels identical. No test creates a GPU device or a window.

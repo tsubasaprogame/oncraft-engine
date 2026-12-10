@@ -114,7 +114,7 @@ pub use render_graph::{
     GraphError, NodeId, PlannedNode, RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc,
     ResourceId, ResourceKind, ResourceLifetime, ResourceLifetimeSpan, TextureExtent,
 };
-pub use renderer::{RenderLifecycle, WgpuRenderer};
+pub use renderer::{OverlayCallback, OverlayTarget, RenderLifecycle, WgpuRenderer};
 pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
 pub use shadow::{
     cull_casters_by, cull_casters_in_cascade, practical_splits, CascadeCasterStats,

@@ -1,11 +1,14 @@
-//! The egui window that renders the debug panels.
+//! Panels and the second-window fallback presenter.
 //!
-//! The renderer owns its own device, queue and surface and does not expose them,
-//! and the native crate is not allowed to change `oncraft-wgpu-renderer`.
-//! The inspector therefore runs in a second, non-focus-stealing winit window
-//! with its own `egui-wgpu` surface. It shows the same live values, while the
-//! main window keeps the vehicle input. See `docs/DEBUG-UI.md` for the
-//! trade-off.
+//! The default inspector is composited into the main window by
+//! `debug_ui/inline.rs`; this module owns the shared panel drawing plus the
+//! fallback `DebugWindow` used only when the inline pass cannot be created.
+//! Both presenters read the same [`DebugData`] and mutate the same
+//! [`super::DebugUiState`], so hot reload, panel toggles and the file dialog
+//! behave identically in either mode.
+//!
+//! The fallback keeps its own winit window with its own `egui-wgpu` surface and
+//! device. See `docs/DEBUG-UI.md` for the trade-off.
 
 use std::sync::Arc;
 
@@ -171,7 +174,7 @@ impl DebugWindow {
     }
 }
 
-fn configure_style(context: &Context) {
+pub(crate) fn configure_style(context: &Context) {
     context.set_theme(egui::ThemePreference::Dark);
     context.style_mut_of(egui::Theme::Dark, |style| {
         style.visuals = egui::Visuals::dark();
@@ -180,7 +183,7 @@ fn configure_style(context: &Context) {
     });
 }
 
-fn draw_panels(root: &mut Ui, ui_state: &mut super::DebugUiState, data: &DebugData) {
+pub(crate) fn draw_panels(root: &mut Ui, ui_state: &mut super::DebugUiState, data: &DebugData) {
     Panel::left("oncraft_debug_panel")
         .resizable(true)
         .default_size(400.0)

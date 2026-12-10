@@ -64,6 +64,38 @@ use crate::water::WaterSceneColor;
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// What an inline overlay callback receives for one frame.
+///
+/// The callback is the only access an overlay gets to renderer-owned GPU
+/// objects: one device, one queue, the frame encoder, the final colour target
+/// and its extent. There is no depth view, no swapchain and no mutable
+/// renderer state, so an overlay cannot change what the frame already encoded.
+///
+/// The callback runs after every scene pass and after the whole post chain
+/// (tonemap, TAA, FXAA, HUD overlay), immediately before the single
+/// `Queue::submit` of the frame. It may open its own render pass on `target`
+/// with `LoadOp::Load`; it must not submit the encoder or present the surface.
+#[derive(Debug)]
+pub struct OverlayTarget<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    /// Final LDR colour target of the frame (`frame-color`), already containing
+    /// the tonemapped scene and the glyph HUD.
+    pub target: &'a wgpu::TextureView,
+    /// Format of `target` (surface format or `Rgba8UnormSrgb` headless), so an
+    /// overlay pipeline can be built without guessing from the view.
+    pub format: wgpu::TextureFormat,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Narrow callback type for [`WgpuRenderer::render_with_presentation_and_pbr_and_skinned_and_overlay`].
+///
+/// `FnMut` because a caller such as an immediate-mode UI keeps its painter
+/// state between frames. The reference itself is borrowed for one frame only.
+pub type OverlayCallback<'a> = &'a mut dyn FnMut(OverlayTarget<'_>);
 const INITIAL_INSTANCE_CAPACITY: usize = 64;
 const INITIAL_BODY_CAPACITY: usize = 64;
 const MAX_FRAMES_IN_FLIGHT: u32 = 3;
@@ -763,6 +795,18 @@ impl WgpuRenderer {
         self.lifecycle.size()
     }
 
+    /// Format of the final colour target (`frame-color`).
+    ///
+    /// This is the surface format when the renderer owns a window, or
+    /// `Rgba8UnormSrgb` for the headless/offscreen target. An inline overlay
+    /// pipeline must be built for exactly this format.
+    pub fn target_format(&self) -> wgpu::TextureFormat {
+        match &self.target {
+            RenderTarget::Surface { config, .. } => config.format,
+            RenderTarget::Offscreen { texture } => texture.format(),
+        }
+    }
+
     pub fn frame_index(&self) -> u64 {
         self.lifecycle.frame_index()
     }
@@ -996,6 +1040,7 @@ impl WgpuRenderer {
             Some(post),
             FrameOptions::default(),
             skinned,
+            None,
         )
     }
 
@@ -1022,6 +1067,7 @@ impl WgpuRenderer {
             Some(post),
             options,
             skinned,
+            None,
         )
     }
 
@@ -1046,6 +1092,7 @@ impl WgpuRenderer {
             None,
             FrameOptions::default(),
             skinned,
+            None,
         )
     }
 
@@ -1074,6 +1121,7 @@ impl WgpuRenderer {
             None,
             options,
             skinned,
+            None,
         )
     }
 
@@ -1099,6 +1147,39 @@ impl WgpuRenderer {
             None,
             FrameOptions::default(),
             skinned,
+            None,
+        )
+    }
+
+    /// Same frame as [`Self::render_with_presentation_and_pbr_and_skinned`],
+    /// plus one optional inline overlay callback.
+    ///
+    /// The callback is invoked at most once per frame, after all scene passes
+    /// and after tonemap/TAA/FXAA/HUD, right before the only `Queue::submit`.
+    /// `None` selects the exact previous path: no callback, no extra pass and
+    /// no additional GPU resource. The callback receives only
+    /// [`OverlayTarget`] (device, queue, encoder, final target, extent) and
+    /// cannot touch depth, shadow, history or pipeline state of later frames.
+    pub fn render_with_presentation_and_pbr_and_skinned_and_overlay<'a>(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        skinned: Option<&SkinnedFrame>,
+        overlay: Option<OverlayCallback<'a>>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            presentation,
+            pbr,
+            None,
+            None,
+            None,
+            FrameOptions::default(),
+            skinned,
+            overlay,
         )
     }
 
@@ -1950,11 +2031,13 @@ impl WgpuRenderer {
             hdr,
             options,
             None,
+            None,
         )
     }
 
     /// Общий путь исполнения кадра с opt-in скиннингом. `skinned = None`
-    /// сохраняет прежний план и картинку.
+    /// сохраняет прежний план и картинку. `overlay = None` не добавляет ни
+    /// одного прохода и не меняет картинку.
     #[allow(clippy::too_many_arguments)]
     fn render_frame_with_particles_and_skinned(
         &mut self,
@@ -1967,6 +2050,7 @@ impl WgpuRenderer {
         hdr: Option<HdrPostSettings>,
         options: FrameOptions,
         skinned: Option<&SkinnedFrame>,
+        overlay: Option<OverlayCallback<'_>>,
     ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
         self.fxaa_pixels = 0;
@@ -3048,6 +3132,22 @@ impl WgpuRenderer {
                 encoder.write_timestamp(query_set, base + timing_labels.len() as u32 * 2 + 1);
                 timing_labels.push(node.name().to_string());
             }
+        }
+        // Inline overlay hook: after every scene pass and the whole post chain,
+        // on the final LDR target, before the only submit of the frame. `None`
+        // records nothing and leaves the command buffer identical to the
+        // pre-hook path.
+        if let Some(callback) = overlay {
+            let [width, height] = self.lifecycle.size();
+            callback(OverlayTarget {
+                device: &self.device,
+                queue: &self.queue,
+                encoder: &mut encoder,
+                target: &color_view,
+                format: self.color_format,
+                width,
+                height,
+            });
         }
         let timing_slot = match self.timers.as_mut() {
             Some(timers) => timers.encode_resolve(&mut encoder, timing_labels),

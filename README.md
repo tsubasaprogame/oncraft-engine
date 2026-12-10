@@ -190,6 +190,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
 | Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
 | Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers; one-shot or persistent `--session` protocol |
+| Debug UI | Opt-in egui inspector composited in the main wgpu window via a narrow overlay hook: FPS/GPU stats, snapshot/connection panels, file picker/hot reload; second-window fallback |
 
 ### Physics
 
