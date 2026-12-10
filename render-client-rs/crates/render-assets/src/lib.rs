@@ -29,18 +29,29 @@
 //! `oncraft-asset-gpu` печатает индекс пака и умеет загружать выбранные id и
 //! выполнять ручные poll'ы.
 //!
+//! `TEXTURE` payload'ы определяются по магии: PNG идёт в RGBA8-декодер, KTX2
+//! разбирается [`ktx2::parse_ktx2`] и загружается как есть (RGBA8/BC7/BC5/BC3/
+//! BC4/BC6H). Сжатые форматы требуют `wgpu::Features::TEXTURE_COMPRESSION_BC`;
+//! runtime-энкодера и transcode'а нет. Ограничения и CLI описаны в
+//! `docs/KTX2.md`.
+//!
 //! Спецификация контейнера — `docs/ASSET-PACK.md`; слой residency описан в
 //! разделах 5.5–5.6.
 
 #![forbid(unsafe_code)]
 
 pub mod gpu;
+pub mod ktx2;
 pub mod manager;
 pub mod residency_watcher;
 
 pub use gpu::{
-    decode_rgba8_png, DecodedTexture, GpuAsset, GpuAssetCache, GpuBuffer, GpuResidencyError,
-    GpuTexture, COLOR_TEXTURE_FORMAT,
+    decode_rgba8_png, decode_texture_payload, ktx2_texture_to_decoded, DecodedTexture, GpuAsset,
+    GpuAssetCache, GpuBuffer, GpuResidencyError, GpuTexture, TextureMip, COLOR_TEXTURE_FORMAT,
+};
+pub use ktx2::{
+    is_ktx2, parse_ktx2, Ktx2Error, Ktx2Format, Ktx2Level, Ktx2Texture, KTX2_HEADER_SIZE,
+    KTX2_IDENTIFIER, KTX2_LEVEL_INDEX_ENTRY_SIZE, KTX2_MAX_LEVELS,
 };
 pub use manager::{
     ResidencyError, ResidencyKind, ResidencyManager, ResidencyStats, Resident, Retirement,

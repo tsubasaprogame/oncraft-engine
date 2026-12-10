@@ -231,10 +231,12 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   atomic pack hot reload and a caller-driven watcher.
 - `oncraft-render-assets` (Rust) - deterministic GPU residency over
   `AssetStore`: generation-aware leases, byte budget with LRU eviction, PNG to
-  `Rgba8UnormSrgb` texture upload, model/raw buffers and retirement of changed
-  or removed pack entries through `SwapReport`. A caller-driven
-  `ResidencyWatcher` couples `PackWatcher` polling to GPU retirement, and the
-  `oncraft-asset-gpu` CLI lists, uploads and polls OCPK packs headlessly.
+  `Rgba8UnormSrgb` texture upload, KTX2 parsing/upload (RGBA8, BC7, BC5, BC3,
+  BC4, BC6H; mips/layers/cubemaps; BC feature-gated), model/raw buffers and
+  retirement of changed or removed pack entries through `SwapReport`. A
+  caller-driven `ResidencyWatcher` couples `PackWatcher` polling to GPU
+  retirement, and the `oncraft-asset-gpu` CLI lists, uploads and polls OCPK
+  packs headlessly.
 - Kotlin writer + Rust reader share committed cross-language fixtures.
 
 ### Scene and prefab authoring
@@ -572,6 +574,7 @@ Rust client remain separate processes.
 - [docs/DESTRUCTION-DEMO.md](docs/DESTRUCTION-DEMO.md) - visible breakable-assembly demo.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) - OCPK cell adapter and CLI.
 - [docs/RENDER-STREAMING.md](docs/RENDER-STREAMING.md) - Rust cell streaming and GPU leases.
+- [docs/KTX2.md](docs/KTX2.md) - KTX2 formats, upload and feature gating.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md) - networking and prediction.
