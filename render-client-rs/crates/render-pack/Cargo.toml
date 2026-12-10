@@ -1,0 +1,15 @@
+[package]
+name = "oncraft-render-pack"
+description = "Deterministic OCPK v1 asset pack writer for cooked OnCraft render assets"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "oncraft_render_pack"
+path = "src/lib.rs"
+
+[dependencies]
+# Reuse the reader's constants, AssetKind and SHA-256 so writer and reader can
+# never disagree about the v1 layout or digest algorithm.
+oncraft-asset = { path = "../oncraft-asset" }

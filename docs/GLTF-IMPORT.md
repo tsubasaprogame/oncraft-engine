@@ -7,6 +7,7 @@ and no wall clock in the output.
 
 - Rust crate: `render-client-rs/crates/render-import` (`oncraft-render-import`).
 - CLI: `oncraft-gltf-import`.
+- OCPK writer: `render-client-rs/crates/render-pack` (`oncraft-render-pack`).
 - Schema: `ImportedScene` v1, `format = "oncraft.gltf"`, `version = 1`.
 - Tests: `cargo test -p oncraft-render-import`.
 - Related formats: [ASSET-PACK.md](ASSET-PACK.md) (OCPK transport) and
@@ -105,17 +106,22 @@ maximum value.
 ```text
 oncraft-gltf-import --in model.glb --out imported.json --lods 3 \
     [--no-optimize] [--max-texture 4096] [--lod-ratio 0.5] [--help]
+oncraft-gltf-import --in model.glb --ocpk assets.ocpk [--lods 3]
 ```
 
 | Option | Meaning |
 |---|---|
 | `--in <PATH>` | Input `.gltf` or `.glb` |
 | `--out <PATH>` | Output JSON; texture blobs go to `<dir>/textures/` |
+| `--ocpk <PATH>` | Pack the same JSON and texture blobs into OCPK v1 |
 | `--lods <N>` | Total LOD levels including level 0 (1..8, default 1) |
 | `--lod-ratio <R>` | Triangle ratio per successive level (default 0.5) |
 | `--no-optimize` | Skip vertex-cache/fetch optimization on the base mesh |
 | `--max-texture <N>` | Override the maximum texture dimension |
 | `-h`, `--help` | Print usage |
+
+At least one of `--out` or `--ocpk` is required; both may be used together. With
+`--ocpk` alone no JSON or `textures/` directory is written next to the model.
 
 Exit codes:
 
@@ -128,7 +134,8 @@ Exit codes:
 
 On success the CLI prints the JSON SHA-256, node/mesh/primitive counts, source
 and optimized vertex/triangle counts, LOD triangle totals, and every written
-blob with its SHA-256 and length.
+blob with its SHA-256 and length. With `--ocpk` it also prints:
+`pack <path> sha256=<hex> bytes=<size> entries=<count>`.
 
 Example output tree:
 
@@ -223,13 +230,47 @@ This includes `KHR_draco_mesh_compression` and `EXT_meshopt_compression`: the
 importer neither decompresses Draco nor decodes meshopt-compressed glTF
 buffers, so it fails loudly instead of producing wrong geometry.
 
-## 9. Limitations and next steps
+## 9. Cook to OCPK (import → pack)
+
+`--ocpk <PATH>` cooks the in-memory import result into an OCPK v1 pack through
+`oncraft-render-pack`. The scene JSON payload is byte-identical to the `--out`
+file, including the trailing newline. `--out` and `--ocpk` can be used together
+or independently.
+
+Entry layout (the writer sorts globally by unsigned UTF-8 id bytes):
+
+| Entry id | Kind | Payload |
+|---|---|---|
+| `scene/imported.json` | `MODEL` | Pretty scene JSON + `\n` |
+| `textures/<sha256>.rgba8` | `TEXTURE` | Decoded, tightly packed RGBA8 |
+| `textures/<sha256>.ktx2` | `TEXTURE` | KTX2 passed through unchanged |
+
+- The scene entry carries stable metadata
+  `{"importerId":"gltf","importerVersion":1}`. No source path, timestamp, host
+  name or working-directory path is embedded.
+- Texture entry ids are exactly `ImportedTexture::blob`. Equal payloads share a
+  content hash and are written once.
+- LOD geometries stay inside the scene JSON (`lods[].geometry`); v1 does not
+  emit separate LOD mesh blobs.
+- Writer guarantees: 64-byte header and index prefix, 64-byte payload
+  alignment, per-entry SHA-256, blank/duplicate id rejection, atomic
+  tmp+rename write with fallback replace, and a 2 GiB pack limit.
+- Determinism: the same glTF bytes and options produce the same scene JSON and
+  therefore the same pack bytes, regardless of input JSON key order or repeated
+  runs.
+- The pack reads back through the normal runtime path:
+
+  ```rust
+  let bytes = oncraft_asset::read_file(std::path::Path::new("assets.ocpk"))?;
+  let pack = oncraft_asset::AssetPack::parse(&bytes)?;
+  let scene = pack.payload("scene/imported.json")?;
+  let texture = pack.payload("textures/3f2c...e1.rgba8")?;
+  ```
+
+## 10. Limitations and next steps
 
 - No renderer integration yet. `ImportedScene` is not a `RenderSnapshot` and
   the live render path does not read it.
-- No OCPK cooking yet. The next step is to pack `imported.json` and its blobs
-  into OCPK v1 entries (`MODEL`, `TEXTURE`) with importer metadata
-  (`importerId = "gltf"`, version, source SHA-256, dependencies).
 - No morph target geometry, Draco, meshopt-compressed glTF, GPU compression,
   basis transcoding, or texture mip generation.
 - No image re-encoding to KTX2; raw RGBA8 blobs are uncompressed.

@@ -97,6 +97,9 @@ pub enum ImportError {
     #[error("JSON serialization error: {0}")]
     Serialize(String),
 
+    #[error("asset pack error: {0}")]
+    Pack(String),
+
     #[error("output I/O error: {0}")]
     OutputIo(String),
 }
