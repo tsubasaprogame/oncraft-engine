@@ -114,7 +114,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - `oncraft-render-assets` (Rust) - deterministic GPU residency over
   `AssetStore`: generation-aware leases, byte budget with LRU eviction, PNG to
   `Rgba8UnormSrgb` texture upload, model/raw buffers and retirement of changed
-  or removed pack entries through `SwapReport`.
+  or removed pack entries through `SwapReport`. A caller-driven
+  `ResidencyWatcher` couples `PackWatcher` polling to GPU retirement, and the
+  `oncraft-asset-gpu` CLI lists, uploads and polls OCPK packs headlessly.
 - Kotlin writer + Rust reader share committed cross-language fixtures.
 
 ### Scene and prefab authoring

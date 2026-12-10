@@ -5,10 +5,17 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "oncraft-asset-gpu"
+path = "src/bin/oncraft-asset-gpu.rs"
+
 [dependencies]
 oncraft-asset = { path = "../oncraft-asset" }
-wgpu = { workspace = true }
+# NOOP is only used as a headless fallback by the inspection CLI when no real
+# adapter exists; it is not part of any renderer path.
+wgpu = { workspace = true, features = ["noop"] }
 png = { workspace = true }
+pollster = { workspace = true }
 
 [dev-dependencies]
 # NOOP is a CPU-only wgpu backend: it validates API usage and WGSL without

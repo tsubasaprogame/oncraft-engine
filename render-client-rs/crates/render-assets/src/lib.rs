@@ -23,13 +23,20 @@
 //! # }
 //! ```
 //!
+//! [`ResidencyWatcher`] связывает caller-driven
+//! [`oncraft_asset::PackWatcher`] с [`GpuAssetCache`]: один `poll` применяет
+//! swap и удаляет только затронутые GPU-ресурсы. Инструмент
+//! `oncraft-asset-gpu` печатает индекс пака и умеет загружать выбранные id и
+//! выполнять ручные poll'ы.
+//!
 //! Спецификация контейнера — `docs/ASSET-PACK.md`; слой residency описан в
-//! разделе 7 как следующий шаг над `AssetStore`.
+//! разделах 5.5–5.6.
 
 #![forbid(unsafe_code)]
 
 pub mod gpu;
 pub mod manager;
+pub mod residency_watcher;
 
 pub use gpu::{
     decode_rgba8_png, DecodedTexture, GpuAsset, GpuAssetCache, GpuBuffer, GpuResidencyError,
@@ -38,4 +45,8 @@ pub use gpu::{
 pub use manager::{
     ResidencyError, ResidencyKind, ResidencyManager, ResidencyStats, Resident, Retirement,
     DEFAULT_RESIDENCY_BUDGET,
+};
+pub use residency_watcher::{
+    ResidencyPollOutcome, ResidencyPollResult, ResidencySwap, ResidencyWatchStats,
+    ResidencyWatcher, RetirementSink,
 };
