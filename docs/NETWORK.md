@@ -4,6 +4,9 @@
 pure Kotlin/JVM and depends only on `:core` (for `Result`) and Jackson for JSON. It defines schema
 v1, canonical JSON, a deterministic in-memory session state machine and a loopback transport.
 
+The runnable loopback-TCP host/client mode, deterministic world and demo built on this foundation
+are documented in [NETWORK-MODE.md](NETWORK-MODE.md).
+
 ## Scope
 
 This layer provides:
@@ -128,7 +131,10 @@ Failures use `NetProtocolException`, which carries a stable `NetErrorCode`:
 | `DISCONNECTED` | Session was closed or disconnected. |
 | `SEQUENCE_OVERFLOW` | Sequence/handshake counter would overflow signed 64-bit. |
 | `TICK_OVERFLOW` | Tick addition would overflow signed 64-bit. |
-| `TRANSPORT_CLOSED` | The in-memory transport was closed. |
+| `TRANSPORT_CLOSED` | The transport was closed or its peer went away. |
+| `FRAME_TOO_LARGE` | A framed payload exceeds the maximum frame size (8 MiB). |
+| `FRAME_TRUNCATED` | A frame header or payload ended before its declared length. |
+| `TRANSPORT_IO` | A socket or writer-queue operation failed. |
 
 ## Sessions
 

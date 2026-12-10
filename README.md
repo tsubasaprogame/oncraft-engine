@@ -154,6 +154,12 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   sequence rejection, session/role validation, checked tick arithmetic and an
   in-memory loopback transport. No sockets, threads, auth or gameplay integration
   yet; JSON only.
+- `net-mode` - loopback TCP network mode with `u32` length-prefixed JSON frames,
+  daemon reader/writer threads and a host-authoritative fixed-step world for up
+  to 8 players. The host applies inputs in stable player/sequence order, acks
+  accepted frames and broadcasts canonical snapshots; reconnect keeps world
+  state. Headless demo: `.\play-net.bat` or
+  `.\gradlew.bat :net-mode:run --args="--ticks 120 --clients 2"`.
 
 ## Repository map
 
@@ -173,6 +179,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
 | `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
+| `net-mode` | Loopback TCP host-authoritative network mode and deterministic headless demo |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |

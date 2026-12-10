@@ -61,6 +61,8 @@ include(":asset-pipeline")
 
 // Transport-agnostic, versioned network protocol foundation (schema v1).
 include(":net-protocol")
+// Runnable host-authoritative network mode over loopback TCP.
+include(":net-mode")
 
 include(":session-api")
 

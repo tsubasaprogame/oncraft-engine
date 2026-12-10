@@ -58,8 +58,17 @@ enum class NetErrorCode {
     /** Increasing the tick counter would overflow a signed 64-bit value. */
     TICK_OVERFLOW,
 
-    /** The underlying in-memory transport is closed. */
+    /** The underlying transport is closed. */
     TRANSPORT_CLOSED,
+
+    /** A framed payload exceeds the configured maximum frame size. */
+    FRAME_TOO_LARGE,
+
+    /** A frame header or payload ended before the declared length. */
+    FRAME_TRUNCATED,
+
+    /** A socket or writer-queue operation failed. */
+    TRANSPORT_IO,
 }
 
 /**
