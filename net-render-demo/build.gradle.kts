@@ -43,6 +43,7 @@ tasks.register<JavaExec>("runSolo") {
 
 dependencies {
     implementation(project(":net-mode"))
+    implementation(project(":net-prediction"))
     implementation(project(":net-protocol"))
     implementation(project(":render-api"))
     // RenderTcpServer is the existing single-client loopback render transport.

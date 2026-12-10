@@ -176,25 +176,54 @@ snapshots, the configured loss, applied reconciliations, bounded live and reconc
 history within `historyTicks`. With zero delay and zero loss the same report measures only
 six-decimal wire quantisation.
 
-## Integration path into `:net-render-demo`
+## Wire-up in `:net-render-demo`
 
-The integration is deliberately not implemented in this change. The expected path is:
+The engine is integrated behind the opt-in `--prediction` flag documented in
+[NET-RENDER.md](NET-RENDER.md); the default demo path is unchanged.
 
-1. Keep `NetworkClient` as the transport. Feed each received `Snapshot.state` into a
-   `PredictionEngine` (typically one per local player) instead of mapping it directly.
-2. Apply local render input to `PredictionEngine.applyLocalInput` once per host tick and send the
-   same command frame to `NetworkHost`; prediction and the wire input must use the same command
-   list.
-3. Publish `engine.predictedState().toSnapshot()` (or a mapper that accepts `NetworkWorldState`) to
-   the existing `NetRenderMapper`, and use `engine.visualPose()` for the local camera/entity if
-   smoothing is enabled.
-4. Reconcile snapshots as they arrive; keep the caller loop fixed-step and never sleep or read a
-   clock inside the engine.
-5. Keep the render contract unchanged. Prediction state is converted to the existing canonical
-   `WorldSnapshot` shape before the existing mapper sees it.
+```powershell
+.\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction" --console=plain
+.\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction --prediction-delay-ticks 3" --console=plain
+.\gradlew.bat :net-render-demo:run --args="--solo --smoke --prediction --prediction-delay-ticks 2 --bots 1" --console=plain
+```
 
-`predictedState()` combines the predicted local player with frozen authoritative remote players at
-the predicted tick; remote players will visibly step when a snapshot arrives until interpolation is
+`NetPredictionSession` in `:net-render-demo` is the thin caller:
+
+1. `NetworkClient` stays the transport. Every new `Snapshot.state` is parsed and fed to the session
+   in arrival order; `PredictionEngine.reconcile` does the validation and ignoring.
+2. The local input frame is computed once per loop tick (native coalesced input with `--net-input`,
+   otherwise the deterministic solo script). That exact list is sent to the host and passed once
+   to `applyLocalInput`, which steps the prediction world exactly one fixed tick.
+3. `--prediction-delay-ticks N` buffers later snapshots until `N` newer ones have arrived. The first
+   snapshot initialises immediately (there is no authoritative state to predict from before it), so
+   with `N > 0` the predicted tick runs ahead and reconciliation replays the unacknowledged inputs.
+4. The session builds a merged `WorldSnapshot`: predicted local player + remote players from the
+   newest authoritative snapshot, sorted by id. It is converted to the existing canonical
+   `WorldSnapshot` shape before `NetRenderMapper` sees it, so the schema-v1 render contract and the
+   native client are untouched.
+5. Publish happens when the merged canonical state changes, so the local box moves between server
+   snapshots and a reconciliation correction at an unchanged tick is still visible.
+
+Prediction is accepted only with a local client (`--solo` or `--client`). With `--host` the CLI
+rejects it, and `--prediction-delay-ticks` without `--prediction` is a usage error. In `--client`
+mode without local input the session still reconciles snapshots, but there is no local input to
+predict ahead; combine it with `--net-input` for visible prediction.
+
+### Diagnostics
+
+The demo prints the engine stats plus demo-side error tracking every 120 ticks and in the smoke /
+final summary:
+
+```text
+net-render-demo: prediction predictedTick=120 lastServerTick=117 replayCount=3 totalReplayCount=348 positionError=0.000001 headingError=0.000000 corrections=116 historySize=3 lastOutcome=RECONCILED localPlayerPresent=true errorAvailable=true maxPositionError=0.000001 finalPositionError=0.000001 maxHeadingError=0.000001 reconciliations=117 delayTicks=3 pendingSnapshots=3
+```
+
+`positionError` is the final measured error at the last applied server tick, `maxPositionError` the
+largest measured error over the run, `corrections` every applied snapshot after initialisation,
+`reconciliations` the applied snapshots excluding ignored duplicates/older ones, and
+`pendingSnapshots` the delay buffer depth.
+
+Remote players stay frozen between applied snapshots and will visibly step until interpolation is
 added (see limits).
 
 ## Tests
@@ -216,6 +245,12 @@ Coverage:
 - `PredictionConfigTest` — config, player-id and step validation.
 - `PredictionSimulationDemoTest` — bounded tracking with latency/loss, zero-delay exactness and
   deterministic reports.
+- `NetPredictionSessionTest` in `:net-render-demo` — predicted snapshot before the next server
+  snapshot, lockstep and delayed reconciliation against a real `NetworkWorld`, duplicate/old
+  snapshot handling, remote players from the newest snapshot, stable merged ordering and mapper
+  ids/colours/camera.
+- `NetRenderSoloSmokeTest` — bounded `--solo --smoke --prediction` run without a native window;
+  exits `0` and reports entities, CHASE camera and prediction diagnostics.
 
 ## Limits and non-goals
 
@@ -230,5 +265,8 @@ Coverage:
   players; one `PredictionEngine` owns one local player.
 - No protocol, render contract, socket, thread or wall-clock changes. The module is caller-driven
   and deterministic.
-- The demo is not a gameplay integration and the engine is not yet wired into
-  `:net-render-demo` or the native client.
+- The `--prediction` wire-up is a loopback demo integration, not a gameplay or production
+  multiplayer stack. It predicts only the local player, does not predict or interpolate remote
+  players, has no rollback, lag compensation, input delay or multiple local players, and is off by
+  default in the launcher. `--prediction-delay-ticks` is a deterministic loopback latency model,
+  not a network emulator.

@@ -4,6 +4,7 @@ import org.oncraft.core.errors.Result
 import org.oncraft.net.NetCommand
 import org.oncraft.net.mode.NetworkClient
 import org.oncraft.net.mode.NetworkHost
+import org.oncraft.net.mode.WorldSnapshot
 import java.io.IOException
 import java.io.PrintStream
 import java.util.concurrent.TimeUnit
@@ -21,6 +22,12 @@ import java.util.concurrent.locks.LockSupport
  * `--net-input` replaces the deterministic local-client script with the coalesced vehicle input
  * received from the native render client. The caller loop reads that input at most once per host
  * tick and sends at most one network input frame, so socket bursts cannot flood the host.
+ *
+ * `--prediction` enables deterministic client-side prediction for the local client. Each local
+ * input frame is applied to a [NetPredictionSession] exactly once and once per host tick, and the
+ * merged view (predicted local player + latest authoritative remote players) is published instead
+ * of the raw server snapshot. `--prediction-delay-ticks N` buffers server snapshots for `N` ticks
+ * before reconciling them, which makes the reconciliation path visible on loopback.
  *
  * Socket threads never run simulation or mapping. The caller loop below owns every host tick,
  * network poll, render mapping and render publish. Fixed-step pacing uses a monotonic clock only
@@ -96,6 +103,20 @@ class NetRenderCli(
                 clients += connected
             }
 
+            val prediction = if (config.prediction) {
+                NetPredictionSession(
+                    localPlayerId = config.playerId,
+                    delayTicks = config.predictionDelayTicks,
+                )
+            } else {
+                null
+            }
+            val predictionInfo = if (prediction != null) {
+                " prediction=on delay=${prediction.delayTicks}"
+            } else {
+                ""
+            }
+
             when (config.mode) {
                 RunMode.HOST -> out.println(
                     "net-render-demo: mode=host host=127.0.0.1:${host?.port} bots=${config.bots}",
@@ -103,12 +124,12 @@ class NetRenderCli(
                 RunMode.CLIENT -> out.println(
                     "net-render-demo: mode=client host=127.0.0.1:$hostPort " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}",
+                        "bots=${config.bots}$predictionInfo",
                 )
                 RunMode.SOLO -> out.println(
                     "net-render-demo: mode=solo host=127.0.0.1:${host?.port} " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}",
+                        "bots=${config.bots}$predictionInfo",
                 )
             }
 
@@ -133,6 +154,7 @@ class NetRenderCli(
                 render = render,
                 automateLocal = config.mode == RunMode.SOLO && !config.netInput,
                 netInput = config.netInput,
+                prediction = prediction,
                 ticks = config.ticks,
                 smoke = config.smoke,
             )
@@ -151,6 +173,7 @@ class NetRenderCli(
         render: NetRenderBridge?,
         automateLocal: Boolean,
         netInput: Boolean,
+        prediction: NetPredictionSession?,
         ticks: Long?,
         smoke: Boolean,
     ): Int {
@@ -167,6 +190,9 @@ class NetRenderCli(
 
         var tick = 0L
         var lastPublishedTick = -1L
+        var lastPublishedState: String? = null
+        var lastObservedSnapshotTick = -1L
+        var latestWorld: WorldSnapshot? = null
         var published = 0
         var publishedWithEntities = 0
         var lastEntities = 0
@@ -179,16 +205,17 @@ class NetRenderCli(
                 host?.poll()
 
                 var inputsSent = 0
-                if (netInput && localClient != null) {
-                    val latest = render?.latestInput()
-                    if (latest != null) {
-                        localClient.sendInput(latest.commands()).getOrThrow()
-                        inputsSent += 1
-                    }
+                val localFrame = when {
+                    localClient == null -> null
+                    netInput -> render?.latestInput()?.commands()
+                    automateLocal -> script(automatedClients.size, tick)
+                    else -> null
                 }
-                if (automateLocal && localClient != null) {
-                    localClient.sendInput(script(automatedClients.size, tick)).getOrThrow()
+                if (localClient != null && localFrame != null) {
+                    localClient.sendInput(localFrame).getOrThrow()
                     inputsSent += 1
+                    // Exactly the same frame the host receives, applied once per host tick.
+                    prediction?.applyLocalInput(localFrame)
                 }
                 automatedClients.forEachIndexed { index, client ->
                     client.sendInput(script(index, tick)).getOrThrow()
@@ -228,10 +255,27 @@ class NetRenderCli(
                     automatedClients.forEach { it.poll() }
                 }
 
-                if (localClient != null && render != null) {
-                    val networkSnapshot = localClient.latestSnapshot
-                    if (networkSnapshot != null && networkSnapshot.tick > lastPublishedTick) {
+                if (localClient != null) {
+                    // Feed every new authoritative snapshot in order. The prediction session
+                    // buffers them for its configured delay; without prediction the newest
+                    // snapshot is mapped directly, exactly as before.
+                    localClient.snapshots.forEach { networkSnapshot ->
+                        if (networkSnapshot.tick <= lastObservedSnapshotTick) return@forEach
                         val world = NetWorldStateCodec.parse(networkSnapshot)
+                        latestWorld = world
+                        lastObservedSnapshotTick = networkSnapshot.tick
+                        prediction?.offer(world)
+                    }
+                }
+
+                if (localClient != null && render != null) {
+                    val world = prediction?.mergedSnapshot() ?: latestWorld
+                    val fresh = world != null && if (prediction != null) {
+                        world.state != lastPublishedState
+                    } else {
+                        world.tick > lastPublishedTick
+                    }
+                    if (world != null && fresh) {
                         val renderSnapshot = NetRenderMapper.map(world, localClient.playerId)
                         if (renderSnapshot != null) {
                             render.publish(renderSnapshot)
@@ -240,12 +284,16 @@ class NetRenderCli(
                             lastCamera = renderSnapshot.camera?.mode?.name ?: "none"
                             if (renderSnapshot.entities.isNotEmpty()) publishedWithEntities += 1
                         }
-                        lastPublishedTick = networkSnapshot.tick
+                        lastPublishedTick = world.tick
+                        lastPublishedState = world.state
                     }
                 }
 
                 if (tick == 1L || tick % LOG_EVERY_TICKS == 0L) {
                     logTick(mode, tick, host, localClient, lastEntities, lastCamera, published)
+                    prediction?.let {
+                        out.println("net-render-demo: prediction ${it.diagnosticText()}")
+                    }
                 }
 
                 nextTickNanos += TICK_NANOS
@@ -270,13 +318,21 @@ class NetRenderCli(
                     )
                     return EXIT_FAILURE
                 }
+                prediction?.let {
+                    out.println("net-render-demo: prediction ${it.diagnosticText()}")
+                }
                 out.println(
                     "net-render-demo: smoke ok ticks=$tick published=$published " +
-                        "entities=$lastEntities camera=$lastCamera mode=${mode.label}",
+                        "entities=$lastEntities camera=$lastCamera mode=${mode.label}" +
+                        (prediction?.let { " prediction=${if (it.isInitialized) "on" else "off"}" }
+                            ?: ""),
                 )
                 return EXIT_OK
             }
 
+            prediction?.let {
+                out.println("net-render-demo: prediction ${it.diagnosticText()}")
+            }
             out.println(
                 "net-render-demo: final ticks=$tick published=$published " +
                     "entities=$lastEntities camera=$lastCamera mode=${mode.label}",
@@ -402,6 +458,20 @@ class NetRenderCli(
         if (netInput && mode == RunMode.HOST) {
             throw IllegalArgumentException("--net-input requires --solo or --client")
         }
+        val prediction = options.containsKey("prediction")
+        if (prediction && mode == RunMode.HOST) {
+            throw IllegalArgumentException("--prediction requires --solo or --client")
+        }
+        if (!prediction && options.containsKey("prediction-delay-ticks")) {
+            throw IllegalArgumentException("--prediction-delay-ticks requires --prediction")
+        }
+        val predictionDelayTicks = intOption(
+            options,
+            "prediction-delay-ticks",
+            0,
+            0,
+            NetPredictionSession.MAX_DELAY_TICKS,
+        )
         val bots = intOption(options, "bots", 0, 0, if (mode == RunMode.HOST) 8 else 7)
         val hostPort = intOption(options, "host-port", 0, 0, 65_535)
         val renderPortDefault = if (mode == RunMode.CLIENT) DEFAULT_RENDER_PORT else 0
@@ -429,6 +499,8 @@ class NetRenderCli(
             ticks = ticks,
             smoke = smoke,
             netInput = netInput,
+            prediction = prediction,
+            predictionDelayTicks = predictionDelayTicks,
         )
     }
 
@@ -516,6 +588,8 @@ class NetRenderCli(
         val ticks: Long?,
         val smoke: Boolean,
         val netInput: Boolean,
+        val prediction: Boolean,
+        val predictionDelayTicks: Int,
     )
 
     companion object {
@@ -537,20 +611,29 @@ class NetRenderCli(
         private const val TICK_NANOS = 1_000_000_000L / 60L
         private val PLAYER_ID = Regex("[A-Za-z0-9_.-]{1,64}")
 
-        private val FLAG_OPTIONS = setOf("host", "client", "solo", "smoke", "net-input")
-        private val VALUE_OPTIONS = setOf("bots", "host-port", "render-port", "player-id", "ticks")
+        private val FLAG_OPTIONS =
+            setOf("host", "client", "solo", "smoke", "net-input", "prediction")
+        private val VALUE_OPTIONS = setOf(
+            "bots",
+            "host-port",
+            "render-port",
+            "player-id",
+            "ticks",
+            "prediction-delay-ticks",
+        )
 
         const val USAGE: String = """usage:
   oncraft-net-render-demo --host [--bots N] [--host-port P]
-  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--net-input]
-  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--net-input]
-  oncraft-net-render-demo --solo --smoke [--bots N] [--ticks N]
+  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N]]
+  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N]]
+  oncraft-net-render-demo --solo --smoke [--bots N] [--ticks N] [--prediction [--prediction-delay-ticks N]]
 
 Modes:
   --host                 headless host-authoritative NetworkWorld fixed-step loop
   --client               connect to a host, map WorldSnapshot to RenderSnapshot and serve it
   --solo                 host + one local client + render server in one process
   --net-input            drive the local client from coalesced native SET_VEHICLE_INPUT commands
+  --prediction           predict the local player locally and reconcile against server snapshots
   --smoke                bounded run; exit 0 after at least one snapshot with entities
   --help                 print this help
 
@@ -560,11 +643,20 @@ Options:
   --render-port P        render TCP port (default 0 for host/solo, 4747 for client)
   --player-id ID         local player id (default player-1)
   --ticks N              bound the loop to N ticks (--smoke defaults to 240)
+  --prediction-delay-ticks N
+                         buffer server snapshots for N ticks before reconciling (0..120, default 0)
 
 Render mapping: players are sorted by id, world x/y map to render x/z at a fixed height,
 heading maps to yaw, and the camera chases the local player (ORBIT when that player is unknown).
 Without --net-input solo mode keeps sending its deterministic local script. With --net-input
 the local client sends at most one coalesced input frame per host tick.
+
+Prediction (--solo or --client only): the local client applies each input frame to a local
+prediction world immediately and reconciles against buffered server snapshots. The render
+snapshot merges the predicted local player with remote players from the newest authoritative
+snapshot; duplicate and older snapshots are ignored. Without --prediction the loop maps the
+latest authoritative snapshot unchanged. --prediction-delay-ticks only has an effect together
+with --prediction and simulates snapshot latency in this loopback demo.
 """
     }
 }

@@ -62,14 +62,83 @@ class NetRenderSoloSmokeTest {
     }
 
     @Test
-    fun `help exits successfully`() {
+    fun `solo smoke with prediction is bounded and reports prediction stats`() {
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val exit = PrintStream(out, true, Charsets.UTF_8).use { stdout ->
+            PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf(
+                        "--solo",
+                        "--smoke",
+                        "--prediction",
+                        "--prediction-delay-ticks", "2",
+                        "--bots", "1",
+                        "--ticks", "30",
+                        "--render-port", "0",
+                    ),
+                )
+            }
+        }
+
+        val text = out.toString(Charsets.UTF_8)
+        assertEquals(0, exit, "stderr=${err.toString(Charsets.UTF_8)}\nstdout=$text")
+        assertTrue(text.contains("prediction=on delay=2"), text)
+        assertTrue(text.contains("net-render-demo: prediction predictedTick="), text)
+        assertTrue(text.contains("maxPositionError="), text)
+        assertTrue(text.contains("finalPositionError="), text)
+        assertTrue(text.contains("historySize="), text)
+        assertTrue(text.contains("lastOutcome="), text)
+        assertTrue(text.contains("net-render-demo: smoke ok"), text)
+        assertTrue(Regex("entities=[1-9]\\d*").containsMatchIn(text), text)
+        assertTrue(text.contains("camera=CHASE"), text)
+        assertTrue(text.contains("prediction=on"), text)
+    }
+
+    @Test
+    fun `prediction requires a local client mode`() {
+        val err = ByteArrayOutputStream()
+        val exit = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stdout ->
+            PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf("--host", "--prediction"),
+                )
+            }
+        }
+
+        assertEquals(NetRenderCli.EXIT_USAGE, exit)
+        val text = err.toString(Charsets.UTF_8)
+        assertTrue(text.contains("--prediction requires --solo or --client"), text)
+    }
+
+    @Test
+    fun `prediction delay requires prediction`() {
+        val err = ByteArrayOutputStream()
+        val exit = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stdout ->
+            PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf("--solo", "--prediction-delay-ticks", "2"),
+                )
+            }
+        }
+
+        assertEquals(NetRenderCli.EXIT_USAGE, exit)
+        val text = err.toString(Charsets.UTF_8)
+        assertTrue(text.contains("--prediction-delay-ticks requires --prediction"), text)
+    }
+
+    @Test
+    fun `help exits successfully and documents prediction`() {
         val out = ByteArrayOutputStream()
         val exit = NetRenderCli(
             out = PrintStream(out, true, Charsets.UTF_8),
             err = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
         ).run(arrayOf("--help"))
 
+        val text = out.toString(Charsets.UTF_8)
         assertEquals(0, exit)
-        assertTrue(out.toString(Charsets.UTF_8).contains("oncraft-net-render-demo"))
+        assertTrue(text.contains("oncraft-net-render-demo"))
+        assertTrue(text.contains("--prediction"))
+        assertTrue(text.contains("--prediction-delay-ticks"))
     }
 }
