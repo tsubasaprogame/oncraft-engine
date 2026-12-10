@@ -23,6 +23,8 @@ enum Kind {
     DepthFragment,
     /// `bake` (compute).
     Compute,
+    /// Three ordered vegetation-culling compute entry points.
+    VegetationCulling,
 }
 
 /// Имя файла, исходник и ожидаемые entry point-ы.
@@ -210,6 +212,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         include_str!("../src/shaders/cloud_weather.wgsl"),
         Kind::Compute,
     ),
+    (
+        // Opt-in GPU culling: count, ordered scan, deterministic compact.
+        "vegetation_culling",
+        include_str!("../src/shaders/vegetation_culling.wgsl"),
+        Kind::VegetationCulling,
+    ),
 ];
 
 #[test]
@@ -327,6 +335,23 @@ fn every_shader_has_the_expected_entry_points() {
                     .iter()
                     .any(|entry| entry.name == "bake" && entry.stage == naga::ShaderStage::Compute);
                 assert!(compute, "{name}.wgsl lacks bake compute entry point");
+                assert!(
+                    module
+                        .entry_points
+                        .iter()
+                        .all(|entry| entry.stage == naga::ShaderStage::Compute),
+                    "{name}.wgsl must contain only compute entry points"
+                );
+            }
+            Kind::VegetationCulling => {
+                for expected in ["prepare_candidates", "scan_chunks", "compact_instances"] {
+                    assert!(
+                        module.entry_points.iter().any(|entry| {
+                            entry.name == expected && entry.stage == naga::ShaderStage::Compute
+                        }),
+                        "{name}.wgsl lacks the {expected} compute entry point"
+                    );
+                }
                 assert!(
                     module
                         .entry_points
