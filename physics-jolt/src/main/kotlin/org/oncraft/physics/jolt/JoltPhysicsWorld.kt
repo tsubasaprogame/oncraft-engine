@@ -10,6 +10,7 @@ import com.github.stephengold.joltjni.BroadPhaseLayerInterfaceTable
 import com.github.stephengold.joltjni.CapsuleShape
 import com.github.stephengold.joltjni.ConvexHullShapeSettings
 import com.github.stephengold.joltjni.CustomContactListener
+import com.github.stephengold.joltjni.FixedConstraintSettings
 import com.github.stephengold.joltjni.JobSystemSingleThreaded
 import com.github.stephengold.joltjni.Jolt
 import com.github.stephengold.joltjni.JoltPhysicsObject
@@ -24,6 +25,7 @@ import com.github.stephengold.joltjni.RayCastSettings
 import com.github.stephengold.joltjni.SphereShape
 import com.github.stephengold.joltjni.SubShapeIdPair
 import com.github.stephengold.joltjni.TempAllocatorMalloc
+import com.github.stephengold.joltjni.TwoBodyConstraint
 import com.github.stephengold.joltjni.VehicleCollisionTester
 import com.github.stephengold.joltjni.VehicleCollisionTesterRay
 import com.github.stephengold.joltjni.VehicleConstraint
@@ -33,6 +35,7 @@ import com.github.stephengold.joltjni.WheelSettingsWv
 import com.github.stephengold.joltjni.WheeledVehicleController
 import com.github.stephengold.joltjni.WheeledVehicleControllerSettings
 import com.github.stephengold.joltjni.enumerate.EActivation
+import com.github.stephengold.joltjni.enumerate.EConstraintSpace
 import com.github.stephengold.joltjni.enumerate.EMotionQuality
 import com.github.stephengold.joltjni.enumerate.EMotionType
 import com.github.stephengold.joltjni.enumerate.EOverrideMassProperties
@@ -87,6 +90,10 @@ class JoltPhysicsWorld(
     private val vehicleSlots = ArrayList<VehicleSlot>()
     private val freeVehicleSlots = ArrayDeque<Int>()
     private val vehicleByChassisSlot = HashMap<Int, VehicleId>()
+
+    private val constraintSlots = ArrayList<ConstraintSlot>()
+    private val freeConstraintSlots = ArrayDeque<Int>()
+    private val constraintIndicesByBody = HashMap<Int, LinkedHashSet<Int>>()
 
     private var accumulator = 0.0
     private var gravityValue = config.gravity
@@ -245,6 +252,8 @@ class JoltPhysicsWorld(
 
     private fun destroyBodySlot(slot: Slot, index: Int) {
         val nativeId = slot.nativeId
+        // Constraints referencing this body must be removed before the body disappears.
+        removeConstraintsForBody(index)
         nativeToSlot.remove(nativeId)
         try {
             bodyInterface.destroyBody(nativeId)
@@ -361,6 +370,103 @@ class JoltPhysicsWorld(
     }
 
     fun isActive(id: BodyId): Boolean = bodyInterface.isActive(requireSlot(id).nativeId)
+
+    // ---------------------------------------------------------------------------------------
+    // Fixed constraints (breakable assemblies)
+    // ---------------------------------------------------------------------------------------
+
+    /** Number of live user-created constraints. Vehicle constraints are not included. */
+    val constraintCount: Int
+        get() = constraintSlots.count { it.alive }
+
+    /**
+     * Creates a rigid fixed constraint between [bodyA] and [bodyB] and returns its stable handle.
+     *
+     * At least one body must be dynamic. When [worldPoint] is `null` Jolt auto-detects a pivot
+     * from the current body poses; otherwise the pivot is the supplied world-space point. Bodies
+     * must be alive and distinct.
+     *
+     * **Lifetime:** the constraint is owned by this world. It is removed automatically when
+     * either body is destroyed, when [removeConstraint] is called, or when the world is closed.
+     * Destroying a body while a constraint still references it is therefore safe, but callers
+     * should still remove constraints explicitly when they want to model a breakable joint.
+     * A stale handle never operates on a recycled slot.
+     */
+    fun createFixedConstraint(
+        bodyA: BodyId,
+        bodyB: BodyId,
+        worldPoint: Vec3? = null,
+    ): ConstraintId {
+        ensureOpen()
+        require(bodyA != bodyB) { "A constraint needs two distinct bodies" }
+        val slotA = requireSlot(bodyA)
+        val slotB = requireSlot(bodyB)
+        require(
+            slotA.type == JoltBodyType.DYNAMIC || slotB.type == JoltBodyType.DYNAMIC,
+        ) {
+            "At least one constrained body must be dynamic"
+        }
+
+        var settings: FixedConstraintSettings? = null
+        var native: TwoBodyConstraint? = null
+        var added = false
+        try {
+            settings = FixedConstraintSettings()
+            if (worldPoint == null) {
+                settings.setAutoDetectPoint(true)
+            } else {
+                settings.setSpace(EConstraintSpace.WorldSpace)
+                val point = worldPoint.toJoltRVec3()
+                settings.setPoint1(point)
+                settings.setPoint2(point)
+            }
+            native = settings.create(bodyFor(bodyA), bodyFor(bodyB))
+            system.addConstraint(native)
+            added = true
+
+            val index = if (freeConstraintSlots.isEmpty()) {
+                constraintSlots.add(ConstraintSlot())
+                constraintSlots.lastIndex
+            } else {
+                freeConstraintSlots.removeFirst()
+            }
+            val slot = constraintSlots[index]
+            slot.alive = true
+            slot.native = native
+            slot.bodyA = bodyA
+            slot.bodyB = bodyB
+            constraintIndicesByBody.getOrPut(bodyA.index) { LinkedHashSet() }.add(index)
+            constraintIndicesByBody.getOrPut(bodyB.index) { LinkedHashSet() }.add(index)
+            return ConstraintId(index, slot.generation)
+        } catch (error: Throwable) {
+            if (added) {
+                runCatching { native?.let(system::removeConstraint) }
+            }
+            runCatching { native?.close() }
+            throw error
+        } finally {
+            runCatching { settings?.close() }
+        }
+    }
+
+    /** Removes a fixed constraint. A stale or already removed handle is rejected. */
+    fun removeConstraint(id: ConstraintId) {
+        ensureOpen()
+        removeConstraintSlot(requireConstraintSlot(id), id.index)
+    }
+
+    fun isConstraintAlive(id: ConstraintId): Boolean {
+        ensureOpen()
+        return id.index in constraintSlots.indices &&
+            constraintSlots[id.index].alive &&
+            constraintSlots[id.index].generation == id.generation
+    }
+
+    /** Body pair attached by a live constraint, in creation order. */
+    fun constraintBodies(id: ConstraintId): Pair<BodyId, BodyId> {
+        val slot = requireConstraintSlot(id)
+        return slot.bodyA to slot.bodyB
+    }
 
     // ---------------------------------------------------------------------------------------
     // Vehicles
@@ -668,6 +774,14 @@ class JoltPhysicsWorld(
         }
         closed = true
         try {
+            // User constraints reference bodies; remove them before any body or vehicle is
+            // destroyed. Vehicle constraints are released by destroyVehicleResources below.
+            for (index in constraintSlots.indices) {
+                val constraintSlot = constraintSlots[index]
+                if (constraintSlot.alive) {
+                    removeConstraintSlot(constraintSlot, index)
+                }
+            }
             // Vehicles must be detached before their chassis bodies are destroyed.
             for (index in vehicleSlots.indices) {
                 val vehicleSlot = vehicleSlots[index]
@@ -699,8 +813,18 @@ class JoltPhysicsWorld(
     }
 
     private fun runOneStep() {
+        capturePreStepVelocities()
         system.update(config.fixedStepSeconds, 1, tempAllocator, jobSystem)
         tickCount++
+    }
+
+    private fun capturePreStepVelocities() {
+        for (index in slots.indices) {
+            val slot = slots[index]
+            if (!slot.alive) continue
+            val velocity = bodyInterface.getLinearVelocity(slot.nativeId)
+            slot.preStepVelocity = Vec3(velocity.x, velocity.y, velocity.z)
+        }
     }
 
     private fun surfaceNormal(nativeId: Int, subShapeId: Int, point: Vec3): Vec3? {
@@ -741,6 +865,52 @@ class JoltPhysicsWorld(
             "Stale or destroyed vehicle handle: $id"
         }
         return slot
+    }
+
+    private fun requireConstraintSlot(id: ConstraintId): ConstraintSlot {
+        ensureOpen()
+        require(id.index in constraintSlots.indices) { "Unknown constraint handle: $id" }
+        val slot = constraintSlots[id.index]
+        check(slot.alive && slot.generation == id.generation) {
+            "Stale or destroyed constraint handle: $id"
+        }
+        return slot
+    }
+
+    private fun removeConstraintSlot(slot: ConstraintSlot, index: Int) {
+        if (!slot.alive) return
+        val native = slot.native
+        try {
+            runCatching { native?.let(system::removeConstraint) }
+        } finally {
+            runCatching { native?.close() }
+            slot.alive = false
+            slot.native = null
+            slot.generation = (slot.generation + 1) and Int.MAX_VALUE
+            unlinkConstraint(slot.bodyA.index, index)
+            unlinkConstraint(slot.bodyB.index, index)
+            freeConstraintSlots.addLast(index)
+        }
+    }
+
+    private fun unlinkConstraint(bodyIndex: Int, constraintIndex: Int) {
+        val set = constraintIndicesByBody[bodyIndex] ?: return
+        set.remove(constraintIndex)
+        if (set.isEmpty()) {
+            constraintIndicesByBody.remove(bodyIndex)
+        }
+    }
+
+    private fun removeConstraintsForBody(bodyIndex: Int) {
+        val indices = constraintIndicesByBody[bodyIndex]?.toList()?.sorted() ?: return
+        for (index in indices) {
+            if (index in constraintSlots.indices) {
+                val slot = constraintSlots[index]
+                if (slot.alive) {
+                    removeConstraintSlot(slot, index)
+                }
+            }
+        }
     }
 
     private fun bodyFor(id: BodyId): Body {
@@ -1012,7 +1182,13 @@ class JoltPhysicsWorld(
         val second = BodyId(secondSlotIndex, secondSlot.generation)
         val key = contactKeyFromNative(firstId, secondId)
         if (activeContacts.putIfAbsent(key, first to second) == null) {
-            contactEvents += JoltContactEvent(JoltContactType.BEGIN, first, second)
+            val relativeSpeed = (firstSlot.preStepVelocity - secondSlot.preStepVelocity).length()
+            contactEvents += JoltContactEvent(
+                JoltContactType.BEGIN,
+                first,
+                second,
+                relativeSpeed = relativeSpeed,
+            )
         }
     }
 
@@ -1046,6 +1222,15 @@ class JoltPhysicsWorld(
         var type: JoltBodyType = JoltBodyType.STATIC
         var filter: CollisionFilter3 = CollisionFilter3()
         var shape: JoltPhysicsObject? = null
+        var preStepVelocity: Vec3 = Vec3.ZERO
+    }
+
+    private class ConstraintSlot {
+        var generation: Int = 0
+        var alive: Boolean = false
+        var native: TwoBodyConstraint? = null
+        var bodyA: BodyId = BodyId(0, 0)
+        var bodyB: BodyId = BodyId(0, 0)
     }
 
     private class VehicleSlot {
