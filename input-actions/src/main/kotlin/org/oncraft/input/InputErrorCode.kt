@@ -42,6 +42,15 @@ enum class InputErrorCode {
 
     /** A buffer request has a non-positive tick count. */
     INVALID_BUFFER,
+
+    /** A JSON map/profile is malformed, has unknown fields or fails stable-format validation. */
+    INVALID_CONFIG,
+
+    /** A JSON map/profile declares a format version this build does not understand. */
+    UNSUPPORTED_VERSION,
+
+    /** A JSON binding names an unknown device such as `touch` or `midi`. */
+    UNSUPPORTED_DEVICE,
 }
 
 /**
@@ -61,5 +70,8 @@ class InputException(
     val stableCode: String get() = code.name
 }
 
-internal fun inputFailure(code: InputErrorCode, message: String): Nothing =
-    throw InputException(code, message)
+internal fun inputFailure(
+    code: InputErrorCode,
+    message: String,
+    cause: Throwable? = null,
+): Nothing = throw InputException(code, message, cause)

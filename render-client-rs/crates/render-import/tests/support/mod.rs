@@ -165,6 +165,27 @@ pub fn png_2x2() -> Vec<u8> {
     bytes
 }
 
+/// Deterministic RGBA gradient PNG of an arbitrary size.
+pub fn png_rgba(width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height {
+        for x in 0..width {
+            pixels.extend_from_slice(&[
+                (x * 255 / width.max(1)) as u8,
+                (y * 255 / height.max(1)) as u8,
+                128,
+                255,
+            ]);
+        }
+    }
+    let image = image::RgbaImage::from_raw(width, height, pixels).expect("RGBA image");
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .expect("encode PNG");
+    bytes
+}
+
 pub fn jpeg_2x2() -> Vec<u8> {
     let pixels = vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0];
     let image = image::RgbImage::from_raw(2, 2, pixels).expect("2x2 RGB");

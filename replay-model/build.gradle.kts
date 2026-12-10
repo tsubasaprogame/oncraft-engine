@@ -1,19 +1,10 @@
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
+plugins { id("oncraft.jackson-library") }
 
 dependencies {
-    // Только модель: ни :slices-*, ни UI. Лог команд должен читаться
-    // и писаться кем угодно, включая будущий сетевой слой.
+    // Replay contracts stay independent of :slices-* and UI.
     api(project(":core"))
-    // Снапшот сессии работает с игровыми моделями: без них capture/restore
-    // пришлось бы делать в :slices-session, где ему не место.
+    // Capture/restore uses the runtime system and player contracts.
     api(project(":system-state"))
     api(project(":player-model"))
-    api(libs.jackson.databind)
-    implementation(libs.jackson.module.kotlin)
     implementation(libs.slf4j.api)
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
 }

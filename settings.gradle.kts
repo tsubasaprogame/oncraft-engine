@@ -44,6 +44,11 @@ include(":ecs-core")
 // out of :ecs-core.
 include(":ecs-save")
 
+// Scoped runtime modes: per-mode ECS worlds, mode-owned event subscriptions,
+// explicit active/background tick cadence and a render-publication gate.
+// Depends on :core, :ecs-core, :event and :engine-core; no renderer changes.
+include(":mode-runtime")
+
 // Deterministic, tick-based behavior trees for NPC/enemy/agent decision logic.
 // Pure Kotlin/JVM, depends on :core only; not an ECS and not a planner.
 include(":behavior-tree")
@@ -104,8 +109,8 @@ include(":flight-engine")
 include(":blueprint-engine")
 include(":i18n")
 include(":formula")
-include(":galaxy-model")
-include(":galaxy-engine")
+// Consolidated galaxy model + engine: routes, jumps, fuel and GalaxyState.
+include(":galaxy")
 include(":player-model")
 include(":player-engine")
 include(":multiplayer-model")
@@ -114,10 +119,10 @@ include(":save-model")
 // Separate from GameSave v1: a scene document is an input asset, not runtime state.
 include(":scene-model")
 include(":app")
-include(":dialogue-model")
-include(":dialogue-engine")
-include(":world-model")
-include(":world-engine")
+// Consolidated dialogue model + engine: content schema plus runtime sessions.
+include(":dialogue")
+// Consolidated world model + engine: persistent instances, NPC state and LOD sim.
+include(":world")
 include(":reputation")
 include(":faction-model")
 include(":content-validator")
@@ -127,6 +132,9 @@ include(":combat-model")
 include(":combat-engine")
 include(":audio-engine")
 include(":audio-openal")
+
+// The module is never a dependency of :audio-openal by default and must be
+// omitted from public/permissive exports. See docs/AUDIO-CODECS.md.
 
 // TD-6c: session API
 include(":session-api")
@@ -143,8 +151,8 @@ include(":slices-root")
 // TD-21: Activities
 include(":activity-model")
 include(":stat")
-include(":social-model")
-include(":social-engine")
+// Consolidated social model + engine: actions, checks, effects and witnesses.
+include(":social")
 include(":market-model")
 include(":market-engine")
 include(":activity-engine")
@@ -190,6 +198,10 @@ include(":net-protocol")
 // Runnable host-authoritative network mode over loopback TCP: framed transport,
 // deterministic generic world, headless demo. No render/race integration.
 include(":net-mode")
+
+// Optional JDK TLS (javax.net.ssl) and shared-secret authentication layered on the
+// framed transport. Default plaintext path stays unchanged; no runtime dependency added.
+include(":net-tls")
 
 // Deterministic client-side prediction and reconciliation for the generic host-authoritative
 // world: bounded input history, replay, error metrics and a socket-free simulation demo.

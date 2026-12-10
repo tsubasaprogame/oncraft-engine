@@ -17,6 +17,7 @@ pub mod bridge;
 pub mod cli;
 pub mod debug_ui;
 pub mod input;
+pub mod input_map;
 pub mod render_loop;
 pub mod window;
 

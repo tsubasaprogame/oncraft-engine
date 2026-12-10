@@ -541,7 +541,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires game content assets (content/assets/audio)"]
     fn every_reference_audio_asset_is_present_and_decodes() {
         let directory = repository_audio_directory();
         let assets = load_assets(&directory).expect("reference audio assets");
@@ -593,7 +592,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires game content assets (content/assets/audio)"]
     fn music_paths_are_safe_and_fall_back_to_galaxy() {
         let directory = repository_audio_directory();
         let earth = MusicTrack::PlanetAmbient {

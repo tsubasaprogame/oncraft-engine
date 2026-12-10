@@ -69,6 +69,15 @@ enum class NetErrorCode {
 
     /** A socket or writer-queue operation failed. */
     TRANSPORT_IO,
+
+    /** The peer did not present an authentication token while the host requires one. */
+    AUTH_REQUIRED,
+
+    /** The peer presented an authentication token that does not match the host's token. */
+    AUTH_FAILED,
+
+    /** TLS configuration, keystore or truststore is missing or invalid. */
+    TLS_CONFIGURATION,
 }
 
 /**

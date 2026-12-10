@@ -1,13 +1,19 @@
 package org.oncraft.net.render
 
 import org.oncraft.core.errors.Result
+import org.oncraft.net.NetAuth
 import org.oncraft.net.NetCommand
 import org.oncraft.net.mode.NetworkClient
 import org.oncraft.net.mode.NetworkHost
+import org.oncraft.net.mode.PlaintextNetTransportFactory
 import org.oncraft.net.mode.WorldSnapshot
 import org.oncraft.net.prediction.RemoteInterpolationConfig
+import org.oncraft.net.tls.TlsClientTransportFactory
+import org.oncraft.net.tls.TlsConfig
+import org.oncraft.net.tls.TlsServerFactory
 import java.io.IOException
 import java.io.PrintStream
+import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.LockSupport
@@ -74,7 +80,15 @@ class NetRenderCli(
         val clients = mutableListOf<NetworkClient>()
         return try {
             if (config.mode == RunMode.HOST || config.mode == RunMode.SOLO) {
-                when (val bound = NetworkHost.bind(port = config.hostPort)) {
+                val serverFactory = config.tls?.let { TlsServerFactory(it) }
+                    ?: PlaintextNetTransportFactory
+                when (
+                    val bound = NetworkHost.bind(
+                        port = config.hostPort,
+                        serverFactory = serverFactory,
+                        sharedSecret = config.authToken,
+                    )
+                ) {
                     is Result.Failure -> {
                         err.println("net-render-demo: cannot bind host: ${bound.error.message}")
                         return EXIT_IO
@@ -95,14 +109,14 @@ class NetRenderCli(
             val localClient = if (config.mode == RunMode.HOST) {
                 null
             } else {
-                val connected = connectWithRetry(config.playerId, hostPort)
+                val connected = connectWithRetry(config.playerId, hostPort, config)
                     ?: return EXIT_IO
                 clients += connected
                 connected
             }
             repeat(config.bots) { index ->
                 val playerId = "bot-${index + 1}"
-                val connected = connectWithRetry(playerId, hostPort)
+                val connected = connectWithRetry(playerId, hostPort, config)
                     ?: return EXIT_IO
                 clients += connected
             }
@@ -129,19 +143,25 @@ class NetRenderCli(
                 ""
             }
 
+            val securityInfo = buildString {
+                append(" tls=").append(if (config.tls != null) "on" else "off")
+                append(" auth=").append(if (config.authToken != null) "on" else "off")
+                if (config.tls?.requireClientAuth == true) append(" client-auth=on")
+            }
             when (config.mode) {
                 RunMode.HOST -> out.println(
-                    "net-render-demo: mode=host host=127.0.0.1:${host?.port} bots=${config.bots}",
+                    "net-render-demo: mode=host host=127.0.0.1:${host?.port} " +
+                        "bots=${config.bots}$securityInfo",
                 )
                 RunMode.CLIENT -> out.println(
                     "net-render-demo: mode=client host=127.0.0.1:$hostPort " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}$predictionInfo",
+                        "bots=${config.bots}$predictionInfo$securityInfo",
                 )
                 RunMode.SOLO -> out.println(
                     "net-render-demo: mode=solo host=127.0.0.1:${host?.port} " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}$predictionInfo",
+                        "bots=${config.bots}$predictionInfo$securityInfo",
                 )
             }
 
@@ -376,11 +396,20 @@ class NetRenderCli(
         )
     }
 
-    private fun connectWithRetry(playerId: String, port: Int): NetworkClient? {
+    private fun connectWithRetry(playerId: String, port: Int, config: Config): NetworkClient? {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MILLIS)
         var lastError: Throwable? = null
+        val transportFactory = config.tls?.let { TlsClientTransportFactory(it) }
+            ?: PlaintextNetTransportFactory
         while (System.nanoTime() < deadline) {
-            when (val connected = NetworkClient.connect(playerId = playerId, port = port)) {
+            when (
+                val connected = NetworkClient.connect(
+                    playerId = playerId,
+                    port = port,
+                    transportFactory = transportFactory,
+                    sharedSecret = config.authToken,
+                )
+            ) {
                 is Result.Success -> return connected.value
                 is Result.Failure -> {
                     lastError = connected.error
@@ -523,6 +552,13 @@ class NetRenderCli(
             smoke -> DEFAULT_SMOKE_TICKS
             else -> null
         }
+        val authToken = options["auth-token"]?.also { token ->
+            when (val valid = NetAuth.validateRequiredToken(token)) {
+                is Result.Failure -> throw IllegalArgumentException(valid.error.message)
+                is Result.Success -> Unit
+            }
+        }
+        val tls = parseTls(options, mode, authToken)
         return Config(
             mode = mode,
             hostPort = hostPort,
@@ -535,7 +571,71 @@ class NetRenderCli(
             prediction = prediction,
             predictionDelayTicks = predictionDelayTicks,
             interpolationDelayTicks = interpolationDelayTicks,
+            tls = tls,
+            authToken = authToken,
         )
+    }
+
+    private fun parseTls(
+        options: Map<String, String>,
+        mode: RunMode,
+        authToken: String?,
+    ): TlsConfig? {
+        val tlsOptions = setOf(
+            "tls-keystore",
+            "tls-password",
+            "tls-truststore",
+            "tls-trust-password",
+            "tls-client-auth",
+            "tls-server-name",
+        )
+        if (!options.containsKey("tls")) {
+            val present = tlsOptions.filter { options.containsKey(it) }
+            if (present.isNotEmpty()) {
+                throw IllegalArgumentException(
+                    "${present.joinToString { "--$it" }} require --tls",
+                )
+            }
+            return null
+        }
+        if (mode == RunMode.CLIENT && options.containsKey("tls-client-auth")) {
+            throw IllegalArgumentException("--tls-client-auth is a host/server option")
+        }
+        if (mode == RunMode.HOST || mode == RunMode.SOLO) {
+            if (!options.containsKey("tls-keystore")) {
+                throw IllegalArgumentException("--tls on a host requires --tls-keystore")
+            }
+            if (!options.containsKey("tls-password")) {
+                throw IllegalArgumentException("--tls on a host requires --tls-password")
+            }
+        }
+        if (options.containsKey("tls-trust-password") && !options.containsKey("tls-truststore")) {
+            throw IllegalArgumentException("--tls-trust-password requires --tls-truststore")
+        }
+        val keyStore = options["tls-keystore"]?.let { Paths.get(it) }
+        val password = options["tls-password"]?.toCharArray()
+        val trustStore = options["tls-truststore"]?.let { Paths.get(it) } ?: keyStore
+        val trustPassword = options["tls-trust-password"]?.toCharArray() ?: password
+        val config = TlsConfig(
+            enabled = true,
+            keyStorePath = keyStore,
+            keyStorePassword = password,
+            keyPassword = password,
+            trustStorePath = trustStore,
+            trustStorePassword = trustPassword,
+            requireClientAuth = options.containsKey("tls-client-auth"),
+            sharedSecret = authToken,
+            serverName = options["tls-server-name"],
+        )
+        val validation = if (mode == RunMode.CLIENT) {
+            config.validateClient()
+        } else {
+            config.validateServer()
+        }
+        if (validation is Result.Failure) {
+            throw IllegalArgumentException(validation.error.message)
+        }
+        return config
     }
 
     private fun intOption(
@@ -625,6 +725,8 @@ class NetRenderCli(
         val prediction: Boolean,
         val predictionDelayTicks: Int,
         val interpolationDelayTicks: Int?,
+        val tls: TlsConfig?,
+        val authToken: String?,
     )
 
     companion object {
@@ -646,8 +748,16 @@ class NetRenderCli(
         private const val TICK_NANOS = 1_000_000_000L / 60L
         private val PLAYER_ID = Regex("[A-Za-z0-9_.-]{1,64}")
 
-        private val FLAG_OPTIONS =
-            setOf("host", "client", "solo", "smoke", "net-input", "prediction")
+        private val FLAG_OPTIONS = setOf(
+            "host",
+            "client",
+            "solo",
+            "smoke",
+            "net-input",
+            "prediction",
+            "tls",
+            "tls-client-auth",
+        )
         private val VALUE_OPTIONS = setOf(
             "bots",
             "host-port",
@@ -656,6 +766,12 @@ class NetRenderCli(
             "ticks",
             "prediction-delay-ticks",
             "interpolation-delay-ticks",
+            "tls-keystore",
+            "tls-password",
+            "tls-truststore",
+            "tls-trust-password",
+            "tls-server-name",
+            "auth-token",
         )
 
         const val USAGE: String = """usage:
@@ -671,6 +787,8 @@ Modes:
   --net-input            drive the local client from coalesced native SET_VEHICLE_INPUT commands
   --prediction           predict the local player locally and reconcile against server snapshots
   --smoke                bounded run; exit 0 after at least one snapshot with entities
+  --tls                  encrypt the host/client transport with JDK TLS
+  --tls-client-auth      host requires a client certificate (configure --tls-truststore)
   --help                 print this help
 
 Options:
@@ -684,6 +802,14 @@ Options:
   --interpolation-delay-ticks N
                          interpolate remote players N ticks behind authority (0..1000, typical 2);
                          implies --prediction and is off unless this flag is given
+  --tls-keystore PATH    PKCS12/JKS keystore for --tls (host/solo require it)
+  --tls-password VALUE   keystore and key password for --tls (never printed)
+  --tls-truststore PATH  trusted certificates for --tls (defaults to --tls-keystore)
+  --tls-trust-password VALUE
+                         truststore password (defaults to --tls-password)
+  --tls-server-name NAME SNI name override for --tls clients; verification uses the dialed host
+  --auth-token TOKEN     shared secret sent in clientHello; hosts reject missing/wrong tokens
+                         (works with or without --tls)
 
 Render mapping: players are sorted by id, world x/y map to render x/z at a fixed height,
 heading maps to yaw, and the camera chases the local player (ORBIT when that player is unknown).

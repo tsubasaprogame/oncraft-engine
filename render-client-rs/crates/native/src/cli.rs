@@ -128,6 +128,8 @@ pub struct Args {
     pub hidden: bool,
     /// Opt-in egui inspector window (`--debug-ui`).
     pub debug_ui: bool,
+    /// Explicit action/binding JSON; `None` — `config/input-map.json` when present.
+    pub input_map: Option<PathBuf>,
     /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
     pub scene: Option<PathBuf>,
     /// Начальный поворот камеры в радианах; нужен для сравнимых кадров.
@@ -170,6 +172,7 @@ impl Default for Args {
             net_input: false,
             hidden: false,
             debug_ui: false,
+            input_map: None,
             scene: None,
             camera_yaw: None,
             camera_distance: None,
@@ -232,6 +235,7 @@ Window (winit + wgpu):
   --camera-distance <N>    initial camera distance (30 = zoom 1)
   --hidden                 do not show the demo window
   --debug-ui               open the opt-in egui inspector (F1 toggles; needs --window)
+  --input-map <FILE>       action/binding JSON; default config/input-map.json when present
   --no-vsync               disable vertical sync
   --audio-dir <DIR>        directory with combat/*.wav; default auto-detect
   --no-audio               start with the null audio engine
@@ -322,6 +326,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--hidden" => parsed.hidden = true,
             "--debug-ui" => parsed.debug_ui = true,
+            "--input-map" => {
+                parsed.input_map = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
             "--no-vsync" => parsed.vsync = false,
             "--audio-dir" => {
                 parsed.audio_dir = Some(PathBuf::from(take_value(&mut iter, &flag)?));
@@ -430,6 +437,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.demo, "--demo"),
             (parsed.hidden, "--hidden"),
             (parsed.debug_ui, "--debug-ui"),
+            (parsed.input_map.is_some(), "--input-map"),
             (parsed.net_input, "--net-input"),
             (parsed.benchmark_seconds.is_some(), "--benchmark-seconds"),
             (
@@ -792,6 +800,25 @@ mod tests {
             Err(CliError::Conflict(_))
         ));
         assert!(USAGE.contains("--debug-ui"));
+    }
+
+    #[test]
+    fn input_map_flag_is_window_only_and_parsed() {
+        let args = run_args(&["--window", "--input-map", "config/custom-input.json"]);
+        assert_eq!(
+            Some(PathBuf::from("config/custom-input.json")),
+            args.input_map
+        );
+        assert!(run_args(&["--window"]).input_map.is_none());
+        assert!(matches!(
+            parse_args(&["--input-map", "config/input-map.json"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&["--window", "--input-map"]),
+            Err(CliError::MissingValue(_))
+        ));
+        assert!(USAGE.contains("--input-map"));
     }
 
     #[test]

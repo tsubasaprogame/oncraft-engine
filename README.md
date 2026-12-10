@@ -111,6 +111,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   commands and an `EcsPlugin` that provides `EcsWorld`/`EcsRunner` as typed
   services and registers a Simulation system. Single-threaded and free of
   archetype/rewrite assumptions.
+- `mode-runtime` - scoped runtime modes: each mode owns its ECS world/runner and
+  event subscriptions, active/background tick cadence is explicit, and render
+  publication is gated by `FULL`/`THROTTLED`/`HEADLESS`/`PAUSED`. Example:
+  active shooter with full ECS/render plus a headless pocket world ticking at a
+  reduced cadence.
 - `ecs-save` - versioned JSON v1 snapshot/restore for `ecs-core`: typed
   component codecs, exact entity index/generation, empty entities and free
   slots, deterministic field/key/entry order, and an explicit unknown-component
@@ -122,6 +127,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   contexts, dead zones/rescaling/inversion, combined bindings, chords, input
   buffering and tick-driven `wasPressed`/`wasReleased` state. No LWJGL/winit
   dependency; platform adapters feed abstract frames.
+- **Input Map** - Godot-style versioned `config/input-map.json` (contexts,
+  actions, keyboard/mouse/gamepad bindings, dead zones), runtime `rebind`/
+  `addBinding`/`removeBinding`, sparse user `InputProfile` overrides and atomic
+  `InputSettingsStore` persistence. Native clients load the same schema and
+  expose a rebinding panel.
 - `lua-scripting` - sandboxed LuaJ for gameplay/modding: no os/io/package/debug,
   deterministic RNG/tick, per-call isolation, instruction budget, bounded logs
   and typed host snapshots. Scripts submit allowlisted commands; they never
@@ -260,7 +270,8 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   skins, TRS/morph-weight animations, cameras and `KHR_lights_punctual`.
   meshopt vertex-cache/fetch optimization and LOD generation; stable JSON and
   content-addressed texture blobs. `--ocpk` cooks the scene and textures into
-  an OCPK v1 pack through `oncraft-render-pack`.
+  an OCPK v1 pack through `oncraft-render-pack`; `--ktx2` encodes textures with
+  `basis-universal` (MIT/Apache) and the `ktx2` crate into BC7 KTX2.
 - `oncraft-render-pack` (Rust) - deterministic OCPK v1 writer: sorted ids,
   per-entry SHA-256, 64-byte alignment, atomic replace and `AssetStore`
   round-trip. It is independent of the reader implementation.
@@ -320,6 +331,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   deterministic `NetworkWorld`: bounded per-tick history, replay of
   unacknowledged input, idempotent duplicate/old snapshot handling, error
   metrics and a socket-free latency/loss demo.
+- `net-tls` - optional JDK JSSE transport: PKCS12/JKS keystores, TLS 1.2/1.3,
+  hostname verification, framed TLS sockets, optional client auth and a
+  shared-secret `clientHello` token (`AUTH_REQUIRED`/`AUTH_FAILED`). Plaintext
+  remains the default and its frames are unchanged.
 - The visible net-render demo can enable it with `--prediction` and simulate
   snapshot latency with `--prediction-delay-ticks N`; the local player is
   rendered from prediction, remote players from the newest snapshot.
@@ -354,6 +369,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `engine-core` | Plugins, typed services, phases and deterministic schedules |
 | `ecs-core` | Deterministic entities, typed components, stable queries and deferred commands |
 | `ecs-save` | Versioned JSON snapshot/restore for ECS worlds with typed codecs |
+| `mode-runtime` | Scoped ECS/event runtime modes with render publication gates |
 | `world-db` | SQLite pocket worlds: cells, ECS snapshots and caller-owned command journal |
 | `pocket-worlds` | World-db + ECS-save repository with exact restore and checksummed demo |
 | `template-demo` | Copyable deterministic ECS + pocket-world + render snapshot starter |
@@ -384,6 +400,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
 | `net-mode` | Loopback TCP host-authoritative network mode and deterministic headless demo |
 | `net-prediction` | Client-side prediction/reconciliation, bounded history and socket-free demo |
+| `net-tls` | Optional JDK TLS transport and shared-secret authentication |
 | `net-render-demo` | Playable network mode: snapshots to render snapshots, render TCP, native input |
 | `ai-core` | Provider-neutral AI runtime, conversations, tools, orchestration and offline fallback |
 | `ai-openai` | OpenAI-compatible Chat Completions adapter with tools, SSE streaming and safe errors |
@@ -394,6 +411,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-client-rs/crates/render-streaming` | OCPK cell streaming, GPU asset leases and deterministic unload |
 | `render-client-rs/crates/render-import` | Deterministic glTF/GLB import, image decode and meshopt LOD |
 | `render-client-rs/crates/render-pack` | Deterministic OCPK v1 writer and glTF cook bridge |
+| `render-client-rs/crates/basis-encode` | UASTC/BC7 KTX2 texture encoding over basis-universal |
 | `audio-engine` | Audio facade and no-op fallback |
 | `audio-openal` | OpenAL backend, WAV/OGG + native MP3/FLAC decoders |
 
@@ -630,6 +648,9 @@ Rust client remain separate processes.
 - [docs/AI-ONNX.md](docs/AI-ONNX.md) - CPU ONNX Runtime foundation.
 - [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md) - module graph audit and consolidation plan.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md) - networking and prediction.
+- [docs/NET-TLS.md](docs/NET-TLS.md) - TLS and auth.
+- [docs/RUNTIME-MODES.md](docs/RUNTIME-MODES.md) - scoped ECS/event modes.
+- [docs/INPUT-MAP.md](docs/INPUT-MAP.md), [docs/INPUT-MAP-NATIVE.md](docs/INPUT-MAP-NATIVE.md) - input map and native rebinding.
 - [docs/ANIMATION.md](docs/ANIMATION.md), [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) - animation and scene tooling.
 - [docs/DEBUG-UI.md](docs/DEBUG-UI.md) - native egui inspector, hot reload and stats.
 - [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md) - Hi-Z occlusion and reprojection.

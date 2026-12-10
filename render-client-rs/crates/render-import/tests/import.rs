@@ -83,6 +83,7 @@ fn imports_material_texture_skin_animation_camera_and_light() {
     assert!(texture.blob.starts_with("textures/"));
     assert!(texture.blob.ends_with(".rgba8"));
     assert_eq!(texture.sha256.len(), 64);
+    assert!(texture.encoding.is_none());
     assert_eq!(texture.sampler.wrap_s, "clamp_to_edge");
     assert_eq!(texture.sampler.wrap_t, "mirrored_repeat");
 

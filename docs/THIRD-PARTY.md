@@ -54,6 +54,8 @@ Versions are the locked versions from `Cargo.lock`.
 | gltf | 1.4.1 | MIT OR Apache-2.0 | glTF/GLB parsing | `import`, `utils`, `names`, `extensions` features |
 | image | 0.25.10 | MIT OR Apache-2.0 | PNG/JPEG/WebP decode to RGBA8 | Default formats trimmed; no AVIF/TIFF/EXR |
 | meshopt | 0.7.0 | MIT OR Apache-2.0 | Vertex-cache optimization and LOD | Vendored meshoptimizer C library, upstream MIT |
+| ktx2 | 0.5.0 | Apache-2.0 | KTX2 header/index/DFD writing in `oncraft-gltf-import` | Pure Rust, no unsafe |
+| basis-universal / basis-universal-sys | 0.3.1 | MIT OR Apache-2.0 | Cook-time UASTC encode + BC7 transcode | Vendored Binomial codec; Apache-2.0/BSD/Zlib components retained |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | Error derives in render-import | glTF still uses 1.0.69 transitively |
 | naga | 30.0.2 | MIT OR Apache-2.0 | WGSL validation in tests | Dev-dependency only |
 | proptest | 1.12.0 | MIT OR Apache-2.0 | OCPK property tests | Dev-dependency only |
@@ -105,6 +107,7 @@ artifacts are not shipped and are listed separately.
 | io.github.electrostat-lab:snaploader | 1.2.0-stable | BSD-3-Clause | Extract/load the Jolt native library | Long POM name accepted by the scoped rule |
 | org.xerial:sqlite-jdbc | 3.47.1.0 | Apache-2.0 | `:world-db` SQLite storage | SQLite itself is public domain |
 | org.luaj:luaj-jse | 3.0.1 | MIT | Sandboxed Lua scripting | |
+| com.microsoft.onnxruntime:onnxruntime | 1.32.0 | MIT | CPU-only local ONNX inference in `:ai-onnx` | Bundles CPU EP and native libraries; no GPU provider |
 | org.joml:joml | 1.10.8 | MIT | Math in `:render-lwjgl` | |
 | javazoom:jlayer | 1.0.1 | **LGPL-2.1** | MP3 decode in optional `:audio-codecs-lgpl` | Non-default, non-exported; see below |
 | org.jflac:jflac-codec | 1.5.2 | **LGPL-2.1** | FLAC decode in optional `:audio-codecs-lgpl` | Non-default, non-exported; see below |

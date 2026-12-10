@@ -2,6 +2,7 @@ package org.oncraft.net.mode
 
 import org.oncraft.core.errors.Result
 import org.oncraft.net.Disconnect
+import org.oncraft.net.NetAuth
 import org.oncraft.net.NetCommand
 import org.oncraft.net.NetEnvelope
 import org.oncraft.net.NetErrorCode
@@ -27,7 +28,7 @@ import java.util.ArrayDeque
  */
 class NetworkClient private constructor(
     val playerId: String,
-    private val transport: TcpNetTransport,
+    private val transport: FramedNetTransport,
     private val session: NetSession,
 ) : AutoCloseable {
     private val acknowledgementLog = mutableListOf<Long>()
@@ -214,7 +215,13 @@ class NetworkClient private constructor(
         private const val MAX_SNAPSHOT_HISTORY = 600
         private const val FLUSH_TIMEOUT_MILLIS = 500L
 
-        /** Connects to `host:port`, sends `clientHello` and returns the un-ready client. */
+        /**
+         * Connects to `host:port`, sends `clientHello` and returns the un-ready client.
+         *
+         * [transportFactory] defaults to plaintext loopback TCP. Pass `TlsClientTransportFactory`
+         * from `:net-tls` for an encrypted connection. [sharedSecret] is sent as the additive
+         * `clientHello.authToken` field; `null` sends no token.
+         */
         fun connect(
             playerId: String,
             port: Int,
@@ -223,16 +230,24 @@ class NetworkClient private constructor(
             playerName: String = playerId,
             connectTimeoutMillis: Int = 5_000,
             maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
+            transportFactory: NetClientTransportFactory = PlaintextNetTransportFactory,
+            sharedSecret: String? = null,
         ): Result<NetworkClient> {
             if (playerId.isBlank()) {
                 return Result.Failure(
                     NetProtocolException(NetErrorCode.INVALID_FIELD, "playerId must not be blank"),
                 )
             }
+            if (sharedSecret != null) {
+                when (val token = NetAuth.validateRequiredToken(sharedSecret)) {
+                    is Result.Failure -> return token
+                    is Result.Success -> Unit
+                }
+            }
             val transport = when (
-                val opened = TcpNetTransport.connect(
-                    port = port,
+                val opened = transportFactory.connect(
                     host = host,
+                    port = port,
                     connectTimeoutMillis = connectTimeoutMillis,
                     maxFrameBytes = maxFrameBytes,
                 )
@@ -248,6 +263,7 @@ class NetworkClient private constructor(
                 playerName = playerName,
                 baseSeed = 0L,
                 sessionIdPrefix = "client",
+                authToken = sharedSecret,
             )
             when (val hello = session.connect(protocolVersion)) {
                 is Result.Failure -> {

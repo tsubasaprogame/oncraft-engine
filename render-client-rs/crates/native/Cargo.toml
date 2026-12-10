@@ -13,6 +13,7 @@ oncraft-protocol = { path = "../protocol" }
 oncraft-client-core = { path = "../client-core" }
 oncraft-wgpu-renderer = { path = "../wgpu-renderer" }
 glam = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 winit = { workspace = true }
 rodio = { workspace = true }

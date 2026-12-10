@@ -22,6 +22,9 @@ private tooling are not part of this export.
 | [Turn scheduler](TURN-SCHEDULER.md) | Initiative, rounds, phases, action points and timed effects |
 | [Card core](CARD-CORE.md) | Card zones, seeded shuffle/draw and visibility |
 | [Input actions](INPUT-ACTIONS.md) | Device-agnostic controls, contexts, dead zones and buffering |
+| [Input Map](INPUT-MAP.md) | Versioned actions/bindings, remapping, profiles and persistence |
+| [Native input map](INPUT-MAP-NATIVE.md) | Native loading and egui rebinding |
+| [Runtime modes](RUNTIME-MODES.md) | Per-mode ECS/events and render publication gates |
 | [Race rules](RACE-RULES.md) | Countdown, laps, standings and waypoint AI |
 | [Lua scripting](LUA-SCRIPTING.md) | Sandbox, deterministic RNG, budget and command boundary |
 | [Lua game bridge](LUA-GAME-BRIDGE.md) | Allowlisted commands applied to NetworkWorld |
@@ -45,7 +48,7 @@ private tooling are not part of this export.
 - [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol.
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
 - [Asset pack](ASSET-PACK.md) - OCPK v1 container, reader/registry and streaming.
-- [KTX2](KTX2.md) - KTX2 formats, upload and feature gating.
+- [KTX2](KTX2.md) - KTX2 formats, upload, BC7 encoding and feature gating.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
 
 ## Networking
@@ -54,6 +57,7 @@ private tooling are not part of this export.
 - [Network prediction](NET-PREDICTION.md) - client-side prediction, reconciliation and interpolation.
 - [Network render](NET-RENDER.md) - snapshots to render entities, render TCP and native input.
 - [Network notes](NETWORK.md) - history and boundaries of the network model.
+- [TLS](NET-TLS.md) - encrypted transport, keystores and shared-secret auth.
 
 ## Persistence and worlds
 

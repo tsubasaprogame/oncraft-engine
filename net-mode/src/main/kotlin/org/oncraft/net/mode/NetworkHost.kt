@@ -3,6 +3,7 @@ package org.oncraft.net.mode
 import org.oncraft.core.errors.Result
 import org.oncraft.net.Ack
 import org.oncraft.net.InputFrame
+import org.oncraft.net.NetAuth
 import org.oncraft.net.NetErrorCode
 import org.oncraft.net.NetEvent
 import org.oncraft.net.NetProtocol
@@ -53,10 +54,11 @@ data class HostTick(
  */
 class NetworkHost private constructor(
     private val hostId: String,
-    private val server: TcpServer,
+    private val server: FramedServer,
     private val world: NetworkWorld,
     private val protocolVersion: Int,
     private val seed: Long,
+    private val authToken: String?,
 ) : AutoCloseable {
     private class ClientConnection(
         val session: NetSession,
@@ -74,7 +76,7 @@ class NetworkHost private constructor(
     )
 
     private val connections = mutableListOf<ClientConnection>()
-    private val acceptedTransports = ConcurrentLinkedQueue<TcpNetTransport>()
+    private val acceptedTransports = ConcurrentLinkedQueue<FramedNetTransport>()
     private val pendingInputs = mutableListOf<PendingInput>()
     private val rejectionLog = ArrayDeque<HostRejection>()
     private val accepting = AtomicBoolean(true)
@@ -277,6 +279,7 @@ class NetworkHost private constructor(
                 playerName = hostId,
                 baseSeed = seed,
                 sessionIdPrefix = "session-$connectionCounter",
+                authToken = authToken,
             )
             when (val listening = session.connect()) {
                 is Result.Failure -> {
@@ -463,6 +466,11 @@ class NetworkHost private constructor(
         /**
          * Binds the host. [port] `0` selects an ephemeral loopback port exposed by [NetworkHost.port].
          * [maxPlayers] is passed to [NetworkWorld] and must be in `1..8`.
+         *
+         * [serverFactory] defaults to plaintext loopback TCP, preserving the historical behaviour.
+         * Pass a TLS factory (for example `TlsServerFactory` from `:net-tls`) for an encrypted
+         * listener. [sharedSecret] is the application-layer token every client must present in
+         * `clientHello`; `null` keeps the session unauthenticated.
          */
         fun bind(
             hostId: String = "host",
@@ -471,6 +479,8 @@ class NetworkHost private constructor(
             protocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
             seed: Long = 0L,
             maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
+            serverFactory: NetServerFactory = PlaintextNetTransportFactory,
+            sharedSecret: String? = null,
         ): Result<NetworkHost> {
             if (hostId.isBlank()) {
                 return Result.Failure(
@@ -485,7 +495,13 @@ class NetworkHost private constructor(
                     ),
                 )
             }
-            val server = when (val bound = TcpServer.bind(port, maxFrameBytes)) {
+            if (sharedSecret != null) {
+                when (val token = NetAuth.validateRequiredToken(sharedSecret)) {
+                    is Result.Failure -> return token
+                    is Result.Success -> Unit
+                }
+            }
+            val server = when (val bound = serverFactory.bind(port, maxFrameBytes)) {
                 is Result.Failure -> return bound
                 is Result.Success -> bound.value
             }
@@ -497,6 +513,7 @@ class NetworkHost private constructor(
                     world = world,
                     protocolVersion = protocolVersion,
                     seed = seed,
+                    authToken = sharedSecret,
                 ),
             )
         }

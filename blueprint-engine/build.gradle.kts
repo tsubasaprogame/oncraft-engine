@@ -1,6 +1,4 @@
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
+plugins { id("oncraft.kotlin-library") }
 
 dependencies {
     api(project(":core"))
@@ -10,15 +8,12 @@ dependencies {
     api(project(":character-model"))
     api(project(":item-model"))
     api(project(":inventory-model"))
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
+
     testImplementation(libs.jackson.databind)
     testImplementation(libs.jackson.module.kotlin)
 }
 
 tasks.test {
-    // NpcLoadoutBalanceTest читает реальный контент из content/.
-    // Рабочий каталог теста — модуль, поэтому передаём корень явно.
+    // NpcLoadoutBalanceTest reads real fixtures from content/.
     systemProperty("oncraft.projectRoot", rootProject.projectDir.absolutePath)
 }

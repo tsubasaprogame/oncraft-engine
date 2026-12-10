@@ -1,6 +1,4 @@
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
+plugins { id("oncraft.kotlin-library") }
 
 dependencies {
     api(project(":core"))
@@ -10,7 +8,4 @@ dependencies {
     api(project(":space-model"))
     api(project(":event"))
     api(project(":tick-model"))
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
 }

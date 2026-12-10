@@ -62,6 +62,7 @@ fn full_import_pack_read_flow() {
     let blob = scene["textures"][0]["blob"].as_str().expect("texture blob");
     assert!(blob.starts_with("textures/"));
     assert!(blob.ends_with(".rgba8"));
+    assert!(scene["textures"][0].get("encoding").is_none());
     let texture_entry = pack.entry(blob).expect("texture entry");
     assert_eq!(AssetKind::Texture, texture_entry.kind());
     let texture = pack.payload(blob).expect("texture payload");

@@ -35,11 +35,14 @@ class NetDemoCli(
         val clients = intOption(options, "clients", DEFAULT_CLIENTS, 1, MAX_CLIENTS)
         val port = intOption(options, "port", 0, 0, 65_535)
         if (ticks == null || clients == null || port == null) return EXIT_USAGE
+        val authToken = options["auth-token"]
 
         val liveClients = mutableListOf<NetworkClient>()
         var host: NetworkHost? = null
         return try {
-            val boundHost = when (val bound = NetworkHost.bind(port = port)) {
+            val boundHost = when (
+                val bound = NetworkHost.bind(port = port, sharedSecret = authToken)
+            ) {
                 is org.oncraft.core.errors.Result.Failure -> {
                     err.println("net-demo: cannot bind host: ${bound.error.message}")
                     return EXIT_IO
@@ -55,6 +58,7 @@ class NetDemoCli(
                 val client = when (val connected = NetworkClient.connect(
                     playerId = "player-${index + 1}",
                     port = boundHost.port,
+                    sharedSecret = authToken,
                 )) {
                     is org.oncraft.core.errors.Result.Failure -> {
                         err.println("net-demo: cannot connect client: ${connected.error.message}")
@@ -242,13 +246,15 @@ class NetDemoCli(
         private const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
         private const val IO_TIMEOUT_MILLIS = 5_000L
 
-        private val OPTION_NAMES = setOf("ticks", "clients", "port")
+        private val OPTION_NAMES = setOf("ticks", "clients", "port", "auth-token")
 
         const val USAGE = """usage:
-  oncraft-net-demo [--ticks 120] [--clients 2] [--port 0]
+  oncraft-net-demo [--ticks 120] [--clients 2] [--port 0] [--auth-token TOKEN]
 
 Start a host-authoritative loopback network session, connect the requested number of clients,
 run a deterministic input script for the requested ticks, print snapshots and the final
-checksum, then exit. `--port 0` (default) asks the OS for an ephemeral loopback port."""
+checksum, then exit. `--port 0` (default) asks the OS for an ephemeral loopback port.
+`--auth-token` enables the application-layer shared secret; this demo transport is plaintext,
+so use the `:net-render-demo --tls` path or `:net-tls` APIs for encryption."""
     }
 }

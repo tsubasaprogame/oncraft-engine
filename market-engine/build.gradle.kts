@@ -1,16 +1,11 @@
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
+plugins { id("oncraft.kotlin-library") }
 
 dependencies {
     api(project(":market-model"))
     api(project(":player-model"))
-    // Пороги репутации (вражда/-80 рынок) — единый источник чисел.
+    // Reputation thresholds (trusted/-80 halo) are part of the pricing rules.
     api(project(":reputation"))
     api(project(":item-model"))
     api(project(":inventory-model"))
     api(project(":core"))
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
 }

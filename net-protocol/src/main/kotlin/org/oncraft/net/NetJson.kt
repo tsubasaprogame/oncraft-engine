@@ -142,6 +142,7 @@ object NetJson {
         NetPayloadType.CLIENT_HELLO -> ClientHello(
             protocolVersion = node.requiredPositiveInt("protocolVersion"),
             playerName = node.requiredText("playerName"),
+            authToken = node.optionalText("authToken"),
         )
         NetPayloadType.SERVER_WELCOME -> ServerWelcome(
             sessionId = node.requiredText("sessionId"),
@@ -254,6 +255,7 @@ object NetJson {
                 if (payload.playerName.isBlank()) {
                     throw error(NetErrorCode.INVALID_FIELD, "ClientHello playerName must not be blank")
                 }
+                NetAuth.validateToken(payload.authToken).getOrThrow()
             }
             is ServerWelcome -> {
                 if (payload.sessionId.isBlank()) {
@@ -365,6 +367,7 @@ object NetJson {
             is ClientHello -> {
                 node.put("protocolVersion", payload.protocolVersion)
                 node.put("playerName", payload.playerName)
+                payload.authToken?.let { node.put("authToken", it) }
             }
             is ServerWelcome -> {
                 node.put("sessionId", payload.sessionId)

@@ -14,9 +14,13 @@ and no wall clock in the output.
   [KTX2.md](KTX2.md) (runtime KTX2 upload).
 
 The crate uses `#![forbid(unsafe_code)]`. `gltf`, `image`, `meshopt`,
-`serde`/`serde_json` and `thiserror` are MIT/Apache-2.0 dependencies. The
-`meshopt` crate vendors meshoptimizer and performs its own internal FFI; the
-importer itself contains no `unsafe` blocks.
+`serde`/`serde_json`, `thiserror`, `ktx2` and `oncraft-render-pack` are
+permissive dependencies. The optional cook-time texture encoder lives in
+`crates/basis-encode` (`oncraft-basis-encode`), a small safe wrapper around the
+vendored MIT/Apache-2.0 `basis-universal` C++ codec; that is the only
+`unsafe` boundary and it is confined to the wrapper crate. The `meshopt` crate
+vendors meshoptimizer and performs its own internal FFI; the importer itself
+contains no `unsafe` blocks.
 
 ## 1. Supported input
 
@@ -39,6 +43,7 @@ importer itself contains no `unsafe` blocks.
 | Cameras | Perspective and orthographic |
 | Lights | `KHR_lights_punctual` directional, point and spot |
 | PNG / JPEG / WebP textures | Decoded to tightly packed RGBA8 |
+| PNG / JPEG / WebP with `--ktx2` | Cooked to BC7 KTX2 with an optional mip chain |
 | KTX2 textures | Passed through unchanged (header dimensions recorded) |
 
 Points, lines and line loops are rejected with an explicit error. Unknown
@@ -69,6 +74,10 @@ same `ImportedScene` values and byte-identical JSON.
   typed structs, not into a value map used for emission.
 - Texture blobs are content-addressed as `textures/<sha256>.<ext>`, so equal
   payloads deduplicate and different inputs cannot silently reuse a blob.
+- `--ktx2` uses one basis-universal job-pool thread and fixed encoder options.
+  The same source pixels plus the same config produce byte-identical KTX2
+  output; mip levels are stored base → smallest and the default chain stops at
+  4×4 so BC7 levels stay uploadable.
 - No timestamps, random values, host names or working-directory paths enter
   the output.
 
@@ -107,6 +116,8 @@ maximum value.
 oncraft-gltf-import --in model.glb --out imported.json --lods 3 \
     [--no-optimize] [--max-texture 4096] [--lod-ratio 0.5] [--help]
 oncraft-gltf-import --in model.glb --ocpk assets.ocpk [--lods 3]
+oncraft-gltf-import --in model.glb --ocpk assets.ocpk --ktx2 \
+    [--texture-quality 2] [--no-texture-mips]
 ```
 
 | Option | Meaning |
@@ -118,10 +129,19 @@ oncraft-gltf-import --in model.glb --ocpk assets.ocpk [--lods 3]
 | `--lod-ratio <R>` | Triangle ratio per successive level (default 0.5) |
 | `--no-optimize` | Skip vertex-cache/fetch optimization on the base mesh |
 | `--max-texture <N>` | Override the maximum texture dimension |
+| `--ktx2` | Cook PNG/JPEG/WebP textures to BC7 KTX2 |
+| `--texture-format <F>` | `rgba8` (default) or `ktx2`/`bc7` |
+| `--texture-quality <N>` | UASTC quality level 0..4 (default 2) |
+| `--texture-mips <M>` / `--no-texture-mips` | `full` (default) or base level only |
+| `--texture-srgb` | Force sRGB encoding for every cooked texture |
+| `--texture-normal-map` | Force linear normal-map tuning for every texture |
 | `-h`, `--help` | Print usage |
 
 At least one of `--out` or `--ocpk` is required; both may be used together. With
 `--ocpk` alone no JSON or `textures/` directory is written next to the model.
+Texture options require `--ktx2` or `--texture-format ktx2`; combining `--ktx2`
+with `--texture-format rgba8` or `--texture-srgb` with
+`--texture-normal-map` is a usage error.
 
 Exit codes:
 
@@ -134,7 +154,9 @@ Exit codes:
 
 On success the CLI prints the JSON SHA-256, node/mesh/primitive counts, source
 and optimized vertex/triangle counts, LOD triangle totals, and every written
-blob with its SHA-256 and length. With `--ocpk` it also prints:
+blob with its SHA-256 and length. With `--ktx2` it also prints a
+`texture-encode` summary and `format=bc7 mips=<n>` on each cooked blob. With
+`--ocpk` it also prints:
 `pack <path> sha256=<hex> bytes=<size> entries=<count>`.
 
 Example output tree:
@@ -143,6 +165,12 @@ Example output tree:
 imported.json
 textures/3f2c...e1.rgba8
 textures/91ab...07.ktx2
+```
+
+With `--ktx2` the source PNG becomes a BC7 container:
+
+```text
+textures/<sha256>.ktx2
 ```
 
 ## 5. Output schema v1
@@ -168,7 +196,9 @@ nodes, meshes, materials, textures, skins, animations, cameras, lights, stats
   complete `geometry` snapshot with the same attribute sets as the base.
 - `materials`: factors, alpha mode/cutoff, double-sided, and texture refs.
 - `textures`: source image index, MIME, `format` (`rgba8` or `ktx2`), width,
-  height, byte length, SHA-256, relative blob path, sampler settings.
+  height, byte length, SHA-256, relative blob path, optional `encoding`
+  metadata (encoder/version/basis format/output format/VkFormat/mips/colour
+  semantics), sampler settings.
 - `skins`: joints, optional skeleton node, optional column-major 4x4 inverse
   bind matrices (glTF/GPU layout).
 - `animations`: samplers (`interpolation`, `input` times, typed `output`) and
@@ -214,6 +244,19 @@ source, optimized and per-LOD triangle counts.
   through byte-for-byte. The importer reads `pixelWidth`/`pixelHeight` from the
   KTX2 header and records `format = "ktx2"`. It does not transcode BasisLZ,
   Zstd or ZLIB data.
+- With `--ktx2`, decoded RGBA8 images are cooked to BC7 KTX2:
+  `basis-universal` UASTC 4×4 → BC7 blocks → standard KTX2
+  (`VK_FORMAT_BC7_UNORM_BLOCK` / `BC7_SRGB_BLOCK`, `typeSize = 1`, no
+  supercompression). Existing `.ktx2` inputs are still passed through and are
+  never re-encoded.
+- Colour semantics are derived from material slots: base colour and emissive
+  use sRGB; normal maps use linear + normal-map tuning; metallic/roughness,
+  occlusion and unreferenced textures use linear. `--texture-srgb` and
+  `--texture-normal-map` override the derivation; a normal map is always
+  linear.
+- Mip levels are generated by the encoder. The default chain stops at 4×4
+  because wgpu cannot upload BC levels smaller than a block;
+  `--no-texture-mips` stores only level 0.
 - `KHR_texture_basisu` is accepted as a texture source indirection.
 - Duplicate image payloads share a content-addressed blob path.
 
@@ -243,13 +286,17 @@ Entry layout (the writer sorts globally by unsigned UTF-8 id bytes):
 |---|---|---|
 | `scene/imported.json` | `MODEL` | Pretty scene JSON + `\n` |
 | `textures/<sha256>.rgba8` | `TEXTURE` | Decoded, tightly packed RGBA8 |
-| `textures/<sha256>.ktx2` | `TEXTURE` | KTX2 passed through unchanged |
+| `textures/<sha256>.ktx2` | `TEXTURE` | Pass-through KTX2 or cooked BC7 KTX2 |
 
 - The scene entry carries stable metadata
   `{"importerId":"gltf","importerVersion":1}`. No source path, timestamp, host
   name or working-directory path is embedded.
 - Texture entry ids are exactly `ImportedTexture::blob`. Equal payloads share a
   content hash and are written once.
+- Cooked textures carry compact, stable metadata recording the encoder and
+  output format, for example
+  `{"encoder":"basis-universal","encoder_version":"0.3.1","source_format":"rgba8","basis_format":"uastc4x4","output_format":"bc7","vk_format":145,"mip_levels":1,"srgb":false,"normal_map":true}`.
+  Pass-through and RGBA8 entries keep empty metadata.
 - LOD geometries stay inside the scene JSON (`lods[].geometry`); v1 does not
   emit separate LOD mesh blobs.
 - Writer guarantees: 64-byte header and index prefix, 64-byte payload
@@ -271,9 +318,14 @@ Entry layout (the writer sorts globally by unsigned UTF-8 id bytes):
 
 - No renderer integration yet. `ImportedScene` is not a `RenderSnapshot` and
   the live render path does not read it.
-- No morph target geometry, Draco, meshopt-compressed glTF, GPU compression,
-  basis transcoding, or texture mip generation.
-- No image re-encoding to KTX2; raw RGBA8 blobs are uncompressed.
+- No morph target geometry, Draco, or meshopt-compressed glTF.
+- Cook-time texture compression is BC7-only. ETC1S/UASTC KTX2
+  (`VK_FORMAT_UNDEFINED` + supercompression) is not emitted because the runtime
+  has no transcoder; BC1/BC2/ASTC/ETC2 are not exposed either.
+- `--ktx2` requires the default `texture-encode` feature and a working C++
+  toolchain for `basis-universal-sys`. Builds with `--no-default-features`
+  reject `--ktx2` with a clear encoder-unavailable error and never write a
+  partial pack.
 - Materials outside core PBR metallic-roughness and the supported extensions
   are rejected by the extension gate.
 - Animation samplers are exported as authored; clip sampling and state graphs

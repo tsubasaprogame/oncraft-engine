@@ -200,7 +200,10 @@ println!("{} {} {}", stats.sha256_hex(), stats.size, stats.entry_count);
 
 glTF-путь (`oncraft-gltf-import --ocpk`) использует этот writer и пишет
 `scene/imported.json` (`MODEL`) плюс `textures/<sha256>.<ext>` (`TEXTURE`).
-Подробности — в [GLTF-IMPORT.md](GLTF-IMPORT.md).
+С `--ktx2` PNG/JPEG/WebP кукинг'ятся в BC7 KTX2 (`basis-universal` UASTC → BC7)
+до упаковки; имена остаются content-addressed, а metadata записи фиксирует
+encoder/version/basis format/output format/VkFormat/mips. Подробности — в
+[GLTF-IMPORT.md](GLTF-IMPORT.md) и [KTX2.md](KTX2.md).
 
 ## 5. Rust API (`oncraft-asset`)
 
@@ -464,10 +467,12 @@ residency-слой: texture и buffer, cache hit, release и retirement.
 - Rust writer собирает пак одним `Vec<u8>` и ограничен 2 GiB
   (`MAX_PACK_BYTES`). Kotlin writer ограничен `Int.MAX_VALUE` по той же
   причине; streaming-writer'а и версии `2` пока нет.
-- Нет сжатия на стороне cooker'а: готовые KTX2 (RGBA8/BC7/BC5/BC3/BC4/BC6H)
-  читаются runtime'ом как есть (`docs/KTX2.md`), но encoder'а, transcoder'а и
-  supercompression-декодера в репозитории нет. BasisLZ/Zstd/ZLIB KTX2
-  отклоняются.
+- Cook-time сжатие текстур есть только для BC7: `oncraft-gltf-import --ktx2`
+  кодирует RGBA8 в BC7 KTX2 через permissive `basis-universal` (UASTC → BC7).
+  Готовые KTX2 (RGBA8/BC7/BC5/BC3/BC4/BC6H) читаются runtime'ом как есть
+  (`docs/KTX2.md`); runtime-энкодера, transcoder'а и
+  supercompression-декодера в репозитории по-прежнему нет. BasisLZ/Zstd/ZLIB
+  KTX2 и ETC1S/UASTC-контейнеры отклоняются.
 - Hot reload есть только на уровне байтов и поколений: `swap_file` заново
   открывает и валидирует весь пак, а diff считается по индексу. Байтового
   инкрементального обновления и mmap нет. При `SwapValidation::Hashes` новый
@@ -489,4 +494,5 @@ residency-слой: texture и buffer, cache hit, release и retirement.
 
 Следующие практические шаги: подключить `ResidencyWatcher` к live-пути
 рендерера (вызов poll из игрового цикла и обновление bind group/vertex
-buffers), затем KTX2/BC7 как новый importer и metadata.
+buffers), затем подключить `GpuTexture` к material cache и добавить
+BC1/BC2/ASTC/ETC2 только вместе с runtime-поддержкой.

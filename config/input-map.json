@@ -1,0 +1,314 @@
+{
+  "format" : "oncraft.input-map",
+  "version" : 1,
+  "contexts" : [
+    {
+      "id" : "menu",
+      "priority" : 200,
+      "enabledByDefault" : false
+    },
+    {
+      "id" : "gameplay",
+      "priority" : 100,
+      "enabledByDefault" : true
+    }
+  ],
+  "actions" : [
+    {
+      "id" : "brake",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "Shift",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadButton",
+          "name" : "West",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "handbrake",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "Space",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadButton",
+          "name" : "South",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "interact",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "E",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadButton",
+          "name" : "East",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "move_backward",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "Down",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "S",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadStick",
+          "name" : "Left",
+          "axis" : "Y",
+          "scale" : 1.0,
+          "deadZone" : 0.15,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "move_forward",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "gamepadAxis",
+          "name" : "LeftTrigger",
+          "scale" : 1.0,
+          "deadZone" : 0.1,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "Up",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "W",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadStick",
+          "name" : "Left",
+          "axis" : "Y",
+          "scale" : 1.0,
+          "deadZone" : 0.15,
+          "invert" : true
+        }
+      ]
+    },
+    {
+      "id" : "pause",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "Escape",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadButton",
+          "name" : "Start",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "reset",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "R",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadButton",
+          "name" : "North",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "steer_left",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "A",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "Left",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadStick",
+          "name" : "Left",
+          "axis" : "X",
+          "scale" : 1.0,
+          "deadZone" : 0.15,
+          "invert" : true
+        }
+      ]
+    },
+    {
+      "id" : "steer_right",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "D",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "Right",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadStick",
+          "name" : "Left",
+          "axis" : "X",
+          "scale" : 1.0,
+          "deadZone" : 0.15,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "toggle_debug_ui",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "key",
+          "code" : "F1",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "gameplay",
+          "device" : "gamepadButton",
+          "name" : "Back",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "ui_accept",
+      "bindings" : [
+        {
+          "context" : "menu",
+          "device" : "key",
+          "code" : "Enter",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "menu",
+          "device" : "gamepadButton",
+          "name" : "South",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "ui_cancel",
+      "bindings" : [
+        {
+          "context" : "menu",
+          "device" : "key",
+          "code" : "Escape",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        },
+        {
+          "context" : "menu",
+          "device" : "gamepadButton",
+          "name" : "East",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    }
+  ]
+}

@@ -64,6 +64,9 @@ pub enum ImportError {
     #[error("texture {texture} has no image source")]
     MissingTextureSource { texture: usize },
 
+    #[error("texture encoding failed: {0}")]
+    TextureEncode(String),
+
     #[error("image {image} has an invalid data URI")]
     InvalidDataUri { image: usize },
 

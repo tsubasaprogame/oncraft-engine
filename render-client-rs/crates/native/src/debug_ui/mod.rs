@@ -21,6 +21,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
 use crate::bridge::BridgeSummary;
+use crate::input_map::InputMapView;
 use oncraft_client_core::FrameTimings;
 
 pub use state::{
@@ -320,6 +321,12 @@ impl DebugUi {
 
     pub fn update_renderer(&mut self, renderer: RendererInfo) {
         self.data.renderer = renderer;
+    }
+
+    /// Feed the current input-map view. The panel only displays it and queues
+    /// commands; the window applies them to the store.
+    pub fn update_input_map(&mut self, view: Option<InputMapView>) {
+        self.data.input_map = view;
     }
 
     /// Record a successfully presented frame and its public timings. `delta`

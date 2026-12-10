@@ -23,6 +23,7 @@ use crate::schema::{
     TextureFormat, TextureRef,
 };
 use crate::sha256;
+use crate::texture_encode::{encode_texture, TextureEncodeConfig, TextureUsage};
 
 const KTX2_IDENTIFIER: [u8; 12] = [
     0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -44,6 +45,9 @@ pub struct ImportOptions {
     /// Triangle ratio for each successive LOD. Level 1 uses this ratio,
     /// level 2 its square, and so on.
     pub lod_ratio: f32,
+    /// Optional cook-time texture compression. `None` keeps the historical
+    /// RGBA8 blobs byte-for-byte and never invokes the native encoder.
+    pub texture_encode: Option<TextureEncodeConfig>,
     pub limits: ImportLimits,
 }
 
@@ -53,6 +57,7 @@ impl Default for ImportOptions {
             optimize: true,
             lods: 1,
             lod_ratio: 0.5,
+            texture_encode: None,
             limits: ImportLimits::default(),
         }
     }
@@ -139,8 +144,14 @@ pub fn import_bytes(
     )?;
 
     let images = import_images(&document, &buffers, base, options.limits)?;
-    let textures = import_textures(&document, &images)?;
-    let materials = import_materials(&document, textures.len())?;
+    let materials = import_materials(&document, texture_count)?;
+    let texture_usage = texture_usages(&materials, texture_count);
+    let textures = import_textures(
+        &document,
+        &images,
+        options.texture_encode.as_ref(),
+        &texture_usage,
+    )?;
     let mut totals = Totals::default();
     let meshes = import_meshes(&document, &buffers, &materials, options, &mut totals)?;
     let cameras = import_cameras(&document)?;
@@ -218,6 +229,19 @@ fn validate_options(options: &ImportOptions) -> Result<(), ImportError> {
             what: "LOD ratio".to_owned(),
             value: options.lod_ratio.to_string(),
         });
+    }
+    if let Some(config) = options.texture_encode {
+        config
+            .validate()
+            .map_err(|error| ImportError::TextureEncode(error.to_string()))?;
+    }
+    #[cfg(not(feature = "texture-encode"))]
+    if options.texture_encode.is_some() {
+        return Err(ImportError::TextureEncode(
+            "this build was compiled without the 'texture-encode' feature; \
+             rebuild oncraft-render-import with default features to use --ktx2"
+                .to_owned(),
+        ));
     }
     Ok(())
 }
@@ -628,6 +652,8 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
 fn import_textures(
     document: &gltf::Document,
     images: &[LoadedImage],
+    encode: Option<&TextureEncodeConfig>,
+    usage: &[TextureUsage],
 ) -> Result<Vec<ImportedTexture>, ImportError> {
     let mut textures = Vec::new();
     for texture in document.textures() {
@@ -638,12 +664,48 @@ fn import_textures(
                 what: "image",
                 detail: format!("texture {} references image {image_index}", texture.index()),
             })?;
-        let format = image.format;
-        let extension = match format {
-            TextureFormat::Rgba8 => "rgba8",
-            TextureFormat::Ktx2 => "ktx2",
+
+        let encoded = match (image.format, encode) {
+            (TextureFormat::Rgba8, Some(config)) => {
+                let texture_usage = usage
+                    .get(texture.index())
+                    .copied()
+                    .unwrap_or(TextureUsage::Linear);
+                Some(
+                    encode_texture(
+                        &image.bytes,
+                        image.width,
+                        image.height,
+                        config,
+                        texture_usage,
+                    )
+                    .map_err(|error| {
+                        ImportError::TextureEncode(format!(
+                            "texture {} (image {image_index}): {error}",
+                            texture.index()
+                        ))
+                    })?,
+                )
+            }
+            _ => None,
         };
-        let sha256 = sha256::hex(&sha256::digest(&image.bytes));
+
+        let (bytes, format, extension, encoding) = match encoded {
+            Some(encoded) => (
+                encoded.bytes,
+                TextureFormat::Ktx2,
+                "ktx2",
+                Some(encoded.encoding),
+            ),
+            None => {
+                let extension = match image.format {
+                    TextureFormat::Rgba8 => "rgba8",
+                    TextureFormat::Ktx2 => "ktx2",
+                };
+                (image.bytes.clone(), image.format, extension, None)
+            }
+        };
+        let sha256 = sha256::hex(&sha256::digest(&bytes));
         let blob = format!("textures/{sha256}.{extension}");
         let imported = ImportedTexture {
             index: to_u32(texture.index(), "texture index")?,
@@ -656,12 +718,50 @@ fn import_textures(
             byte_length: 0,
             sha256,
             blob,
+            encoding,
             sampler: import_sampler(&texture),
             raw: Vec::new(),
         };
-        textures.push(ImportedTexture::new(image.bytes.clone(), imported));
+        textures.push(ImportedTexture::new(bytes, imported));
     }
     Ok(textures)
+}
+
+/// Derive per-texture colour semantics from the material slots. Normal maps
+/// win over colour usage; unreferenced or data-only textures stay linear.
+fn texture_usages(materials: &[ImportedMaterial], texture_count: usize) -> Vec<TextureUsage> {
+    let mut flags = vec![(false, false); texture_count]; // (srgb, normal)
+    for material in materials {
+        mark_usage(&mut flags, material.base_color_texture, true, false);
+        mark_usage(&mut flags, material.emissive_texture, true, false);
+        mark_usage(&mut flags, material.normal_texture, false, true);
+    }
+    flags
+        .into_iter()
+        .map(|(srgb, normal)| {
+            if normal {
+                TextureUsage::Normal
+            } else if srgb {
+                TextureUsage::Srgb
+            } else {
+                TextureUsage::Linear
+            }
+        })
+        .collect()
+}
+
+fn mark_usage(flags: &mut [(bool, bool)], reference: Option<TextureRef>, srgb: bool, normal: bool) {
+    let Some(reference) = reference else {
+        return;
+    };
+    let Ok(index) = usize::try_from(reference.texture) else {
+        return;
+    };
+    let Some(entry) = flags.get_mut(index) else {
+        return;
+    };
+    entry.0 |= srgb;
+    entry.1 |= normal;
 }
 
 fn texture_image_index(texture: &gltf::Texture) -> Result<usize, ImportError> {
