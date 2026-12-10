@@ -1,0 +1,246 @@
+# Network Mode (loopback TCP, host-authoritative)
+
+`:net-mode` turns the transport-agnostic `:net-protocol` foundation into a runnable,
+host-authoritative network mode over loopback TCP. It is pure Kotlin/JVM and adds no networking,
+serialization or concurrency dependency: sockets come from the JDK, JSON from `:net-protocol`
+(Jackson), and results from `:core`.
+
+This wave is transport + deterministic host logic + a headless demo. Render, race, scene-preview,
+animation and packaging integration are intentionally out of scope.
+
+## Module layout
+
+| Module | Responsibility |
+|---|---|
+| `:net-protocol` | Envelope schema v1, canonical JSON, `NetSession`, `NetTransport`, checksums. |
+| `:net-mode` | TCP framing/transport, `NetworkHost`, `NetworkClient`, `NetworkWorld`, demo CLI. |
+
+`TcpNetTransport` implements the existing `NetTransport` contract from `:net-protocol`; no adapter
+is needed. `NetSession` remains the owner of handshake, session ids, sequence checks and snapshot
+checksum verification.
+
+Source packages:
+
+```text
+org.oncraft.net.mode
+  NetFrames            u32-length framing + JSON codec
+  TcpServer            loopback listener, port 0 -> ephemeral port
+  TcpNetTransport      NetTransport over a Socket (daemon reader/writer threads)
+  NetworkWorld         deterministic generic 2D world
+  NetworkHost          multi-client host, caller-driven tick
+  NetworkClient        handshake, input, snapshot/ack polling
+  demo.NetDemoCli      headless two-client demo
+```
+
+## TCP framing
+
+Every message is one frame:
+
+```text
+frame   := payload_len u32 big-endian | payload[payload_len]
+payload := compact UTF-8 JSON NetEnvelope (schema v1)
+```
+
+- Maximum payload: **8 MiB** (`NetFrames.MAX_FRAME_BYTES`).
+- The reader rejects a declared length above the limit **before** allocating the body.
+- A partial header or partial body fails with `FRAME_TRUNCATED`.
+- A zero-length payload fails with `INVALID_JSON`.
+- Malformed JSON keeps the normal `NetJson` codes (`INVALID_JSON`, `MISSING_FIELD`, ...).
+- Oversize output from `NetFrames.encode` fails with `FRAME_TOO_LARGE`.
+- New stable codes added to `:net-protocol` for this layer: `FRAME_TOO_LARGE`,
+  `FRAME_TRUNCATED`, `TRANSPORT_IO`.
+
+`NetFrames.read` handles fragmented reads and coalesced frames: it reads exactly one header and
+one body, then returns; the next call continues at the next frame boundary. Tests cover one-byte
+fragmentation and multiple frames in one buffer.
+
+## Threading model
+
+```text
+caller thread (host/client)          daemon threads per connection
+--------------------------           ----------------------------
+NetworkHost.poll()/tick()            reader: Socket -> NetFrames -> inbound queue
+NetworkClient.poll()/sendInput()     writer: outbound queue -> frame -> Socket
+```
+
+- All blocking socket I/O is on daemon threads.
+- Both queues are thread-safe FIFOs, so ordering per connection is deterministic.
+- The simulation never touches a socket. `NetSession`, `NetworkWorld`, `NetworkHost` and
+  `NetworkClient` are single-threaded from the caller's point of view.
+- The host has one extra daemon thread that accepts sockets and puts transports on a queue.
+- No wall clock, RNG or scheduler participates in simulation state. `awaitReady`,
+  `awaitSnapshot` and the demo use timeouts only for orchestration.
+
+## Host and client
+
+### Lifecycle
+
+```kotlin
+val host = NetworkHost.bind(port = 0).getOrThrow()   // actual port in host.port
+val client = NetworkClient.connect("player-1", host.port).getOrThrow()
+
+// In-process tests/demo must poll both sides; a remote host polls itself.
+client.poll(); host.poll()                            // hello -> welcome -> ready
+host.tick()                                           // apply inputs, advance world, broadcast
+client.poll()                                         // snapshot + ack
+```
+
+Handshake is exactly the `:net-protocol` handshake:
+
+1. client sends `clientHello` (sequence 0, empty session id);
+2. host allocates a fresh session id (`session-<connection>-<n>`) and answers `serverWelcome`;
+3. client sends `clientReady`; the host adds the player to `NetworkWorld`.
+
+Each accepted socket gets its own server `NetSession`, so session ids and inbound sequence
+tracking are isolated per connection. A protocol version mismatch fails the handshake with
+`PROTOCOL_VERSION_MISMATCH`; the host records it and closes that connection.
+
+### Input, ack, duplicate/out-of-order
+
+- A client sends `InputFrame` with its next sequence and its current session tick.
+- The host accepts an input only after `clientReady`.
+- Accepted frames are queued for the next `tick()`. When the world successfully applies the
+  commands, the host sends `Ack(sequence)` and broadcasts the new snapshot.
+- `DUPLICATE_SEQUENCE` and `OUT_OF_ORDER_SEQUENCE` are **recoverable**: the host records a
+  `HostRejection`, leaves the sequence window unchanged, and keeps the connection. The next
+  valid sequence is still `last + 1`.
+- Fatal protocol errors close that client only; other clients continue.
+- `HostRejection` entries are capped at 128 and are available via `host.rejections`.
+
+### Disconnect and reconnect
+
+- A graceful `Disconnect` or an EOF/transport failure removes the connection.
+- The player's world state is retained. A new connection with the same `playerId` reattaches to
+  that state, gets a new session id and starts its client sequence at hello `0`.
+- If the same player connects while its previous connection is still ready, the previous
+  connection is closed and replaced.
+
+## Tick model
+
+`NetworkHost.tick()` is synchronous and caller-driven:
+
+1. `poll()` drains accepted sockets and all queued envelopes.
+2. All pending input frames are applied in **ascending `playerId`, then sequence** order.
+3. `NetworkWorld.step()` advances exactly one fixed step (`1/60 s` by default).
+4. Accepted sequences are acknowledged.
+5. A canonical `Snapshot` is broadcast to every connected client.
+
+The host never sleeps or reads a clock. A real-time server can call `tick()` from a fixed-rate
+loop; the headless demo calls it as fast as TCP delivery allows. Clients only consume snapshots
+and do not simulate the world.
+
+## Generic world
+
+`NetworkWorld` is deliberately game-agnostic: 1..8 players, 2D position/velocity/heading.
+Commands use the protocol's opaque `NetCommand` shape:
+
+| Command | Payload | Meaning |
+|---|---|---|
+| `thrust` | `amount` in `-1..1` (default `1`) | acceleration along heading |
+| `turn` | `amount` in `-1..1` (default `1`) | heading change |
+| `brake` | `amount` in `0..1` (default `1`) | velocity damping |
+
+Unknown commands, unknown players and non-finite amounts return `Result.Failure`, never throw.
+
+Snapshot state JSON is canonical and ordered:
+
+```json
+{"tick":120,"players":[{"id":"player-1","x":25.028677,"y":-1.615454,"vx":19.044614,"vy":-3.240362,"heading":-0.500000}],"checksum":"a86c117b..."}
+```
+
+- Numbers use six decimals, `Locale.ROOT`, no scientific notation and no negative zero.
+- Players are sorted by `playerId`, independent of join order or packet arrival order.
+- `WorldSnapshot.checksum` hashes `tick` + `players`.
+- `WorldSnapshot.stateChecksum` is `NetChecksum.of(state)` and is the value placed in
+  `Snapshot.checksum`; it lets `NetSession` reject corrupted JSON.
+
+## Determinism
+
+Host-only guarantees:
+
+- one fixed step per `tick()`, no wall clock, RNG, thread or platform line separator;
+- stable `playerId` ordering for input application, world iteration and snapshots;
+- deterministic JSON field order and number formatting;
+- `StrictMath.sin/cos/rint` rather than platform intrinsics for cross-platform reproducible
+  math;
+- tests run the same input script with reversed join order and compare final snapshot bytes.
+
+Clients never simulate, so they cannot diverge; they verify the transport checksum and can
+compare state bytes. TCP ordering per connection is preserved by one reader and one writer queue.
+The host does not implement rollback, prediction or reconciliation.
+
+## Demo
+
+Gradle:
+
+```powershell
+.\gradlew.bat :net-mode:run --args="--ticks 120 --clients 2" --console=plain
+```
+
+or:
+
+```powershell
+.\play-net.bat
+```
+
+`installDist` produces a launcher named `oncraft-net-demo`:
+
+```powershell
+.\gradlew.bat :net-mode:installDist --console=plain
+.\net-mode\build\install\oncraft-net-demo\bin\oncraft-net-demo.bat --ticks 120 --clients 2
+```
+
+Options:
+
+```text
+--help              usage
+--ticks <n>         number of host ticks (default 120, 1..100000)
+--clients <n>       number of clients (default 2, 1..8)
+--port <p>          loopback port (default 0 -> OS-assigned, 0..65535)
+```
+
+The demo hosts on `127.0.0.1`, connects the clients, runs a fixed deterministic input script,
+prints sampled snapshots and exits `0`. It is not an endless dedicated server.
+
+Example tail of a run:
+
+```text
+net-demo: host=127.0.0.1:63973 clients=2 ticks=120
+net-demo: tick=120 players=2 accepted=2 worldChecksum=a86c117b...
+net-demo: state={"tick":120,"players":[...],"checksum":"a86c117b..."}
+net-demo: client=player-1 snapshotTick=120 checksum=941c42a5...
+net-demo: client=player-2 snapshotTick=120 checksum=941c42a5...
+net-demo: final tick=120 players=2 worldChecksum=a86c117b... stateChecksum=941c42a5...
+net-demo: ok
+```
+
+## Tests
+
+```powershell
+.\gradlew.bat :net-mode:test --console=plain
+.\gradlew.bat :net-mode:check --console=plain
+```
+
+Coverage:
+
+- `NetFramesTest`: round-trip, stable bytes, fragmented/coalesced reads, oversize rejection
+  before allocation, truncated header/body, zero-length, malformed JSON.
+- `NetworkWorldTest`: identical checksum and state bytes for the same script with reversed join
+  order, stable sorted player order, tick progression, 8-player bound, invalid command handling.
+- `TcpNetworkModeTest`: real loopback host + two clients, handshake, input, snapshots, acks,
+  duplicate/out-of-order rejection, disconnect/reconnect, protocol version mismatch.
+
+All tests bind port `0`; no fixed shared port is used. Every test closes all clients and the host
+in `finally`.
+
+## Limitations and non-goals
+
+- Loopback only (`127.0.0.1`). No LAN/WAN discovery, NAT traversal, relays or matchmaking.
+- No TLS, authentication, authorization, encryption, rate limiting or persistence.
+- TCP only. No UDP, reliability layer, congestion control tuning or bandwidth optimization.
+- One host process; no dedicated-server supervisor or lobby service.
+- `Ack` is a notification, not a retransmission window. Lost TCP bytes are handled by TCP itself.
+- Reconnect keeps world state in memory; there is no session restore across host restarts.
+- Maximum 8 world players; input is JSON, not binary.
+- No client prediction, lag compensation or rollback; clients render/consume host snapshots.
+- Not integrated with `:render-api`, `:render-bridge`, race demo, animation, physics or packaging.

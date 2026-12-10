@@ -1,0 +1,264 @@
+package org.oncraft.net.mode
+
+import org.oncraft.core.errors.OnCraftError
+import org.oncraft.core.errors.Result
+import org.oncraft.net.NetChecksum
+import org.oncraft.net.NetCommand
+import java.util.Locale
+import java.util.TreeMap
+import kotlin.math.PI
+
+/** Read-only state of one world player at a snapshot tick. */
+data class PlayerSnapshot(
+    val playerId: String,
+    val x: Double,
+    val y: Double,
+    val vx: Double,
+    val vy: Double,
+    val heading: Double,
+)
+
+/**
+ * Canonical world snapshot.
+ *
+ * [checksum] hashes the tick and player list only. [stateChecksum] is [NetChecksum.of] over the
+ * complete [state] string and is the value carried by the protocol `Snapshot` payload; it lets
+ * [org.oncraft.net.NetSession] reject corrupted JSON independently of the world hash.
+ */
+data class WorldSnapshot(
+    val tick: Long,
+    val players: List<PlayerSnapshot>,
+    val checksum: String,
+    val state: String,
+) {
+    val stateChecksum: String get() = NetChecksum.of(state)
+}
+
+/**
+ * Generic, deterministic, host-only 2D world.
+ *
+ * It knows nothing about ships, races, rendering or sockets. Commands are the game-agnostic
+ * `thrust`, `turn` and `brake` operations with a numeric `amount` string. Each [step] advances
+ * exactly one fixed step; the caller owns the wall-clock rate. No clock, RNG or thread is used.
+ *
+ * Players are stored in a [TreeMap], so snapshots and per-tick iteration are always ordered by
+ * `playerId`, regardless of join order or network arrival order.
+ */
+class NetworkWorld(
+    private val maxPlayers: Int = DEFAULT_MAX_PLAYERS,
+    private val stepSeconds: Double = DEFAULT_STEP_SECONDS,
+) {
+    private val players = TreeMap<String, MutablePlayer>()
+    private var currentTick = 0L
+
+    init {
+        require(maxPlayers in 1..DEFAULT_MAX_PLAYERS) {
+            "maxPlayers must be in 1..$DEFAULT_MAX_PLAYERS, got $maxPlayers"
+        }
+        require(stepSeconds > 0.0 && stepSeconds.isFinite()) {
+            "stepSeconds must be finite and > 0, got $stepSeconds"
+        }
+    }
+
+    /** Current simulation tick. Starts at `0` and advances only in [step]. */
+    val tick: Long get() = currentTick
+
+    val playerCount: Int get() = players.size
+
+    val playerIds: List<String> get() = players.keys.toList()
+
+    /** Adds a player, keeping any existing state when the id is already known (reconnect). */
+    fun addPlayer(playerId: String): Result<Boolean> {
+        validatePlayerId(playerId)?.let { return Result.Failure(it) }
+        if (players.containsKey(playerId)) return Result.Success(false)
+        if (players.size >= maxPlayers) {
+            return Result.Failure(
+                OnCraftError.ValidationError(
+                    "World is full: $maxPlayers players, cannot add '$playerId'",
+                ),
+            )
+        }
+        players[playerId] = MutablePlayer(playerId)
+        return Result.Success(true)
+    }
+
+    fun hasPlayer(playerId: String): Boolean = players.containsKey(playerId)
+
+    /** Applies one input frame's commands to the next [step]. */
+    fun applyCommands(playerId: String, commands: List<NetCommand>): Result<Unit> {
+        val player = players[playerId]
+            ?: return Result.Failure(
+                OnCraftError.ValidationError("Unknown world player '$playerId'"),
+            )
+        for (command in commands) {
+            val amount = try {
+                commandAmount(command)
+            } catch (error: IllegalArgumentException) {
+                return Result.Failure(
+                    OnCraftError.ValidationError(
+                        error.message ?: "Invalid command '${command.type}'",
+                        error,
+                    ),
+                )
+            }
+            when (command.type) {
+                "thrust" -> player.thrust = amount
+                "turn" -> player.turn = amount
+                "brake" -> player.brake = amount
+                else -> {
+                    return Result.Failure(
+                        OnCraftError.ValidationError(
+                            "Unsupported world command '${command.type}' for '$playerId'",
+                        ),
+                    )
+                }
+            }
+        }
+        return Result.Success(Unit)
+    }
+
+    /**
+     * Advances the world by exactly one fixed step.
+     *
+     * Integration order is fixed and every player is processed by ascending `playerId`. Controls
+     * are consumed and reset for the next step.
+     */
+    fun step(): Result<Long> {
+        if (currentTick == Long.MAX_VALUE) {
+            return Result.Failure(
+                OnCraftError.EngineError("World tick counter overflow at ${Long.MAX_VALUE}"),
+            )
+        }
+        val dt = stepSeconds
+        for (player in players.values) {
+            val thrust = player.thrust
+            val turn = player.turn
+            val brake = player.brake
+
+            val accelerationX = StrictMath.cos(player.heading) * thrust * THRUST_ACCELERATION
+            val accelerationY = StrictMath.sin(player.heading) * thrust * THRUST_ACCELERATION
+
+            var vx = (player.vx + accelerationX * dt) * DRAG_PER_STEP
+            var vy = (player.vy + accelerationY * dt) * DRAG_PER_STEP
+            val brakeFactor = 1.0 - brake * BRAKE_PER_STEP
+            vx *= brakeFactor
+            vy *= brakeFactor
+
+            player.heading = normalizeAngle(player.heading + turn * TURN_RATE * dt)
+            player.x += vx * dt
+            player.y += vy * dt
+            player.vx = vx
+            player.vy = vy
+
+            player.thrust = 0.0
+            player.turn = 0.0
+            player.brake = 0.0
+        }
+        currentTick += 1
+        return Result.Success(currentTick)
+    }
+
+    /** Builds the canonical snapshot for the current tick. */
+    fun snapshot(): WorldSnapshot {
+        val rows = players.values.map { player ->
+            PlayerSnapshot(
+                playerId = player.playerId,
+                x = player.x,
+                y = player.y,
+                vx = player.vx,
+                vy = player.vy,
+                heading = player.heading,
+            )
+        }
+        val body = buildString {
+            append("{\"tick\":").append(currentTick).append(",\"players\":[")
+            rows.forEachIndexed { index, row ->
+                if (index > 0) append(',')
+                append("{\"id\":\"").append(row.playerId).append("\"")
+                append(",\"x\":").append(format(row.x))
+                append(",\"y\":").append(format(row.y))
+                append(",\"vx\":").append(format(row.vx))
+                append(",\"vy\":").append(format(row.vy))
+                append(",\"heading\":").append(format(row.heading))
+                append('}')
+            }
+            append("]}")
+        }
+        val checksum = NetChecksum.of(body)
+        val state = body.dropLast(1) + ",\"checksum\":\"" + checksum + "\"}"
+        return WorldSnapshot(
+            tick = currentTick,
+            players = rows,
+            checksum = checksum,
+            state = state,
+        )
+    }
+
+    private fun commandAmount(command: NetCommand): Double {
+        val text = command.payload["amount"] ?: "1"
+        val value = text.toDoubleOrNull()
+            ?: throw IllegalArgumentException(
+                "Command '${command.type}' amount must be a number, got '$text'",
+            )
+        if (!value.isFinite()) {
+            throw IllegalArgumentException(
+                "Command '${command.type}' amount must be finite, got '$text'",
+            )
+        }
+        return when (command.type) {
+            "thrust" -> value.coerceIn(-1.0, 1.0)
+            "turn" -> value.coerceIn(-1.0, 1.0)
+            "brake" -> value.coerceIn(0.0, 1.0)
+            else -> value
+        }
+    }
+
+    private fun validatePlayerId(playerId: String): OnCraftError? {
+        if (!PLAYER_ID.matches(playerId)) {
+            return OnCraftError.ValidationError(
+                "Player id must match ${PLAYER_ID.pattern} (1..64 chars), got '$playerId'",
+            )
+        }
+        return null
+    }
+
+    companion object {
+        const val DEFAULT_MAX_PLAYERS: Int = 8
+        const val DEFAULT_STEP_SECONDS: Double = 1.0 / 60.0
+
+        private const val THRUST_ACCELERATION = 24.0
+        private const val TURN_RATE = 2.0
+        private const val DRAG_PER_STEP = 0.995
+        private const val BRAKE_PER_STEP = 0.08
+        private val PLAYER_ID = Regex("[A-Za-z0-9_.-]{1,64}")
+        private val TWO_PI = 2.0 * PI
+
+        /**
+         * Canonical JSON number formatting: six decimals, no locale, no negative zero.
+         * [StrictMath.rint] keeps rounding platform-independent.
+         */
+        internal fun format(value: Double): String {
+            val rounded = StrictMath.rint(value * 1_000_000.0) / 1_000_000.0
+            val safe = if (rounded == 0.0 || rounded == -0.0) 0.0 else rounded
+            return String.format(Locale.ROOT, "%.6f", safe)
+        }
+
+        internal fun normalizeAngle(angle: Double): Double {
+            var value = angle % TWO_PI
+            if (value >= PI) value -= TWO_PI
+            if (value < -PI) value += TWO_PI
+            return value
+        }
+    }
+
+    private class MutablePlayer(val playerId: String) {
+        var x: Double = 0.0
+        var y: Double = 0.0
+        var vx: Double = 0.0
+        var vy: Double = 0.0
+        var heading: Double = 0.0
+        var thrust: Double = 0.0
+        var turn: Double = 0.0
+        var brake: Double = 0.0
+    }
+}

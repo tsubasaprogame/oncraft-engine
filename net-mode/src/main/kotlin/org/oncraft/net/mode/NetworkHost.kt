@@ -1,0 +1,504 @@
+package org.oncraft.net.mode
+
+import org.oncraft.core.errors.Result
+import org.oncraft.net.Ack
+import org.oncraft.net.InputFrame
+import org.oncraft.net.NetErrorCode
+import org.oncraft.net.NetEvent
+import org.oncraft.net.NetProtocol
+import org.oncraft.net.NetProtocolException
+import org.oncraft.net.NetRole
+import org.oncraft.net.NetSession
+import org.oncraft.net.NetSessionState
+import org.oncraft.net.Snapshot
+import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** A protocol error observed by the host. Duplicate/out-of-order inputs are recoverable. */
+data class HostRejection(
+    val code: NetErrorCode,
+    val playerId: String?,
+    val sessionId: String?,
+    val message: String,
+)
+
+/** Result of one host tick. */
+data class HostTick(
+    val tick: Long,
+    val checksum: String,
+    val stateChecksum: String,
+    val players: List<PlayerSnapshot>,
+    val acceptedInputs: Int,
+    val snapshot: WorldSnapshot,
+)
+
+/**
+ * Host-authoritative network mode over loopback TCP.
+ *
+ * Lifecycle:
+ * 1. [bind] creates a [TcpServer] on `127.0.0.1` (port `0` means ephemeral) and starts one daemon
+ *    accept thread. Accepted sockets are placed on a thread-safe queue.
+ * 2. [poll] drains accepted sockets, creates one server [NetSession] per connection (with a unique
+ *    deterministic session-id prefix), and processes all queued envelopes. Handshake, sequence
+ *    checks and session-id checks belong to `:net-protocol`.
+ * 3. [tick] applies accepted input frames to the [NetworkWorld] in stable `playerId` order,
+ *    advances the world by one fixed step, acknowledges accepted sequences and broadcasts a
+ *    [Snapshot] to every connected client.
+ *
+ * The simulation is strictly single-threaded: only the caller of [poll], [tick], [worldSnapshot]
+ * and [close] touches world or session state. Socket I/O runs on daemon threads owned by
+ * [TcpNetTransport]. Ticks are caller-driven at a fixed rate; the host never sleeps or reads a
+ * clock.
+ */
+class NetworkHost private constructor(
+    private val hostId: String,
+    private val server: TcpServer,
+    private val world: NetworkWorld,
+    private val protocolVersion: Int,
+    private val seed: Long,
+) : AutoCloseable {
+    private class ClientConnection(
+        val session: NetSession,
+    ) {
+        var sessionId: String = ""
+        var playerId: String? = null
+        var ready: Boolean = false
+        var closed: Boolean = false
+    }
+
+    private data class PendingInput(
+        val connection: ClientConnection,
+        val playerId: String,
+        val frame: InputFrame,
+    )
+
+    private val connections = mutableListOf<ClientConnection>()
+    private val acceptedTransports = ConcurrentLinkedQueue<TcpNetTransport>()
+    private val pendingInputs = mutableListOf<PendingInput>()
+    private val rejectionLog = ArrayDeque<HostRejection>()
+    private val accepting = AtomicBoolean(true)
+    private val acceptThread: Thread
+    private var connectionCounter: Long = 0L
+    private var closed: Boolean = false
+
+    /** Actual bound port, useful when [bind] was called with `0`. */
+    val port: Int get() = server.port
+
+    /** Last unexpected listener failure, if any. */
+    var lastAcceptError: NetProtocolException? = null
+        private set
+
+    /** Protocol errors in arrival order. The log is capped at [MAX_REJECTIONS]. */
+    val rejections: List<HostRejection> get() = rejectionLog.toList()
+
+    /** Ready player ids, sorted and de-duplicated. */
+    val readyPlayerIds: List<String>
+        get() = connections
+            .asSequence()
+            .filter { it.ready && !it.closed }
+            .mapNotNull { it.playerId }
+            .distinct()
+            .sorted()
+            .toList()
+
+    /** Connections that completed the handshake and are not closed. */
+    val connectedClientCount: Int
+        get() = connections.count { !it.closed && it.session.state == NetSessionState.CONNECTED }
+
+    /** Accepted input frames waiting for the next [tick]. */
+    val pendingInputCount: Int get() = pendingInputs.size
+
+    init {
+        require(hostId.isNotBlank()) { "hostId must not be blank" }
+        acceptThread = Thread(::acceptLoop, "oncraft-net-host-accept").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    /**
+     * Processes all queued envelopes. Returns the number of accepted events and recoverable
+     * rejections handled. Safe to call without ticking, e.g. to complete a handshake.
+     */
+    fun poll(): Int {
+        if (closed) return 0
+        drainAcceptedTransports()
+        var processed = 0
+        val iterator = connections.iterator()
+        while (iterator.hasNext()) {
+            val connection = iterator.next()
+            if (connection.closed) {
+                iterator.remove()
+                continue
+            }
+            processed += drainConnection(connection)
+            if (connection.closed || connection.session.state == NetSessionState.CLOSED ||
+                connection.session.state == NetSessionState.DISCONNECTED
+            ) {
+                iterator.remove()
+            }
+        }
+        return processed
+    }
+
+    /** Current world snapshot without advancing the simulation. */
+    fun worldSnapshot(): WorldSnapshot = world.snapshot()
+
+    /**
+     * Applies all pending inputs, advances exactly one fixed step and broadcasts the snapshot.
+     * Input frames are applied in ascending `playerId` then sequence order, independent of socket
+     * arrival order, so identical scripts produce identical world state.
+     */
+    fun tick(): Result<HostTick> {
+        if (closed) {
+            return failure(NetErrorCode.DISCONNECTED, "Host is closed")
+        }
+        poll()
+
+        val accepted = pendingInputs.toList()
+        pendingInputs.clear()
+        var acceptedInputs = 0
+        accepted
+            .sortedWith(compareBy({ it.playerId }, { it.frame.sequence }))
+            .forEach { pending ->
+                if (pending.connection.closed) return@forEach
+                when (val applied = world.applyCommands(pending.playerId, pending.frame.commands)) {
+                    is Result.Failure -> record(
+                        connection = pending.connection,
+                        error = applied.error,
+                        playerId = pending.playerId,
+                    )
+                    is Result.Success -> {
+                        acceptedInputs += 1
+                        when (val acked = pending.connection.session.send(Ack(pending.frame.sequence))) {
+                            is Result.Failure -> {
+                                record(pending.connection, acked.error, pending.playerId)
+                                closeConnection(pending.connection)
+                            }
+                            is Result.Success -> Unit
+                        }
+                    }
+                }
+            }
+
+        when (val stepped = world.step()) {
+            is Result.Failure -> return Result.Failure(stepped.error)
+            is Result.Success -> Unit
+        }
+
+        val snapshot = world.snapshot()
+        val recipients = connections
+            .filter { !it.closed && it.session.state == NetSessionState.CONNECTED }
+            .sortedWith(compareBy({ it.playerId ?: "" }, { it.sessionId }))
+        for (connection in recipients) {
+            syncSessionTick(connection, snapshot.tick)
+            if (connection.closed) continue
+            val payload = Snapshot(
+                tick = snapshot.tick,
+                checksum = snapshot.stateChecksum,
+                state = snapshot.state,
+            )
+            when (val sent = connection.session.send(payload)) {
+                is Result.Failure -> {
+                    record(connection, sent.error, connection.playerId)
+                    closeConnection(connection)
+                }
+                is Result.Success -> Unit
+            }
+        }
+
+        return Result.Success(
+            HostTick(
+                tick = snapshot.tick,
+                checksum = snapshot.checksum,
+                stateChecksum = snapshot.stateChecksum,
+                players = snapshot.players,
+                acceptedInputs = acceptedInputs,
+                snapshot = snapshot,
+            ),
+        )
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        accepting.set(false)
+        server.close()
+        while (true) {
+            val transport = acceptedTransports.poll() ?: break
+            transport.close()
+        }
+        connections.forEach {
+            it.closed = true
+            it.session.close()
+        }
+        connections.clear()
+        pendingInputs.clear()
+        if (Thread.currentThread() !== acceptThread) acceptThread.join(ACCEPT_JOIN_MILLIS)
+    }
+
+    private fun acceptLoop() {
+        while (accepting.get()) {
+            when (val accepted = server.accept()) {
+                is Result.Success -> acceptedTransports.add(accepted.value)
+                is Result.Failure -> {
+                    if (accepting.get()) {
+                        lastAcceptError = accepted.error as? NetProtocolException
+                            ?: NetProtocolException(
+                                NetErrorCode.TRANSPORT_IO,
+                                "TCP accept failed: ${accepted.error.message}",
+                                accepted.error,
+                            )
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    private fun drainAcceptedTransports() {
+        while (true) {
+            val transport = acceptedTransports.poll() ?: break
+            if (closed) {
+                transport.close()
+                continue
+            }
+            if (connectionCounter == Long.MAX_VALUE) {
+                transport.close()
+                continue
+            }
+            connectionCounter += 1
+            val session = NetSession(
+                transport = transport,
+                role = NetRole.SERVER,
+                playerId = hostId,
+                protocolVersion = protocolVersion,
+                playerName = hostId,
+                baseSeed = seed,
+                sessionIdPrefix = "session-$connectionCounter",
+            )
+            when (val listening = session.connect()) {
+                is Result.Failure -> {
+                    transport.close()
+                    record(null, listening.error, null)
+                }
+                is Result.Success -> {
+                    connections += ClientConnection(session)
+                }
+            }
+        }
+    }
+
+    private fun drainConnection(connection: ClientConnection): Int {
+        var processed = 0
+        while (!closed && !connection.closed) {
+            when (val received = connection.session.receive()) {
+                is Result.Failure -> {
+                    val code = codeOf(received.error)
+                    if (code == NetErrorCode.DUPLICATE_SEQUENCE ||
+                        code == NetErrorCode.OUT_OF_ORDER_SEQUENCE
+                    ) {
+                        record(connection, received.error, connection.playerId)
+                        processed += 1
+                        continue
+                    }
+                    record(connection, received.error, connection.playerId)
+                    closeConnection(connection)
+                    break
+                }
+                is Result.Success -> {
+                    val event = received.value ?: break
+                    processed += 1
+                    if (!handleEvent(connection, event)) break
+                }
+            }
+        }
+        return processed
+    }
+
+    private fun handleEvent(connection: ClientConnection, event: NetEvent): Boolean = when (event) {
+        is NetEvent.Connected -> {
+            connection.sessionId = event.sessionId
+            true
+        }
+        is NetEvent.Ready -> handleReady(connection, event.playerId)
+        is NetEvent.InputReceived -> handleInput(connection, event.playerId, event.frame)
+        is NetEvent.SnapshotReceived -> {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "A client must not send snapshots",
+                ),
+                connection.playerId,
+            )
+            closeConnection(connection)
+            false
+        }
+        is NetEvent.Acknowledged -> {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "A client must not send acknowledgements",
+                ),
+                connection.playerId,
+            )
+            closeConnection(connection)
+            false
+        }
+        is NetEvent.Disconnected -> {
+            connection.closed = true
+            connection.session.close()
+            false
+        }
+    }
+
+    private fun handleReady(connection: ClientConnection, playerId: String): Boolean {
+        if (connection.ready) {
+            if (connection.playerId == playerId) return true
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "ClientReady for '$playerId' after binding to '${connection.playerId}'",
+                ),
+                playerId,
+            )
+            closeConnection(connection)
+            return false
+        }
+        val added = world.addPlayer(playerId)
+        if (added is Result.Failure) {
+            record(connection, added.error, playerId)
+            closeConnection(connection)
+            return false
+        }
+        val existing = connections.firstOrNull {
+            it !== connection && it.ready && !it.closed && it.playerId == playerId
+        }
+        if (existing != null) {
+            record(
+                existing,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "Player '$playerId' reconnected; replacing the previous connection",
+                ),
+                playerId,
+            )
+            existing.closed = true
+            existing.session.close()
+        }
+        connection.playerId = playerId
+        connection.ready = true
+        return true
+    }
+
+    private fun handleInput(
+        connection: ClientConnection,
+        playerId: String,
+        frame: InputFrame,
+    ): Boolean {
+        if (!connection.ready || connection.playerId != playerId) {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "Input from '$playerId' before clientReady or outside its session",
+                ),
+                playerId,
+            )
+            closeConnection(connection)
+            return false
+        }
+        pendingInputs += PendingInput(connection, playerId, frame)
+        return true
+    }
+
+    private fun syncSessionTick(connection: ClientConnection, worldTick: Long) {
+        val delta = worldTick - connection.session.tick
+        if (delta <= 0L) return
+        when (val advanced = connection.session.tick(delta)) {
+            is Result.Failure -> {
+                record(connection, advanced.error, connection.playerId)
+                closeConnection(connection)
+            }
+            is Result.Success -> Unit
+        }
+    }
+
+    private fun closeConnection(connection: ClientConnection) {
+        if (connection.closed) return
+        connection.closed = true
+        connection.session.close()
+    }
+
+    private fun record(
+        connection: ClientConnection?,
+        error: Throwable,
+        playerId: String?,
+    ) {
+        val code = codeOf(error)
+        val rejection = HostRejection(
+            code = code,
+            playerId = playerId ?: connection?.playerId,
+            sessionId = connection?.sessionId?.takeIf { it.isNotBlank() },
+            message = error.message ?: code.name,
+        )
+        if (rejectionLog.size >= MAX_REJECTIONS) rejectionLog.removeFirst()
+        rejectionLog.addLast(rejection)
+    }
+
+    private fun codeOf(error: Throwable): NetErrorCode =
+        (error as? NetProtocolException)?.code ?: NetErrorCode.INVALID_FIELD
+
+    private fun failure(code: NetErrorCode, message: String): Result.Failure =
+        Result.Failure(NetProtocolException(code, message))
+
+    companion object {
+        private const val MAX_REJECTIONS = 128
+        private const val ACCEPT_JOIN_MILLIS = 500L
+
+        /**
+         * Binds the host. [port] `0` selects an ephemeral loopback port exposed by [NetworkHost.port].
+         * [maxPlayers] is passed to [NetworkWorld] and must be in `1..8`.
+         */
+        fun bind(
+            hostId: String = "host",
+            port: Int = 0,
+            maxPlayers: Int = NetworkWorld.DEFAULT_MAX_PLAYERS,
+            protocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
+            seed: Long = 0L,
+            maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
+        ): Result<NetworkHost> {
+            if (hostId.isBlank()) {
+                return Result.Failure(
+                    NetProtocolException(NetErrorCode.INVALID_FIELD, "hostId must not be blank"),
+                )
+            }
+            if (maxPlayers !in 1..NetworkWorld.DEFAULT_MAX_PLAYERS) {
+                return Result.Failure(
+                    NetProtocolException(
+                        NetErrorCode.INVALID_FIELD,
+                        "maxPlayers must be in 1..${NetworkWorld.DEFAULT_MAX_PLAYERS}, got $maxPlayers",
+                    ),
+                )
+            }
+            val server = when (val bound = TcpServer.bind(port, maxFrameBytes)) {
+                is Result.Failure -> return bound
+                is Result.Success -> bound.value
+            }
+            val world = NetworkWorld(maxPlayers = maxPlayers)
+            return Result.Success(
+                NetworkHost(
+                    hostId = hostId,
+                    server = server,
+                    world = world,
+                    protocolVersion = protocolVersion,
+                    seed = seed,
+                ),
+            )
+        }
+    }
+}

@@ -104,6 +104,10 @@ include(":asset-pipeline")
 // No sockets, threads, gameplay integration or render contract changes yet.
 include(":net-protocol")
 
+// Runnable host-authoritative network mode over loopback TCP: framed transport,
+// deterministic generic world, headless demo. No render/race integration.
+include(":net-mode")
+
 // Внешний рендер: контракт без доменных и UI-зависимостей.
 include(":render-api")
 // Opt-in binary schema v2 transport (envelope + frame codec).
