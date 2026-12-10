@@ -3,6 +3,7 @@ name = "oncraft-protocol"
 description = "Wire-compatible mirror of the OnCraft render contract (RENDER_SCHEMA_VERSION 1)"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

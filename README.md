@@ -640,4 +640,9 @@ If you use or redistribute this engine or a derivative work, keep the copyright
 notice and the [NOTICE](NOTICE) file with the distribution so the author is
 credited. Third-party components and their licenses are listed in NOTICE.
 
+- [docs/LICENSING.md](docs/LICENSING.md) - add-dependency policy and compatibility rules.
+- [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) - direct/notable transitive inventory and exceptions.
+- `cargo deny` checks Rust licenses/advisories/bans/sources; `./gradlew checkLicense` checks JVM runtime dependencies.
+- The current default build includes LGPL-2.1 audio codecs (JLayer/jFLAC) behind `:audio-openal`; this is documented as a release blocker for a permissive-only distribution. MPL-2.0 `symphonia` is a scoped exception.
+
 Copyright 2026 tsubasaprogame.

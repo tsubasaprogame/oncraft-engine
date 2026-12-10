@@ -2,6 +2,7 @@
 name = "oncraft-render-schema"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 publish = false
 description = "Prototype v2 OnCraft render contract types generated from render-schema/proto"
 

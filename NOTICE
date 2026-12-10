@@ -1,25 +1,99 @@
-OnCraft Engine
-Copyright 2026 tsubasaprogame
+OnCraft
+Copyright 2026 OnCraft contributors
 
-This product includes software developed by tsubasaprogame
-(https://github.com/tsubasaprogame).
+OnCraft is licensed under the Apache License, Version 2.0. See LICENSE for the
+full text.
 
-Third-party components:
+This product includes software developed by third parties. The inventory with
+versions, purposes and compatibility notes is maintained in
+docs/THIRD-PARTY.md. Full upstream license texts are preserved in the
+corresponding Maven artifacts and Cargo crate packages; the entries below are
+the attributions that must accompany a binary distribution.
 
-- Inter font (assets/fonts/Inter-Medium.ttf, Inter-Regular.ttf)
-  Copyright (c) 2016 The Inter Project Authors
-  Licensed under the SIL Open Font License, Version 1.1.
-  Full text: render-client-rs/assets/fonts/Inter-LICENSE.txt
+Rust render client (render-client-rs)
+-------------------------------------
 
-- Canada1500 font (used by the Kotlin renderer assets)
-  Released under CC0 1.0 Universal (public domain dedication).
+  wgpu, naga, egui, egui-wgpu, egui-winit, glam, serde, serde_json, rodio,
+  gltf, image, png, bytemuck, fontdue, thiserror, pollster, proptest
+      MIT OR Apache-2.0 (bytemuck and fontdue also offer Zlib)
 
-- B8 city background (`render-client-rs/assets/backgrounds/b8-city.png`)
-  Copyright 2026 tsubasaprogame. Project asset, included with the render client.
+  winit
+      Apache-2.0
 
-- Rust dependencies are declared in render-client-rs/Cargo.toml and pinned in
-  Cargo.lock; each crate keeps its own license. No vendored crate sources are
-  included.
+  prost
+      Apache-2.0
 
-If you redistribute this work or a derivative, keep this NOTICE and the
-copyright notice above with the distribution.
+  pbjson
+      MIT
+
+  rfd
+      MIT
+
+  notify
+      CC0-1.0 (public domain dedication)
+
+  meshopt (bindings to meshoptimizer)
+      MIT OR Apache-2.0; meshoptimizer itself is MIT,
+      Copyright (c) 2016-2025 Arseny Kapoulkine
+
+  symphonia and its bundle/codec/format crates
+      MPL-2.0. Used unmodified for FLAC/Vorbis/MP3 decoding. The corresponding
+      source is available from crates.io; MPL-2.0 requires that the source of
+      these files remain available and that modifications, if any, stay under
+      MPL-2.0. See docs/THIRD-PARTY.md for the exact list.
+
+JVM engine and desktop client
+-----------------------------
+
+  Kotlin standard library and reflection, kotlinx-coroutines, KSP,
+  Compose Multiplatform, Skiko, Jackson, SLF4J
+      Apache-2.0 (SLF4J is MIT)
+
+  LWJGL (core, OpenGL, GLFW, OpenAL, stb) and JLine
+      BSD-3-Clause
+
+  protobuf-java, protobuf-kotlin, protobuf-java-util
+      BSD-3-Clause
+
+  Jolt JNI (com.github.stephengold:jolt-jni-Windows64)
+      MIT; Jolt Physics, Copyright (c) 2021 Jorrit Rouwe
+
+  jSnapLoader (io.github.electrostat-lab:snaploader)
+      BSD-3-Clause, Electrostat-Lab
+
+  sqlite-jdbc (org.xerial:sqlite-jdbc)
+      Apache-2.0. SQLite itself is in the public domain.
+
+  LuaJ (org.luaj:luaj-jse)
+      MIT
+
+  JUnit 5 (test scope only, not shipped)
+      Eclipse Public License 2.0
+
+  JLayer (javazoom:jlayer) and jFLAC (org.jflac:jflac-codec)
+      GNU Lesser General Public License, version 2.1.
+      These are unmodified, dynamically linked JARs used only by the optional
+      :audio-openal decoder for MP3 and FLAC. Their source is available from
+      Maven Central and the upstream projects (javazoom.net, jflac.org).
+      They are a documented exception to the permissive-only policy and are
+      scheduled for replacement before a permissive-only distribution; see
+      docs/THIRD-PARTY.md and docs/LICENSING.md.
+
+Bundled assets
+--------------
+
+  Procedural Terrains volumetric-cloud core, Copyright ZyFou
+      MIT. See render-lwjgl/src/main/resources/models/habitable/
+      LICENSE-terrains-MIT.txt and docs/ASSET-LICENSES.md.
+
+  Canada1500 fonts
+      CC0-1.0 (public domain).
+
+  Inter fonts
+      SIL Open Font License 1.1. See
+      render-client-rs/assets/fonts/Inter-LICENSE.txt.
+
+  Earth model (models/habitable) and the B8 city background
+      Project assets whose upstream rights are not documented. They are NOT
+      covered by the Apache-2.0 license. Confirm the rights or replace them
+      before external distribution; see docs/ASSET-LICENSES.md.

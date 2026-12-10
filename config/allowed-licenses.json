@@ -1,0 +1,21 @@
+{
+  "allowedLicenses": [
+    { "moduleLicense": "0BSD" },
+    { "moduleLicense": "Apache-2.0" },
+    { "moduleLicense": "BSD-2-Clause" },
+    { "moduleLicense": "BSD-3-Clause" },
+    { "moduleLicense": "BSL-1.0" },
+    { "moduleLicense": "CC0-1.0" },
+    { "moduleLicense": "ISC" },
+    { "moduleLicense": "MIT" },
+    { "moduleLicense": "Unicode-3.0" },
+    { "moduleLicense": "Unicode-DFS-2016" },
+    { "moduleLicense": "Unlicense" },
+    { "moduleLicense": "Zlib" },
+
+    { "moduleLicense": ".*BSD-3.*", "moduleName": "io.github.electrostat-lab:snaploader" },
+
+    { "moduleLicense": "GNU Lesser General Public License", "moduleName": "javazoom:jlayer" },
+    { "moduleLicense": "LGPL-2.1-only", "moduleName": "org.jflac:jflac-codec" }
+  ]
+}

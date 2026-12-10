@@ -2,6 +2,7 @@
 name = "oncraft-client-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Никаких GPU-зависимостей: crate обязан оставаться проверяемым без устройства.
