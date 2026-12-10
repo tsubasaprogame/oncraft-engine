@@ -54,6 +54,8 @@ Versions are the locked versions from `Cargo.lock`.
 | gltf | 1.4.1 | MIT OR Apache-2.0 | glTF/GLB parsing | `import`, `utils`, `names`, `extensions` features |
 | image | 0.25.10 | MIT OR Apache-2.0 | PNG/JPEG/WebP decode to RGBA8 | Default formats trimmed; no AVIF/TIFF/EXR |
 | meshopt | 0.7.0 | MIT OR Apache-2.0 | Vertex-cache optimization and LOD | Vendored meshoptimizer C library, upstream MIT |
+| ktx2 | 0.5.0 | Apache-2.0 | KTX2 header/index/DFD writing in `oncraft-gltf-import` | Pure Rust, no unsafe |
+| basis-universal / basis-universal-sys | 0.3.1 | MIT OR Apache-2.0 | Cook-time UASTC encode + BC7 transcode | Vendored Binomial codec; Apache-2.0/BSD/Zlib components retained |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | Error derives in render-import | glTF still uses 1.0.69 transitively |
 | naga | 30.0.2 | MIT OR Apache-2.0 | WGSL validation in tests | Dev-dependency only |
 | proptest | 1.12.0 | MIT OR Apache-2.0 | OCPK property tests | Dev-dependency only |

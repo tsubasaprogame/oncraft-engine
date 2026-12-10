@@ -152,7 +152,7 @@ Rust-часть OCPK reader/registry, GPU residency, KTX2 upload и cell streami
 | `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
 | `:packaging` | Детерминированный переносимый Windows-архив race demo |
 
-Rust/wgpu-клиент и его crates (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-import`, `render-pack`, `render-report`, scene preview) не являются Gradle-модулями; они собираются через `cargo` из `render-client-rs/`.
+Rust/wgpu-клиент и его crates (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-import`, `render-pack`, `render-report`, `basis-encode`, scene preview) не являются Gradle-модулями; они собираются через `cargo` из `render-client-rs/`.
 
 `render-schema/` — каталог protobuf/codegen-артефактов, а не Gradle-модуль.
 

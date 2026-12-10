@@ -9,6 +9,7 @@ members = [
     "crates/render-pack",
     "crates/render-assets",
     "crates/render-import",
+    "crates/basis-encode",
     "crates/render-streaming",
     "crates/scene-preview",
     "crates/render-report",

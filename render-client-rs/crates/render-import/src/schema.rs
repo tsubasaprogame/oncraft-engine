@@ -175,6 +175,10 @@ pub struct ImportedTexture {
     pub sha256: String,
     /// Relative blob path, always using `/` separators.
     pub blob: String,
+    /// Cook-time encoder metadata. Omitted for pass-through/non-encoded
+    /// textures so the default JSON stays byte-compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<TextureEncoding>,
     pub sampler: ImportedSampler,
     #[serde(skip)]
     pub(crate) raw: Vec<u8>,
@@ -201,6 +205,35 @@ pub enum TextureFormat {
     Rgba8,
     /// Original KTX2 container passed through without transcoding.
     Ktx2,
+}
+
+/// Stable, clock-free description of how a texture was cooked.
+///
+/// Written next to the texture blob in the scene JSON and as compact JSON in
+/// the OCPK entry metadata. It records both the encoder and the final GPU
+/// container format; readers still treat the KTX2 header as the source of
+/// truth.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextureEncoding {
+    /// Encoder implementation, for example `"basis-universal"`.
+    pub encoder: String,
+    /// Encoder crate version.
+    pub encoder_version: String,
+    /// Encoder input layout, always `"rgba8"` for this path.
+    pub source_format: String,
+    /// Intermediate basis format, for example `"uastc4x4"`.
+    pub basis_format: String,
+    /// Final block-compressed KTX2 format, for example `"bc7"` or
+    /// `"bc7_srgb"`.
+    pub output_format: String,
+    /// Vulkan format value stored in the KTX2 header.
+    pub vk_format: u32,
+    /// Number of mip levels stored in the container.
+    pub mip_levels: u32,
+    /// Whether the encoder used sRGB metrics and an sRGB VkFormat.
+    pub srgb: bool,
+    /// Whether normal-map tuning (linear, no selector RDO) was applied.
+    pub normal_map: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

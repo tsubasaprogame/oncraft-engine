@@ -18,6 +18,10 @@ use crate::error::ImportError;
 use crate::import::{import_path, ImportOptions, ImportResult};
 use crate::schema::ImportedTexture;
 use crate::sha256;
+use crate::texture_encode::{
+    TextureEncodeConfig, TextureEncodeFormat, DEFAULT_QUALITY as DEFAULT_TEXTURE_QUALITY,
+    MAX_QUALITY as MAX_TEXTURE_QUALITY, MIN_QUALITY as MIN_TEXTURE_QUALITY,
+};
 
 pub const USAGE: &str = "\
 oncraft-gltf-import — deterministic glTF/GLB import for OnCraft
@@ -27,14 +31,20 @@ USAGE:
     oncraft-gltf-import --in <MODEL> --ocpk <OUT.OCPK> [OPTIONS]
 
 OPTIONS:
-    --in <PATH>         Input .gltf or .glb file
-    --out <PATH>        Output JSON; texture blobs are written to <dir>/textures/
-    --ocpk <PATH>       Pack the scene JSON and texture blobs into OCPK v1
-    --lods <N>          Total LOD levels including level 0 (default: 1, max: 8)
-    --lod-ratio <R>     Triangle ratio for each successive LOD (default: 0.5)
-    --no-optimize       Skip vertex-cache/fetch optimization on the base mesh
-    --max-texture <N>   Maximum texture width/height in pixels (default: 4096)
-    -h, --help          Print this help
+    --in <PATH>          Input .gltf or .glb file
+    --out <PATH>         Output JSON; texture blobs are written to <dir>/textures/
+    --ocpk <PATH>        Pack the scene JSON and texture blobs into OCPK v1
+    --lods <N>           Total LOD levels including level 0 (default: 1, max: 8)
+    --lod-ratio <R>      Triangle ratio for each successive LOD (default: 0.5)
+    --no-optimize        Skip vertex-cache/fetch optimization on the base mesh
+    --max-texture <N>    Maximum texture width/height in pixels (default: 4096)
+    --ktx2               Cook PNG/JPEG/WebP textures to BC7 KTX2
+    --texture-format <F> Texture output: rgba8 (default) or ktx2/bc7
+    --texture-quality <N> UASTC quality 0..4 (default: 2)
+    --no-texture-mips    Store only the base mip level
+    --texture-srgb       Force sRGB encoding for every cooked texture
+    --texture-normal-map Force linear normal-map tuning for every texture
+    -h, --help           Print this help
 
 At least one of --out or --ocpk is required.
 
@@ -65,6 +75,7 @@ pub struct CliOptions {
     pub lod_ratio: f32,
     pub optimize: bool,
     pub max_texture: u32,
+    pub texture_encode: Option<TextureEncodeConfig>,
 }
 
 /// Run the CLI with already-collected arguments (without the program name).
@@ -106,6 +117,15 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<CliOpt
     let mut lod_ratio = DEFAULT_LOD_RATIO;
     let mut optimize = true;
     let mut max_texture = DEFAULT_MAX_TEXTURE;
+
+    let mut ktx2 = false;
+    // None = flag absent, Some(None) = rgba8, Some(Some(format)) = cooked KTX2.
+    let mut texture_format: Option<Option<TextureEncodeFormat>> = None;
+    let mut texture_quality = DEFAULT_TEXTURE_QUALITY;
+    let mut texture_mips = true;
+    let mut texture_srgb = None;
+    let mut texture_normal_map = None;
+    let mut texture_option_used = false;
 
     while let Some(arg) = args.next() {
         if arg == "-h" || arg == "--help" {
@@ -157,9 +177,100 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<CliOpt
                 }
                 optimize = false;
             }
+            "ktx2" => {
+                if inline.is_some() {
+                    return Err("--ktx2 does not take a value".to_owned());
+                }
+                ktx2 = true;
+            }
+            "texture-format" => {
+                let value = option_value(&mut args, inline, key)?;
+                if value.eq_ignore_ascii_case("rgba8") {
+                    texture_format = Some(None);
+                } else if let Some(format) = TextureEncodeFormat::parse(&value) {
+                    texture_format = Some(Some(format));
+                } else {
+                    return Err(format!(
+                        "invalid --texture-format value '{value}' (expected rgba8 or ktx2)"
+                    ));
+                }
+            }
+            "texture-quality" => {
+                let value = option_value(&mut args, inline, key)?;
+                texture_quality = value
+                    .parse::<u8>()
+                    .map_err(|_| format!("invalid --texture-quality value '{value}'"))?;
+                if !(MIN_TEXTURE_QUALITY..=MAX_TEXTURE_QUALITY).contains(&texture_quality) {
+                    return Err(format!(
+                        "--texture-quality must be between {MIN_TEXTURE_QUALITY} and {MAX_TEXTURE_QUALITY}"
+                    ));
+                }
+                texture_option_used = true;
+            }
+            "texture-mips" => {
+                let value = option_value(&mut args, inline, key)?;
+                match value.to_ascii_lowercase().as_str() {
+                    "full" => texture_mips = true,
+                    "none" => texture_mips = false,
+                    _ => {
+                        return Err(format!(
+                            "invalid --texture-mips value '{value}' (expected full or none)"
+                        ))
+                    }
+                }
+                texture_option_used = true;
+            }
+            "no-texture-mips" => {
+                if inline.is_some() {
+                    return Err("--no-texture-mips does not take a value".to_owned());
+                }
+                texture_mips = false;
+                texture_option_used = true;
+            }
+            "texture-srgb" => {
+                if inline.is_some() {
+                    return Err("--texture-srgb does not take a value".to_owned());
+                }
+                texture_srgb = Some(true);
+                texture_option_used = true;
+            }
+            "texture-normal-map" => {
+                if inline.is_some() {
+                    return Err("--texture-normal-map does not take a value".to_owned());
+                }
+                texture_normal_map = Some(true);
+                texture_option_used = true;
+            }
             _ => return Err(format!("unknown option '--{key}'")),
         }
     }
+
+    let wants_ktx2 = match (ktx2, texture_format) {
+        (true, Some(None)) => return Err("--ktx2 conflicts with --texture-format rgba8".to_owned()),
+        (true, _) => true,
+        (false, Some(Some(_))) => true,
+        (false, _) => false,
+    };
+    if !wants_ktx2 && texture_option_used {
+        return Err(
+            "--texture-quality/--texture-mips/--texture-srgb/--texture-normal-map require --ktx2 or --texture-format ktx2"
+                .to_owned(),
+        );
+    }
+    let texture_encode = if wants_ktx2 {
+        let config = TextureEncodeConfig {
+            format: texture_format.and_then(|format| format).unwrap_or_default(),
+            quality: texture_quality,
+            mipmaps: texture_mips,
+            srgb: texture_srgb,
+            normal_map: texture_normal_map,
+            ..TextureEncodeConfig::default()
+        };
+        config.validate().map_err(|error| error.to_string())?;
+        Some(config)
+    } else {
+        None
+    };
 
     let input = input.ok_or_else(|| "missing required --in <PATH>".to_owned())?;
     if output.is_none() && ocpk.is_none() {
@@ -173,6 +284,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<CliOpt
         lod_ratio,
         optimize,
         max_texture,
+        texture_encode,
     }))
 }
 
@@ -191,6 +303,7 @@ fn execute(options: &CliOptions, out: &mut dyn std::io::Write) -> Result<(), Imp
         optimize: options.optimize,
         lods: options.lods,
         lod_ratio: options.lod_ratio,
+        texture_encode: options.texture_encode,
         ..ImportOptions::default()
     };
     import_options.limits.max_texture_dimension = options.max_texture;
@@ -242,11 +355,13 @@ fn execute(options: &CliOptions, out: &mut dyn std::io::Write) -> Result<(), Imp
                 .with_metadata(SCENE_ENTRY_METADATA),
         );
         for (blob, texture) in &textures {
-            entries.push(PackEntry::new(
-                *blob,
-                AssetKind::Texture,
-                texture.bytes().to_vec(),
-            ));
+            let mut entry = PackEntry::new(*blob, AssetKind::Texture, texture.bytes().to_vec());
+            if let Some(encoding) = &texture.encoding {
+                let metadata = serde_json::to_string(encoding)
+                    .map_err(|error| ImportError::Serialize(error.to_string()))?;
+                entry = entry.with_metadata(metadata);
+            }
+            entries.push(entry);
         }
         let stats = oncraft_render_pack::write(ocpk, entries).map_err(map_pack_error)?;
         pack = Some((ocpk.as_path(), stats));
@@ -306,13 +421,35 @@ fn print_report(
         stats.source_triangle_count, stats.optimized_triangle_count, stats.lod_triangle_count
     );
     let _ = writeln!(report, "  texture-bytes {}", stats.texture_bytes);
-    for (path, texture) in textures {
+    if let Some(config) = options.texture_encode {
         let _ = writeln!(
             report,
-            "  blob {path} sha256={} bytes={}",
-            texture.sha256,
-            texture.bytes().len()
+            "  texture-encode encoder=basis-universal format={} quality={} mips={} srgb={} normal-map={}",
+            config.format.name(),
+            config.quality,
+            if config.mipmaps { "full" } else { "none" },
+            tri_state(config.srgb),
+            tri_state(config.normal_map)
         );
+    }
+    for (path, texture) in textures {
+        if let Some(encoding) = &texture.encoding {
+            let _ = writeln!(
+                report,
+                "  blob {path} sha256={} bytes={} format={} mips={}",
+                texture.sha256,
+                texture.bytes().len(),
+                encoding.output_format,
+                encoding.mip_levels
+            );
+        } else {
+            let _ = writeln!(
+                report,
+                "  blob {path} sha256={} bytes={}",
+                texture.sha256,
+                texture.bytes().len()
+            );
+        }
     }
     if let Some((path, stats)) = pack {
         let _ = writeln!(
@@ -325,4 +462,12 @@ fn print_report(
         );
     }
     let _ = out.write_all(report.as_bytes());
+}
+
+fn tri_state(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "auto",
+    }
 }

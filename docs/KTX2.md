@@ -2,13 +2,21 @@
 
 Документ описывает слой разбора и GPU-загрузки стандартных KTX2-текстур в
 `render-client-rs/crates/render-assets`. Это asset-pipeline слой: он не
-интегрирован в материалы рендерера и не содержит кодека. Блоки BC7/BC5/BC3 и
-RGBA8 копируются в GPU как есть, без transcode'а и без runtime-компрессии.
+интегрирован в материалы рендерера и не содержит runtime-кодека. Блоки
+BC7/BC5/BC3 и RGBA8 копируются в GPU как есть, без transcode'а и без
+runtime-компрессии.
+
+Cook-time энкодер появился отдельно: `oncraft-gltf-import --ktx2` кодирует
+PNG/JPEG/WebP в стандартный BC7 KTX2 через permissive `basis-universal`
+(UASTC → BC7). Runtime по-прежнему не транскодирует BasisLZ/UASTC и не
+содержит декодера supercompression.
 
 - Парсер: `src/ktx2.rs` (`parse_ktx2`, `Ktx2Texture`, `Ktx2Format`, `Ktx2Error`).
 - Декодирование/upload: `src/gpu.rs` (`decode_texture_payload`,
   `DecodedTexture`, `GpuAssetCache::upload_texture_payload`,
   `GpuAssetCache::acquire`).
+- Cook-time энкодер: `render-import` (`texture_encode.rs`) +
+  `crates/basis-encode` (безопасная обёртка над `basis-universal`).
 - Инспекция: `oncraft-asset-gpu --textures`.
 - Спецификация: <https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html>.
 
@@ -153,19 +161,73 @@ RGBA8 KTX2 не требует texture-compression фич.
 читает заголовок KTX2. `sourcePath` может указывать на исходный `.ktx2` или
 `.png`.
 
-## 5. CLI
+Для cooked-текстур из `--ktx2` metadata записи `TEXTURE` дополнительно
+содержит стабильный компактный JSON:
+
+```json
+{"encoder":"basis-universal","encoder_version":"0.3.1","source_format":"rgba8","basis_format":"uastc4x4","output_format":"bc7","vk_format":145,"mip_levels":1,"srgb":false,"normal_map":true}
+```
+
+`output_format` — `bc7` (linear) или `bc7_srgb`; `vk_format` — 145/146.
+
+## 5. Cook-time encoder (`oncraft-gltf-import --ktx2`)
+
+`--ktx2` (или `--texture-format ktx2`) декодирует PNG/JPEG/WebP в RGBA8 и
+собирает mip-цепочку в стандартный KTX2 с `VK_FORMAT_BC7_UNORM_BLOCK` или
+`VK_FORMAT_BC7_SRGB_BLOCK`:
+
+1. `basis-universal` кодирует RGBA8 в UASTC 4×4 (один job-pool поток).
+2. Каждый уровень транскодируется в BC7-блоки.
+3. `oncraft-render-import` пишет KTX2-контейнер, используя публичные
+   `Header`/`Index`/`LevelIndex`/`dfd::Basic` из crate `ktx2`; DFD генерируется
+   для BC7, KVD содержит `KTXorientation=rd` и `KTXwriter`.
+
+Опции (`TextureEncodeConfig`):
+
+| Поле | Значение |
+|---|---|
+| `format` | только `bc7` (алиас CLI: `ktx2`) |
+| `quality` | UASTC pack level `0..=4`, по умолчанию `2` |
+| `mipmaps` | генерировать цепочку; по умолчанию да |
+| `srgb` | `None` — по material-слоту, `true/false` — принудительно |
+| `normal_map` | `None` — по material-слоту, `true` — linear + normal tuning |
+| `min_mip_dimension` | по умолчанию `4`, чтобы BC7-уровни оставались загружаемыми |
+
+`srgb`/`normal_map=None` выводятся из материала: base color/emissive → sRGB,
+normal map → linear, metallic/roughness/occlusion → linear. Normal map всегда
+линеен; одновременные `srgb=true` и `normal_map=true` отклоняются.
+
+Детерминизм: один поток энкодера, фиксированные параметры, фиксированный
+порядок KVD/уровней и content-addressed имя
+`textures/<sha256>.ktx2`. Одинаковый вход + конфиг + бинарь дают одинаковые
+байты; тесты сравнивают полный KTX2, а не только metadata.
+
+Ограничения: энкодер поставляет только BC7-контейнер. ETC1S/UASTC
+(`VK_FORMAT_UNDEFINED` + supercompression) не пишутся, потому что runtime не
+имеет transcoder'а. Native C++ encoder собирается через `basis-universal-sys`;
+сборка без default feature `texture-encode` возвращает явную ошибку
+`texture encoder unavailable`, а не частичный пак.
+
+## 6. CLI
 
 ```text
+oncraft-gltf-import --in model.glb --ocpk assets.ocpk --ktx2
+oncraft-gltf-import --in model.glb --out imported.json \
+    --texture-format ktx2 --texture-quality 2 [--no-texture-mips]
 oncraft-asset-gpu assets.ocpk --textures
 oncraft-asset-gpu assets.ocpk --load textures/ui_panel_ktx2
 ```
 
-`--textures` проходит по всем `TEXTURE`-записям, определяет KTX2 по магии и
-печатает формат, размер, число mip'ов, слои/грани и `compressed`. `--load`
-после загрузки печатает `format`, `mips`, `layers`, `faces` у текстуры.
-Инструмент не является интеграцией с рендерером.
+`oncraft-gltf-import` пишет `scene/imported.json` и
+`textures/<sha256>.ktx2`; при `--ocpk` те же байты попадают в OCPK. Без
+`--ktx2` сохраняется прежний RGBA8-путь и байт-совместимый вывод.
 
-## 6. Тесты
+`oncraft-asset-gpu --textures` проходит по всем `TEXTURE`-записям, определяет
+KTX2 по магии и печатает формат, размер, число mip'ов, слои/грани и
+`compressed`. `--load` после загрузки печатает `format`, `mips`, `layers`,
+`faces` у текстуры. Инструмент не является интеграцией с рендерером.
+
+## 7. Тесты
 
 - `src/ktx2.rs`: синтетические фикстуры (RGBA8 с несколькими mip'ами и
   нечётными размерами, BC7/BC5 dummy-блоки, одиночный cubemap, array),
@@ -177,12 +239,19 @@ oncraft-asset-gpu assets.ocpk --load textures/ui_panel_ktx2
   sRGB/array/cubemap, BC без `TEXTURE_COMPRESSION_BC` (ошибка), BC с фичей
   (BC7/BC5/BC3), отказ на mip меньше блока, OCPK-пак с KTX2 payload через
   `acquire`, real-adapter probe (RGBA8 + BC7 при наличии фичи, иначе skip).
+- `render-import/tests/ktx2_encode.rs`: PNG → BC7 KTX2 с mip'ами, normal map
+  (linear), детерминизм байтов, `--ktx2 --ocpk` и чтение пака через
+  `oncraft-asset`/`parse_ktx2`, ошибки конфигурации и oversized-текстуры.
 
-## 7. Ограничения и следующие шаги
+## 8. Ограничения и следующие шаги
 
-- Нет encoder'а, transcoder'а и supercompression-декодера.
+- Runtime не содержит transcoder'а и supercompression-декодера. Cook-time
+  encoder есть только для BC7 (`basis-universal` UASTC → BC7).
+- ETC1S/UASTC-контейнеры (`VK_FORMAT_UNDEFINED` + BasisLZ/Zstd) не пишутся:
+  для них нужен runtime transcoder. `Ktx2Format` не расширялся.
 - Только 2D, 2D-массив и одиночный cubemap; нет 3D и cubemap-массивов.
-- BC-цепочка mip'ов должна состоять из кратных 4×4 уровней (см. 3.2).
+- BC-цепочка mip'ов должна состоять из кратных 4×4 уровней (см. 3.2);
+  cooker по умолчанию останавливает цепочку на 4×4.
 - Нет интеграции с материалами рендерера: `GpuTexture` пока не подключён к
   bind group/material cache основного frame graph. Следующий шаг — взять
   `format/mip_levels/layers` из `GpuTexture` и создать sampler/bind group в
