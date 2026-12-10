@@ -12,8 +12,9 @@ use oncraft_client_core::{
     CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
 };
 use oncraft_wgpu_renderer::{
-    CsmSettings, DirectionalLight, HdrPostSettings, Material, PbrDraw, PbrFrame, RendererOptions,
-    TerrainFrame, VegetationSettings, WgpuRenderer, SHARED_CASTER_ORDER,
+    bar_mesh, CsmSettings, DirectionalLight, HdrPostSettings, Material, PbrDraw, PbrFrame,
+    RendererOptions, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle, TerrainFrame,
+    VegetationSettings, WgpuRenderer, SHARED_CASTER_ORDER,
 };
 
 const WIDTH: u32 = 320;
@@ -137,6 +138,99 @@ fn noop_shared_csm_uses_one_map_and_ordered_casters() {
     assert!(renderer.shared_shadow_active());
     assert_eq!(1, renderer.shared_shadow_map_allocations());
     assert_eq!(0, renderer.terrain_shadow_map_allocations());
+}
+
+fn skinned_bar() -> SkinnedFrame {
+    SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![bar_mesh()],
+        vec![SkinnedDraw::new(
+            SkinnedMeshHandle::new(0),
+            Mat4::from_scale_rotation_translation(
+                Vec3::new(8.0, 16.0, 8.0),
+                glam::Quat::IDENTITY,
+                Vec3::new(0.0, 4.0, -12.0),
+            ),
+            Material::new([0.2, 0.8, 0.4, 1.0], 0.0, 0.5, [0.0; 3]),
+            vec![Mat4::IDENTITY; 2],
+        )],
+    )
+}
+
+#[test]
+fn noop_shared_csm_skinned_caster_is_opt_in() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with skinned shared CSM");
+    let terrain = terrain();
+    let frame = camera();
+    let view = custom_view(frame);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(16)
+        .with_shadows(CsmSettings::default());
+    let pbr_frame = pbr(&frame);
+    let prepared = PreparedFrame::default();
+    let skinned = skinned_bar();
+
+    // Shadows on: the skinned draws join the existing shared casters and the
+    // colour pass samples the same map. NOOP validates every pipeline/bind
+    // group and the additional draw calls inside the existing cascade passes.
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned(
+            &prepared,
+            &view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&skinned),
+        )
+        .expect("skinned shared CSM frame");
+    assert!(renderer.shared_shadow_active());
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert_eq!(1, renderer.shared_shadow_skinned_casters());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert_eq!(
+        [
+            renderer.shared_shadow_pbr_casters(),
+            renderer.shared_shadow_terrain_casters(),
+            renderer.shared_shadow_vegetation_casters()
+        ],
+        renderer.shared_shadow_casters(),
+        "the base three-caster diagnostic must stay unchanged"
+    );
+
+    // Shadows off: the same non-empty frame still draws through the original
+    // unshadowed pipeline but contributes no caster.
+    let unshadowed = skinned.clone().without_shadows();
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned(
+            &prepared,
+            &view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&unshadowed),
+        )
+        .expect("skinned shared CSM frame without skinned shadows");
+    assert!(renderer.shared_shadow_active());
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert_eq!(0, renderer.shared_shadow_skinned_casters());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    // No skinned content: no skinned caster and an unchanged shared map.
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned(
+            &prepared,
+            &view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            None,
+        )
+        .expect("shared CSM frame without skinned content");
+    assert_eq!(0, renderer.skinned_draw_count());
+    assert_eq!(0, renderer.shared_shadow_skinned_casters());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
 }
 
 #[test]

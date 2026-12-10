@@ -9,11 +9,14 @@
 //! creation instead of silently passing. Run:
 //! `cargo test -p oncraft-wgpu-renderer --test skinned_renderer_gpu_probe -- --ignored --nocapture`
 
-use glam::{Mat4, Vec3};
-use oncraft_client_core::{CameraView, PreparedFrame, ViewDescription};
+use glam::{Mat4, Quat, Vec3};
+use oncraft_client_core::{
+    CameraFrame, CameraView, Heightmap, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
+    CAMERA_FOV_Y,
+};
 use oncraft_wgpu_renderer::{
-    bar_mesh, DirectionalLight, Material, NativeBackend, PbrFrame, RendererOptions, SkinnedDraw,
-    SkinnedFrame, SkinnedMeshHandle, WgpuRenderer,
+    bar_mesh, CsmSettings, DirectionalLight, HdrPostSettings, Material, NativeBackend, PbrFrame,
+    RendererOptions, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle, TerrainFrame, WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -109,5 +112,153 @@ fn integrated_skinned_bar_is_visible_and_default_path_is_unchanged() {
     assert!(
         changed < total / 4,
         "the skinned BAR should not rewrite the whole frame: {changed}/{total}"
+    );
+}
+
+fn flat_terrain() -> Terrain {
+    let mut config = TerrainConfig::new(2_048.0, 8, 8, 80.0, 3).unwrap();
+    config.base_segments = 4;
+    let heightmap = Heightmap::flat(17, 17, 0.2).unwrap();
+    Terrain::new(config, heightmap).unwrap()
+}
+
+fn shared_light() -> DirectionalLight {
+    // Low sun from the left/front so the BAR's shadow falls toward the camera.
+    DirectionalLight {
+        direction: [-0.45, 0.7, -0.25],
+        color: [1.0, 0.96, 0.9],
+        intensity: 3.0,
+        ambient: [0.03, 0.035, 0.045],
+    }
+}
+
+fn shared_camera() -> CameraFrame {
+    CameraFrame::from_look_at(
+        Vec3::new(0.0, 26.0, 96.0),
+        Vec3::new(0.0, 9.0, -8.0),
+        CAMERA_FOV_Y,
+        0.5,
+        2_000.0,
+        WIDTH as f32,
+        HEIGHT as f32,
+    )
+    .expect("valid shared camera frame")
+}
+
+fn shared_view(frame: CameraFrame) -> ViewDescription {
+    let mut view =
+        ViewDescription::new(CameraView::default(), WIDTH, HEIGHT).with_camera_frame(frame);
+    view.elapsed_seconds = 2.0;
+    view
+}
+
+fn shared_skinned_bar(frame: &CameraFrame) -> SkinnedFrame {
+    // A wide BAR slab hovering above the terrain: its CSM shadow is large
+    // enough to survive HDR tone mapping while the BAR itself stays visible.
+    let world = Mat4::from_scale_rotation_translation(
+        Vec3::new(160.0, 4.0, 160.0),
+        Quat::from_rotation_y(0.35),
+        Vec3::new(0.0, 24.0, -18.0),
+    );
+    SkinnedFrame::with_content(
+        shared_light(),
+        vec![bar_mesh()],
+        vec![SkinnedDraw::new(
+            SkinnedMeshHandle::new(0),
+            frame.render_model(world),
+            Material::new([0.7, 0.35, 0.12, 1.0], 0.0, 0.5, [0.0; 3]),
+            vec![Mat4::IDENTITY; 2],
+        )],
+    )
+}
+
+#[test]
+#[ignore]
+fn skinned_bar_casts_into_and_samples_the_shared_csm() {
+    let renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    let mut renderer = match renderer {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            eprintln!("skipping skinned shared-CSM probe: no Vulkan adapter ({error})");
+            return;
+        }
+    };
+
+    let terrain = flat_terrain();
+    let frame = shared_camera();
+    let view = shared_view(frame);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(32)
+        .with_light(shared_light())
+        .with_shadows(CsmSettings::default())
+        .without_vegetation();
+    // Empty PBR keeps the scene to terrain + skinned content; the shared CSM
+    // still activates from the custom frame and the non-empty terrain frame.
+    let pbr = PbrFrame::default().with_shadows(true);
+    let prepared = PreparedFrame::default();
+    let shadowed = shared_skinned_bar(&frame);
+    let unshadowed = shadowed.clone().without_shadows();
+
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned(
+            &prepared,
+            &view,
+            &pbr,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&shadowed),
+        )
+        .expect("shadowed skinned frame");
+    assert!(renderer.shared_shadow_active());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert_eq!(
+        1,
+        renderer.shared_shadow_skinned_casters(),
+        "the BAR must cast into the shared CSM"
+    );
+    let with_shadows = renderer.read_offscreen_rgba().expect("shadowed readback").2;
+
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned(
+            &prepared,
+            &view,
+            &pbr,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&unshadowed),
+        )
+        .expect("unshadowed skinned frame");
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert_eq!(
+        0,
+        renderer.shared_shadow_skinned_casters(),
+        "shadows=false must not add a skinned caster"
+    );
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    let without_shadows = renderer
+        .read_offscreen_rgba()
+        .expect("unshadowed readback")
+        .2;
+
+    let changed = changed_pixels(&with_shadows, &without_shadows);
+    let total = (WIDTH * HEIGHT) as usize;
+    println!("skinned shared-CSM A/B changed pixels: {changed}/{total}");
+    assert!(
+        changed > 500,
+        "the skinned BAR must cast/sample a visible shadow, changed {changed} pixels"
+    );
+    assert!(
+        changed < total / 2,
+        "skinned shadows should not rewrite the whole frame: {changed}/{total}"
     );
 }

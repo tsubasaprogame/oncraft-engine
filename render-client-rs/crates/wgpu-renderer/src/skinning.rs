@@ -28,14 +28,19 @@
 //!   palette offset). Each draw uploads one instance.
 //!
 //! The colour path reuses the PBR metallic/roughness material and directional
-//! light conventions. It is depth-tested, supports the sRGB and HDR colour
-//! targets, and intentionally does not cast or sample CSM shadows yet.
+//! light conventions. It is depth-tested and supports the sRGB and HDR colour
+//! targets. A frame may opt into the shared PBR/terrain/vegetation CSM: its
+//! draws then cast alpha-tested depth into the existing layers and sample the
+//! same map for direct-sun visibility. With shadows disabled, or when the
+//! renderer has no active shared CSM, the original unshadowed pipeline and
+//! colour arithmetic are used unchanged.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
 use crate::pbr::{DirectionalLight, Material, MaterialUniform, PbrFrameUniform};
 use crate::renderer::DEPTH_FORMAT;
+use crate::shadow::{CsmFrame, ShadowRenderer};
 
 /// Maximum influences stored per vertex. The shader unrolls exactly four.
 pub const MAX_SKIN_INFLUENCES: usize = 4;
@@ -374,11 +379,26 @@ impl SkinnedDraw {
 
 /// One frame of skinned content. An empty frame is a no-op, exactly like an
 /// empty [`crate::pbr::PbrFrame`].
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SkinnedFrame {
     pub light: DirectionalLight,
     pub meshes: Vec<SkinnedMesh>,
     pub draws: Vec<SkinnedDraw>,
+    /// Cast into and sample the shared PBR/terrain/vegetation CSM. Disable it
+    /// for A/B probes or debug views; the renderer falls back to the original
+    /// unshadowed path whenever no shared CSM is active.
+    pub shadows: bool,
+}
+
+impl Default for SkinnedFrame {
+    fn default() -> Self {
+        Self {
+            light: DirectionalLight::default(),
+            meshes: Vec::new(),
+            draws: Vec::new(),
+            shadows: true,
+        }
+    }
 }
 
 impl SkinnedFrame {
@@ -387,6 +407,7 @@ impl SkinnedFrame {
             light,
             meshes: Vec::new(),
             draws: Vec::new(),
+            shadows: true,
         }
     }
 
@@ -399,7 +420,19 @@ impl SkinnedFrame {
             light,
             meshes,
             draws,
+            shadows: true,
         }
+    }
+
+    /// Turn shared-CSM casting and sampling on or off for this frame.
+    pub fn with_shadows(mut self, enabled: bool) -> Self {
+        self.shadows = enabled;
+        self
+    }
+
+    /// Shorthand for [`Self::with_shadows`] with `false`.
+    pub fn without_shadows(self) -> Self {
+        self.with_shadows(false)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -571,9 +604,11 @@ fn matrix_is_finite(matrix: Mat4) -> bool {
     matrix.to_cols_array().iter().all(|value| value.is_finite())
 }
 
-/// GPU-facing frame block shared by the skinned pipelines. The first five
-/// members match [`PbrFrameUniform`] exactly; only the camera and the single
-/// directional light are used, so CSM data is not carried here.
+/// GPU-facing unshadowed frame block. The first five members match
+/// [`PbrFrameUniform`] exactly. Shadowed frames upload the full
+/// [`PbrFrameUniform`] block into the same buffer so `fs_main_shadow` can read
+/// the shared cascades; the extra bytes are unused by the unshadowed entry
+/// point.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SkinningFrameUniform {
@@ -585,6 +620,11 @@ pub struct SkinningFrameUniform {
 }
 
 pub const SKINNING_FRAME_UNIFORM_BYTES: usize = std::mem::size_of::<SkinningFrameUniform>();
+
+/// Size of the shadow-aware frame block. It is exactly
+/// [`PbrFrameUniform`]'s layout, so the skinned shadow shader shares the PBR
+/// cascade packing and the buffer can hold either block.
+pub const SKINNING_SHADOW_FRAME_UNIFORM_BYTES: usize = std::mem::size_of::<PbrFrameUniform>();
 
 impl SkinningFrameUniform {
     pub fn new(view_proj: Mat4, eye: Vec3, light: &DirectionalLight) -> Self {
@@ -773,6 +813,7 @@ fn create_pipeline(
     layout: &wgpu::PipelineLayout,
     color_format: wgpu::TextureFormat,
     label: &str,
+    fragment_entry: &str,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -803,13 +844,71 @@ fn create_pipeline(
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(fragment_entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: color_format,
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// Depth-only alpha-tested skinned caster for the shared CSM.
+///
+/// The pipeline reuses the skinned vertex/instance layouts and is created only
+/// when a non-empty skinned frame with shadows actually reaches the shared
+/// map. Group 0 is the per-cascade light uniform provided by
+/// [`crate::shadow::ShadowRenderer::encode_caster_passes`]; group 1 is the
+/// existing skinning frame bind group, whose palette storage lives at binding
+/// 1. Front-face culling matches the closed PBR caster convention.
+fn create_shadow_caster_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-skinning-shadow-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_skinning.wgsl").into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-skinning-shadow-pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[
+                Some(skinned_vertex_layout()),
+                Some(skinned_instance_layout()),
+            ],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Front),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
+            },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[],
         }),
         multiview_mask: None,
         cache: None,
@@ -857,19 +956,37 @@ struct PreparedDraw {
 /// frame's camera/light/view-projection, then call [`Self::encode`] after
 /// clearing (or loading) the caller's colour and depth attachments.
 pub struct SkinningRenderer {
+    color_format: wgpu::TextureFormat,
+    hdr_color_format: wgpu::TextureFormat,
     frame_bind_group_layout: wgpu::BindGroupLayout,
+    /// Same uniform/palette entries as `frame_bind_group_layout` plus the
+    /// shared CSM depth array and comparison sampler used by `fs_main_shadow`.
+    shadow_frame_bind_group_layout: wgpu::BindGroupLayout,
     frame_uniform: wgpu::Buffer,
     palette_buffer: wgpu::Buffer,
     palette_capacity: usize,
     frame_bind_group: wgpu::BindGroup,
+    /// Created lazily for the first non-empty shadowed frame. It binds the
+    /// renderer's existing shared CSM view/sampler; without an attached map
+    /// the frame falls back to `frame_bind_group`.
+    shadow_frame_bind_group: Option<wgpu::BindGroup>,
+    shadow_view: Option<wgpu::TextureView>,
+    shadow_sampler: Option<wgpu::Sampler>,
+    shadow_cascade_layout: Option<wgpu::BindGroupLayout>,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
+    shadow_pipeline: Option<wgpu::RenderPipeline>,
+    shadow_hdr_pipeline: Option<wgpu::RenderPipeline>,
+    shadow_caster_pipeline: Option<wgpu::RenderPipeline>,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     meshes: Vec<GpuSkinnedMesh>,
     prepared: Vec<PreparedDraw>,
     draw_count: u32,
     palette_joint_count: u32,
+    /// Last prepared frame opted into an active shared CSM. Only then does the
+    /// caster encode into the map and the colour pass use `shadow_pipeline`.
+    shadow_active: bool,
 }
 
 impl SkinningRenderer {
@@ -906,9 +1023,53 @@ impl SkinningRenderer {
                     },
                 ],
             });
+        let shadow_frame_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-skinning-shadow-frame-bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                        count: None,
+                    },
+                ],
+            });
         let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-skinning-frame-uniform"),
-            size: SKINNING_FRAME_UNIFORM_BYTES as u64,
+            // Large enough for the shadow-aware PBR block; the unshadowed
+            // path still writes only the original 128-byte prefix.
+            size: SKINNING_SHADOW_FRAME_UNIFORM_BYTES as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -936,6 +1097,7 @@ impl SkinningRenderer {
             &pipeline_layout,
             color_format,
             "oncraft-skinning-pipeline",
+            "fs_main",
         );
         let hdr_pipeline = create_pipeline(
             device,
@@ -943,26 +1105,52 @@ impl SkinningRenderer {
             &pipeline_layout,
             hdr_color_format,
             "oncraft-skinning-hdr-pipeline",
+            "fs_main",
         );
 
         let instance_capacity = 64;
         let instance_buffer = create_instance_buffer(device, instance_capacity);
 
         Self {
+            color_format,
+            hdr_color_format,
             frame_bind_group_layout,
+            shadow_frame_bind_group_layout,
             frame_uniform,
             palette_buffer,
             palette_capacity,
             frame_bind_group,
+            shadow_frame_bind_group: None,
+            shadow_view: None,
+            shadow_sampler: None,
+            shadow_cascade_layout: None,
             pipeline,
             hdr_pipeline,
+            shadow_pipeline: None,
+            shadow_hdr_pipeline: None,
+            shadow_caster_pipeline: None,
             instance_buffer,
             instance_capacity,
             meshes: Vec::new(),
             prepared: Vec::new(),
             draw_count: 0,
             palette_joint_count: 0,
+            shadow_active: false,
         }
+    }
+
+    /// Attach the renderer's single shared CSM to the skinned path.
+    ///
+    /// No bind group or shadow pipeline is created here: they are built on the
+    /// first non-empty frame whose `SkinnedFrame::shadows` is enabled while the
+    /// shared map is active. An unattached renderer keeps the unshadowed path.
+    pub(crate) fn set_shadow_resources(&mut self, shadow: &ShadowRenderer) {
+        if self.shadow_view.is_some() {
+            return;
+        }
+        self.shadow_view = Some(shadow.view().clone());
+        self.shadow_sampler = Some(shadow.sampler().clone());
+        self.shadow_cascade_layout = Some(shadow.pass_bind_group_layout().clone());
     }
 
     /// Validate, upload and prepare one frame. An empty frame clears the
@@ -975,17 +1163,46 @@ impl SkinningRenderer {
         eye: Vec3,
         frame: &SkinnedFrame,
     ) -> Result<(), SkinningError> {
+        self.prepare_with_shadow(device, queue, view_proj, eye, frame, None)
+    }
+
+    /// Prepare a frame that may receive the renderer's shared CSM.
+    ///
+    /// `csm` is the same frame PBR/terrain/vegetation use. Casting and sampling
+    /// only become active for a non-empty frame with `shadows` enabled and an
+    /// enabled CSM; every other combination writes the original 128-byte
+    /// uniform and keeps the unshadowed pipelines.
+    pub fn prepare_with_shadow(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        eye: Vec3,
+        frame: &SkinnedFrame,
+        csm: Option<&CsmFrame>,
+    ) -> Result<(), SkinningError> {
         frame.validate()?;
         self.meshes.clear();
         self.prepared.clear();
         self.draw_count = 0;
         self.palette_joint_count = 0;
+        self.shadow_active = false;
         if frame.is_empty() {
             return Ok(());
         }
 
-        let uniform = SkinningFrameUniform::new(view_proj, eye, &frame.light);
-        queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+        let use_shadows = frame.shadows
+            && csm.is_some_and(CsmFrame::is_enabled)
+            && self.ensure_shadow_resources(device);
+        if use_shadows {
+            let csm = csm.expect("enabled CSM was checked above");
+            let uniform = PbrFrameUniform::with_csm(view_proj, eye, &frame.light, csm);
+            queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+        } else {
+            let uniform = SkinningFrameUniform::new(view_proj, eye, &frame.light);
+            queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+        }
+        self.shadow_active = use_shadows;
 
         self.meshes.reserve(frame.meshes.len());
         for (index, mesh) in frame.meshes.iter().enumerate() {
@@ -1059,12 +1276,60 @@ impl SkinningRenderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(if hdr {
-            &self.hdr_pipeline
-        } else {
-            &self.pipeline
-        });
-        pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        let shadowed = self
+            .shadow_active
+            .then(|| {
+                let pipeline = if hdr {
+                    self.shadow_hdr_pipeline.as_ref()
+                } else {
+                    self.shadow_pipeline.as_ref()
+                };
+                let bind_group = self.shadow_frame_bind_group.as_ref();
+                pipeline.zip(bind_group)
+            })
+            .flatten();
+        let (pipeline, bind_group) = match shadowed {
+            Some(pair) => pair,
+            None => (
+                if hdr {
+                    &self.hdr_pipeline
+                } else {
+                    &self.pipeline
+                },
+                &self.frame_bind_group,
+            ),
+        };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        for draw in &self.prepared {
+            let mesh = &self.meshes[draw.mesh_index];
+            let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                self.instance_buffer
+                    .slice(start..start + SKINNED_INSTANCE_BYTES as u64),
+            );
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..draw.index_count, 0, 0..1);
+        }
+    }
+
+    /// Draw the prepared skinned meshes into an already-open shared cascade
+    /// pass. The caller binds group 0 to the cascade light matrix and invokes
+    /// this after the PBR, terrain and vegetation casters.
+    ///
+    /// It is a no-op unless the last prepared frame was non-empty, had shadows
+    /// enabled and received an active shared CSM.
+    pub(crate) fn encode_shadow_into(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.shadow_active || self.draw_count == 0 {
+            return;
+        }
+        let Some(pipeline) = self.shadow_caster_pipeline.as_ref() else {
+            return;
+        };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, &self.frame_bind_group, &[]);
         for draw in &self.prepared {
             let mesh = &self.meshes[draw.mesh_index];
             let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
@@ -1084,6 +1349,22 @@ impl SkinningRenderer {
         self.draw_count
     }
 
+    /// Skinned casters the last prepared frame contributed to the shared CSM.
+    /// Zero whenever the frame was empty, shadows were disabled or no shared
+    /// CSM was attached.
+    pub fn shadow_caster_count(&self) -> u32 {
+        if self.shadow_active {
+            self.draw_count
+        } else {
+            0
+        }
+    }
+
+    /// Whether the last prepared frame casts into and samples the shared CSM.
+    pub fn shadow_active(&self) -> bool {
+        self.shadow_active
+    }
+
     /// Palette entries uploaded by the last [`Self::prepare`] call, summed
     /// over every draw.
     pub fn palette_joint_count(&self) -> u32 {
@@ -1099,6 +1380,71 @@ impl SkinningRenderer {
         self.draw_count == 0
     }
 
+    /// Build the shadow bind group and pipelines on first use. Returns `false`
+    /// when no shared map was attached, so the caller keeps the unshadowed
+    /// path instead of binding a dummy texture.
+    fn ensure_shadow_resources(&mut self, device: &wgpu::Device) -> bool {
+        let (Some(view), Some(sampler)) = (self.shadow_view.clone(), self.shadow_sampler.clone())
+        else {
+            return false;
+        };
+        if self.shadow_frame_bind_group.is_none() {
+            self.shadow_frame_bind_group = Some(create_shadow_frame_bind_group(
+                device,
+                &self.shadow_frame_bind_group_layout,
+                &self.frame_uniform,
+                &self.palette_buffer,
+                &view,
+                &sampler,
+            ));
+        }
+        if self.shadow_pipeline.is_none() || self.shadow_hdr_pipeline.is_none() {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-skinning-shadow-layout"),
+                bind_group_layouts: &[Some(&self.shadow_frame_bind_group_layout)],
+                immediate_size: 0,
+            });
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("oncraft-skinning-shadow-receiver-shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/skinning.wgsl").into()),
+            });
+            if self.shadow_pipeline.is_none() {
+                self.shadow_pipeline = Some(create_pipeline(
+                    device,
+                    &shader,
+                    &layout,
+                    self.color_format,
+                    "oncraft-skinning-shadow-pipeline",
+                    "fs_main_shadow",
+                ));
+            }
+            if self.shadow_hdr_pipeline.is_none() {
+                self.shadow_hdr_pipeline = Some(create_pipeline(
+                    device,
+                    &shader,
+                    &layout,
+                    self.hdr_color_format,
+                    "oncraft-skinning-shadow-hdr-pipeline",
+                    "fs_main_shadow",
+                ));
+            }
+        }
+        if self.shadow_caster_pipeline.is_none() {
+            if let Some(cascade_layout) = self.shadow_cascade_layout.clone() {
+                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("oncraft-skinning-shadow-caster-layout"),
+                    bind_group_layouts: &[
+                        Some(&cascade_layout),
+                        Some(&self.frame_bind_group_layout),
+                    ],
+                    immediate_size: 0,
+                });
+                self.shadow_caster_pipeline = Some(create_shadow_caster_pipeline(device, &layout));
+            }
+        }
+        true
+    }
+
     fn ensure_palette_capacity(&mut self, device: &wgpu::Device, needed: usize) {
         if needed <= self.palette_capacity {
             return;
@@ -1111,6 +1457,16 @@ impl SkinningRenderer {
             &self.frame_uniform,
             &self.palette_buffer,
         );
+        if let (Some(view), Some(sampler)) = (&self.shadow_view, &self.shadow_sampler) {
+            self.shadow_frame_bind_group = Some(create_shadow_frame_bind_group(
+                device,
+                &self.shadow_frame_bind_group_layout,
+                &self.frame_uniform,
+                &self.palette_buffer,
+                view,
+                sampler,
+            ));
+        }
     }
 
     fn ensure_instance_capacity(&mut self, device: &wgpu::Device, needed: usize) {
@@ -1157,6 +1513,38 @@ fn create_frame_bind_group(
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: palette_buffer.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+fn create_shadow_frame_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    frame_uniform: &wgpu::Buffer,
+    palette_buffer: &wgpu::Buffer,
+    shadow_view: &wgpu::TextureView,
+    shadow_sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-skinning-shadow-frame-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: palette_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(shadow_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(shadow_sampler),
             },
         ],
     })

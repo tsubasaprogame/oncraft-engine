@@ -49,7 +49,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Terrain | 16 km world, LOD chunks, splat textures, normal maps, self-shadowing, fog |
 | Vegetation | Alpha-card grass, 4 natural variants, density, cell cache, LOD, CSM |
 | Culling / LOD | Deterministic CPU frustum culling for vegetation, PBR instances and ships; distance LOD bands, per-pass stats, near shadow-caster retention |
-| Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, PBR direct light, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 + binary v2 channel with two-bone `BAR`/`CAPSULE` meshes and an animated `BAR` demo |
+| Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, PBR direct light, shared CSM casting/sampling for skinned draws, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 + binary v2 channel with two-bone `BAR`/`CAPSULE` meshes and an animated `BAR` demo |
 | Water | Depth-aware refraction/foam, SSR/reflection, graded LOD rings |
 | Sky | Atmosphere, aerial perspective/fog, star field, clouds |
 | Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR |

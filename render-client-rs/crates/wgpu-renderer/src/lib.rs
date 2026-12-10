@@ -116,7 +116,8 @@ pub use skinning::{
     compose_world_transforms, SkinnedDraw, SkinnedFrame, SkinnedInstance, SkinnedMesh,
     SkinnedMeshHandle, SkinnedVertex, SkinningError, SkinningFrameUniform, SkinningRenderer,
     BAR_MESH_JOINTS, CAPSULE_MESH_JOINTS, MAX_SKIN_INFLUENCES, MAX_SKIN_JOINTS,
-    SKINNED_INSTANCE_BYTES, SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES, WEIGHT_SUM_EPSILON,
+    SKINNED_INSTANCE_BYTES, SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES,
+    SKINNING_SHADOW_FRAME_UNIFORM_BYTES, WEIGHT_SUM_EPSILON,
 };
 pub use sky::SkyUniform;
 pub use sprite_batch::{

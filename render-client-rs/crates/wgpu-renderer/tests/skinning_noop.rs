@@ -5,12 +5,14 @@
 //! adapter rendering lives in `skinning_gpu_probe.rs`.
 
 use glam::{Mat4, Vec3};
+use oncraft_client_core::{CAMERA_FAR, CAMERA_NEAR};
 use oncraft_wgpu_renderer::device::create_instance;
 use oncraft_wgpu_renderer::{
     bone_palette_from_local, capsule_mesh, compose_bone_palette, compose_world_transforms,
-    DirectionalLight, Material, NativeBackend, SkinnedDraw, SkinnedFrame, SkinnedMesh,
-    SkinnedMeshHandle, SkinnedVertex, SkinningError, SkinningRenderer, CAPSULE_MESH_JOINTS,
-    MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES, SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES,
+    CsmFrame, CsmSettings, DirectionalLight, Material, NativeBackend, SkinnedDraw, SkinnedFrame,
+    SkinnedMesh, SkinnedMeshHandle, SkinnedVertex, SkinningError, SkinningRenderer,
+    CAPSULE_MESH_JOINTS, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES, SKINNED_VERTEX_BYTES,
+    SKINNING_FRAME_UNIFORM_BYTES, SKINNING_SHADOW_FRAME_UNIFORM_BYTES,
 };
 use wgpu::{
     DeviceDescriptor, ExperimentalFeatures, Features, Instance, Limits, MemoryHints,
@@ -78,6 +80,22 @@ fn vertex_and_instance_layouts_are_stable() {
     assert_eq!(64, SKINNED_VERTEX_BYTES);
     assert_eq!(176, SKINNED_INSTANCE_BYTES);
     assert_eq!(128, SKINNING_FRAME_UNIFORM_BYTES);
+    assert_eq!(416, SKINNING_SHADOW_FRAME_UNIFORM_BYTES);
+}
+
+#[test]
+fn frame_shadows_default_on_and_can_be_disabled() {
+    assert!(SkinnedFrame::default().shadows);
+    assert!(SkinnedFrame::new(DirectionalLight::default()).shadows);
+    assert!(identity_frame().shadows);
+    assert!(!identity_frame().without_shadows().shadows);
+    assert!(!identity_frame().with_shadows(false).shadows);
+    // Toggling shadows does not touch geometry, palette or light.
+    let plain = identity_frame();
+    let unshadowed = plain.clone().without_shadows();
+    assert_eq!(plain.draws, unshadowed.draws);
+    assert_eq!(plain.meshes, unshadowed.meshes);
+    assert_eq!(plain.light, unshadowed.light);
 }
 
 #[test]
@@ -138,6 +156,38 @@ fn noop_prepare_accepts_a_capsule_frame() {
     assert_eq!(1, renderer.draw_count());
     assert_eq!(CAPSULE_MESH_JOINTS, renderer.palette_joint_count());
     assert_eq!(1, renderer.mesh_count());
+}
+
+#[test]
+fn csm_without_an_attached_shared_map_keeps_the_unshadowed_path() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let eye = Vec3::new(0.0, 0.0, 4.0);
+    let csm = CsmFrame::compute(
+        Vec3::ZERO,
+        Vec3::NEG_Z,
+        Vec3::new(0.45, 1.0, 0.3),
+        4.0 / 3.0,
+        CAMERA_NEAR,
+        CAMERA_FAR,
+        CsmSettings::default(),
+    );
+    assert!(csm.is_enabled());
+    let frame = identity_frame();
+    renderer
+        .prepare_with_shadow(&device, &queue, Mat4::IDENTITY, eye, &frame, Some(&csm))
+        .expect("prepare with an unattached CSM");
+    assert_eq!(1, renderer.draw_count());
+    assert_eq!(
+        0,
+        renderer.shadow_caster_count(),
+        "no shared map was attached, so no skinned caster may be encoded"
+    );
+    assert!(!renderer.shadow_active());
 }
 
 #[test]
