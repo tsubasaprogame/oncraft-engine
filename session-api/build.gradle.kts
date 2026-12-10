@@ -14,7 +14,7 @@ dependencies {
     api(project(":combat-model"))
     // Задача 0.2 (§5.12): `instanceRegistry` нужен UI, чтобы показать груз NPC
     // без каста к `SystemSession`.
-    api(project(":world-engine"))
+    api(project(":world"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

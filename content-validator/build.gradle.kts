@@ -1,20 +1,14 @@
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
+plugins { id("oncraft.kotlin-library") }
 
 dependencies {
     api(project(":core"))
-    api(project(":galaxy-model"))
+    api(project(":galaxy"))
     api(project(":blueprint-model"))
-    api(project(":dialogue-model"))
+    api(project(":dialogue"))
     api(project(":faction-model"))
-    // ACTIVITY Фаза 6: проверка плейсхолдеров в текстах требует модели
-    // активности (PlaceholderResolver живёт рядом с ней, а не в валидаторе).
+    // ACTIVITY phase 6: placeholder validation is shared with the text engine.
     api(project(":activity-model"))
 
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
-    // ACTIVITY Фаза 6: тест на реальном контенте читает JSON с диска.
+    // ACTIVITY phase 6: one test parses real JSON fixtures.
     testImplementation(libs.jackson.module.kotlin)
 }

@@ -38,9 +38,9 @@ class DeterminismGuardTest {
         "combat-engine/src/main",
         "combat-model/src/main",
         "activity-engine/src/main",
-        "world-engine/src/main",
+        "world/src/main",
         "system-state/src/main",
-        "event-model/src/main",
+        "event/src/main",
         "player-engine/src/main",
     )
 

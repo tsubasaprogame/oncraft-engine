@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 100 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 96 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
 
 ## Инфраструктура
 
@@ -65,15 +65,15 @@
 | `:blueprint-model` | Ship/NPC blueprints, модули, корпуса и registries |
 | `:space-model` | Системы, планеты, луны, станции, facilities и навигация |
 | `:system-state` | Состояние активной системы, корабли в пространстве и loot |
-| `:galaxy-model` | Галактика, направленные маршруты и `GalaxyState` |
+| `:galaxy` | Галактика, направленные маршруты и `GalaxyState` (`model`) вместе с прыжками/топливом (`engine`) |
 | `:player-model` | `PlayerState`, Activity progress, флаги, инвентарь и корабль игрока |
 | `:multiplayer-model` | Модели режимов и состояния multiplayer |
-| `:dialogue-model` | Диалоги, узлы, выборы, условия и действия |
-| `:world-model` | Persistent instances, NPC goals/state и модели живого мира |
+| `:dialogue` | Диалоги, узлы, выборы, условия и действия (`model`) вместе с сессиями и реестром (`engine`) |
+| `:world` | Persistent instances, NPC goals/state и модели живого мира (`model`) вместе с LOD и агрегатной симуляцией (`engine`) |
 | `:faction-model` | Фракции и `FactionRegistry` |
 | `:combat-model` | Combat state/plans, оружие, выстрелы и AI-профили |
 | `:activity-model` | `Activity`, `Step`, `Choice`, действия, условия, финалы и экранные конфиги |
-| `:social-model` | Социальные действия, эффекты, риски и конфиги |
+| `:social` | Социальные действия, эффекты, риски и конфиги (`model`) вместе с проверками и свидетелями (`engine`) |
 | `:market-model` | Рынки и предложения |
 | `:replay-model` | Autosave, snapshots, command log и replay contracts |
 | `:save-model` | `GameSave` v1, секции, atomic save service и version checks |
@@ -86,16 +86,12 @@
 |---|---|
 | `:flight-engine` | Движение, инерция, команды и автопилот |
 | `:blueprint-engine` | Спавн по blueprints, loot и asset defaults |
-| `:galaxy-engine` | Маршруты, прыжки, топливо и состояние галактики |
 | `:player-engine` | Изменение и восстановление `PlayerState` |
 | `:multiplayer-engine` | Offline-заглушка multiplayer; реальный сетевой режим живёт в `:net-mode` |
-| `:dialogue-engine` | Dialogue sessions, условия и реестр диалогов |
-| `:world-engine` | Persistent instances, LOD, агрегатная симуляция и NPC world logic |
 | `:reputation` | Репутация: пороги/правила (`model`) и вычисление/затухание (`engine`) |
 | `:combat-engine` | Разрешение боя, урон, выстрелы и боевые задачи |
 | `:activity-engine` | Переходы Activity, действия, статы, логи и финалы |
 | `:stat` | Параметры/ресурсы (`model`) и d20-разрешение (`engine`) |
-| `:social-engine` | Социальные проверки, эффекты и свидетели |
 | `:market-engine` | Покупка и продажа |
 
 ## Bootstrap и runtime
@@ -191,4 +187,4 @@ render-lwjgl / render-client-rs (внешние клиенты)
 
 `:quest-model`, `:parser-qm`, `:parser-qmm`, `:mission-model`, `:mission-engine`, старый `:engine`, `:ui-cli` и `:grid-model` удалены. Activity заменяет старые quest/mission-системы; пространственная модель находится в `:space-model` и `:system-state`.
 
-В ходе консолидации (см. [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md)) удалены как отдельные Gradle-модули: `:event-model` + `:event-engine` → `:event`, `:reputation-model` + `:reputation-engine` → `:reputation`, `:stat-model` + `:stat-engine` → `:stat`, `:primitive-annotation` → `:primitive-catalog`. Kotlin-пакеты этих модулей не переименовывались.
+В ходе консолидации (см. [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md)) удалены как отдельные Gradle-модули: `:event-model` + `:event-engine` → `:event`, `:reputation-model` + `:reputation-engine` → `:reputation`, `:stat-model` + `:stat-engine` → `:stat`, `:primitive-annotation` → `:primitive-catalog`, `:dialogue-model` + `:dialogue-engine` → `:dialogue`, `:social-model` + `:social-engine` → `:social`, `:galaxy-model` + `:galaxy-engine` → `:galaxy`, `:world-model` + `:world-engine` → `:world`. Kotlin-пакеты этих модулей не переименовывались.

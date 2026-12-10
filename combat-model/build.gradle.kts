@@ -1,6 +1,4 @@
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
+plugins { id("oncraft.kotlin-library") }
 
 dependencies {
     api(project(":core"))
@@ -8,13 +6,10 @@ dependencies {
     api(project(":system-state"))
     api(project(":space-model"))
     api(project(":tick-model"))
-    api(project(":world-model"))
-    api(project(":world-engine"))
+    api(project(":world"))
     api(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
+
     testImplementation(project(":ship-model"))
     testImplementation(project(":faction-model"))
 }

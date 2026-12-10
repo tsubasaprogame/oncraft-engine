@@ -1,24 +1,12 @@
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
+plugins { id("oncraft.jackson-library") }
 
 /**
- * ACTIVITY Фаза 5: контракт мини-игр.
+ * ACTIVITY phase 5: minigame contract.
  *
- * Отдельный модуль **без зависимостей на `:activity-model` и UI**:
- * мини-игра — соседний слой, а не часть движка квестов. Иначе `ActivityEngine`
- * оброс бы боевой логикой, физикой и карточными правилами.
- *
- * Слой проверяется `LayerRulesTest`: `:minigame-model` не должен тянуть
- * ни UI, ни `:activity-model`.
+ * Intentionally independent of `:activity-model` and the UI: a minigame is a
+ * self-contained system, not an Activity step. LayerRulesTest enforces that
+ * this module depends on neither UI nor `:activity-model`.
  */
 dependencies {
-    // Конфиг игры грузится из JSON — нужны только аннотации.
-    api(libs.jackson.databind)
-
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
-    // Чтение Kotlin data-классов без пустых конструкторов.
-    testImplementation(libs.jackson.module.kotlin)
+    // JSON configuration only; no domain or engine dependency.
 }

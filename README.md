@@ -181,7 +181,7 @@ seeded pickups, SQLite pocket-world save/load, schema-v1 `RenderSnapshot` и nat
 
 Запускать узкие проверки затронутых модулей, затем интеграционные. Полный `build` перед крупными изменениями.
 
-Общие настройки модулей живут в included build `build-logic/`: `oncraft.kotlin-library`, `oncraft.jackson-library`, `oncraft.application`, `oncraft.junit5`, `oncraft.render-quality`. Новые модули подключают конвенцию вместо копирования `plugins`/`testImplementation`/JaCoCo-блоков.
+Общие настройки модулей живут в included build `build-logic/`: `oncraft.kotlin-library`, `oncraft.jackson-library`, `oncraft.application`, `oncraft.junit5`, `oncraft.render-quality`. Новые модули подключают конвенцию вместо копирования `plugins`/`testImplementation`/JaCoCo-блоков. Сейчас 46 модулей используют convention-плагины; история миграции — в [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md).
 
 ```powershell
 # Ядро и сессия
@@ -218,10 +218,12 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 
 ## Структура репозитория
 
+Сейчас 96 Gradle-модулей; 46 из них используют convention-плагины `build-logic`.
+
 | Группа | Модули |
 |---|---|
 | Ядро | `core`, `engine-core`, `i18n`, `event`, `tick-model`, `formula` |
-| Домен | `*-model`, `*-engine` (ship, galaxy, combat, activity, dialogue, market, inventory, social, world); консолидированные `event`, `reputation`, `stat` |
+| Домен | `*-model`/`*-engine` (ship, combat, activity, market, inventory, player); консолидированные `dialogue`, `social`, `galaxy`, `world`, `event`, `reputation`, `stat` |
 | Slices | `slices-core`, `slices-content`, `slices-registry`, `slices-domain`, `slices-player`, `slices-session`, `slices-root` |
 | Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions`, `world-streaming`, `world-streaming-ocpk` |
 | Скриптинг | `lua-scripting`, `lua-game-bridge` |
