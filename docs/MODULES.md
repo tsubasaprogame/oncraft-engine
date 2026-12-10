@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 98 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 99 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
 
 ## Инфраструктура
 
@@ -121,6 +121,12 @@ Core → Content → Registry → Domain → Player → Session → Root
 |---|---|
 | `:primitive-catalog` | `PrimitiveEntry`, аннотация `@PrimitiveDoc` и тесты каталога |
 | `:primitive-catalog-ksp` | KSP-процессор каталога |
+
+## Инструменты миграции
+
+| Модуль | Назначение |
+|---|---|
+| `:godot-migrate` | One-command Godot 3.x/4.x `project.godot`: `[input]` → `oncraft.input-map` v1, optional default merge, deterministic migration report и CLI `oncraft-godot-migrate` |
 
 ## Контент, ассеты и анимация
 

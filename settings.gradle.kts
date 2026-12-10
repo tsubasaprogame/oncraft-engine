@@ -16,6 +16,10 @@ include(":core")
 // Device-agnostic, deterministic action/input mapping (no native, UI or clock dependency).
 include(":input-actions")
 
+// Godot project/input migration: parses project.godot, emits oncraft.input-map v1
+// and a deterministic migration report. Depends on :input-actions; no game content.
+include(":godot-migrate")
+
 // Deterministic seeded generation primitives: SplitMix64 streams, collection/table helpers,
 // weighted tables and a dependency-free dungeon generator. Depends on :core only.
 include(":procgen")

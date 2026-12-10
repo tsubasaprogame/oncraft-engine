@@ -1,0 +1,590 @@
+package org.oncraft.migrate.godot
+
+import com.fasterxml.jackson.annotation.JsonPropertyOrder
+import com.fasterxml.jackson.core.util.DefaultIndenter
+import com.fasterxml.jackson.core.util.DefaultPrettyPrinter
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.KotlinModule
+import org.oncraft.input.InputMapConfig
+import java.nio.file.Files
+import java.nio.file.Path
+
+@JsonPropertyOrder("name", "path", "singleton")
+data class AutoloadReport(val name: String, val path: String, val singleton: Boolean)
+
+@JsonPropertyOrder("key", "value")
+data class SettingReport(val key: String, val value: String)
+
+@JsonPropertyOrder(
+    "source",
+    "engineVersion",
+    "versionEvidence",
+    "configVersion",
+    "name",
+    "version",
+    "features",
+    "mainScene",
+    "icon",
+    "autoloads",
+    "display",
+    "rendering",
+)
+data class ProjectReport(
+    val source: String,
+    val engineVersion: String,
+    val versionEvidence: List<String>,
+    val configVersion: Int?,
+    val name: String?,
+    val version: String?,
+    val features: List<String>,
+    val mainScene: String?,
+    val icon: String?,
+    val autoloads: List<AutoloadReport>,
+    val display: List<SettingReport>,
+    val rendering: List<SettingReport>,
+)
+
+@JsonPropertyOrder("extension", "count")
+data class ExtensionCount(val extension: String, val count: Int)
+
+@JsonPropertyOrder("total", "byExtension", "files")
+data class SourceFileReport(
+    val total: Int,
+    val byExtension: List<ExtensionCount>,
+    val files: List<String>,
+)
+
+@JsonPropertyOrder("id", "context", "eventCount", "bindingCount", "skippedEventCount", "warningCount")
+data class ActionReport(
+    val id: String,
+    val context: String,
+    val eventCount: Int,
+    val bindingCount: Int,
+    val skippedEventCount: Int,
+    val warningCount: Int,
+)
+
+@JsonPropertyOrder(
+    "actionCount",
+    "eventCount",
+    "bindingCount",
+    "skippedEventCount",
+    "contexts",
+    "actions",
+)
+data class InputReport(
+    val actionCount: Int,
+    val eventCount: Int,
+    val bindingCount: Int,
+    val skippedEventCount: Int,
+    val contexts: List<String>,
+    val actions: List<ActionReport>,
+)
+
+@JsonPropertyOrder("onCraftAction", "intent", "godotActions", "note")
+data class SpaceRpgSuggestion(
+    val onCraftAction: String,
+    val intent: String,
+    val godotActions: List<String>,
+    val note: String,
+)
+
+@JsonPropertyOrder("godot", "onCraft", "note")
+data class MappingRecommendation(
+    val godot: String,
+    val onCraft: String,
+    val note: String,
+)
+
+@JsonPropertyOrder(
+    "format",
+    "version",
+    "project",
+    "input",
+    "sourceFiles",
+    "spaceRpgSuggestions",
+    "warnings",
+    "mappingRecommendations",
+    "nextSteps",
+)
+data class GodotMigrationReport(
+    val format: String = FORMAT,
+    val version: Int = VERSION,
+    val project: ProjectReport,
+    val input: InputReport,
+    val sourceFiles: SourceFileReport,
+    val spaceRpgSuggestions: List<SpaceRpgSuggestion>,
+    val warnings: List<MigrationWarning>,
+    val mappingRecommendations: List<MappingRecommendation>,
+    val nextSteps: List<String>,
+) {
+    companion object {
+        const val FORMAT: String = "oncraft.godot-migration-report"
+        const val VERSION: Int = 1
+    }
+}
+
+/**
+ * Builds the deterministic migration report and renders it as JSON or Markdown.
+ *
+ * The report has no timestamp, no absolute project paths unless the caller
+ * passed them and no hash-ordered collections, so identical inputs produce
+ * identical bytes.
+ */
+object GodotMigrationReportBuilder {
+    private val mapper: ObjectMapper = ObjectMapper()
+        .registerModule(KotlinModule.Builder().build())
+
+    private val prettyPrinter: DefaultPrettyPrinter = DefaultPrettyPrinter()
+        .withArrayIndenter(DefaultIndenter("  ", "\n"))
+        .withObjectIndenter(DefaultIndenter("  ", "\n"))
+
+    private val SOURCE_EXTENSIONS = setOf(
+        ".tscn", ".gd", ".tres", ".import", ".glb", ".gltf",
+        ".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".exr", ".hdr", ".ktx",
+        ".ogg", ".wav", ".mp3", ".flac",
+    )
+
+    private val SKIPPED_DIRECTORIES = setOf(".godot", ".git", "node_modules", "build")
+
+    private val MAPPING_RECOMMENDATIONS = listOf(
+        MappingRecommendation(
+            godot = ".tscn scenes",
+            onCraft = ":scene-model documents or :ecs-core prefabs",
+            note = "Manual port; node trees become authored scene nodes or entities/components.",
+        ),
+        MappingRecommendation(
+            godot = ".gd GDScript",
+            onCraft = "Kotlin systems or :lua-scripting",
+            note = "Manual rewrite; there is no GDScript VM or automatic transpiler.",
+        ),
+        MappingRecommendation(
+            godot = "signals",
+            onCraft = ":event event bus",
+            note = "Translate signal connections into typed events and subscriptions.",
+        ),
+        MappingRecommendation(
+            godot = ".tres/.res resources",
+            onCraft = "JSON content or OCPK assets",
+            note = "Resource data is authored as JSON; binary assets are cooked with :asset-pipeline.",
+        ),
+        MappingRecommendation(
+            godot = "AnimationPlayer/AnimationTree",
+            onCraft = ":animation-core with :animation-format",
+            note = "Clips are re-authored in the versioned skeleton/clip format.",
+        ),
+        MappingRecommendation(
+            godot = "physics bodies and areas",
+            onCraft = ":physics-jolt (3D) or :physics (2D)",
+            note = "Collision shapes, layers and joints are recreated in the Jolt bridge.",
+        ),
+        MappingRecommendation(
+            godot = "Control/CanvasLayer UI",
+            onCraft = "Compose Desktop UI or the ui-web HUD",
+            note = "Screens are rebuilt from OnCraft state; no Godot theme importer exists.",
+        ),
+    )
+
+    fun build(
+        project: ParsedGodotProject,
+        conversion: GodotInputConversion,
+        config: InputMapConfig,
+        projectDirectory: Path,
+        outputPath: Path? = null,
+    ): GodotMigrationReport {
+        val sources = scanSources(projectDirectory)
+        val canonical = config.canonicalized()
+        val contexts = canonical.contexts.map { it.id }
+        val convertedByName = conversion.actions.associateBy { it.name }
+        val actionReports = canonical.actions.map { action ->
+            val converted = convertedByName[action.id]
+            val context = converted?.context
+                ?: action.bindings.firstOrNull()?.context
+                ?: contexts.firstOrNull().orEmpty()
+            ActionReport(
+                id = action.id,
+                context = context,
+                eventCount = converted?.eventCount ?: 0,
+                bindingCount = action.bindings.size,
+                skippedEventCount = converted?.skippedEventCount ?: 0,
+                warningCount = converted?.warningCount ?: 0,
+            )
+        }
+        val suggestions = spaceRpgSuggestions(conversion.actions.map { it.name })
+        val nextSteps = nextSteps(conversion, outputPath)
+
+        return GodotMigrationReport(
+            project = ProjectReport(
+                source = project.source.fileName?.toString() ?: "project.godot",
+                engineVersion = project.detectedVersion.family,
+                versionEvidence = project.detectedVersion.evidence,
+                configVersion = project.configVersion,
+                name = project.name,
+                version = project.version,
+                features = project.features,
+                mainScene = project.mainScene,
+                icon = project.icon,
+                autoloads = project.autoloads.map { AutoloadReport(it.name, it.path, it.singleton) },
+                display = project.display.map { SettingReport(it.key, it.value) },
+                rendering = project.rendering.map { SettingReport(it.key, it.value) },
+            ),
+            input = InputReport(
+                actionCount = canonical.actions.size,
+                eventCount = conversion.eventCount,
+                bindingCount = canonical.actions.sumOf { it.bindings.size },
+                skippedEventCount = conversion.skippedEventCount,
+                contexts = contexts,
+                actions = actionReports,
+            ),
+            sourceFiles = sources,
+            spaceRpgSuggestions = suggestions,
+            warnings = conversion.warnings.sortedWith(
+                compareBy({ it.code }, { it.action.orEmpty() }, { it.line ?: 0 }, { it.message }),
+            ),
+            mappingRecommendations = MAPPING_RECOMMENDATIONS,
+            nextSteps = nextSteps,
+        )
+    }
+
+    /** Deterministic, pretty-printed JSON with a trailing newline. */
+    fun renderJson(report: GodotMigrationReport): String =
+        mapper.writer(prettyPrinter).writeValueAsString(report) + "\n"
+
+    /** Deterministic Markdown rendering. */
+    fun renderMarkdown(report: GodotMigrationReport): String {
+        val text = StringBuilder()
+        text.line("# Godot → OnCraft migration report")
+        text.line()
+        text.line("## Project")
+        text.line()
+        text.line("| Field | Value |")
+        text.line("|---|---|")
+        text.line("| Source | ${cell(report.project.source)} |")
+        text.line("| Detected engine | ${cell(report.project.engineVersion)} |")
+        text.line(
+            "| Detection evidence | ${cell(report.project.versionEvidence.joinToString(", "))} |",
+        )
+        text.line("| config_version | ${cell(report.project.configVersion?.toString() ?: "")} |")
+        text.line("| Name | ${cell(report.project.name ?: "")} |")
+        text.line("| Version | ${cell(report.project.version ?: "")} |")
+        text.line("| Features | ${cell(report.project.features.joinToString(", "))} |")
+        text.line("| Main scene | ${cell(report.project.mainScene ?: "")} |")
+        text.line("| Icon | ${cell(report.project.icon ?: "")} |")
+        text.line()
+
+        if (report.project.autoloads.isNotEmpty()) {
+            text.line("### Autoloads")
+            text.line()
+            text.line("| Name | Path | Singleton |")
+            text.line("|---|---|---|")
+            for (autoload in report.project.autoloads) {
+                text.line(
+                    "| ${cell(autoload.name)} | ${cell(autoload.path)} | " +
+                        "${if (autoload.singleton) "yes" else "no"} |",
+                )
+            }
+            text.line()
+        }
+        if (report.project.display.isNotEmpty()) {
+            text.line("### Display settings")
+            text.line()
+            text.line("| Key | Value |")
+            text.line("|---|---|")
+            for (setting in report.project.display) {
+                text.line("| ${cell(setting.key)} | ${cell(setting.value)} |")
+            }
+            text.line()
+        }
+        if (report.project.rendering.isNotEmpty()) {
+            text.line("### Rendering settings")
+            text.line()
+            text.line("| Key | Value |")
+            text.line("|---|---|")
+            for (setting in report.project.rendering) {
+                text.line("| ${cell(setting.key)} | ${cell(setting.value)} |")
+            }
+            text.line()
+        }
+
+        text.line("## Input map")
+        text.line()
+        text.line("| Metric | Value |")
+        text.line("|---|---|")
+        text.line("| Actions | ${report.input.actionCount} |")
+        text.line("| Parsed events | ${report.input.eventCount} |")
+        text.line("| Converted bindings | ${report.input.bindingCount} |")
+        text.line("| Skipped events | ${report.input.skippedEventCount} |")
+        text.line("| Contexts | ${cell(report.input.contexts.joinToString(", "))} |")
+        text.line()
+        if (report.input.actions.isNotEmpty()) {
+            text.line("| Action | Context | Events | Bindings | Skipped | Warnings |")
+            text.line("|---|---|---|---|---|---|")
+            for (action in report.input.actions) {
+                text.line(
+                    "| ${cell(action.id)} | ${cell(action.context)} | ${action.eventCount} | " +
+                        "${action.bindingCount} | ${action.skippedEventCount} | " +
+                        "${action.warningCount} |",
+                )
+            }
+            text.line()
+        }
+
+        text.line("## Warnings")
+        text.line()
+        if (report.warnings.isEmpty()) {
+            text.line("No warnings.")
+        } else {
+            text.line("| Code | Action | Line | Message |")
+            text.line("|---|---|---|---|")
+            for (warning in report.warnings) {
+                text.line(
+                    "| ${cell(warning.code)} | ${cell(warning.action ?: "")} | " +
+                        "${warning.line ?: ""} | ${cell(warning.message)} |",
+                )
+            }
+        }
+        text.line()
+
+        text.line("## Source files scanned")
+        text.line()
+        text.line("| Extension | Count |")
+        text.line("|---|---|")
+        for (extension in report.sourceFiles.byExtension) {
+            text.line("| ${cell(extension.extension)} | ${extension.count} |")
+        }
+        text.line("| **Total** | **${report.sourceFiles.total}** |")
+        text.line()
+        if (report.sourceFiles.files.isNotEmpty()) {
+            text.line("### Files")
+            text.line()
+            for (file in report.sourceFiles.files) {
+                text.line("- `${file}`")
+            }
+            text.line()
+        }
+
+        text.line("## Space RPG action suggestions")
+        text.line()
+        text.line("| OnCraft action | Intent | Matched Godot actions | Note |")
+        text.line("|---|---|---|---|")
+        for (suggestion in report.spaceRpgSuggestions) {
+            text.line(
+                "| `${suggestion.onCraftAction}` | ${cell(suggestion.intent)} | " +
+                    "${cell(suggestion.godotActions.joinToString(", "))} | " +
+                    "${cell(suggestion.note)} |",
+            )
+        }
+        text.line()
+
+        text.line("## Mapping recommendations")
+        text.line()
+        text.line("| Godot | OnCraft | Note |")
+        text.line("|---|---|---|")
+        for (recommendation in report.mappingRecommendations) {
+            text.line(
+                "| ${cell(recommendation.godot)} | ${cell(recommendation.onCraft)} | " +
+                    "${cell(recommendation.note)} |",
+            )
+        }
+        text.line()
+
+        text.line("## Next steps")
+        text.line()
+        for ((index, step) in report.nextSteps.withIndex()) {
+            text.line("${index + 1}. $step")
+        }
+        text.line()
+        return text.toString()
+    }
+
+    private fun scanSources(projectDirectory: Path): SourceFileReport {
+        if (!Files.isDirectory(projectDirectory)) {
+            return SourceFileReport(0, emptyList(), emptyList())
+        }
+        val files = ArrayList<String>()
+        runCatching {
+            Files.walk(projectDirectory).use { stream ->
+                stream.forEach { path ->
+                    if (!Files.isRegularFile(path)) return@forEach
+                    val relative = projectDirectory.relativize(path)
+                    if (relative.any { it.toString() in SKIPPED_DIRECTORIES }) return@forEach
+                    val fileName = path.fileName.toString()
+                    val dot = fileName.lastIndexOf('.')
+                    if (dot < 0) return@forEach
+                    val extension = fileName.substring(dot).lowercase()
+                    if (extension !in SOURCE_EXTENSIONS) return@forEach
+                    files += relative.joinToString("/") { it.toString() }
+                }
+            }
+        }
+        val sorted = files.distinct().sorted()
+        val byExtension = sorted
+            .groupingBy { file ->
+                val name = file.substringAfterLast('/')
+                val dot = name.lastIndexOf('.')
+                if (dot < 0) "" else name.substring(dot).lowercase()
+            }
+            .eachCount()
+            .toSortedMap()
+            .map { (extension, count) -> ExtensionCount(extension, count) }
+        return SourceFileReport(sorted.size, byExtension, sorted)
+    }
+
+    private fun spaceRpgSuggestions(actionNames: List<String>): List<SpaceRpgSuggestion> {
+        val tokenSets = actionNames.associateWith(::tokens)
+        fun matched(vararg alternatives: Set<String>): List<String> =
+            actionNames.filter { action ->
+                val tokens = tokenSets.getValue(action)
+                alternatives.any { keyword -> tokens.containsAll(keyword) }
+            }.sorted()
+
+        return listOf(
+            SpaceRpgSuggestion(
+                onCraftAction = "thrust_forward",
+                intent = "Main forward thrust",
+                godotActions = matched(
+                    setOf("thrust"), setOf("forward"), setOf("accelerate"), setOf("boost"),
+                ),
+                note = "Keyboard W/Up plus left-stick Y or left trigger; keep the analog binding.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "thrust_backward",
+                intent = "Reverse thrust / brake",
+                godotActions = matched(
+                    setOf("backward"), setOf("reverse"), setOf("decelerate"), setOf("brake"),
+                    setOf("retro"),
+                ),
+                note = "Keyboard S/Down plus the opposite stick Y direction.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "yaw_left",
+                intent = "Yaw left",
+                godotActions = matched(
+                    setOf("yaw", "left"), setOf("turn", "left"), setOf("steer", "left"),
+                    setOf("rotate", "left"),
+                ),
+                note = "Prefer right-stick X or A/D; use the same axis for yaw_right inverted.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "yaw_right",
+                intent = "Yaw right",
+                godotActions = matched(
+                    setOf("yaw", "right"), setOf("turn", "right"), setOf("steer", "right"),
+                    setOf("rotate", "right"),
+                ),
+                note = "Mirror yaw_left on the same stick axis.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "pitch_up",
+                intent = "Pitch up",
+                godotActions = matched(
+                    setOf("pitch", "up"), setOf("look", "up"), setOf("nose", "up"),
+                ),
+                note = "Right-stick Y (negative) with invert=true on the OnCraft binding.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "pitch_down",
+                intent = "Pitch down",
+                godotActions = matched(
+                    setOf("pitch", "down"), setOf("look", "down"), setOf("nose", "down"),
+                ),
+                note = "Right-stick Y (positive); mirror pitch_up.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "roll_left",
+                intent = "Roll left",
+                godotActions = matched(
+                    setOf("roll", "left"), setOf("barrel", "left"),
+                ),
+                note = "Keyboard Q or shoulder button; also support roll_right inverted.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "roll_right",
+                intent = "Roll right",
+                godotActions = matched(
+                    setOf("roll", "right"), setOf("barrel", "right"),
+                ),
+                note = "Keyboard E or shoulder button; mirror roll_left.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "fire_primary",
+                intent = "Fire primary weapon",
+                godotActions = matched(
+                    setOf("fire"), setOf("shoot"), setOf("attack"), setOf("weapon"),
+                ),
+                note = "Mouse left / gamepad South; keep it a button, not an axis.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "target",
+                intent = "Target / cycle target",
+                godotActions = matched(
+                    setOf("target"), setOf("lock"), setOf("cycle", "target"),
+                ),
+                note = "Gamepad East/Back or Tab; a separate target_next action is easy to add.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "dock_land",
+                intent = "Dock or land",
+                godotActions = matched(
+                    setOf("dock"), setOf("land"), setOf("landing"), setOf("docking"),
+                ),
+                note = "Gamepad North; gate it by proximity in gameplay code, not in the input map.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "map",
+                intent = "Galaxy/system map",
+                godotActions = matched(
+                    setOf("map"), setOf("starmap"), setOf("galaxy", "map"),
+                ),
+                note = "Keyboard M / gamepad Back; open the map in the menu context.",
+            ),
+            SpaceRpgSuggestion(
+                onCraftAction = "pause",
+                intent = "Pause / menu",
+                godotActions = matched(
+                    setOf("pause"), setOf("cancel"), setOf("ui", "cancel"),
+                ),
+                note = "Escape / Start; the converter already places ui_* and pause in menu.",
+            ),
+        )
+    }
+
+    private fun nextSteps(
+        conversion: GodotInputConversion,
+        outputPath: Path?,
+    ): List<String> {
+        val steps = ArrayList<String>()
+        if (outputPath != null) {
+            steps += "Review the generated map at '$outputPath'; the CLI validated it before writing."
+        } else {
+            steps += "Write the converted map with --out and run it through InputMapConfig.fromJson."
+        }
+        steps += "Replace Input.is_action_pressed/is_action_just_pressed calls with InputActions " +
+            "action state inside the OnCraft tick."
+        steps += "Port .tscn scenes to :scene-model documents or :ecs-core prefabs; automatic " +
+            "scene conversion is not implemented yet."
+        steps += "Port GDScript to Kotlin systems or :lua-scripting and translate signals to :event."
+        steps += "Move .tres resources to JSON/OCPK, AnimationPlayer clips to :animation-core, " +
+            "physics bodies to :physics-jolt and Control UI to Compose/HUD."
+        if (conversion.warnings.isNotEmpty()) {
+            steps += "Review ${conversion.warnings.size} warning(s); skipped controls must be " +
+                "rebound manually instead of guessed."
+        }
+        steps += "Read docs/GODOT-MIGRATION-TOOL.md for supported events, mapping tables and " +
+            "known limitations."
+        return steps
+    }
+
+    private fun tokens(name: String): Set<String> =
+        name.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2")
+            .lowercase()
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    private fun cell(value: String): String =
+        value.replace("\r\n", " ").replace('\n', ' ').replace("|", "\\|")
+
+    private fun StringBuilder.line(text: String = ""): StringBuilder =
+        append(text).append('\n')
+}

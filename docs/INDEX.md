@@ -114,6 +114,7 @@
 | Документ | Содержание |
 |---|---|
 | [CLI.md](CLI.md) | Почему игровой CLI удалён и какие entry points существуют |
+| [GODOT-MIGRATION-TOOL.md](GODOT-MIGRATION-TOOL.md) | One-command Godot 3.x/4.x `project.godot` → `oncraft.input-map` v1, deterministic report, space RPG action suggestions |
 | [PERFORMANCE.md](PERFORMANCE.md) | Методика измерений и оптимизации |
 | [ASSET-LICENSES.md](ASSET-LICENSES.md) | Происхождение и лицензии ресурсов |
 | [THIRD-PARTY.md](THIRD-PARTY.md) | Инвентарь сторонних Rust/Gradle-зависимостей: версии, лицензии, совместимость |
