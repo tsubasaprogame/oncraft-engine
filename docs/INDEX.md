@@ -57,7 +57,7 @@ private tooling are not part of this export.
 - [Render backend contract](render-backend-contract.md) - backend boundaries.
 - [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol.
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
-- [Model scene runtime](MODEL-SCENE-RUNTIME.md) - static imported glTF/OCPK scenes in the native renderer.
+- [Model scene runtime](MODEL-SCENE-RUNTIME.md) - static `--model-scene` and dynamic `--model` instances in the native renderer.
 - [Asset pack](ASSET-PACK.md) - OCPK v1 container, reader/registry and streaming.
 - [KTX2](KTX2.md) - KTX2 formats, upload, BC7 encoding and feature gating.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
