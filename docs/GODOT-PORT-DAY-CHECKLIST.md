@@ -60,6 +60,12 @@ play-model.bat assets\ship.ocpk -SmokeTest
 play-model.bat assets\ship.ocpk -DebugUi
 ```
 
+Если своих моделей ещё нет, сначала проверьте пайплайн на встроенной фикстуре:
+
+```bat
+play-model.bat render-client-rs\fixtures\model-scene\scene.json
+```
+
 `play-model.bat` собирает native-клиент и не поднимает Kotlin render bridge.
 
 ## 3. Не переносить scene tree 1:1
