@@ -7,6 +7,7 @@ param(
     [switch]$Skinned,
     [switch]$NetRender,
     [switch]$Destruction,
+    [switch]$Template,
     [string]$Preset = '',
     [int]$Port = 4747,
     [ValidateSet('auto', 'dx12', 'vulkan', 'gl')]
@@ -52,6 +53,15 @@ if ($Destruction) {
     $Race = $false
     $Skinned = $false
     $NetRender = $false
+    $Template = $false
+}
+
+# -Template owns its own deterministic ECS host; it has no input mode either.
+if ($Template) {
+    $Race = $false
+    $Skinned = $false
+    $NetRender = $false
+    $Destruction = $false
 }
 
 # Each host mode swaps only the host application; the native client, transport and logs stay shared.
@@ -63,6 +73,9 @@ elseif ($Race) {
 }
 elseif ($Destruction) {
     ':destruction-demo:run'
+}
+elseif ($Template) {
+    ':template-demo:run'
 }
 else {
     ':render-bridge:run'
@@ -76,10 +89,13 @@ elseif ($Race) {
 elseif ($Destruction) {
     ':destruction-demo:classes'
 }
+elseif ($Template) {
+    ':template-demo:classes'
+}
 else {
     ':render-bridge:classes'
 }
-$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } else { 'Render bridge' }
+$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } elseif ($Template) { 'Template demo' } else { 'Render bridge' }
 
 $bridge = $null
 $client = $null
@@ -474,7 +490,7 @@ try {
         if ($Skinned) {
             $bridgeExtra = "$bridgeExtra -Doncraft.race.skinned=true"
         }
-        if ($SmokeTest -and -not $Race -and -not $Destruction) {
+        if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template) {
             $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
         }
     }
@@ -568,6 +584,18 @@ try {
                 throw "SMOKE FAIL: the destruction snapshot has no entities. See $smokeOut"
             }
             Write-Host "SMOKE PASS: destruction snapshot for system=destruction-demo with entities received. Logs: $logDir"
+        }
+        elseif ($Template) {
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=template-demo\b') {
+                throw "SMOKE FAIL: no template snapshot for system=template-demo was received. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
+                throw "SMOKE FAIL: the template snapshot has no entities. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bcamera=CHASE\b') {
+                throw "SMOKE FAIL: the template snapshot is not using the CHASE camera. See $smokeOut"
+            }
+            Write-Host "SMOKE PASS: template snapshot for system=template-demo with entities and a CHASE camera received. Logs: $logDir"
         }
         else {
             if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=sol\b') {

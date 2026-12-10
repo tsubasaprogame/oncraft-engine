@@ -58,6 +58,10 @@ include(":world-db")
 // a deterministic command journal over :world-db, plus a headless CLI demo.
 include(":pocket-worlds")
 
+// Copyable "start here" game template: deterministic ECS + seeded pickup spawning,
+// pocket-world save/load, schema-v1 RenderSnapshot and the native launcher smoke path.
+include(":template-demo")
+
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.

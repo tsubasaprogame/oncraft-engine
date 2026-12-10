@@ -13,6 +13,7 @@ private tooling are not part of this export.
 - [World streaming OCPK](WORLD-STREAMING-OCPK.md) - cell payload, pack writer and caller-driven source.
 - [World DB](WORLD-DB.md) - SQLite pocket worlds, cells, ECS snapshots and command journal.
 - [Pocket worlds](POCKET-WORLDS.md) - repository, exact ECS restore and CLI checksums.
+- [Game template](TEMPLATE.md) - deterministic ECS + pocket-world + render starter.
 - [Lua scripting](LUA-SCRIPTING.md) - sandbox, deterministic RNG and host command boundary.
 - [Lua game bridge](LUA-GAME-BRIDGE.md) - allowlisted commands applied to NetworkWorld.
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.

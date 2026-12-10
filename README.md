@@ -34,6 +34,8 @@ Vulkan/DX12-capable adapter.
 .\play-race.bat -SmokeTest
 .\play-destruction.bat
 .\play-destruction.bat -SmokeTest
+.\play-template.bat
+.\play-template.bat -SmokeTest
 .\play-net-render.bat
 .\play-net-render.bat -SmokeTest
 ```
@@ -54,6 +56,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 .\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
+.\gradlew.bat :template-demo:test :pocket-worlds:test
 .\gradlew.bat :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
 ```
 
@@ -349,6 +352,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `ecs-save` | Versioned JSON snapshot/restore for ECS worlds with typed codecs |
 | `world-db` | SQLite pocket worlds: cells, ECS snapshots and caller-owned command journal |
 | `pocket-worlds` | World-db + ECS-save repository with exact restore and checksummed demo |
+| `template-demo` | Copyable deterministic ECS + pocket-world + render snapshot starter |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
 | `lua-scripting` | Sandboxed deterministic Lua, host snapshots and command allowlist |
@@ -609,6 +613,7 @@ Rust client remain separate processes.
 - [docs/RENDER-STREAMING.md](docs/RENDER-STREAMING.md) - Rust cell streaming and GPU leases.
 - [docs/WORLD-DB.md](docs/WORLD-DB.md) - SQLite pocket-world persistence.
 - [docs/POCKET-WORLDS.md](docs/POCKET-WORLDS.md) - end-to-end pocket-world repository.
+- [docs/TEMPLATE.md](docs/TEMPLATE.md) - copyable deterministic game template.
 - [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) - sandboxed Lua and command boundary.
 - [docs/LUA-GAME-BRIDGE.md](docs/LUA-GAME-BRIDGE.md) - Lua to NetworkWorld bridge.
 - [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) - glTF/GLB import and meshopt LOD.
