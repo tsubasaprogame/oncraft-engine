@@ -47,6 +47,7 @@ OnCraft — детерминированное игровое ядро и игр
 - Deterministic render report, same-adapter golden frames, scene preview CLI, GPU timings и acceptance scenes.
 - JSON Lines schema v1 и opt-in binary schema v2; additive `RenderSkinnedEntity` в обоих каналах.
 - OCPK asset pack, GPU residency/leases, hot reload и `oncraft-asset-gpu` CLI.
+- KTX2 upload: RGBA8, BC7, BC5, BC3, BC4, BC6H; mips/layers/cubemap, BC feature gating, без runtime-энкодера.
 
 ### Сеть
 
@@ -225,6 +226,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) — AI runtime и адаптер.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим и prediction foundation.
 - [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md), [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md) — рендер.
+- [docs/KTX2.md](docs/KTX2.md), [docs/ASSET-PACK.md](docs/ASSET-PACK.md) — текстуры и OCPK.
 - [docs/QUESTS.md](docs/QUESTS.md), [docs/GALAXY.md](docs/GALAXY.md), [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — контент и сохранения.
 
 ## Текущие ограничения
