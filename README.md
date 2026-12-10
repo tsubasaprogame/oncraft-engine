@@ -643,6 +643,7 @@ Rust client remain separate processes.
 ## Documentation
 
 - [docs/INDEX.md](docs/INDEX.md) - public documentation map.
+- [docs/CI.md](docs/CI.md) - CI policy, changed-path filters and runner budget.
 - [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md), [docs/ECS-CORE.md](docs/ECS-CORE.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md), [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) - engine structure, persistence and streaming.
 - [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md), [docs/SCENE_FORMAT.md](docs/SCENE_FORMAT.md), [docs/PREFAB_FORMAT.md](docs/PREFAB_FORMAT.md), [docs/WORLD-UNITS.md](docs/WORLD-UNITS.md) - save, scene/prefab and unit contracts.
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) - damage core and Jolt breakable parts.

@@ -8,6 +8,7 @@ private tooling are not part of this export.
 - [README](../README.md) - capabilities, quick start, build and test.
 - [Module consolidation](MODULE-CONSOLIDATION.md) - graph audit, merged modules, convention plugins and roadmap.
 - [Engine plugins](ENGINE-PLUGINS.md) - plugin graph, typed services, groups and diagnostics.
+- [CI policy](CI.md) - changed-path filters, PR/main split and hosted-runner budget.
 - [ECS](ECS-CORE.md) - entities, components, queries, deferred commands and plugin wiring.
 - [ECS snapshots](ECS-SAVE.md) - versioned JSON snapshot/restore and typed codecs.
 
