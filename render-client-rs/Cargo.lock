@@ -1548,6 +1548,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oncraft-render-streaming"
+version = "0.1.0"
+dependencies = [
+ "oncraft-asset",
+ "oncraft-render-assets",
+ "pollster",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
 name = "oncraft-scene-preview"
 version = "0.1.0"
 dependencies = [

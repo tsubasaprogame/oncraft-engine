@@ -213,7 +213,9 @@ pack hash, resident set, event sequence, checksums and stats.
 The next step toward a Rust/OCPK residency path is to mirror this entry-id/payload convention in the
 Rust asset layer, then have a render-side residency cache consume the same `cell/<x>/<z>/lod<lod>`
 entries and upload only the assets of resident cells. That work belongs in the renderer/Rust
-workstream and is intentionally out of scope here.
+workstream and is intentionally out of scope here. The render-side half now exists as
+`oncraft-render-streaming` in `render-client-rs/crates/render-streaming`; see
+[`RENDER-STREAMING.md`](RENDER-STREAMING.md).
 
 ## 9. Verification
 
