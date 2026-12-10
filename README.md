@@ -68,7 +68,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `:editor` и scene-preview — редактирование сцен и headless-превью.
 - `:asset-pipeline` — content manifest, PNG import, cache и OCPK writer/reader.
 - `:world-streaming-ocpk` — OCPK-адаптер стриминга ячеек и CLI demo (`:world-streaming-ocpk:run`).
-- `:audio-engine` / `:audio-openal` — фасад аудио и OpenAL backend с no-op fallback.
+- `:audio-engine` / `:audio-openal` — фасад аудио, OpenAL backend с no-op fallback, WAV/OGG и permissive native MP3/FLAC (minimp3/claxon). Опциональный `:audio-codecs-lgpl` (JLayer/jFLAC, LGPL-2.1) не входит в default/публичный экспорт.
 - `:packaging` — переносимый Windows-архив race demo.
 - `:forza-telemetry` — Forza Data Out, запись сессий и офлайн-пресеты автомобиля.
 
@@ -77,7 +77,7 @@ OnCraft — детерминированное игровое ядро и игр
 - JDK 17+.
 - Gradle wrapper из репозитория (Gradle 8.13+).
 - Windows x86-64 для Jolt и OpenAL native-библиотек; остальная JVM-часть кроссплатформенна.
-- Rust toolchain (`cargo`) для `render-client-rs`.
+- Rust toolchain (`cargo`) для `render-client-rs` и для permissive MP3/FLAC cdylib (`:audio-openal:buildNativeAudioCodecs`). Без Rust передайте `-Poncraft.audio.native.skip=true`: WAV/OGG останутся, MP3/FLAC станут unsupported без crash.
 - Node.js LTS — только для web HUD (`ui-web/`).
 
 ## Быстрый старт
@@ -199,7 +199,14 @@ cd render-client-rs
 cargo test -p oncraft-wgpu-renderer
 cargo test -p oncraft-native
 cargo test -p oncraft-render-import
+cargo test -p oncraft-audio-codecs-native
 cargo fmt --check
+```
+
+```powershell
+# Аудио: WAV/OGG + native MP3/FLAC, изоляция optional LGPL
+.\gradlew.bat :audio-engine:test :audio-openal:test :audio-codecs-lgpl:test
+.\gradlew.bat :audio-openal:verifyPermissiveRuntimeClasspath
 ```
 
 Если Windows-сборка `meshopt` падает на `cl.exe` из-за sandbox, укажите writable `TEMP`/`TMP` (например, `.run/temp`) перед `cargo`.
@@ -221,7 +228,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-import`, `render-pack`, `render-report`, scene preview) |
 | Сеть | `net-protocol`, `net-mode`, `net-prediction`, `net-render-demo` |
 | Контент и ассеты | `asset-pipeline`, `animation-core`/`animation-format`, `scene-model`, `minigame-model` |
-| Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`, `packaging`, `forza-telemetry`, `session-api`, `app` |
+| Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`/`audio-codecs-lgpl` (optional), `packaging`, `forza-telemetry`, `session-api`, `app` |
 | Хранение | `save-model`, `replay-model`, `ecs-save`, `world-db`, `pocket-worlds` |
 
 Полная карта — [docs/MODULES.md](docs/MODULES.md). Архитектурные границы — [ARCHITECTURE.md](ARCHITECTURE.md). Правила разработки и AI-агентов — [AGENTS.md](AGENTS.md).

@@ -268,12 +268,15 @@ Autosave и обычный `GameSave` нельзя смешивать или в�
 :ui-desktop ───┐
                ├──► :audio-openal ──► :audio-engine ──► :core
 :render-lwjgl ─┘             │
-                             └──► LWJGL OpenAL/stb + JLayer + jFLAC
+                             ├──► LWJGL OpenAL/stb (WAV/OGG)
+                             └──► bundled JNI cdylib: minimp3 + claxon (MP3/FLAC)
+
+:audio-codecs-lgpl ──► :audio-engine     (optional, non-default, LGPL-2.1, not exported)
 ```
 
 `AudioEngine` и `AudioBackend` не содержат нативных зависимостей. `OpenAlBootstrap.install()` вызывается только в точках входа UI. До установки backend работает безопасный `NoopAudioBackend`.
 
-Один daemon-поток владеет device/context и всеми AL-вызовами. Остальные потоки отправляют команды в очередь. Общий пул — 32 source; короткие эффекты кэшируются, музыка и потоки декодируются порциями. WAV, MP3, OGG и FLAC читаются без JavaSound и `mp3spi`.
+Один daemon-поток владеет device/context и всеми AL-вызовами. Остальные потоки отправляют команды в очередь. Общий пул — 32 source; короткие эффекты кэшируются, музыка и потоки декодируются порциями. WAV/OGG декодируются in-module, MP3/FLAC — permissive native cdylib; JavaSound и `mp3spi` не используются. Провайдеры находятся через `ServiceLoader`, а LGPL-модуль JLayer/jFLAC подключается только явно для private-сборок. Подробности — [docs/AUDIO-CODECS.md](docs/AUDIO-CODECS.md).
 
 ## 7. UI и тестируемость
 

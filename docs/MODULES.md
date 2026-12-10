@@ -145,8 +145,9 @@ Rust-часть OCPK reader/registry, GPU residency, KTX2 upload и cell streami
 |---|---|
 | `:ui-desktop` | Compose Desktop, экраны игры, sandbox/model editor и JVM/Compose UI tests |
 | `:editor` | Редактор сцен/контента и связанные JVM-инструменты |
-| `:audio-engine` | Нативно-независимый `AudioEngine`, backend contract, streams и playlists |
-| `:audio-openal` | OpenAL backend, audio thread, source pool и PCM-декодеры |
+| `:audio-engine` | Нативно-независимый `AudioEngine`, backend contract, streams, playlists и SPI PCM-декодеров |
+| `:audio-openal` | OpenAL backend, audio thread, source pool, WAV/OGG и нативные MP3/FLAC-провайдеры |
+| `:audio-codecs-lgpl` | Опциональный, не-default модуль MP3/FLAC на JLayer/jFLAC (LGPL-2.1); в публичный экспорт не входит |
 | `:render-api` | Версионированные DTO, `RenderSnapshot`/`RenderCommand` и JSON Lines primitives |
 | `:render-protocol-v2` | Opt-in binary envelope/frame codec schema v2 |
 | `:render-snapshot-client` | JVM-клиент снапшотов для тестов и инструментов |

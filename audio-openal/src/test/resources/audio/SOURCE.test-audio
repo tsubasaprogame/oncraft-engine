@@ -1,8 +1,11 @@
 Fixtures: https://github.com/ArtskydJ/test-audio
 
 Files:
-- sample.flac = audio/30047__corsica-s__drippy.flac
+- sample.flac = audio/30047__corsica-s__drippy.flac (default native FLAC test)
 - sample.ogg = audio/50775__smcameron__drips2.ogg
+
+A copy of sample.flac also lives in the optional `:audio-codecs-lgpl` test
+resources so that module stays self-contained.
 
 The repository states that the sound files are public domain / licensed for
 commercial reuse. Repository code is MIT-licensed. Downloaded 2026-10-31.

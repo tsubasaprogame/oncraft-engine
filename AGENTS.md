@@ -176,7 +176,9 @@ UI использует контракт `FlightSession`: карта и сост
 - `AudioEngine` — публичный фасад; домен не импортирует OpenAL.
 - `OpenAlBootstrap.install()` вызывается в entry points `:ui-desktop` и `:render-lwjgl`; `NoopAudioBackend` безопасен при отсутствии устройства.
 - Один daemon-поток владеет OpenAL device/context. Пул содержит 32 source; музыка и независимые потоки не вытесняются короткими эффектами.
-- Поддерживаются WAV, MP3, OGG и FLAC. Исходные файлы не перекодировать, JavaSound/`mp3spi` не возвращать.
+- Декодеры подключаются через SPI `AudioDecoderProvider` (`:audio-engine`) и `ServiceLoader`. Default-путь permissive: WAV/OGG in-module + native MP3/FLAC cdylib из `render-client-rs/crates/audio-codecs-native` (minimp3 MIT, claxon Apache-2.0). JLayer/jFLAC живут только в optional `:audio-codecs-lgpl` (LGPL-2.1), не входят в публичный экспорт и не имеют приоритета над native.
+- `:audio-openal:buildNativeAudioCodecs` требует Rust/cargo и пакует DLL/SO/DYLIB в ресурсы; без toolchain используйте `-Poncraft.audio.native.skip=true` (MP3/FLAC станут unsupported, не crash). Детали — `docs/AUDIO-CODECS.md`.
+- Исходные файлы не перекодировать, JavaSound/`mp3spi` не возвращать.
 - Нативная opt-in проверка — `:audio-openal:openAlSmoke`.
 
 ### Проверки
@@ -207,7 +209,12 @@ UI использует контракт `FlightSession`: карта и сост
 ./gradlew :render-api:check :render-bridge:check :render-lwjgl:check
 
 # Аудио
-./gradlew :audio-engine:test :audio-openal:test
+./gradlew :audio-engine:test :audio-openal:test :audio-codecs-lgpl:test
+./gradlew :audio-openal:verifyPermissiveRuntimeClasspath
+
+# Native MP3/FLAC cdylib
+cd render-client-rs
+cargo test -p oncraft-audio-codecs-native
 
 # Лицензии сторонних компонентов
 cargo deny --manifest-path render-client-rs/Cargo.toml check licenses advisories bans sources

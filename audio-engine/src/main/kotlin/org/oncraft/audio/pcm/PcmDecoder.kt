@@ -1,4 +1,4 @@
-package org.oncraft.audio.openal.decode
+package org.oncraft.audio.pcm
 
 data class PcmFormat(
     val sampleRate: Int,
@@ -6,6 +6,13 @@ data class PcmFormat(
     val bitsPerSample: Int = 16,
 )
 
+/**
+ * Backend-independent signed 16-bit little-endian interleaved PCM stream.
+ *
+ * Decoders are provided by [AudioDecoderProvider] implementations. The default
+ * providers live in `:audio-openal` (WAV/OGG); optional providers can live in
+ * separate modules and are discovered with [java.util.ServiceLoader].
+ */
 interface PcmDecoder : AutoCloseable {
     val format: PcmFormat
 
@@ -15,7 +22,8 @@ interface PcmDecoder : AutoCloseable {
     override fun close()
 }
 
-internal class PendingPcm {
+/** Accumulates decoded PCM until a caller-sized chunk can be returned. */
+class PcmChunkBuffer {
     private var data = ByteArray(0)
     private var offset = 0
 
@@ -44,6 +52,6 @@ internal class PendingPcm {
     }
 }
 
-internal fun requireChunkSize(maxBytes: Int) {
+fun requirePcmChunkSize(maxBytes: Int) {
     require(maxBytes >= 2 && maxBytes % 2 == 0) { "PCM chunk size must be positive and even" }
 }

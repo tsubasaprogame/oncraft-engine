@@ -3,6 +3,7 @@ name = "oncraft-render-pack"
 description = "Deterministic OCPK v1 asset pack writer for cooked OnCraft render assets"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

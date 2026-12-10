@@ -82,6 +82,8 @@ RootSlices.bootstrap(args)
 ### Аудио
 
 - Публичный API — `:audio-engine`; production backend — `:audio-openal`.
+- Декодеры: SPI `AudioDecoderProvider`; default WAV/OGG + native MP3/FLAC (minimp3/claxon). JLayer/jFLAC — только optional `:audio-codecs-lgpl` (LGPL-2.1), не в публичном экспорте.
+- `:audio-openal:buildNativeAudioCodecs` требует cargo; без Rust — `-Poncraft.audio.native.skip=true`, MP3/FLAC становятся unsupported без crash.
 - `OpenAlBootstrap.install()` только в entry points UI/клиентов.
 - Все AL-вызовы — один audio daemon thread. Домен не импортирует OpenAL.
 - До установки backend безопасно работает no-op.

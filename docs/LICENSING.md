@@ -16,9 +16,11 @@ and any artifact we publish. Asset provenance is covered separately in
    BSD-3-Clause, ISC, CC0-1.0, Zlib, BSL-1.0, Unlicense, 0BSD and Unicode-3.0.
 2. **No GPL, LGPL, AGPL or SSPL in engine core or shipped modules.** The Rust
    allow-list denies them implicitly (anything not listed is denied). The Gradle
-   allow-list is equally explicit. Existing LGPL audio JARs are a scoped,
-   documented exception and a release blocker for a permissive-only artifact
-   (see THIRD-PARTY.md).
+   allow-list is equally explicit. The default and public audio path is
+   permissive-only: WAV/OGG plus the native minimp3/claxon decoders. LGPL-2.1
+   JLayer/jFLAC live only in the optional, non-default `:audio-codecs-lgpl`
+   module, which must be omitted from public exports (see
+   [AUDIO-CODECS.md](AUDIO-CODECS.md) and THIRD-PARTY.md).
 3. **MPL-2.0 only case by case.** It is never added to the global allow-list.
    A new MPL crate needs an entry in `[licenses.exceptions]` and a written
    justification. The files must remain unmodified or their modifications must
@@ -50,6 +52,35 @@ and any artifact we publish. Asset provenance is covered separately in
 5. Prefer the smallest feature set; do not pull optional codecs, TLS stacks or
    native libraries that are not used.
 
+## Optional LGPL audio codecs
+
+`JLayer` 1.0.1 and `jFLAC` 1.5.2 are LGPL-2.1. They are isolated in
+`:audio-codecs-lgpl`, an optional module that is not a dependency of
+`:audio-engine`, `:audio-openal`, `:ui-desktop` or `:render-lwjgl` and is not
+part of the default runtime classpath.
+
+- A public/permissive artifact must not include the module or the
+  `-Poncraft.audio.lgplCodecs=true` flag.
+- The default MP3/FLAC path is the bundled `audio-codecs-native` cdylib
+  (minimp3 MIT, claxon Apache-2.0, jni MIT/Apache-2.0), which is permissive.
+- If the LGPL module is distributed by a private build, LGPL-2.1 obligations
+  apply: keep the JARs unmodified, provide the license/notice, keep upstream
+  source available and preserve the ability to relink. Do not describe these
+  JARs as Apache-2.0.
+- `checkLicense` intentionally excludes `:audio-codecs-lgpl`; the scoped
+  LGPL entries in `config/allowed-licenses.json` exist only for opt-in private
+  builds. Verify the default runtime with
+  `:audio-openal:verifyPermissiveRuntimeClasspath`.
+
+## Permissive native audio codecs
+
+`render-client-rs/crates/audio-codecs-native` is an Apache-2.0 workspace crate
+that links minimp3-sys 0.6.x (MIT, raw bindings), claxon 0.4.x (Apache-2.0),
+jni 0.21.x (MIT OR Apache-2.0) and test-only flacenc 0.5.x (Apache-2.0). The
+Gradle `:audio-openal:buildNativeAudioCodecs` task builds the cdylib and
+packages it as a JVM resource; the binary is generated, not checked in.
+Rust/cargo is a build prerequisite for the default codec set.
+
 ## Gates
 
 ```bash
@@ -61,6 +92,11 @@ cargo deny --manifest-path render-schema/codegen/Cargo.toml check licenses advis
 # JVM: all modules' runtimeClasspath against config/allowed-licenses.json.
 ./gradlew checkLicense --no-parallel
 # Report: build/reports/dependency-license/index.html
+
+# Default audio path: MP3/FLAC native tests and LGPL isolation.
+cd render-client-rs && cargo test -p oncraft-audio-codecs-native && cd ..
+./gradlew :audio-engine:test :audio-openal:test :audio-codecs-lgpl:test
+./gradlew :audio-openal:verifyPermissiveRuntimeClasspath
 ```
 
 Both run in CI:

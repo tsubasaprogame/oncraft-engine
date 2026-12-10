@@ -1,0 +1,10 @@
+Fixtures: https://github.com/ArtskydJ/test-audio
+
+Files:
+- sample.flac = audio/30047__corsica-s__drippy.flac
+
+The MP3 fixture is the existing content asset
+`content/assets/audio/ui/Bubble_Paff.mp3`; it is not duplicated here.
+
+The repository states that the sound files are public domain / licensed for
+commercial reuse. Repository code is MIT-licensed. Downloaded 2026-10-31.

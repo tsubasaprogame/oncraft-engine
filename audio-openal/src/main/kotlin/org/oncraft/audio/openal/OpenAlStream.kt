@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 import org.lwjgl.openal.AL10
 import org.lwjgl.system.MemoryUtil
 import org.oncraft.audio.AudioPosition
-import org.oncraft.audio.openal.decode.PcmDecoder
+import org.oncraft.audio.pcm.PcmDecoder
 
 /** One streaming source. All methods must run on the OpenAL audio thread. */
 class OpenAlStream(

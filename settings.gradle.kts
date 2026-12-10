@@ -123,6 +123,11 @@ include(":combat-engine")
 include(":audio-engine")
 include(":audio-openal")
 
+// OPTIONAL, NON-DEFAULT codecs: MP3 (JLayer) and FLAC (jFLAC) are LGPL-2.1.
+// The module is never a dependency of :audio-openal by default and must be
+// omitted from public/permissive exports. See docs/AUDIO-CODECS.md.
+include(":audio-codecs-lgpl")
+
 // TD-6c: session API
 include(":session-api")
 

@@ -3,6 +3,9 @@ package org.oncraft.audio.openal.decode
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import org.oncraft.audio.pcm.PcmDecoder
+import org.oncraft.audio.pcm.PcmFormat
+import org.oncraft.audio.pcm.requirePcmChunkSize
 
 class WavDecoder(file: File) : PcmDecoder {
     private val input = RandomAccessFile(file, "r")
@@ -23,7 +26,7 @@ class WavDecoder(file: File) : PcmDecoder {
     }
 
     override fun read(maxBytes: Int): ByteArray? {
-        requireChunkSize(maxBytes)
+        requirePcmChunkSize(maxBytes)
         check(!closed) { "Decoder is closed" }
         if (remaining == 0L) return null
         val bytesPerSample = sourceBits / 8

@@ -1,0 +1,19 @@
+[package]
+name = "oncraft-audio-codecs-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "oncraft_audio_codecs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+minimp3-sys.workspace = true
+claxon.workspace = true
+jni.workspace = true
+
+[dev-dependencies]
+# Test-only FLAC encoder used to generate fixtures in memory.
+flacenc = { version = "0.5.1", default-features = false }

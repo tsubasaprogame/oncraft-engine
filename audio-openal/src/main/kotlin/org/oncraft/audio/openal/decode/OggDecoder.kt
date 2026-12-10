@@ -3,6 +3,9 @@ package org.oncraft.audio.openal.decode
 import java.io.File
 import java.io.IOException
 import org.lwjgl.stb.STBVorbis
+import org.oncraft.audio.pcm.PcmDecoder
+import org.oncraft.audio.pcm.PcmFormat
+import org.oncraft.audio.pcm.requirePcmChunkSize
 import org.lwjgl.stb.STBVorbisInfo
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil
@@ -29,7 +32,7 @@ class OggDecoder(file: File) : PcmDecoder {
     }
 
     override fun read(maxBytes: Int): ByteArray? {
-        requireChunkSize(maxBytes)
+        requirePcmChunkSize(maxBytes)
         check(handle != 0L) { "Decoder is closed" }
         val samples = MemoryUtil.memAllocShort(maxBytes / 2)
         try {

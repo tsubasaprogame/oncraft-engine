@@ -39,7 +39,8 @@
 .\gradlew.bat test --console=plain
 .\gradlew.bat :ui-desktop:test --console=plain
 .\gradlew.bat :render-api:check :render-bridge:check :render-lwjgl:check
-.\gradlew.bat :audio-engine:test :audio-openal:test
+.\gradlew.bat :audio-engine:test :audio-openal:test :audio-codecs-lgpl:test
+.\gradlew.bat :audio-openal:verifyPermissiveRuntimeClasspath
 ```
 
 Справка по запуску и benchmark: [../README.md](../README.md), [render-acceptance.md](render-acceptance.md).

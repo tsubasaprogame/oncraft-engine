@@ -1,4 +1,4 @@
-package org.oncraft.audio.openal.decode
+package org.oncraft.audio.codecs.lgpl
 
 import java.io.File
 import java.io.FileInputStream
@@ -6,12 +6,22 @@ import java.io.IOException
 import javazoom.jl.decoder.Bitstream
 import javazoom.jl.decoder.Decoder
 import javazoom.jl.decoder.SampleBuffer
+import org.oncraft.audio.pcm.PcmChunkBuffer
+import org.oncraft.audio.pcm.PcmDecoder
+import org.oncraft.audio.pcm.PcmFormat
+import org.oncraft.audio.pcm.requirePcmChunkSize
 
+/**
+ * MP3 decoder backed by JLayer (LGPL-2.1).
+ *
+ * This class must stay inside the optional `:audio-codecs-lgpl` module: the
+ * default permissive distribution must not compile or load it.
+ */
 class Mp3Decoder(file: File) : PcmDecoder {
     private val input = FileInputStream(file).buffered()
     private val bitstream = Bitstream(input)
     private val decoder = Decoder()
-    private val pending = PendingPcm()
+    private val pending = PcmChunkBuffer()
     override lateinit var format: PcmFormat
         private set
 
@@ -29,7 +39,7 @@ class Mp3Decoder(file: File) : PcmDecoder {
     }
 
     override fun read(maxBytes: Int): ByteArray? {
-        requireChunkSize(maxBytes)
+        requirePcmChunkSize(maxBytes)
         check(!closed) { "Decoder is closed" }
         while (true) {
             pending.read(maxBytes)?.let { return it }
