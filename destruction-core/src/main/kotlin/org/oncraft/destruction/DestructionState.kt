@@ -100,19 +100,21 @@ class DestructionState(
         val detachedParts = ArrayList<PartId>()
         var totalDamage = 0f
 
-        for ((partId, weight) in distributionOf(target)) {
+        // Distribution order is part of the deterministic event contract: target, parent, then
+        // children in ascending id order. A local function avoids allocating a pair list per impact.
+        fun applyShare(partId: PartId, weight: Float) {
             val index = graph.indexOf(partId)
-            if (detached[index]) continue
+            if (detached[index]) return
             val part = graph.part(partId)
             val raw = impact.energy * weight * rules.multiplierFor(part)
             val applied = (raw - part.armor).coerceAtLeast(0f)
-            if (applied <= 0f) continue
+            if (applied <= 0f) return
 
             val before = health[index]
-            if (before <= 0f) continue
+            if (before <= 0f) return
             val after = (before - applied).coerceAtLeast(0f)
             val actual = before - after
-            if (actual <= 0f) continue
+            if (actual <= 0f) return
 
             health[index] = after
             totalDamage += actual
@@ -130,6 +132,12 @@ class DestructionState(
             if (after <= 0f) {
                 detach(partId, before, actual, detachedParts)
             }
+        }
+
+        applyShare(target, rules.targetWeight)
+        graph.parentOf(target)?.let { applyShare(it, rules.parentWeight) }
+        for (child in graph.childrenOf(target)) {
+            applyShare(child, rules.childWeight)
         }
 
         emitDestroyedIfNeeded()
@@ -203,16 +211,6 @@ class DestructionState(
         }
         attachedCount = graph.orderedParts.size
         destroyedEmitted = false
-    }
-
-    private fun distributionOf(target: PartId): List<Pair<PartId, Float>> {
-        val result = ArrayList<Pair<PartId, Float>>()
-        result += target to rules.targetWeight
-        graph.parentOf(target)?.let { parent -> result += parent to rules.parentWeight }
-        for (child in graph.childrenOf(target)) {
-            result += child to rules.childWeight
-        }
-        return result
     }
 
     private fun applyDeformation(partId: PartId, damage: Float, impact: Impact) {

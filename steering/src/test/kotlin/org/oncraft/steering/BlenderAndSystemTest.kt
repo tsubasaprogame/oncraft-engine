@@ -153,6 +153,44 @@ class BlenderAndSystemTest {
     }
 
     @Test
+    fun `ordered agents fast path keeps the contract for sorted input`() {
+        val sorted = listOf(
+            SteeringAgent(1L, SteeringVec2.ZERO),
+            SteeringAgent(3L, SteeringVec2.ZERO),
+        )
+        val ordered = SteeringSystem.orderedAgents(sorted)
+        assertEquals(sorted, ordered)
+        assertTrue(ordered !== sorted, "orderedAgents must return a detached list")
+
+        assertFailsWith<IllegalArgumentException> {
+            SteeringSystem.orderedAgents(
+                listOf(
+                    SteeringAgent(2L, SteeringVec2.ZERO),
+                    SteeringAgent(1L, SteeringVec2.ZERO),
+                    SteeringAgent(2L, SteeringVec2.ZERO),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `world addAll rejects a partial batch without mutating the world`() {
+        val world = SteeringWorld(SteeringSystem(tickSeconds = 1.0))
+        world.add(SteeringAgent(1L, SteeringVec2.ZERO))
+
+        assertFailsWith<IllegalArgumentException> {
+            world.addAll(
+                listOf(
+                    SteeringAgent(2L, SteeringVec2.ZERO),
+                    SteeringAgent(1L, SteeringVec2.ZERO),
+                ),
+            )
+        }
+
+        assertEquals(listOf(1L), world.agents().map { it.id })
+    }
+
+    @Test
     fun `world keeps stable id order and snapshot text`() {
         val world = SteeringWorld(SteeringSystem(tickSeconds = 1.0))
         world.addAll(

@@ -3,6 +3,7 @@ package org.oncraft.streaming.ocpk
 import org.junit.jupiter.api.Test
 import org.oncraft.asset.pipeline.AssetPackInput
 import org.oncraft.asset.pipeline.AssetPackKind
+import org.oncraft.asset.pipeline.AssetPackReader
 import org.oncraft.asset.pipeline.AssetPackWriter
 import org.oncraft.streaming.CellCoord
 import org.oncraft.streaming.CellSourceResult
@@ -156,6 +157,52 @@ class OcpkCellSourceTest {
         assertFailsWith<IllegalStateException> {
             source.requestLoad(CellCoord(0, 0), 0)
         }
+    }
+
+    @Test
+    fun `reader io failure is reported as a failed result instead of throwing`() {
+        val coord = CellCoord(0, 0)
+        val directory = testDirectory("source-io-failure")
+        val path = directory.resolve("cells.ocpk")
+        OcpkCellPackWriter(listOf(CellPackEntry(coord, 0, payload(coord, 0)))).write(path)
+
+        val reader = AssetPackReader.open(path)
+        OcpkCellSource(reader).use { source ->
+            source.requestLoad(coord, 0)
+            // Caller-owned reader: closing the underlying channel makes the pending read fail with
+            // an IOException rather than an AssetPackException.
+            reader.close()
+
+            val failed = assertIs<CellSourceResult.Failed>(source.pollResults(1).single())
+            assertTrue(failed.reason.contains("unreadable"), failed.reason)
+            assertEquals(1, source.stats().failed)
+            assertEquals(0, source.stats().handles)
+        }
+    }
+
+    @Test
+    fun `close clears pending requests and loaded handles`() {
+        val coord = CellCoord(0, 0)
+        val source = OcpkCellSource.fromBytes(
+            packBytes(
+                listOf(
+                    CellPackEntry(coord, 0, payload(coord, 0)),
+                    CellPackEntry(CellCoord(1, 0), 0, payload(CellCoord(1, 0), 0)),
+                ),
+            ),
+        )
+        source.requestLoad(coord, 0)
+        source.requestLoad(CellCoord(1, 0), 0)
+        val completed = assertIs<CellSourceResult.Completed>(source.pollResults(1).single())
+        assertTrue(source.cell(completed.handle) != null)
+        assertEquals(1, source.stats().pending)
+        assertEquals(1, source.stats().handles)
+
+        source.close()
+
+        assertEquals(0, source.stats().pending)
+        assertEquals(0, source.stats().handles)
+        assertNull(source.cell(completed.handle))
     }
 
     private fun sourceClosedTwiceIsSafe() {

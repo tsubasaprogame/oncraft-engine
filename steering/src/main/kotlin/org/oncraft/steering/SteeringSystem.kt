@@ -53,6 +53,22 @@ class SteeringSystem(
     companion object {
         /** Returns agents sorted by id and rejects duplicate ids. */
         fun orderedAgents(agents: List<SteeringAgent>): List<SteeringAgent> {
+            var alreadySorted = true
+            for (i in 1 until agents.size) {
+                if (agents[i - 1].id > agents[i].id) {
+                    alreadySorted = false
+                    break
+                }
+            }
+            if (alreadySorted) {
+                for (i in 1 until agents.size) {
+                    require(agents[i - 1].id != agents[i].id) {
+                        "duplicate agent id: ${agents[i].id}"
+                    }
+                }
+                return agents.toList()
+            }
+
             val ordered = agents.sortedBy { it.id }
             for (i in 1 until ordered.size) {
                 require(ordered[i - 1].id != ordered[i].id) {
@@ -90,10 +106,13 @@ class SteeringWorld(
     }
 
     fun addAll(newAgents: List<SteeringAgent>) {
+        // Validate the whole batch first: a duplicate in the middle must not leave a partial add.
+        val ids = HashSet<Long>(agents.size + newAgents.size)
+        agents.forEach { ids.add(it.id) }
         for (agent in newAgents) {
-            require(agents.none { it.id == agent.id }) { "duplicate agent id: ${agent.id}" }
-            agents.add(agent)
+            require(ids.add(agent.id)) { "duplicate agent id: ${agent.id}" }
         }
+        agents.addAll(newAgents)
         agents.sortWith(AgentOrder)
     }
 

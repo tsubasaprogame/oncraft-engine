@@ -130,6 +130,7 @@
 - [TD-235-npc-comm.md](TD-235-npc-comm.md) — дизайн NPC-связи.
 - [TD-200-chat-message-format.md](TD-200-chat-message-format.md) — формат игрового лога.
 - [REPORT-2026-10-19-chat.md](REPORT-2026-10-19-chat.md) — отчёт серии изменений чата.
+- [AUDIT-2026-12-10-FOUNDATIONS.md](AUDIT-2026-12-10-FOUNDATIONS.md) — аудит и оптимизация gameplay-фундаментов (streaming, ECS, pathfinding, procgen, behavior/steering, turn/card/input/destruction).
 - [TD-20-design.md](TD-20-design.md), [TD-20.1-design.md](TD-20.1-design.md) — ранние боевые дизайны.
 - [TD-21-activities-design.md](TD-21-activities-design.md) — ранняя Activity-модель.
 - [TD-50-blueprint-composition.md](TD-50-blueprint-composition.md) — композиция blueprint-контента.

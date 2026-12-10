@@ -331,19 +331,23 @@ class WorldStreamer(
     }
 
     private fun unloadForCapacity(loadRegion: Set<CellCoord>, cameraCell: CellCoord) {
-        while (residents.size > config.maxResidentCells &&
-            unloadsLastTick < config.maxUnloadsPerTick
-        ) {
-            val coord = residents.keys
-                .filter { it !in loadRegion && it !in pinned }
-                .sortedWith(farthestFirst(cameraCell))
-                .firstOrNull() ?: break
+        if (residents.size <= config.maxResidentCells) return
+
+        // Snapshots the candidate set once; unloading only shrinks it, so recomputing the filter
+        // and sort inside the loop would be redundant work.
+        val candidates = residents.keys
+            .filter { it !in loadRegion && it !in pinned }
+            .sortedWith(farthestFirst(cameraCell))
+        for (coord in candidates) {
+            if (residents.size <= config.maxResidentCells) break
+            if (unloadsLastTick >= config.maxUnloadsPerTick) break
             if (!unloadResident(coord, UnloadReason.CAPACITY)) break
         }
     }
 
     private fun applyLodChanges(desiredRegion: Set<CellCoord>, cameraCell: CellCoord) {
         val changes = ArrayList<LodChange>()
+        // `residents` is a TreeMap keyed by CellCoord, so changes are already in natural order.
         for ((coord, resident) in residents) {
             if (coord in pinned) continue
             if (coord !in desiredRegion) continue
@@ -353,10 +357,13 @@ class WorldStreamer(
                 changes.add(LodChange(coord, resident.lod, target))
             }
         }
-        changes.sortBy { it.coord }
 
         for (change in changes) {
             if (unloadsLastTick >= config.maxUnloadsPerTick) break
+            // A reload consumes both an unload and a load slot. Without a load slot the old
+            // resident must stay in place, otherwise the cell silently disappears until a later
+            // tick can request it again.
+            if (loadsLastTick >= config.maxLoadsPerTick) break
             val resident = residents[change.coord] ?: continue
             if (resident.lod != change.from) continue
             record { seq ->
@@ -368,7 +375,8 @@ class WorldStreamer(
                     change.to,
                 )
             }
-            unloadResident(change.coord, UnloadReason.LOD_CHANGED)
+            if (!unloadResident(change.coord, UnloadReason.LOD_CHANGED)) continue
+            issueLoad(change.coord, change.to, retries.remove(change.coord)?.attempt ?: 0)
         }
     }
 
@@ -392,31 +400,30 @@ class WorldStreamer(
         var issued = 0
         for (candidate in candidates) {
             if (issued >= budget) break
-            val requestId = source.requestLoad(candidate.coord, candidate.lod)
-            require(!requests.containsKey(requestId)) {
-                "CellSource returned a duplicate active LoadRequestId: $requestId"
-            }
-            requests[requestId] = candidate.coord
-            loading[candidate.coord] = MutableLoading(
-                coord = candidate.coord,
-                lod = candidate.lod,
-                requestId = requestId,
-                attempt = candidate.attempt,
-                requestedTick = currentTick,
-            )
-            retries.remove(candidate.coord)
-            requestedCount += 1L
+            issueLoad(candidate.coord, candidate.lod, candidate.attempt)
             issued += 1
-            loadsLastTick += 1
-            record { seq ->
-                StreamingEvent.LoadRequested(
-                    seq,
-                    currentTick,
-                    candidate.coord,
-                    candidate.lod,
-                    candidate.attempt,
-                )
-            }
+        }
+    }
+
+    /** Issues one load request, updates the request/loading maps and records the event. */
+    private fun issueLoad(coord: CellCoord, lod: Int, attempt: Int) {
+        val requestId = source.requestLoad(coord, lod)
+        require(!requests.containsKey(requestId)) {
+            "CellSource returned a duplicate active LoadRequestId: $requestId"
+        }
+        requests[requestId] = coord
+        loading[coord] = MutableLoading(
+            coord = coord,
+            lod = lod,
+            requestId = requestId,
+            attempt = attempt,
+            requestedTick = currentTick,
+        )
+        retries.remove(coord)
+        requestedCount += 1L
+        loadsLastTick += 1
+        record { seq ->
+            StreamingEvent.LoadRequested(seq, currentTick, coord, lod, attempt)
         }
     }
 

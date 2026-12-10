@@ -137,6 +137,20 @@ class EcsSnapshotApiTest {
     }
 
     @Test
+    fun `max generation slot retires instead of entering the free set`() {
+        val world = EcsWorld()
+        val almostRetired = EntityId(0, Int.MAX_VALUE - 1)
+        assertTrue(world.restoreEntity(almostRetired))
+
+        assertTrue(world.destroy(almostRetired))
+        assertTrue(world.freeSlots().isEmpty())
+        assertFalse(world.isAlive(EntityId(0, Int.MAX_VALUE)))
+
+        // The retired slot is skipped and allocation continues after it.
+        assertEquals(EntityId(1, 0), world.create())
+    }
+
+    @Test
     fun `restoreFreeSlot rejects alive and reserved slots`() {
         val world = EcsWorld()
         val alive = world.create()

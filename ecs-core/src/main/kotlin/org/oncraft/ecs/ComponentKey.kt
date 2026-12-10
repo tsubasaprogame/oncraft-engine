@@ -20,11 +20,7 @@ class ComponentKey<T : Any> internal constructor(
     val qualifier: String,
 ) {
     /** Stable diagnostic name: binary class name, plus `#qualifier` when named. */
-    val name: String
-        get() {
-            val typeName = type.java.name
-            return if (qualifier.isEmpty()) typeName else "$typeName#$qualifier"
-        }
+    val name: String = if (qualifier.isEmpty()) type.java.name else "${type.java.name}#$qualifier"
 
     override fun equals(other: Any?): Boolean =
         other is ComponentKey<*> && type == other.type && qualifier == other.qualifier

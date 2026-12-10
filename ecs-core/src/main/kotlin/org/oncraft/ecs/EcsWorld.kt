@@ -264,10 +264,11 @@ class EcsWorld {
             )
         }
 
-        val orderedInclude = include.sortedBy { it.name }
         var candidate: ComponentStorage? = null
-        for (key in orderedInclude) {
+        val includeStorages = ArrayList<ComponentStorage>(include.size)
+        for (key in include) {
             val storage = storages[key] ?: return emptyList()
+            includeStorages += storage
             if (candidate == null || storage.values.size < candidate.values.size) {
                 candidate = storage
             }
@@ -278,8 +279,8 @@ class EcsWorld {
         val result = ArrayList<EntityId>()
         for (index in values.keys) {
             if (index !in alive.indices || !alive[index]) continue
-            val matchesInclude = orderedInclude.all { key ->
-                storages[key]?.values?.containsKey(index) == true
+            val matchesInclude = includeStorages.all { storage ->
+                storage.values.containsKey(index)
             }
             if (!matchesInclude) continue
             val matchesExclude = exclude.any { key ->
@@ -429,12 +430,16 @@ class EcsWorld {
      * Advances the slot generation and returns the index to the free set.
      *
      * A slot at `Int.MAX_VALUE` is retired instead of wrapping into a negative
-     * generation. This is unreachable in practice, but keeps handles valid
-     * under the [EntityId] invariants.
+     * generation. A slot at `Int.MAX_VALUE - 1` is retired too: promoting it to
+     * `Int.MAX_VALUE` and adding it to the free set would make [freeSlots]
+     * expose a retired generation that [restoreFreeSlot] and the snapshot codec
+     * intentionally reject. This is unreachable in practice, but keeps the
+     * free-set invariant exact.
      */
     private fun advanceGenerationOrRetire(index: Int, generation: Int) {
-        if (generation == Int.MAX_VALUE) {
+        if (generation >= Int.MAX_VALUE - 1) {
             generations[index] = Int.MAX_VALUE
+            freeIndices.remove(index)
             return
         }
         generations[index] = generation + 1
