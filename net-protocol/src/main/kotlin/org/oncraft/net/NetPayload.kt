@@ -19,6 +19,8 @@ enum class NetPayloadType(val wireName: String) {
     SNAPSHOT("snapshot"),
     ACK("ack"),
     DISCONNECT("disconnect"),
+    PING("ping"),
+    PONG("pong"),
     ;
 
     companion object {
@@ -113,6 +115,28 @@ data class Disconnect @JsonCreator constructor(
     @JsonProperty("reason") val reason: String,
 ) : NetPayload {
     override val type: NetPayloadType get() = NetPayloadType.DISCONNECT
+}
+
+/**
+ * Liveness probe. [nonce] is opaque, echoed by [Pong] and never interpreted by the session.
+ *
+ * A [NetSession] answers every accepted [Ping] with a [Pong] automatically, so callers only need
+ * to send pings and observe [NetEvent.PongReceived] (or any other inbound event) to know the peer
+ * is alive. Heartbeat scheduling lives in `:net-mode`.
+ */
+@JsonPropertyOrder("nonce")
+data class Ping @JsonCreator constructor(
+    @JsonProperty("nonce") val nonce: Long = 0L,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.PING
+}
+
+/** Answer to [Ping]. [nonce] is copied from the probe. */
+@JsonPropertyOrder("nonce")
+data class Pong @JsonCreator constructor(
+    @JsonProperty("nonce") val nonce: Long = 0L,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.PONG
 }
 
 /**

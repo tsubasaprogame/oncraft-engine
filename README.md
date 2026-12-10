@@ -57,7 +57,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 .\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
 .\gradlew.bat :template-demo:test :pocket-worlds:test
-.\gradlew.bat :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
+.\gradlew.bat :net-mode:test :net-tls:test :net-discovery:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
 .\gradlew.bat :audio-engine:test :audio-openal:test
 ```
 
@@ -325,11 +325,13 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   sequence rejection, session/role validation, checked tick arithmetic and an
   in-memory loopback transport. No sockets, threads, auth or gameplay integration
   yet; JSON only.
-- `net-mode` - loopback TCP network mode with `u32` length-prefixed JSON frames,
-  daemon reader/writer threads and a host-authoritative fixed-step world for up
-  to 8 players. The host applies inputs in stable player/sequence order, acks
-  accepted frames and broadcasts canonical snapshots; reconnect keeps world
-  state. Headless demo: `.\play-net.bat` or
+- `net-mode` - TCP network mode (loopback by default, LAN bind) with `u32`
+  length-prefixed JSON frames, daemon reader/writer threads and a
+  host-authoritative fixed-step world for up to 8 players. The host applies
+  inputs in stable player/sequence order, acks accepted frames and broadcasts
+  canonical snapshots; reconnect grace, an opt-in inbound rate limit and idle
+  expiry keep players alive without a dedicated server. Headless demo:
+  `.\play-net.bat` or
   `.\gradlew.bat :net-mode:run --args="--ticks 120 --clients 2"`.
 - `net-render-demo` - visible network mode: maps canonical `WorldSnapshot`
   players to `RenderSnapshot` entities and a CHASE camera, serves the existing
@@ -348,6 +350,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   hostname verification, framed TLS sockets, optional client auth and a
   shared-secret `clientHello` token (`AUTH_REQUIRED`/`AUTH_FAILED`). Plaintext
   remains the default and its frames are unchanged.
+- `net-discovery` - optional UDP room announcements with a bounded listener.
+  Discovery is unauthenticated and spoofable, carries no secrets or world state
+  and never replaces TLS/auth.
 - The visible net-render demo can enable it with `--prediction` and simulate
   snapshot latency with `--prediction-delay-ticks N`; the local player is
   rendered from prediction, remote players from the newest snapshot.
@@ -412,9 +417,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
 | `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
-| `net-mode` | Loopback TCP host-authoritative network mode and deterministic headless demo |
+| `net-mode` | TCP host-authoritative network mode (loopback/LAN), reconnect grace, rate limit and headless demo |
 | `net-prediction` | Client-side prediction/reconciliation, bounded history and socket-free demo |
 | `net-tls` | Optional JDK TLS transport and shared-secret authentication |
+| `net-discovery` | Optional UDP LAN room announcements and bounded listener |
 | `net-render-demo` | Playable network mode: snapshots to render snapshots, render TCP, native input |
 | `ai-core` | Provider-neutral AI runtime, conversations, tools, orchestration and offline fallback |
 | `ai-openai` | OpenAI-compatible Chat Completions adapter with tools, SSE streaming and safe errors |

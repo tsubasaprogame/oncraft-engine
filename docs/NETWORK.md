@@ -59,6 +59,8 @@ Every message is one JSON object:
 | `snapshot` | `Snapshot` | `tick: Long`, `checksum: String`, `state: String?` |
 | `ack` | `Ack` | `sequence: Long` |
 | `disconnect` | `Disconnect` | `reason: String` |
+| `ping` | `Ping` | `nonce: Long` |
+| `pong` | `Pong` | `nonce: Long` |
 
 `NetCommand(type: String, payload: Map<String, String> = emptyMap())` is intentionally generic. It
 carries no game rules; the game layer interprets both `type` and string values.
@@ -83,6 +85,8 @@ inputFrame:      tick, sequence, commands
 snapshot:        tick, checksum, state (only when non-null)
 ack:             sequence
 disconnect:      reason
+ping:            nonce
+pong:            nonce
 command:         type, payload
 ```
 
@@ -135,6 +139,11 @@ Failures use `NetProtocolException`, which carries a stable `NetErrorCode`:
 | `FRAME_TOO_LARGE` | A framed payload exceeds the maximum frame size (8 MiB). |
 | `FRAME_TRUNCATED` | A frame header or payload ended before its declared length. |
 | `TRANSPORT_IO` | A socket or writer-queue operation failed. |
+| `AUTH_REQUIRED` | The host requires a shared-secret token and the peer sent none. |
+| `AUTH_FAILED` | The shared-secret token does not match the host's token. |
+| `TLS_CONFIGURATION` | TLS keystore, truststore or protocol configuration is invalid. |
+| `RATE_LIMITED` | The peer exceeded the host's inbound frame rate limit. |
+| `HEARTBEAT_TIMEOUT` | No frame arrived from the peer within the configured liveness window. |
 
 ## Sessions
 
@@ -180,6 +189,20 @@ Every `clientHello` starts a fresh server-side session. A reconnect therefore ge
 and fresh inbound sequence tracking. A disconnected client's next `connect()` resets its outgoing
 sequence to `0`; stale sequence state is never reused. The server's handshake counter is a plain
 in-order counter, so the same script produces the same ids.
+
+### Liveness (`ping` / `pong`)
+
+`Ping(nonce)` and `Pong(nonce)` are ordinary established-session payloads; the nonce is opaque and
+echoed unchanged. Validation requires a non-empty `sessionId`, like every other post-handshake
+frame. `NetSession.receive` answers each accepted `Ping` with a `Pong` automatically on its outbound
+queue and returns `NetEvent.PingReceived`; the answer arrives as `NetEvent.PongReceived`. No
+application handler is required, and neither event changes world state. `sendPing(nonce)` is the
+convenience sender.
+
+The protocol layer only defines the frames. Heartbeat scheduling, timeout decisions and reconnect
+backoff live in `:net-mode` (`HeartbeatOptions`, `ReconnectPolicy`, `NetworkClient`); see
+[NETWORK-MODE.md](NETWORK-MODE.md). A session that sees `HEARTBEAT_TIMEOUT` has been abandoned by
+its supervisor, not by a protocol rule.
 
 ### Snapshot checksum
 

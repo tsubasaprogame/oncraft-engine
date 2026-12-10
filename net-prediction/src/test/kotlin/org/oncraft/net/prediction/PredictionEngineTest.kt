@@ -413,6 +413,40 @@ class PredictionEngineTest {
         assertEquals(0, engine.historySize)
     }
 
+    @Test
+    fun `reset clears every epoch so a restarted host can initialise again`() {
+        val host = hostWorld()
+        val engine = PredictionEngine(LOCAL)
+        engine.reconcile(host.snapshot()).getOrThrow()
+        repeat(3) { tick ->
+            host.applyCommands(LOCAL, script(tick)).getOrThrow()
+            host.step().getOrThrow()
+            engine.applyLocalInput(script(tick)).getOrThrow()
+            engine.reconcile(host.snapshot()).getOrThrow()
+        }
+        assertTrue(engine.isInitialized)
+        assertTrue(engine.stats().corrections > 0L)
+
+        engine.reset()
+
+        assertFalse(engine.isInitialized)
+        assertFalse(engine.hasLocalPlayer)
+        assertNull(engine.localPlayerState())
+        assertEquals(-1L, engine.lastServerTick)
+        assertEquals(0L, engine.predictedTick)
+        assertEquals(0, engine.historySize)
+        assertEquals(ReconcileOutcome.NONE, engine.stats().lastOutcome)
+        assertEquals(0L, engine.stats().corrections)
+
+        // A restarted host counts ticks from zero again; the old epoch must not block it.
+        val restarted = NetworkWorld()
+        restarted.addPlayer(LOCAL).getOrThrow()
+        val initialized = engine.reconcile(restarted.snapshot()).getOrThrow()
+        assertEquals(ReconcileOutcome.INITIALIZED, initialized.outcome)
+        assertEquals(0L, initialized.serverTick)
+        assertTrue(engine.hasLocalPlayer)
+    }
+
     private fun runDeterministicScript(): Pair<String, String> {
         val host = hostWorld()
         val engine = PredictionEngine(LOCAL)

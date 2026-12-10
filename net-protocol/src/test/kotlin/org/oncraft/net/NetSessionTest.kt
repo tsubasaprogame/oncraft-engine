@@ -215,6 +215,29 @@ class NetSessionTest {
     }
 
     @Test
+    fun `heartbeat ping is answered with a pong carrying the same nonce`() {
+        val pair = LoopbackSession.pair("player-1")
+        handshake(pair)
+
+        val ping = pair.client.sendPing(nonce = 42L).getOrThrow()
+        assertEquals(NetPayloadType.PING, ping.type)
+        assertEquals(1, pair.client.deliver())
+
+        val received = assertIs<NetEvent.PingReceived>(pair.server.receive().getOrThrow()!!)
+        assertEquals(42L, received.nonce)
+
+        assertEquals(1, pair.server.deliver())
+        val answered = assertIs<NetEvent.PongReceived>(pair.client.receive().getOrThrow()!!)
+        assertEquals(42L, answered.nonce)
+    }
+
+    @Test
+    fun `heartbeat frames require an established session`() {
+        val pair = LoopbackSession.pair("player-1")
+        assertEquals(NetErrorCode.HANDSHAKE_REQUIRED, failureCode(pair.client.sendPing()))
+    }
+
+    @Test
     fun `tick arithmetic is checked and never panics`() {
         val pair = LoopbackSession.pair("player-1")
         handshake(pair)

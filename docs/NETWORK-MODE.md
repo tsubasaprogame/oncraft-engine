@@ -1,9 +1,13 @@
-# Network Mode (loopback TCP, host-authoritative)
+# Network Mode (TCP, host-authoritative)
 
 `:net-mode` turns the transport-agnostic `:net-protocol` foundation into a runnable,
-host-authoritative network mode over loopback TCP. It is pure Kotlin/JVM and adds no networking,
+host-authoritative network mode over TCP. It is pure Kotlin/JVM and adds no networking,
 serialization or concurrency dependency: sockets come from the JDK, JSON from `:net-protocol`
 (Jackson), and results from `:core`.
+
+The default listener still binds `127.0.0.1`. Passing an explicit `bindAddress` (for example
+`0.0.0.0` or a LAN address) on `NetworkHost.bind` turns the same host into a LAN session; see
+[NET-DISCOVERY.md](NET-DISCOVERY.md) for letting clients find it without typing an IP.
 
 This wave is transport + deterministic host logic + a headless demo. Render, race, scene-preview,
 animation and packaging integration are intentionally out of scope.
@@ -12,24 +16,35 @@ animation and packaging integration are intentionally out of scope.
 
 | Module | Responsibility |
 |---|---|
-| `:net-protocol` | Envelope schema v1, canonical JSON, `NetSession`, `NetTransport`, checksums. |
-| `:net-mode` | TCP framing/transport, `NetworkHost`, `NetworkClient`, `NetworkWorld`, demo CLI. |
+| `:net-protocol` | Envelope schema v1, canonical JSON, `NetSession`, `NetAuth`, `NetTransport`, checksums. |
+| `:net-mode` | TCP framing/transport, `NetworkHost`, `NetworkClient`, `NetworkWorld`, rate limiting, demo CLI. |
+| `:net-tls` | Optional JDK TLS transport and shared-secret configuration; not a dependency of `:net-mode`. |
+| `:net-discovery` | Optional UDP room announcements and a bounded LAN listener; never carries secrets or world state. |
 
 `TcpNetTransport` implements the existing `NetTransport` contract from `:net-protocol`; no adapter
-is needed. `NetSession` remains the owner of handshake, session ids, sequence checks and snapshot
-checksum verification.
+is needed. `NetSession` remains the owner of handshake, session ids, sequence checks, optional
+shared-secret authentication and snapshot checksum verification.
+
+`NetworkHost.bind` and `NetworkClient.connect` accept an optional framed transport factory. The
+default remains plaintext TCP with a loopback bind, so the bytes and behaviour described below are
+unchanged. `NetworkHost.bind(bindAddress = ...)` selects the listener address and
+`NetworkClient.connect(host = ...)` dials a remote one.
+See [NET-TLS.md](NET-TLS.md) for encrypted and authenticated sessions.
 
 Source packages:
 
 ```text
 org.oncraft.net.mode
-  NetFrames            u32-length framing + JSON codec
-  TcpServer            loopback listener, port 0 -> ephemeral port
-  TcpNetTransport      NetTransport over a Socket (daemon reader/writer threads)
-  NetworkWorld         deterministic generic 2D world
-  NetworkHost          multi-client host, caller-driven tick
-  NetworkClient        handshake, input, snapshot/ack polling
-  demo.NetDemoCli      headless two-client demo
+  NetFrames             u32-length framing + JSON codec
+  FramedTransport       FramedNetTransport / FramedServer / factory interfaces
+  TcpServer             framed listener, loopback by default, port 0 -> ephemeral port
+  TcpNetTransport       NetTransport over a Socket (daemon reader/writer threads)
+  RateLimit             InboundRateLimiter / factory, token-bucket implementation
+  Reconnect             HeartbeatOptions / ReconnectPolicy client supervision
+  NetworkWorld          deterministic generic 2D world
+  NetworkHost           multi-client host, caller-driven tick, reconnect grace, idle expiry
+  NetworkClient         handshake, input, snapshot/ack polling, heartbeat and auto-reconnect
+  demo.NetDemoCli       headless two-client demo (optional --auth-token)
 ```
 
 ## TCP framing
@@ -48,7 +63,7 @@ payload := compact UTF-8 JSON NetEnvelope (schema v1)
 - Malformed JSON keeps the normal `NetJson` codes (`INVALID_JSON`, `MISSING_FIELD`, ...).
 - Oversize output from `NetFrames.encode` fails with `FRAME_TOO_LARGE`.
 - New stable codes added to `:net-protocol` for this layer: `FRAME_TOO_LARGE`,
-  `FRAME_TRUNCATED`, `TRANSPORT_IO`.
+  `FRAME_TRUNCATED`, `TRANSPORT_IO`, `RATE_LIMITED`.
 
 `NetFrames.read` handles fragmented reads and coalesced frames: it reads exactly one header and
 one body, then returns; the next call continues at the next frame boundary. Tests cover one-byte
@@ -68,8 +83,13 @@ NetworkClient.poll()/sendInput()     writer: outbound queue -> frame -> Socket
 - The simulation never touches a socket. `NetSession`, `NetworkWorld`, `NetworkHost` and
   `NetworkClient` are single-threaded from the caller's point of view.
 - The host has one extra daemon thread that accepts sockets and puts transports on a queue.
-- No wall clock, RNG or scheduler participates in simulation state. `awaitReady`,
-  `awaitSnapshot` and the demo use timeouts only for orchestration.
+- A client with `ReconnectPolicy` has one daemon retry thread that reconnects after a transport
+  failure and hands the new session to the caller's next `poll()`. `poll()` and `sendInput()` never
+  block on it; only `awaitReady`/`awaitSnapshot` sleep.
+- No wall clock, RNG or scheduler participates in simulation state. Heartbeat and reconnect
+  supervision read a wall clock (injectable as `clockMillis`) because they supervise sockets, not
+  the deterministic world. `awaitReady`, `awaitSnapshot` and the demo use timeouts only for
+  orchestration.
 
 ## Host and client
 
@@ -107,23 +127,76 @@ tracking are isolated per connection. A protocol version mismatch fails the hand
 - Fatal protocol errors close that client only; other clients continue.
 - `HostRejection` entries are capped at 128 and are available via `host.rejections`.
 
-### Disconnect and reconnect
+### Disconnect, reconnect and grace
 
 - A graceful `Disconnect` or an EOF/transport failure removes the connection.
-- The player's world state is retained. A new connection with the same `playerId` reattaches to
-  that state, gets a new session id and starts its client sequence at hello `0`.
+- A ready player that loses its connection enters a **tick-based grace window**
+  (`reconnectGraceTicks`, default `600` = ten seconds at 60 Hz). The player stays in the world
+  with its position, so a reconnect inside the window resumes without a reset.
+- Expiry is checked at the start of `tick()`: a player is removed after the window elapses and
+  there is still no live ready connection. Removal is deterministic (sorted player ids) and uses
+  no wall clock. `reconnectGraceTicks = 0` removes the player on the next tick.
+- A new connection with the same `playerId` inside the window reattaches to the retained state,
+  gets a new session id and starts its client sequence at hello `0`. Reconnecting clears the
+  pending expiry.
 - If the same player connects while its previous connection is still ready, the previous
-  connection is closed and replaced.
+  connection is closed and replaced. That replacement does not start a grace timer.
+- `host.playerCount`, `host.maxPlayers` and `host.disconnectedPlayerIds` expose the result.
+
+### Heartbeat and automatic reconnect
+
+Liveness supervision is opt-in and lives in `:net-mode`; the deterministic world and every protocol
+frame stay unchanged.
+
+- `NetworkClient.connect(heartbeat = HeartbeatOptions(intervalMillis, timeoutMillis))` sends
+  `ping` every `intervalMillis`. Any inbound frame, including the host's automatic `pong`, refreshes
+  the deadline. When no frame arrives for `timeoutMillis`, the client abandons the socket with
+  `HEARTBEAT_TIMEOUT`. `timeoutMillis` must be at least `intervalMillis`.
+- `NetworkHost.bind(heartbeatTimeoutTicks = N)` closes a connection that sent no frame for `N`
+  host ticks and records `HEARTBEAT_TIMEOUT` in `host.rejections`. `0` disables the check. The check
+  is tick-based, runs at the start of `tick()` before grace expiry, and closing a ready player
+  starts the ordinary reconnect grace window. A live client must therefore ping even when it has no
+  gameplay input; the bundled demo does.
+- `NetworkClient.connect(reconnect = ReconnectPolicy(...))` keeps the client alive after a
+  transport failure or missed heartbeat. A daemon worker retries with exponential backoff
+  (`initialDelayMillis`, `multiplier`, `maxDelayMillis`, optional `connectTimeoutMillis`) under the
+  same `playerId`. `poll()` installs the new session at the caller's next iteration and the normal
+  handshake resumes; input sent while `!ready` fails with `HANDSHAKE_REQUIRED` and should be skipped.
+  `maxAttempts = 0` retries until `close()`; a positive value closes the client after that many
+  failed attempts.
+- A successful reconnect increments `client.reconnectCount` and `client.connectionEpoch`, and clears
+  `client.lastError`. `lastDisconnectError` keeps the failure that abandoned the previous
+  connection. `client.reconnecting` is true while the worker is active. The host retains player
+  state through the grace window, so a reconnect inside it resumes from the same authoritative
+  position with a fresh session id.
+- Reconnect is client supervision, not a resume token: the host does not prove that the new
+  connection is the same peer beyond the `playerId` (plus TLS/auth when enabled). It also does not
+  cover a restarted host process, which starts from an empty world.
+
+### Inbound rate limiting
+
+- `NetworkHost.bind(rateLimiterFactory = ...)` installs one limiter per accepted connection.
+  `InboundRateLimiterFactory.UNLIMITED` (the default) keeps historical throughput.
+- `TokenBucketRateLimiter(permitsPerSecond, burst)` allows `burst` back-to-back frames and refills
+  at the configured sustained rate. The clock is injectable; the transport-level limiter never
+  participates in world state or replays.
+- The limiter runs on every event returned by `NetSession.receive`: after TLS decryption,
+  framing and envelope validation, but before the host dispatches the event or touches the world.
+  A rejection records `RATE_LIMITED` in `host.rejections` and closes only that connection.
+- Limits are per connection: a reconnect gets a fresh bucket. Discovery and TLS handshakes are
+  not affected because the limiter applies to framed protocol envelopes only.
 
 ## Tick model
 
 `NetworkHost.tick()` is synchronous and caller-driven:
 
 1. `poll()` drains accepted sockets and all queued envelopes.
-2. All pending input frames are applied in **ascending `playerId`, then sequence** order.
-3. `NetworkWorld.step()` advances exactly one fixed step (`1/60 s` by default).
-4. Accepted sequences are acknowledged.
-5. A canonical `Snapshot` is broadcast to every connected client.
+2. Connections silent past `heartbeatTimeoutTicks` are closed (`0` disables the check).
+3. Disconnected players whose grace window elapsed are removed from `NetworkWorld`.
+4. All pending input frames are applied in **ascending `playerId`, then sequence** order.
+5. `NetworkWorld.step()` advances exactly one fixed step (`1/60 s` by default).
+6. Accepted sequences are acknowledged.
+7. A canonical `Snapshot` is broadcast to every connected client.
 
 The host never sleeps or reads a clock. A real-time server can call `tick()` from a fixed-rate
 loop; the headless demo calls it as fast as TCP delivery allows. Clients only consume snapshots
@@ -199,6 +272,7 @@ Options:
 --ticks <n>         number of host ticks (default 120, 1..100000)
 --clients <n>       number of clients (default 2, 1..8)
 --port <p>          loopback port (default 0 -> OS-assigned, 0..65535)
+--auth-token <t>    optional shared secret (plaintext transport; see NET-TLS.md)
 ```
 
 The demo hosts on `127.0.0.1`, connects the clients, runs a fixed deterministic input script,
@@ -228,22 +302,39 @@ Coverage:
 - `NetFramesTest`: round-trip, stable bytes, fragmented/coalesced reads, oversize rejection
   before allocation, truncated header/body, zero-length, malformed JSON.
 - `NetworkWorldTest`: identical checksum and state bytes for the same script with reversed join
-  order, stable sorted player order, tick progression, 8-player bound, invalid command handling.
+  order, stable sorted player order, tick progression, 8-player bound, player removal and slot
+  reuse, invalid command handling.
+- `RateLimitTest`: burst exhaustion, timed refill, burst cap, non-advancing clock, validation.
+- `ReconnectTest`: automatic reconnect inside grace with a retained player and position, bounded
+  retry giving up and closing, host idle expiry, client heartbeat keeping a quiet connection alive,
+  client heartbeat abandoning a silent host, backoff growth.
 - `TcpNetworkModeTest`: real loopback host + two clients, handshake, input, snapshots, acks,
-  duplicate/out-of-order rejection, disconnect/reconnect, protocol version mismatch.
+  duplicate/out-of-order rejection, grace expiry, reconnect inside grace, rate-limit rejection,
+  explicit bind address, protocol version mismatch.
 
 All tests bind port `0`; no fixed shared port is used. Every test closes all clients and the host
 in `finally`.
 
 ## Limitations and non-goals
 
-- Loopback only (`127.0.0.1`). No LAN/WAN discovery, NAT traversal, relays or matchmaking.
-- No TLS, authentication, authorization, encryption, rate limiting or persistence.
-- TCP only. No UDP, reliability layer, congestion control tuning or bandwidth optimization.
+- LAN or loopback only. No NAT traversal, relays or matchmaking. LAN rooms can announce
+  themselves over UDP via [NET-DISCOVERY.md](NET-DISCOVERY.md); discovery itself is optional,
+  unauthenticated and spoofable.
+- The default transport is plaintext and unauthenticated. Optional JDK TLS and shared-secret
+  authentication live in `:net-tls` and are opt-in (see [NET-TLS.md](NET-TLS.md)). Rate limiting
+  is opt-in per host and has no per-player authorization or persistence.
+- TCP only for gameplay. UDP is used only by discovery and carries no world state.
 - One host process; no dedicated-server supervisor or lobby service.
 - `Ack` is a notification, not a retransmission window. Lost TCP bytes are handled by TCP itself.
-- Reconnect keeps world state in memory; there is no session restore across host restarts.
+- Reconnect keeps world state in memory for the grace window; expired players are removed and
+  there is no session restore across host restarts. A restarted host therefore starts a new world
+  epoch even when the client reconnects to the same address.
+- Heartbeat and reconnect are client/host supervision only: they detect dead sockets and retry
+  transports. There is no resume token, peer attestation, anti-cheat or state reconciliation
+  beyond the existing `playerId` (and optional TLS/auth).
 - Maximum 8 world players; input is JSON, not binary.
+- A caller can require `clientHello.authToken` without TLS via `sharedSecret`; plaintext exposes
+  that token, so use `:net-tls` for LAN sessions.
 - No client prediction, lag compensation or rollback in this transport path; clients consume host
   snapshots. `:net-prediction` is a separate additive foundation and is not integrated here yet.
 - Not integrated with `:render-api`, `:render-bridge`, race demo, animation, physics or packaging.

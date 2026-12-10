@@ -65,11 +65,12 @@ private tooling are not part of this export.
 
 ## Networking
 
-- [Network mode](NETWORK-MODE.md) - loopback TCP framing, host/client and deterministic world.
+- [Network mode](NETWORK-MODE.md) - TCP framing, host/client, LAN bind, reconnect grace, rate limit and deterministic world.
 - [Network prediction](NET-PREDICTION.md) - client-side prediction, reconciliation and interpolation.
 - [Network render](NET-RENDER.md) - snapshots to render entities, render TCP and native input.
 - [Network notes](NETWORK.md) - history and boundaries of the network model.
 - [TLS](NET-TLS.md) - encrypted transport, keystores and shared-secret auth.
+- [LAN discovery](NET-DISCOVERY.md) - UDP room announcements, bounded listener and CLI.
 
 ## Persistence and worlds
 

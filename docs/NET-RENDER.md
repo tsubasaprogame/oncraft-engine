@@ -57,7 +57,8 @@ NetWorldStateCodec   parser for the canonical Snapshot.state JSON
 NetRenderInput       render-command validation and latest-input coalescing
 NetRenderBridge      owner of the existing RenderTcpServer
 NetPredictionSession prediction engine + delayed snapshot buffer + merged/interpolated view
-NetRenderCli         --host / --client / --solo / --smoke / --net-input / --prediction / --interpolation-delay-ticks loop
+NetRenderCli         --host / --client / --solo / --smoke / --net-input / --prediction /
+                     --interpolation-delay-ticks / heartbeat+reconnect supervision loop
 NetRenderMain        process entry point
 ```
 
@@ -139,6 +140,44 @@ wall clock, RNG or threads.
 `--solo` without `--net-input` keeps the old deterministic local script, which is useful for
 headless smoke runs and reproducible demos. `--net-input` replaces the local script with native
 input, so the local player stands still until the window sends its first frame.
+
+## TLS and shared-secret authentication
+
+The render demo passes the same `NetworkHost` / `NetworkClient` transport factories as any other
+caller. TLS and auth are off by default; `--tls`, `--tls-keystore`, `--tls-password`,
+`--tls-truststore`, `--tls-client-auth` and `--auth-token` opt in. The render contract and
+`RenderSnapshot` do not change. See [NET-TLS.md](NET-TLS.md) for the trust model, keystore setup,
+flag semantics and limits. Passwords and tokens are never echoed by the demo.
+
+## Liveness and automatic reconnect
+
+Clients in `--solo` and `--client` send a protocol `ping` every `--heartbeat-interval-ms`
+(default 2000) and treat a host that sends nothing for `--heartbeat-timeout-ms` (default 6000) as
+gone (`HEARTBEAT_TIMEOUT`). Any inbound frame, including the automatic `pong`, refreshes the
+deadline. `--no-heartbeat` disables pings.
+
+After a transport failure or missed heartbeat the client reconnects automatically under the same
+`--player-id` with exponential backoff:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--reconnect-initial-delay-ms` | `250` | first retry delay, `0..60000` |
+| `--reconnect-max-delay-ms` | `2000` | backoff cap, `0..60000` |
+| `--reconnect-attempts` | `0` | give up after N failures; `0` retries until exit |
+| `--no-reconnect` | off | close on a transport failure instead of retrying |
+
+The host side of the same supervision is `--heartbeat-ticks` (default `600`, `0` disables): a
+connection that sends no frame for that many host ticks is closed and recorded as
+`HEARTBEAT_TIMEOUT`; a ready player then enters the normal `--grace-ticks` window. `--solo
+--no-heartbeat` also defaults `--heartbeat-ticks` to `0`, because the bundled local client would
+otherwise be dropped. `--heartbeat-ticks` is a host/solo option.
+
+During a reconnect the loop stops sending local input, does not require a snapshot for every host
+tick, and logs `connection=reconnecting` in periodic status lines. When the client installs a new
+session (`connectionEpoch` changes), the loop clears `lastObservedSnapshotTick`, `latestWorld` and
+the published-state markers and resets the prediction session, so a restarted host whose ticks
+start over cannot freeze the render view. The host keeps the player position only when the same
+host process is still inside `--grace-ticks`; a restarted host starts a new world.
 
 ## Client-side prediction (`--prediction`)
 
@@ -367,13 +406,17 @@ Coverage:
   `--prediction` and with `--interpolation-delay-ticks` (no native window); asserts exit `0`, entity
   snapshots, both actual ports and the prediction/interpolation diagnostic lines. Also asserts
   `--prediction` is rejected for `--host`, `--prediction-delay-ticks` requires `--prediction`,
-  interpolation implies prediction and requires a local client, and `--help` documents the flags.
+  interpolation implies prediction and requires a local client, reconnect/heartbeat flags validate
+  and appear in the status line, the smoke run stays bounded with explicit liveness settings, and
+  `--help` documents the flags.
 
 All tests bind port `0`. Every test closes the client, host and render server in `finally`.
 
 ## Limits and non-goals
 
-- Loopback only (`127.0.0.1`); no LAN/WAN discovery, NAT traversal, matchmaking or TLS.
+- Gameplay TCP is loopback by default; `--bind` and `--connect` enable LAN sessions, and
+  `--announce` publishes the room over UDP for `:net-discovery`. No NAT traversal or matchmaking.
+  TLS/auth are available through the `:net-tls` flags documented in [NET-TLS.md](NET-TLS.md).
 - Client-side prediction is opt-in and local-player only. Remote players are not predicted; they
   can optionally be interpolated for display with `--interpolation-delay-ticks`, which samples
   authoritative history and never extrapolates. There is no rollback, lag compensation, hit
@@ -381,9 +424,9 @@ All tests bind port `0`. Every test closes the client, host and render server in
   `--interpolation-delay-ticks` model latency in the demo loop; they are not a network simulation.
   Neither is enabled by the default launcher and neither changes the render protocol or native
   client.
-- No authentication or anti-cheat: any local process on the loopback render port can send
-  `SET_VEHICLE_INPUT`. The host still validates and clamps values, and all authority stays in
-  `NetworkWorld`.
+- The render TCP port itself is unauthenticated: any local process on the loopback render port can
+  send `SET_VEHICLE_INPUT`. Gameplay auth/TLS protects the network session, not the render bridge.
+  The host still validates and clamps values, and all authority stays in `NetworkWorld`.
 - Input is intentionally bounded to at most one coalesced frame per host tick; the 15 Hz native
   heartbeat is not a simulation rate.
 - No interpolation or TAA integration in the wgpu client itself; this demo interpolates only the
@@ -396,4 +439,10 @@ All tests bind port `0`. Every test closes the client, host and render server in
   `reset` is acknowledged but ignored by `NetworkWorld`.
 - `NetworkWorld` is the generic 2D demo world, not the spaceship/flight simulation. This is a
   visible transport, mapping and input demo, not a gameplay integration.
-- No persistence, rate limiting, authentication or dedicated-server supervision.
+- No persistence or dedicated-server supervision. Host authentication/TLS and an opt-in
+  per-connection inbound frame limit (`--rate-limit`) come from `:net-mode`/`:net-tls`; the render
+  bridge has no rate limit of its own.
+- Automatic reconnect retries the transport only. It does not preserve state across a restarted
+  host, does not carry a resume token and does not authenticate the reconnecting peer beyond the
+  configured `--player-id` (plus TLS/auth). Heartbeat timeouts use wall-clock time on the client and
+  host ticks on the host; neither enters the render contract.

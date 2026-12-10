@@ -233,6 +233,16 @@ class TlsServerSocketFactory(private val config: TlsConfig) : NetServerFactory {
             is Result.Failure -> bound
             is Result.Success -> Result.Success(bound.value)
         }
+
+    override fun bind(
+        address: InetAddress,
+        port: Int,
+        maxFrameBytes: Int,
+    ): Result<FramedServer> =
+        when (val bound = TlsServer.bind(config, port, maxFrameBytes, address)) {
+            is Result.Failure -> bound
+            is Result.Success -> Result.Success(bound.value)
+        }
 }
 
 /** [NetClientTransportFactory] backed by [TlsNetTransport]. */

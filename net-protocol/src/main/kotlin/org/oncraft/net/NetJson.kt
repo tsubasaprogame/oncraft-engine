@@ -166,6 +166,8 @@ object NetJson {
             sequence = node.requiredNonNegativeLong("sequence", NetErrorCode.INVALID_SEQUENCE),
         )
         NetPayloadType.DISCONNECT -> Disconnect(reason = node.requiredText("reason"))
+        NetPayloadType.PING -> Ping(nonce = node.requiredLong("nonce"))
+        NetPayloadType.PONG -> Pong(nonce = node.requiredLong("nonce"))
     }
 
     private fun decodeCommand(node: JsonNode, index: Int): NetCommand {
@@ -323,6 +325,8 @@ object NetJson {
             is Disconnect -> {
                 // An empty session id is tolerated so a peer can explain why a handshake failed.
             }
+            is Ping -> requireSession(envelope, "Ping")
+            is Pong -> requireSession(envelope, "Pong")
         }
     }
 
@@ -390,6 +394,8 @@ object NetJson {
             }
             is Ack -> node.put("sequence", payload.sequence)
             is Disconnect -> node.put("reason", payload.reason)
+            is Ping -> node.put("nonce", payload.nonce)
+            is Pong -> node.put("nonce", payload.nonce)
         }
         return node
     }

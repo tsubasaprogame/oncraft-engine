@@ -126,6 +126,24 @@ class NetPredictionSession(
     }
 
     /**
+     * Drops all buffered snapshots and returns the prediction engine to its fresh state.
+     *
+     * A reconnect may reach a restarted host whose tick counter is lower than the one this session
+     * already observed. Without a reset every new snapshot would be classified as old and the
+     * render view would freeze. The next snapshot after [reset] initialises the world again.
+     */
+    fun reset() {
+        pending.clear()
+        latestAuthoritativeTick = -1L
+        latestRemotePlayers = emptyList()
+        maxPositionError = 0.0
+        maxHeadingError = 0.0
+        finalPositionError = 0.0
+        reconciliations = 0L
+        engine.reset()
+    }
+
+    /**
      * Merged render view: predicted local player at [predictedTick] plus remote players.
      *
      * Without interpolation remote players are copied from the newest authoritative snapshot, as

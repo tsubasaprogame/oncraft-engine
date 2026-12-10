@@ -45,7 +45,7 @@ data class WorldSnapshot(
  * `playerId`, regardless of join order or network arrival order.
  */
 class NetworkWorld(
-    private val maxPlayers: Int = DEFAULT_MAX_PLAYERS,
+    val maxPlayers: Int = DEFAULT_MAX_PLAYERS,
     private val stepSeconds: Double = DEFAULT_STEP_SECONDS,
 ) {
     private val players = TreeMap<String, MutablePlayer>()
@@ -83,6 +83,17 @@ class NetworkWorld(
     }
 
     fun hasPlayer(playerId: String): Boolean = players.containsKey(playerId)
+
+    /**
+     * Removes a player and its state. Returns `true` when the player existed.
+     *
+     * The host uses this to expire players that stayed disconnected past the reconnect grace
+     * window. A later [addPlayer] with the same id starts from the origin again.
+     */
+    fun removePlayer(playerId: String): Boolean {
+        validatePlayerId(playerId)?.let { return false }
+        return players.remove(playerId) != null
+    }
 
     /**
      * Validates an input frame without mutating the world.
