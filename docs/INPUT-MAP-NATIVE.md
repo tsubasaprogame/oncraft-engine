@@ -2,10 +2,12 @@
 
 `oncraft-native` resolves player controls through a versioned action/binding
 JSON instead of hardcoded key checks. The document is shared with the Kotlin
-input layer; the native client implements the keyboard part of it.
+input layer; the native client implements both the keyboard and the gamepad
+parts of it.
 
 This page covers the Rust side only. The control model (`:input-actions`) is
-described in [INPUT-ACTIONS.md](INPUT-ACTIONS.md).
+described in [INPUT-ACTIONS.md](INPUT-ACTIONS.md); the shared configuration is
+described in [INPUT-MAP.md](INPUT-MAP.md).
 
 ## Document
 
@@ -20,14 +22,8 @@ described in [INPUT-ACTIONS.md](INPUT-ACTIONS.md).
     {
       "id": "move_forward",
       "bindings": [
-        {
-          "context": "gameplay",
-          "device": "key",
-          "code": "W",
-          "scale": 1.0,
-          "deadZone": 0.0,
-          "invert": false
-        }
+        {"context": "gameplay", "device": "key", "code": "W"},
+        {"context": "gameplay", "device": "gamepadStick", "name": "Left", "axis": "Y", "deadZone": 0.15, "invert": true}
       ]
     }
   ]
@@ -45,11 +41,14 @@ Rules enforced by `crates/native/src/input_map.rs`:
 - A binding must reference a declared context. `scale` must be finite and
   non-zero, `deadZone` finite and in `0.0..1.0`.
 - `device` may be `key`, `mouseButton`, `gamepadButton`, `gamepadAxis` or
-  `gamepadStick`. Only `key` is resolved in this pass; the rest are kept on
-  save and reported once as ignored. Non-key bindings may name their control
-  with `code`, `name` (button/axis) or `stick` + `axis` (stick); those fields
-  are preserved verbatim so a native rebind does not destroy another adapter's
-  bindings.
+  `gamepadStick`. Keyboard and gamepad bindings resolve into actions;
+  `mouseButton` entries are parsed, kept on save and reported once as ignored.
+  Non-key bindings may name their control with `code`, `name` (button/axis) or
+  `stick` + `axis` (stick); the shared file uses `name` for sticks. Those
+  fields are preserved verbatim so a native rebind does not destroy another
+  adapter's bindings.
+- A recognized gamepad control is resolved. An unknown gamepad name produces a
+  warning and stays inactive without rejecting the rest of the map.
 - `code` for a key is canonicalized: `w` → `W`, `arrowup` → `Up`, `esc` →
   `Escape`, `spacebar` → `Space`. Unknown names are a validation error.
 - Two identical binding tuples on one action are de-duplicated with a warning.
@@ -58,6 +57,41 @@ Rules enforced by `crates/native/src/input_map.rs`:
 
 Missing `scale`, `deadZone`, `invert`, `priority` and `enabledByDefault` fields
 fall back to `1.0`, `0.0`, `false`, `100` and `true`.
+
+## Gamepad controls
+
+The adapter uses canonical names from the shared map. `gamepadButton` and
+`gamepadAxis` store the control in `name` (or `code`); `gamepadStick` stores the
+stick in `name`/`stick` plus `axis` `X` or `Y`.
+
+| Device | Canonical names | Notes |
+|---|---|---|
+| `gamepadButton` | `South`, `East`, `West`, `North`, `LeftBumper`, `RightBumper`, `Back`, `Start`, `LeftStick`, `RightStick`, `DPadUp`, `DPadDown`, `DPadLeft`, `DPadRight` | `A`, `B`, `X`, `Y`, `LB`, `RB`, `L3`, `R3`, `Select`, `Dpad*` are accepted as hand-edited aliases |
+| `gamepadAxis` | `LeftTrigger`, `RightTrigger` (also `LeftX`, `LeftY`, `RightX`, `RightY`) | analog values normalized to `0..1` or `-1..1` |
+| `gamepadStick` | `Left`/`Right` + `X`/`Y` | maps to `LeftX`, `LeftY`, `RightX`, `RightY` |
+
+### gilrs mapping
+
+`gilrs` 0.11 exposes a unified Xbox-style layout. `crates/native/src/gamepad.rs`
+maps:
+
+| gilrs | Native input map |
+|---|---|
+| `Button::South/East/North/West` | `South/East/North/West` |
+| `Button::LeftTrigger` (LB) | `LeftBumper` |
+| `Button::RightTrigger` (RB) | `RightBumper` |
+| `Button::Select` | `Back` |
+| `Button::Start` | `Start` |
+| `Button::LeftThumb` / `RightThumb` | `LeftStick` / `RightStick` |
+| `Button::DPad*` | `DPad*` |
+| `Axis::LeftStickX/Y` | `LeftX` / `LeftY` |
+| `Axis::RightStickX/Y` | `RightX` / `RightY` |
+| `Axis::LeftZ` / `RightZ` | `LeftTrigger` / `RightTrigger` |
+
+`Button::LeftTrigger2`/`RightTrigger2` (digital trigger buttons), `C`, `Z` and
+`Mode` stay unmapped because the canonical model uses the analog trigger axes.
+gilrs normalizes stick Y so up is negative on the supported backends; the
+shared map already inverts left-stick Y for forward movement.
 
 ## Embedded defaults
 
@@ -82,34 +116,50 @@ constant cannot bypass validation. A missing or invalid file logs one line and
 never panics; an explicitly requested file that cannot be read is also shown as
 an error in the inspector.
 
-## Loading
+The repository `config/input-map.json` adds the gamepad defaults documented in
+[INPUT-MAP.md](INPUT-MAP.md): left stick throttle/steer, `LeftTrigger` forward,
+`South` handbrake, `West` brake, `North` reset, `East` interact. This is what a
+controller-enabled Godot port receives without extra work.
 
-```bat
-oncraft-native.exe --window --race
-oncraft-native.exe --window --race --input-map config\my-input-map.json
-oncraft-native.exe --window --net-input --input-map config\my-input-map.json
-```
+## Gamepad lifecycle
 
-- Without `--input-map`, the client reads `config/input-map.json` when that
-  file exists in the working directory.
-- `--input-map <FILE>` is window-only and rejected by the headless client,
-  matching the existing rule that window flags are not silently ignored.
-- The file is optional for `--demo`, `--race`, `--net-input` and smoke runs.
-  No map file is required for `-SmokeTest`, which stays headless.
+`GamepadAdapter` tries to initialize `gilrs` once. If the backend is
+unavailable it logs one line and stays disabled; the client is keyboard-only
+and nothing else changes. With a backend but no device it logs once and keeps
+polling, so plugging a controller in later works without a restart.
+
+Every frame the window:
+
+1. drains pending gilrs events without blocking;
+2. reads the first connected gamepad (gilrs connection order);
+3. builds a complete `GamepadSnapshot` for all canonical buttons/axes;
+4. hands it to `ActionResolver::on_gamepad`.
+
+A snapshot is a full state, never a delta: missing buttons are released and
+missing axes are zero. A disconnect therefore produces a neutral snapshot and
+releases held actions; reconnecting starts from the current physical state.
+Focus loss calls `clear_held()` for both keyboard and gamepad state.
 
 ## Resolution
 
-`ActionResolver` keeps the set of held canonical key names. Every key
-press/release recomputes every action:
+`ActionResolver` keeps the set of held canonical keys plus the current gamepad
+snapshot. Every key press/release or changed snapshot recomputes every action:
 
 ```text
-contribution = held ? (invert ? -scale : scale) : 0
-value        = contribution with the largest absolute value (first wins on ties)
-isDown       = any contributing binding is held
+button contribution = held ? (invert ? -scale : scale) : 0
+axis raw            = clamp(gamepad axis, -1..1)
+axis dead           = |raw| <= deadZone ? 0 : sign(raw) * (|raw| - deadZone) / (1 - deadZone)
+axis contribution   = clamp((invert ? -dead : dead) * scale, -1..1)
+
+value  = contribution with the largest absolute value (first binding wins on ties)
+isDown = any contributing binding is active (buttons OR)
 ```
 
-Bindings from contexts with `enabledByDefault = false` are ignored in this
-pass. `wasPressed`/`wasReleased` are derived from the previous update, and
+The keyboard and gamepad use the same contribution rules, so combining them is
+order-independent: the largest absolute wins regardless of device, and equal
+magnitudes keep the first binding in file order. Bindings from contexts with
+`enabledByDefault = false` are ignored in this pass.
+`wasPressed`/`wasReleased` are derived from the previous update, and
 `pressedTicks`/`releasedTicks` count consecutive updates. No clock, hash order
 or thread is involved.
 
@@ -128,32 +178,54 @@ reset     = reset.wasPressed (one-shot, drained after a successful send)
 The bridge still clamps and applies the intent on its own tick; the native
 client stores no simulation state.
 
+## Loading
+
+```bat
+oncraft-native.exe --window --race
+oncraft-native.exe --window --race --input-map config\my-input-map.json
+oncraft-native.exe --window --net-input --input-map config\my-input-map.json
+```
+
+- Without `--input-map`, the client reads `config/input-map.json` when that
+  file exists in the working directory.
+- `--input-map <FILE>` is window-only and rejected by the headless client,
+  matching the existing rule that window flags are not silently ignored.
+- The file is optional for `--demo`, `--race`, `--net-input` and smoke runs.
+  No map file is required for `-SmokeTest`, which stays headless.
+
 ## Event routing
 
 For `--race` and `--net-input`:
 
 1. `F1` toggles the debug inspector first, as before. It is therefore reserved
-   and cannot be rebound.
-2. An armed rebind capture consumes the next key press, updates the map, saves
-   the file and never sends vehicle input.
-3. All other keys go to the input map. A mapped key updates action state and
-   may send vehicle input; an unmapped key is ignored, exactly like the old
-   hardcoded race keys. Vehicle modes never fall through to space HUD actions.
-4. Focus loss clears held controls so a key cannot stay stuck.
+   and cannot be rebound; there is no gamepad toggle.
+2. An armed rebind capture consumes the next keyboard key press, updates the
+   map, saves the file and never sends vehicle input. Capture is keyboard-only;
+   a gamepad press cannot become a binding.
+3. All other keyboard input and every frame's gamepad snapshot go to the input
+   map. A mapped control updates action state and may send vehicle input; an
+   unmapped control is ignored. Vehicle modes never fall through to space HUD
+   actions.
+4. Focus loss clears held keyboard and gamepad controls so nothing stays stuck.
 
 `--presentation`, `--demo`, headless runs and the smoke test keep their old
-behavior. Space HUD keys (`Space`, `A`, `1`…`9`, `Tab`, …) are still the
-hardcoded layout in `input.rs`. `interact`, `ui_accept` and `ui_cancel` exist in
-the shared map but are not consumed by the vehicle intent or the HUD in this
-pass.
+behavior. Space HUD keys (`Space`, `A`, `1`:`9`, `Tab`, …) are still the
+hardcoded layout in `input.rs`. `interact`, `ui_accept`, `ui_cancel` and `pause`
+exist in the shared map but are not consumed by the vehicle intent or the HUD
+in this pass.
 
 ## Rebinding and saving
 
 With `--debug-ui`, the **Input Map** panel lists every action, its current
-bindings and the live state. `Rebind` arms a capture; the next key press becomes
-the action's only keyboard binding (mouse/gamepad bindings are preserved).
-`Cancel capture` disarms it, and `Reload from disk` re-reads the file without
-losing the active map on a parse error.
+bindings and the live state. It also shows whether a gamepad is connected, its
+OS-reported name and the held buttons / non-zero axes. The panel opens without
+a controller; without hardware it simply reports `not connected
+(keyboard-only)`.
+
+`Rebind` arms a capture; the next key press becomes the action's only keyboard
+binding (gamepad and mouse bindings are preserved). `Cancel capture` disarms it,
+and `Reload from disk` re-reads the file without losing the active map on a
+parse error.
 
 Saving writes `<path>.tmp` and renames it over the target. On Windows, where
 renaming over an existing file can be refused, the client falls back to
@@ -167,11 +239,17 @@ or the simulation.
 
 ## Limitations
 
-- Keyboard only. Mouse and gamepad entries parse, survive a save, and warn as
-  ignored; no device polling exists yet.
-- `F1` is reserved for the debug toggle and cannot be rebound. `ui_accept`,
-  `ui_cancel` and `interact` are not yet consumed by the space/planet/facility
-  HUD.
+- One gamepad only: the first connected device in gilrs order. Multiple pads
+  are not merged and there is no per-player assignment.
+- Device names come from the OS/driver and differ between platforms.
+- The unified layout is Xbox-style; exotic controllers or a missing SDL
+  mapping may expose different physical buttons.
+- No rumble, force feedback, LED or battery APIs.
+- Rebind capture is keyboard-only; gamepad bindings are listed and resolved but
+  cannot be edited from the panel yet. Edit the JSON for now.
+- `F1` is reserved for the debug toggle. A `Back` gamepad binding resolves to
+  `toggle_debug_ui` as an action, but does not toggle the inspector.
+- Mouse bindings are parsed, preserved and reported as ignored.
 - Context priority is parsed and stored, but only `enabledByDefault` matters in
   this pass; there is no modal/menu context switching yet.
 - The map is loaded from the process working directory. The native launcher
@@ -189,8 +267,10 @@ cargo fmt --check
 cargo clippy -p oncraft-native --all-targets --no-deps -- -D warnings
 ```
 
-Tests cover schema parsing, defaults, unknown context/action, invalid keys,
-duplicate actions/bindings, stable action order, press/release → action state →
-throttle/steer/brake/reset, F1 not reaching the vehicle intent, rebind capture
-and file round-trip, invalid-file fallback, reload error handling and the CLI
-flag conflicts.
+Tests are hardware-free: synthetic `GamepadSnapshot`s cover button→action
+resolution, stick/trigger dead zones, inversion and scale, keyboard+gamepad
+precedence and OR semantics, disconnect neutral, one-shot reset and focus-loss
+clearing. Parser tests cover schema defaults, unknown context/action, invalid
+keys, duplicate actions/bindings, stable action order, gamepad names without
+ignored warnings, rebind capture and file round-trip, invalid-file fallback,
+reload error handling and the CLI flag conflicts.

@@ -303,21 +303,33 @@ input dependency.
 
 | Source | Mapping sketch |
 |---|---|
-| winit (Rust native client) | `PhysicalKey`/`KeyCode` → canonical `Key` code; cursor button → `MouseButton`; gilrs/winit gamepad data → `GamepadButton`/`GamepadAxis`/`GamepadStick`; normalize to `-1..1` |
+| winit (Rust native client) | `PhysicalKey`/`KeyCode` → canonical `Key` code; cursor button → `MouseButton`; gilrs 0.11 → `GamepadButton`/`GamepadAxis`/`GamepadStick`; normalize to `-1..1` |
 | LWJGL/GLFW | `GLFW_KEY_*` → `Key`, `GLFW_MOUSE_BUTTON_*` → `MouseButton`, `GLFW_GAMEPAD_BUTTON_*`/`GLFW_GAMEPAD_AXIS_*` → gamepad controls; one `glfwGetGamepadState` per tick |
 | Compose Desktop/editor | key/pointer/controller events → the same control names; one frame per game tick |
 | `ui-web` | browser key/pointer state → bridge message → `InputFrame`; keep render/network contracts unchanged |
 
-Adapters read the canonical control names from this configuration; they must not invent aliases such
-as lower-casing key names. A native rebinding panel is a separate adapter/UI concern; it should edit
-profiles through the same `InputSettings`/`InputSettingsStore` API rather than maintaining a second
-key table.
+The native adapter resolves `key`, `gamepadButton`, `gamepadAxis` and
+`gamepadStick` bindings with the same scale/dead-zone/invert rules as
+`ActionBinding`. It polls gilrs once per frame, keeps a complete snapshot and
+combines keyboard and gamepad contributions by largest absolute value (buttons
+OR; ties keep file order). `mouseButton` entries remain parsed but inactive.
+The full mapping, lifecycle and limitations are in
+[INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).
+
+Adapters read the canonical control names from this configuration; they must
+not invent aliases such as lower-casing key names. The native adapter accepts a
+small documented alias set for hand-edited gamepad names but serializes the
+canonical names. A native rebinding panel is a separate adapter/UI concern; it
+should edit profiles through the same `InputSettings`/`InputSettingsStore` API
+rather than maintaining a second key table.
 
 ## 9. Limits and non-goals
 
 - No device polling, event queue, text/IME, clipboard, OS shortcuts, gesture/touch input or
-  timestamped events. The resolver still consumes complete per-tick frames.
-- No rumble, LED, battery, hot-plug or device-enumeration policy.
+  timestamped events. The resolver still consumes complete per-tick frames. The native Rust
+  adapter is the exception: it polls gilrs and builds frames outside this module.
+- No rumble, LED, battery, hot-plug or device-enumeration policy (the native adapter notices
+  connect/disconnect only because gilrs reports it).
 - No per-device controller slots or player assignment yet; bindings are player-agnostic.
 - No context priority/enablement overrides in profiles.
 - No new actions in profiles; they only change existing actions.

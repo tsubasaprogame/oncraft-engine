@@ -45,6 +45,7 @@ Versions are the locked versions from `Cargo.lock`.
 | egui / egui-wgpu / egui-winit | 0.38.0 | MIT OR Apache-2.0 | Opt-in `--debug-ui` inspector | Not in the simulation/render contract |
 | rfd | 0.18.0 | MIT | Native file dialog in debug UI | |
 | notify | 9.0.0 | **CC0-1.0** | Snapshot hot reload | Public-domain dedication; no attribution required, recorded anyway |
+| gilrs | 0.11.2 | MIT OR Apache-2.0 | Native gamepad polling for the input map | Optional backend; keyboard-only when unavailable |
 | rodio | 0.23.0 | MIT OR Apache-2.0 | Native audio playback | Pulls the MPL-2.0 symphonia decoders |
 | glam | 0.34.3 | MIT OR Apache-2.0 | Math types | |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Pod casts for GPU buffers | Choose Apache-2.0 |

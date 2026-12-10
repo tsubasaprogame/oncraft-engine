@@ -51,6 +51,7 @@ use crate::cli::{AdapterPreference, Args, ProtocolMode};
 use crate::debug_ui::{
     is_toggle_event, ConnectionInfo, DebugUi, RendererInfo, SnapshotInfo, DEBUG_TOGGLE_KEY,
 };
+use crate::gamepad::GamepadAdapter;
 use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
     InputState, Key, PointerButton, RaceInput,
@@ -391,6 +392,8 @@ struct WindowApp {
     input: InputState,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
+    /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
+    gamepad: GamepadAdapter,
     race_last_sent: Option<Instant>,
     race_last_input: RaceInput,
     audio: NativeAudioEngine,
@@ -473,6 +476,7 @@ impl WindowApp {
         let debug_ui = options.debug_ui;
         let debug_ui_possible = !options.hidden;
         let input_map = InputMapStore::new(options.input_map.clone());
+        let gamepad = GamepadAdapter::new();
         Self {
             size: [options.width.max(1), options.height.max(1)],
             right_dragging: false,
@@ -494,6 +498,7 @@ impl WindowApp {
                 input
             },
             input_map,
+            gamepad,
             race_last_sent: None,
             race_last_input: RaceInput::default(),
             audio,
@@ -792,6 +797,22 @@ impl WindowApp {
     fn poll_race_input(&mut self) {
         if self.vehicle_input_enabled() && self.demo.is_none() {
             self.send_race_input(false);
+        }
+    }
+
+    /// Poll the optional gamepad once per frame. A snapshot change is applied
+    /// to the shared resolver immediately; in vehicle modes it also bypasses
+    /// the heartbeat so a new button/axis value is not delayed.
+    fn poll_gamepad(&mut self) {
+        let state = self.gamepad.poll();
+        if !self.input_map.update_gamepad(state) {
+            return;
+        }
+        if self.vehicle_input_enabled() {
+            let intent = self.input_map.vehicle_intent();
+            if intent.reset || intent.input() != self.race_last_input {
+                self.send_race_input(true);
+            }
         }
     }
 
@@ -1496,6 +1517,7 @@ impl ApplicationHandler for WindowApp {
             return;
         }
         self.poll_connection();
+        self.poll_gamepad();
         self.poll_race_input();
         self.refresh_debug_data();
         self.debug.tick(event_loop);

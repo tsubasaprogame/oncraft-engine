@@ -33,10 +33,10 @@
 //!
 //! ## Limitations (this pass)
 //!
-//! Only `device: "key"` feeds actions. `mouseButton`, `gamepadButton`,
-//! `gamepadAxis` and `gamepadStick` entries are parsed, kept on save (so a
-//! rebind cannot destroy them) and reported once as ignored. See
-//! `docs/INPUT-MAP-NATIVE.md`.
+//! Keyboard bindings and gamepad bindings (`gamepadButton`, `gamepadAxis`,
+//! `gamepadStick`) resolve into actions. `mouseButton` entries are parsed and
+//! kept on save (so a rebind cannot destroy them) but are still reported once
+//! as ignored. See `docs/INPUT-MAP-NATIVE.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -44,6 +44,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use winit::keyboard::KeyCode;
 
+use crate::gamepad::{
+    axis_contribution, button_contribution, stick_axis, GamepadAxis, GamepadButton,
+    GamepadSnapshot, GamepadState,
+};
 use crate::input::RaceInput;
 
 /// Document format tag shared with the Kotlin input map.
@@ -108,6 +112,17 @@ impl Binding {
             } else {
                 format!("{} [{}]", self.code, self.context)
             }
+        } else if self.device == "gamepadStick" {
+            let stick = self
+                .stick
+                .as_deref()
+                .or(self.name.as_deref())
+                .unwrap_or("?");
+            format!(
+                "{stick}/{} [{}]",
+                self.axis.as_deref().unwrap_or("?"),
+                self.device
+            )
         } else {
             let control = if !self.code.is_empty() {
                 self.code.clone()
@@ -385,12 +400,59 @@ impl InputMap {
                     ));
                 }
                 if !binding.is_key() {
-                    let warning = format!(
-                        "{} bindings are parsed but ignored (keyboard only)",
-                        binding.device
-                    );
-                    if !warnings.contains(&warning) {
-                        warnings.push(warning);
+                    match binding.device.as_str() {
+                        "gamepadButton" => {
+                            if binding_gamepad_button(&binding).is_none() {
+                                push_warning(
+                                    warnings,
+                                    format!(
+                                        "action \"{}\" gamepadButton \"{}\" is not recognized; binding inactive",
+                                        action.id,
+                                        binding_control_name(&binding)
+                                    ),
+                                );
+                            }
+                        }
+                        "gamepadAxis" => {
+                            if binding_gamepad_axis(&binding).is_none() {
+                                push_warning(
+                                    warnings,
+                                    format!(
+                                        "action \"{}\" gamepadAxis \"{}\" is not recognized; binding inactive",
+                                        action.id,
+                                        binding_control_name(&binding)
+                                    ),
+                                );
+                            }
+                        }
+                        "gamepadStick" => {
+                            if binding_stick_axis(&binding).is_none() {
+                                push_warning(
+                                    warnings,
+                                    format!(
+                                        "action \"{}\" gamepadStick {}/{} is not recognized; binding inactive",
+                                        action.id,
+                                        binding
+                                            .stick
+                                            .as_deref()
+                                            .or(binding.name.as_deref())
+                                            .unwrap_or("?"),
+                                        binding.axis.as_deref().unwrap_or("?")
+                                    ),
+                                );
+                            }
+                        }
+                        "mouseButton" => push_warning(
+                            warnings,
+                            "mouseButton bindings are parsed but not resolved (keyboard/gamepad only)"
+                                .to_string(),
+                        ),
+                        other => push_warning(
+                            warnings,
+                            format!(
+                                "unknown input device \"{other}\"; binding parsed but inactive"
+                            ),
+                        ),
                     }
                 }
                 let signature = (
@@ -420,6 +482,66 @@ impl InputMap {
             contexts: document.contexts,
             actions: document.actions,
         })
+    }
+}
+
+/// One physical control a binding can resolve to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Control {
+    Key(String),
+    GamepadButton(GamepadButton),
+    GamepadAxis(GamepadAxis),
+}
+
+fn push_warning(warnings: &mut Vec<String>, warning: String) {
+    if !warnings.contains(&warning) {
+        warnings.push(warning);
+    }
+}
+
+fn binding_control_name(binding: &Binding) -> &str {
+    binding
+        .name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(binding.code.as_str())
+}
+
+fn binding_gamepad_button(binding: &Binding) -> Option<GamepadButton> {
+    let name = binding
+        .name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(binding.code.as_str());
+    GamepadButton::from_name(name)
+}
+
+fn binding_gamepad_axis(binding: &Binding) -> Option<GamepadAxis> {
+    let name = binding
+        .name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(binding.code.as_str());
+    GamepadAxis::from_name(name)
+}
+
+fn binding_stick_axis(binding: &Binding) -> Option<GamepadAxis> {
+    let stick = binding
+        .stick
+        .as_deref()
+        .filter(|stick| !stick.trim().is_empty())
+        .or(binding.name.as_deref())?;
+    let axis = binding.axis.as_deref()?;
+    stick_axis(stick, axis)
+}
+
+fn binding_control(binding: &Binding) -> Option<Control> {
+    match binding.device.as_str() {
+        "key" => Some(Control::Key(binding.code.clone())),
+        "gamepadButton" => binding_gamepad_button(binding).map(Control::GamepadButton),
+        "gamepadAxis" => binding_gamepad_axis(binding).map(Control::GamepadAxis),
+        "gamepadStick" => binding_stick_axis(binding).map(Control::GamepadAxis),
+        _ => None,
     }
 }
 
@@ -463,29 +585,36 @@ impl VehicleIntent {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Contribution {
-    key: String,
+    control: Control,
     scale: f32,
+    dead_zone: f32,
     invert: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct ResolvedAction {
     id: String,
-    keys: Vec<Contribution>,
+    contributions: Vec<Contribution>,
 }
 
 /// Event-driven action resolver.
 ///
-/// A key press/release updates the held set and immediately recomputes every
-/// action, so `was_pressed`/`was_released` describe the transition that just
-/// happened. No frame clock is read.
+/// A key press/release or a new gamepad snapshot updates the held state and
+/// immediately recomputes every action, so `was_pressed`/`was_released`
+/// describe the transition that just happened. No frame clock is read.
+///
+/// Keyboard and gamepad contributions are combined with the same rules:
+/// buttons set `is_down` (logical OR) and the contribution with the largest
+/// absolute value wins; ties keep the first binding in file order. Bindings are
+/// therefore deterministic regardless of which device produced the input.
 #[derive(Debug, Clone)]
 pub struct ActionResolver {
     actions: Vec<ResolvedAction>,
     states: Vec<ActionState>,
     index: BTreeMap<String, usize>,
     key_actions: BTreeMap<String, Vec<usize>>,
-    held: BTreeSet<String>,
+    held_keys: BTreeSet<String>,
+    gamepad: GamepadSnapshot,
     ticks: u64,
     reset_pending: bool,
 }
@@ -502,28 +631,32 @@ impl ActionResolver {
         let mut index = BTreeMap::new();
         let mut key_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for action in &map.actions {
-            let mut keys = Vec::new();
+            let mut contributions = Vec::new();
             for binding in &action.bindings {
-                if !binding.is_key() || !enabled.contains(binding.context.as_str()) {
+                if !enabled.contains(binding.context.as_str()) {
                     continue;
                 }
-                keys.push(Contribution {
-                    key: binding.code.clone(),
+                let Some(control) = binding_control(binding) else {
+                    continue;
+                };
+                if let Control::Key(key) = &control {
+                    key_actions
+                        .entry(key.clone())
+                        .or_default()
+                        .push(actions.len());
+                }
+                contributions.push(Contribution {
+                    control,
                     scale: binding.scale,
+                    dead_zone: binding.dead_zone,
                     invert: binding.invert,
                 });
             }
             let action_index = actions.len();
             index.insert(action.id.clone(), action_index);
-            for contribution in &keys {
-                key_actions
-                    .entry(contribution.key.clone())
-                    .or_default()
-                    .push(action_index);
-            }
             actions.push(ResolvedAction {
                 id: action.id.clone(),
-                keys,
+                contributions,
             });
         }
         let states = vec![ActionState::default(); actions.len()];
@@ -532,7 +665,8 @@ impl ActionResolver {
             states,
             index,
             key_actions,
-            held: BTreeSet::new(),
+            held_keys: BTreeSet::new(),
+            gamepad: GamepadSnapshot::default(),
             ticks: 0,
             reset_pending: false,
         }
@@ -565,10 +699,21 @@ impl ActionResolver {
             return false;
         }
         if pressed {
-            self.held.insert(canonical.to_string());
+            self.held_keys.insert(canonical.to_string());
         } else {
-            self.held.remove(canonical);
+            self.held_keys.remove(canonical);
         }
+        self.update();
+        true
+    }
+
+    /// Replace the gamepad sample. Returns true when the snapshot changed and
+    /// the resolver recomputed action state.
+    pub fn on_gamepad(&mut self, snapshot: &GamepadSnapshot) -> bool {
+        if self.gamepad == *snapshot {
+            return false;
+        }
+        self.gamepad = snapshot.clone();
         self.update();
         true
     }
@@ -576,10 +721,11 @@ impl ActionResolver {
     /// Forget every held control (window focus loss). A release edge is
     /// reported on the next update so no action stays stuck.
     pub fn clear_held(&mut self) {
-        if self.held.is_empty() {
+        if self.held_keys.is_empty() && self.gamepad.is_neutral() {
             return;
         }
-        self.held.clear();
+        self.held_keys.clear();
+        self.gamepad = GamepadSnapshot::default();
         self.update();
     }
 
@@ -609,17 +755,42 @@ impl ActionResolver {
             let previous = self.states[index];
             let mut value = 0.0f32;
             let mut down = false;
-            for contribution in &action.keys {
-                if !self.held.contains(&contribution.key) {
-                    continue;
-                }
-                down = true;
-                let signed = if contribution.invert {
-                    -contribution.scale
-                } else {
-                    contribution.scale
+            for contribution in &action.contributions {
+                let (active, candidate) = match &contribution.control {
+                    Control::Key(key) => {
+                        if !self.held_keys.contains(key) {
+                            continue;
+                        }
+                        (
+                            true,
+                            button_contribution(contribution.invert, contribution.scale),
+                        )
+                    }
+                    Control::GamepadButton(button) => {
+                        if !self.gamepad.is_button_down(*button) {
+                            continue;
+                        }
+                        (
+                            true,
+                            button_contribution(contribution.invert, contribution.scale),
+                        )
+                    }
+                    Control::GamepadAxis(axis) => {
+                        let candidate = axis_contribution(
+                            self.gamepad.axis(*axis),
+                            contribution.dead_zone,
+                            contribution.invert,
+                            contribution.scale,
+                        );
+                        if candidate == 0.0 {
+                            continue;
+                        }
+                        (true, candidate)
+                    }
                 };
-                let candidate = signed.clamp(-1.0, 1.0);
+                if active {
+                    down = true;
+                }
                 if candidate.abs() > value.abs() {
                     value = candidate;
                 }
@@ -665,6 +836,9 @@ pub struct InputMapView {
     pub warnings: Vec<String>,
     pub pending_rebind: Option<String>,
     pub message: Option<String>,
+    pub gamepad_connected: bool,
+    pub gamepad_name: Option<String>,
+    pub gamepad_controls: Vec<String>,
     pub actions: Vec<InputActionView>,
 }
 
@@ -697,6 +871,7 @@ pub struct InputMapStore {
     warnings: Vec<String>,
     pending_rebind: Option<String>,
     message: Option<String>,
+    gamepad: GamepadState,
 }
 
 impl InputMapStore {
@@ -719,6 +894,7 @@ impl InputMapStore {
             warnings: Vec::new(),
             pending_rebind: None,
             message: None,
+            gamepad: GamepadState::disconnected(),
         };
         store.load_initial();
         store
@@ -848,8 +1024,22 @@ impl InputMapStore {
         self.resolver.on_key(key, pressed)
     }
 
+    /// Apply a live gamepad sample and return true when it changed action
+    /// state. The snapshot is a complete state, so a disconnect simply
+    /// releases everything.
+    pub fn update_gamepad(&mut self, state: GamepadState) -> bool {
+        let changed = self.resolver.on_gamepad(&state.snapshot);
+        self.gamepad = state;
+        changed
+    }
+
+    pub fn gamepad(&self) -> &GamepadState {
+        &self.gamepad
+    }
+
     pub fn clear_held(&mut self) {
         self.resolver.clear_held();
+        self.gamepad.snapshot = GamepadSnapshot::default();
     }
 
     pub fn vehicle_intent(&self) -> VehicleIntent {
@@ -890,6 +1080,9 @@ impl InputMapStore {
             warnings: self.warnings.clone(),
             pending_rebind: self.pending_rebind.clone(),
             message: self.message.clone(),
+            gamepad_connected: self.gamepad.connected,
+            gamepad_name: self.gamepad.name.clone(),
+            gamepad_controls: self.gamepad.controls(),
             actions,
         }
     }
@@ -1427,7 +1620,7 @@ mod tests {
     }
 
     #[test]
-    fn gamepad_bindings_are_parsed_warned_and_ignored() {
+    fn gamepad_bindings_are_parsed_without_ignored_warnings_and_drive_actions() {
         let text = custom_map(
             r#"{"id": "move_forward", "bindings": [
                 {"context": "gameplay", "device": "key", "code": "W"},
@@ -1436,17 +1629,25 @@ mod tests {
         );
         let (map, warnings) = InputMap::parse_with_warnings(&text).unwrap();
         assert_eq!(2, map.action("move_forward").unwrap().bindings.len());
-        assert!(warnings
-            .iter()
-            .any(|warning| warning.contains("gamepadButton")));
+        assert!(
+            warnings.is_empty(),
+            "gamepad bindings must not be reported as ignored: {warnings:?}"
+        );
 
         let mut resolver = ActionResolver::new(&map);
         assert!(
             !resolver.on_key("South", true),
-            "gamepad codes must not feed keyboard actions"
+            "gamepad names must not feed the keyboard held set"
         );
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new().with_button(GamepadButton::South)));
+        assert_eq!(1.0, resolver.vehicle_intent().throttle);
+        assert!(resolver.action("move_forward").unwrap().was_pressed);
         assert!(resolver.on_key("W", true));
         assert_eq!(1.0, resolver.vehicle_intent().throttle);
+        assert!(resolver.on_key("W", false));
+        assert_eq!(1.0, resolver.vehicle_intent().throttle);
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new()));
+        assert_eq!(0.0, resolver.vehicle_intent().throttle);
     }
 
     #[test]
@@ -1583,12 +1784,10 @@ mod tests {
             ]}"#,
         );
         let (mut map, warnings) = InputMap::parse_with_warnings(&text).unwrap();
-        assert!(warnings
-            .iter()
-            .any(|warning| warning.contains("gamepadButton")));
-        assert!(warnings
-            .iter()
-            .any(|warning| warning.contains("gamepadStick")));
+        assert!(
+            warnings.is_empty(),
+            "recognized gamepad bindings must resolve without warnings: {warnings:?}"
+        );
         assert_eq!(3, map.action("move_forward").unwrap().bindings.len());
 
         assert!(map.rebind_key("move_forward", "Up"));
@@ -1716,5 +1915,226 @@ mod tests {
         assert!(text.contains(r#""version": 1"#));
         assert!(text.contains(r#""enabledByDefault": true"#));
         assert!(text.contains(r#""deadZone""#));
+    }
+
+    #[test]
+    fn gamepad_button_and_keyboard_combine_by_largest_abs_and_or_buttons() {
+        let text = custom_map(
+            r#"{"id": "move_forward", "bindings": [
+                {"context": "gameplay", "device": "key", "code": "W", "scale": 0.4},
+                {"context": "gameplay", "device": "gamepadButton", "name": "South", "scale": 0.8}
+            ]},
+            {"id": "handbrake", "bindings": [
+                {"context": "gameplay", "device": "gamepadButton", "name": "South"},
+                {"context": "gameplay", "device": "gamepadButton", "name": "East"}
+            ]}"#,
+        );
+        let map = InputMap::parse(&text).unwrap();
+        let mut resolver = ActionResolver::new(&map);
+
+        assert!(resolver.on_key("W", true));
+        assert!((resolver.vehicle_intent().throttle - 0.4).abs() < 1e-6);
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new().with_button(GamepadButton::South)));
+        assert!(
+            (resolver.vehicle_intent().throttle - 0.8).abs() < 1e-6,
+            "larger gamepad contribution must win regardless of device"
+        );
+        assert!(resolver.vehicle_intent().handbrake);
+
+        // Releasing the keyboard leaves the gamepad contribution active.
+        assert!(resolver.on_key("W", false));
+        assert!((resolver.vehicle_intent().throttle - 0.8).abs() < 1e-6);
+
+        // Both buttons feed `is_down`; releasing one keeps the action down.
+        let both = GamepadSnapshot::new()
+            .with_button(GamepadButton::South)
+            .with_button(GamepadButton::East);
+        assert!(resolver.on_gamepad(&both));
+        assert!(
+            !resolver.on_gamepad(&both),
+            "same snapshot is not recomputed"
+        );
+        assert!(resolver.vehicle_intent().handbrake);
+        assert!((resolver.vehicle_intent().throttle - 0.8).abs() < 1e-6);
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new().with_button(GamepadButton::East)));
+        assert!(resolver.vehicle_intent().handbrake);
+    }
+
+    #[test]
+    fn gamepad_stick_and_trigger_apply_dead_zone_invert_and_scale() {
+        let text = custom_map(
+            r#"{"id": "steer_left", "bindings": [
+                {"context": "gameplay", "device": "gamepadStick", "name": "Left", "axis": "X", "scale": 1.0, "deadZone": 0.25, "invert": true}
+            ]},
+            {"id": "move_forward", "bindings": [
+                {"context": "gameplay", "device": "gamepadAxis", "name": "LeftTrigger", "scale": 1.0, "deadZone": 0.1, "invert": false}
+            ]}"#,
+        );
+        let map = InputMap::parse(&text).unwrap();
+        let mut resolver = ActionResolver::new(&map);
+
+        // 0.5 outside a 0.25 dead zone rescales to 1/3, then inverts.
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new().with_axis(GamepadAxis::LeftX, 0.5)));
+        let steer = resolver.action("steer_left").copied().unwrap();
+        assert!(steer.is_down);
+        assert!((steer.value + 1.0 / 3.0).abs() < 1e-5, "{steer:?}");
+
+        // Inside the dead zone the axis is neutral even though it is non-zero.
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new().with_axis(GamepadAxis::LeftX, 0.2)));
+        assert!(!resolver.action("steer_left").unwrap().is_down);
+        assert_eq!(0.0, resolver.action("steer_left").unwrap().value);
+
+        // Trigger: 0.55 with deadZone 0.1 -> 0.5.
+        assert!(
+            resolver.on_gamepad(&GamepadSnapshot::new().with_axis(GamepadAxis::LeftTrigger, 0.55))
+        );
+        let forward = resolver.action("move_forward").copied().unwrap();
+        assert!(forward.is_down);
+        assert!((forward.value - 0.5).abs() < 1e-5, "{forward:?}");
+        assert!((resolver.vehicle_intent().throttle - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gamepad_disconnect_releases_held_actions() {
+        let text = custom_map(
+            r#"{"id": "move_forward", "bindings": [
+                {"context": "gameplay", "device": "key", "code": "W"},
+                {"context": "gameplay", "device": "gamepadButton", "name": "South"}
+            ]}"#,
+        );
+        let mut store = InputMapStore::new(Some(temp_path("gamepad-disconnect")));
+        store.map = InputMap::parse(&text).unwrap();
+        store.resolver = ActionResolver::new(&store.map);
+
+        assert!(
+            store.update_gamepad(crate::gamepad::GamepadState::connected(
+                "Test Pad",
+                GamepadSnapshot::new().with_button(GamepadButton::South),
+            ))
+        );
+        assert_eq!(1.0, store.vehicle_intent().throttle);
+
+        assert!(store.update_gamepad(crate::gamepad::GamepadState::disconnected()));
+        assert_eq!(0.0, store.vehicle_intent().throttle);
+        assert!(
+            store
+                .resolver()
+                .action("move_forward")
+                .unwrap()
+                .was_released
+        );
+        assert!(!store.view().gamepad_connected);
+        assert_eq!(None, store.view().gamepad_name);
+    }
+
+    #[test]
+    fn gamepad_reset_is_a_one_shot_edge() {
+        let text = custom_map(
+            r#"{"id": "reset", "bindings": [
+                {"context": "gameplay", "device": "gamepadButton", "name": "North"}
+            ]}"#,
+        );
+        let map = InputMap::parse(&text).unwrap();
+        let mut resolver = ActionResolver::new(&map);
+
+        let pressed = GamepadSnapshot::new().with_button(GamepadButton::North);
+        assert!(resolver.on_gamepad(&pressed));
+        assert!(resolver.vehicle_intent().reset);
+        assert!(resolver.take_reset());
+        assert!(!resolver.vehicle_intent().reset);
+        assert!(
+            !resolver.on_gamepad(&pressed),
+            "holding the button must not re-arm the one-shot reset"
+        );
+        assert!(!resolver.vehicle_intent().reset);
+
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new()));
+        assert!(!resolver.vehicle_intent().reset);
+        assert!(resolver.on_gamepad(&pressed));
+        assert!(resolver.vehicle_intent().reset);
+    }
+
+    #[test]
+    fn focus_loss_clears_keyboard_and_gamepad_state() {
+        let text = custom_map(
+            r#"{"id": "move_forward", "bindings": [
+                {"context": "gameplay", "device": "key", "code": "W"},
+                {"context": "gameplay", "device": "gamepadButton", "name": "South"}
+            ]}"#,
+        );
+        let map = InputMap::parse(&text).unwrap();
+        let mut resolver = ActionResolver::new(&map);
+        assert!(resolver.on_key("W", true));
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new().with_button(GamepadButton::South)));
+        resolver.clear_held();
+        assert_eq!(0.0, resolver.vehicle_intent().throttle);
+        assert!(resolver.action("move_forward").unwrap().was_released);
+    }
+
+    #[test]
+    fn unknown_gamepad_controls_warn_without_breaking_the_map() {
+        let text = custom_map(
+            r#"{"id": "move_forward", "bindings": [
+                {"context": "gameplay", "device": "gamepadButton", "name": "Turbo"},
+                {"context": "gameplay", "device": "gamepadStick", "name": "Left", "axis": "Z"},
+                {"context": "gameplay", "device": "mouseButton", "name": "Left"}
+            ]}"#,
+        );
+        let (map, warnings) = InputMap::parse_with_warnings(&text).unwrap();
+        assert_eq!(3, map.action("move_forward").unwrap().bindings.len());
+        assert!(warnings.iter().any(|warning| warning.contains("Turbo")));
+        assert!(warnings.iter().any(|warning| warning.contains("Left/Z")));
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("mouseButton")));
+
+        let mut resolver = ActionResolver::new(&map);
+        assert!(resolver.on_gamepad(&GamepadSnapshot::new().with_button(GamepadButton::South)));
+        assert!(resolver.vehicle_intent().is_neutral());
+    }
+
+    #[test]
+    fn repository_config_parses_without_warnings_and_drives_the_vehicle() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config/input-map.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let (map, warnings) = InputMap::parse_with_warnings(&text).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let mut resolver = ActionResolver::new(&map);
+        assert!(resolver.on_gamepad(
+            &GamepadSnapshot::new()
+                .with_button(GamepadButton::West)
+                .with_button(GamepadButton::North)
+                .with_axis(GamepadAxis::LeftTrigger, 0.55)
+        ));
+        let intent = resolver.vehicle_intent();
+        assert!((intent.throttle - 0.5).abs() < 1e-5, "{intent:?}");
+        assert!((intent.brake - 1.0).abs() < 1e-6, "{intent:?}");
+        assert!(intent.reset);
+        assert!(!intent.handbrake);
+    }
+
+    #[test]
+    fn view_reports_gamepad_connection_name_and_live_controls() {
+        let mut store = InputMapStore::new(Some(temp_path("gamepad-view")));
+        assert!(!store.view().gamepad_connected);
+        assert!(store.view().gamepad_name.is_none());
+
+        assert!(
+            store.update_gamepad(crate::gamepad::GamepadState::connected(
+                "Test Pad",
+                GamepadSnapshot::new()
+                    .with_button(GamepadButton::East)
+                    .with_axis(GamepadAxis::LeftX, 0.5),
+            ))
+        );
+        let view = store.view();
+        assert!(view.gamepad_connected);
+        assert_eq!(Some("Test Pad".to_string()), view.gamepad_name);
+        assert_eq!(
+            vec!["East".to_string(), "LeftX=+0.50".to_string()],
+            view.gamepad_controls
+        );
     }
 }

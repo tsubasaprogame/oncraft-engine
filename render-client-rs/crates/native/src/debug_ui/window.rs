@@ -414,6 +414,27 @@ fn input_map_panel(ui: &mut Ui, ui_state: &mut super::DebugUiState, data: &Debug
 
     ui.label(RichText::new(&view.path).monospace());
     ui.label(format!("source: {}", view.source));
+    if view.gamepad_connected {
+        ui.label(
+            RichText::new(format!(
+                "gamepad: {}",
+                view.gamepad_name.as_deref().unwrap_or("connected")
+            ))
+            .monospace(),
+        );
+    } else {
+        ui.label(RichText::new("gamepad: not connected (keyboard-only)").weak());
+    }
+    if !view.gamepad_controls.is_empty() {
+        ui.label(
+            RichText::new(format!(
+                "gamepad state: {}",
+                view.gamepad_controls.join(", ")
+            ))
+            .monospace()
+            .small(),
+        );
+    }
     if let Some(message) = &view.message {
         ui.label(RichText::new(message).small());
     }
@@ -477,7 +498,7 @@ fn input_map_panel(ui: &mut Ui, ui_state: &mut super::DebugUiState, data: &Debug
 
     ui.label(
         RichText::new(
-            "F1 toggles this panel before the input map, so it cannot be rebound. Keyboard bindings drive the vehicle; mouse/gamepad entries are parsed and ignored.",
+            "F1 toggles this panel before the input map, so it cannot be rebound. Keyboard and gamepad bindings drive the vehicle; rebind capture is keyboard-only. Mouse bindings are parsed but inactive.",
         )
         .small()
         .weak(),

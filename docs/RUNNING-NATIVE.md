@@ -265,5 +265,7 @@ Get-NetTCPConnection -LocalPort 4747 -State Listen |
   next step, not to this launcher.
 - The debug inspector is an opt-in second window; the launcher does not expose a
   switch for it. Start `oncraft-native.exe` directly to use it.
-- Vehicle input is keyboard-only in this pass: mouse and gamepad bindings in the
-  JSON are parsed, preserved on save and ignored with a warning.
+- Vehicle input uses the shared input map: keyboard and gamepad bindings are
+  resolved, while mouse bindings are parsed, preserved on save and ignored with
+  a warning. Without a gamepad backend or device the client stays
+  keyboard-only. See [INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).

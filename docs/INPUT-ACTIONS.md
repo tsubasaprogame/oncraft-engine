@@ -313,9 +313,10 @@ enable/disable calls. They must not duplicate game rules, dead zones or bufferin
 | Compose Desktop / editor | key events, pointer buttons and controller APIs → the same control names; feed one frame per game tick. |
 | Browser HUD / net-render input | keyboard/pointer state in `ui-web` → bridge message → frame on the Kotlin side. Existing `W/S/A/D/Space/R` race keys map directly to actions (`throttle`, `steer`, `brake`, `handbrake`, `reset`) instead of ad-hoc held-key structs. |
 
-The native race input currently builds an axis by cancelling `W`/`S` and `A`/`D` in Rust. A future
-adapter can keep that mapping in an `InputMap` with two opposite action bindings, or keep the
-existing wire command; this module does not change render or network contracts.
+The native race input resolves the shared input map: keyboard bindings and
+gilrs-backed gamepad snapshots feed opposite action bindings, and the window
+cancels those actions into the same wire command. This module still does not
+change render or network contracts.
 
 Adapter checklist:
 

@@ -199,6 +199,9 @@ Missing timestamps are shown as `n/a (no timestamps)`, not as a fake `0 ms`.
 ### Input Map
 
 - the active file path and whether it came from disk or the embedded defaults;
+- gamepad connection status, the OS-reported device name and the held
+  buttons / non-zero axes; without hardware the panel opens and reports
+  `not connected (keyboard-only)`;
 - one row per action in stable (sorted) order, with its current bindings;
 - live `isDown`/value colouring for the action;
 - `Rebind` arms a capture; the next key press becomes the action's keyboard
@@ -206,8 +209,9 @@ Missing timestamps are shown as `n/a (no timestamps)`, not as a fake `0 ms`.
 - `Cancel capture` disarms the capture without touching the map;
 - `Reload from disk` re-reads the file; a parse error is shown and the active
   map is kept;
-- invalid-file and ignored-device warnings are shown without overwriting the
-  active map.
+- invalid-file and unknown-control warnings are shown without overwriting the
+  active map. Recognized gamepad bindings are resolved, not reported as
+  ignored; only mouse bindings and unknown names warn.
 
 The panel never touches the session or the renderer. It queues
 `BeginRebind`/`CancelRebind`/`Reload` intents; the window applies them to the
@@ -262,8 +266,12 @@ rendered. Turning these features on remains a launch/build option.
 - The inspector does not edit scenes or simulation state. The Input Map panel
   can write the input-map JSON; that is configuration, not simulation.
 - `F1` is reserved for the toggle and cannot be rebound through the panel.
+  There is no gamepad debug toggle.
 - Rebinding captures one key and replaces the action's keyboard bindings; it
-  does not edit `scale`, `deadZone`, `invert` or gamepad entries.
+  does not edit `scale`, `deadZone`, `invert` or gamepad entries. Gamepad
+  bindings are shown and resolved but cannot be captured or changed here yet.
+- Gamepad status is diagnostic only: it comes from the native window's gilrs
+  poll and never writes the map.
 
 ## Screenshots
 
