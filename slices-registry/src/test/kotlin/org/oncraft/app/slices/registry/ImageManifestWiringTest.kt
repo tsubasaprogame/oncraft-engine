@@ -3,6 +3,7 @@ package org.oncraft.app.slices.registry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.oncraft.app.source.FileImageManifestSource
@@ -106,6 +107,7 @@ class ImageManifestWiringTest {
     @Test
     fun `real manifest has at least one folder per quest`() {
         val base = projectRoot().resolve("content/images")
+        assumeTrue(Files.isDirectory(base), "Missing private content/images; public export has no image pack")
         val source = FileImageManifestSource(base)
         val result = source.load()
         assertTrue(result is org.oncraft.core.errors.Result.Success)
