@@ -42,6 +42,12 @@ renderer.render_with_pbr_options(&frame, &view, &pbr, both)?;
 - Alpha-tested материалы: `Material::with_alpha_cutoff(c)` пакует порог в
   свободный `params.w` (`0` — прежний opaque-путь). И `fs_main`, и `fs_depth`
   делают `discard` по одному и тому же порогу, поэтому силуэты совпадают.
+- GPU-skinned draws используют собственный depth-only пайплайн
+  (`skinning.wgsl::fs_depth`, тот же `vs_main` и instance layout). Когда
+  `depth_prepass` включён и skinned-контент присутствует, узел
+  `depth-prepass` кодирует PBR depth, затем skinned depth в тот же
+  `depth`-attachment; skinned цветовой проход переключается на
+  `Equal`/no-write варианты. Порядок и альфа-тест совпадают с цветом.
 - Прозрачные/additive draw не входят в prepass: PBR-пайплайн opaque, частицы
   в prepass не участвуют.
 - Порядок сравнения depth `Equal` точен: оба прохода используют идентичные
@@ -84,6 +90,45 @@ alpha-test `discard` пишется `(0, 0, 0, 0)`.
 Порядок draw внутри mesh-батча должен быть стабильным между кадрами: история
 хранится по индексу инстанса, а не по пользовательскому id.
 
+### Skinned-меши
+
+`SkinnedDraw` несёт стабильный `id` (native-конвертер берёт
+`RenderSkinnedEntity.id`). `SkinningRenderer` держит предыдущий кадр в
+`BTreeMap<String, …>`: модель и полную bone palette для каждого id.
+
+Шейдер `skinning_velocity.wgsl` деформирует вершину обеими позами:
+
+```text
+cur_local  = skin(current_palette,  position)
+prev_local = skin(previous_palette, position)
+cur_clip   = current_jittered_view_proj  * (current_model  * cur_local)
+prev_clip  = previous_jittered_view_proj * (previous_model * prev_local)
+velocity   = uv(prev_clip) - uv(cur_clip)
+```
+
+Поэтому корректно покрыты три случая: движение только модели, только палитры
+(анимация скелета при неподвижном объекте) и их комбинация. Модели и
+view-projection — camera-relative render-space, как у PBR; палитры содержат
+только позу.
+
+- Первое появление id, отсутствие id в прошлом кадре и смена mesh/длины
+  палитры дают `previous = current`, то есть валидный нулевой object-vector.
+- Дубликаты id в одном кадре разрешены: все вхождения текущего кадра берут
+  одну и ту же запись прошлого кадра, а в кэш следующего кадра попадает
+  последнее по порядку входа вхождение. Итерация кэша — по `BTreeMap`,
+  поэтому диагностика детерминирована.
+- Пустой skinned-кадр очищает историю, как PBR очищает `prev_*_models`.
+- History buffer и velocity pipeline создаются только на первом непустом
+  кадре с `motion_vectors`; при отсутствии skinned-контента новых ресурсов
+  нет.
+
+Skinned velocity пишется в тот же `velocity`-узел и ту же цель, что PBR. В
+одном render pass сначала кодируются PBR-инстансы, затем skinned; PBR
+пишет `prev_uv - cur_uv` в UV-единицах, skinned использует ту же формулу и
+тот же `Equal` depth test. Новых full-screen целей нет. Skinned depth
+prepass пишется в общий `depth` после PBR depth; цветовой skinned-проход
+использует `Equal`/no-write.
+
 ### TAA
 
 - `TaaFrameInput::motion_vectors` пишется в `TaaUniform.size.z`.
@@ -107,24 +152,30 @@ alpha-test `discard` пишется `(0, 0, 0, 0)`.
 
 ```text
 sRGB: sky → scene → clouds → ships → [terrain] → shadow → [depth-prepass]
-      → pbr → [velocity] → [particles] → [taa] → [fxaa] → overlay
+      → pbr → [skinned] → [velocity] → [particles] → [taa] → [fxaa] → overlay
 
-HDR:  ... → shadow → [depth-prepass] → pbr → [velocity] → [particles]
-      → ssao → ssao-blur → bloom → tonemap → [taa] → [fxaa] → overlay
+HDR:  ... → shadow → [depth-prepass] → pbr → [skinned] → [velocity]
+      → [particles] → ssao → ssao-blur → bloom → tonemap → [taa] → [fxaa]
+      → overlay
 ```
 
-Квадратные скобки — opt-in. `velocity` читает `depth`, пишет `velocity`;
-`taa` читает `velocity` только когда узел присутствует. Дефолтные графы
-строятся той же функцией с обоими флагами `false`, поэтому состав узлов
-прежний.
+Квадратные скобки — opt-in. `depth-prepass` пишет PBR, затем skinned depth в
+общий attachment. `velocity` читает `depth`, пишет `velocity`; в одном pass
+сначала PBR, затем skinned. `taa` читает `velocity` только когда узел
+присутствует. Дефолтные графы строятся той же функцией с обоими флагами
+`false`, поэтому состав узлов прежний.
 
 ## 5. Проверка
 
 - `cargo test -p oncraft-wgpu-renderer --lib`: layout'ы `VelocityInstance`,
-  alpha-cutoff в `params.w`, sanitizer NaN/zero/предела.
+  `SkinnedVelocityInstance`, alpha-cutoff в `params.w`, sanitizer
+  NaN/zero/предела, история skinned motion (first frame, model-only,
+  palette-only, duplicate/missing id, sorted cache).
 - `cargo test -p oncraft-wgpu-renderer --test shader_validation`:
-  `velocity.wgsl` и `fs_depth` валидируются naga.
-- NOOP: `pbr`, `taa` и FXAA-пути продолжают строиться на NOOP-адаптере.
+  `velocity.wgsl`, `skinning_velocity.wgsl` и `fs_depth` валидируются naga.
+- NOOP: `skinning_noop` проверяет depth/velocity encode counters и отсутствие
+  работы/ресурсов на пустом skinned-кадре; `pbr`, `taa` и FXAA-пути
+  продолжают строиться на NOOP-адаптере.
 - `motion_gpu_probe` (Vulkan, `--ignored`, serial,
   `RUST_MIN_STACK=33554432`):
   - дефолтные опции побайтово равны `render_with_pbr`;
@@ -140,11 +191,16 @@ HDR:  ... → shadow → [depth-prepass] → pbr → [velocity] → [particles]
   - HDR non-black/blown-out сохраняются;
   - `gpu_pass_ms` содержит `depth-prepass` и `velocity`;
   - resize пересоздаёт velocity-цель.
+- `skinned_renderer_gpu_probe` (Vulkan, `--ignored`, `--nocapture`):
+  - анимированный BAR: первый кадр даёт валидный нулевой object-vector,
+    движение модели — ненулевые skinned velocity пиксели;
+  - depth prepass активен (`skinned_depth_prepass_active`);
+  - skinned velocity записан в общий target (`skinned_velocity_draw_count`).
 
 ## 6. Ограничения покрытия
 
-- **PBR-инстансы** — единственные писатели velocity. Движущиеся корабли в
-  space-проходе (`ships`) и тела/облака остаются на camera-only
+- **PBR-инстансы и GPU-skinned draws** — писатели velocity. Движущиеся
+  корабли в space-проходе (`ships`) и тела/облака остаются на camera-only
   репроекции и могут оставлять след ровно настолько, насколько их экранное
   движение отличается от камерного.
 - **Terrain/vegetation** не пишут velocity: они статичны в render space, и
@@ -152,10 +208,14 @@ HDR:  ... → shadow → [depth-prepass] → pbr → [velocity] → [particles]
   animation) след остаётся ограничен neighborhood clamp.
 - **Particles** — camera-only (документировано в RENDER-PARTICLES.md): их
   billboard-движение не попадает в velocity-канал.
-- История моделей хранится по индексу mesh-батча. Перестановка draw между
-  кадрами даст неверный вектор; для стабильных сцен (ships/props) это
-  выполняется.
-- Prepass пока покрывает только PBR. Terrain/vegetation prepass не включён:
+- PBR-история хранится по индексу mesh-батча; skinned-история — по
+  стабильному `SkinnedDraw::id`. Для PBR перестановка draw между кадрами даст
+  неверный вектор; для skinned перестановка безопасна, но дубликаты id
+  делят одну запись (см. выше).
+- Camera-relative rebase меняет модель/палитру в render-space. TAA сбрасывает
+  историю на rebase (floating-origin change), как и раньше; velocity-история
+  отдельно origin не корректирует.
+- Prepass покрывает PBR и skinned. Terrain/vegetation prepass не включён:
   их depth уже пишется своими проходами, а цветовые пайплайны остаются
   `LessEqual`.
 

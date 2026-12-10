@@ -138,8 +138,10 @@ attachment), затем меняет индексы; CPU-readback, RNG и тай
 ## 7. Ограничения (ghosting)
 
 - **Per-object motion vectors — opt-in.** Их можно включить через
-  `FrameOptions::motion_vectors`; PBR-инстансы пишут velocity, и TAA читает
-  `previous_uv = uv + velocity`. Это убирает след движущихся ships/props.
+  `FrameOptions::motion_vectors`; PBR-инстансы и GPU-skinned draws пишут
+  velocity в одну цель и один проход, и TAA читает
+  `previous_uv = uv + velocity`. Это убирает след движущихся ships/props и
+  анимированных скелетных мешей (model-only и palette-only движение).
   Без флага TAA остаётся camera-only, и движущиеся объекты оставляют след
   ровно настолько, насколько их экранное движение отличается от камерного.
   Terrain, vegetation, particles и space-проход `ships` пока не пишут
@@ -156,7 +158,7 @@ attachment), затем меняет индексы; CPU-readback, RNG и тай
 ## 8. Следующий шаг
 
 Расширить velocity-канал на terrain/vegetation/particles и использовать
-depth prepass для GPU culling/clustered lighting. После этого TAA можно
-поднять в HDR-срез до bloom, если перепривязать post-цепочку на ping-pong
-HDR-цель. Реализованный prepass/velocity описан в
-[RENDER-MOTION.md](RENDER-MOTION.md).
+depth prepass для GPU culling/clustered lighting. Skinned-меши уже покрыты
+обоими каналами. После этого TAA можно поднять в HDR-срез до bloom, если
+перепривязать post-цепочку на ping-pong HDR-цель. Реализованный
+prepass/velocity описан в [RENDER-MOTION.md](RENDER-MOTION.md).

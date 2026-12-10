@@ -71,6 +71,7 @@ fn skinned_frame(mesh: &SkinnedMesh, palette: Vec<Mat4>) -> SkinnedFrame {
         },
         vec![mesh.clone()],
         vec![SkinnedDraw::new(
+            "bar",
             SkinnedMeshHandle::new(0),
             Mat4::from_scale(Vec3::splat(1.15)),
             Material::new([0.85, 0.35, 0.12, 1.0], 0.0, 0.45, [0.0; 3]),
@@ -148,7 +149,7 @@ fn render(
             ..Default::default()
         });
     }
-    renderer.encode(&mut encoder, &color_view, &depth_view, false);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, false);
 
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("oncraft-skinning-probe-readback"),

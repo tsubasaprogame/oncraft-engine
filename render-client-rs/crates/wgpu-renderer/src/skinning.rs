@@ -34,6 +34,25 @@
 //! same map for direct-sun visibility. With shadows disabled, or when the
 //! renderer has no active shared CSM, the original unshadowed pipeline and
 //! colour arithmetic are used unchanged.
+//!
+//! ## Temporal and prepass integration
+//!
+//! When [`crate::FrameOptions::depth_prepass`] is enabled, [`SkinningRenderer`]
+//! also provides a depth-only alpha-tested pipeline (`fs_depth`). The renderer
+//! encodes it into the same depth attachment immediately after the PBR prepass;
+//! the colour pass then runs `Equal` without depth writes.
+//!
+//! When [`crate::FrameOptions::motion_vectors`] is enabled, skinned draws write
+//! into the existing velocity target inside the same motion-vector pass as the
+//! PBR instances. The previous frame is cached per [`SkinnedDraw::id`] in a
+//! [`BTreeMap`], together with the previous model and bone palette. The
+//! velocity shader recomputes both the current and the previous skinned vertex
+//! position, so model-only, palette-only and combined motion all produce the
+//! correct camera-relative vector. A draw that appears for the first time, has
+//! no cached id, or reuses an id with a different mesh/palette length gets
+//! `previous = current`, which yields a zero object velocity.
+
+use std::collections::BTreeMap;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
@@ -353,8 +372,15 @@ impl SkinnedMeshHandle {
 
 /// One draw of a skinned mesh. The palette is the complete bone palette for
 /// this draw, in joint-index order.
+///
+/// `id` is the stable temporal identity used by the previous-frame motion
+/// cache. It is supplied by the caller (the native protocol converter uses
+/// `RenderSkinnedEntity::id`). Ids only need to be unique within the frames the
+/// renderer compares; duplicates are handled deterministically, see
+/// [`SkinnedMotionHistory`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkinnedDraw {
+    pub id: String,
     pub mesh: SkinnedMeshHandle,
     pub model: Mat4,
     pub material: Material,
@@ -363,12 +389,14 @@ pub struct SkinnedDraw {
 
 impl SkinnedDraw {
     pub fn new(
+        id: impl Into<String>,
         mesh: SkinnedMeshHandle,
         model: Mat4,
         material: Material,
         bone_palette: Vec<Mat4>,
     ) -> Self {
         Self {
+            id: id.into(),
             mesh,
             model,
             material,
@@ -485,6 +513,103 @@ impl SkinnedFrame {
             }
         }
         Ok(())
+    }
+}
+
+/// Opt-in temporal/prepass work for one prepared skinned frame.
+///
+/// Both flags default to `false`, so the original forward-only path allocates
+/// no velocity history GPU resources and leaves the colour pipeline writing
+/// depth with `LessEqual`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkinningFrameOptions {
+    /// Build/use the depth-only skinned prepass. The renderer encodes it after
+    /// the PBR prepass into the same depth attachment.
+    pub depth_prepass: bool,
+    /// Build the previous-frame cache and upload skinned velocity instances.
+    pub motion_vectors: bool,
+}
+
+/// Previous model/palette for one draw, in the same camera-relative render
+/// space as the current draw.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SkinnedVelocitySample {
+    pub previous_model: Mat4,
+    pub previous_palette: Vec<Mat4>,
+}
+
+#[derive(Clone, Debug)]
+struct SkinnedHistoryEntry {
+    mesh: SkinnedMeshHandle,
+    model: Mat4,
+    bone_palette: Vec<Mat4>,
+}
+
+/// Deterministic previous-frame cache keyed by [`SkinnedDraw::id`].
+///
+/// * The cache is rebuilt from the current frame's draws on every
+///   [`SkinningRenderer::prepare`] call, so it always describes exactly the
+///   previous frame and never grows for vanished ids.
+/// * Draws are processed in input order. A first appearance, an id absent from
+///   the previous frame, or an id whose mesh/palette length changed gets
+///   `previous = current` (zero object velocity).
+/// * A duplicate id within one frame is legal. Every occurrence in the current
+///   frame samples the same previous entry; the last occurrence in input order
+///   becomes next frame's previous entry. The cache itself is a [`BTreeMap`],
+///   so iteration and diagnostics are deterministically sorted by id.
+#[derive(Debug, Default)]
+pub(crate) struct SkinnedMotionHistory {
+    previous: BTreeMap<String, SkinnedHistoryEntry>,
+}
+
+impl SkinnedMotionHistory {
+    /// Sample the previous state for every draw (input order) and then replace
+    /// the cache with this frame's draws.
+    pub(crate) fn sample(&mut self, draws: &[SkinnedDraw]) -> Vec<SkinnedVelocitySample> {
+        let samples = draws
+            .iter()
+            .map(|draw| match self.previous.get(&draw.id) {
+                Some(previous)
+                    if previous.mesh == draw.mesh
+                        && previous.bone_palette.len() == draw.bone_palette.len() =>
+                {
+                    SkinnedVelocitySample {
+                        previous_model: previous.model,
+                        previous_palette: previous.bone_palette.clone(),
+                    }
+                }
+                _ => SkinnedVelocitySample {
+                    previous_model: draw.model,
+                    previous_palette: draw.bone_palette.clone(),
+                },
+            })
+            .collect();
+        self.previous.clear();
+        for draw in draws {
+            self.previous.insert(
+                draw.id.clone(),
+                SkinnedHistoryEntry {
+                    mesh: draw.mesh,
+                    model: draw.model,
+                    bone_palette: draw.bone_palette.clone(),
+                },
+            );
+        }
+        samples
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.previous.clear();
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.previous.len()
+    }
+
+    /// Cached ids in deterministic `BTreeMap` order. Diagnostics/tests only.
+    #[cfg(test)]
+    pub(crate) fn ids(&self) -> Vec<&str> {
+        self.previous.keys().map(String::as_str).collect()
     }
 }
 
@@ -685,6 +810,57 @@ impl SkinnedInstance {
     }
 }
 
+/// Uniform for the skinned velocity pass: the current and previous jittered
+/// camera-relative view-projections, exactly like the PBR velocity uniform.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct SkinningVelocityUniform {
+    current_view_proj: [[f32; 4]; 4],
+    previous_view_proj: [[f32; 4]; 4],
+}
+
+/// One compact instance for the skinned velocity pass. It packs the current
+/// and previous models plus the two palette offsets into a single vertex
+/// buffer, so the shader stays within the 16 vertex-attribute limit shared with
+/// the skinned vertex layout.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct SkinnedVelocityInstance {
+    pub current_model: [[f32; 4]; 4],
+    pub previous_model: [[f32; 4]; 4],
+    /// `x` = base-colour alpha, `y` = alpha cutoff, `z`/`w` unused.
+    pub alpha: [f32; 4],
+    /// `x` = current palette offset, `y` = previous palette offset,
+    /// `z` = joint count, `w` unused.
+    pub skin: [u32; 4],
+}
+
+pub const SKINNED_VELOCITY_INSTANCE_BYTES: usize = std::mem::size_of::<SkinnedVelocityInstance>();
+
+impl SkinnedVelocityInstance {
+    pub fn new(
+        current_model: Mat4,
+        previous_model: Mat4,
+        base_alpha: f32,
+        alpha_cutoff: f32,
+        current_palette_offset: u32,
+        previous_palette_offset: u32,
+        joint_count: u32,
+    ) -> Self {
+        Self {
+            current_model: current_model.to_cols_array_2d(),
+            previous_model: previous_model.to_cols_array_2d(),
+            alpha: [base_alpha, alpha_cutoff, 0.0, 0.0],
+            skin: [
+                current_palette_offset,
+                previous_palette_offset,
+                joint_count,
+                0,
+            ],
+        }
+    }
+}
+
 /// Pod mirror of a [`Mat4`] for the storage-buffer upload (`glam` does not
 /// enable `bytemuck` in this workspace).
 #[repr(C)]
@@ -807,6 +983,80 @@ fn skinned_instance_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
+const SKINNED_VELOCITY_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
+    // current model columns
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 0,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 32,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 8,
+    },
+    // previous model columns
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 9,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 80,
+        shader_location: 10,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 96,
+        shader_location: 11,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 112,
+        shader_location: 12,
+    },
+    // base alpha / cutoff
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 128,
+        shader_location: 13,
+    },
+    // current/previous palette offsets
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint32x4,
+        offset: 144,
+        shader_location: 14,
+    },
+];
+
+fn skinned_velocity_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: SKINNED_VELOCITY_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &SKINNED_VELOCITY_INSTANCE_ATTRIBUTES,
+    }
+}
+
+/// Depth behaviour for a skinned colour pipeline. Mirrors the PBR variants: a
+/// prepass owns the depth write and the colour pass runs `Equal` without
+/// writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SkinningDepthMode {
+    Write,
+    EqualNoWrite,
+}
+
 fn create_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -814,9 +1064,63 @@ fn create_pipeline(
     color_format: wgpu::TextureFormat,
     label: &str,
     fragment_entry: &str,
+    depth_mode: SkinningDepthMode,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[
+                Some(skinned_vertex_layout()),
+                Some(skinned_instance_layout()),
+            ],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(depth_mode == SkinningDepthMode::Write),
+            depth_compare: Some(match depth_mode {
+                SkinningDepthMode::Write => wgpu::CompareFunction::LessEqual,
+                SkinningDepthMode::EqualNoWrite => wgpu::CompareFunction::Equal,
+            }),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fragment_entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// Depth-only skinned prepass pipeline. It shares the colour vertex shader (and
+/// therefore the exact same skinned clip positions) and uses the `fs_depth`
+/// alpha-test entry, so alpha-tested silhouettes cut identically.
+fn create_depth_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-skinning-depth-prepass-pipeline"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
@@ -844,13 +1148,9 @@ fn create_pipeline(
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some(fragment_entry),
+            entry_point: Some("fs_depth"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: color_format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &[],
         }),
         multiview_mask: None,
         cache: None,
@@ -975,8 +1275,19 @@ pub struct SkinningRenderer {
     shadow_cascade_layout: Option<wgpu::BindGroupLayout>,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
+    /// `Equal`/no-write colour variants used after the skinned depth prepass.
+    /// Created on the first non-empty frame that opts into the prepass.
+    equal_pipeline: Option<wgpu::RenderPipeline>,
+    hdr_equal_pipeline: Option<wgpu::RenderPipeline>,
+    /// Depth-only alpha-tested prepass pipeline, created with the variants
+    /// above.
+    depth_pipeline: Option<wgpu::RenderPipeline>,
     shadow_pipeline: Option<wgpu::RenderPipeline>,
     shadow_hdr_pipeline: Option<wgpu::RenderPipeline>,
+    /// `Equal`/no-write shadow-receiver variants used when a skinned prepass
+    /// and an active shared CSM are combined. Created lazily with the prepass.
+    shadow_equal_pipeline: Option<wgpu::RenderPipeline>,
+    shadow_hdr_equal_pipeline: Option<wgpu::RenderPipeline>,
     shadow_caster_pipeline: Option<wgpu::RenderPipeline>,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
@@ -987,6 +1298,16 @@ pub struct SkinningRenderer {
     /// Last prepared frame opted into an active shared CSM. Only then does the
     /// caster encode into the map and the colour pass use `shadow_pipeline`.
     shadow_active: bool,
+    /// Deterministic previous-frame model/palette cache keyed by draw id.
+    history: SkinnedMotionHistory,
+    /// Lazily created only when a non-empty frame requests motion vectors.
+    velocity_layout: Option<wgpu::BindGroupLayout>,
+    velocity_pipeline: Option<wgpu::RenderPipeline>,
+    velocity_bind_group: Option<wgpu::BindGroup>,
+    velocity_uniform: Option<wgpu::Buffer>,
+    velocity_instance_buffer: Option<wgpu::Buffer>,
+    velocity_instance_capacity: usize,
+    velocity_prepared: bool,
 }
 
 impl SkinningRenderer {
@@ -1098,6 +1419,7 @@ impl SkinningRenderer {
             color_format,
             "oncraft-skinning-pipeline",
             "fs_main",
+            SkinningDepthMode::Write,
         );
         let hdr_pipeline = create_pipeline(
             device,
@@ -1106,6 +1428,7 @@ impl SkinningRenderer {
             hdr_color_format,
             "oncraft-skinning-hdr-pipeline",
             "fs_main",
+            SkinningDepthMode::Write,
         );
 
         let instance_capacity = 64;
@@ -1126,8 +1449,13 @@ impl SkinningRenderer {
             shadow_cascade_layout: None,
             pipeline,
             hdr_pipeline,
+            equal_pipeline: None,
+            hdr_equal_pipeline: None,
+            depth_pipeline: None,
             shadow_pipeline: None,
             shadow_hdr_pipeline: None,
+            shadow_equal_pipeline: None,
+            shadow_hdr_equal_pipeline: None,
             shadow_caster_pipeline: None,
             instance_buffer,
             instance_capacity,
@@ -1136,6 +1464,14 @@ impl SkinningRenderer {
             draw_count: 0,
             palette_joint_count: 0,
             shadow_active: false,
+            history: SkinnedMotionHistory::default(),
+            velocity_layout: None,
+            velocity_pipeline: None,
+            velocity_bind_group: None,
+            velocity_uniform: None,
+            velocity_instance_buffer: None,
+            velocity_instance_capacity: 0,
+            velocity_prepared: false,
         }
     }
 
@@ -1154,7 +1490,8 @@ impl SkinningRenderer {
     }
 
     /// Validate, upload and prepare one frame. An empty frame clears the
-    /// prepared list and leaves the GPU resources alone.
+    /// prepared list and the previous-frame motion cache, and leaves the
+    /// persistent GPU resources alone.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -1167,11 +1504,6 @@ impl SkinningRenderer {
     }
 
     /// Prepare a frame that may receive the renderer's shared CSM.
-    ///
-    /// `csm` is the same frame PBR/terrain/vegetation use. Casting and sampling
-    /// only become active for a non-empty frame with `shadows` enabled and an
-    /// enabled CSM; every other combination writes the original 128-byte
-    /// uniform and keeps the unshadowed pipelines.
     pub fn prepare_with_shadow(
         &mut self,
         device: &wgpu::Device,
@@ -1181,14 +1513,58 @@ impl SkinningRenderer {
         frame: &SkinnedFrame,
         csm: Option<&CsmFrame>,
     ) -> Result<(), SkinningError> {
+        self.prepare_with_shadow_and_options(
+            device,
+            queue,
+            view_proj,
+            view_proj,
+            eye,
+            frame,
+            csm,
+            SkinningFrameOptions::default(),
+        )
+    }
+
+    /// Prepare a frame that may receive the renderer's shared CSM and opt into
+    /// the skinned depth prepass / motion-vector history.
+    ///
+    /// `view_proj` and `previous_view_proj` are the same current/previous
+    /// jittered camera-relative matrices PBR and TAA use. `csm` is the same
+    /// frame PBR/terrain/vegetation use. Casting and sampling only become active
+    /// for a non-empty frame with `shadows` enabled and an enabled CSM; every
+    /// other combination writes the original 128-byte uniform and keeps the
+    /// unshadowed pipelines.
+    ///
+    /// The previous-frame cache is rebuilt on every call, even when
+    /// `options.motion_vectors` is off, so enabling motion vectors later starts
+    /// from the real previous pose rather than an older cached frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_with_shadow_and_options(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        previous_view_proj: Mat4,
+        eye: Vec3,
+        frame: &SkinnedFrame,
+        csm: Option<&CsmFrame>,
+        options: SkinningFrameOptions,
+    ) -> Result<(), SkinningError> {
         frame.validate()?;
         self.meshes.clear();
         self.prepared.clear();
         self.draw_count = 0;
         self.palette_joint_count = 0;
         self.shadow_active = false;
+        self.velocity_prepared = false;
         if frame.is_empty() {
+            // PBR drops its previous models on an empty frame, making the next
+            // appearance start with zero object velocity. Match that rule.
+            self.history.clear();
             return Ok(());
+        }
+        if options.depth_prepass {
+            self.ensure_prepass_pipelines(device);
         }
 
         let use_shadows = frame.shadows
@@ -1214,6 +1590,7 @@ impl SkinningRenderer {
             ));
         }
 
+        let samples = self.history.sample(&frame.draws);
         let mut palette =
             Vec::with_capacity(frame.draws.iter().map(|draw| draw.bone_palette.len()).sum());
         let mut instances = Vec::with_capacity(frame.draws.len());
@@ -1231,26 +1608,75 @@ impl SkinningRenderer {
                 index_count: mesh.indices.len() as u32,
             });
         }
+        let current_palette_joints = palette.len() as u32;
+
+        let mut velocity_instances = Vec::new();
+        if options.motion_vectors {
+            velocity_instances.reserve(frame.draws.len());
+            // Append the previous palettes after every current palette. The
+            // absolute offsets are stable for this frame and let the velocity
+            // shader bind the same storage buffer twice.
+            for (index, (draw, sample)) in frame.draws.iter().zip(&samples).enumerate() {
+                let previous_offset = palette.len() as u32;
+                palette.extend(
+                    sample
+                        .previous_palette
+                        .iter()
+                        .copied()
+                        .map(GpuBoneMatrix::from),
+                );
+                let current_offset = instances[index].skin[0];
+                let material = draw.material.uniform();
+                velocity_instances.push(SkinnedVelocityInstance::new(
+                    draw.model,
+                    sample.previous_model,
+                    material.base_color[3],
+                    material.params[3],
+                    current_offset,
+                    previous_offset,
+                    draw.bone_palette.len() as u32,
+                ));
+            }
+        }
 
         self.ensure_palette_capacity(device, palette.len());
         queue.write_buffer(&self.palette_buffer, 0, bytemuck::cast_slice(&palette));
         self.ensure_instance_capacity(device, instances.len());
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
 
+        if options.motion_vectors {
+            self.ensure_velocity_resources(device);
+            if let Some(buffer) = &self.velocity_uniform {
+                let velocity = SkinningVelocityUniform {
+                    current_view_proj: view_proj.to_cols_array_2d(),
+                    previous_view_proj: previous_view_proj.to_cols_array_2d(),
+                };
+                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&velocity));
+            }
+            self.ensure_velocity_instance_capacity(device, velocity_instances.len());
+            if let Some(buffer) = &self.velocity_instance_buffer {
+                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&velocity_instances));
+            }
+            self.velocity_prepared = true;
+        }
+
         self.draw_count = instances.len() as u32;
-        self.palette_joint_count = palette.len() as u32;
+        self.palette_joint_count = current_palette_joints;
         Ok(())
     }
 
     /// Encode the prepared draws. The colour and depth attachments are loaded
     /// and stored; callers own clearing. `hdr` selects the `Rgba16Float`
-    /// pipeline built in [`Self::new`].
+    /// pipeline built in [`Self::new`]. With `depth_prepass` set, the colour
+    /// pass uses the `Equal`/no-write variants because
+    /// [`Self::encode_depth_prepass`] already wrote this geometry's depth.
     pub fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
         hdr: bool,
+        depth_prepass: bool,
     ) {
         if self.draw_count == 0 {
             return;
@@ -1279,10 +1705,17 @@ impl SkinningRenderer {
         let shadowed = self
             .shadow_active
             .then(|| {
-                let pipeline = if hdr {
-                    self.shadow_hdr_pipeline.as_ref()
-                } else {
-                    self.shadow_pipeline.as_ref()
+                let pipeline = match (hdr, depth_prepass) {
+                    (false, true) => self
+                        .shadow_equal_pipeline
+                        .as_ref()
+                        .or(self.shadow_pipeline.as_ref()),
+                    (true, true) => self
+                        .shadow_hdr_equal_pipeline
+                        .as_ref()
+                        .or(self.shadow_hdr_pipeline.as_ref()),
+                    (false, false) => self.shadow_pipeline.as_ref(),
+                    (true, false) => self.shadow_hdr_pipeline.as_ref(),
                 };
                 let bind_group = self.shadow_frame_bind_group.as_ref();
                 pipeline.zip(bind_group)
@@ -1290,14 +1723,23 @@ impl SkinningRenderer {
             .flatten();
         let (pipeline, bind_group) = match shadowed {
             Some(pair) => pair,
-            None => (
-                if hdr {
+            None => {
+                let equal = if depth_prepass {
+                    if hdr {
+                        self.hdr_equal_pipeline.as_ref()
+                    } else {
+                        self.equal_pipeline.as_ref()
+                    }
+                } else {
+                    None
+                };
+                let pipeline = equal.unwrap_or(if hdr {
                     &self.hdr_pipeline
                 } else {
                     &self.pipeline
-                },
-                &self.frame_bind_group,
-            ),
+                });
+                (pipeline, &self.frame_bind_group)
+            }
         };
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
@@ -1349,9 +1791,114 @@ impl SkinningRenderer {
         }
     }
 
+    /// Encode the opt-in depth-only skinned prepass into the existing depth
+    /// attachment. The renderer calls this immediately after the PBR prepass,
+    /// so both families share one depth buffer. It is a no-op when the last
+    /// frame was empty or did not opt into the prepass.
+    pub fn encode_depth_prepass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        depth_view: &wgpu::TextureView,
+    ) {
+        let Some(pipeline) = self.depth_pipeline.as_ref() else {
+            return;
+        };
+        if self.draw_count == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-depth-prepass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        self.draw_prepared(&mut pass);
+    }
+
+    /// Draw the prepared skinned motion vectors into an already-open velocity
+    /// pass. The caller binds the target and clears it once, then calls the PBR
+    /// velocity encoder and this method in the same pass. The pipeline uses
+    /// `depth_compare = Equal` without depth writes, matching PBR.
+    pub fn encode_velocity_into(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.velocity_prepared || self.draw_count == 0 {
+            return;
+        }
+        let (Some(pipeline), Some(bind_group), Some(instances)) = (
+            self.velocity_pipeline.as_ref(),
+            self.velocity_bind_group.as_ref(),
+            self.velocity_instance_buffer.as_ref(),
+        ) else {
+            return;
+        };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        for draw in &self.prepared {
+            let mesh = &self.meshes[draw.mesh_index];
+            let start = draw.instance_index as u64 * SKINNED_VELOCITY_INSTANCE_BYTES as u64;
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                instances.slice(start..start + SKINNED_VELOCITY_INSTANCE_BYTES as u64),
+            );
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..draw.index_count, 0, 0..1);
+        }
+    }
+
+    fn draw_prepared(&self, pass: &mut wgpu::RenderPass<'_>) {
+        for draw in &self.prepared {
+            let mesh = &self.meshes[draw.mesh_index];
+            let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                self.instance_buffer
+                    .slice(start..start + SKINNED_INSTANCE_BYTES as u64),
+            );
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..draw.index_count, 0, 0..1);
+        }
+    }
+
     /// Draws prepared by the last [`Self::prepare`] call.
     pub fn draw_count(&self) -> u32 {
         self.draw_count
+    }
+
+    /// Whether the last prepared skinned frame has a depth prepass pipeline and
+    /// will encode depth in [`Self::encode_depth_prepass`].
+    pub fn depth_prepass_active(&self) -> bool {
+        self.depth_pipeline.is_some() && self.draw_count > 0
+    }
+
+    /// Whether the last prepared skinned frame uploaded motion-vector history
+    /// and will encode into the shared velocity pass.
+    pub fn velocity_prepared(&self) -> bool {
+        self.velocity_prepared
+    }
+
+    /// Skinned draws encoded into the shared velocity pass. Zero when motion
+    /// vectors are off or the frame is empty.
+    pub fn velocity_draw_count(&self) -> u32 {
+        if self.velocity_prepared {
+            self.draw_count
+        } else {
+            0
+        }
+    }
+
+    /// Entries in the deterministic previous-frame motion cache.
+    pub fn motion_history_len(&self) -> usize {
+        self.history.len()
     }
 
     /// Skinned casters the last prepared frame contributed to the shared CSM.
@@ -1403,7 +1950,12 @@ impl SkinningRenderer {
                 &sampler,
             ));
         }
-        if self.shadow_pipeline.is_none() || self.shadow_hdr_pipeline.is_none() {
+        let needs_prepass_shadow = self.depth_pipeline.is_some()
+            && (self.shadow_equal_pipeline.is_none() || self.shadow_hdr_equal_pipeline.is_none());
+        if self.shadow_pipeline.is_none()
+            || self.shadow_hdr_pipeline.is_none()
+            || needs_prepass_shadow
+        {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("oncraft-skinning-shadow-layout"),
                 bind_group_layouts: &[Some(&self.shadow_frame_bind_group_layout)],
@@ -1421,6 +1973,7 @@ impl SkinningRenderer {
                     self.color_format,
                     "oncraft-skinning-shadow-pipeline",
                     "fs_main_shadow",
+                    SkinningDepthMode::Write,
                 ));
             }
             if self.shadow_hdr_pipeline.is_none() {
@@ -1431,7 +1984,32 @@ impl SkinningRenderer {
                     self.hdr_color_format,
                     "oncraft-skinning-shadow-hdr-pipeline",
                     "fs_main_shadow",
+                    SkinningDepthMode::Write,
                 ));
+            }
+            if self.depth_pipeline.is_some() {
+                if self.shadow_equal_pipeline.is_none() {
+                    self.shadow_equal_pipeline = Some(create_pipeline(
+                        device,
+                        &shader,
+                        &layout,
+                        self.color_format,
+                        "oncraft-skinning-shadow-prepass-pipeline",
+                        "fs_main_shadow",
+                        SkinningDepthMode::EqualNoWrite,
+                    ));
+                }
+                if self.shadow_hdr_equal_pipeline.is_none() {
+                    self.shadow_hdr_equal_pipeline = Some(create_pipeline(
+                        device,
+                        &shader,
+                        &layout,
+                        self.hdr_color_format,
+                        "oncraft-skinning-shadow-hdr-prepass-pipeline",
+                        "fs_main_shadow",
+                        SkinningDepthMode::EqualNoWrite,
+                    ));
+                }
             }
         }
         if self.shadow_caster_pipeline.is_none() {
@@ -1450,6 +2028,161 @@ impl SkinningRenderer {
         true
     }
 
+    /// Build the depth-only prepass and `Equal`/no-write colour pipelines on
+    /// the first non-empty frame that opts into the prepass. The original
+    /// write-depth pipelines stay untouched and remain the default.
+    fn ensure_prepass_pipelines(&mut self, device: &wgpu::Device) {
+        if self.depth_pipeline.is_some()
+            && self.equal_pipeline.is_some()
+            && self.hdr_equal_pipeline.is_some()
+        {
+            return;
+        }
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-skinning-prepass-layout"),
+            bind_group_layouts: &[Some(&self.frame_bind_group_layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-skinning-prepass-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/skinning.wgsl").into()),
+        });
+        if self.equal_pipeline.is_none() {
+            self.equal_pipeline = Some(create_pipeline(
+                device,
+                &shader,
+                &layout,
+                self.color_format,
+                "oncraft-skinning-prepass-pipeline",
+                "fs_main",
+                SkinningDepthMode::EqualNoWrite,
+            ));
+        }
+        if self.hdr_equal_pipeline.is_none() {
+            self.hdr_equal_pipeline = Some(create_pipeline(
+                device,
+                &shader,
+                &layout,
+                self.hdr_color_format,
+                "oncraft-skinning-hdr-prepass-pipeline",
+                "fs_main",
+                SkinningDepthMode::EqualNoWrite,
+            ));
+        }
+        if self.depth_pipeline.is_none() {
+            self.depth_pipeline = Some(create_depth_pipeline(device, &shader, &layout));
+        }
+    }
+
+    /// Build the skinned velocity pipeline, bind group and instance buffer on
+    /// the first non-empty frame that requests motion vectors. The bind group
+    /// refers to the same palette storage buffer twice: current palettes are
+    /// appended before previous palettes, and each draw carries absolute
+    /// offsets for both ranges.
+    fn ensure_velocity_resources(&mut self, device: &wgpu::Device) {
+        if self.velocity_layout.is_none() {
+            self.velocity_layout = Some(create_velocity_bind_group_layout(device));
+        }
+        if self.velocity_pipeline.is_none() {
+            let layout = self
+                .velocity_layout
+                .as_ref()
+                .expect("velocity layout was created above");
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-skinning-velocity-layout"),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("oncraft-skinning-velocity-shader"),
+                source: wgpu::ShaderSource::Wgsl(
+                    include_str!("shaders/skinning_velocity.wgsl").into(),
+                ),
+            });
+            self.velocity_pipeline = Some(device.create_render_pipeline(
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("oncraft-skinning-velocity-pipeline"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_main"),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        buffers: &[
+                            Some(skinned_vertex_layout()),
+                            Some(skinned_velocity_instance_layout()),
+                        ],
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        strip_index_format: None,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: Some(wgpu::Face::Back),
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::Equal),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_main"),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba16Float,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ));
+        }
+        if self.velocity_bind_group.is_none() {
+            if self.velocity_uniform.is_none() {
+                self.velocity_uniform = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("oncraft-skinning-velocity-uniform"),
+                    size: std::mem::size_of::<SkinningVelocityUniform>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            if let (Some(layout), Some(uniform)) = (
+                self.velocity_layout.as_ref(),
+                self.velocity_uniform.as_ref(),
+            ) {
+                self.velocity_bind_group = Some(create_velocity_bind_group(
+                    device,
+                    layout,
+                    uniform,
+                    &self.palette_buffer,
+                ));
+            }
+        }
+        if self.velocity_instance_buffer.is_none() {
+            self.velocity_instance_capacity = 64;
+            self.velocity_instance_buffer = Some(create_velocity_instance_buffer(
+                device,
+                self.velocity_instance_capacity,
+            ));
+        }
+    }
+
+    fn ensure_velocity_instance_capacity(&mut self, device: &wgpu::Device, needed: usize) {
+        if needed <= self.velocity_instance_capacity && self.velocity_instance_buffer.is_some() {
+            return;
+        }
+        self.velocity_instance_capacity = needed.next_power_of_two().max(64);
+        self.velocity_instance_buffer = Some(create_velocity_instance_buffer(
+            device,
+            self.velocity_instance_capacity,
+        ));
+    }
+
     fn ensure_palette_capacity(&mut self, device: &wgpu::Device, needed: usize) {
         if needed <= self.palette_capacity {
             return;
@@ -1462,6 +2195,18 @@ impl SkinningRenderer {
             &self.frame_uniform,
             &self.palette_buffer,
         );
+        if let (Some(layout), Some(uniform), Some(_)) = (
+            &self.velocity_layout,
+            &self.velocity_uniform,
+            &self.velocity_bind_group,
+        ) {
+            self.velocity_bind_group = Some(create_velocity_bind_group(
+                device,
+                layout,
+                uniform,
+                &self.palette_buffer,
+            ));
+        }
         if let (Some(view), Some(sampler)) = (&self.shadow_view, &self.shadow_sampler) {
             self.shadow_frame_bind_group = Some(create_shadow_frame_bind_group(
                 device,
@@ -1498,6 +2243,81 @@ fn create_instance_buffer(device: &wgpu::Device, instances: usize) -> wgpu::Buff
         size: (instances.max(1) * SKINNED_INSTANCE_BYTES) as u64,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
+    })
+}
+
+fn create_velocity_instance_buffer(device: &wgpu::Device, instances: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-velocity-instances"),
+        size: (instances.max(1) * SKINNED_VELOCITY_INSTANCE_BYTES) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Group 0 for the skinned velocity shader: one frame uniform plus the palette
+/// storage bound twice (current and previous ranges of the same buffer).
+fn create_velocity_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("oncraft-skinning-velocity-bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    })
+}
+
+fn create_velocity_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    palette_buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-skinning-velocity-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: palette_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: palette_buffer.as_entire_binding(),
+            },
+        ],
     })
 }
 
@@ -1654,3 +2474,135 @@ impl std::fmt::Display for SkinningError {
 }
 
 impl std::error::Error for SkinningError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draw(id: &str, mesh: u32, model: Mat4, palette: Vec<Mat4>) -> SkinnedDraw {
+        SkinnedDraw::new(
+            id,
+            SkinnedMeshHandle::new(mesh),
+            model,
+            Material::default(),
+            palette,
+        )
+    }
+
+    #[test]
+    fn first_frame_and_missing_ids_start_with_zero_object_velocity() {
+        let mut history = SkinnedMotionHistory::default();
+        let model = Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0));
+        let palette = vec![Mat4::IDENTITY, Mat4::from_rotation_z(0.3)];
+        let first = history.sample(&[draw("a", 0, model, palette.clone())]);
+        assert_eq!(model, first[0].previous_model);
+        assert_eq!(palette, first[0].previous_palette);
+        assert_eq!(vec!["a"], history.ids());
+
+        // The next frame only knows "b": it is a first appearance again.
+        let other_model = Mat4::from_translation(Vec3::new(-4.0, 0.0, 0.0));
+        let other_palette = vec![Mat4::IDENTITY, Mat4::IDENTITY];
+        let second = history.sample(&[draw("b", 0, other_model, other_palette.clone())]);
+        assert_eq!(other_model, second[0].previous_model);
+        assert_eq!(other_palette, second[0].previous_palette);
+        assert_eq!(vec!["b"], history.ids(), "vanished ids must be dropped");
+    }
+
+    #[test]
+    fn model_only_movement_reuses_the_previous_model_and_palette() {
+        let mut history = SkinnedMotionHistory::default();
+        let palette = vec![Mat4::IDENTITY, Mat4::from_rotation_x(0.2)];
+        let first_model = Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0));
+        history.sample(&[draw("a", 0, first_model, palette.clone())]);
+
+        let current_model = Mat4::from_translation(Vec3::new(0.5, 0.0, 0.0));
+        let sample = history.sample(&[draw("a", 0, current_model, palette.clone())]);
+        assert_eq!(first_model, sample[0].previous_model);
+        assert_eq!(palette, sample[0].previous_palette);
+    }
+
+    #[test]
+    fn palette_only_movement_reuses_the_previous_palette() {
+        let mut history = SkinnedMotionHistory::default();
+        let model = Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        let first_palette = vec![Mat4::IDENTITY, Mat4::IDENTITY];
+        history.sample(&[draw("a", 0, model, first_palette.clone())]);
+
+        let current_palette = vec![Mat4::IDENTITY, Mat4::from_rotation_z(0.7)];
+        let sample = history.sample(&[draw("a", 0, model, current_palette.clone())]);
+        assert_eq!(model, sample[0].previous_model, "model did not move");
+        assert_eq!(first_palette, sample[0].previous_palette);
+    }
+
+    #[test]
+    fn duplicate_ids_use_one_history_entry_and_last_input_wins() {
+        let mut history = SkinnedMotionHistory::default();
+        let first = draw(
+            "dup",
+            0,
+            Mat4::from_translation(Vec3::X),
+            vec![Mat4::IDENTITY],
+        );
+        let second = draw(
+            "dup",
+            0,
+            Mat4::from_translation(Vec3::Y),
+            vec![Mat4::IDENTITY],
+        );
+        let samples = history.sample(&[first.clone(), second.clone()]);
+        // First frame: every duplicate starts at its own current pose.
+        assert_eq!(first.model, samples[0].previous_model);
+        assert_eq!(second.model, samples[1].previous_model);
+        assert_eq!(1, history.len(), "duplicates share one id entry");
+
+        // Next frame: both occurrences sample the last input of the previous
+        // frame, not whichever duplicate happened to be processed first.
+        let current = draw(
+            "dup",
+            0,
+            Mat4::from_translation(Vec3::Z),
+            vec![Mat4::IDENTITY],
+        );
+        let samples = history.sample(&[current.clone(), current]);
+        assert_eq!(second.model, samples[0].previous_model);
+        assert_eq!(second.model, samples[1].previous_model);
+        assert_eq!(vec!["dup"], history.ids());
+    }
+
+    #[test]
+    fn changed_mesh_or_palette_length_falls_back_to_current() {
+        let mut history = SkinnedMotionHistory::default();
+        let model = Mat4::from_translation(Vec3::X);
+        history.sample(&[
+            draw("a", 0, model, vec![Mat4::IDENTITY, Mat4::IDENTITY]),
+            draw("b", 0, model, vec![Mat4::IDENTITY, Mat4::IDENTITY]),
+        ]);
+
+        let palette = vec![Mat4::IDENTITY, Mat4::IDENTITY, Mat4::IDENTITY];
+        let samples = history.sample(&[
+            // Same id, different mesh: cannot reuse the previous palette.
+            draw("a", 1, model, palette.clone()),
+            // Same id/mesh, different joint count: also falls back.
+            draw("b", 0, model, palette.clone()),
+        ]);
+        assert_eq!(model, samples[0].previous_model);
+        assert_eq!(palette, samples[0].previous_palette);
+        assert_eq!(model, samples[1].previous_model);
+        assert_eq!(palette, samples[1].previous_palette);
+    }
+
+    #[test]
+    fn cache_ids_are_sorted_and_cleared_deterministically() {
+        let mut history = SkinnedMotionHistory::default();
+        history.sample(&[
+            draw("zeta", 0, Mat4::IDENTITY, vec![Mat4::IDENTITY]),
+            draw("alpha", 0, Mat4::IDENTITY, vec![Mat4::IDENTITY]),
+            draw("mike", 0, Mat4::IDENTITY, vec![Mat4::IDENTITY]),
+        ]);
+        assert_eq!(vec!["alpha", "mike", "zeta"], history.ids());
+
+        history.clear();
+        assert_eq!(0, history.len());
+        assert!(history.ids().is_empty());
+    }
+}

@@ -100,6 +100,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        // Skinned per-object motion vectors into the shared velocity target.
+        "skinning_velocity",
+        include_str!("../src/shaders/skinning_velocity.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "particles",
         include_str!("../src/shaders/particles.wgsl"),
         Kind::Fullscreen,
@@ -256,6 +262,12 @@ fn skinning_shader_exposes_the_shared_csm_fragment_entry_point() {
     assert!(
         source.contains("shadow_visibility"),
         "skinning.wgsl must sample the shared CSM for direct visibility"
+    );
+    assert!(
+        module.entry_points.iter().any(|entry| {
+            entry.name == "fs_depth" && entry.stage == naga::ShaderStage::Fragment
+        }),
+        "skinning.wgsl must expose the depth-only prepass entry point"
     );
 }
 

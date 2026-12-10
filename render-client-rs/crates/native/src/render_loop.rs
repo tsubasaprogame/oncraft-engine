@@ -355,6 +355,7 @@ fn skinned_draw(
     );
     let world_model = Mat4::from_scale_rotation_translation(scale, rotation, relative_translation);
     Ok(SkinnedDraw::new(
+        entity.id.clone(),
         mesh,
         frame.render_model(world_model),
         Material::from_srgb(
