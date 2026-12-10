@@ -21,6 +21,7 @@ pub mod input;
 pub mod input_map;
 pub mod model_scene;
 pub mod render_loop;
+pub mod screenshot;
 pub mod window;
 
 pub use benchmark::{

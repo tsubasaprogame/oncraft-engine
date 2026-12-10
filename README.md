@@ -32,6 +32,8 @@ Vulkan/DX12-capable adapter.
 # Race vertical slice and network render demo
 .\play-race.bat
 .\play-race.bat -SmokeTest
+.\play-fps.bat
+.\play-fps.bat -SmokeTest
 .\play-destruction.bat
 .\play-destruction.bat -SmokeTest
 .\play-template.bat
@@ -39,6 +41,10 @@ Vulkan/DX12-capable adapter.
 .\play-net-render.bat
 .\play-net-render.bat -SmokeTest
 ```
+
+`play-fps.bat` runs the Jolt first-person arena (WASD, mouse look, Space jump,
+Shift sprint, Ctrl crouch, LMB fire, F reload, R reset). See
+[docs/FPS.md](docs/FPS.md) and [docs/NAVMESH.md](docs/NAVMESH.md).
 
 Prediction demo without a window:
 
@@ -55,6 +61,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :input-actions:test :lua-scripting:test :lua-game-bridge:test :world-db:test :pocket-worlds:test
 .\gradlew.bat :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test :ai-onnx:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
+.\gradlew.bat :navmesh:test :fps-core:test :fps-demo:test
 .\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
 .\gradlew.bat :template-demo:test :pocket-worlds:test
 .\gradlew.bat :net-mode:test :net-tls:test :net-discovery:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test

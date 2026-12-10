@@ -14,6 +14,9 @@ and any artifact we publish. Asset provenance is covered separately in
 1. **Permissive dependencies only, unless explicitly documented.** The default
    allow-list is MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause,
    BSD-3-Clause, ISC, CC0-1.0, Zlib, BSL-1.0, Unlicense, 0BSD and Unicode-3.0.
+   Vendor spelling is normalized where possible; `org.recast4j:*` has a scoped
+   `"Zlib License"` alias in `config/allowed-licenses.json` because its POM does
+   not use the SPDX id. This does not widen the global allow-list.
 2. **No GPL, LGPL, AGPL or SSPL in engine core or shipped modules.** The Rust
    allow-list denies them implicitly (anything not listed is denied). The Gradle
    allow-list is equally explicit. The default and public audio path is

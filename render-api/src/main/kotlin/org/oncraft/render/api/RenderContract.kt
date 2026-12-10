@@ -37,6 +37,12 @@ enum class RenderCommandKind {
      * change, or teleport the car back to the start.
      */
     SET_VEHICLE_INPUT,
+
+    /**
+     * First-person demo input. All payload fields are optional and additive:
+     * omitted axes keep the previous value; look deltas are raw mouse counts.
+     */
+    SET_FPS_INPUT,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -152,7 +158,7 @@ data class RenderSkinnedEntity(
 )
 
 /** Режим камеры для не space-сцен. */
-enum class RenderCameraMode { ORBIT, CHASE }
+enum class RenderCameraMode { ORBIT, CHASE, FIRST_PERSON }
 
 /**
  * Необязательная камера кадра.
@@ -160,8 +166,9 @@ enum class RenderCameraMode { ORBIT, CHASE }
  * `ORBIT` сохраняет прежнее поведение космической камеры. `CHASE` следует за
  * сущностью [targetId]: `distance` и `height` — метры, `yawOffset`/`pitchOffset`
  * добавляются к повороту цели, `fov` — вертикальный угол обзора в радианах.
- * Все поля, кроме режима, необязательны; отсутствующие значения клиент
- * подставляет детерминированными default-ами.
+ * `FIRST_PERSON` ставит камеру в точку [targetId] + `eyeHeight` и смотрит по
+ * `yaw`/`pitch` (радианы). Все поля, кроме режима, необязательны; отсутствующие
+ * значения клиент подставляет детерминированными default-ами.
  */
 data class RenderCamera(
     val mode: RenderCameraMode = RenderCameraMode.ORBIT,
@@ -175,6 +182,21 @@ data class RenderCamera(
     val pitchOffset: Float = 0f,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val fov: Float? = null,
+    /**
+     * First-person eye position in world metres. When set, the client uses it
+     * directly instead of `targetId + eyeHeight`. Additive schema-v1 field.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val eyePosition: RenderVector3? = null,
+    /** First-person look yaw in radians; additive schema-v1 field. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val yaw: Float? = null,
+    /** First-person look pitch in radians; positive looks up. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val pitch: Float? = null,
+    /** First-person eye offset above the target entity origin, in metres. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val eyeHeight: Double? = null,
 )
 
 data class RenderModuleState(
@@ -482,6 +504,20 @@ data class RenderCommand(
     val brake: Double? = null,
     val handbrake: Boolean? = null,
     val reset: Boolean? = null,
+    /**
+     * First-person demo input, additive schema-v1 payload for
+     * [RenderCommandKind.SET_FPS_INPUT]. Omitted fields keep the previous
+     * value; axes are clamped to `-1..1`, look deltas are raw mouse counts.
+     */
+    val moveX: Double? = null,
+    val moveZ: Double? = null,
+    val jump: Boolean? = null,
+    val sprint: Boolean? = null,
+    val crouch: Boolean? = null,
+    val lookYawDelta: Double? = null,
+    val lookPitchDelta: Double? = null,
+    val fire: Boolean? = null,
+    val reload: Boolean? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

@@ -2534,6 +2534,7 @@ dependencies = [
  "oncraft-render-import",
  "oncraft-render-pack",
  "oncraft-wgpu-renderer",
+ "png 0.17.16",
  "pollster 0.4.0",
  "rfd",
  "rodio",

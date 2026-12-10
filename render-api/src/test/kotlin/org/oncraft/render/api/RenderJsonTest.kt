@@ -139,6 +139,65 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `first person camera and fps input are additive`() {
+        val snapshot = RenderSnapshot(
+            sequence = 12,
+            tick = 34,
+            systemId = "fps-demo",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            camera = RenderCamera(
+                mode = RenderCameraMode.FIRST_PERSON,
+                targetId = "player",
+                yaw = 0.5f,
+                pitch = -0.2f,
+                eyeHeight = 1.62,
+                fov = 1.2f,
+            ),
+        )
+
+        val encodedSnapshot = RenderJson.encode(snapshot)
+        assertTrue(encodedSnapshot.contains("\"mode\":\"FIRST_PERSON\""))
+        assertTrue(encodedSnapshot.contains("\"yaw\":0.5"))
+        assertEquals(snapshot, RenderJson.decodeServerMessage(encodedSnapshot))
+
+        val command = RenderCommand(
+            commandId = "fps-1",
+            kind = RenderCommandKind.SET_FPS_INPUT,
+            moveX = 0.5,
+            moveZ = 1.0,
+            jump = true,
+            sprint = true,
+            crouch = false,
+            lookYawDelta = 10.0,
+            lookPitchDelta = -5.0,
+            fire = true,
+            reload = false,
+        )
+        val encodedCommand = RenderJson.encode(command)
+        assertTrue(encodedCommand.contains("\"kind\":\"SET_FPS_INPUT\""))
+        assertEquals(command, RenderJson.decodeCommand(encodedCommand))
+
+        // Legacy camera/command JSON without the new fields stays valid.
+        val legacySnapshot = """
+            {"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+             "systemId":"race","worldPhase":"RESOLVING","ships":[],"bodies":[],
+             "camera":{"mode":"CHASE","targetId":"car"}}
+        """.trimIndent()
+        val restored = RenderJson.decodeServerMessage(legacySnapshot)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(null, restored.camera?.yaw)
+        assertEquals(null, restored.camera?.eyeHeight)
+
+        val legacyCommand = RenderJson.decodeCommand(
+            """{"schemaVersion":1,"commandId":"c","kind":"START_TURN","type":"COMMAND"}""",
+        )
+        assertEquals(null, legacyCommand.moveX)
+        assertEquals(null, legacyCommand.fire)
+    }
+
+    @Test
     fun `protocol errors decode and invalid message directions are rejected`() {
         // Arrange
         val error = RenderProtocolError(code = "INVALID_MESSAGE", message = "Rejected")

@@ -3,13 +3,17 @@ package org.oncraft.physics.jolt
 import com.github.stephengold.joltjni.AllHitCastRayCollector
 import com.github.stephengold.joltjni.Body
 import com.github.stephengold.joltjni.BodyCreationSettings
+import com.github.stephengold.joltjni.BodyFilter
 import com.github.stephengold.joltjni.BodyInterface
 import com.github.stephengold.joltjni.BodyLockRead
 import com.github.stephengold.joltjni.BoxShape
 import com.github.stephengold.joltjni.BroadPhaseLayerInterfaceTable
 import com.github.stephengold.joltjni.CapsuleShape
+import com.github.stephengold.joltjni.CharacterVirtual
+import com.github.stephengold.joltjni.CharacterVirtualSettings
 import com.github.stephengold.joltjni.ConvexHullShapeSettings
 import com.github.stephengold.joltjni.CustomContactListener
+import com.github.stephengold.joltjni.ExtendedUpdateSettings
 import com.github.stephengold.joltjni.FixedConstraintSettings
 import com.github.stephengold.joltjni.JobSystemSingleThreaded
 import com.github.stephengold.joltjni.Jolt
@@ -22,6 +26,7 @@ import com.github.stephengold.joltjni.PlaneShape
 import com.github.stephengold.joltjni.RRayCast
 import com.github.stephengold.joltjni.RVec3
 import com.github.stephengold.joltjni.RayCastSettings
+import com.github.stephengold.joltjni.ShapeFilter
 import com.github.stephengold.joltjni.SphereShape
 import com.github.stephengold.joltjni.SubShapeIdPair
 import com.github.stephengold.joltjni.TempAllocatorMalloc
@@ -90,6 +95,9 @@ class JoltPhysicsWorld(
     private val vehicleSlots = ArrayList<VehicleSlot>()
     private val freeVehicleSlots = ArrayDeque<Int>()
     private val vehicleByChassisSlot = HashMap<Int, VehicleId>()
+
+    private val characterSlots = ArrayList<CharacterSlot>()
+    private val freeCharacterSlots = ArrayDeque<Int>()
 
     private val constraintSlots = ArrayList<ConstraintSlot>()
     private val freeConstraintSlots = ArrayDeque<Int>()
@@ -768,12 +776,244 @@ class JoltPhysicsWorld(
         return result
     }
 
+    // === virtual characters ===
+
+    /** Number of live virtual characters. */
+    val characterCount: Int
+        get() = characterSlots.count { it.alive }
+
+    /**
+     * Creates a Jolt `CharacterVirtual` and returns its stable handle.
+     *
+     * The character is not a rigid body and does not appear in [raycast] hits.
+     * Move it with [moveCharacter]; it resolves collisions against the world.
+     */
+    fun createCharacter(definition: JoltCharacterDef): CharacterId {
+        ensureOpen()
+        val filterSlot = filterSlotFor(definition.filter)
+        val shape = CapsuleShape(definition.shape.radius, definition.shape.halfHeight)
+        val settings = CharacterVirtualSettings()
+        var character: CharacterVirtual? = null
+        try {
+            settings.setShape(shape)
+            settings.setMaxSlopeAngle(
+                Math.toRadians(definition.maxSlopeAngleDegrees.toDouble()).toFloat(),
+            )
+            settings.setUp(Vec3.UNIT_Y.toJoltVec3())
+            settings.setCharacterPadding(definition.characterPadding)
+            settings.setMass(definition.mass)
+            settings.setMaxStrength(definition.maxStrength)
+            settings.setEnhancedInternalEdgeRemoval(true)
+            character = CharacterVirtual(
+                settings,
+                definition.transform.position.toJoltRVec3(),
+                definition.transform.rotation.toJoltQuat(),
+                0L,
+                system,
+            )
+        } catch (error: Throwable) {
+            runCatching { character?.close() }
+            runCatching { settings.close() }
+            runCatching { shape.close() }
+            throw error
+        } finally {
+            runCatching { settings.close() }
+        }
+
+        val index = if (freeCharacterSlots.isEmpty()) {
+            characterSlots.add(CharacterSlot())
+            characterSlots.lastIndex
+        } else {
+            freeCharacterSlots.removeFirst()
+        }
+        val slot = characterSlots[index]
+        slot.alive = true
+        slot.character = character
+        slot.shape = shape
+        slot.capsule = definition.shape
+        slot.filter = definition.filter
+        slot.extendedSettings = ExtendedUpdateSettings()
+        slot.groundLayerMask = definition.groundLayerMask
+        slot.maxSlopeCos = kotlin.math.cos(
+            Math.toRadians(definition.maxSlopeAngleDegrees.toDouble()).toFloat(),
+        )
+        return CharacterId(index, slot.generation)
+    }
+
+    /** Destroys a virtual character and releases its native objects. */
+    fun destroyCharacter(id: CharacterId) {
+        val slot = requireCharacterSlot(id)
+        closeCharacterSlot(slot, id.index)
+    }
+
+    fun isCharacterAlive(id: CharacterId): Boolean {
+        ensureOpen()
+        return id.index in characterSlots.indices &&
+            characterSlots[id.index].alive &&
+            characterSlots[id.index].generation == id.generation
+    }
+
+    /** Convenience wrapper for a live character handle. */
+    fun character(id: CharacterId): JoltCharacter {
+        requireCharacterSlot(id)
+        return JoltCharacter(id, this)
+    }
+
+    /** Reads the character transform, velocity and ground-probe result. */
+    fun characterState(id: CharacterId): JoltCharacterState {
+        val slot = requireCharacterSlot(id)
+        val character = slot.character
+            ?: error("Character slot ${id.index} has no native character")
+        val position = character.position
+        val rotation = character.rotation
+        val velocity = character.linearVelocity
+        val transform = PhysicsTransform3(
+            position = Vec3(
+                position.xx().toFloat(),
+                position.yy().toFloat(),
+                position.zz().toFloat(),
+            ),
+            rotation = Quat(rotation.x, rotation.y, rotation.z, rotation.w),
+        )
+        val ground = groundHit(slot, transform.position)
+        val supported = ground != null &&
+            velocity.y <= SUPPORTED_MAX_UPWARD_SPEED
+        return JoltCharacterState(
+            transform = transform,
+            linearVelocity = Vec3(velocity.x, velocity.y, velocity.z),
+            supported = supported,
+            groundNormal = ground?.normal,
+        )
+    }
+
+    /** Sets the velocity used by the next [moveCharacter] call. */
+    fun setCharacterLinearVelocity(id: CharacterId, velocity: Vec3) {
+        val character = requireCharacterSlot(id).character
+            ?: error("Character slot ${id.index} has no native character")
+        character.setLinearVelocity(velocity.toJoltVec3())
+    }
+
+    /**
+     * Adds world gravity to the character's velocity for one fixed step.
+     *
+     * Jolt's `CharacterVirtual` deliberately does not integrate gravity into its
+     * linear velocity: the caller owns the velocity. Controllers should call
+     * this before [moveCharacter] when the character is airborne.
+     */
+    fun applyCharacterGravity(id: CharacterId, deltaSeconds: Float) {
+        require(deltaSeconds.isFinite() && deltaSeconds > 0f) {
+            "deltaSeconds must be finite and positive"
+        }
+        val character = requireCharacterSlot(id).character
+            ?: error("Character slot ${id.index} has no native character")
+        val velocity = character.linearVelocity
+        character.setLinearVelocity(
+            velocity.x + gravityValue.x * deltaSeconds,
+            velocity.y + gravityValue.y * deltaSeconds,
+            velocity.z + gravityValue.z * deltaSeconds,
+        )
+    }
+
+    /**
+     * Advances the character by one fixed step.
+     *
+     * `extendedUpdate` resolves collisions, sticks the character to floors and
+     * walks stairs using Jolt's default extended-update settings. It does not
+     * apply gravity; call [applyCharacterGravity] first when airborne.
+     */
+    fun moveCharacter(id: CharacterId, deltaSeconds: Float) {
+        require(deltaSeconds.isFinite() && deltaSeconds > 0f) {
+            "deltaSeconds must be finite and positive"
+        }
+        val slot = requireCharacterSlot(id)
+        val character = slot.character
+            ?: error("Character slot ${id.index} has no native character")
+        val extendedSettings = slot.extendedSettings
+            ?: error("Character slot ${id.index} has no extended-update settings")
+        val filterSlot = filterSlotFor(slot.filter)
+        val broadPhaseFilter = system.getDefaultBroadPhaseLayerFilter(filterSlot)
+        val objectLayerFilter = system.getDefaultLayerFilter(filterSlot)
+        val bodyFilter = BodyFilter()
+        val shapeFilter = ShapeFilter()
+        try {
+            character.extendedUpdate(
+                deltaSeconds,
+                gravityValue.toJoltVec3(),
+                extendedSettings,
+                broadPhaseFilter,
+                objectLayerFilter,
+                bodyFilter,
+                shapeFilter,
+                tempAllocator,
+            )
+        } finally {
+            runCatching { shapeFilter.close() }
+            runCatching { bodyFilter.close() }
+            runCatching { objectLayerFilter.close() }
+            runCatching { broadPhaseFilter.close() }
+        }
+    }
+
+    /** Teleports the character and clears its velocity. */
+    fun teleportCharacter(id: CharacterId, transform: PhysicsTransform3) {
+        val character = requireCharacterSlot(id).character
+            ?: error("Character slot ${id.index} has no native character")
+        character.setPosition(transform.position.toJoltRVec3())
+        character.setRotation(transform.rotation.toJoltQuat())
+        character.setLinearVelocity(0f, 0f, 0f)
+        character.updateGroundVelocity()
+    }
+
+    private fun requireCharacterSlot(id: CharacterId): CharacterSlot {
+        ensureOpen()
+        require(id.index in characterSlots.indices) { "Unknown character handle: $id" }
+        val slot = characterSlots[id.index]
+        check(slot.alive && slot.generation == id.generation) {
+            "Stale or destroyed character handle: $id"
+        }
+        return slot
+    }
+
+    private fun closeCharacterSlot(slot: CharacterSlot, index: Int) {
+        runCatching { slot.character?.close() }
+        runCatching { slot.shape?.close() }
+        runCatching { slot.extendedSettings?.close() }
+        slot.character = null
+        slot.shape = null
+        slot.extendedSettings = null
+        slot.alive = false
+        slot.generation = (slot.generation + 1) and Int.MAX_VALUE
+        freeCharacterSlots.addLast(index)
+    }
+
+    private fun groundHit(slot: CharacterSlot, position: Vec3): JoltRaycastHit? {
+        val capsule = slot.capsule
+        val probeDistance = capsule.halfHeight + capsule.radius + GROUND_PROBE_MARGIN
+        val hit = raycast(
+            origin = position,
+            direction = Vec3(0f, -1f, 0f),
+            maxDistance = probeDistance,
+            layerMask = slot.groundLayerMask,
+        ) ?: return null
+        return if (hit.normal.y >= slot.maxSlopeCos) hit else null
+    }
+
     override fun close() {
         if (closed) {
             return
         }
         closed = true
         try {
+            for (characterSlot in characterSlots) {
+                if (!characterSlot.alive) continue
+                runCatching { characterSlot.character?.close() }
+                runCatching { characterSlot.shape?.close() }
+                runCatching { characterSlot.extendedSettings?.close() }
+                characterSlot.character = null
+                characterSlot.shape = null
+                characterSlot.extendedSettings = null
+                characterSlot.alive = false
+            }
             // User constraints reference bodies; remove them before any body or vehicle is
             // destroyed. Vehicle constraints are released by destroyVehicleResources below.
             for (index in constraintSlots.indices) {
@@ -1245,6 +1485,18 @@ class JoltPhysicsWorld(
         var input: JoltVehicleInput = JoltVehicleInput.IDLE
     }
 
+    private class CharacterSlot {
+        var generation: Int = 0
+        var alive: Boolean = false
+        var character: CharacterVirtual? = null
+        var shape: JoltPhysicsObject? = null
+        var capsule: JoltShape.Capsule = JoltShape.Capsule(radius = 0.35f, halfHeight = 0.55f)
+        var filter: CollisionFilter3 = CollisionFilter3()
+        var extendedSettings: ExtendedUpdateSettings? = null
+        var groundLayerMask: Int = CollisionFilter3.ALL_LAYERS
+        var maxSlopeCos: Float = 0.70710677f
+    }
+
     private data class FilterKey(val layer: Int, val mask: Int)
 
     private data class NativeShape(
@@ -1255,6 +1507,8 @@ class JoltPhysicsWorld(
     private companion object {
         const val TIME_EPSILON = 1e-9
         const val MAX_ALPHA = 0.99999994f
+        const val GROUND_PROBE_MARGIN = 0.2f
+        const val SUPPORTED_MAX_UPWARD_SPEED = 0.1f
 
         fun contactKeyFromNative(first: Int, second: Int): Long {
             val low = first.toLong() and 0xffffffffL
@@ -1273,7 +1527,7 @@ private fun JoltBodyType.toMotionType(): EMotionType = when (this) {
 private fun Vec3.toJoltVec3(): com.github.stephengold.joltjni.Vec3 =
     com.github.stephengold.joltjni.Vec3(x, y, z)
 
-private fun Vec3.toJoltRVec3(): RVec3 = RVec3(x.toDouble(), y.toDouble(), z.toDouble())
+internal fun Vec3.toJoltRVec3(): RVec3 = RVec3(x.toDouble(), y.toDouble(), z.toDouble())
 
-private fun Quat.toJoltQuat(): com.github.stephengold.joltjni.Quat =
+internal fun Quat.toJoltQuat(): com.github.stephengold.joltjni.Quat =
     com.github.stephengold.joltjni.Quat(x, y, z, w).normalized()

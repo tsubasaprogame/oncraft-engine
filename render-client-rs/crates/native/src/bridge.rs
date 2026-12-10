@@ -41,7 +41,7 @@ use oncraft_protocol::{
 };
 
 use crate::cli::ProtocolMode;
-use crate::input::{vehicle_input_command, RaceInput};
+use crate::input::{fps_input_command, vehicle_input_command, FpsInput, RaceInput};
 
 /// Размер порции чтения. Лимит сообщения (8 MiB) проверяет декодер;
 /// чанк лишь ограничивает память одного `read`.
@@ -378,6 +378,16 @@ impl BridgeClient {
         let command = lock(&self.shared.runtime)
             .issue_with(now_ms(), |command_id| {
                 vehicle_input_command(command_id, input, reset)
+            })
+            .map_err(queue_error)?;
+        self.write_command(&command)
+    }
+
+    /// Отправить непрерывный ввод FPS `SET_FPS_INPUT`.
+    pub fn send_fps_input(&mut self, input: &FpsInput, reset: bool) -> Result<String, SendError> {
+        let command = lock(&self.shared.runtime)
+            .issue_with(now_ms(), |command_id| {
+                fps_input_command(command_id, input, reset)
             })
             .map_err(queue_error)?;
         self.write_command(&command)

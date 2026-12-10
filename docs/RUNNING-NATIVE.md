@@ -123,6 +123,29 @@ ship screen a click selects the slot under the cursor. In the market
 the Kotlin bridge on the next game-loop pass; the client never simulates game
 rules locally.
 
+## FPS input (`--fps`)
+
+`--fps` is a window-only mode for the `:fps-demo` arena. It locks the cursor,
+reads raw mouse motion and sends `SET_FPS_INPUT` at 15 Hz plus immediately on a
+key/button change:
+
+| Action | Input |
+|---|---|
+| move | `W`/`A`/`S`/`D` |
+| look | mouse motion (raw counts; the server applies sensitivity) |
+| jump | `Space` |
+| sprint | `Shift` |
+| crouch | `Ctrl` |
+| fire | left mouse button (held) |
+| reload | `F` |
+| reset | `R` |
+
+`--fps` conflicts with `--race`, `--net-input`, `--demo` and `--snapshot`; it
+requires `--window`. The server owns movement, look sensitivity and the fixed
+60 Hz tick. The first-person camera comes from the snapshot (`FIRST_PERSON`,
+`eyePosition`, `yaw`, `pitch`); the viewmodel is a client-local PBR placeholder.
+See [FPS.md](FPS.md).
+
 ## Debug inspector
 
 The launcher does not pass debug switches, but the built executable can be run

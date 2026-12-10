@@ -15,6 +15,7 @@ sqlite = "3.47.1.0"
 luaj = "3.0.1"
 license-report = "3.1.6"
 onnxruntime = "1.32.0"
+recast4j = "1.5.12"
 
 [libraries]
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
@@ -48,6 +49,9 @@ snaploader = { module = "io.github.electrostat-lab:snaploader", version.ref = "s
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 luaj-jse = { module = "org.luaj:luaj-jse", version.ref = "luaj" }
 onnx-runtime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
+recast4j-recast = { module = "org.recast4j:recast", version.ref = "recast4j" }
+recast4j-detour = { module = "org.recast4j:detour", version.ref = "recast4j" }
+recast4j-detour-crowd = { module = "org.recast4j:detour-crowd", version.ref = "recast4j" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

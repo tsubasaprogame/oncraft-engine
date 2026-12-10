@@ -39,6 +39,17 @@ include(":pathfinding")
 // vehicles. Complements :pathfinding (global routes) with local forces. Depends on :core only.
 include(":steering")
 
+// Recast/Detour navmesh generation, queries and crowd steering (recast4j, Zlib).
+// Pure JVM, deterministic for identical inputs; no renderer or platform dependency.
+include(":navmesh")
+
+// First-person character controller, hitscan weapon and arena world on top of
+// :physics-jolt. Deterministic fixed-step simulation; no UI or renderer dependency.
+include(":fps-core")
+
+// Runnable FPS arena demo: Jolt world -> RenderSnapshot -> native wgpu client.
+include(":fps-demo")
+
 // Deterministic, genre-agnostic ECS foundation: entities, typed components,
 // stable queries, deferred structural commands and engine-plugin wiring.
 include(":ecs-core")

@@ -17,6 +17,8 @@ private tooling are not part of this export.
 | Document | Topic |
 |---|---|
 | [Pathfinding](PATHFINDING.md) | Grid/hex/graph A*, Dijkstra, flow fields and smoothing |
+| [Navmesh](NAVMESH.md) | Recast/Detour build, path/ray/random queries and crowd |
+| [FPS](FPS.md) | CharacterVirtual controller, hitscan, `SET_FPS_INPUT`, first-person camera and viewmodel |
 | [Procgen](PROCGEN.md) | SplitMix64 streams, seeded tables and dungeon generation |
 | [Behavior tree](BEHAVIOR-TREE.md) | Tick-based decisions, blackboard, decorators and traces |
 | [Steering](STEERING.md) | Seek/arrive/pursue, boids, obstacle avoidance and path following |

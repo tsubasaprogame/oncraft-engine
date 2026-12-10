@@ -386,6 +386,7 @@ fn camera_name(mode: RenderCameraMode) -> &'static str {
     match mode {
         RenderCameraMode::Orbit => "ORBIT",
         RenderCameraMode::Chase => "CHASE",
+        RenderCameraMode::FirstPerson => "FIRST_PERSON",
     }
 }
 
