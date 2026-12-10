@@ -114,6 +114,8 @@ include(":asset-pipeline")
 // Model-agnostic neural/AI runtime foundation: typed requests, tool calling,
 // deterministic offline fallback. No model, HTTP client or native inference here.
 include(":ai-core")
+// OpenAI-compatible Chat Completions adapter (JDK HttpClient, SSE streaming).
+include(":ai-openai")
 
 // Transport-agnostic, versioned network protocol foundation (schema v1).
 // No sockets, threads, gameplay integration or render contract changes yet.
