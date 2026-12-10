@@ -25,7 +25,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `steering` — seek/flee/arrive/pursue/evade, boids, obstacle avoidance и path following.
 - `turn-scheduler` — инициатива, раунды, фазы, action points, тайминги эффектов и event log.
 - `card-core` — зоны карт, seeded shuffle/draw/reshuffle, visibility и инвариант «карта в одной зоне».
-- `input-actions` — контексты ввода, приоритеты, dead zones, chords и tick-based buffering.
+- `input-actions` — контексты ввода, приоритеты, dead zones, chords и tick-based buffering; versioned `config/input-map.json`, runtime remapping и atomic user profiles.
 - `world-streaming` — детерминированный координатор стриминга: ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` для будущего OCPK/terrain IO.
 - `world-db` — SQLite-хранилище pocket worlds: metadata, cells по `(x,z,lod)`, ECS snapshots и caller-owned command log; только persistence, не симуляция.
 - `pocket-worlds` — end-to-end репозиторий: `:world-db` + `:ecs-save`, exact ECS round-trip, cells, command journal, logical checksums и CLI demo.

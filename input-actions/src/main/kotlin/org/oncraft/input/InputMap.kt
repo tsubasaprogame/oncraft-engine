@@ -105,6 +105,170 @@ class InputMap private constructor(
     /** Returns the context or `null`. */
     fun context(id: String): InputContext? = contextsById[id]
 
+    /** Captures this map in the canonical `oncraft.input-map` v1 representation. */
+    fun toConfig(): InputMapConfig = InputMapConfig.from(this)
+
+    /**
+     * Returns a copy with [control] added to [action] in [context].
+     *
+     * The action and context must already exist. Adding the exact same tuple twice fails with
+     * [InputErrorCode.DUPLICATE_BINDING]. The receiver is never modified.
+     */
+    fun addBinding(
+        context: String,
+        action: ActionId,
+        control: InputControl,
+        scale: Float = 1f,
+        deadZone: Float = 0f,
+        invert: Boolean = false,
+    ): InputMap {
+        if (!contextsById.containsKey(context)) {
+            inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$context'")
+        }
+        return toBuilder().bind(context, action, control, scale, deadZone, invert).build()
+    }
+
+    fun addBinding(
+        context: String,
+        action: String,
+        control: InputControl,
+        scale: Float = 1f,
+        deadZone: Float = 0f,
+        invert: Boolean = false,
+    ): InputMap = addBinding(context, ActionId(action), control, scale, deadZone, invert)
+
+    /** Copy-on-write alias for [addBinding] with an already-built [ActionBinding]. */
+    fun withBinding(context: String, action: ActionId, binding: ActionBinding): InputMap =
+        addBinding(context, action, binding.control, binding.scale, binding.deadZone, binding.invert)
+
+    /**
+     * Returns a copy with [oldControl] replaced by [newControl] on [action] in [context].
+     *
+     * Existing `scale`, `deadZone` and `invert` are preserved unless the corresponding argument is
+     * non-null. Exactly one binding of [oldControl] must exist in that context; rebinding an
+     * ambiguous multi-sensitivity tuple is rejected. A replacement that duplicates another binding
+     * fails with [InputErrorCode.DUPLICATE_BINDING]. The receiver is never modified.
+     */
+    fun rebind(
+        action: ActionId,
+        context: String,
+        oldControl: InputControl,
+        newControl: InputControl,
+        scale: Float? = null,
+        deadZone: Float? = null,
+        invert: Boolean? = null,
+    ): InputMap {
+        if (!contextsById.containsKey(context)) {
+            inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$context'")
+        }
+        val definition = actionsById[action]
+            ?: inputFailure(InputErrorCode.UNKNOWN_ACTION, "Unknown action '$action'")
+        val matches = definition.bindings.filter {
+            it.contextId == context && it.binding.control == oldControl
+        }
+        if (matches.isEmpty()) {
+            inputFailure(
+                InputErrorCode.INVALID_BINDING,
+                "Action '$action' has no binding for '$oldControl' in context '$context'",
+            )
+        }
+        if (matches.size > 1) {
+            inputFailure(
+                InputErrorCode.INVALID_BINDING,
+                "Action '$action' has ${matches.size} bindings for '$oldControl' in context " +
+                    "'$context'; rebinding an ambiguous tuple is not supported",
+            )
+        }
+        val existing = matches.single().binding
+        val replacement = ActionBinding(
+            control = newControl,
+            scale = scale ?: existing.scale,
+            deadZone = deadZone ?: existing.deadZone,
+            invert = invert ?: existing.invert,
+        )
+        val target = matches.single()
+        val duplicate = definition.bindings.any { candidate ->
+            candidate !== target &&
+                candidate.contextId == context &&
+                candidate.binding.control == newControl &&
+                candidate.binding.scale == replacement.scale &&
+                candidate.binding.deadZone == replacement.deadZone &&
+                candidate.binding.invert == replacement.invert
+        }
+        if (duplicate) {
+            inputFailure(
+                InputErrorCode.DUPLICATE_BINDING,
+                "Rebinding '$oldControl' to '$newControl' on '$action' in context '$context' " +
+                    "would duplicate an existing binding",
+            )
+        }
+        val updatedActions = actionList.map { current ->
+            if (current.id != action) {
+                current
+            } else {
+                ActionDefinition(
+                    id = current.id,
+                    bindings = current.bindings.map { scoped ->
+                        if (scoped === target) ScopedBinding(context, replacement) else scoped
+                    },
+                    chords = current.chords,
+                )
+            }
+        }
+        return InputMap(immutableList(updatedActions), immutableList(contextList))
+    }
+
+    fun rebind(
+        action: String,
+        context: String,
+        oldControl: InputControl,
+        newControl: InputControl,
+        scale: Float? = null,
+        deadZone: Float? = null,
+        invert: Boolean? = null,
+    ): InputMap = rebind(ActionId(action), context, oldControl, newControl, scale, deadZone, invert)
+
+    /**
+     * Returns a copy with every binding of [control] removed from [action] in [context].
+     *
+     * Multiple sensitivity variants for the same control are removed together. At least one binding
+     * must match. The receiver is never modified.
+     */
+    fun removeBinding(context: String, action: ActionId, control: InputControl): InputMap {
+        if (!contextsById.containsKey(context)) {
+            inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$context'")
+        }
+        if (!actionsById.containsKey(action)) {
+            inputFailure(InputErrorCode.UNKNOWN_ACTION, "Unknown action '$action'")
+        }
+        var removed = false
+        val updatedActions = actionList.map { current ->
+            if (current.id != action) {
+                current
+            } else {
+                val retained = current.bindings.filterNot {
+                    it.contextId == context && it.binding.control == control
+                }
+                if (retained.size == current.bindings.size) {
+                    current
+                } else {
+                    removed = true
+                    ActionDefinition(current.id, retained, current.chords)
+                }
+            }
+        }
+        if (!removed) {
+            inputFailure(
+                InputErrorCode.INVALID_BINDING,
+                "Action '$action' has no binding for '$control' in context '$context'",
+            )
+        }
+        return InputMap(immutableList(updatedActions), immutableList(contextList))
+    }
+
+    fun removeBinding(context: String, action: String, control: InputControl): InputMap =
+        removeBinding(context, ActionId(action), control)
+
     /** Explicit immutable rebuild. The returned builder starts as a copy of this map. */
     fun toBuilder(): Builder {
         val builder = Builder()
@@ -289,6 +453,9 @@ class InputMap private constructor(
 
     companion object {
         fun builder(): Builder = Builder()
+
+        /** Builds an immutable map from validated canonical config. */
+        fun fromConfig(config: InputMapConfig): InputMap = config.toInputMap()
     }
 }
 

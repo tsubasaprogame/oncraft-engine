@@ -73,7 +73,7 @@ AppConfig.fromArgs
 | `:steering` | Локальное движение и boids; без collision resolution |
 | `:turn-scheduler` | Порядок ходов, раунды, фазы, action points, timed effects; без combat rules |
 | `:card-core` | Зоны карт, seeded shuffle/draw, visibility; без правил карт |
-| `:input-actions` | Абстрактный ввод, контексты, dead zones, buffering, chords; без платформенного polling |
+| `:input-actions` | Абстрактный ввод, контексты, dead zones, buffering, chords; versioned input-map JSON, runtime remapping и user profiles; без платформенного polling |
 | `:world-streaming` | Ячейки/кольца, LOD/hysteresis, бюджеты, prediction, pinning, retry/cancel; без реального IO |
 | `:world-streaming-ocpk` | OCPK-адаптер: `CellPayload` v1, caller-driven source, бюджеты и headless demo |
 | `:world-db` | SQLite pocket-worlds: cells, ECS snapshots, command journal; ordered persistence |

@@ -1,9 +1,11 @@
 # INPUT-ACTIONS: Device-Agnostic Input Actions
 
 `docs/INPUT-ACTIONS.md` describes `:input-actions`, a pure Kotlin/JVM foundation for mapping physical
-controls to game actions. It depends on `:core` only and has no LWJGL, winit, Compose, JNI, socket,
-filesystem or wall-clock dependency. Native windows, browser HUDs and UI toolkits are expected to
-translate their own events into abstract snapshots later.
+controls to game actions. The tick resolver depends on `:core` only and has no LWJGL, winit, Compose,
+JNI, socket or wall-clock dependency. The optional configuration/persistence layer adds Jackson and
+`java.nio.file` for `config/input-map.json` and user profiles; see
+[INPUT-MAP.md](INPUT-MAP.md). Native windows, browser HUDs and UI toolkits are expected to translate
+their own events into abstract snapshots later.
 
 The layer is genre-neutral: RPG, racing, RTS, roguelike, flight and menu UI all use the same action,
 context and tick model. Game-specific meaning lives in action names and in the consumer.
@@ -30,7 +32,11 @@ input-actions/src/main/kotlin/org/oncraft/input/
   InputFrame.kt        immutable, ordered per-tick snapshot
   InputContext.kt      context id, priority and default enablement
   ActionBinding.kt     ActionBinding, Chord, ChordBinding, scoped bindings
-  InputMap.kt          immutable map + builder + toBuilder
+  InputMap.kt          immutable map + builder + toBuilder + copy-on-write rebinding
+  InputMapConfig.kt    versioned JSON DTOs, validation and InputMap.fromConfig/toConfig
+  InputMapJson.kt      canonical Jackson reader/writer
+  InputProfile.kt      sparse user overrides and InputSettings merge
+  InputSettingsStore.kt atomic profile persistence
   ActionState.kt       ActionState and ControlState
   InputActions.kt      tick-driven resolver, contexts, buffers
   InputDiagnostics.kt  stable snapshot and toText()
@@ -40,9 +46,15 @@ input-actions/src/test/kotlin/org/oncraft/input/
   InputControlTest.kt
   InputFrameTest.kt
   InputMapTest.kt
+  InputMapConfigTest.kt
+  InputMapRemapTest.kt
+  InputMapIntegrationTest.kt
+  InputSettingsStoreTest.kt
   InputActionsTest.kt
   InputDiagnosticsTest.kt
 ```
+
+Configuration, remapping and persistence are covered by [INPUT-MAP.md](INPUT-MAP.md).
 
 ## 3. Controls, signals and frames
 

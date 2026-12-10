@@ -30,6 +30,7 @@
 | [TURN-SCHEDULER.md](TURN-SCHEDULER.md) | Инициатива, раунды, фазы, action points, timed effects, event log |
 | [CARD-CORE.md](CARD-CORE.md) | Card/deck/zone primitives, seeded shuffle/draw, visibility |
 | [INPUT-ACTIONS.md](INPUT-ACTIONS.md) | Device-agnostic controls, contexts, dead zones, buffering, chords |
+| [INPUT-MAP.md](INPUT-MAP.md) | Versioned `config/input-map.json`, default bindings, runtime remapping, user profiles, atomic persistence |
 
 ### AI
 
