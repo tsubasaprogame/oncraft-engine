@@ -46,17 +46,48 @@ current input as a 15 Hz heartbeat. Space HUD actions are not reachable in
 - The snapshot uses `systemId="race-demo"` with empty `ships`/`bodies`. All
   visible geometry is in the additive `entities` channel:
   ground slab, four boundary walls, two obstacles, four checkpoint pads and
-  the car as a red `BOX`.
+  the car as a red `BOX`. With `-Doncraft.race.bots=N`, up to three coloured
+  ghost-car boxes are appended after the player car.
 - The camera is `CHASE` with `targetId="car"`, `distance=12` and `height=5`.
 - Checkpoints are evaluated in order by `RaceSimulation`; the next pad is
-  highlighted green. Lap state is simulated but not shown in a HUD.
+  highlighted green.
+- `RaceDemoSimulation` feeds the Jolt progress into the pure `:race-rules`
+  `RaceSession`. Race events (phase, lap, best lap, finish and standings) are
+  logged, but there is no lap HUD yet. The default demo race is one lap with no
+  countdown; both are configurable in code.
 - Transport is schema-v1 JSON Lines. Binary schema v2 does not carry entities
   or the camera yet, so the race demo must use the default JSON transport.
 
+## Race rules and AI opponents
+
+The tick-driven rules and driver live in `:race-rules`; see
+[docs/RACE-RULES.md](RACE-RULES.md). AI opponents are off by default and opt-in
+through a system property:
+
+```bat
+gradlew.bat :race-demo:run -Doncraft.race.bots=2
+```
+
+The value must be `0..3`. `RaceDemoSimulation` also accepts `botCount` and a
+custom `RaceRulesConfig` directly for tests. When setting the property for
+`play-race.bat`, pass it through the JVM:
+
+```bat
+set JAVA_TOOL_OPTIONS=-Doncraft.race.bots=2
+play-race.bat
+```
+
+Each bot owns an independent `RaceSimulation` on the same track and starts from
+a fixed grid offset. Cars do not collide with other cars, so opponents are
+ghost cars: they only share the track and the race classification. They appear
+as stable `bot-1`, `bot-2`, `bot-3` entities with distinct colours; the chase
+camera stays on the player's red `car`.
+
 ## What the demo is not
 
-- No car model, wheels, damage, deformation, engine sound, lap timer, HUD,
-  menus, AI opponents or multiplayer.
+- No car model, wheels, damage, deformation, engine sound, lap HUD, menus or
+  multiplayer. AI opponents are the simple opt-in waypoint ghosts described
+  above, not a racing AI.
 - No terrain, banked corners or mesh track: the venue is a flat rectangle with
   box walls and obstacles.
 - No save/replay integration: a race session is not persisted.

@@ -196,5 +196,7 @@ idempotent close. Tests use a JUnit assumption on unsupported native hosts.
 The runnable slice is `:race-demo` + `play-race.bat` (see
 [docs/RUNNING-RACE.md](RUNNING-RACE.md)): `RaceSnapshot` is mapped onto the
 existing `RenderSnapshot` entity/camera channel and drawn by the native client.
-The next step is a race HUD (speed, next checkpoint, lap timer) and replacing
-the primitive box car with a real model.
+Tick-driven countdown/lap/standings and the opt-in ghost-car AI live in the pure
+`:race-rules` module (see [docs/RACE-RULES.md](RACE-RULES.md)); physics tuning
+stays in `:physics-jolt`. The next step is a race HUD (speed, next checkpoint,
+lap timer) and replacing the primitive box car with a real model.

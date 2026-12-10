@@ -35,6 +35,12 @@ data class RaceCarPose(
     val speed: Float,
 )
 
+/** Stable id and pose of one ghost-car AI opponent. */
+data class RaceOpponentPose(
+    val id: String,
+    val pose: RaceCarPose,
+)
+
 /**
  * Maps a [RaceSnapshot] onto the additive entity/camera channel of [RenderSnapshot].
  *
@@ -86,7 +92,12 @@ class RaceScene(
         )
     }
 
-    fun snapshot(sequence: Long, tick: Long, race: RaceSnapshot): RenderSnapshot {
+    fun snapshot(
+        sequence: Long,
+        tick: Long,
+        race: RaceSnapshot,
+        opponents: List<RaceOpponentPose> = emptyList(),
+    ): RenderSnapshot {
         val pose = carPose(race)
         return RenderSnapshot(
             schemaVersion = RENDER_SCHEMA_VERSION,
@@ -96,19 +107,26 @@ class RaceScene(
             worldPhase = RenderWorldPhase.RESOLVING,
             ships = emptyList(),
             bodies = emptyList(),
-            entities = buildEntities(race.nextCheckpointIndex, pose),
+            entities = buildEntities(race.nextCheckpointIndex, pose, opponents),
             camera = CHASE_CAMERA,
             skinnedEntities = buildSkinnedEntities(race.tick),
         )
     }
 
-    private fun buildEntities(nextCheckpointIndex: Int, pose: RaceCarPose): List<RenderEntity> {
+    private fun buildEntities(
+        nextCheckpointIndex: Int,
+        pose: RaceCarPose,
+        opponents: List<RaceOpponentPose>,
+    ): List<RenderEntity> {
         val entities = ArrayList<RenderEntity>()
         entities += ground()
         entities += walls()
         entities += obstacles()
         entities += checkpoints(nextCheckpointIndex)
         entities += car(pose)
+        opponents.forEachIndexed { index, opponent ->
+            entities += opponentCar(opponent, index)
+        }
         return entities
     }
 
@@ -213,6 +231,21 @@ class RaceScene(
             x = pose.rotation.pitch,
             y = pose.rotation.yaw,
             z = pose.rotation.roll,
+        ),
+        layer = "car",
+    )
+
+    private fun opponentCar(opponent: RaceOpponentPose, index: Int): RenderEntity = box(
+        id = opponent.id,
+        position = opponent.pose.position,
+        scale = Vec3(1.8f, 0.7f, 3.8f),
+        color = OPPONENT_COLORS[index % OPPONENT_COLORS.size],
+        metallic = 0.5f,
+        roughness = 0.32f,
+        rotation = RenderVector3(
+            x = opponent.pose.rotation.pitch,
+            y = opponent.pose.rotation.yaw,
+            z = opponent.pose.rotation.roll,
         ),
         layer = "car",
     )
@@ -361,6 +394,13 @@ class RaceScene(
             targetId = CAR_ID,
             distance = 12.0,
             height = 5.0,
+        )
+
+        /** Stable colours for the opt-in ghost cars; index matches the bot number. */
+        private val OPPONENT_COLORS = listOf(
+            RenderColor(r = 0.15f, g = 0.45f, b = 0.95f),
+            RenderColor(r = 0.95f, g = 0.70f, b = 0.10f),
+            RenderColor(r = 0.20f, g = 0.80f, b = 0.35f),
         )
     }
 }

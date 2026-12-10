@@ -107,6 +107,7 @@ Core → Content → Registry → Domain → Player → Session → Root
 | `:render-bridge` | Headless GameLoop, command gate, snapshot mapper и loopback TCP server |
 | `:render-lwjgl` | Отдельный GLFW/OpenGL-клиент, interpolation, камера и benchmark |
 | `:race-demo` | Запускаемая Jolt-симуляция гонки и публикация render snapshot для нативного клиента |
+| `:race-rules` | Чистые tick-правила гонки: countdown, круги, лучший круг, standings и waypoint AI |
 | `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
 | `:packaging` | Детерминированный переносимый Windows-архив race demo: layout, manifest и тесты без GPU |
 
