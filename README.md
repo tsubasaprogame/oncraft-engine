@@ -7,11 +7,50 @@ Deterministic engine core in **Kotlin/JVM** and a high-performance **Rust + wgpu
 renderer for a single-player space RPG.
 
 The Kotlin side owns simulation, save/replay and the versioned render contract.
-The Rust side owns rendering, GPU timing and the render client. There is no ECS
-or scene-tree rewrite: existing deterministic domain steps stay authoritative.
+The Rust side owns rendering, GPU timing and the render client. The slice
+bootstrap and deterministic domain steps stay authoritative; ECS and the other
+gameplay foundations are additive modules, not a replacement for the game loop.
 
 This repository is **engine-only**. Game content, story, design documents, the
 editor, UI clients and local tooling are not part of this export.
+
+## Quick start
+
+Prerequisites: JDK 17+, the Gradle wrapper, Rust/cargo for `render-client-rs`,
+and Windows x86-64 for the Jolt/OpenAL native libraries. GPU probes need a
+Vulkan/DX12-capable adapter.
+
+```powershell
+# Build and test the JVM engine
+.\gradlew.bat build
+
+# Run the native wgpu client against the render bridge
+.\play-native.bat
+.\play-native.bat -SmokeTest
+
+# Race vertical slice and network render demo
+.\play-race.bat
+.\play-race.bat -SmokeTest
+.\play-net-render.bat
+.\play-net-render.bat -SmokeTest
+```
+
+Targeted tests are preferred while developing:
+
+```powershell
+.\gradlew.bat :engine-core:test :ecs-core:test :ecs-save:test
+.\gradlew.bat :pathfinding:test :procgen:test :behavior-tree:test
+.\gradlew.bat :steering:test :turn-scheduler:test :card-core:test
+.\gradlew.bat :input-actions:test :ai-core:test :ai-openai:test
+.\gradlew.bat :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
+```
+
+Rust renderer:
+
+```bash
+cargo test --manifest-path render-client-rs/Cargo.toml
+cargo fmt --manifest-path render-client-rs/Cargo.toml --all -- --check
+```
 
 ## Architecture
 
@@ -56,6 +95,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   commands and an `EcsPlugin` that provides `EcsWorld`/`EcsRunner` as typed
   services and registers a Simulation system. Single-threaded and free of
   archetype/rewrite assumptions.
+- `ecs-save` - versioned JSON v1 snapshot/restore for `ecs-core`: typed
+  component codecs, exact entity index/generation, empty entities and free
+  slots, deterministic field/key/entry order, and an explicit unknown-component
+  policy. Systems, schedules and pending commands are not serialized.
 - `pathfinding` - deterministic grid A*/Dijkstra (4/8 neighbours, configurable
   corner policy and diagonal cost), axial-hex A*, weighted-graph A*, per-goal
   flow fields, search budgets and supercover line-of-sight smoothing.
@@ -239,6 +282,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `core`, `i18n`, `tick-model`, `save-model`, `replay-model` | Results, time, persistence and replay contracts |
 | `engine-core` | Plugins, typed services, phases and deterministic schedules |
 | `ecs-core` | Deterministic entities, typed components, stable queries and deferred commands |
+| `ecs-save` | Versioned JSON snapshot/restore for ECS worlds with typed codecs |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
@@ -254,7 +298,6 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `race-demo`, `race-rules` | Runnable Jolt race slice; tick-based countdown, lap timing, standings and waypoint AI |
 | `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
 | `scene-model` | SceneDocument v1, prefabs, validation and reflection metadata |
-| `render-schema` | Protobuf schema v2 and Kotlin/Rust round-trip harness |
 | `*-model` / `*-engine` | Domain: entity, ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat |
 | `slices-*`, `session-api` | Bootstrap layers and the `FlightSession` boundary |
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
@@ -337,10 +380,14 @@ GPU for GPU probes. CI runs on Windows.
 Kotlin engine:
 
 ```powershell
-.\gradlew.bat build -x :render-lwjgl:jacocoTestCoverageVerification
+.\gradlew.bat build
 ```
 
-Rust renderer and schema:
+Targeted module tests are faster while developing; see **Quick start** above.
+`render-schema/` is a code generation workspace (protobuf + Kotlin/Rust
+round-trip harness), not a Gradle engine module.
+
+Rust renderer:
 
 ```bash
 cargo test --manifest-path render-client-rs/Cargo.toml
@@ -425,11 +472,59 @@ part of this repository. A handful of audio/model asset tests are marked
 `#[ignore]` because they require private game content. The render bridge and the
 Rust client remain separate processes.
 
+## Working with the engine
+
+### Contracts and boundaries
+
+- Kotlin remains authoritative for simulation, save/replay and gameplay commands.
+- The renderer consumes versioned DTOs only; domain types never cross render TCP.
+- JSON schema v1 and save/replay v1 are the stable contracts. Binary schema v2
+  is opt-in and additive.
+- The ECS, pathfinding, procgen, behavior tree, steering, turn scheduler,
+  card core, input actions and AI runtime are additive modules. They do not
+  replace slices, `FlightSession` or the deterministic game loop.
+- Deterministic paths must not use wall clocks, `Random.Default`, hash-order
+  iteration or parallel streams. Use seeded RNG and stable ordering.
+- A repeated `commandId` must not apply its effect twice.
+- GPU work stays on the thread that owns the device/queue; audio work stays on
+  the audio thread.
+
+### Adding a module
+
+1. Read the closest module, its tests and the dated design document.
+2. Add `include(":module")` to `settings.gradle.kts`.
+3. Keep platform/UI/network dependencies out of pure gameplay modules.
+4. Add focused tests and document the public contract in `docs/`.
+5. Run the module tests, then the dependent integration tests.
+6. Preserve JSON defaults, version checks and save/replay compatibility.
+
+### Renderer work
+
+- `render-client-rs` is a Cargo workspace; the Kotlin build never invokes it.
+- `wgpu-renderer` owns the graph and passes; `native` owns the window and input;
+  `render-assets` owns OCPK residency; `render-report` owns acceptance goldens.
+- Kernel changes need `cargo test` plus `cargo fmt --check`. GPU probes are
+  opt-in (`--ignored --nocapture`) and require a real adapter.
+- Golden frames are same-adapter references, never a cross-adapter CI gate.
+
+## Documentation
+
+- [docs/INDEX.md](docs/INDEX.md) - public documentation map.
+- [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md), [docs/ECS-CORE.md](docs/ECS-CORE.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md) - engine structure and persistence.
+- [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
+- [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
+- [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) - networking.
+- [docs/ANIMATION.md](docs/ANIMATION.md), [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) - animation and scene tooling.
+
 ## Status
 
 Active development. Schema v1 and save/replay v1 are the stable contracts.
 Schema v2 binary transport is opt-in; the JSON path remains the default. New
 engine capabilities are added as additive modules and versioned documents.
+
+The destruction/deformation and world-streaming subsystems described in engine
+roadmaps are not part of this export yet; they are being built as separate
+additive modules rather than claimed as finished features.
 
 ## License and attribution
 

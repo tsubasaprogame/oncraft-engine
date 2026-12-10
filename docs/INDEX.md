@@ -1,0 +1,47 @@
+# OnCraft Engine documentation
+
+Public engine documentation. Game content, internal design documents and
+private tooling are not part of this export.
+
+## Start here
+
+- [README](../README.md) - capabilities, quick start, build and test.
+- [Engine plugins](ENGINE-PLUGINS.md) - plugin graph, typed services, groups and diagnostics.
+- [ECS](ECS-CORE.md) - entities, components, queries, deferred commands and plugin wiring.
+- [ECS snapshots](ECS-SAVE.md) - versioned JSON snapshot/restore and typed codecs.
+
+## Gameplay foundations
+
+| Document | Topic |
+|---|---|
+| [Pathfinding](PATHFINDING.md) | Grid/hex/graph A*, Dijkstra, flow fields and smoothing |
+| [Procgen](PROCGEN.md) | SplitMix64 streams, seeded tables and dungeon generation |
+| [Behavior tree](BEHAVIOR-TREE.md) | Tick-based decisions, blackboard, decorators and traces |
+| [Steering](STEERING.md) | Seek/arrive/pursue, boids, obstacle avoidance and path following |
+| [Turn scheduler](TURN-SCHEDULER.md) | Initiative, rounds, phases, action points and timed effects |
+| [Card core](CARD-CORE.md) | Card zones, seeded shuffle/draw and visibility |
+| [Input actions](INPUT-ACTIONS.md) | Device-agnostic controls, contexts, dead zones and buffering |
+| [Race rules](RACE-RULES.md) | Countdown, laps, standings and waypoint AI |
+
+## AI
+
+- [AI core](AI-CORE.md) - provider-neutral runtime, conversations, tools and offline fallback.
+- [OpenAI adapter](AI-OPENAI.md) - Chat Completions, tools, SSE streaming and error mapping.
+
+## Rendering and assets
+
+- [Animation](ANIMATION.md) - skeletons, clips, FSM and JSON format.
+- [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol.
+
+## Networking
+
+- [Network mode](NETWORK-MODE.md) - loopback TCP framing, host/client and deterministic world.
+- [Network render](NET-RENDER.md) - snapshots to render entities, render TCP and native input.
+- [Network notes](NETWORK.md) - history and boundaries of the network model.
+
+## Working rules
+
+- Kotlin is authoritative for simulation, save/replay and gameplay commands.
+- JSON schema v1 and save/replay v1 are the stable contracts.
+- Deterministic paths must not use wall clocks, unseeded RNG or hash-order iteration.
+- The renderer consumes versioned DTOs only; domain types never cross render TCP.
