@@ -167,7 +167,9 @@ Host-only guarantees:
 
 Clients never simulate, so they cannot diverge; they verify the transport checksum and can
 compare state bytes. TCP ordering per connection is preserved by one reader and one writer queue.
-The host does not implement rollback, prediction or reconciliation.
+The host does not implement rollback, prediction or reconciliation. An additive, opt-in
+client-side prediction foundation lives in [NET-PREDICTION.md](NET-PREDICTION.md); it consumes the
+unchanged snapshots and is not wired into this host/client path yet.
 
 ## Demo
 
@@ -242,7 +244,8 @@ in `finally`.
 - `Ack` is a notification, not a retransmission window. Lost TCP bytes are handled by TCP itself.
 - Reconnect keeps world state in memory; there is no session restore across host restarts.
 - Maximum 8 world players; input is JSON, not binary.
-- No client prediction, lag compensation or rollback; clients render/consume host snapshots.
+- No client prediction, lag compensation or rollback in this transport path; clients consume host
+  snapshots. `:net-prediction` is a separate additive foundation and is not integrated here yet.
 - Not integrated with `:render-api`, `:render-bridge`, race demo, animation, physics or packaging.
   The additive, opt-in `:net-render-demo` visualisation is documented in
   [NET-RENDER.md](NET-RENDER.md); this module itself stays transport + world only.

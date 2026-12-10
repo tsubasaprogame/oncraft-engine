@@ -50,9 +50,10 @@ OnCraft — детерминированное игровое ядро и игр
 ### Сеть
 
 - `net-protocol` — версионированные envelope/messages, checksums и deterministic `NetSession`.
-- `net-mode` — loopback TCP host-authoritative режим на 8 игроков, fixed-step world и headless demo.
+- `net-mode` — loopback TCP host-authoritative режим на 8 игроков, fixed-step world, exact state export/restore и headless demo.
+- `net-prediction` — детерминированный client-side prediction/reconciliation поверх `NetworkWorld`: bounded history, replay, error metrics и socket-free demo; протокол и render contract не меняет.
 - `net-render-demo` — `WorldSnapshot` → `RenderSnapshot` → render TCP → native-клиент; окно играбельно через `SET_VEHICLE_INPUT`.
-- Пока это loopback-транспорт одного хоста: без prediction/reconciliation, NAT traversal, auth и dedicated server.
+- Пока это loopback-транспорт одного хоста: без NAT traversal, auth и dedicated server; prediction foundation ещё не подключён к render demo.
 
 ### Инструменты
 
@@ -150,7 +151,8 @@ OnCraft — детерминированное игровое ядро и игр
 
 - `play-net.bat` — headless host/client demo.
 - `play-net-render.bat` — host + local client + render server + native window; W/S/A/D/Space/R отправляются как `SET_VEHICLE_INPUT`.
-- Документация: [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md).
+- `.\gradlew.bat :net-prediction:run` — headless host + predicting client с scripted latency/loss, без сокетов.
+- Документация: [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md).
 
 ## Проверки
 
@@ -167,7 +169,7 @@ OnCraft — детерминированное игровое ядро и игр
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 
 # Сеть и race
-.\gradlew.bat :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
+.\gradlew.bat :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
 
 # Рендер
 cd render-client-rs
@@ -190,7 +192,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
 | Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-report`, scene preview) |
-| Сеть | `net-protocol`, `net-mode`, `net-render-demo` |
+| Сеть | `net-protocol`, `net-mode`, `net-prediction`, `net-render-demo` |
 | Контент и ассеты | `asset-pipeline`, `animation-core`/`animation-format`, `scene-model`, `minigame-model` |
 | Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`, `packaging`, `forza-telemetry`, `session-api`, `app` |
 
@@ -220,14 +222,14 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) — AI/navigation foundations.
 - [docs/TURN-SCHEDULER.md](docs/TURN-SCHEDULER.md), [docs/CARD-CORE.md](docs/CARD-CORE.md) — turn-based/card genres.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) — AI runtime и адаптер.
-- [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим.
+- [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим и prediction foundation.
 - [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md) — рендер.
 - [docs/QUESTS.md](docs/QUESTS.md), [docs/GALAXY.md](docs/GALAXY.md), [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — контент и сохранения.
 
 ## Текущие ограничения
 
 - Тонкая настройка Jolt (масса, CdA, руль, длинная трасса) отложена.
-- Сетевой режим — loopback, без prediction/reconciliation и auth.
+- Сетевой режим — loopback, без NAT traversal и auth; `net-prediction` даёт deterministic prediction foundation, но render demo его пока не использует.
 - AI-адаптеры не поставляют модель и не ходят в сеть из тестов.
 - `world-streaming` — детерминированный координатор; `world-streaming-ocpk` читает OCPK-ячейки, но GPU-загрузка и renderer-интеграция ещё впереди.
 - Destruction — честный слой «детали отваливаются по урону» с deformation proxy; мешевой деформации/сварки пока нет.

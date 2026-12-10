@@ -252,8 +252,10 @@ All tests bind port `0`. Every test closes the client, host and render server in
 ## Limits and non-goals
 
 - Loopback only (`127.0.0.1`); no LAN/WAN discovery, NAT traversal, matchmaking or TLS.
-- No client prediction, reconciliation, rollback, interpolation or lag compensation. The native
-  client displays exactly the latest authoritative snapshot and sends plain intent.
+- No client prediction, reconciliation, rollback, interpolation or lag compensation in this demo.
+  The native client displays exactly the latest authoritative snapshot and sends plain intent.
+  The additive `:net-prediction` foundation is documented in [NET-PREDICTION.md](NET-PREDICTION.md)
+  and is not wired into this bridge yet.
 - No authentication or anti-cheat: any local process on the loopback render port can send
   `SET_VEHICLE_INPUT`. The host still validates and clamps values, and all authority stays in
   `NetworkWorld`.

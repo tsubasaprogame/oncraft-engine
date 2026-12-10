@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 96 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 97 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
 
 ## Инфраструктура
 
@@ -162,7 +162,8 @@ Rust/wgpu-клиент и его crates (`wgpu-renderer`, `native`, `render-asse
 | Модуль | Назначение |
 |---|---|
 | `:net-protocol` | Transport-agnostic schema v1: envelopes, hello/welcome, input, snapshots, acks и checksums |
-| `:net-mode` | Loopback TCP host-authoritative режим, framed transport, deterministic generic world и headless demo |
+| `:net-mode` | Loopback TCP host-authoritative режим, framed transport, deterministic generic world, exact state export/restore и headless demo |
+| `:net-prediction` | Детерминированный client-side prediction/reconciliation: bounded history, replay необработанного input, error metrics и socket-free demo |
 | `:net-render-demo` | Мост `WorldSnapshot` → `RenderSnapshot`, render TCP server, solo host/client и native input |
 
 `net-render-demo` — демонстрационный слой, а не замена игровому сетевому циклу. TCP-мост рендера и сетевой транспорт — разные протоколы.

@@ -65,6 +65,7 @@
 | Документ | Содержание |
 |---|---|
 | [NETWORK-MODE.md](NETWORK-MODE.md) | Loopback TCP framing, host/client, deterministic world, demo и ограничения |
+| [NET-PREDICTION.md](NET-PREDICTION.md) | Client-side prediction/reconciliation, state export/restore, replay, error metrics и headless demo |
 | [NET-RENDER.md](NET-RENDER.md) | `WorldSnapshot` → `RenderSnapshot`, render TCP, solo-режим и native input |
 
 ### Рендер
@@ -151,6 +152,7 @@
 - **Activity:** единственная актуальная система заданий; legacy Quest/Mission удалены.
 - **Render bridge:** versioned DTO, headless GameLoop, loopback TCP; native wgpu и LWJGL — альтернативные клиенты.
 - **Network mode:** loopback host-authoritative demo, не production multiplayer.
+- **Net prediction:** deterministic client-side prediction/replay поверх `NetworkWorld`; не меняет протокол и render contract.
 - **GameSave v1:** секционный save с проверкой версии; replay-autosave — отдельный формат.
 - **ECS:** deterministic entities/components; `ecs-save` — отдельный snapshot-контракт.
 - **Data-driven content:** JSON в `content/`, typed registries и validators.

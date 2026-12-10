@@ -16,7 +16,7 @@ CoreSlices ───────────────────────
                                                     │
                          +----------------------------+----------------------------+
                          |                            |                            |
-                  :session-api              :render-bridge          :net-mode / :net-render-demo
+                  :session-api              :render-bridge          :net-mode / :net-prediction / :net-render-demo
                          |                            |                            |
                   :ui-desktop          JSON v1 / binary v2                 loopback TCP
                                                       |
@@ -141,17 +141,19 @@ Writer использует блокирующую очередь вместо �
 
 ```text
 :net-protocol (schema v1) ──► :net-mode (loopback TCP, host-authoritative)
-                                      │
-                                      ▼
-                         :net-render-demo (WorldSnapshot → RenderSnapshot)
-                                      │
-                                      ▼
-                           :render-bridge / native client
+                                      │  canonical WorldSnapshot
+                    ┌─────────────────┴─────────────────┐
+                    ▼                                   ▼
+   :net-render-demo (RenderSnapshot)      :net-prediction (opt-in prediction/replay)
+                    │                                   │
+                    ▼                                   ▼
+      :render-bridge / native client          predicted WorldSnapshot (not wired yet)
 ```
 
 - `:net-mode` применяет input в стабильном порядке player/sequence и рассылает канонические snapshots.
+- `:net-prediction` — детерминированный client-side prediction/reconciliation foundation: bounded history, replay, error metrics; протокол и render contract не меняет.
 - `:net-render-demo` — demo-слой; native-окно read-only для мира, кроме `SET_VEHICLE_INPUT`, который маппится в `thrust`/`turn`/`brake`.
-- Нет prediction/reconciliation, rollback, interpolation, NAT traversal, auth и dedicated server.
+- В транспорте нет rollback, interpolation, NAT traversal, auth и dedicated server; prediction foundation ещё не подключён к render demo.
 
 ### 4.3 Жанрово-нейтральные фундаменты
 

@@ -165,6 +165,10 @@ include(":net-protocol")
 // deterministic generic world, headless demo. No render/race integration.
 include(":net-mode")
 
+// Deterministic client-side prediction and reconciliation for the generic host-authoritative
+// world: bounded input history, replay, error metrics and a socket-free simulation demo.
+include(":net-prediction")
+
 // Client-side bridge from canonical network world snapshots to the existing
 // render TCP transport, plus a solo host/client/render demo and launcher smoke.
 include(":net-render-demo")
