@@ -15,6 +15,7 @@
 | [QUESTS.md](QUESTS.md) | Текущая Activity/Step/Choice/Condition/Action-схема |
 | [ENGINE-PLUGINS.md](ENGINE-PLUGINS.md) | EnginePlugin v2: descriptors, typed services, plugin groups, diagnostics и детерминизм |
 | [ECS-CORE.md](ECS-CORE.md) | `:ecs-core`: детерминированные сущности, компоненты, запросы, команды, системы и plugin-интеграция |
+| [ECS-SAVE.md](ECS-SAVE.md) | `:ecs-save`: versioned JSON-снимки ECS-мира, typed component codecs, точное восстановление entity id/generation и детерминированный порядок |
 | [BEHAVIOR-TREE.md](BEHAVIOR-TREE.md) | `:behavior-tree`: детерминированные tick-based behavior trees, blackboard, running/reset/abort, диагностика и интеграция |
 | [TURN-SCHEDULER.md](TURN-SCHEDULER.md) | `:turn-scheduler`: детерминированные порядок ходов, раунды, фазы, action points, тайминги эффектов и событийный лог |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
