@@ -130,8 +130,13 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - **Input Map** - Godot-style versioned `config/input-map.json` (contexts,
   actions, keyboard/mouse/gamepad bindings, dead zones), runtime `rebind`/
   `addBinding`/`removeBinding`, sparse user `InputProfile` overrides and atomic
-  `InputSettingsStore` persistence. Native clients load the same schema and
-  expose a rebinding panel.
+  `InputSettingsStore` persistence. Native clients load the same schema, expose a
+  rebinding panel and resolve keyboard + gamepad through `gilrs`.
+- `godot-migrate` - one-command Godot 3.x/4.x `project.godot` import: converts
+  keyboard, gamepad button/axis and mouse actions into the canonical
+  `oncraft.input-map` v1 document, validates it through `InputMap`, and writes a
+  deterministic migration report with an asset inventory and space-RPG action
+  suggestions. CLI: `oncraft-godot-migrate`.
 - `lua-scripting` - sandboxed LuaJ for gameplay/modding: no os/io/package/debug,
   deterministic RNG/tick, per-call isolation, instruction budget, bounded logs
   and typed host snapshots. Scripts submit allowlisted commands; they never
@@ -201,6 +206,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Anti-aliasing | FXAA and camera-only TAA with history, neighborhood clamp and reset rules |
 | Motion | Opt-in depth prepass and per-object PBR + skinned motion vectors feeding TAA |
 | Generic entities | Additive `RenderEntity` BOX/SPHERE/CAPSULE channel with ORBIT/CHASE camera for non-space scenes |
+| Imported models | `--model-scene <JSON|OCPK>` static glTF scene: validated TRS hierarchy, one-shot GPU upload, RGBA8 base-colour textures and orbit/front framing; no skinning or animation runtime yet |
 | World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
 | Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
 | Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers; one-shot or persistent `--session` protocol |
@@ -272,6 +278,12 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   content-addressed texture blobs. `--ocpk` cooks the scene and textures into
   an OCPK v1 pack through `oncraft-render-pack`; `--ktx2` encodes textures with
   `basis-universal` (MIT/Apache) and the `ktx2` crate into BC7 KTX2.
+- `oncraft-native --model-scene` (Rust) - renders one static imported glTF/OCPK
+  scene: TRS node world matrices, conservative bounds framing, one-shot GPU
+  mesh/texture upload, directional-lit metallic/roughness shading in the shared
+  depth target, and a headless inspector for CI. Dynamic model instances,
+  skinning, animation sampling, LOD and the full material graph are follow-up
+  work.
 - `oncraft-render-pack` (Rust) - deterministic OCPK v1 writer: sorted ids,
   per-entry SHA-256, 64-byte alignment, atomic replace and `AssetStore`
   round-trip. It is independent of the reader implementation.
@@ -375,6 +387,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `template-demo` | Copyable deterministic ECS + pocket-world + render snapshot starter |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
+| `godot-migrate` | Godot 3.x/4.x `project.godot` input conversion and migration report |
 | `lua-scripting` | Sandboxed deterministic Lua, host snapshots and command allowlist |
 | `lua-game-bridge` | Lua commands to NetworkWorld with exactly-once tick application |
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
@@ -631,6 +644,7 @@ Rust client remain separate processes.
 
 - [docs/INDEX.md](docs/INDEX.md) - public documentation map.
 - [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md), [docs/ECS-CORE.md](docs/ECS-CORE.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md), [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) - engine structure, persistence and streaming.
+- [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md), [docs/SCENE_FORMAT.md](docs/SCENE_FORMAT.md), [docs/PREFAB_FORMAT.md](docs/PREFAB_FORMAT.md), [docs/WORLD-UNITS.md](docs/WORLD-UNITS.md) - save, scene/prefab and unit contracts.
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) - damage core and Jolt breakable parts.
 - [docs/DESTRUCTION-DEMO.md](docs/DESTRUCTION-DEMO.md) - visible breakable-assembly demo.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) - OCPK cell adapter and CLI.
@@ -642,6 +656,10 @@ Rust client remain separate processes.
 - [docs/LUA-GAME-BRIDGE.md](docs/LUA-GAME-BRIDGE.md) - Lua to NetworkWorld bridge.
 - [docs/AUDIO-CODECS.md](docs/AUDIO-CODECS.md) - permissive codecs and optional LGPL isolation.
 - [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) - glTF/GLB import and meshopt LOD.
+- [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) - static imported model scenes.
+- [docs/GODOT-MIGRATION.md](docs/GODOT-MIGRATION.md), [docs/GODOT-COMPATIBILITY.md](docs/GODOT-COMPATIBILITY.md) - Godot porting guide and gaps.
+- [docs/GODOT-MIGRATION-TOOL.md](docs/GODOT-MIGRATION-TOOL.md) - one-command input migration.
+- [docs/AI-GODOT-MIGRATION-PROMPTS.md](docs/AI-GODOT-MIGRATION-PROMPTS.md) - agent prompts for the port.
 - [docs/KTX2.md](docs/KTX2.md) - KTX2 formats, upload and feature gating.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.

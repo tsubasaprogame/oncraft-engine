@@ -24,11 +24,20 @@ private tooling are not part of this export.
 | [Input actions](INPUT-ACTIONS.md) | Device-agnostic controls, contexts, dead zones and buffering |
 | [Input Map](INPUT-MAP.md) | Versioned actions/bindings, remapping, profiles and persistence |
 | [Native input map](INPUT-MAP-NATIVE.md) | Native loading and egui rebinding |
+| [Scene format](SCENE_FORMAT.md) | Versioned SceneDocument v1 and canonical ordering |
+| [Prefab format](PREFAB_FORMAT.md) | Typed prefab parameters, bindings and validation |
 | [Runtime modes](RUNTIME-MODES.md) | Per-mode ECS/events and render publication gates |
 | [Race rules](RACE-RULES.md) | Countdown, laps, standings and waypoint AI |
 | [Lua scripting](LUA-SCRIPTING.md) | Sandbox, deterministic RNG, budget and command boundary |
 | [Lua game bridge](LUA-GAME-BRIDGE.md) | Allowlisted commands applied to NetworkWorld |
 | [Game template](TEMPLATE.md) | Deterministic ECS + pocket-world + render starter |
+
+## Godot migration
+
+- [Migration guide](GODOT-MIGRATION.md) - compatibility matrix, concept mapping and a one-day vertical-slice plan.
+- [Compatibility gaps](GODOT-COMPATIBILITY.md) - per-feature status, workarounds and roadmap.
+- [Migration tool](GODOT-MIGRATION-TOOL.md) - `project.godot` input conversion, report and CLI.
+- [AI migration prompts](AI-GODOT-MIGRATION-PROMPTS.md) - copy-paste prompts for Claude, Codex, Kimi and other agents.
 
 ## AI
 
@@ -47,9 +56,11 @@ private tooling are not part of this export.
 - [Render backend contract](render-backend-contract.md) - backend boundaries.
 - [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol.
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
+- [Model scene runtime](MODEL-SCENE-RUNTIME.md) - static imported glTF/OCPK scenes in the native renderer.
 - [Asset pack](ASSET-PACK.md) - OCPK v1 container, reader/registry and streaming.
 - [KTX2](KTX2.md) - KTX2 formats, upload, BC7 encoding and feature gating.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
+- [World units](WORLD-UNITS.md) - metre-based coordinates, f64 origin and camera-relative rendering.
 
 ## Networking
 
@@ -61,6 +72,7 @@ private tooling are not part of this export.
 
 ## Persistence and worlds
 
+- [Save format](SAVE_FORMAT.md) - GameSave v1 sections, version checks and atomic writes.
 - [World DB](WORLD-DB.md) - SQLite pocket worlds, cells, ECS snapshots and command journal.
 - [Pocket worlds](POCKET-WORLDS.md) - repository, exact ECS restore and CLI checksums.
 - [World streaming](WORLD-STREAMING.md) - cells, LOD/hysteresis, budgets, prediction and pinning.

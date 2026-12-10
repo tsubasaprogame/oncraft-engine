@@ -8,6 +8,7 @@ import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.minigame.model.MinigameOutcome
 
@@ -22,6 +23,7 @@ class BomberContentTest {
 
     private fun load(): BomberConfig {
         val file = projectRoot().resolve("content/minigames/bomber.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         assertTrue(Files.exists(file), "Ожидался content/minigames/bomber.json")
         val mapper = ObjectMapper()
             .registerModule(KotlinModule.Builder().build())

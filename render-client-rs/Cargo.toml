@@ -60,6 +60,10 @@ pollster = "0.4"
 fontdue = "0.9"
 # PNG-декодер для OCM1-моделей: дневная карта и ночные огни Земли.
 png = "0.17"
+# Gamepad polling for the native input map. gilrs is MIT OR Apache-2.0 and
+# talks to XInput/GameInput on Windows and evdev on Linux. It never runs in
+# the simulation or the render contract; only the native window polls it.
+gilrs = "0.11"
 # Permissive MP3/FLAC decoding for the JVM audio backend (JNI cdylib).
 # minimp3-sys exposes the minimp3 0.6.x C decoder (MIT) without the vulnerable
 # safe-wrapper dependency; claxon is Apache-2.0 and jni is MIT OR Apache-2.0.

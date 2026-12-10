@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.Choice
@@ -164,6 +165,7 @@ class GraphValidatorTest {
     @Test
     fun `all real activities have a sound graph`() {
         val dir = projectRoot().resolve("content/activities")
+        assumeTrue(Files.isDirectory(dir), "Missing private content directory: $dir")
         val acts = Files.list(dir).use { s ->
             s.filter { it.toString().endsWith(".json") }
                 .map { mapper.readValue(Files.readString(it), Activity::class.java) }
@@ -184,6 +186,7 @@ class GraphValidatorTest {
     fun `validator catches the injected slip in a copy of corelib`() {
         // Контроль: без него «0 ошибок» могло бы значить «ничего не проверяет».
         val file = projectRoot().resolve("content/activities/corelib.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         val act = mapper.readValue(Files.readString(file), Activity::class.java)
 
         val broken = act.copy(

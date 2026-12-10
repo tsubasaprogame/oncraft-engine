@@ -12,6 +12,10 @@ default-run = "oncraft-native"
 oncraft-protocol = { path = "../protocol" }
 oncraft-client-core = { path = "../client-core" }
 oncraft-wgpu-renderer = { path = "../wgpu-renderer" }
+# Scene schema only: the runtime never cooks or decodes glTF itself, so the
+# optional cook-time texture encoder is disabled.
+oncraft-render-import = { path = "../render-import", default-features = false }
+oncraft-asset = { path = "../oncraft-asset" }
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -24,6 +28,7 @@ egui-winit = { workspace = true }
 rfd = { workspace = true }
 notify = { workspace = true }
 pollster = { workspace = true }
+gilrs = { workspace = true }
 
 [[bin]]
 name = "oncraft-native"
@@ -32,3 +37,7 @@ path = "src/main.rs"
 [[bin]]
 name = "oncraft-window"
 path = "src/bin/oncraft_window.rs"
+
+[dev-dependencies]
+# Tests build a tiny OCPK fixture through the same writer the cook CLI uses.
+oncraft-render-pack = { path = "../render-pack" }

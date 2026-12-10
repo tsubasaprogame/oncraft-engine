@@ -2,6 +2,7 @@
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.KotlinModule
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.model.Action
 import org.oncraft.activity.model.ActionType
@@ -226,6 +227,7 @@ class DayAdvanceTest {
     @Test
     fun `corelib declares ADVANCE_DAY on every wake choice`() {
         val file = projectRoot().resolve("content/activities/corelib.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
         val activity = mapper.readValue(Files.readString(file, Charsets.UTF_8), Activity::class.java)
 
@@ -245,6 +247,7 @@ class DayAdvanceTest {
     @Test
     fun `corelib wakes declare the correct target day`() {
         val file = projectRoot().resolve("content/activities/corelib.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
         val activity = mapper.readValue(Files.readString(file, Charsets.UTF_8), Activity::class.java)
 

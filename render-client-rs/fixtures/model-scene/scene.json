@@ -1,0 +1,580 @@
+{
+  "format": "oncraft.gltf",
+  "version": 1,
+  "source": {
+    "container": "glb",
+    "generator": "oncraft-native-fixture",
+    "copyright": null,
+    "extensions_used": [],
+    "extensions_required": []
+  },
+  "nodes": [
+    {
+      "index": 0,
+      "name": "root",
+      "parent": null,
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "mesh": 0,
+      "skin": null,
+      "camera": null,
+      "light": null
+    },
+    {
+      "index": 1,
+      "name": "offset-cube",
+      "parent": 0,
+      "translation": [
+        2.4,
+        0.0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        0.45,
+        0.45,
+        0.45
+      ],
+      "mesh": 0,
+      "skin": null,
+      "camera": null,
+      "light": null
+    }
+  ],
+  "meshes": [
+    {
+      "index": 0,
+      "name": "cube",
+      "primitives": [
+        {
+          "index": 0,
+          "source_mode": "triangles",
+          "material": 0,
+          "source_triangle_count": 12,
+          "geometry": {
+            "positions": [
+              [
+                -1,
+                -1,
+                1
+              ],
+              [
+                1,
+                -1,
+                1
+              ],
+              [
+                1,
+                1,
+                1
+              ],
+              [
+                -1,
+                1,
+                1
+              ],
+              [
+                1,
+                -1,
+                -1
+              ],
+              [
+                -1,
+                -1,
+                -1
+              ],
+              [
+                -1,
+                1,
+                -1
+              ],
+              [
+                1,
+                1,
+                -1
+              ],
+              [
+                1,
+                -1,
+                1
+              ],
+              [
+                1,
+                -1,
+                -1
+              ],
+              [
+                1,
+                1,
+                -1
+              ],
+              [
+                1,
+                1,
+                1
+              ],
+              [
+                -1,
+                -1,
+                -1
+              ],
+              [
+                -1,
+                -1,
+                1
+              ],
+              [
+                -1,
+                1,
+                1
+              ],
+              [
+                -1,
+                1,
+                -1
+              ],
+              [
+                -1,
+                1,
+                1
+              ],
+              [
+                1,
+                1,
+                1
+              ],
+              [
+                1,
+                1,
+                -1
+              ],
+              [
+                -1,
+                1,
+                -1
+              ],
+              [
+                -1,
+                -1,
+                -1
+              ],
+              [
+                1,
+                -1,
+                -1
+              ],
+              [
+                1,
+                -1,
+                1
+              ],
+              [
+                -1,
+                -1,
+                1
+              ]
+            ],
+            "normals": [
+              [
+                0,
+                0,
+                1
+              ],
+              [
+                0,
+                0,
+                1
+              ],
+              [
+                0,
+                0,
+                1
+              ],
+              [
+                0,
+                0,
+                1
+              ],
+              [
+                0,
+                0,
+                -1
+              ],
+              [
+                0,
+                0,
+                -1
+              ],
+              [
+                0,
+                0,
+                -1
+              ],
+              [
+                0,
+                0,
+                -1
+              ],
+              [
+                1,
+                0,
+                0
+              ],
+              [
+                1,
+                0,
+                0
+              ],
+              [
+                1,
+                0,
+                0
+              ],
+              [
+                1,
+                0,
+                0
+              ],
+              [
+                -1,
+                0,
+                0
+              ],
+              [
+                -1,
+                0,
+                0
+              ],
+              [
+                -1,
+                0,
+                0
+              ],
+              [
+                -1,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0
+              ],
+              [
+                0,
+                1,
+                0
+              ],
+              [
+                0,
+                1,
+                0
+              ],
+              [
+                0,
+                1,
+                0
+              ],
+              [
+                0,
+                -1,
+                0
+              ],
+              [
+                0,
+                -1,
+                0
+              ],
+              [
+                0,
+                -1,
+                0
+              ],
+              [
+                0,
+                -1,
+                0
+              ]
+            ],
+            "tangents": null,
+            "uv_sets": [
+              [
+                [
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ]
+              ]
+            ],
+            "color_sets": [],
+            "joints": null,
+            "weights": null,
+            "indices": [
+              0,
+              1,
+              2,
+              0,
+              2,
+              3,
+              4,
+              5,
+              6,
+              4,
+              6,
+              7,
+              8,
+              9,
+              10,
+              8,
+              10,
+              11,
+              12,
+              13,
+              14,
+              12,
+              14,
+              15,
+              16,
+              17,
+              18,
+              16,
+              18,
+              19,
+              20,
+              21,
+              22,
+              20,
+              22,
+              23
+            ],
+            "bounds": {
+              "min": [
+                -1,
+                -1,
+                -1
+              ],
+              "max": [
+                1,
+                1,
+                1
+              ]
+            },
+            "vertex_count": 24,
+            "triangle_count": 12
+          },
+          "lods": []
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "index": 0,
+      "name": "checker",
+      "base_color_factor": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic_factor": 0.15,
+      "roughness_factor": 0.55,
+      "emissive_factor": [
+        0,
+        0,
+        0
+      ],
+      "emissive_strength": null,
+      "alpha_mode": "opaque",
+      "alpha_cutoff": null,
+      "double_sided": false,
+      "base_color_texture": {
+        "texture": 0,
+        "tex_coord": 0
+      },
+      "metallic_roughness_texture": null,
+      "normal_texture": null,
+      "occlusion_texture": null,
+      "emissive_texture": null
+    }
+  ],
+  "textures": [
+    {
+      "index": 0,
+      "name": "checker",
+      "source_image": 0,
+      "source_mime": "image/png",
+      "format": "rgba8",
+      "width": 2,
+      "height": 2,
+      "byte_length": 16,
+      "sha256": "527792186451bbc1d94e0b3bd2294fedc563c3b16ccedb72c55b2665be8138b3",
+      "blob": "textures/checker.rgba8",
+      "sampler": {
+        "mag_filter": "linear",
+        "min_filter": "linear_mipmap_linear",
+        "wrap_s": "repeat",
+        "wrap_t": "repeat"
+      }
+    }
+  ],
+  "skins": [],
+  "animations": [],
+  "cameras": [
+    {
+      "index": 0,
+      "name": "main",
+      "projection": {
+        "kind": "perspective",
+        "yfov": 1.0472,
+        "znear": 0.1,
+        "zfar": 1000.0,
+        "aspect_ratio": null
+      }
+    }
+  ],
+  "lights": [
+    {
+      "index": 0,
+      "name": "sun",
+      "kind": "directional",
+      "color": [
+        1,
+        0.96,
+        0.9
+      ],
+      "intensity": 3.0,
+      "range": null,
+      "spot": null
+    }
+  ],
+  "stats": {
+    "node_count": 2,
+    "mesh_count": 1,
+    "primitive_count": 1,
+    "material_count": 1,
+    "texture_count": 1,
+    "skin_count": 0,
+    "animation_count": 0,
+    "camera_count": 1,
+    "light_count": 1,
+    "source_vertex_count": 24,
+    "source_index_count": 36,
+    "source_triangle_count": 12,
+    "optimized_vertex_count": 24,
+    "optimized_index_count": 36,
+    "optimized_triangle_count": 12,
+    "lod_triangle_count": 0,
+    "texture_bytes": 16
+  }
+}

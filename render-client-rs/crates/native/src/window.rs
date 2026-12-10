@@ -47,15 +47,17 @@ use crate::benchmark::{
     FrameCounts,
 };
 use crate::bridge::{BridgeClient, BridgeSummary, NativeSession, SendError, CONNECT_TIMEOUT};
-use crate::cli::{AdapterPreference, Args, ProtocolMode};
+use crate::cli::{AdapterPreference, Args, ModelCameraMode, ProtocolMode};
 use crate::debug_ui::{
     is_toggle_event, ConnectionInfo, DebugUi, RendererInfo, SnapshotInfo, DEBUG_TOGGLE_KEY,
 };
+use crate::gamepad::GamepadAdapter;
 use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
     InputState, Key, PointerButton, RaceInput,
 };
 use crate::input_map::{key_code_name, InputMapCommand, InputMapStore};
+use crate::model_scene::LoadedModelScene;
 use crate::render_loop::{
     chase_eye_world, chase_frame_for, frame_for, pbr_frame_for, skinned_frame_for,
 };
@@ -82,6 +84,11 @@ pub struct WindowOptions {
     /// Снапшот для bridge-free демо: проверяет все пайплайны и шейдеры без
     /// Kotlin-моста и сети.
     pub demo: Option<SnapshotState>,
+    /// Imported glTF scene rendered without a bridge. GPU upload happens once,
+    /// after the surface renderer is created.
+    pub model_scene: Option<LoadedModelScene>,
+    /// Framing preset for `model_scene`.
+    pub model_camera: ModelCameraMode,
     /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
     pub race: bool,
     /// Network render input layout: the same vehicle keys, but for any entity/camera snapshot
@@ -112,6 +119,8 @@ impl Default for WindowOptions {
             audio: AudioOptions::default(),
             exit_after: None,
             demo: None,
+            model_scene: None,
+            model_camera: ModelCameraMode::Orbit,
             race: false,
             net_input: false,
             camera_yaw: None,
@@ -135,6 +144,7 @@ pub struct WindowSummary {
     pub received: u64,
     pub connections: u64,
     pub demo: bool,
+    pub model_scene: bool,
     pub benchmark_report: Option<String>,
     pub last_error: Option<String>,
 }
@@ -146,6 +156,7 @@ pub enum WindowError {
     Window(String),
     Render(RenderError),
     Demo(String),
+    ModelScene(String),
     Benchmark(String),
 }
 
@@ -156,6 +167,7 @@ impl std::fmt::Display for WindowError {
             Self::Window(detail) => write!(f, "window creation failed: {detail}"),
             Self::Render(error) => write!(f, "renderer failed: {error}"),
             Self::Demo(detail) => write!(f, "demo scene failed: {detail}"),
+            Self::ModelScene(detail) => write!(f, "model scene failed: {detail}"),
             Self::Benchmark(detail) => write!(f, "benchmark failed: {detail}"),
         }
     }
@@ -203,6 +215,7 @@ pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSumm
         received: app.session.received(),
         connections: app.session.generation(),
         demo: app.demo.is_some(),
+        model_scene: app.options.model_scene.is_some(),
         benchmark_report: app
             .benchmark_written
             .as_ref()
@@ -250,6 +263,13 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             state.snapshot.location.kind
         );
     }
+    let model_scene = match &args.model_scene {
+        Some(path) => Some(
+            crate::model_scene::load_model_scene(path)
+                .map_err(|error| WindowError::ModelScene(error.to_string()))?,
+        ),
+        None => None,
+    };
     let force_fallback_adapter = args.adapter == AdapterPreference::Warp
         || std::env::var("ONCRAFT_FORCE_WARP").is_ok_and(|value| value == "1");
     let benchmark_scene = args.benchmark_scene.clone().unwrap_or_else(|| {
@@ -292,6 +312,8 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         },
         exit_after: args.connect_seconds.map(Duration::from_secs),
         demo,
+        model_scene,
+        model_camera: args.model_camera,
         race: args.race,
         net_input: args.net_input,
         camera_yaw: args.camera_yaw,
@@ -307,6 +329,37 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
 
 /// Встроенная сцена для `--demo`: Земля, станция, луна и корабль игрока.
 const DEMO_SCENE: &str = include_str!("../../../fixtures/demo-scene-v1.json");
+
+/// Frame the orbiting space camera on an imported scene's world bounds.
+///
+/// The client camera always targets `y = 0` and clamps its distance to
+/// 10..=250 world units; that is documented as a model-scene limitation. The
+/// fit distance leaves ~35 % margin so the silhouette is not clipped by the
+/// viewport edges.
+fn frame_model_scene_camera(
+    camera: &mut OrbitCamera,
+    loaded: &LoadedModelScene,
+    mode: ModelCameraMode,
+    user_yaw: Option<f32>,
+    user_distance: Option<f32>,
+) {
+    use oncraft_client_core::{
+        BASE_CAMERA_DISTANCE, CAMERA_FOV_Y, MAP_TO_WORLD, MAX_CAMERA_DISTANCE, MIN_CAMERA_DISTANCE,
+    };
+    let center = loaded.bounds.center();
+    camera.focus_x = center[0] / MAP_TO_WORLD;
+    camera.focus_y = -center[2] / MAP_TO_WORLD;
+    let radius = loaded.bounds.radius().max(0.5);
+    let fit_distance = radius / (CAMERA_FOV_Y * 0.5).tan() * 1.35;
+    let distance = user_distance
+        .unwrap_or(fit_distance)
+        .clamp(MIN_CAMERA_DISTANCE, MAX_CAMERA_DISTANCE);
+    camera.set_zoom(BASE_CAMERA_DISTANCE / distance);
+    camera.yaw = user_yaw.unwrap_or(match mode {
+        ModelCameraMode::Orbit => 0.65,
+        ModelCameraMode::Front => 0.0,
+    });
+}
 
 pub(crate) fn load_demo_state(
     path: Option<&std::path::Path>,
@@ -339,10 +392,11 @@ pub fn run_cli(args: &Args) -> i32 {
     match run_from_args(args) {
         Ok(summary) => {
             println!(
-                "window: backend={} adapter={} demo={} audio_ready={} audio={} frames={} received={} connections={}",
+                "window: backend={} adapter={} demo={} model_scene={} audio_ready={} audio={} frames={} received={} connections={}",
                 summary.backend,
                 summary.adapter,
                 summary.demo,
+                summary.model_scene,
                 summary.audio.ready,
                 summary.audio.detail,
                 summary.frames,
@@ -355,9 +409,9 @@ pub fn run_cli(args: &Args) -> i32 {
             if let Some(report) = &summary.benchmark_report {
                 println!("benchmark-report: {report}");
             }
-            if summary.demo {
+            if summary.demo || summary.model_scene {
                 if summary.frames == 0 {
-                    eprintln!("demo rendered no frames");
+                    eprintln!("window rendered no frames");
                     2
                 } else {
                     0
@@ -391,6 +445,8 @@ struct WindowApp {
     input: InputState,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
+    /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
+    gamepad: GamepadAdapter,
     race_last_sent: Option<Instant>,
     race_last_input: RaceInput,
     audio: NativeAudioEngine,
@@ -462,6 +518,15 @@ impl WindowApp {
         if let Some(distance) = options.camera_distance {
             camera.set_zoom(oncraft_client_core::BASE_CAMERA_DISTANCE / distance);
         }
+        if let Some(loaded) = &options.model_scene {
+            frame_model_scene_camera(
+                &mut camera,
+                loaded,
+                options.model_camera,
+                options.camera_yaw,
+                options.camera_distance,
+            );
+        }
         let protocol = options.protocol;
         let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
             Ok(atlas) => Some(atlas),
@@ -473,6 +538,7 @@ impl WindowApp {
         let debug_ui = options.debug_ui;
         let debug_ui_possible = !options.hidden;
         let input_map = InputMapStore::new(options.input_map.clone());
+        let gamepad = GamepadAdapter::new();
         Self {
             size: [options.width.max(1), options.height.max(1)],
             right_dragging: false,
@@ -494,6 +560,7 @@ impl WindowApp {
                 input
             },
             input_map,
+            gamepad,
             race_last_sent: None,
             race_last_input: RaceInput::default(),
             audio,
@@ -594,7 +661,7 @@ impl WindowApp {
     /// продолжает рисовать пустую сцену и повторяет попытку позже.
     fn poll_connection(&mut self) {
         self.poll_acks();
-        if self.demo.is_some() {
+        if self.demo.is_some() || self.options.model_scene.is_some() {
             return;
         }
         if let Some(client) = &self.client {
@@ -792,6 +859,22 @@ impl WindowApp {
     fn poll_race_input(&mut self) {
         if self.vehicle_input_enabled() && self.demo.is_none() {
             self.send_race_input(false);
+        }
+    }
+
+    /// Poll the optional gamepad once per frame. A snapshot change is applied
+    /// to the shared resolver immediately; in vehicle modes it also bypasses
+    /// the heartbeat so a new button/axis value is not delayed.
+    fn poll_gamepad(&mut self) {
+        let state = self.gamepad.poll();
+        if !self.input_map.update_gamepad(state) {
+            return;
+        }
+        if self.vehicle_input_enabled() {
+            let intent = self.input_map.vehicle_intent();
+            if intent.reset || intent.input() != self.race_last_input {
+                self.send_race_input(true);
+            }
         }
     }
 
@@ -1319,7 +1402,7 @@ impl ApplicationHandler for WindowApp {
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
-        let renderer = match WgpuRenderer::new_with_surface(
+        let mut renderer = match WgpuRenderer::new_with_surface(
             self.options.renderer.clone(),
             window.clone(),
             width,
@@ -1332,6 +1415,29 @@ impl ApplicationHandler for WindowApp {
                 return;
             }
         };
+        if let Some(loaded) = &self.options.model_scene {
+            match renderer.set_model_scene(Some(&loaded.scene)) {
+                Ok(stats) => {
+                    println!(
+                        "model-scene: source={} nodes={} draws={} meshes={} materials={} textures={} vertices={} triangles={} texture_bytes={}",
+                        loaded.source.as_str(),
+                        loaded.summary.source_nodes,
+                        stats.draws,
+                        stats.meshes,
+                        stats.materials,
+                        stats.textures,
+                        stats.vertices,
+                        stats.triangles,
+                        stats.texture_bytes
+                    );
+                }
+                Err(error) => {
+                    self.startup_error = Some(WindowError::ModelScene(error.to_string()));
+                    event_loop.exit();
+                    return;
+                }
+            }
+        }
 
         let adapter = renderer.adapter_choice();
         println!(
@@ -1362,7 +1468,15 @@ impl ApplicationHandler for WindowApp {
             );
             self.debug.ensure_window(event_loop);
         }
-        window.request_redraw();
+        // Hidden windows are not guaranteed to receive `RedrawRequested` on
+        // every platform/compositor. Render one frame synchronously so a
+        // hidden smoke run still exercises shaders, buffers and the frame
+        // graph before the deadline closes the loop.
+        if self.options.hidden {
+            self.draw(event_loop);
+        } else {
+            window.request_redraw();
+        }
         self.poll_connection();
     }
 
@@ -1496,6 +1610,7 @@ impl ApplicationHandler for WindowApp {
             return;
         }
         self.poll_connection();
+        self.poll_gamepad();
         self.poll_race_input();
         self.refresh_debug_data();
         self.debug.tick(event_loop);

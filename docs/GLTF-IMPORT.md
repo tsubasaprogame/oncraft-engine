@@ -314,10 +314,27 @@ Entry layout (the writer sorts globally by unsigned UTF-8 id bytes):
   let texture = pack.payload("textures/3f2c...e1.rgba8")?;
   ```
 
-## 10. Limitations and next steps
+## 10. Runtime consumption
 
-- No renderer integration yet. `ImportedScene` is not a `RenderSnapshot` and
-  the live render path does not read it.
+The native wgpu client can load a cooked scene directly and draw its static
+geometry without the Kotlin bridge:
+
+```bat
+render-client-rs\target\release\oncraft-native.exe --model-scene imported.json
+render-client-rs\target\release\oncraft-native.exe --window --model-scene assets.ocpk
+```
+
+The runtime resolves the node TRS hierarchy, uploads base geometry and RGBA8
+base-colour textures once, and reuses the main camera/depth pass. It does not
+yet implement skinning/animation, morph targets, LOD switching, normal/metallic
+textures or the full material graph; see
+[MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md) for the exact supported subset,
+errors and limits. KTX2 textures are currently outside that runtime subset;
+cook with `--texture-format rgba8` when a scene is meant for the native
+model-scene flag.
+
+## 11. Limitations and next steps
+
 - No morph target geometry, Draco, or meshopt-compressed glTF.
 - Cook-time texture compression is BC7-only. ETC1S/UASTC KTX2
   (`VK_FORMAT_UNDEFINED` + supercompression) is not emitted because the runtime

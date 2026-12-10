@@ -8,6 +8,7 @@ import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -35,6 +36,7 @@ class ContentZoneSplitTest {
 
     private fun loadCorelib(): Activity {
         val file = projectRoot().resolve("content/activities/corelib.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         return mapper.readValue(Files.readString(file, Charsets.UTF_8), Activity::class.java)
     }
 
