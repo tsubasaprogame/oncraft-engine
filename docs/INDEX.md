@@ -14,6 +14,7 @@ private tooling are not part of this export.
 - [World DB](WORLD-DB.md) - SQLite pocket worlds, cells, ECS snapshots and command journal.
 - [Pocket worlds](POCKET-WORLDS.md) - repository, exact ECS restore and CLI checksums.
 - [Lua scripting](LUA-SCRIPTING.md) - sandbox, deterministic RNG and host command boundary.
+- [Lua game bridge](LUA-GAME-BRIDGE.md) - allowlisted commands applied to NetworkWorld.
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
 - [KTX2](KTX2.md) - KTX2 container parsing and GPU upload for compressed textures.
