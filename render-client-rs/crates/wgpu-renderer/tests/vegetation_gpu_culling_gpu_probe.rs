@@ -86,6 +86,7 @@ fn gpu_settings(gpu_culling: bool) -> VegetationSettings {
         gpu_culling,
         occlusion_culling: false,
         occlusion_depth_bias: oncraft_wgpu_renderer::DEFAULT_HIZ_DEPTH_BIAS,
+        occlusion_reprojection: false,
     }
 }
 

@@ -19,8 +19,8 @@
 //! sizes are handled by `ceil` division and by ignoring source texels outside
 //! the source rect.
 //!
-//! The vegetation GPU cull samples that pyramid for every candidate whose
-//! padded card sphere passes the frustum test. The projected sphere becomes a
+//! The vegetation and PBR GPU culls sample that pyramid for every candidate
+//! whose padded box/sphere passes the frustum test. The projected box becomes a
 //! conservative screen-space rect; the coarsest mip whose footprint stays at
 //! or below two texels is selected, the footprint is padded by one texel, and
 //! the candidate is culled only when its *nearest* depth is farther than the
@@ -28,27 +28,41 @@
 //! sphere-radius depth margin). Because the pyramid stores maxima, a conservative
 //! fetch can only under-cull, never over-cull.
 //!
-//! ## One-frame latency
+//! ## One-frame latency and camera reprojection
 //!
-//! The pyramid is built from the previous frame's depth. It is therefore only
-//! used when the un-jittered camera view-projection is unchanged from the frame
-//! that produced that depth (sub-pixel TAA jitter is ignored; the rect padding
-//! absorbs it). If the camera moved, the frame reports
-//! `fallback_reason = Some("camera view changed")` and falls back to the exact
-//! frustum-only GPU path. This keeps the optimisation honest: a stale view
-//! never produces false culling. Reprojecting the depth buffer into the current
-//! view is the documented next step.
+//! The pyramid is built from the previous frame's depth and is one frame old.
+//! With `occlusion_reprojection = false` it is only used when the un-jittered
+//! camera view-projection is unchanged from the frame that produced that depth
+//! (sub-pixel TAA jitter is ignored; the rect padding absorbs it). A moved
+//! camera then reports `fallback_reason = Some("camera view changed")` for that
+//! family and falls back to the exact frustum-only GPU path.
+//!
+//! With reprojection enabled, a moved camera still uses the pyramid. Each
+//! candidate is first tested in the *previous* view that produced the depth
+//! (previous screen rect, previous nearest depth vs the previous max-depth
+//! footprint). The occluder depth at the previous footprint corners/centre is
+//! then unprojected through the previous inverse view-projection and projected
+//! into the current view. The candidate is culled only when it is also behind
+//! the farthest of those reprojected depths. Invalid depth, an out-of-range
+//! current depth, a point behind the current camera or a missing/non-invertible
+//! matrix all return "visible".
+//!
+//! Reprojection assumes the previous occluder surface is still present; it is
+//! opt-in, not a substitute for two-phase culling against the current frame's
+//! depth.
 //!
 //! Zero or non-finite depth never culls: the shader treats a zero footprint
 //! maximum as "no occluder" and ignores NaN in the reduction.
 //!
 //! ## Opt-in and fallback
 //!
-//! [`crate::vegetation::VegetationSettings::occlusion_culling`] (default
-//! `false`) selects the path and only takes effect together with
-//! `gpu_culling`. When the adapter lacks compute shaders no Hi-Z resources at
-//! all are created, no extra dispatch is recorded and
-//! [`HiZOcclusionStats::fallback_reason`] explains why.
+//! [`crate::vegetation::VegetationSettings::occlusion_culling`] and
+//! [`crate::pbr::PbrFrame::occlusion_culling`] (both default `false`) select the
+//! path and only take effect together with the family's `gpu_culling`. When the
+//! adapter lacks compute shaders no Hi-Z resources at all are created, no extra
+//! dispatch is recorded and [`HiZOcclusionStats::fallback_reason`] explains why.
+//! Vegetation and PBR share one pyramid but keep separate counters:
+//! vegetation writes stats slots 0/1, PBR writes 2/3.
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
@@ -63,8 +77,10 @@ pub const HIZ_BUILD_WORKGROUP: u32 = 8;
 /// Byte size of [`HiZBuildUniform`].
 pub const HIZ_BUILD_UNIFORM_BYTES: usize = 32;
 
-/// Byte size of [`HiZOcclusionUniform`].
-pub const HIZ_OCCLUSION_UNIFORM_BYTES: usize = MAX_HIZ_LEVELS * 16 + 64 + 16 + 16 + 16;
+/// Byte size of [`HiZOcclusionUniform`]: 16 level records (256), the depth and
+/// current view-projections plus the inverse depth projection (192), and four
+/// `vec4`s (64).
+pub const HIZ_OCCLUSION_UNIFORM_BYTES: usize = MAX_HIZ_LEVELS * 16 + 3 * 64 + 4 * 16;
 
 /// Default normalized-depth bias subtracted from the candidate's nearest depth.
 pub const DEFAULT_HIZ_DEPTH_BIAS: f32 = 1.0e-4;
@@ -120,20 +136,40 @@ impl HiZSupport {
 
 /// Diagnostics for the opt-in Hi-Z path.
 ///
-/// The configuration fields are live for the last prepared frame. `tested` and
-/// `culled` are GPU atomic counters and are only filled by
+/// The configuration fields are live for the last prepared frame. Counters are
+/// GPU atomics and are only filled by
 /// [`crate::renderer::WgpuRenderer::read_hiz_occlusion_stats`]/probe readback;
-/// production frames never read them back.
+/// production frames never read them back. Vegetation and PBR share one
+/// pyramid but keep separate counters (`vegetation_*`, `pbr_*`); `tested` and
+/// `culled` are their sums.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HiZOcclusionStats {
-    /// The frame asked for Hi-Z occlusion (settings + GPU cull).
+    /// At least one family asked for Hi-Z occlusion this frame.
     pub requested: bool,
     /// The adapter can create the build pipelines.
     pub supported: bool,
-    /// A pyramid was built and the cull shader tested against it.
+    /// A pyramid was built and consumed by at least one family.
     pub active: bool,
-    /// Why the requested path is unavailable for this frame.
+    /// Why no requested path is available for this frame.
     pub fallback_reason: Option<&'static str>,
+    /// The vegetation GPU cull asked for Hi-Z.
+    pub vegetation_requested: bool,
+    /// The vegetation cull shader consumed the pyramid this frame.
+    pub vegetation_active: bool,
+    /// Vegetation-specific fallback text.
+    pub vegetation_fallback_reason: Option<&'static str>,
+    /// The PBR instanced GPU cull asked for Hi-Z.
+    pub pbr_requested: bool,
+    /// The PBR cull shader consumed the pyramid this frame.
+    pub pbr_active: bool,
+    /// PBR-specific fallback text.
+    pub pbr_fallback_reason: Option<&'static str>,
+    /// At least one requesting family opted into camera reprojection.
+    pub reprojection_requested: bool,
+    /// A moved camera actually used reprojection this frame.
+    pub reprojection_active: bool,
+    /// The un-jittered camera view-projection changed since the depth frame.
+    pub camera_moved: bool,
     /// Mip-0 width in texels.
     pub pyramid_width: u32,
     /// Mip-0 height in texels.
@@ -144,10 +180,18 @@ pub struct HiZOcclusionStats {
     pub frame_source: HiZFrameSource,
     /// Total compute workgroups dispatched by the build passes.
     pub build_workgroups: u32,
-    /// Frustum-visible candidates that reached the Hi-Z test (last readback).
+    /// Vegetation-visible candidates that reached the Hi-Z test (last readback).
     pub tested: u32,
     /// Candidates the Hi-Z test rejected (last readback).
     pub culled: u32,
+    /// Vegetation-specific tested counter (last readback).
+    pub vegetation_tested: u32,
+    /// Vegetation-specific culled counter (last readback).
+    pub vegetation_culled: u32,
+    /// PBR-specific tested counter (last readback).
+    pub pbr_tested: u32,
+    /// PBR-specific culled counter (last readback).
+    pub pbr_culled: u32,
 }
 
 /// One generated mip level.
@@ -342,6 +386,162 @@ pub fn hiz_occluded_cpu(
     nearest_depth > maximum + bias.max(0.0)
 }
 
+/// One family's request for the shared Hi-Z pyramid.
+///
+/// Vegetation and the PBR instanced batches have independent opt-in flags and
+/// depth biases but share the same previous-depth pyramid. `reproject` allows
+/// the family to use the pyramid after the camera moved by reprojecting the
+/// previous depth into the current view; when it is `false` a moved camera
+/// falls back to the exact frustum-only path for that family.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HiZFamily {
+    /// The family asked for occlusion culling this frame.
+    pub requested: bool,
+    /// Normalized-depth bias (sanitized before use).
+    pub depth_bias: f32,
+    /// Use camera reprojection instead of the stale-camera fallback.
+    pub reproject: bool,
+}
+
+impl HiZFamily {
+    pub(crate) fn disabled() -> Self {
+        Self {
+            requested: false,
+            depth_bias: DEFAULT_HIZ_DEPTH_BIAS,
+            reproject: false,
+        }
+    }
+}
+
+/// Everything [`HiZRenderer::prepare`] needs for one frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HiZFrameRequest {
+    /// Opt-in state and bias for the vegetation GPU cull.
+    pub vegetation: HiZFamily,
+    /// Opt-in state and bias for the PBR GPU cull.
+    pub pbr: HiZFamily,
+    /// Un-jittered current camera matrix used for the "camera did not move"
+    /// gate and for the stale-camera fallback.
+    pub view_proj: Mat4,
+    /// Actual matrix the current frame renders with (TAA jitter included).
+    pub render_view_proj: Mat4,
+}
+
+/// Whether a candidate family can use the pyramid for this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HiZFamilyState {
+    requested: bool,
+    active: bool,
+    reproject: bool,
+    fallback_reason: Option<&'static str>,
+}
+
+/// Result of reprojecting one previous-depth sample into the current view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReprojectedDepth {
+    /// Current-view screen position in pixels (x right, y down).
+    pub pixel: [f32; 2],
+    /// Current-view normalized depth in `0..=1`.
+    pub depth: f32,
+}
+
+/// Reconstruct a previous-view world point from a depth-buffer UV/depth pair
+/// and project it with the current view-projection.
+///
+/// `previous_depth_uv` is in `0..=1` with the depth-texture convention (`y = 0`
+/// is the top row). `previous_depth` is the normalized depth stored by the
+/// DirectX-style projection used by the renderer. Returns `None` for invalid
+/// depth (`0`, `1`, NaN, infinite), a non-invertible previous matrix, or a point
+/// behind the current camera / outside the `0..=1` depth range. The reprojection
+/// test never culls when this returns `None`.
+pub fn reproject_depth_sample(
+    previous_view_proj: Mat4,
+    current_view_proj: Mat4,
+    previous_depth_uv: [f32; 2],
+    previous_depth: f32,
+) -> Option<ReprojectedDepth> {
+    if !previous_depth.is_finite() || !(0.0 < previous_depth && previous_depth < 1.0) {
+        return None;
+    }
+    if !previous_depth_uv[0].is_finite() || !previous_depth_uv[1].is_finite() {
+        return None;
+    }
+    let previous_inverse = previous_view_proj.inverse();
+    if !previous_inverse.is_finite() {
+        return None;
+    }
+    let ndc = glam::Vec3::new(
+        previous_depth_uv[0] * 2.0 - 1.0,
+        1.0 - previous_depth_uv[1] * 2.0,
+        previous_depth,
+    );
+    let previous_clip = previous_inverse * ndc.extend(1.0);
+    if !previous_clip.is_finite() || previous_clip.w.abs() <= 1.0e-6 {
+        return None;
+    }
+    let world = previous_clip.truncate() / previous_clip.w;
+    if !world.is_finite() {
+        return None;
+    }
+    let current_clip = current_view_proj * world.extend(1.0);
+    if !current_clip.is_finite() || current_clip.w <= 0.0 {
+        return None;
+    }
+    let ndc_current = current_clip.truncate() / current_clip.w;
+    let depth = ndc_current.z;
+    if !depth.is_finite() || !(0.0 < depth && depth < 1.0) {
+        return None;
+    }
+    Some(ReprojectedDepth {
+        pixel: [ndc_current.x * 0.5 + 0.5, 0.5 - ndc_current.y * 0.5],
+        depth,
+    })
+}
+
+/// CPU reference of the shader's reprojected-occluder query.
+///
+/// The shader samples the padded previous footprint at its corners and centre
+/// at `previous_max_depth`, maps each sample through the previous inverse
+/// view-projection into the current view and returns the farthest current-view
+/// depth. This helper does the same for tests. `None` means at least one
+/// sample was invalid, so the candidate must stay visible.
+pub fn reprojected_occluder_depth_cpu(
+    previous_view_proj: Mat4,
+    current_view_proj: Mat4,
+    previous_min_px: [f32; 2],
+    previous_max_px: [f32; 2],
+    previous_depth_size: [f32; 2],
+    previous_max_depth: f32,
+) -> Option<f32> {
+    if previous_depth_size[0] <= 0.0 || previous_depth_size[1] <= 0.0 {
+        return None;
+    }
+    let samples = [
+        previous_min_px,
+        [previous_max_px[0], previous_min_px[1]],
+        previous_max_px,
+        [previous_min_px[0], previous_max_px[1]],
+        [
+            (previous_min_px[0] + previous_max_px[0]) * 0.5,
+            (previous_min_px[1] + previous_max_px[1]) * 0.5,
+        ],
+    ];
+    let mut farthest = 0.0f32;
+    for pixel in samples {
+        let sample = reproject_depth_sample(
+            previous_view_proj,
+            current_view_proj,
+            [
+                pixel[0] / previous_depth_size[0],
+                pixel[1] / previous_depth_size[1],
+            ],
+            previous_max_depth,
+        )?;
+        farthest = farthest.max(sample.depth);
+    }
+    (farthest > 0.0).then_some(farthest)
+}
+
 /// Per-level compute uniform for `hiz_build.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
@@ -357,30 +557,39 @@ pub struct HiZBuildUniform {
     pub padding: u32,
 }
 
-/// Uniform consumed by the vegetation cull shader at group 1.
+/// Uniform consumed by the vegetation and PBR cull shaders at group 1.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct HiZOcclusionUniform {
     /// Per level: `x` width, `y` height, `z` packed texel offset, `w` unused.
     pub levels: [[u32; 4]; MAX_HIZ_LEVELS],
     /// The view-projection the pyramid's depth was rendered with.
-    pub view_proj: [[f32; 4]; 4],
-    /// `x` depth bias, `y`/`z` reserved, `w` enabled (`0/1`).
+    pub depth_view_proj: [[f32; 4]; 4],
+    /// The view-projection of the frame that consumes the pyramid.
+    pub current_view_proj: [[f32; 4]; 4],
+    /// Inverse of [`Self::depth_view_proj`], used to reproject depth samples.
+    pub depth_inv_view_proj: [[f32; 4]; 4],
+    /// `x` depth bias, `y` reproject enabled, `z` camera moved, `w` enabled.
     pub params: [f32; 4],
     /// `x` depth width, `y` depth height, `z` level count, `w` unused.
     pub screen: [f32; 4],
-    /// Unit camera forward in the same space as the instance positions.
+    /// Unit camera forward of the depth camera.
     pub forward: [f32; 4],
+    /// Unit camera forward of the current camera.
+    pub current_forward: [f32; 4],
 }
 
 impl Default for HiZOcclusionUniform {
     fn default() -> Self {
         Self {
             levels: [[0; 4]; MAX_HIZ_LEVELS],
-            view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            depth_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            current_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            depth_inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             params: [0.0, 0.0, 0.0, 0.0],
             screen: [0.0, 0.0, 0.0, 0.0],
             forward: [0.0, 0.0, -1.0, 0.0],
+            current_forward: [0.0, 0.0, -1.0, 0.0],
         }
     }
 }
@@ -388,22 +597,33 @@ impl Default for HiZOcclusionUniform {
 impl HiZOcclusionUniform {
     fn from_layout(
         layout: &HiZPyramidLayout,
-        view_proj: Mat4,
+        depth_view_proj: Mat4,
+        current_view_proj: Mat4,
         enabled: bool,
+        reproject: bool,
+        camera_moved: bool,
         depth_bias: f32,
     ) -> Self {
         let mut levels = [[0u32; 4]; MAX_HIZ_LEVELS];
         for (index, level) in layout.levels().iter().enumerate().take(MAX_HIZ_LEVELS) {
             levels[index] = [level.width, level.height, level.offset, 0];
         }
-        let forward = camera_forward(view_proj);
+        let forward = camera_forward(depth_view_proj);
+        let current_forward = camera_forward(current_view_proj);
+        let inverse = depth_view_proj.inverse();
         Self {
             levels,
-            view_proj: view_proj.to_cols_array_2d(),
+            depth_view_proj: depth_view_proj.to_cols_array_2d(),
+            current_view_proj: current_view_proj.to_cols_array_2d(),
+            depth_inv_view_proj: if inverse.is_finite() {
+                inverse.to_cols_array_2d()
+            } else {
+                Mat4::IDENTITY.to_cols_array_2d()
+            },
             params: [
-                sanitize_bias(depth_bias),
-                0.0,
-                0.0,
+                sanitize_depth_bias(depth_bias),
+                f32::from(u8::from(reproject)),
+                f32::from(u8::from(camera_moved)),
                 f32::from(u8::from(enabled)),
             ],
             screen: [
@@ -413,6 +633,7 @@ impl HiZOcclusionUniform {
                 0.0,
             ],
             forward: [forward.x, forward.y, forward.z, 0.0],
+            current_forward: [current_forward.x, current_forward.y, current_forward.z, 0.0],
         }
     }
 }
@@ -434,7 +655,9 @@ pub fn camera_forward(view_proj: Mat4) -> glam::Vec3 {
     }
 }
 
-fn sanitize_bias(bias: f32) -> f32 {
+/// Clamp a caller-supplied normalized-depth bias to the accepted range.
+/// Non-finite input falls back to [`DEFAULT_HIZ_DEPTH_BIAS`].
+pub fn sanitize_depth_bias(bias: f32) -> f32 {
     if bias.is_finite() {
         bias.clamp(0.0, MAX_HIZ_DEPTH_BIAS)
     } else {
@@ -442,12 +665,17 @@ fn sanitize_bias(bias: f32) -> f32 {
     }
 }
 
-/// GPU resources for the pyramid and the occlusion bind group.
+/// GPU resources for the pyramid and the per-family occlusion bind groups.
 pub(crate) struct HiZRenderer {
     support: HiZSupport,
     requested: bool,
     active: bool,
     fallback_reason: Option<&'static str>,
+    vegetation: HiZFamilyState,
+    pbr: HiZFamilyState,
+    reprojection_requested: bool,
+    reprojection_active: bool,
+    camera_moved: bool,
     layout: Option<HiZPyramidLayout>,
     build_bgl: Option<wgpu::BindGroupLayout>,
     culling_bgl: Option<wgpu::BindGroupLayout>,
@@ -456,14 +684,19 @@ pub(crate) struct HiZRenderer {
     level_bind_groups: Vec<wgpu::BindGroup>,
     pyramid: Option<wgpu::Buffer>,
     stats: Option<wgpu::Buffer>,
-    culling_uniform: Option<wgpu::Buffer>,
-    culling_bind_group: Option<wgpu::BindGroup>,
+    vegetation_uniform: Option<wgpu::Buffer>,
+    vegetation_bind_group: Option<wgpu::BindGroup>,
+    pbr_uniform: Option<wgpu::Buffer>,
+    pbr_bind_group: Option<wgpu::BindGroup>,
     build_pending: bool,
     history_valid: bool,
     gate_view_proj: Option<Mat4>,
+    gate_render_view_proj: Option<Mat4>,
     build_workgroups: u32,
-    last_tested: u32,
-    last_culled: u32,
+    last_vegetation_tested: u32,
+    last_vegetation_culled: u32,
+    last_pbr_tested: u32,
+    last_pbr_culled: u32,
     fallback_logged: bool,
 }
 
@@ -480,6 +713,11 @@ impl HiZRenderer {
             requested: false,
             active: false,
             fallback_reason: support.fallback_reason(),
+            vegetation: HiZFamilyState::default(),
+            pbr: HiZFamilyState::default(),
+            reprojection_requested: false,
+            reprojection_active: false,
+            camera_moved: false,
             layout: None,
             build_bgl: None,
             culling_bgl: None,
@@ -488,14 +726,19 @@ impl HiZRenderer {
             level_bind_groups: Vec::new(),
             pyramid: None,
             stats: None,
-            culling_uniform: None,
-            culling_bind_group: None,
+            vegetation_uniform: None,
+            vegetation_bind_group: None,
+            pbr_uniform: None,
+            pbr_bind_group: None,
             build_pending: false,
             history_valid: false,
             gate_view_proj: None,
+            gate_render_view_proj: None,
             build_workgroups: 0,
-            last_tested: 0,
-            last_culled: 0,
+            last_vegetation_tested: 0,
+            last_vegetation_culled: 0,
+            last_pbr_tested: 0,
+            last_pbr_culled: 0,
             fallback_logged: false,
         };
         if !support.supported() {
@@ -627,22 +870,30 @@ impl HiZRenderer {
                 | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let culling_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("oncraft-hiz-occlusion-uniform"),
-            size: HIZ_OCCLUSION_UNIFORM_BYTES as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(
-            &culling_uniform,
-            0,
-            bytemuck::bytes_of(&HiZOcclusionUniform::from_layout(
-                &layout,
-                Mat4::IDENTITY,
-                false,
-                DEFAULT_HIZ_DEPTH_BIAS,
-            )),
-        );
+        let uniform = |label: &'static str| {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: HIZ_OCCLUSION_UNIFORM_BYTES as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(
+                &buffer,
+                0,
+                bytemuck::bytes_of(&HiZOcclusionUniform::from_layout(
+                    &layout,
+                    Mat4::IDENTITY,
+                    Mat4::IDENTITY,
+                    false,
+                    false,
+                    false,
+                    DEFAULT_HIZ_DEPTH_BIAS,
+                )),
+            );
+            buffer
+        };
+        let vegetation_uniform = uniform("oncraft-hiz-vegetation-uniform");
+        let pbr_uniform = uniform("oncraft-hiz-pbr-uniform");
 
         let mut level_uniforms = Vec::with_capacity(layout.levels().len());
         let mut level_bind_groups = Vec::with_capacity(layout.levels().len());
@@ -694,73 +945,89 @@ impl HiZRenderer {
             level_uniforms.push(uniform);
             level_bind_groups.push(bind_group);
         }
-        let culling_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("oncraft-hiz-occlusion-bg"),
-            layout: culling_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: culling_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: pyramid.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: stats.as_entire_binding(),
-                },
-            ],
-        });
+        let bind_group = |label: &'static str, uniform: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: culling_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: pyramid.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: stats.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let vegetation_bind_group = bind_group("oncraft-hiz-vegetation-bg", &vegetation_uniform);
+        let pbr_bind_group = bind_group("oncraft-hiz-pbr-bg", &pbr_uniform);
         self.layout = Some(layout);
         self.pyramid = Some(pyramid);
         self.stats = Some(stats);
-        self.culling_uniform = Some(culling_uniform);
-        self.culling_bind_group = Some(culling_bind_group);
+        self.vegetation_uniform = Some(vegetation_uniform);
+        self.vegetation_bind_group = Some(vegetation_bind_group);
+        self.pbr_uniform = Some(pbr_uniform);
+        self.pbr_bind_group = Some(pbr_bind_group);
         self.level_uniforms = level_uniforms;
         self.level_bind_groups = level_bind_groups;
         self.history_valid = false;
         self.gate_view_proj = None;
+        self.gate_render_view_proj = None;
         self.build_pending = false;
         self.build_workgroups = 0;
     }
 
     /// Whether the Hi-Z cull group-1 layout exists. `None` when the adapter
-    /// lacks compute, in which case vegetation keeps the CPU path.
+    /// lacks compute, in which case vegetation and PBR keep the CPU path.
     pub(crate) fn bind_group_layout(&self) -> Option<&wgpu::BindGroupLayout> {
         self.culling_bgl.as_ref()
     }
 
     /// Group-1 bind group for the vegetation cull pipeline.
-    pub(crate) fn culling_bind_group(&self) -> Option<&wgpu::BindGroup> {
-        self.culling_bind_group.as_ref()
+    pub(crate) fn vegetation_bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.vegetation_bind_group.as_ref()
     }
 
-    /// Prepare the pyramid for this frame.
+    /// Group-1 bind group for the PBR cull pipelines.
+    pub(crate) fn pbr_bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.pbr_bind_group.as_ref()
+    }
+
+    /// Prepare the shared pyramid for this frame.
     ///
-    /// `view_proj` is the un-jittered camera projection used for the stability
-    /// gate, `render_view_proj` is the (possibly TAA-jittered) matrix the depth
-    /// buffer was rendered with. `requested` is
-    /// `occlusion_culling && gpu_culling && enabled`.
-    #[allow(clippy::too_many_arguments)]
+    /// `request.view_proj` is the un-jittered camera projection used for the
+    /// stability gate, `request.render_view_proj` is the (possibly TAA-jittered)
+    /// matrix the current frame renders with. The previous frame's render
+    /// matrix is kept from [`Self::finish_frame`] and used as the depth camera
+    /// for reprojection.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         depth_view: &wgpu::TextureView,
         size: [u32; 2],
-        view_proj: Mat4,
-        render_view_proj: Mat4,
-        requested: bool,
-        depth_bias: f32,
+        request: &HiZFrameRequest,
     ) {
-        self.requested = requested;
+        self.requested = request.vegetation.requested || request.pbr.requested;
+        self.reprojection_requested = (request.vegetation.requested
+            && request.vegetation.reproject)
+            || (request.pbr.requested && request.pbr.reproject);
         self.active = false;
+        self.reprojection_active = false;
+        self.camera_moved = false;
+        self.vegetation = HiZFamilyState::default();
+        self.pbr = HiZFamilyState::default();
         self.build_pending = false;
         self.build_workgroups = 0;
         if !self.support.supported() {
             self.fallback_reason = self.support.fallback_reason();
-            if requested && !self.fallback_logged {
+            if self.requested && !self.fallback_logged {
                 eprintln!(
                     "Hi-Z occlusion unavailable: {}; using the frustum-only/CPU path",
                     self.fallback_reason
@@ -768,6 +1035,27 @@ impl HiZRenderer {
                 );
                 self.fallback_logged = true;
             }
+            // Every requested family reports the capability failure.
+            self.vegetation = HiZFamilyState {
+                requested: request.vegetation.requested,
+                active: false,
+                reproject: false,
+                fallback_reason: if request.vegetation.requested {
+                    self.fallback_reason
+                } else {
+                    None
+                },
+            };
+            self.pbr = HiZFamilyState {
+                requested: request.pbr.requested,
+                active: false,
+                reproject: false,
+                fallback_reason: if request.pbr.requested {
+                    self.fallback_reason
+                } else {
+                    None
+                },
+            };
             return;
         }
         self.fallback_reason = None;
@@ -778,37 +1066,66 @@ impl HiZRenderer {
         if needs_rebuild {
             self.rebuild(device, queue, depth_view, size);
         }
-        let stable = self.history_valid
+        let camera_moved = self.history_valid
             && self
                 .gate_view_proj
-                .is_some_and(|previous| view_proj_matches(previous, view_proj));
-        self.active = requested && stable;
-        if requested && !stable {
-            self.fallback_reason = Some(if self.history_valid {
-                "camera view changed"
-            } else {
-                "no depth history"
-            });
-        }
-        if !requested {
-            self.fallback_reason = None;
-        }
+                .is_some_and(|previous| !view_proj_matches(previous, request.view_proj));
+        self.camera_moved = camera_moved;
+        let depth_view_proj = self
+            .gate_render_view_proj
+            .unwrap_or(request.render_view_proj);
+        let reprojection_ready = matrices_usable(
+            depth_view_proj,
+            request.render_view_proj,
+            self.gate_render_view_proj,
+        );
+        self.vegetation = plan_family(
+            request.vegetation,
+            self.history_valid,
+            camera_moved,
+            reprojection_ready,
+        );
+        self.pbr = plan_family(
+            request.pbr,
+            self.history_valid,
+            camera_moved,
+            reprojection_ready,
+        );
+        self.active = self.vegetation.active || self.pbr.active;
+        self.reprojection_active = (self.vegetation.active && self.vegetation.reproject)
+            || (self.pbr.active && self.pbr.reproject);
+        self.fallback_reason = if self.active {
+            None
+        } else {
+            self.vegetation.fallback_reason.or(self.pbr.fallback_reason)
+        };
         let Some(layout) = self.layout.as_ref() else {
             self.active = false;
             return;
         };
-        if let Some(uniform) = self.culling_uniform.as_ref() {
-            queue.write_buffer(
-                uniform,
-                0,
-                bytemuck::bytes_of(&HiZOcclusionUniform::from_layout(
-                    layout,
-                    render_view_proj,
-                    self.active,
-                    depth_bias,
-                )),
-            );
-        }
+        let write_uniform = |uniform: Option<&wgpu::Buffer>, state: &HiZFamilyState, bias: f32| {
+            if let Some(uniform) = uniform {
+                queue.write_buffer(
+                    uniform,
+                    0,
+                    bytemuck::bytes_of(&HiZOcclusionUniform::from_layout(
+                        layout,
+                        depth_view_proj,
+                        request.render_view_proj,
+                        state.active,
+                        state.active && state.reproject,
+                        camera_moved,
+                        bias,
+                    )),
+                );
+            }
+        };
+        write_uniform(
+            self.vegetation_uniform.as_ref(),
+            &self.vegetation,
+            request.vegetation.depth_bias,
+        );
+        write_uniform(self.pbr_uniform.as_ref(), &self.pbr, request.pbr.depth_bias);
         if let Some(stats) = self.stats.as_ref() {
             // Atomic counters belong to one frame. The write is ordered before
             // the submitted encoder, so every candidate pass sees zeros.
@@ -859,26 +1176,44 @@ impl HiZRenderer {
     }
 
     /// Record the camera whose depth the completed frame left in the target.
-    /// The next frame may build a pyramid from it when the view is unchanged.
-    pub(crate) fn finish_frame(&mut self, view_proj: Mat4) {
+    /// The next frame may build a pyramid from it when the view is unchanged,
+    /// or reproject it into a moved view when the family opts in.
+    pub(crate) fn finish_frame(&mut self, view_proj: Mat4, render_view_proj: Mat4) {
         if self.support.supported() {
             self.history_valid = true;
             self.gate_view_proj = Some(view_proj);
+            self.gate_render_view_proj = Some(render_view_proj);
         }
     }
 
     pub(crate) fn invalidate_history(&mut self) {
         self.history_valid = false;
         self.gate_view_proj = None;
+        self.gate_render_view_proj = None;
         self.build_pending = false;
     }
 
     pub(crate) fn stats(&self) -> HiZOcclusionStats {
+        let tested = self
+            .last_vegetation_tested
+            .saturating_add(self.last_pbr_tested);
+        let culled = self
+            .last_vegetation_culled
+            .saturating_add(self.last_pbr_culled);
         HiZOcclusionStats {
             requested: self.requested,
             supported: self.support.supported(),
             active: self.active,
             fallback_reason: self.fallback_reason,
+            vegetation_requested: self.vegetation.requested,
+            vegetation_active: self.vegetation.active,
+            vegetation_fallback_reason: self.vegetation.fallback_reason,
+            pbr_requested: self.pbr.requested,
+            pbr_active: self.pbr.active,
+            pbr_fallback_reason: self.pbr.fallback_reason,
+            reprojection_requested: self.reprojection_requested,
+            reprojection_active: self.reprojection_active,
+            camera_moved: self.camera_moved,
             pyramid_width: self
                 .layout
                 .as_ref()
@@ -897,14 +1232,19 @@ impl HiZRenderer {
                 HiZFrameSource::None
             },
             build_workgroups: self.build_workgroups,
-            tested: self.last_tested,
-            culled: self.last_culled,
+            tested,
+            culled,
+            vegetation_tested: self.last_vegetation_tested,
+            vegetation_culled: self.last_vegetation_culled,
+            pbr_tested: self.last_pbr_tested,
+            pbr_culled: self.last_pbr_culled,
         }
     }
 
-    /// Debug/probe readback of the GPU atomic counters. Production never calls
-    /// this. The returned values also become the `tested`/`culled` fields of
-    /// [`Self::stats`].
+    /// Debug/probe readback of the GPU atomic counters in the order
+    /// `[vegetation tested, vegetation culled, PBR tested, PBR culled]`.
+    /// Production never calls this. The returned values also become the
+    /// per-family counters of [`Self::stats`].
     pub(crate) fn read_stats(
         &mut self,
         device: &wgpu::Device,
@@ -913,10 +1253,72 @@ impl HiZRenderer {
         let stats = self.stats.as_ref()?;
         let bytes = read_buffer_bytes(device, queue, stats, 0, 16)?;
         let counters: [u32; 4] = bytemuck::pod_read_unaligned(&bytes);
-        self.last_tested = counters[0];
-        self.last_culled = counters[1];
+        self.last_vegetation_tested = counters[0];
+        self.last_vegetation_culled = counters[1];
+        self.last_pbr_tested = counters[2];
+        self.last_pbr_culled = counters[3];
         Some(counters)
     }
+}
+
+fn plan_family(
+    family: HiZFamily,
+    history_valid: bool,
+    camera_moved: bool,
+    reprojection_ready: bool,
+) -> HiZFamilyState {
+    if !family.requested {
+        return HiZFamilyState::default();
+    }
+    if !history_valid {
+        return HiZFamilyState {
+            requested: true,
+            active: false,
+            reproject: false,
+            fallback_reason: Some("no depth history"),
+        };
+    }
+    if !camera_moved {
+        return HiZFamilyState {
+            requested: true,
+            active: true,
+            reproject: false,
+            fallback_reason: None,
+        };
+    }
+    if family.reproject {
+        return if reprojection_ready {
+            HiZFamilyState {
+                requested: true,
+                active: true,
+                reproject: true,
+                fallback_reason: None,
+            }
+        } else {
+            HiZFamilyState {
+                requested: true,
+                active: false,
+                reproject: false,
+                fallback_reason: Some("camera reprojection unavailable"),
+            }
+        };
+    }
+    HiZFamilyState {
+        requested: true,
+        active: false,
+        reproject: false,
+        fallback_reason: Some("camera view changed"),
+    }
+}
+
+/// Reprojection needs both camera matrices and the recorded depth matrix to be
+/// finite and invertible. Anything else keeps the family on frustum-only.
+fn matrices_usable(depth_view_proj: Mat4, current_view_proj: Mat4, recorded: Option<Mat4>) -> bool {
+    depth_view_proj.is_finite()
+        && current_view_proj.is_finite()
+        && recorded.is_some_and(|matrix| matrix.is_finite())
+        && depth_view_proj.inverse().is_finite()
+        && current_view_proj.inverse().is_finite()
 }
 
 fn view_proj_matches(left: Mat4, right: Mat4) -> bool {
@@ -1157,18 +1559,231 @@ mod tests {
     }
 
     #[test]
+    fn family_planner_reports_the_fallback_reason() {
+        let requested = HiZFamily {
+            requested: true,
+            depth_bias: 1.0e-4,
+            reproject: false,
+        };
+        assert_eq!(
+            HiZFamilyState::default(),
+            plan_family(HiZFamily::disabled(), true, false, true)
+        );
+        let no_history = plan_family(requested, false, false, true);
+        assert!(!no_history.active);
+        assert_eq!(Some("no depth history"), no_history.fallback_reason);
+        let stable = plan_family(requested, true, false, false);
+        assert!(stable.active);
+        assert_eq!(None, stable.fallback_reason);
+        let moved = plan_family(requested, true, true, true);
+        assert!(!moved.active);
+        assert_eq!(Some("camera view changed"), moved.fallback_reason);
+        let reprojected = plan_family(
+            HiZFamily {
+                reproject: true,
+                ..requested
+            },
+            true,
+            true,
+            true,
+        );
+        assert!(reprojected.active);
+        assert!(reprojected.reproject);
+        let unavailable = plan_family(
+            HiZFamily {
+                reproject: true,
+                ..requested
+            },
+            true,
+            true,
+            false,
+        );
+        assert!(!unavailable.active);
+        assert_eq!(
+            Some("camera reprojection unavailable"),
+            unavailable.fallback_reason
+        );
+    }
+
+    #[test]
     fn uniform_layout_matches_wgsl() {
-        assert_eq!(368, std::mem::size_of::<HiZOcclusionUniform>());
+        assert_eq!(512, std::mem::size_of::<HiZOcclusionUniform>());
         assert_eq!(32, std::mem::size_of::<HiZBuildUniform>());
-        assert_eq!(368, HIZ_OCCLUSION_UNIFORM_BYTES);
+        assert_eq!(512, HIZ_OCCLUSION_UNIFORM_BYTES);
         assert_eq!(32, HIZ_BUILD_UNIFORM_BYTES);
+        assert_eq!(0, std::mem::offset_of!(HiZOcclusionUniform, levels));
+        assert_eq!(
+            256,
+            std::mem::offset_of!(HiZOcclusionUniform, depth_view_proj)
+        );
+        assert_eq!(
+            320,
+            std::mem::offset_of!(HiZOcclusionUniform, current_view_proj)
+        );
+        assert_eq!(
+            384,
+            std::mem::offset_of!(HiZOcclusionUniform, depth_inv_view_proj)
+        );
+        assert_eq!(448, std::mem::offset_of!(HiZOcclusionUniform, params));
+        assert_eq!(480, std::mem::offset_of!(HiZOcclusionUniform, forward));
+        assert_eq!(
+            496,
+            std::mem::offset_of!(HiZOcclusionUniform, current_forward)
+        );
         let layout = HiZPyramidLayout::new(320, 200);
-        let uniform = HiZOcclusionUniform::from_layout(&layout, Mat4::IDENTITY, true, 1.0e-4);
+        let uniform = HiZOcclusionUniform::from_layout(
+            &layout,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            true,
+            true,
+            true,
+            1.0e-4,
+        );
         assert_eq!([160, 100], [uniform.levels[0][0], uniform.levels[0][1]]);
         assert_eq!(1.0, uniform.params[3]);
+        assert_eq!(1.0, uniform.params[1], "reproject flag");
+        assert_eq!(1.0, uniform.params[2], "camera moved flag");
         assert_eq!(layout.level_count() as f32, uniform.screen[2]);
         // Mat4::IDENTITY unprojects NDC z 0 -> 1 along +Z.
         assert!((uniform.forward[2] - 1.0).abs() < 1e-5);
+        assert!((uniform.current_forward[2] - 1.0).abs() < 1e-5);
+    }
+
+    fn test_camera(eye: glam::Vec3, target: glam::Vec3) -> Mat4 {
+        use glam::camera::rh::{proj::directx, view::look_at_mat4};
+        let view = look_at_mat4(eye, target, glam::Vec3::Y);
+        let projection = directx::perspective(1.0, 1.5, 0.1, 1_000.0);
+        projection * view
+    }
+
+    fn project(view_proj: Mat4, point: glam::Vec3) -> ReprojectedDepth {
+        let clip = view_proj * point.extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        ReprojectedDepth {
+            pixel: [ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5],
+            depth: ndc.z,
+        }
+    }
+
+    #[test]
+    fn reprojection_identity_preserves_screen_position_and_depth() {
+        let view_proj = test_camera(glam::Vec3::ZERO, glam::Vec3::NEG_Z);
+        let point = glam::Vec3::new(0.3, -0.2, -6.0);
+        let previous = project(view_proj, point);
+        let reprojected =
+            reproject_depth_sample(view_proj, view_proj, previous.pixel, previous.depth)
+                .expect("identity reprojection");
+        assert!((reprojected.pixel[0] - previous.pixel[0]).abs() < 1e-5);
+        assert!((reprojected.pixel[1] - previous.pixel[1]).abs() < 1e-5);
+        assert!((reprojected.depth - previous.depth).abs() < 1e-5);
+    }
+
+    #[test]
+    fn reprojection_translation_moves_the_sample_in_screen_space() {
+        let previous_vp = test_camera(glam::Vec3::ZERO, glam::Vec3::NEG_Z);
+        let current_vp = test_camera(
+            glam::Vec3::new(1.0, 0.0, 0.0),
+            glam::Vec3::new(1.0, 0.0, -1.0),
+        );
+        let point = glam::Vec3::new(0.0, 0.0, -6.0);
+        let previous = project(previous_vp, point);
+        let current = project(current_vp, point);
+        let reprojected =
+            reproject_depth_sample(previous_vp, current_vp, previous.pixel, previous.depth)
+                .expect("translated reprojection");
+        assert!(
+            reprojected.pixel[0] < previous.pixel[0] - 0.01,
+            "point must move left when the camera moves right: {} -> {}",
+            previous.pixel[0],
+            reprojected.pixel[0]
+        );
+        assert!((reprojected.pixel[0] - current.pixel[0]).abs() < 1e-4);
+        assert!((reprojected.pixel[1] - current.pixel[1]).abs() < 1e-4);
+        assert!((reprojected.depth - current.depth).abs() < 1e-4);
+    }
+
+    #[test]
+    fn reprojection_rotation_changes_the_sample() {
+        let previous_vp = test_camera(glam::Vec3::ZERO, glam::Vec3::NEG_Z);
+        let current_vp = test_camera(glam::Vec3::ZERO, glam::Vec3::new(0.2, 0.0, -1.0));
+        let point = glam::Vec3::new(0.0, 0.0, -6.0);
+        let previous = project(previous_vp, point);
+        let current = project(current_vp, point);
+        let reprojected =
+            reproject_depth_sample(previous_vp, current_vp, previous.pixel, previous.depth)
+                .expect("rotated reprojection");
+        assert!(
+            (reprojected.pixel[0] - previous.pixel[0]).abs() > 0.01,
+            "yaw must move a centred point in screen space"
+        );
+        assert!((reprojected.pixel[0] - current.pixel[0]).abs() < 1e-4);
+        assert!((reprojected.depth - current.depth).abs() < 1e-4);
+    }
+
+    #[test]
+    fn reprojection_rejects_points_behind_the_current_camera() {
+        let previous_vp = test_camera(glam::Vec3::ZERO, glam::Vec3::NEG_Z);
+        let current_vp = test_camera(glam::Vec3::ZERO, glam::Vec3::Z);
+        let point = glam::Vec3::new(0.0, 0.0, -6.0);
+        let previous = project(previous_vp, point);
+        assert!(
+            reproject_depth_sample(previous_vp, current_vp, previous.pixel, previous.depth)
+                .is_none(),
+            "a point behind the current camera never reprojects"
+        );
+    }
+
+    #[test]
+    fn reprojection_rejects_invalid_or_out_of_range_depth() {
+        let view_proj = test_camera(glam::Vec3::ZERO, glam::Vec3::NEG_Z);
+        for depth in [0.0, 1.0, f32::NAN, f32::INFINITY, -0.5] {
+            assert!(
+                reproject_depth_sample(view_proj, view_proj, [0.5, 0.5], depth).is_none(),
+                "depth {depth} must not reproject"
+            );
+        }
+        assert!(reproject_depth_sample(view_proj, view_proj, [f32::NAN, 0.5], 0.5).is_none());
+        // A point beyond the current far plane is outside normalized depth.
+        use glam::camera::rh::{proj::directx, view::look_at_mat4};
+        let current_vp = directx::perspective(1.0, 1.5, 0.1, 5.0)
+            * look_at_mat4(glam::Vec3::ZERO, glam::Vec3::NEG_Z, glam::Vec3::Y);
+        let point = glam::Vec3::new(0.0, 0.0, -6.0);
+        let previous = project(view_proj, point);
+        assert!(
+            reproject_depth_sample(view_proj, current_vp, previous.pixel, previous.depth).is_none(),
+            "out-of-range current depth must not reproject"
+        );
+    }
+
+    #[test]
+    fn reprojected_occluder_depth_takes_the_farthest_sample() {
+        let previous_vp = test_camera(glam::Vec3::ZERO, glam::Vec3::NEG_Z);
+        let current_vp = test_camera(glam::Vec3::ZERO, glam::Vec3::NEG_Z);
+        let depth_size = [320.0, 200.0];
+        let depth = 0.02;
+        let farthest = reprojected_occluder_depth_cpu(
+            previous_vp,
+            current_vp,
+            [100.0, 80.0],
+            [140.0, 120.0],
+            depth_size,
+            depth,
+        )
+        .expect("valid reprojected occluder");
+        assert!(farthest > 0.0 && farthest <= 1.0);
+        assert!(
+            reprojected_occluder_depth_cpu(
+                previous_vp,
+                current_vp,
+                [100.0, 80.0],
+                [140.0, 120.0],
+                depth_size,
+                0.0
+            )
+            .is_none(),
+            "zero depth never reprojects"
+        );
     }
 
     #[test]
@@ -1222,22 +1837,35 @@ mod tests {
             [64, 64],
         );
         assert!(hiz.bind_group_layout().is_none());
-        assert!(hiz.culling_bind_group().is_none());
+        assert!(hiz.vegetation_bind_group().is_none());
+        assert!(hiz.pbr_bind_group().is_none());
         hiz.prepare(
             &device,
             &queue,
             &view,
             [64, 64],
-            Mat4::IDENTITY,
-            Mat4::IDENTITY,
-            true,
-            1.0e-4,
+            &HiZFrameRequest {
+                vegetation: HiZFamily {
+                    requested: true,
+                    depth_bias: 1.0e-4,
+                    reproject: false,
+                },
+                pbr: HiZFamily::disabled(),
+                view_proj: Mat4::IDENTITY,
+                render_view_proj: Mat4::IDENTITY,
+            },
         );
         let stats = hiz.stats();
         assert!(stats.requested);
         assert!(!stats.supported);
         assert!(!stats.active);
+        assert!(stats.vegetation_requested);
+        assert!(!stats.vegetation_active);
         assert_eq!(Some("adapter lacks compute shaders"), stats.fallback_reason);
+        assert_eq!(
+            Some("adapter lacks compute shaders"),
+            stats.vegetation_fallback_reason
+        );
         assert_eq!(0, stats.mip_count);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("oncraft-hiz-fallback-test"),

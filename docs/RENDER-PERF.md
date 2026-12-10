@@ -8,7 +8,8 @@ acceptance scenes. It does **not** change the default sRGB image, shaders,
 materials or scene content.
 
 See [RENDER-HIZ-OCCLUSION.md](RENDER-HIZ-OCCLUSION.md) for the opt-in Hi-Z
-occlusion cull layered on top of the GPU vegetation path.
+occlusion cull layered on top of the GPU vegetation and PBR culling paths,
+including camera reprojection and its fallback.
 
 ## 1. What is measured
 

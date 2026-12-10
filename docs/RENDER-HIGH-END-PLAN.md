@@ -78,8 +78,11 @@ wgpu-renderer: RenderGraph
   повторяет CPU AABB-тест, shadow casters остаются на per-cascade CPU-пути,
   motion vectors временно требуют CPU-путь. По умолчанию CPU-путь байт-совместим.
 - **Интерьеры**: portals и Hi-Z occlusion culling. Hi-Z реализован opt-in для
-  vegetation GPU cull (`VegetationSettings::occlusion_culling`): previous-frame
-  depth pyramid, консервативный max-тест, fallback на frustum-only при
+  vegetation GPU cull (`VegetationSettings::occlusion_culling`) и PBR
+  cube/sphere-батчей (`PbrFrame::with_occlusion_culling`): previous-frame
+  depth pyramid, консервативный max-тест, отдельные счётчики и depth bias.
+  Opt-in `occlusion_reprojection` позволяет двигающейся камере использовать
+  reprojected previous depth; без него — fallback на frustum-only при
   изменении камеры. Portals — отдельный следующий шаг.
 
 ## 6. Масштаб

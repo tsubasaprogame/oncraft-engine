@@ -78,7 +78,7 @@
 | [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и benchmark-результаты |
 | [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, vegetation, water, streaming, acceptance |
 | [RENDER-POST.md](RENDER-POST.md) | SSAO, bloom, HDR-проходы и ограничения post-цепочки |
-| [RENDER-HIZ-OCCLUSION.md](RENDER-HIZ-OCCLUSION.md) | Opt-in Hi-Z occlusion culling: pyramid, latency, fallback, probe |
+| [RENDER-HIZ-OCCLUSION.md](RENDER-HIZ-OCCLUSION.md) | Opt-in Hi-Z occlusion culling for vegetation and PBR, camera reprojection, fallback, probes |
 | [RENDER-PARTICLES.md](RENDER-PARTICLES.md) | Opt-in GPU-частицы, blending, depth fade |
 | [RENDER-TERRAIN.md](RENDER-TERRAIN.md) | Terrain chunks, LOD, camera-relative метры, кэш |
 | [RENDER-MOTION.md](RENDER-MOTION.md) | Depth prepass, PBR/skinned motion vectors, TAA-конвенции |
