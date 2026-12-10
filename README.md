@@ -50,7 +50,8 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :engine-core:test :ecs-core:test :ecs-save:test
 .\gradlew.bat :pathfinding:test :procgen:test :behavior-tree:test
 .\gradlew.bat :steering:test :turn-scheduler:test :card-core:test
-.\gradlew.bat :input-actions:test :world-streaming:test :ai-core:test :ai-openai:test
+.\gradlew.bat :input-actions:test :lua-scripting:test :world-db:test
+.\gradlew.bat :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 .\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
 .\gradlew.bat :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
@@ -117,6 +118,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   contexts, dead zones/rescaling/inversion, combined bindings, chords, input
   buffering and tick-driven `wasPressed`/`wasReleased` state. No LWJGL/winit
   dependency; platform adapters feed abstract frames.
+- `lua-scripting` - sandboxed LuaJ for gameplay/modding: no os/io/package/debug,
+  deterministic RNG/tick, per-call isolation, instruction budget, bounded logs
+  and typed host snapshots. Scripts submit allowlisted commands; they never
+  mutate engine state directly.
 - `procgen` - deterministic SplitMix64 streams and stable string/fork seeding,
   Fisher-Yates shuffle/sampling, weighted tables with count ranges and a
   seeded dungeon generator (rectangle/round/L-shaped rooms, corridors, doors,
@@ -328,6 +333,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `world-db` | SQLite pocket worlds: cells, ECS snapshots and caller-owned command journal |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
+| `lua-scripting` | Sandboxed deterministic Lua, host snapshots and command allowlist |
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
 | `behavior-tree` | Deterministic tick-based NPC/agent decision trees with typed blackboard |
 | `steering` | Local steering, boids, obstacle avoidance and path following |
@@ -581,6 +587,7 @@ Rust client remain separate processes.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) - OCPK cell adapter and CLI.
 - [docs/RENDER-STREAMING.md](docs/RENDER-STREAMING.md) - Rust cell streaming and GPU leases.
 - [docs/WORLD-DB.md](docs/WORLD-DB.md) - SQLite pocket-world persistence.
+- [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) - sandboxed Lua and command boundary.
 - [docs/KTX2.md](docs/KTX2.md) - KTX2 formats, upload and feature gating.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
