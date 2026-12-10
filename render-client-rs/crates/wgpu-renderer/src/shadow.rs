@@ -41,7 +41,8 @@
 //! A custom-frame scene with a matching non-empty terrain frame reuses this
 //! map for PBR, terrain and vegetation. [`ShadowRenderer::encode_caster_passes`]
 //! opens one cleared pass per cascade and the renderer draws the three caster
-//! families in [`SHARED_CASTER_ORDER`]; the terrain and vegetation pipelines
+//! families in [`SHARED_CASTER_ORDER`], then optional GPU-skinned draws whose
+//! frame opted into shadows. The terrain, vegetation and skinned pipelines
 //! reuse [`ShadowRenderer::pass_bind_group_layout`], so the same cascade bind
 //! groups work for every caster. The default space path still draws only PBR
 //! meshes into this map.

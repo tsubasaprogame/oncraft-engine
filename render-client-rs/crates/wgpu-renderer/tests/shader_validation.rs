@@ -132,6 +132,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::VertexOnly,
     ),
     (
+        // Depth-only alpha-tested skinned caster for the shared CSM.
+        "shadow_skinning",
+        include_str!("../src/shaders/shadow_skinning.wgsl"),
+        Kind::DepthFragment,
+    ),
+    (
         // Alpha-tested vegetation caster into the same terrain CSM layers: a
         // fragment stage discards transparent card texels but writes no colour.
         "shadow_vegetation",
@@ -231,6 +237,26 @@ fn every_shader_parses_and_validates() {
             .validate(&module)
             .unwrap_or_else(|error| panic!("{name}.wgsl failed validation: {error}"));
     }
+}
+
+#[test]
+fn skinning_shader_exposes_the_shared_csm_fragment_entry_point() {
+    let source = include_str!("../src/shaders/skinning.wgsl");
+    let module = naga::front::wgsl::parse_str(source).expect("skinning.wgsl must parse");
+    let mut validator = Validator::new(ValidationFlags::all(), Capabilities::all());
+    validator
+        .validate(&module)
+        .expect("skinning.wgsl must validate");
+    assert!(
+        module.entry_points.iter().any(|entry| {
+            entry.name == "fs_main_shadow" && entry.stage == naga::ShaderStage::Fragment
+        }),
+        "skinning.wgsl must expose the shared-CSM fragment entry point"
+    );
+    assert!(
+        source.contains("shadow_visibility"),
+        "skinning.wgsl must sample the shared CSM for direct visibility"
+    );
 }
 
 #[test]

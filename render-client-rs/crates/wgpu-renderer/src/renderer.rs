@@ -346,6 +346,8 @@ pub struct WgpuRenderer {
     /// Casters drawn into the shared map in `SHARED_CASTER_ORDER`:
     /// `[pbr, terrain, vegetation]`.
     shared_shadow_casters: [usize; 3],
+    /// Skinned draws appended after the three base caster families.
+    shared_shadow_skinned_casters: usize,
     /// Opt-in atmosphere sky. The `sky` graph node dispatches it only when the
     /// terrain frame carries [`crate::AtmosphereSettings`].
     atmosphere: AtmosphereRenderer,
@@ -435,7 +437,8 @@ impl WgpuRenderer {
         let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
-        let skinning = SkinningRenderer::new(&device, OFFSCREEN_FORMAT, HDR_FORMAT);
+        let mut skinning = SkinningRenderer::new(&device, OFFSCREEN_FORMAT, HDR_FORMAT);
+        skinning.set_shadow_resources(&shadow);
         let terrain = TerrainRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let particles = ParticleRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
@@ -493,6 +496,7 @@ impl WgpuRenderer {
             shared_shadow_active: false,
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
+            shared_shadow_skinned_casters: 0,
             atmosphere,
             frame_graphs,
             timers,
@@ -596,7 +600,8 @@ impl WgpuRenderer {
         let background = CityBackground::new(&device, &queue, format)?;
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
-        let skinning = SkinningRenderer::new(&device, format, HDR_FORMAT);
+        let mut skinning = SkinningRenderer::new(&device, format, HDR_FORMAT);
+        skinning.set_shadow_resources(&shadow);
         let terrain = TerrainRenderer::new(&device, &queue, format, HDR_FORMAT);
         let particles = ParticleRenderer::new(&device, &queue, format, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, format, HDR_FORMAT);
@@ -654,6 +659,7 @@ impl WgpuRenderer {
             shared_shadow_active: false,
             shared_shadow_used: false,
             shared_shadow_casters: [0; 3],
+            shared_shadow_skinned_casters: 0,
             atmosphere,
             frame_graphs,
             timers,
@@ -1600,6 +1606,13 @@ impl WgpuRenderer {
         self.shared_shadow_casters[2]
     }
 
+    /// Skinned casters appended after PBR, terrain and vegetation. Zero when
+    /// the frame had no skinned content, shadows were disabled or the shared
+    /// CSM was inactive.
+    pub fn shared_shadow_skinned_casters(&self) -> usize {
+        self.shared_shadow_skinned_casters
+    }
+
     /// Whether the last prepared terrain frame selected the outdoor atmosphere
     /// sky/fog. Default frames and terrain frames without atmosphere report
     /// `false` and keep the space sky.
@@ -1637,6 +1650,10 @@ impl WgpuRenderer {
                 self.pbr.encode_shadow_into(pass, self.shadow.pipeline());
                 self.terrain
                     .encode_shared_casters_into(pass, cascade, &self.shadow);
+                // Appended after the three base families so the documented
+                // caster order is preserved; a frame without active skinned
+                // shadows is a no-op here.
+                self.skinning.encode_shadow_into(pass);
             },
         );
     }
@@ -2349,15 +2366,28 @@ impl WgpuRenderer {
         // GPU skinning is fully additive: with no frame (or an empty one) the
         // prepared list is cleared and no pass is opened. The graph node is
         // only inserted when draws are actually present.
+        //
+        // Skinned draws join the shared CSM only when both the frame opted into
+        // shadows and the same shared cascade frame PBR/terrain/vegetation use
+        // is active. Otherwise `prepare_with_shadow` writes the original
+        // unshadowed uniform and no caster is encoded.
         let skinned_active = skinned.is_some_and(|frame| !frame.is_empty());
+        let skinned_shadows =
+            shared_shadows && skinned.is_some_and(|frame| !frame.is_empty() && frame.shadows);
+        let skinned_csm = if skinned_shadows {
+            shared_csm.as_ref()
+        } else {
+            None
+        };
         if let Some(skinned_frame) = skinned {
             self.skinning
-                .prepare(
+                .prepare_with_shadow(
                     &self.device,
                     &self.queue,
                     render_view_proj,
                     camera_eye,
                     skinned_frame,
+                    skinned_csm,
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
         } else {
@@ -2437,8 +2467,10 @@ impl WgpuRenderer {
                 self.terrain.draw_count(),
                 self.terrain.vegetation_casters(),
             ];
+            self.shared_shadow_skinned_casters = self.skinning.shadow_caster_count() as usize;
         } else {
             self.shared_shadow_casters = [0; 3];
+            self.shared_shadow_skinned_casters = 0;
         }
 
         let mut encoder = self
