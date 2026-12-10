@@ -31,6 +31,8 @@ Vulkan/DX12-capable adapter.
 # Race vertical slice and network render demo
 .\play-race.bat
 .\play-race.bat -SmokeTest
+.\play-destruction.bat
+.\play-destruction.bat -SmokeTest
 .\play-net-render.bat
 .\play-net-render.bat -SmokeTest
 ```
@@ -43,6 +45,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :steering:test :turn-scheduler:test :card-core:test
 .\gradlew.bat :input-actions:test :world-streaming:test :ai-core:test :ai-openai:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
+.\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
 .\gradlew.bat :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
 ```
 
@@ -133,6 +136,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   from camera velocity, pin/unpin, retries, stale-request cancellation, stable
   events/stats and a caller-owned `CellSource` boundary. Real OCPK/terrain/GPU IO
   is intentionally outside the module.
+- `world-streaming-ocpk` - OCPK v1 cell adapter: canonical
+  `cell/<x>/<z>/lod<lod>` ids, `CellPayload` v1, a caller-driven `CellSource`
+  with a per-poll load budget, pack writer and a headless CLI demo over
+  `WorldStreamer`. Reads real pack bytes; GPU/terrain upload is the next layer.
 - `destruction-core` + `destruction-jolt` - deterministic damage and breakable
   parts: a part graph with armor/criticality, damage distribution, detach
   cascades, bounded plastic deformation proxy, FIFO events, Jolt fixed
@@ -302,7 +309,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `turn-scheduler` | Deterministic initiative, rounds, phases, action points and timed effects |
 | `card-core` | Deterministic card zones, seeded shuffle/draw/reshuffle and visibility |
 | `world-streaming` | Deterministic cell/LOD coordinator with budgets, prediction and pinning |
+| `world-streaming-ocpk` | OCPK v1 cell source, payload format and headless streaming demo |
 | `destruction-core`, `destruction-jolt` | Damage graph, detach cascades and Jolt breakable parts |
+| `destruction-demo` | Visible breakable-assembly slice: Jolt to render entities to native window |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
@@ -368,6 +377,22 @@ It loads `config/forza-superbee.preset.json`: 1970 Dodge Super Bee (A/700/AWD),
 telemetry-derived; mass, drag area and max steer are explicit manual overrides
 because the recorded sprint did not excite those fits enough. The preset carries
 warnings describing that split.
+
+## Runnable destruction demo
+
+A visible breakable-assembly slice is included: a deterministic 10-part Jolt
+assembly, scripted impulses in authored order, detach and reset, mapped to
+`RenderSnapshot` entities and served over the normal render TCP transport.
+
+```powershell
+.\play-destruction.bat
+.\play-destruction.bat -SmokeTest
+```
+
+The demo is presentation-only: no manual controls, HUD, debris particles or
+mesh deformation. It is the end-to-end check for `destruction-core` +
+`destruction-jolt`, not a production car asset. See
+[`docs/DESTRUCTION-DEMO.md`](docs/DESTRUCTION-DEMO.md).
 
 ### Portable package
 
@@ -525,6 +550,8 @@ Rust client remain separate processes.
 - [docs/INDEX.md](docs/INDEX.md) - public documentation map.
 - [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md), [docs/ECS-CORE.md](docs/ECS-CORE.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md), [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) - engine structure, persistence and streaming.
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) - damage core and Jolt breakable parts.
+- [docs/DESTRUCTION-DEMO.md](docs/DESTRUCTION-DEMO.md) - visible breakable-assembly demo.
+- [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) - OCPK cell adapter and CLI.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) - networking.

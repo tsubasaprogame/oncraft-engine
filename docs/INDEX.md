@@ -10,7 +10,9 @@ private tooling are not part of this export.
 - [ECS](ECS-CORE.md) - entities, components, queries, deferred commands and plugin wiring.
 - [ECS snapshots](ECS-SAVE.md) - versioned JSON snapshot/restore and typed codecs.
 - [World streaming](WORLD-STREAMING.md) - cells, LOD/hysteresis, budgets, prediction and pinning.
+- [World streaming OCPK](WORLD-STREAMING-OCPK.md) - cell payload, pack writer and caller-driven source.
 - [Destruction](DESTRUCTION.md) - damage graph, detach cascades and Jolt breakable parts.
+- [Destruction demo](DESTRUCTION-DEMO.md) - visible breakable-assembly slice.
 
 ## Gameplay foundations
 

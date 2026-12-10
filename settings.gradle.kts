@@ -45,6 +45,10 @@ include(":turn-scheduler")
 // hysteresis, per-tick budgets, prediction, pinning and an adapter boundary. Depends on :core only.
 include(":world-streaming")
 
+// OCPK cell-pack adapter for :world-streaming plus a deterministic headless demo.
+// Depends on :world-streaming, :asset-pipeline and :core; no renderer/GPU dependency.
+include(":world-streaming-ocpk")
+
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
@@ -53,6 +57,9 @@ include(":physics-jolt")
 include(":destruction-core")
 // Minimal Jolt breakable-parts vertical slice: fixed constraints, impact bridge, detach lifecycle.
 include(":destruction-jolt")
+
+// Runnable destruction demo: Jolt breakable assembly -> render entities -> native window.
+include(":destruction-demo")
 // Deterministic CPU skeletal animation (no GPU, native or UI dependencies).
 include(":animation-core")
 // Versioned JSON skeleton/clip format. Keeps Jackson out of :animation-core.
