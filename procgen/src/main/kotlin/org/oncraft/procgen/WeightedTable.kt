@@ -105,7 +105,9 @@ class WeightedTable<T>(entries: List<WeightedEntry<T>>) {
         val min = entry.minCount
         val max = entry.effectiveMaxCount
         if (min == max) return min
-        return min + rng.nextInt(max - min + 1)
+        // Inclusive span in Long: `max - min + 1` overflows Int for 0..Int.MAX_VALUE.
+        val span = max.toLong() - min.toLong() + 1L
+        return (min.toLong() + rng.nextLong(span)).toInt()
     }
 
     /** Rolls every entry in input order and keeps zero-count entries in the result. */

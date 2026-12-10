@@ -50,3 +50,4 @@ private tooling are not part of this export.
 - JSON schema v1 and save/replay v1 are the stable contracts.
 - Deterministic paths must not use wall clocks, unseeded RNG or hash-order iteration.
 - The renderer consumes versioned DTOs only; domain types never cross render TCP.
+- [2026-12-10 foundations audit](AUDIT-2026-12-10-FOUNDATIONS.md) - findings, fixes and deferred items.

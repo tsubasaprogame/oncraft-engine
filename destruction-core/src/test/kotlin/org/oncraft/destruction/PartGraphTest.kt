@@ -93,6 +93,23 @@ class PartGraphTest {
     }
 
     @Test
+    fun `deep chains keep deterministic descendant order`() {
+        val parts = ArrayList<PartDefinition>()
+        for (index in 0 until 300) {
+            val name = "p" + index.toString().padStart(3, '0')
+            val parent = if (index == 0) null else "p" + (index - 1).toString().padStart(3, '0')
+            parts += part(name, parent = parent)
+        }
+        val graph = AssemblyDefinition(AssemblyId("deep"), parts).graph()
+
+        val rootDescendants = graph.descendantsOf(PartId("p000"))
+        assertEquals(299, rootDescendants.size)
+        assertEquals(PartId("p001"), rootDescendants.first())
+        assertEquals(PartId("p299"), rootDescendants.last())
+        assertEquals(listOf(PartId("p002"), PartId("p003")), graph.descendantsOf(PartId("p001")).take(2))
+    }
+
+    @Test
     fun `single part is a valid tree`() {
         val graph = singlePartAssembly().graph()
         assertEquals(1, graph.orderedParts.size)

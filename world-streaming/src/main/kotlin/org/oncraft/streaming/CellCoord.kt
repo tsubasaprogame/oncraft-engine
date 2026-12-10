@@ -1,6 +1,5 @@
 package org.oncraft.streaming
 
-import kotlin.math.abs
 import kotlin.math.floor
 
 /**
@@ -32,14 +31,17 @@ data class CellCoord(val x: Long, val z: Long) : Comparable<CellCoord> {
     fun offset(dx: Long, dz: Long): CellCoord = CellCoord(x + dx, z + dz)
 
     /** Chebyshev (king-move) distance in cells. Use this for square rings. */
-    fun chebyshevDistance(other: CellCoord): Long {
-        val dx = abs(x - other.x)
-        val dz = abs(z - other.z)
-        return maxOf(dx, dz)
-    }
+    fun chebyshevDistance(other: CellCoord): Long =
+        maxOf(absoluteDifference(x, other.x), absoluteDifference(z, other.z))
 
     /** Manhattan distance in cells. Diagnostic/helper only; rings use Chebyshev distance. */
-    fun manhattanDistance(other: CellCoord): Long = abs(x - other.x) + abs(z - other.z)
+    fun manhattanDistance(other: CellCoord): Long {
+        val dx = absoluteDifference(x, other.x)
+        val dz = absoluteDifference(z, other.z)
+        val sum = dx + dz
+        // Saturate instead of wrapping when the true distance exceeds Long.MAX_VALUE.
+        return if (sum < 0L) Long.MAX_VALUE else sum
+    }
 
     /** Four orthogonal neighbours, sorted by natural cell order. */
     fun neighbors4(): List<CellCoord> = listOf(
@@ -61,8 +63,10 @@ data class CellCoord(val x: Long, val z: Long) : Comparable<CellCoord> {
         require(radius >= 0) { "Ring radius must be non-negative: $radius" }
         if (radius == 0) return listOf(this)
 
+        val capacity = radius.toLong() * 8L
+        require(capacity <= Int.MAX_VALUE.toLong()) { "Ring radius is too large: $radius" }
         val r = radius.toLong()
-        val cells = ArrayList<CellCoord>(radius * 8)
+        val cells = ArrayList<CellCoord>(capacity.toInt())
         var dx = -r
         while (dx <= r) {
             cells.add(CellCoord(x + dx, z - r))
@@ -87,8 +91,12 @@ data class CellCoord(val x: Long, val z: Long) : Comparable<CellCoord> {
     fun disk(radius: Int): List<CellCoord> {
         require(radius >= 0) { "Disk radius must be non-negative: $radius" }
 
+        val side = 2L * radius + 1L
+        require(side <= Int.MAX_VALUE.toLong() / side) {
+            "Disk radius is too large for an in-memory region: $radius"
+        }
         val r = radius.toLong()
-        val cells = ArrayList<CellCoord>((2 * radius + 1) * (2 * radius + 1))
+        val cells = ArrayList<CellCoord>((side * side).toInt())
         var dz = -r
         while (dz <= r) {
             var dx = -r
@@ -123,6 +131,24 @@ data class CellCoord(val x: Long, val z: Long) : Comparable<CellCoord> {
                 floor(z / cellSizeMeters).toLong(),
             )
         }
+    }
+}
+
+/**
+ * Absolute difference between two longs, saturated at [Long.MAX_VALUE].
+ *
+ * Plain `abs(a - b)` wraps for coordinates at opposite ends of the `Long` range and can even yield
+ * a negative distance. Saturation keeps sorting and region math monotonic for pathological input
+ * while leaving every ordinary coordinate unchanged.
+ */
+private fun absoluteDifference(a: Long, b: Long): Long {
+    if (a == b) return 0L
+    return if (a > b) {
+        val difference = a - b
+        if (difference < 0L) Long.MAX_VALUE else difference
+    } else {
+        val difference = b - a
+        if (difference < 0L) Long.MAX_VALUE else difference
     }
 }
 

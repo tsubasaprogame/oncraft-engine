@@ -42,6 +42,22 @@ class EcsQueryTest {
     }
 
     @Test
+    fun `query result does not depend on include set iteration order`() {
+        val world = EcsWorld()
+        val first = world.create()
+        val second = world.create()
+        world.add(first, positionKey, Position(1))
+        world.add(first, velocityKey, Velocity(1))
+        world.add(second, velocityKey, Velocity(2))
+
+        val forward = linkedSetOf(positionKey, velocityKey)
+        val reverse = linkedSetOf(velocityKey, positionKey)
+
+        assertEquals(world.query(forward), world.query(reverse))
+        assertEquals(listOf(first), world.query(forward))
+    }
+
+    @Test
     fun `query is a detached snapshot`() {
         val world = EcsWorld()
         val first = world.create()

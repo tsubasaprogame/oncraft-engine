@@ -181,6 +181,47 @@ class StreamerLifecycleTest {
     }
 
     @Test
+    fun `lod changes stay resident when the load budget cannot replace them`() {
+        val source = FakeCellSource()
+        val streamer = WorldStreamer(
+            StreamingConfig(
+                cellSizeMeters = 1.0,
+                loadRadiusCells = 2,
+                retainRadiusCells = 4,
+                maxLoadsPerTick = 1,
+                maxUnloadsPerTick = 100,
+                maxResidentCells = 100,
+                lodDistanceBands = listOf(0, 1, 2),
+                hysteresisCells = 0,
+                predictionTicks = 0,
+                retryLimit = 2,
+            ),
+            source,
+        )
+
+        // One load per tick: drive the initial ring to completion before changing the camera.
+        var tick = 1L
+        streamer.update(Vec2.ZERO, tick = tick++)
+        repeat(25) {
+            source.completeAll()
+            streamer.update(Vec2.ZERO, tick = tick++)
+        }
+        assertEquals(25, streamer.stats().resident)
+        streamer.drainEvents()
+
+        streamer.update(Vec2(1.0, 0.0), tick = tick)
+        val events = streamer.drainEvents()
+
+        // Exactly one LOD reload fits the one-load budget. The remaining changed residents must
+        // stay in place instead of being unloaded and dropped for the rest of the tick.
+        assertEquals(1, events.count { it is StreamingEvent.LodChanged })
+        assertEquals(1, events.count { it is StreamingEvent.LoadRequested })
+        assertEquals(25, streamer.stats().resident + streamer.stats().loading)
+        assertEquals(1, streamer.stats().loadsLastTick)
+        assertEquals(1, streamer.stats().unloadsLastTick)
+    }
+
+    @Test
     fun `event drain is fifo and clearing does not rewind sequence`() {
         val source = FakeCellSource()
         val streamer = WorldStreamer(config(load = 0, retain = 0), source)

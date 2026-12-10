@@ -1,6 +1,5 @@
 package org.oncraft.streaming.ocpk
 
-import org.oncraft.asset.pipeline.AssetPackException
 import org.oncraft.asset.pipeline.AssetPackReader
 import org.oncraft.streaming.CellCoord
 import org.oncraft.streaming.CellHandle
@@ -70,7 +69,9 @@ data class OcpkCellSourceStats(
  *
  * After [cancel] the request is removed from the pending queue. The result path also re-checks the
  * active request map, so a stale/late result for a cancelled id would be ignored rather than
- * creating a handle. Closing the source closes the underlying reader when the source opened it.
+ * creating a handle. Closing the source closes the underlying reader when the source opened it and
+ * drops pending requests plus decoded handles, so a closed-but-referenced source does not pin cell
+ * payloads in memory.
  */
 class OcpkCellSource private constructor(
     private val reader: AssetPackReader,
@@ -153,7 +154,10 @@ class OcpkCellSource private constructor(
 
             val bytes = try {
                 reader.payload(entry)
-            } catch (error: AssetPackException) {
+            } catch (error: Exception) {
+                // AssetPackException covers pack/format failures; a closed channel or other I/O
+                // fault surfaces as a different RuntimeException/IOException. The adapter contract
+                // says pollResults never throws, so every read failure becomes a diagnostic result.
                 failedCount += 1L
                 results += CellSourceResult.Failed(
                     request.id,
@@ -237,6 +241,11 @@ class OcpkCellSource private constructor(
     override fun close() {
         if (closed) return
         closed = true
+        // Drop bookkeeping and decoded payloads even when the reader is caller-owned, so a closed
+        // source does not keep every loaded cell reachable.
+        pending.clear()
+        active.clear()
+        handles.clear()
         if (ownsReader) reader.close()
     }
 

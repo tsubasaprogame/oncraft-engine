@@ -80,6 +80,22 @@ class WeightedTableTest {
     }
 
     @Test
+    fun `full int count span does not overflow or consume extra randomness`() {
+        val entry = WeightedEntry("x", 1.0, minCount = 0, maxCount = Int.MAX_VALUE)
+        val table = WeightedTable(listOf(entry))
+
+        val first = table.rollCount(entry, SeededRandom(7L))
+        val second = table.rollCount(entry, SeededRandom(7L))
+        assertEquals(first, second)
+
+        val rng = SeededRandom(11L)
+        table.rollCount(entry, rng)
+        val control = SeededRandom(11L)
+        control.nextLong()
+        assertEquals(control.nextLong(), rng.nextLong(), "one span must consume exactly one draw")
+    }
+
+    @Test
     fun `fixed count consumes no randomness`() {
         val rng = SeededRandom(9L)
         val control = SeededRandom(9L)

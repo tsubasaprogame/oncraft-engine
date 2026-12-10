@@ -40,6 +40,7 @@ class InputMap private constructor(
     private val controlsByContext: Map<String, Set<InputControl>>
     private val allControls: List<InputControl>
     private val sortedActionIds: List<ActionId>
+    private val sortedContexts: List<InputContext>
 
     init {
         val bindings = LinkedHashMap<String, MutableList<ContextActionBinding>>()
@@ -83,6 +84,7 @@ class InputMap private constructor(
         controlsByContext = immutableMap(controls.mapValues { immutableSet(it.value) })
         allControls = immutableList(all)
         sortedActionIds = immutableList(actionList.map { it.id }.sorted())
+        sortedContexts = immutableList(contextList.sorted())
     }
 
     /** All actions, sorted by [ActionId]. */
@@ -92,7 +94,7 @@ class InputMap private constructor(
     fun actionIds(): List<ActionId> = sortedActionIds
 
     /** All contexts, sorted by descending priority and then id. */
-    fun contexts(): List<InputContext> = immutableList(contextList.sorted())
+    fun contexts(): List<InputContext> = sortedContexts
 
     /** Every control referenced by a binding or chord, sorted by [InputControl.stableId]. */
     fun controls(): List<InputControl> = allControls

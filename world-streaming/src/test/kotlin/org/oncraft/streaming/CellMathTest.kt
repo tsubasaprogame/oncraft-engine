@@ -101,6 +101,27 @@ class CellMathTest {
     }
 
     @Test
+    fun `extreme distances saturate instead of wrapping`() {
+        val low = CellCoord(Long.MIN_VALUE, Long.MIN_VALUE)
+        val high = CellCoord(Long.MAX_VALUE, Long.MAX_VALUE)
+
+        assertEquals(Long.MAX_VALUE, low.chebyshevDistance(high))
+        assertEquals(Long.MAX_VALUE, low.manhattanDistance(high))
+        assertEquals(Long.MAX_VALUE, CellCoord(0L, 0L).chebyshevDistance(low))
+        assertEquals(0L, low.chebyshevDistance(low))
+    }
+
+    @Test
+    fun `impossible ring and disk capacity is rejected before allocation`() {
+        assertFailsWith<IllegalArgumentException> {
+            CellCoord(0, 0).ring(1_000_000_000)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CellCoord(0, 0).disk(50_000)
+        }
+    }
+
+    @Test
     fun `cell aliases are the same identity`() {
         val cell: CellId = CellCoord(7, -9)
         val key: CellKey = cell

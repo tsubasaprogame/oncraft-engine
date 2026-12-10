@@ -51,18 +51,18 @@ class PartGraph internal constructor(
         }
         indexById = orderedParts.withIndex().associate { (index, part) -> part.id to index }
 
-        val descendants = LinkedHashMap<PartId, List<PartId>>()
+        // Fill each ancestor's descendant list in a single pre-order pass. This keeps the same
+        // ordering as a per-pair ancestor walk while avoiding O(n^2 * depth) construction.
+        val descendants = LinkedHashMap<PartId, MutableList<PartId>>()
+        for (part in orderedParts) descendants[part.id] = ArrayList()
         for (part in orderedParts) {
-            val found = ArrayList<PartId>()
-            for (candidate in orderedParts) {
-                if (candidate.id == part.id) continue
-                if (isDescendant(candidate.id, part.id, parentById)) {
-                    found += candidate.id
-                }
+            var ancestor = parentById[part.id]
+            while (ancestor != null) {
+                descendants.getValue(ancestor).add(part.id)
+                ancestor = parentById[ancestor]
             }
-            descendants[part.id] = found
         }
-        descendantsById = descendants
+        descendantsById = descendants.mapValues { (_, values) -> values.toList() }
     }
 
     fun part(id: PartId): PartDefinition =
@@ -87,19 +87,6 @@ class PartGraph internal constructor(
     fun descendantsOf(id: PartId): List<PartId> {
         require(contains(id)) { "Unknown part id: ${id.name}" }
         return descendantsById[id].orEmpty()
-    }
-
-    private fun isDescendant(
-        candidate: PartId,
-        ancestor: PartId,
-        parents: Map<PartId, PartId?>,
-    ): Boolean {
-        var current = parents[candidate]
-        while (current != null) {
-            if (current == ancestor) return true
-            current = parents[current]
-        }
-        return false
     }
 
     companion object {
