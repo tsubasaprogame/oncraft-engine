@@ -3,6 +3,7 @@ name = "oncraft-scene-preview"
 description = "Headless SceneDocument v1 preview renderer for the OnCraft editor"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

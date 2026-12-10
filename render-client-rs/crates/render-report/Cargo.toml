@@ -3,6 +3,7 @@ name = "oncraft-render-report"
 description = "Deterministic headless render report and golden-frame capture for the acceptance scenes"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

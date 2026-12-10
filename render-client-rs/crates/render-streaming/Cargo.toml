@@ -3,6 +3,7 @@ name = "oncraft-render-streaming"
 description = "Caller-driven OCPK cell streaming with GPU asset residency for the OnCraft render client"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

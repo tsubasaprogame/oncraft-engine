@@ -208,6 +208,10 @@ UI использует контракт `FlightSession`: карта и сост
 
 # Аудио
 ./gradlew :audio-engine:test :audio-openal:test
+
+# Лицензии сторонних компонентов
+cargo deny --manifest-path render-client-rs/Cargo.toml check licenses advisories bans sources
+./gradlew checkLicense --no-parallel
 ```
 
 Rust-рендер:
@@ -239,3 +243,11 @@ GPU-пробы запускаются с `--ignored --nocapture` и требую
 4. Для сложного рефакторинга сначала записать ограничения и план; не смешивать независимые изменения.
 5. Не возвращать удалённые модули и API из исторических документов.
 6. Перед завершением проверить diff, ссылки/запуск и тесты, относящиеся к изменению. Явно сообщать, что проверено, а что нет.
+
+## 7. Лицензии сторонних компонентов
+
+- Проект распространяется под Apache-2.0 (`LICENSE`), атрибуции — в `NOTICE`. Инвентарь зависимостей — `docs/THIRD-PARTY.md`, политика — `docs/LICENSING.md`, ресурсы — `docs/ASSET-LICENSES.md`.
+- Новые зависимости — только permissive (MIT, Apache-2.0, BSD, ISC, Zlib, CC0, BSL-1.0, Unlicense, 0BSD, Unicode-3.0). GPL/LGPL/AGPL/SSPL в ядро и поставляемые модули не добавлять.
+- MPL-2.0 допускается только как scoped-исключение в `deny.toml` с обоснованием; не расширять глобальный allow-list без аудита.
+- Перед добавлением зависимости прогнать `cargo deny check licenses advisories bans sources` и `./gradlew checkLicense --no-parallel`, обновить `docs/THIRD-PARTY.md` и, если требуется, `NOTICE`.
+- Не удалять upstream-заметки и лицензионные файлы из vendored-пакетов; не переописывать MPL/LGPL-компоненты как Apache-2.0.

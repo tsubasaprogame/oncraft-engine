@@ -3,6 +3,7 @@ name = "oncraft-asset"
 description = "Deterministic OCPK cooked asset pack reader for the OnCraft render client"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
@@ -10,3 +11,5 @@ publish.workspace = true
 [dev-dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Property tests for the untrusted OCPK reader (MIT OR Apache-2.0).
+proptest = "1"

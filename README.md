@@ -246,6 +246,23 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/KTX2.md](docs/KTX2.md), [docs/ASSET-PACK.md](docs/ASSET-PACK.md) — текстуры и OCPK.
 - [docs/DEBUG-UI.md](docs/DEBUG-UI.md) — нативный egui-инспектор и hot reload.
 - [docs/QUESTS.md](docs/QUESTS.md), [docs/GALAXY.md](docs/GALAXY.md), [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — контент и сохранения.
+- [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md), [docs/LICENSING.md](docs/LICENSING.md) — инвентаризация зависимостей и лицензионная политика.
+
+## Лицензия
+
+OnCraft распространяется под [Apache License 2.0](LICENSE). Обязательные
+атрибуции сторонних компонентов собраны в [NOTICE](NOTICE), полный инвентарь
+Rust/Gradle-зависимостей — в [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md), правила
+добавления зависимостей — в [docs/LICENSING.md](docs/LICENSING.md). Ресурсы
+(модели, текстуры, шрифты) лицензируются отдельно; см.
+[docs/ASSET-LICENSES.md](docs/ASSET-LICENSES.md).
+
+Лицензионный гейт:
+
+```powershell
+cargo deny --manifest-path render-client-rs/Cargo.toml check licenses advisories bans sources
+.\gradlew.bat checkLicense --no-parallel
+```
 
 ## Текущие ограничения
 

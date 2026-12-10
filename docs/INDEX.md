@@ -110,6 +110,8 @@
 | [CLI.md](CLI.md) | Почему игровой CLI удалён и какие entry points существуют |
 | [PERFORMANCE.md](PERFORMANCE.md) | Методика измерений и оптимизации |
 | [ASSET-LICENSES.md](ASSET-LICENSES.md) | Происхождение и лицензии ресурсов |
+| [THIRD-PARTY.md](THIRD-PARTY.md) | Инвентарь сторонних Rust/Gradle-зависимостей: версии, лицензии, совместимость |
+| [LICENSING.md](LICENSING.md) | Лицензионная политика, allowed-list, порядок добавления зависимостей |
 | [PROJECT_DOCS.md](../PROJECT_DOCS.md) | Компактная карта документации |
 
 ## Планирование и дорожные карты

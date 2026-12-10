@@ -3,6 +3,7 @@ name = "oncraft-wgpu-renderer"
 description = "Unified wgpu renderer for the OnCraft visual client"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

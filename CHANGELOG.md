@@ -4,6 +4,30 @@
 
 ---
 
+## [Unreleased] — 2026-12-10 — Лицензионный аудит, cargo-deny, property-тесты OCPK
+
+### Лицензии и CI
+
+- Добавлены корневые `LICENSE` (Apache-2.0) и `NOTICE` с атрибуциями сторонних компонентов.
+- `deny.toml`: allow-list permissive-лицензий, scoped-исключение MPL-2.0 для symphonia, запрет GPL/LGPL/AGPL/SSPL через allow-list, advisories/bans/sources, только crates.io.
+- `docs/THIRD-PARTY.md` — инвентарь прямых Rust/Gradle-зависимостей и заметных транзитивных лицензий; `docs/LICENSING.md` — политика добавления зависимостей.
+- CI: job `license-audit` (pinned cargo-deny action, три Rust-workspace) и `gradle-license-audit` (`checkLicense` по `runtimeClasspath`).
+- Gradle: плагин `com.github.jk1.dependency-license-report` 3.1.6 (Apache-2.0), allow-list в `config/allowed-licenses.json`; LGPL JLayer/jFLAC ограничены двумя артефактами и помечены как release blocker.
+- Обновлены `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649/0650/0659) и `serde` 1.0.229 → 1.0.230 (yanked).
+
+### QA
+
+- `oncraft-asset`: dev-dependency `proptest`; property-тесты `arbitrary_bytes_never_panic`, `valid_pack_round_trips`, `truncation_never_panics`.
+- Отдельный CI-шаг для `cargo test -p oncraft-asset --test properties`.
+
+### Проверки
+
+- `cargo deny check licenses advisories bans sources` — ok для `render-client-rs`, `render-schema/rust`, `render-schema/codegen`.
+- `cargo test --workspace` (render-client-rs) — ok; `cargo fmt --all -- --check` и `cargo clippy -p oncraft-asset --all-targets` — ok.
+- `./gradlew checkLicense --no-parallel` — BUILD SUCCESSFUL.
+
+---
+
 ## [Unreleased] — 2026-12-07 — Детерминизм событий, валидаторы ссылок, экономика NPC
 
 ### Детерминизм (ROADMAP §4.8)

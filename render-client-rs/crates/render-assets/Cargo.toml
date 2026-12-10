@@ -3,6 +3,7 @@ name = "oncraft-render-assets"
 description = "Deterministic GPU residency and retirement for cooked OCPK assets"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [[bin]]
