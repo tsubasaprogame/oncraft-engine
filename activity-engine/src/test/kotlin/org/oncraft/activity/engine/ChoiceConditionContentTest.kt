@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
@@ -28,6 +29,7 @@ class ChoiceConditionContentTest {
 
     private fun loadDetective(): Activity {
         val file = projectRoot().resolve("content/activities/detective_case.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         assertTrue(Files.exists(file), "detective_case.json должен лежать в content/activities")
         val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
         return mapper.readValue(Files.readString(file, Charsets.UTF_8), Activity::class.java)
@@ -327,6 +329,7 @@ class ChoiceConditionContentTest {
         // Регресс обратной совместимости: восемь старых активностей
         // не знают про condition и обязаны читаться как раньше.
         val dir = projectRoot().resolve("content/activities")
+        assumeTrue(Files.isDirectory(dir), "Missing private content directory: $dir")
         val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
         val files = Files.list(dir).use { s ->
             s.filter { it.toString().endsWith(".json") }.toList()

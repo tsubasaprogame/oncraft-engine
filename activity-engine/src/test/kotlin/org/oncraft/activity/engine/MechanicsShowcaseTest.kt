@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
@@ -40,6 +41,7 @@ class MechanicsShowcaseTest {
 
     private fun load(): Activity {
         val file = projectRoot().resolve("content/activities/mechanics_showcase.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         assertTrue(Files.exists(file), "mechanics_showcase.json должен быть в content/activities")
         return mapper.readValue(Files.readString(file, Charsets.UTF_8), Activity::class.java)
     }

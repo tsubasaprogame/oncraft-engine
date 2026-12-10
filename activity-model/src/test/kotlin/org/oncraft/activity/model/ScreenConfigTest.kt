@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
@@ -183,6 +184,7 @@ class ScreenConfigTest {
     @Test
     fun `all real activities load after adding screenConfig`() {
         val dir = projectRoot().resolve("content/activities")
+        assumeTrue(Files.isDirectory(dir), "Missing private content directory: $dir")
         assertTrue(Files.isDirectory(dir), "expected content dir at $dir")
 
         val files = Files.list(dir).use { stream ->
@@ -213,6 +215,7 @@ class ScreenConfigTest {
     @Test
     fun `corelib declares screen config with variants`() {
         val file = projectRoot().resolve("content/activities/corelib.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         val activity = mapper.readValue(
             Files.readString(file, Charsets.UTF_8),
             Activity::class.java,
