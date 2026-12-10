@@ -51,3 +51,4 @@ private tooling are not part of this export.
 - Deterministic paths must not use wall clocks, unseeded RNG or hash-order iteration.
 - The renderer consumes versioned DTOs only; domain types never cross render TCP.
 - [2026-12-10 foundations audit](AUDIT-2026-12-10-FOUNDATIONS.md) - findings, fixes and deferred items.
+- [Hi-Z occlusion](RENDER-HIZ-OCCLUSION.md) - depth pyramid, conservative test, fallback and probe.

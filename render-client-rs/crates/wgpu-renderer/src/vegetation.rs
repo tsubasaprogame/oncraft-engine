@@ -56,6 +56,14 @@
 //!    `max_instances`, so the compact list is the CPU's nearest-first prefix.
 //! 3. `compact_instances` scatters survivors in ascending input order.
 //!
+//! [`VegetationSettings::occlusion_culling`] (default `false`) adds a
+//! conservative Hi-Z test to step 1/3: the renderer builds a max-depth pyramid
+//! from the previous frame's depth (see [`crate::hiz`]) and a frustum-visible
+//! card is rejected only when its padded screen-space box is fully behind the
+//! pyramid maximum plus a bias. The pyramid is used only while the un-jittered
+//! camera is unchanged; otherwise the frame reports a fallback reason and stays
+//! frustum-only. Zero/invalid depth never culls.
+//!
 //! The scan and the per-workgroup ordering avoid global atomics, so the
 //! compact list is deterministic and byte-identical to the CPU placement list.
 //! The colour pass binds the compact buffer as the instance stream and calls
@@ -143,6 +151,7 @@ use crate::culling::{
     cull_instances_with_retention, CullingStats, Frustum, InstanceBounds, InstanceCull,
     InstancedLod, LodThresholds, INSTANCED_LOD_LEVELS,
 };
+use crate::hiz::{DEFAULT_HIZ_DEPTH_BIAS, MAX_HIZ_DEPTH_BIAS};
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
 use crate::shadow::{cull_casters_by, CsmFrame, ShadowCasterCounts, CASCADE_COUNT};
@@ -322,6 +331,20 @@ pub struct VegetationSettings {
     /// [`crate::renderer::WgpuRenderer::terrain_vegetation_gpu_culling_stats`].
     /// Shadows always keep the per-cascade CPU selection.
     pub gpu_culling: bool,
+    /// Opt-in Hi-Z occlusion culling inside the GPU vegetation cull. `false`
+    /// (the default) keeps the frustum-only compute path byte-for-byte. When
+    /// enabled together with [`Self::gpu_culling`], the renderer builds a
+    /// conservative max-depth pyramid from the previous frame's depth and the
+    /// cull shader rejects frustum-visible cards whose padded card box lies
+    /// behind the pyramid. The pyramid is only used while the un-jittered
+    /// camera view-projection is unchanged, so a moving camera falls back to
+    /// frustum-only for that frame. See [`crate::hiz`].
+    pub occlusion_culling: bool,
+    /// Normalized-depth bias subtracted from the candidate's nearest depth
+    /// before comparing with the pyramid maximum. Larger values under-cull more
+    /// (safer near contact). Defaults to
+    /// [`crate::hiz::DEFAULT_HIZ_DEPTH_BIAS`].
+    pub occlusion_depth_bias: f32,
     /// Wind sway amplitude multiplier. `0` disables motion.
     pub wind_strength: f32,
     /// Per-instance colour variation in `0..=1`.
@@ -422,6 +445,13 @@ impl VegetationSettings {
             alpha_cutoff: sanitize_scalar(self.alpha_cutoff, default.alpha_cutoff, 0.0, 1.0),
             frustum_culling: self.frustum_culling,
             gpu_culling: self.gpu_culling,
+            occlusion_culling: self.occlusion_culling,
+            occlusion_depth_bias: sanitize_scalar(
+                self.occlusion_depth_bias,
+                default.occlusion_depth_bias,
+                0.0,
+                MAX_HIZ_DEPTH_BIAS,
+            ),
             wind_strength: sanitize_scalar(
                 self.wind_strength,
                 default.wind_strength,
@@ -491,6 +521,8 @@ impl Default for VegetationSettings {
             alpha_cutoff: DEFAULT_VEGETATION_ALPHA_CUTOFF,
             frustum_culling: true,
             gpu_culling: false,
+            occlusion_culling: false,
+            occlusion_depth_bias: DEFAULT_HIZ_DEPTH_BIAS,
             wind_strength: 0.35,
             color_variation: 0.25,
             leaf_detail: 0.55,
@@ -1996,6 +2028,15 @@ pub struct VegetationGpuCullingStats {
     pub cpu_visible: usize,
     /// CPU reference culled count.
     pub cpu_culled: usize,
+    /// Hi-Z occlusion was requested in the same frame.
+    pub occlusion_requested: bool,
+    /// The Hi-Z pyramid was built and used by the cull shader.
+    pub occlusion_active: bool,
+    /// Frustum-visible candidates that reached the Hi-Z test (last readback).
+    pub occlusion_tested: usize,
+    /// Additional candidates the Hi-Z test rejected (last readback), reported
+    /// separately from [`Self::cpu_culled`].
+    pub occlusion_culled: usize,
 }
 
 /// Uniform consumed by `vegetation_culling.wgsl`. Six normalised planes plus
@@ -2048,6 +2089,10 @@ struct VegetationGpuCulling {
     pipelines: [wgpu::ComputePipeline; 3],
     bind_group_layout: wgpu::BindGroupLayout,
     bind_group: Option<wgpu::BindGroup>,
+    /// Group 1: conservative Hi-Z uniform/pyramid/statistics. Always present so
+    /// the shader layout is static; the disabled uniform keeps the exact
+    /// frustum-only arithmetic.
+    hiz_bind_group: Option<wgpu::BindGroup>,
     uniform: wgpu::Buffer,
     candidates: wgpu::Buffer,
     candidate_capacity: usize,
@@ -2063,7 +2108,7 @@ struct VegetationGpuCulling {
 }
 
 impl VegetationGpuCulling {
-    fn new(device: &wgpu::Device) -> Self {
+    fn new(device: &wgpu::Device, hiz_layout: &wgpu::BindGroupLayout) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-vegetation-cull-uniform"),
             size: VEGETATION_CULLING_UNIFORM_BYTES as u64,
@@ -2108,7 +2153,7 @@ impl VegetationGpuCulling {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-vegetation-cull-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout), Some(hiz_layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2136,6 +2181,7 @@ impl VegetationGpuCulling {
             pipelines,
             bind_group_layout,
             bind_group: None,
+            hiz_bind_group: None,
             uniform,
             candidates,
             candidate_capacity,
@@ -2213,11 +2259,13 @@ impl VegetationGpuCulling {
         settings: &VegetationSettings,
         frustum: Option<&Frustum>,
         candidates: &[VegetationInstance],
+        hiz_bind_group: Option<&wgpu::BindGroup>,
     ) {
         self.active = false;
         self.candidate_count = 0;
         self.dispatch_workgroups = 0;
-        if candidates.is_empty() {
+        self.hiz_bind_group = hiz_bind_group.cloned();
+        if candidates.is_empty() || self.hiz_bind_group.is_none() {
             return;
         }
         self.ensure_capacity(device, candidates.len());
@@ -2241,6 +2289,9 @@ impl VegetationGpuCulling {
         let Some(bind_group) = &self.bind_group else {
             return;
         };
+        let Some(hiz_bind_group) = &self.hiz_bind_group else {
+            return;
+        };
         // One dispatch per compute pass: wgpu inserts the storage-buffer
         // barriers between passes, so the ordered scan and the compact scatter
         // always observe the previous stage on every device. All three passes
@@ -2259,6 +2310,7 @@ impl VegetationGpuCulling {
                 timestamp_writes: None,
             });
             pass.set_bind_group(0, bind_group, &[]);
+            pass.set_bind_group(1, hiz_bind_group, &[]);
             pass.set_pipeline(&self.pipelines[index]);
             pass.dispatch_workgroups(workgroups, 1, 1);
         }
@@ -2376,9 +2428,9 @@ fn create_pipeline(
 ///
 /// The pipeline reuses [`vegetation_vertex_buffers`] and is created only while
 /// a terrain shadow map exists, so disabling shadows creates no vegetation
-/// shadow resources. Group 0 is the colour pass vegetation bind group (uniform
-/// + card + sampler); group 1 carries the same per-cascade light
-/// view-projection uniform as the terrain shadow pass. `cull_mode: None` keeps
+/// shadow resources. Group 0 is the colour pass vegetation bind group (uniform,
+/// card and sampler); group 1 carries the same per-cascade light view-projection
+/// uniform as the terrain shadow pass. `cull_mode: None` keeps
 /// both card faces as casters; transparent texels are discarded in the
 /// fragment stage, which writes no colour.
 pub(crate) fn create_vegetation_shadow_pipeline(
@@ -2524,6 +2576,8 @@ pub(crate) struct VegetationRenderer {
     gpu_output_capacity: usize,
     /// Emit the CPU-fallback reason at most once per renderer.
     gpu_fallback_logged: bool,
+    /// Emit the Hi-Z opt-in note at most once per renderer.
+    gpu_occlusion_logged: bool,
     active: bool,
 }
 
@@ -2535,6 +2589,7 @@ impl VegetationRenderer {
         hdr_color_format: wgpu::TextureFormat,
         shadow_layout: &wgpu::BindGroupLayout,
         gpu_support: VegetationGpuSupport,
+        hiz_layout: Option<&wgpu::BindGroupLayout>,
     ) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-vegetation-uniform"),
@@ -2675,19 +2730,31 @@ impl VegetationRenderer {
             near_cache: VegetationCellCache::default(),
             gpu: gpu_support
                 .supported()
-                .then(|| VegetationGpuCulling::new(device)),
-            gpu_fallback_reason: gpu_support.fallback_reason(),
+                .then_some(hiz_layout)
+                .flatten()
+                .map(|hiz_layout| VegetationGpuCulling::new(device, hiz_layout)),
+            gpu_fallback_reason: gpu_support
+                .fallback_reason()
+                .or(if gpu_support.supported() {
+                    hiz_layout
+                        .is_none()
+                        .then_some("hi-z cull layout unavailable")
+                } else {
+                    None
+                }),
             gpu_active: false,
             gpu_candidate_count: 0,
             gpu_dispatch_workgroups: 0,
             gpu_output_capacity: 0,
             gpu_fallback_logged: false,
+            gpu_occlusion_logged: false,
             active: false,
         }
     }
 
     /// Place and upload the instances for this frame. Called only from the
     /// terrain prepare path after the draw list is known.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -2696,6 +2763,7 @@ impl VegetationRenderer {
         plans: &[TerrainDrawPlan],
         elapsed_seconds: f32,
         view_proj_override: Option<Mat4>,
+        hiz_bind_group: Option<&wgpu::BindGroup>,
     ) {
         self.active = false;
         self.instance_count = 0;
@@ -2719,6 +2787,13 @@ impl VegetationRenderer {
                     .unwrap_or("compute or indirect support missing")
             );
             self.gpu_fallback_logged = true;
+        }
+        if settings.occlusion_culling && settings.gpu_culling && !self.gpu_occlusion_logged {
+            self.gpu_occlusion_logged = true;
+            eprintln!(
+                "vegetation Hi-Z occlusion is opt-in and uses the previous frame's depth; \
+                 a camera change falls back to frustum-only for that frame"
+            );
         }
         if !settings.is_effective() || plans.is_empty() {
             return;
@@ -2755,6 +2830,7 @@ impl VegetationRenderer {
                     &settings,
                     frustum.as_ref(),
                     &placement.gpu_candidates,
+                    hiz_bind_group,
                 );
                 if gpu.active {
                     self.gpu_active = true;
@@ -2915,6 +2991,10 @@ impl VegetationRenderer {
             output_capacity: self.gpu.as_ref().map_or(0, |gpu| gpu.output_capacity),
             cpu_visible: self.instance_count,
             cpu_culled: self.culling.culled,
+            occlusion_requested: requested && self.settings.occlusion_culling,
+            occlusion_active: false,
+            occlusion_tested: 0,
+            occlusion_culled: 0,
         }
     }
 
@@ -3451,6 +3531,8 @@ mod tests {
             tip_color: [100.0, 2.0, 3.0],
             frustum_culling: true,
             gpu_culling: true,
+            occlusion_culling: true,
+            occlusion_depth_bias: f32::NAN,
         }
         .sanitized();
         assert_eq!(MAX_VEGETATION_TUFTS_PER_CHUNK, sanitized.tufts_per_chunk);
@@ -4530,6 +4612,7 @@ mod tests {
                 compute: false,
                 indirect: false,
             },
+            None,
         );
         assert!(renderer.gpu.is_none(), "no compute resources on fallback");
         renderer.settings = VegetationSettings {

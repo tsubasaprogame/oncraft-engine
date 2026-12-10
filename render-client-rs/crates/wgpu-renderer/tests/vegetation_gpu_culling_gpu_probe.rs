@@ -84,6 +84,8 @@ fn gpu_settings(gpu_culling: bool) -> VegetationSettings {
         tip_color: [0.20, 0.38, 0.09],
         frustum_culling: true,
         gpu_culling,
+        occlusion_culling: false,
+        occlusion_depth_bias: oncraft_wgpu_renderer::DEFAULT_HIZ_DEPTH_BIAS,
     }
 }
 

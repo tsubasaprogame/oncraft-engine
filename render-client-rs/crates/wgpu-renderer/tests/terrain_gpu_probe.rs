@@ -444,6 +444,8 @@ fn vegetation_settings() -> VegetationSettings {
         // The probe is a fixed appearance capture; keep its unculled list.
         frustum_culling: false,
         gpu_culling: false,
+        occlusion_culling: false,
+        ..VegetationSettings::default()
     }
 }
 
@@ -1129,6 +1131,8 @@ fn tall_shadow_vegetation() -> VegetationSettings {
         // The probe is a fixed appearance capture; keep its unculled list.
         frustum_culling: false,
         gpu_culling: false,
+        occlusion_culling: false,
+        ..VegetationSettings::default()
     }
 }
 

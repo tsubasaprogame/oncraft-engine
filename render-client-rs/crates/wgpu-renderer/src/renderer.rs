@@ -35,6 +35,7 @@ use crate::error::RenderError;
 use crate::fxaa::{FrameOptions, FxaaRenderer, FxaaTarget};
 use crate::gpu_timing::{timestamp_feature_request, GpuTimers};
 use crate::hdr::{HdrTarget, HDR_FORMAT};
+use crate::hiz::{HiZOcclusionStats, HiZRenderer, HiZSupport};
 use crate::instance_batch;
 use crate::model_asset;
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
@@ -336,6 +337,9 @@ pub struct WgpuRenderer {
     /// Opt-in GPU particles. Draws nothing unless the caller supplies a
     /// non-empty [`ParticleFrame`] and `FrameOptions::particles`.
     particles: ParticleRenderer,
+    /// Opt-in Hi-Z pyramid built from the previous frame's depth. Consumed only
+    /// by the vegetation GPU cull; `None` resources on adapters without compute.
+    hiz: HiZRenderer,
     /// Instances encoded by the `particles` node in the last prepared frame.
     /// `0` when the pass is disabled, empty or unsupported.
     particles_drawn: usize,
@@ -460,12 +464,22 @@ impl WgpuRenderer {
             compute: adapter.capabilities.compute_culling,
             indirect: adapter.capabilities.indirect_drawing,
         };
+        let hiz = HiZRenderer::new(
+            &device,
+            &queue,
+            HiZSupport {
+                compute: adapter.capabilities.compute_culling,
+            },
+            &depth.view,
+            [width, height],
+        );
         let terrain = TerrainRenderer::new(
             &device,
             &queue,
             OFFSCREEN_FORMAT,
             HDR_FORMAT,
             vegetation_gpu_support,
+            hiz.bind_group_layout(),
         );
         let particles = ParticleRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
@@ -518,6 +532,7 @@ impl WgpuRenderer {
             shadow,
             terrain,
             particles,
+            hiz,
             particles_drawn: 0,
             ship_culling: CullingStats::default(),
             shared_shadow_active: false,
@@ -645,8 +660,23 @@ impl WgpuRenderer {
             compute: adapter_choice.capabilities.compute_culling,
             indirect: adapter_choice.capabilities.indirect_drawing,
         };
-        let terrain =
-            TerrainRenderer::new(&device, &queue, format, HDR_FORMAT, vegetation_gpu_support);
+        let hiz = HiZRenderer::new(
+            &device,
+            &queue,
+            HiZSupport {
+                compute: adapter_choice.capabilities.compute_culling,
+            },
+            &depth.view,
+            [width, height],
+        );
+        let terrain = TerrainRenderer::new(
+            &device,
+            &queue,
+            format,
+            HDR_FORMAT,
+            vegetation_gpu_support,
+            hiz.bind_group_layout(),
+        );
         let particles = ParticleRenderer::new(&device, &queue, format, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, format, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, format, hdr.view());
@@ -698,6 +728,7 @@ impl WgpuRenderer {
             shadow,
             terrain,
             particles,
+            hiz,
             particles_drawn: 0,
             ship_culling: CullingStats::default(),
             shared_shadow_active: false,
@@ -1564,7 +1595,28 @@ impl WgpuRenderer {
     /// `fallback_reason` explains a requested-but-unavailable path. Counts are
     /// CPU-side; production never reads the GPU-written indirect arguments.
     pub fn terrain_vegetation_gpu_culling_stats(&self) -> VegetationGpuCullingStats {
-        self.terrain.vegetation_gpu_culling_stats()
+        let mut stats = self.terrain.vegetation_gpu_culling_stats();
+        let hiz = self.hiz.stats();
+        stats.occlusion_requested = stats.occlusion_requested || hiz.requested;
+        stats.occlusion_active = hiz.active;
+        stats.occlusion_tested = hiz.tested as usize;
+        stats.occlusion_culled = hiz.culled as usize;
+        stats
+    }
+
+    /// Diagnostics for the opt-in Hi-Z occlusion path of the last prepared
+    /// frame. `tested`/`culled` are filled by
+    /// [`Self::read_hiz_occlusion_stats`] (probe only); production frames
+    /// report zero there.
+    pub fn hiz_occlusion_stats(&self) -> HiZOcclusionStats {
+        self.hiz.stats()
+    }
+
+    /// Debug/acceptance helper: read the GPU-written Hi-Z counters (tested,
+    /// culled, reserved, reserved) and update [`Self::hiz_occlusion_stats`].
+    /// Like [`Self::read_offscreen_rgba`] this is not part of the render path.
+    pub fn read_hiz_occlusion_stats(&mut self) -> Option<[u32; 4]> {
+        self.hiz.read_stats(&self.device, &self.queue)
     }
 
     /// Debug/acceptance helper: read back the GPU-written indexed-indirect
@@ -2588,6 +2640,43 @@ impl WgpuRenderer {
         // Terrain is prepared from the caller's camera-relative frame. An
         // empty frame clears its draw list and opens no pass; an absent frame
         // selects the unchanged default graph below.
+        //
+        // The Hi-Z pyramid is prepared first: it needs the depth view and the
+        // camera that produced the previous frame's depth. The build dispatch
+        // is encoded at the very start of the command buffer, before any pass
+        // clears the depth target. `occlusion_culling` only takes effect with
+        // the GPU vegetation cull; the CPU path never asks for a pyramid.
+        let hiz_settings = terrain
+            .and_then(|frame| frame.vegetation)
+            .map(|s| s.sanitized());
+        let hiz_requested = hiz_settings.is_some_and(|settings| {
+            settings.enabled
+                && settings.gpu_culling
+                && settings.occlusion_culling
+                && self.adapter.capabilities.indirect_drawing
+        });
+        let hiz_bias = hiz_settings.map_or(crate::hiz::DEFAULT_HIZ_DEPTH_BIAS, |settings| {
+            settings.occlusion_depth_bias
+        });
+        // The depth target belongs to the terrain frame's camera (or to the
+        // shared render camera when no terrain was supplied). TAA jitter is
+        // part of the render matrix but not of the stability gate.
+        let hiz_view_proj = terrain.map_or(view_proj, |frame| frame.view_proj);
+        let hiz_render_view_proj = if taa_active {
+            render_view_proj
+        } else {
+            hiz_view_proj
+        };
+        self.hiz.prepare(
+            &self.device,
+            &self.queue,
+            &self.depth.view,
+            self.lifecycle.size(),
+            hiz_view_proj,
+            hiz_render_view_proj,
+            hiz_requested,
+            hiz_bias,
+        );
         if let Some(terrain_frame) = terrain {
             self.terrain
                 .prepare(
@@ -2599,6 +2688,7 @@ impl WgpuRenderer {
                     scene_color_source,
                     shared_shadows,
                     taa_active.then_some(render_view_proj),
+                    self.hiz.culling_bind_group(),
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
             if let Some(csm) = shared_csm.as_ref() {
@@ -2685,6 +2775,10 @@ impl WgpuRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("oncraft-frame"),
             });
+        // The depth target still holds the previous frame at this point. Build
+        // the conservative pyramid before any pass clears it; the vegetation
+        // cull compute encoded inside the terrain node reads the result.
+        self.hiz.encode(&mut encoder);
         // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
         // Его задаёт граф кадра, а не последовательность вызовов ниже.
         // Bit 0 — HDR, bit 1 — terrain, bit 2 — FXAA, bit 3 — particles,
@@ -2918,6 +3012,9 @@ impl WgpuRenderer {
             None => None,
         };
         self.queue.submit(Some(encoder.finish()));
+        // The depth target now belongs to this frame. The next frame may build
+        // its pyramid from it when the un-jittered camera is unchanged.
+        self.hiz.finish_frame(hiz_view_proj);
         if let Some(taa) = self.taa.as_mut() {
             taa.commit();
         }
@@ -3432,6 +3529,10 @@ impl WgpuRenderer {
             }
         }
         self.depth = DepthTarget::new(&self.device, width, height);
+        // The Hi-Z pyramid's depth view died with the previous target and its
+        // history no longer matches the new size. The next prepare reallocates
+        // and requests at least one fresh depth frame.
+        self.hiz.invalidate_history();
         // Water group 1 samples the shared depth texture; the old view died
         // with the previous target, so the next prepare must rebind the new one.
         self.terrain.invalidate_water_depth_binding();
