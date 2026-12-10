@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 101 уникальный Gradle-модуль. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 102 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
 
 ## Инфраструктура
 
@@ -9,6 +9,7 @@
 | `:core` | `Result`, ошибки, JSON/общие утилиты, `AssetRef`, настройки и архитектурные проверки |
 | `:world-db` | SQLite-хранилище pocket-worlds: world metadata, versioned snapshots по `(world,tick)`, cells по `(x,z,lod)`, entity records и caller-owned command log; миграции v1→v2 и транзакции |
 | `:pocket-worlds` | End-to-end репозиторий pocket-worlds над `:world-db` и `:ecs-save`: metadata, точные ECS snapshots, cells, command journal, logical checksums и CLI demo |
+| `:template-demo` | Копируемый стартовый шаблон: deterministic ECS + seeded pickups, pocket-world save/load, schema-v1 `RenderSnapshot` и native launcher smoke |
 | `:engine-core` | Plugin v2: descriptors, typed `ServiceKey`, plugin groups, phases, неизменяемый `Schedule` и диагностика |
 | `:i18n` | Локализация и ресурсы сообщений |
 | `:event-model` | Типы игровых событий и фабрики |

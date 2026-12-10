@@ -149,6 +149,20 @@ OnCraft — детерминированное игровое ядро и игр
 фиксированному скрипту, отрыв деталей в стабильном порядке, сброс цикла и native-окно.
 Документация: [docs/DESTRUCTION-DEMO.md](docs/DESTRUCTION-DEMO.md).
 
+### Стартовый шаблон игры
+
+```powershell
+.\play-template.bat
+.\play-template.bat -SmokeTest
+
+# headless-проверка save/load без native-окна
+.\gradlew.bat :template-demo:run --args="--smoke --ticks 240" --console=plain
+```
+
+`play-template.bat` запускает копируемый шаблон `:template-demo`: детерминированная ECS-сцена,
+seeded pickups, SQLite pocket-world save/load, schema-v1 `RenderSnapshot` и native-клиент.
+Документация: [docs/TEMPLATE.md](docs/TEMPLATE.md).
+
 ### Сетевой режим
 
 ```powershell

@@ -21,6 +21,7 @@
 | [WORLD-STREAMING-OCPK.md](WORLD-STREAMING-OCPK.md) | OCPK v1 cell id/payload, pack writer, caller-driven source, бюджет и CLI demo |
 | [WORLD-DB.md](WORLD-DB.md) | SQLite schema v2 для pocket-worlds, versioned snapshots, cells, entity records и command log; миграции, порядок и границы детерминизма |
 | [POCKET-WORLDS.md](POCKET-WORLDS.md) | End-to-end repository: world metadata, versioned ECS snapshots, cells, command journal, checksums и CLI demo |
+| [TEMPLATE.md](TEMPLATE.md) | Copyable template: deterministic ECS + seeded pickups, pocket-world save/load, RenderSnapshot, native launcher и smoke |
 | [PATHFINDING.md](PATHFINDING.md) | Grid/hex/graph A*, Dijkstra, flow fields, smoothing, budgets |
 | [PROCGEN.md](PROCGEN.md) | SplitMix64 streams, seeded collections/tables, weighted rolls, dungeon generator |
 | [BEHAVIOR-TREE.md](BEHAVIOR-TREE.md) | Tick-based behavior trees, blackboard, running/reset/abort, trace |
