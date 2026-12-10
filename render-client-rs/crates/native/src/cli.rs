@@ -12,6 +12,8 @@ use std::path::PathBuf;
 
 use oncraft_wgpu_renderer::NativeBackend;
 
+use crate::model_scene::NamedModelSpec;
+
 /// Что делать после разбора аргументов.
 ///
 /// `Args` живёт в одном экземпляре на процесс и никуда не складывается
@@ -161,6 +163,9 @@ pub struct Args {
     /// Imported glTF scene JSON or OCPK pack. In headless mode it is loaded,
     /// validated and reported; with `--window` it is rendered without a bridge.
     pub model_scene: Option<PathBuf>,
+    /// Repeatable `--model <id>=<path>` assets used by snapshot
+    /// `modelInstances`. Each model is uploaded once and cached by id.
+    pub models: Vec<NamedModelSpec>,
     /// Camera preset used when framing `--model-scene`.
     pub model_camera: ModelCameraMode,
     /// Начальный поворот камеры в радианах; нужен для сравнимых кадров.
@@ -206,6 +211,7 @@ impl Default for Args {
             input_map: None,
             scene: None,
             model_scene: None,
+            models: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
             camera_distance: None,
@@ -263,6 +269,8 @@ Window (winit + wgpu):
   --demo                   render an embedded snapshot without a bridge
   --model-scene <FILE>     render an imported glTF scene (JSON or OCPK) without a bridge;
                            without --window, validate it and print mesh/draw counts
+  --model <ID>=<FILE>      register a named model (JSON or OCPK) for snapshot
+                           modelInstances; repeatable, ids must be unique
   --model-camera <MODE>    orbit (default) or front framing for --model-scene
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
@@ -357,6 +365,21 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--model-scene" => {
                 parsed.model_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
             }
+            "--model" => {
+                let value = take_value(&mut iter, &flag)?;
+                let spec =
+                    NamedModelSpec::parse(&value).map_err(|error| CliError::InvalidValue {
+                        flag: flag.clone(),
+                        value: format!("{value} ({error})"),
+                    })?;
+                if parsed.models.iter().any(|existing| existing.id == spec.id) {
+                    return Err(CliError::InvalidValue {
+                        flag: flag.clone(),
+                        value: format!("{value} (duplicate model id '{}')", spec.id),
+                    });
+                }
+                parsed.models.push(spec);
+            }
             "--model-camera" => {
                 let value = take_value(&mut iter, &flag)?;
                 parsed.model_camera =
@@ -439,6 +462,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         ));
     }
     if parsed.model_scene.is_some() {
+        if !parsed.models.is_empty() {
+            return Err(CliError::Conflict(
+                "--model-scene is one static bridge-free scene; --model named assets cannot be combined with it"
+                    .to_string(),
+            ));
+        }
         for (set, flag) in [
             (parsed.demo, "--demo"),
             (parsed.race, "--race"),
@@ -470,9 +499,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         if parsed.scene.is_some() && !parsed.demo {
             return Err(CliError::Conflict("--scene requires --demo".to_string()));
         }
-        if parsed.hidden && !parsed.demo && parsed.model_scene.is_none() {
+        if parsed.hidden && !parsed.demo && parsed.model_scene.is_none() && parsed.models.is_empty()
+        {
             return Err(CliError::Conflict(
-                "--hidden requires --demo or --model-scene".to_string(),
+                "--hidden requires --demo, --model-scene or --model".to_string(),
             ));
         }
         if parsed.benchmark_seconds.is_some() != parsed.benchmark_report.is_some() {
@@ -1047,6 +1077,42 @@ mod tests {
         ));
         assert!(USAGE.contains("--model-scene"));
         assert!(USAGE.contains("--model-camera"));
+    }
+
+    #[test]
+    fn named_model_assets_parse_repeatably_and_reject_duplicates() {
+        let args = run_args(&[
+            "--window",
+            "--demo",
+            "--model",
+            "ship=fixtures/ship.json",
+            "--model",
+            "station=fixtures/station.ocpk",
+            "--hidden",
+        ]);
+        assert_eq!(2, args.models.len());
+        assert_eq!("ship", args.models[0].id);
+        assert_eq!(PathBuf::from("fixtures/ship.json"), args.models[0].path);
+        assert_eq!("station", args.models[1].id);
+
+        assert!(matches!(
+            parse_args(&["--model", "ship=a.json", "--model", "ship=b.json",]),
+            Err(CliError::InvalidValue { .. })
+        ));
+        for bad in ["ship", "=a.json", "bad id=a.json", "ship="] {
+            assert!(
+                matches!(
+                    parse_args(&["--model", bad]),
+                    Err(CliError::InvalidValue { .. })
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        assert!(matches!(
+            parse_args(&["--model-scene", "scene.json", "--model", "ship=a.json"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(USAGE.contains("--model <ID>=<FILE>"));
     }
 
     #[test]

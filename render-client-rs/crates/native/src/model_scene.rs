@@ -135,6 +135,93 @@ pub struct LoadedModelScene {
     pub path: PathBuf,
 }
 
+/// Maximum length of a registered model id (`--model <id>=<path>`).
+pub const MAX_MODEL_ID_LEN: usize = 64;
+
+/// One `--model <id>=<path>` registration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedModelSpec {
+    pub id: String,
+    pub path: PathBuf,
+}
+
+impl NamedModelSpec {
+    /// Parse and validate a `--model` value. The id is stable and restricted
+    /// to portable characters because it is the snapshot wire name.
+    pub fn parse(value: &str) -> Result<Self, ModelSceneLoadError> {
+        let (id, path) = value
+            .split_once('=')
+            .ok_or_else(|| ModelSceneLoadError::Invalid {
+                what: "model spec",
+                detail: format!("expected <id>=<path>, got '{value}'"),
+            })?;
+        let id = id.trim();
+        let path = path.trim();
+        if id.is_empty() {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "model spec",
+                detail: "model id is empty".to_string(),
+            });
+        }
+        if id.len() > MAX_MODEL_ID_LEN {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "model spec",
+                detail: format!("model id is longer than {MAX_MODEL_ID_LEN} bytes"),
+            });
+        }
+        if !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
+        {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "model spec",
+                detail: format!(
+                    "model id '{id}' may only contain ASCII letters, digits, '_', '-', '.' and ':'"
+                ),
+            });
+        }
+        if path.is_empty() {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "model spec",
+                detail: format!("model '{id}' has an empty path"),
+            });
+        }
+        Ok(Self {
+            id: id.to_string(),
+            path: PathBuf::from(path),
+        })
+    }
+}
+
+/// A named model loaded from JSON or OCPK, ready for GPU registration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedNamedModel {
+    pub id: String,
+    pub loaded: LoadedModelScene,
+}
+
+/// Load every `--model` registration in argument order and reject duplicate
+/// ids before any GPU work happens.
+pub fn load_named_models(
+    specs: &[NamedModelSpec],
+) -> Result<Vec<LoadedNamedModel>, ModelSceneLoadError> {
+    let mut seen = BTreeSet::new();
+    let mut loaded = Vec::with_capacity(specs.len());
+    for spec in specs {
+        if !seen.insert(spec.id.clone()) {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "model spec",
+                detail: format!("duplicate model id '{}'", spec.id),
+            });
+        }
+        loaded.push(LoadedNamedModel {
+            id: spec.id.clone(),
+            loaded: load_model_scene(&spec.path)?,
+        });
+    }
+    Ok(loaded)
+}
+
 /// Load a scene from JSON or an OCPK pack.
 pub fn load_model_scene(path: &Path) -> Result<LoadedModelScene, ModelSceneLoadError> {
     let bytes = std::fs::read(path)
@@ -1003,5 +1090,52 @@ mod tests {
         let error = build_scene(Path::new("tiny.json"), scene, SceneSource::Json, &payloads)
             .expect_err("missing mesh must fail");
         assert!(error.to_string().contains("missing mesh"), "{error}");
+    }
+
+    #[test]
+    fn named_model_spec_parses_and_validates_the_id() {
+        let spec = NamedModelSpec::parse("ship-01=fixtures/ship.json").expect("spec parses");
+        assert_eq!("ship-01", spec.id);
+        assert_eq!(PathBuf::from("fixtures/ship.json"), spec.path);
+
+        for bad in ["ship", "=a.json", "ships/a=a.json", "ship=", ""] {
+            assert!(
+                NamedModelSpec::parse(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+        let long = format!("{}=a.json", "a".repeat(MAX_MODEL_ID_LEN + 1));
+        assert!(NamedModelSpec::parse(&long).is_err());
+        // Paths may contain '=' after the first separator.
+        let equals = NamedModelSpec::parse("ship=a=b.json").expect("first '=' splits");
+        assert_eq!(PathBuf::from("a=b.json"), equals.path);
+    }
+
+    #[test]
+    fn named_models_reject_duplicate_ids_and_missing_paths() {
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/model-scene/scene.json");
+        let duplicate = load_named_models(&[
+            NamedModelSpec {
+                id: "ship".to_string(),
+                path: fixture.clone(),
+            },
+            NamedModelSpec {
+                id: "ship".to_string(),
+                path: fixture.clone(),
+            },
+        ])
+        .expect_err("duplicate id must fail");
+        assert!(
+            duplicate.to_string().contains("duplicate model id"),
+            "{duplicate}"
+        );
+
+        let missing = load_named_models(&[NamedModelSpec {
+            id: "ship".to_string(),
+            path: PathBuf::from("does/not/exist.json"),
+        }])
+        .expect_err("missing path must fail");
+        assert!(missing.to_string().contains("I/O"), "{missing}");
     }
 }

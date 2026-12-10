@@ -11,6 +11,8 @@ use oncraft_render_schema::schema_version_or_default;
 const SNAPSHOT_V1: &str = include_str!("../../../render-client-rs/fixtures/snapshot-v1.json");
 const SKINNED_SNAPSHOT_V1: &str =
     include_str!("../../../render-client-rs/fixtures/skinned-snapshot-v1.json");
+const MODEL_INSTANCES_V1: &str =
+    include_str!("../../../render-client-rs/fixtures/model-instances-snapshot-v1.json");
 
 #[test]
 fn skinned_entities_parse_with_generated_types() {
@@ -37,6 +39,37 @@ fn skinned_entities_parse_with_generated_types() {
     let json = serde_json::to_string(&snapshot).expect("skinned snapshot serializes");
     let reparsed: RenderSnapshot = serde_json::from_str(&json).expect("skinned snapshot reparses");
     assert_eq!(snapshot.skinned_entities, reparsed.skinned_entities);
+}
+
+#[test]
+fn model_instances_parse_and_round_trip_with_generated_types() {
+    let snapshot: RenderSnapshot =
+        serde_json::from_str(MODEL_INSTANCES_V1).expect("model-instance fixture parses");
+
+    assert_eq!(3, snapshot.model_instances.len());
+    let first = &snapshot.model_instances[0];
+    assert_eq!("ship-a", first.id);
+    assert_eq!("ship", first.model_id);
+    assert_eq!(-3.0, first.position.as_ref().expect("position").x);
+    assert_eq!(0.35, first.rotation.as_ref().expect("rotation").y);
+    assert_eq!(1.0, first.scale.as_ref().expect("scale").x);
+    let tint = first.tint.as_ref().expect("tint");
+    assert_eq!(0.8, tint.r);
+    assert_eq!(first.layer.as_deref(), Some("ships"));
+    assert!(first.emissive.is_none());
+
+    let second = &snapshot.model_instances[1];
+    assert!(second.tint.is_none());
+    let emissive = second.emissive.as_ref().expect("emissive");
+    assert_eq!(0.2, emissive.g);
+
+    let station = &snapshot.model_instances[2];
+    assert_eq!("station", station.model_id);
+    assert_eq!(2.0, station.scale.as_ref().expect("scale").x);
+
+    let json = serde_json::to_string(&snapshot).expect("model-instance snapshot serializes");
+    let reparsed: RenderSnapshot = serde_json::from_str(&json).expect("reparses");
+    assert_eq!(snapshot.model_instances, reparsed.model_instances);
 }
 
 #[test]

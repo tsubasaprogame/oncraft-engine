@@ -24,6 +24,7 @@ private static final long serialVersionUID = 0L;
     jumpPoints_ = java.util.Collections.emptyList();
     type_ = 0;
     skinnedEntities_ = java.util.Collections.emptyList();
+    modelInstances_ = java.util.Collections.emptyList();
   }
 
   @java.lang.Override
@@ -530,6 +531,72 @@ private static final long serialVersionUID = 0L;
     return skinnedEntities_.get(index);
   }
 
+  public static final int MODEL_INSTANCES_FIELD_NUMBER = 103;
+  @SuppressWarnings("serial")
+  private java.util.List<org.oncraft.render.schema.v2.RenderModelInstance> modelInstances_;
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  @java.lang.Override
+  public java.util.List<org.oncraft.render.schema.v2.RenderModelInstance> getModelInstancesList() {
+    return modelInstances_;
+  }
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  @java.lang.Override
+  public java.util.List<? extends org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder> 
+      getModelInstancesOrBuilderList() {
+    return modelInstances_;
+  }
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  @java.lang.Override
+  public int getModelInstancesCount() {
+    return modelInstances_.size();
+  }
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderModelInstance getModelInstances(int index) {
+    return modelInstances_.get(index);
+  }
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder getModelInstancesOrBuilder(
+      int index) {
+    return modelInstances_.get(index);
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -591,6 +658,9 @@ private static final long serialVersionUID = 0L;
     }
     for (int i = 0; i < skinnedEntities_.size(); i++) {
       output.writeMessage(102, skinnedEntities_.get(i));
+    }
+    for (int i = 0; i < modelInstances_.size(); i++) {
+      output.writeMessage(103, modelInstances_.get(i));
     }
     getUnknownFields().writeTo(output);
   }
@@ -664,6 +734,10 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(102, skinnedEntities_.get(i));
     }
+    for (int i = 0; i < modelInstances_.size(); i++) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(103, modelInstances_.get(i));
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -731,6 +805,8 @@ private static final long serialVersionUID = 0L;
     }
     if (!getSkinnedEntitiesList()
         .equals(other.getSkinnedEntitiesList())) return false;
+    if (!getModelInstancesList()
+        .equals(other.getModelInstancesList())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -798,6 +874,10 @@ private static final long serialVersionUID = 0L;
     if (getSkinnedEntitiesCount() > 0) {
       hash = (37 * hash) + SKINNED_ENTITIES_FIELD_NUMBER;
       hash = (53 * hash) + getSkinnedEntitiesList().hashCode();
+    }
+    if (getModelInstancesCount() > 0) {
+      hash = (37 * hash) + MODEL_INSTANCES_FIELD_NUMBER;
+      hash = (53 * hash) + getModelInstancesList().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -938,6 +1018,7 @@ private static final long serialVersionUID = 0L;
         getStarFieldBuilder();
         getRenderOriginFieldBuilder();
         getSkinnedEntitiesFieldBuilder();
+        getModelInstancesFieldBuilder();
       }
     }
     @java.lang.Override
@@ -1004,6 +1085,13 @@ private static final long serialVersionUID = 0L;
         skinnedEntitiesBuilder_.clear();
       }
       bitField0_ = (bitField0_ & ~0x00008000);
+      if (modelInstancesBuilder_ == null) {
+        modelInstances_ = java.util.Collections.emptyList();
+      } else {
+        modelInstances_ = null;
+        modelInstancesBuilder_.clear();
+      }
+      bitField0_ = (bitField0_ & ~0x00010000);
       return this;
     }
 
@@ -1072,6 +1160,15 @@ private static final long serialVersionUID = 0L;
         result.skinnedEntities_ = skinnedEntities_;
       } else {
         result.skinnedEntities_ = skinnedEntitiesBuilder_.build();
+      }
+      if (modelInstancesBuilder_ == null) {
+        if (((bitField0_ & 0x00010000) != 0)) {
+          modelInstances_ = java.util.Collections.unmodifiableList(modelInstances_);
+          bitField0_ = (bitField0_ & ~0x00010000);
+        }
+        result.modelInstances_ = modelInstances_;
+      } else {
+        result.modelInstances_ = modelInstancesBuilder_.build();
       }
     }
 
@@ -1320,6 +1417,32 @@ private static final long serialVersionUID = 0L;
           }
         }
       }
+      if (modelInstancesBuilder_ == null) {
+        if (!other.modelInstances_.isEmpty()) {
+          if (modelInstances_.isEmpty()) {
+            modelInstances_ = other.modelInstances_;
+            bitField0_ = (bitField0_ & ~0x00010000);
+          } else {
+            ensureModelInstancesIsMutable();
+            modelInstances_.addAll(other.modelInstances_);
+          }
+          onChanged();
+        }
+      } else {
+        if (!other.modelInstances_.isEmpty()) {
+          if (modelInstancesBuilder_.isEmpty()) {
+            modelInstancesBuilder_.dispose();
+            modelInstancesBuilder_ = null;
+            modelInstances_ = other.modelInstances_;
+            bitField0_ = (bitField0_ & ~0x00010000);
+            modelInstancesBuilder_ = 
+              com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
+                 getModelInstancesFieldBuilder() : null;
+          } else {
+            modelInstancesBuilder_.addAllMessages(other.modelInstances_);
+          }
+        }
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1468,6 +1591,19 @@ private static final long serialVersionUID = 0L;
               }
               break;
             } // case 818
+            case 826: {
+              org.oncraft.render.schema.v2.RenderModelInstance m =
+                  input.readMessage(
+                      org.oncraft.render.schema.v2.RenderModelInstance.parser(),
+                      extensionRegistry);
+              if (modelInstancesBuilder_ == null) {
+                ensureModelInstancesIsMutable();
+                modelInstances_.add(m);
+              } else {
+                modelInstancesBuilder_.addMessage(m);
+              }
+              break;
+            } // case 826
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -3534,6 +3670,336 @@ private static final long serialVersionUID = 0L;
         skinnedEntities_ = null;
       }
       return skinnedEntitiesBuilder_;
+    }
+
+    private java.util.List<org.oncraft.render.schema.v2.RenderModelInstance> modelInstances_ =
+      java.util.Collections.emptyList();
+    private void ensureModelInstancesIsMutable() {
+      if (!((bitField0_ & 0x00010000) != 0)) {
+        modelInstances_ = new java.util.ArrayList<org.oncraft.render.schema.v2.RenderModelInstance>(modelInstances_);
+        bitField0_ |= 0x00010000;
+       }
+    }
+
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderModelInstance, org.oncraft.render.schema.v2.RenderModelInstance.Builder, org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder> modelInstancesBuilder_;
+
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public java.util.List<org.oncraft.render.schema.v2.RenderModelInstance> getModelInstancesList() {
+      if (modelInstancesBuilder_ == null) {
+        return java.util.Collections.unmodifiableList(modelInstances_);
+      } else {
+        return modelInstancesBuilder_.getMessageList();
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public int getModelInstancesCount() {
+      if (modelInstancesBuilder_ == null) {
+        return modelInstances_.size();
+      } else {
+        return modelInstancesBuilder_.getCount();
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderModelInstance getModelInstances(int index) {
+      if (modelInstancesBuilder_ == null) {
+        return modelInstances_.get(index);
+      } else {
+        return modelInstancesBuilder_.getMessage(index);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder setModelInstances(
+        int index, org.oncraft.render.schema.v2.RenderModelInstance value) {
+      if (modelInstancesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureModelInstancesIsMutable();
+        modelInstances_.set(index, value);
+        onChanged();
+      } else {
+        modelInstancesBuilder_.setMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder setModelInstances(
+        int index, org.oncraft.render.schema.v2.RenderModelInstance.Builder builderForValue) {
+      if (modelInstancesBuilder_ == null) {
+        ensureModelInstancesIsMutable();
+        modelInstances_.set(index, builderForValue.build());
+        onChanged();
+      } else {
+        modelInstancesBuilder_.setMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder addModelInstances(org.oncraft.render.schema.v2.RenderModelInstance value) {
+      if (modelInstancesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureModelInstancesIsMutable();
+        modelInstances_.add(value);
+        onChanged();
+      } else {
+        modelInstancesBuilder_.addMessage(value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder addModelInstances(
+        int index, org.oncraft.render.schema.v2.RenderModelInstance value) {
+      if (modelInstancesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureModelInstancesIsMutable();
+        modelInstances_.add(index, value);
+        onChanged();
+      } else {
+        modelInstancesBuilder_.addMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder addModelInstances(
+        org.oncraft.render.schema.v2.RenderModelInstance.Builder builderForValue) {
+      if (modelInstancesBuilder_ == null) {
+        ensureModelInstancesIsMutable();
+        modelInstances_.add(builderForValue.build());
+        onChanged();
+      } else {
+        modelInstancesBuilder_.addMessage(builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder addModelInstances(
+        int index, org.oncraft.render.schema.v2.RenderModelInstance.Builder builderForValue) {
+      if (modelInstancesBuilder_ == null) {
+        ensureModelInstancesIsMutable();
+        modelInstances_.add(index, builderForValue.build());
+        onChanged();
+      } else {
+        modelInstancesBuilder_.addMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder addAllModelInstances(
+        java.lang.Iterable<? extends org.oncraft.render.schema.v2.RenderModelInstance> values) {
+      if (modelInstancesBuilder_ == null) {
+        ensureModelInstancesIsMutable();
+        com.google.protobuf.AbstractMessageLite.Builder.addAll(
+            values, modelInstances_);
+        onChanged();
+      } else {
+        modelInstancesBuilder_.addAllMessages(values);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder clearModelInstances() {
+      if (modelInstancesBuilder_ == null) {
+        modelInstances_ = java.util.Collections.emptyList();
+        bitField0_ = (bitField0_ & ~0x00010000);
+        onChanged();
+      } else {
+        modelInstancesBuilder_.clear();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public Builder removeModelInstances(int index) {
+      if (modelInstancesBuilder_ == null) {
+        ensureModelInstancesIsMutable();
+        modelInstances_.remove(index);
+        onChanged();
+      } else {
+        modelInstancesBuilder_.remove(index);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderModelInstance.Builder getModelInstancesBuilder(
+        int index) {
+      return getModelInstancesFieldBuilder().getBuilder(index);
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder getModelInstancesOrBuilder(
+        int index) {
+      if (modelInstancesBuilder_ == null) {
+        return modelInstances_.get(index);  } else {
+        return modelInstancesBuilder_.getMessageOrBuilder(index);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public java.util.List<? extends org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder> 
+         getModelInstancesOrBuilderList() {
+      if (modelInstancesBuilder_ != null) {
+        return modelInstancesBuilder_.getMessageOrBuilderList();
+      } else {
+        return java.util.Collections.unmodifiableList(modelInstances_);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderModelInstance.Builder addModelInstancesBuilder() {
+      return getModelInstancesFieldBuilder().addBuilder(
+          org.oncraft.render.schema.v2.RenderModelInstance.getDefaultInstance());
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderModelInstance.Builder addModelInstancesBuilder(
+        int index) {
+      return getModelInstancesFieldBuilder().addBuilder(
+          index, org.oncraft.render.schema.v2.RenderModelInstance.getDefaultInstance());
+    }
+    /**
+     * <pre>
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+     */
+    public java.util.List<org.oncraft.render.schema.v2.RenderModelInstance.Builder> 
+         getModelInstancesBuilderList() {
+      return getModelInstancesFieldBuilder().getBuilderList();
+    }
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderModelInstance, org.oncraft.render.schema.v2.RenderModelInstance.Builder, org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder> 
+        getModelInstancesFieldBuilder() {
+      if (modelInstancesBuilder_ == null) {
+        modelInstancesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
+            org.oncraft.render.schema.v2.RenderModelInstance, org.oncraft.render.schema.v2.RenderModelInstance.Builder, org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder>(
+                modelInstances_,
+                ((bitField0_ & 0x00010000) != 0),
+                getParentForChildren(),
+                isClean());
+        modelInstances_ = null;
+      }
+      return modelInstancesBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

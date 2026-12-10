@@ -65,6 +65,30 @@ pub struct RenderSkinnedEntity {
     #[prost(double, repeated, tag = "9")]
     pub palette: ::prost::alloc::vec::Vec<f64>,
 }
+/// One dynamic instance of a named imported model. `position` is world metres
+/// (f64), `rotation` is Euler YXZ radians and `scale` multiplies the model's
+/// local size, identical to the v1 JSON contract. `tint` multiplies the model
+/// material base colour; `emissive` adds to its emissive. The model_id names a
+/// client-side registered asset (`--model <id>=<path>`).
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RenderModelInstance {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub model_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "3")]
+    pub position: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "4")]
+    pub rotation: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "5")]
+    pub scale: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "6")]
+    pub tint: ::core::option::Option<RenderColor>,
+    #[prost(message, optional, tag = "7")]
+    pub emissive: ::core::option::Option<RenderColor>,
+    #[prost(string, optional, tag = "8")]
+    pub layer: ::core::option::Option<::prost::alloc::string::String>,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderModuleState {
     #[prost(int32, tag = "1")]
@@ -534,6 +558,10 @@ pub struct RenderSnapshot {
     /// absent channel re-encodes exactly like older v2 payloads.
     #[prost(message, repeated, tag = "102")]
     pub skinned_entities: ::prost::alloc::vec::Vec<RenderSkinnedEntity>,
+    /// Additive v1 dynamic model-instance channel. An empty list is not encoded,
+    /// so an absent channel re-encodes exactly like older v2 payloads.
+    #[prost(message, repeated, tag = "103")]
+    pub model_instances: ::prost::alloc::vec::Vec<RenderModelInstance>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderCommand {

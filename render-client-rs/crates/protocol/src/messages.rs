@@ -222,6 +222,33 @@ pub struct RenderSkinnedEntity {
     pub palette: Vec<f64>,
 }
 
+/// One dynamic instance of a named imported model.
+///
+/// `model_id` names a client-side registered asset (`--model <id>=<path>`).
+/// `position` is world metres (`f64`, subtracted from the render origin before
+/// the `f32` cast), `rotation` is Euler YXZ radians and `scale` multiplies the
+/// model's local size. `tint` multiplies the material base colour and
+/// `emissive` adds to the material emissive. Unknown model ids are skipped by
+/// the renderer with one log per id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderModelInstance {
+    pub id: String,
+    pub model_id: String,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default = "default_entity_scale")]
+    pub scale: RenderVector3,
+    #[serde(default)]
+    pub tint: Option<RenderColor>,
+    #[serde(default)]
+    pub emissive: Option<RenderColor>,
+    #[serde(default)]
+    pub layer: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum RenderCameraMode {
@@ -602,6 +629,12 @@ pub struct RenderSnapshot {
     /// v2 carries the same entities through `RenderSkinnedEntity`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skinned_entities: Vec<RenderSkinnedEntity>,
+    /// Dynamic instances of named imported models. Additive schema-v1 field:
+    /// absent decodes as an empty list and an empty list serializes without the
+    /// key. Binary schema v2 carries the same channel through
+    /// `RenderModelInstance`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_instances: Vec<RenderModelInstance>,
 }
 
 fn default_schema_version() -> u32 {

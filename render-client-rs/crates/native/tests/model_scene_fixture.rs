@@ -7,7 +7,9 @@
 use std::path::PathBuf;
 
 use oncraft_asset::AssetKind;
-use oncraft_native::model_scene::{load_model_scene, SCENE_ENTRY_ID};
+use oncraft_native::model_scene::{
+    load_model_scene, load_named_models, NamedModelSpec, SceneSource, SCENE_ENTRY_ID,
+};
 use oncraft_render_pack::{write, PackEntry};
 
 fn fixture_dir() -> PathBuf {
@@ -97,6 +99,146 @@ fn headless_hidden_binary_exits_cleanly() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("draws=2"), "{stdout}");
+}
+
+fn model_instances_snapshot() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/model-instances-snapshot-v1.json")
+}
+
+#[test]
+fn named_models_load_from_json_and_ocpk() {
+    let directory = fixture_dir();
+    let scene = std::fs::read(directory.join("scene.json")).expect("scene JSON");
+    let texture = std::fs::read(directory.join("textures/checker.rgba8")).expect("texture blob");
+    let pack_path =
+        std::env::temp_dir().join(format!("oncraft-named-model-{}.ocpk", std::process::id()));
+    let _ = std::fs::remove_file(&pack_path);
+    write(
+        &pack_path,
+        [
+            PackEntry::new(SCENE_ENTRY_ID, AssetKind::Model, scene),
+            PackEntry::new("textures/checker.rgba8", AssetKind::Texture, texture),
+        ],
+    )
+    .expect("pack fixture writes");
+
+    let models = load_named_models(&[
+        NamedModelSpec {
+            id: "ship".to_string(),
+            path: directory.join("scene.json"),
+        },
+        NamedModelSpec {
+            id: "station".to_string(),
+            path: pack_path.clone(),
+        },
+    ])
+    .expect("named models load");
+    assert_eq!(2, models.len());
+    assert_eq!("ship", models[0].id);
+    assert_eq!(SceneSource::Json, models[0].loaded.source);
+    assert_eq!(SceneSource::Ocpk, models[1].loaded.source);
+    assert_eq!(models[0].loaded.scene, models[1].loaded.scene);
+    let _ = std::fs::remove_file(&pack_path);
+}
+
+#[test]
+fn headless_snapshot_models_report_instance_counts() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--snapshot")
+        .arg(model_instances_snapshot())
+        .arg("--model")
+        .arg(format!(
+            "ship={}",
+            fixture_dir().join("scene.json").display()
+        ))
+        .arg("--model")
+        .arg(format!(
+            "station={}",
+            fixture_dir().join("scene.json").display()
+        ))
+        .arg("--presentation")
+        .output()
+        .expect("headless binary runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "exit={:?} stderr={stderr}",
+        output.status.code()
+    );
+    assert!(stdout.contains("model-asset: id=ship"), "{stdout}");
+    assert!(stdout.contains("model-asset: id=station"), "{stdout}");
+    assert!(
+        stdout.contains("modelInstances=3"),
+        "summary channel missing: {stdout}"
+    );
+    assert!(
+        stdout.contains("model-instances: instances=3 registered=2 unknown=0"),
+        "instance diagnostic missing: {stdout}"
+    );
+
+    // Unknown ids are reported even in the headless diagnostic.
+    let unknown = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--snapshot")
+        .arg(model_instances_snapshot())
+        .arg("--model")
+        .arg(format!(
+            "station={}",
+            fixture_dir().join("scene.json").display()
+        ))
+        .output()
+        .expect("headless binary runs");
+    let stdout = String::from_utf8_lossy(&unknown.stdout);
+    assert!(unknown.status.success());
+    assert!(
+        stdout.contains("model-instances: instances=3 registered=1 unknown=2"),
+        "{stdout}"
+    );
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter (WARP on Windows); run for manual acceptance"]
+fn hidden_window_smoke_renders_model_instances() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--window")
+        .arg("--demo")
+        .arg("--scene")
+        .arg(model_instances_snapshot())
+        .arg("--model")
+        .arg(format!(
+            "ship={}",
+            fixture_dir().join("scene.json").display()
+        ))
+        .arg("--model")
+        .arg(format!(
+            "station={}",
+            fixture_dir().join("scene.json").display()
+        ))
+        .arg("--hidden")
+        .arg("--connect-seconds")
+        .arg("1")
+        .arg("--no-audio")
+        .arg("--adapter")
+        .arg("warp")
+        .output()
+        .expect("window smoke runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "exit={:?} stderr={stderr} stdout={stdout}",
+        output.status.code()
+    );
+    assert!(stdout.contains("model-asset-upload: id=ship"), "{stdout}");
+    assert!(
+        stdout.contains("model-asset-upload: id=station"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("model-instances: registered=2 instances=3"),
+        "instance draw report missing: {stdout}"
+    );
 }
 
 #[test]

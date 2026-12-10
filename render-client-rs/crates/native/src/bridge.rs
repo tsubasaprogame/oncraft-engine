@@ -601,6 +601,8 @@ pub struct BridgeSummary {
     pub entities: usize,
     /// GPU-skinned entities; old snapshots have none.
     pub skinned_entities: usize,
+    /// Dynamic imported-model instances; old snapshots have none.
+    pub model_instances: usize,
     /// Optional snapshot camera mode; `None` is the legacy orbit camera.
     pub camera: Option<RenderCameraMode>,
     pub player: Option<PlayerSummary>,
@@ -646,6 +648,7 @@ impl BridgeSummary {
             bodies: snapshot.bodies.len(),
             entities: snapshot.entities.len(),
             skinned_entities: snapshot.skinned_entities.len(),
+            model_instances: snapshot.model_instances.len(),
             camera: snapshot.camera.as_ref().map(|camera| camera.mode),
             player,
         }

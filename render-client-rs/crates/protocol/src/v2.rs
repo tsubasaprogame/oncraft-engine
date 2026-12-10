@@ -15,6 +15,8 @@
 //!
 //! `RenderSnapshot.skinned_entities` is carried by the v2 schema (field 102),
 //! so JSON Lines and binary transport expose the same native skinned frame.
+//! `RenderSnapshot.model_instances` is carried as field 103, so dynamic
+//! imported-model instances also survive binary transport.
 
 #[allow(clippy::all, warnings)]
 mod generated {
@@ -44,6 +46,7 @@ pub const RENDER_V2_CAPABILITIES: &[&str] = &[
     "ack",
     "render-origin",
     "space-unit",
+    "model-instances",
 ];
 
 /// v1 default for `RenderChoice.enabled` is `true`; proto3 presence lets us

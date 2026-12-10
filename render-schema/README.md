@@ -118,6 +118,7 @@ The schema covers every v1 wire type:
 | `RenderSnapshotDelta`, `RenderShipDelta` | same names |
 | `RenderVector3`, `RenderColor` | same names |
 | `RenderSkinnedEntity` / `RenderSkinnedMeshKind` | same names (`BAR`, `CAPSULE`) |
+| `RenderModelInstance` | `RenderModelInstance` (fields 1..8) |
 | `RenderServerMessage` (Kotlin sealed interface) | no wire type; the `type` discriminator plus the per-message types |
 
 `RenderMessageType` keeps `SNAPSHOT = 0`, `COMMAND = 1`, `COMMAND_ACK = 2`,
@@ -153,6 +154,13 @@ The schema covers every v1 wire type:
   `roughness`, 16 `Double` palette values per bone). `BAR` is value 0 and
   `CAPSULE` is value 1. An empty list is not encoded, so existing v2 payloads
   re-encode byte-identically.
+* **Model instances.** `RenderSnapshot.model_instances` is field `103` in the
+  v2 additive range. It mirrors the v1 `modelInstances` channel one-to-one
+  (`id`, `modelId`, `position`, `rotation`, `scale`, optional `tint`,
+  optional `emissive`, optional `layer`). Positions stay `Double`; rotation is
+  Euler YXZ radians. An empty list is not encoded, so existing v2 payloads
+  re-encode byte-identically. The `modelId` names a client-side registered
+  asset (`--model <id>=<path>`), not a field on the wire snapshot.
 * **Maps are deterministic in Rust.** `RenderPlayer.reputation` and
   `RenderReward.reputation` are generated as `BTreeMap` (prost/pbjson config).
   Kotlin must build/sort maps before serialising a snapshot if byte-stable
@@ -236,9 +244,9 @@ payload := protobuf RenderEnvelope (schema_version = 2)
 * `RenderSnapshot.renderOrigin` / `spaceUnit` are carried in the v2 additive
   range (`render_origin = 100`, optional `space_unit = 101`) so binary
   transport preserves absent-vs-zero semantics.
-* `RenderSnapshot.skinnedEntities` is carried as field `102`. Generic
-  `entities` and `camera` remain JSON schema-v1 only, so entity/camera scenes
-  still need JSON Lines.
+* `RenderSnapshot.skinnedEntities` is carried as field `102` and
+  `modelInstances` as field `103`. Generic `entities` and `camera` remain JSON
+  schema-v1 only, so entity/camera scenes still need JSON Lines.
 * The nested message `schemaVersion` stays at the v1 DTO value (1); only the
   envelope writer sets 2. A missing nested value decodes as 2.
 * No performance measurement of protobuf encoding versus the JSON Lines path

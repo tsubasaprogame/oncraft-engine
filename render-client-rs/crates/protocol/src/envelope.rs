@@ -471,6 +471,30 @@ fn normalize_interaction(value: &mut Value) {
     }
 }
 
+fn normalize_model_instance(value: &mut Value) {
+    let map = object(value);
+    fill_str(map, "id", "");
+    fill_str(map, "modelId", "");
+    if let Some(position) = map.get_mut("position") {
+        let position = object(position);
+        fill_f64(position, "x", 0.0);
+        fill_f64(position, "y", 0.0);
+        fill_f64(position, "z", 0.0);
+    }
+    if let Some(rotation) = map.get_mut("rotation") {
+        let rotation = object(rotation);
+        fill_f64(rotation, "x", 0.0);
+        fill_f64(rotation, "y", 0.0);
+        fill_f64(rotation, "z", 0.0);
+    }
+    if let Some(scale) = map.get_mut("scale") {
+        let scale = object(scale);
+        fill_f64(scale, "x", 1.0);
+        fill_f64(scale, "y", 1.0);
+        fill_f64(scale, "z", 1.0);
+    }
+}
+
 fn normalize_snapshot(value: &mut Value) {
     let map = object(value);
     schema_version_v2(map);
@@ -509,6 +533,11 @@ fn normalize_snapshot(value: &mut Value) {
     }
     if let Some(star) = map.get_mut("star") {
         normalize_star(star);
+    }
+    if let Some(instances) = map.get_mut("modelInstances").and_then(Value::as_array_mut) {
+        for instance in instances {
+            normalize_model_instance(instance);
+        }
     }
 }
 

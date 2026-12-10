@@ -46,9 +46,46 @@ fn run_with(args: Args) -> i32 {
         return run_model_scene_headless(path, args.presentation);
     }
     if let Some(path) = &args.snapshot {
+        if !args.models.is_empty() {
+            let models = match oncraft_native::load_named_models(&args.models) {
+                Ok(models) => models,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return 2;
+                }
+            };
+            for model in &models {
+                println!(
+                    "model-asset: id={} path={} source={} draws={} meshes={} materials={} textures={}",
+                    model.id,
+                    model.loaded.path.display(),
+                    model.loaded.source.as_str(),
+                    model.loaded.summary.draws,
+                    model.loaded.summary.primitives,
+                    model.loaded.summary.materials,
+                    model.loaded.summary.textures
+                );
+            }
+        }
         return match oncraft_native::read_snapshot(path) {
             Ok(snapshot) => {
                 print_summary("snapshot", &BridgeSummary::from_snapshot(&snapshot));
+                if !args.models.is_empty() {
+                    let registered: std::collections::BTreeSet<&str> =
+                        args.models.iter().map(|model| model.id.as_str()).collect();
+                    let mut unknown = 0usize;
+                    for instance in &snapshot.model_instances {
+                        if !registered.contains(instance.model_id.as_str()) {
+                            unknown += 1;
+                        }
+                    }
+                    println!(
+                        "model-instances: instances={} registered={} unknown={}",
+                        snapshot.model_instances.len(),
+                        registered.len(),
+                        unknown
+                    );
+                }
                 if args.presentation {
                     print_presentation(&PresentationModel::from_snapshot(&snapshot));
                 }
@@ -237,7 +274,7 @@ fn frames_reached(session: &NativeSession, frames: Option<u64>) -> bool {
 fn print_summary(label: &str, summary: &BridgeSummary) {
     let camera = summary.camera.map(camera_mode_name).unwrap_or("none");
     println!(
-        "{label}: sequence={} tick={} system={} phase={} location={} ships={} bodies={} entities={} skinnedEntities={} camera={camera}",
+        "{label}: sequence={} tick={} system={} phase={} location={} ships={} bodies={} entities={} skinnedEntities={} modelInstances={} camera={camera}",
         summary.sequence,
         summary.tick,
         summary.system_id,
@@ -246,7 +283,8 @@ fn print_summary(label: &str, summary: &BridgeSummary) {
         summary.ships,
         summary.bodies,
         summary.entities,
-        summary.skinned_entities
+        summary.skinned_entities,
+        summary.model_instances
     );
     if let Some(planet) = &summary.planet_id {
         println!("  planet: {planet}");

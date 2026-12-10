@@ -57,9 +57,10 @@ use crate::input::{
     InputState, Key, PointerButton, RaceInput,
 };
 use crate::input_map::{key_code_name, InputMapCommand, InputMapStore};
-use crate::model_scene::LoadedModelScene;
+use crate::model_scene::{LoadedModelScene, LoadedNamedModel};
 use crate::render_loop::{
-    chase_eye_world, chase_frame_for, frame_for, pbr_frame_for, skinned_frame_for,
+    chase_eye_world, chase_frame_for, frame_for, model_instance_frame_for, pbr_frame_for,
+    skinned_frame_for,
 };
 
 /// Пауза перед повторным подключением.
@@ -87,6 +88,9 @@ pub struct WindowOptions {
     /// Imported glTF scene rendered without a bridge. GPU upload happens once,
     /// after the surface renderer is created.
     pub model_scene: Option<LoadedModelScene>,
+    /// Named model assets for snapshot `modelInstances`. Each is uploaded once
+    /// and cached by id when the surface renderer is created.
+    pub models: Vec<LoadedNamedModel>,
     /// Framing preset for `model_scene`.
     pub model_camera: ModelCameraMode,
     /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
@@ -120,6 +124,7 @@ impl Default for WindowOptions {
             exit_after: None,
             demo: None,
             model_scene: None,
+            models: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
             race: false,
             net_input: false,
@@ -270,6 +275,20 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         ),
         None => None,
     };
+    let models = crate::model_scene::load_named_models(&args.models)
+        .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+    for model in &models {
+        println!(
+            "model-asset: id={} path={} source={} draws={} meshes={} materials={} textures={}",
+            model.id,
+            model.loaded.path.display(),
+            model.loaded.source.as_str(),
+            model.loaded.summary.draws,
+            model.loaded.summary.primitives,
+            model.loaded.summary.materials,
+            model.loaded.summary.textures
+        );
+    }
     let force_fallback_adapter = args.adapter == AdapterPreference::Warp
         || std::env::var("ONCRAFT_FORCE_WARP").is_ok_and(|value| value == "1");
     let benchmark_scene = args.benchmark_scene.clone().unwrap_or_else(|| {
@@ -313,6 +332,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         exit_after: args.connect_seconds.map(Duration::from_secs),
         demo,
         model_scene,
+        models,
         model_camera: args.model_camera,
         race: args.race,
         net_input: args.net_input,
@@ -1199,6 +1219,9 @@ impl WindowApp {
         let skinned = state
             .as_ref()
             .and_then(|state| skinned_frame_for(state, &view));
+        let model_instances = state
+            .as_ref()
+            .and_then(|state| model_instance_frame_for(state, &view));
         let counts = FrameCounts {
             submitted: frame.input_count() as u64,
             visible: (frame.visible.len() + frame.bodies.len()) as u64,
@@ -1221,6 +1244,23 @@ impl WindowApp {
             let Some(renderer) = self.renderer.as_mut() else {
                 return;
             };
+            let instance_stats = renderer.set_model_instances(model_instances.as_ref());
+            if self.frames == 0
+                && (instance_stats.instances > 0
+                    || instance_stats.skipped_unknown_models > 0
+                    || instance_stats.skipped_instances > 0)
+            {
+                println!(
+                    "model-instances: registered={} instances={} draws={} instance_draws={} triangles={} skipped_unknown={} skipped={}",
+                    instance_stats.registered_models,
+                    instance_stats.instances,
+                    instance_stats.draw_calls,
+                    instance_stats.instance_draws,
+                    instance_stats.triangles,
+                    instance_stats.skipped_unknown_models,
+                    instance_stats.skipped_instances
+                );
+            }
             let overlay = if inline_ready {
                 self.debug.inline_mut()
             } else {
@@ -1431,6 +1471,26 @@ impl ApplicationHandler for WindowApp {
                         stats.texture_bytes
                     );
                 }
+                Err(error) => {
+                    self.startup_error = Some(WindowError::ModelScene(error.to_string()));
+                    event_loop.exit();
+                    return;
+                }
+            }
+        }
+
+        for named in &self.options.models {
+            match renderer.register_model_asset(&named.id, &named.loaded.scene) {
+                Ok(stats) => println!(
+                    "model-asset-upload: id={} draws={} meshes={} materials={} textures={} vertices={} triangles={}",
+                    named.id,
+                    stats.draws,
+                    stats.meshes,
+                    stats.materials,
+                    stats.textures,
+                    stats.vertices,
+                    stats.triangles
+                ),
                 Err(error) => {
                     self.startup_error = Some(WindowError::ModelScene(error.to_string()));
                     event_loop.exit();

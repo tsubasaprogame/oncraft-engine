@@ -23,7 +23,7 @@ const val RENDER_BINARY_SCHEMA_VERSION: Int = 2
 const val RENDER_BINARY_PROTOCOL_VERSION: Int = 2
 
 val RENDER_V2_CAPABILITIES: List<String> =
-    listOf("binary", "snapshot-delta", "ack", "render-origin", "space-unit")
+    listOf("binary", "snapshot-delta", "ack", "render-origin", "space-unit", "model-instances")
 
 /**
  * Client hello carried in a binary [RenderEnvelope]. This is a small transport
@@ -59,13 +59,13 @@ object RenderBinaryCodec {
 
     private val parser: JsonFormat.Parser = JsonFormat.parser().ignoringUnknownFields()
 
-    // `includingDefaultValueFields()` would now append an empty
-    // `"skinnedEntities": []` to every old payload's canonical JSON. Keep the
-    // additive repeated field out of the default-printing set so an absent
-    // channel re-encodes exactly like the pre-slice payload; a non-empty list
-    // is still printed normally.
+    // `includingDefaultValueFields()` would append empty `"skinnedEntities": []`
+    // and `"modelInstances": []` channels to every old payload's canonical
+    // JSON. Keep the additive repeated fields out of the default-printing set
+    // so an absent channel re-encodes exactly like the pre-slice payload; a
+    // non-empty list is still printed normally.
     private val printer: JsonFormat.Printer =
-        JsonFormat.printer().includingDefaultValueFields(defaultFieldsExceptEmptySkinnedChannel())
+        JsonFormat.printer().includingDefaultValueFields(defaultFieldsExceptEmptyAdditiveChannels())
 
     // ---- Envelope construction -------------------------------------------------
 
@@ -194,11 +194,15 @@ object RenderBinaryCodec {
 
     // ---- JSON bridge -----------------------------------------------------------
 
-    private fun defaultFieldsExceptEmptySkinnedChannel(): Set<Descriptors.FieldDescriptor> {
+    private fun defaultFieldsExceptEmptyAdditiveChannels(): Set<Descriptors.FieldDescriptor> {
+        val additiveChannels = setOf(
+            "oncraft.render.v2.RenderSnapshot.skinned_entities",
+            "oncraft.render.v2.RenderSnapshot.model_instances",
+        )
         val fields = LinkedHashSet<Descriptors.FieldDescriptor>()
         fun collect(descriptor: Descriptors.Descriptor) {
             for (field in descriptor.fields) {
-                if (field.fullName != "oncraft.render.v2.RenderSnapshot.skinned_entities") {
+                if (field.fullName !in additiveChannels) {
                     fields += field
                 }
             }

@@ -21,6 +21,8 @@
 //! matrix without changing the GPU layout. Draws are encoded after the existing
 //! PBR node, reusing its colour target and depth buffer.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
@@ -35,6 +37,8 @@ pub const MAX_MODEL_VERTICES: usize = 4_000_000;
 pub const MAX_MODEL_INDICES: usize = 12_000_000;
 /// Upper bound on the number of draw calls a single scene may contain.
 pub const MAX_MODEL_DRAWS: usize = 65_536;
+/// Upper bound on dynamic model instances accepted in one frame.
+pub const MAX_MODEL_INSTANCES: usize = 65_536;
 
 /// How texture coordinates wrap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +174,74 @@ pub struct ModelSceneStats {
     pub vertices: u64,
     pub triangles: u64,
     pub texture_bytes: u64,
+}
+
+/// One dynamic instance of a registered model, in render space.
+///
+/// `model` must already be in the same space as the frame view-projection:
+/// callers that use a camera-relative `CameraFrame` should pre-translate it
+/// with `CameraFrame::render_model`, exactly like a `PbrDraw`. Positions are
+/// converted from `f64` world metres after the render origin is subtracted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelInstanceDraw {
+    /// Stable instance id, used for diagnostics only.
+    pub id: String,
+    /// Registered model id (`--model <id>=<path>`).
+    pub model_id: String,
+    /// Instance transform relative to the registered model's own node graph.
+    pub model: Mat4,
+    /// Multiplicative sRGB tint; white is neutral.
+    pub tint: [f32; 4],
+    /// Linear RGB added to the material emissive.
+    pub emissive: [f32; 3],
+}
+
+impl ModelInstanceDraw {
+    /// A neutral instance: white tint and no extra emissive.
+    pub fn new(id: impl Into<String>, model_id: impl Into<String>, model: Mat4) -> Self {
+        Self {
+            id: id.into(),
+            model_id: model_id.into(),
+            model,
+            tint: [1.0; 4],
+            emissive: [0.0; 3],
+        }
+    }
+}
+
+/// All dynamic model instances for one frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelInstanceFrame {
+    pub instances: Vec<ModelInstanceDraw>,
+}
+
+impl ModelInstanceFrame {
+    pub fn with_instances(instances: Vec<ModelInstanceDraw>) -> Self {
+        Self { instances }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.instances.is_empty()
+    }
+}
+
+/// Counters reported after a dynamic instance frame was accepted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ModelInstanceStats {
+    /// Models registered on the renderer at the time of the frame.
+    pub registered_models: u32,
+    /// Accepted instances (one per protocol instance, before draw expansion).
+    pub instances: u32,
+    /// Encoded draw calls (one per model draw that has at least one instance).
+    pub draw_calls: u32,
+    /// Draw × instance pairs actually submitted to the GPU.
+    pub instance_draws: u32,
+    /// Triangles submitted by the dynamic path.
+    pub triangles: u64,
+    /// Instances skipped because of a non-finite transform or the hard cap.
+    pub skipped_instances: u32,
+    /// Instances skipped because their `modelId` was not registered.
+    pub skipped_unknown_models: u32,
 }
 
 impl ModelScene {
@@ -325,6 +397,7 @@ impl ModelScene {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelSceneError {
     EmptyScene(&'static str),
+    DuplicateModelId(String),
     EmptyMesh(usize),
     EmptyTexture(usize),
     TooManyDraws {
@@ -390,6 +463,9 @@ impl std::fmt::Display for ModelSceneError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyScene(detail) => write!(formatter, "model scene is empty: {detail}"),
+            Self::DuplicateModelId(id) => {
+                write!(formatter, "model id '{id}' is already registered")
+            }
             Self::EmptyMesh(mesh) => write!(formatter, "model mesh {mesh} has no vertices"),
             Self::EmptyTexture(texture) => {
                 write!(formatter, "model texture {texture} has a zero dimension")
@@ -494,7 +570,18 @@ const MODEL_INSTANCE_BYTES: usize = std::mem::size_of::<ModelInstance>();
 
 impl ModelInstance {
     fn new(draw: &ModelDraw, material: &ModelMaterial) -> Self {
-        let linear = Mat3::from_mat4(draw.model);
+        Self::with_override(draw.model, material, [1.0; 4], [0.0; 3])
+    }
+
+    /// Build one instance block, applying a per-instance transform, tint and
+    /// additive emissive to the material's baked settings.
+    fn with_override(
+        model: Mat4,
+        material: &ModelMaterial,
+        tint: [f32; 4],
+        emissive: [f32; 3],
+    ) -> Self {
+        let linear = Mat3::from_mat4(model);
         let normal = if linear.determinant().abs() > 1e-8 {
             linear.inverse().transpose()
         } else {
@@ -502,17 +589,22 @@ impl ModelInstance {
         };
         let normal = normal.to_cols_array_2d();
         Self {
-            model: draw.model.to_cols_array_2d(),
+            model: model.to_cols_array_2d(),
             normal: [
                 [normal[0][0], normal[0][1], normal[0][2], 0.0],
                 [normal[1][0], normal[1][1], normal[1][2], 0.0],
                 [normal[2][0], normal[2][1], normal[2][2], 0.0],
             ],
-            base_color: material.base_color,
+            base_color: [
+                material.base_color[0] * tint[0],
+                material.base_color[1] * tint[1],
+                material.base_color[2] * tint[2],
+                material.base_color[3] * tint[3],
+            ],
             emissive_flags: [
-                material.emissive[0].max(0.0),
-                material.emissive[1].max(0.0),
-                material.emissive[2].max(0.0),
+                material.emissive[0].max(0.0) + emissive[0].max(0.0),
+                material.emissive[1].max(0.0) + emissive[1].max(0.0),
+                material.emissive[2].max(0.0) + emissive[2].max(0.0),
                 if material.base_color_texture.is_some() {
                     1.0
                 } else {
@@ -675,7 +767,30 @@ struct FallbackTexture {
     _view: wgpu::TextureView,
 }
 
-/// GPU state for one static imported scene.
+struct RegisteredModelDraw {
+    mesh: u32,
+    bind_group: u32,
+    model: Mat4,
+    material: ModelMaterial,
+    triangles: u32,
+}
+
+/// One named model uploaded once and reused by every dynamic instance.
+struct RegisteredModel {
+    meshes: Vec<GpuModelMesh>,
+    textures: Vec<GpuModelTexture>,
+    draws: Vec<RegisteredModelDraw>,
+}
+
+struct DynamicModelDraw {
+    model_id: String,
+    mesh: u32,
+    bind_group: u32,
+    instance_start: u32,
+    instance_end: u32,
+}
+
+/// GPU state for one static imported scene plus a dynamic model registry.
 pub(crate) struct ModelSceneRenderer {
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
@@ -691,6 +806,13 @@ pub(crate) struct ModelSceneRenderer {
     draw_count: u32,
     triangle_count: u64,
     stats: ModelSceneStats,
+    registered: BTreeMap<String, RegisteredModel>,
+    dynamic_instances: wgpu::Buffer,
+    dynamic_capacity: usize,
+    dynamic_draws: Vec<DynamicModelDraw>,
+    dynamic_instance_count: u32,
+    dynamic_stats: ModelInstanceStats,
+    warned_unknown: BTreeSet<String>,
 }
 
 impl ModelSceneRenderer {
@@ -796,6 +918,7 @@ impl ModelSceneRenderer {
             ],
         });
         let instances = create_instance_buffer(device, 1);
+        let dynamic_instances = create_instance_buffer(device, 1);
         Self {
             pipeline,
             hdr_pipeline,
@@ -815,6 +938,13 @@ impl ModelSceneRenderer {
             draw_count: 0,
             triangle_count: 0,
             stats: ModelSceneStats::default(),
+            registered: BTreeMap::new(),
+            dynamic_instances,
+            dynamic_capacity: 1,
+            dynamic_draws: Vec::new(),
+            dynamic_instance_count: 0,
+            dynamic_stats: ModelInstanceStats::default(),
+            warned_unknown: BTreeSet::new(),
         }
     }
 
@@ -822,8 +952,16 @@ impl ModelSceneRenderer {
         self.stats
     }
 
+    pub(crate) fn registered_model_count(&self) -> u32 {
+        self.registered.len() as u32
+    }
+
+    pub(crate) fn instance_stats(&self) -> ModelInstanceStats {
+        self.dynamic_stats
+    }
+
     pub(crate) fn draw_count(&self) -> u32 {
-        self.draw_count
+        self.draw_count + self.dynamic_stats.draw_calls
     }
 
     pub(crate) fn triangle_count(&self) -> u64 {
@@ -838,6 +976,215 @@ impl ModelSceneRenderer {
         self.draw_count = 0;
         self.triangle_count = 0;
         self.stats = ModelSceneStats::default();
+        self.dynamic_draws.clear();
+        self.dynamic_instance_count = 0;
+        self.dynamic_stats = ModelInstanceStats::default();
+    }
+
+    /// Drop every registered model and all dynamic instance state, leaving the
+    /// static `--model-scene` path untouched.
+    pub(crate) fn clear_registered_models(&mut self) {
+        self.registered.clear();
+        self.dynamic_draws.clear();
+        self.dynamic_instance_count = 0;
+        self.dynamic_stats = ModelInstanceStats::default();
+        self.warned_unknown.clear();
+    }
+
+    /// Validate and upload one named model once. Every instance of the same
+    /// `modelId` reuses these meshes, textures and material bind groups.
+    pub(crate) fn register_model(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: &str,
+        scene: &ModelScene,
+    ) -> Result<ModelSceneStats, ModelSceneError> {
+        if self.registered.contains_key(id) {
+            return Err(ModelSceneError::DuplicateModelId(id.to_string()));
+        }
+        scene.validate()?;
+        let stats = scene.stats();
+        if stats.draws == 0 {
+            return Ok(stats);
+        }
+        let max_texture = device.limits().max_texture_dimension_2d;
+        for (index, texture) in scene.textures.iter().enumerate() {
+            if texture.width > max_texture || texture.height > max_texture {
+                return Err(ModelSceneError::TextureTooLarge {
+                    texture: index,
+                    width: texture.width,
+                    height: texture.height,
+                    max: max_texture,
+                });
+            }
+        }
+        let max_buffer = device.limits().max_buffer_size;
+        for mesh in &scene.meshes {
+            check_buffer_size(
+                "vertex buffer",
+                (mesh.vertices.len() * VERTEX_BYTES) as u64,
+                max_buffer,
+            )?;
+            check_buffer_size(
+                "index buffer",
+                (mesh.indices.len() * std::mem::size_of::<u32>()) as u64,
+                max_buffer,
+            )?;
+        }
+
+        let mut textures = Vec::with_capacity(scene.textures.len());
+        for texture in &scene.textures {
+            textures.push(self.upload_texture(device, queue, texture)?);
+        }
+        let mut meshes = Vec::with_capacity(scene.meshes.len());
+        for mesh in &scene.meshes {
+            meshes.push(upload_mesh(device, queue, mesh)?);
+        }
+        let mut draws = Vec::with_capacity(scene.draws.len());
+        for draw in &scene.draws {
+            let material = scene.materials[draw.material];
+            draws.push(RegisteredModelDraw {
+                mesh: u32::try_from(draw.mesh)
+                    .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
+                bind_group: match material.base_color_texture {
+                    Some(texture) => (texture + 1) as u32,
+                    None => 0,
+                },
+                model: draw.model,
+                material,
+                triangles: scene.meshes[draw.mesh].triangle_count(),
+            });
+        }
+        self.registered.insert(
+            id.to_string(),
+            RegisteredModel {
+                meshes,
+                textures,
+                draws,
+            },
+        );
+        self.warned_unknown.remove(id);
+        Ok(stats)
+    }
+
+    /// Rebuild the dynamic instance buffer for one frame. Draws are grouped by
+    /// model id (`BTreeMap` order) and then by the model's own draw order, so
+    /// the encoded order is stable across runs. Unknown model ids are skipped
+    /// with one log per id; a malformed transform never poisons the frame.
+    pub(crate) fn set_instances(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: Option<&ModelInstanceFrame>,
+    ) -> ModelInstanceStats {
+        self.dynamic_draws.clear();
+        self.dynamic_instance_count = 0;
+        let mut stats = ModelInstanceStats {
+            registered_models: self.registered.len() as u32,
+            ..ModelInstanceStats::default()
+        };
+        let max_buffer = device.limits().max_buffer_size;
+        let Some(frame) = frame else {
+            self.dynamic_stats = stats;
+            return stats;
+        };
+        if frame.instances.is_empty() {
+            self.dynamic_stats = stats;
+            return stats;
+        }
+
+        let mut grouped: BTreeMap<&str, Vec<&ModelInstanceDraw>> = BTreeMap::new();
+        for instance in &frame.instances {
+            if !instance.model.is_finite()
+                || !instance.tint.iter().all(|value| value.is_finite())
+                || !instance.emissive.iter().all(|value| value.is_finite())
+            {
+                stats.skipped_instances += 1;
+                continue;
+            }
+            if !self.registered.contains_key(instance.model_id.as_str()) {
+                stats.skipped_unknown_models += 1;
+                if self.warned_unknown.insert(instance.model_id.clone()) {
+                    eprintln!(
+                        "model instance modelId '{}' is not registered; skipping its instances",
+                        instance.model_id
+                    );
+                }
+                continue;
+            }
+            grouped
+                .entry(instance.model_id.as_str())
+                .or_default()
+                .push(instance);
+        }
+
+        let mut gpu_instances: Vec<ModelInstance> = Vec::new();
+        let mut draws: Vec<DynamicModelDraw> = Vec::new();
+        for (model_id, instances) in grouped {
+            let asset = self
+                .registered
+                .get(model_id)
+                .expect("grouping only keeps registered ids");
+            stats.instances = stats.instances.saturating_add(instances.len() as u32);
+            for draw in &asset.draws {
+                let start = gpu_instances.len() as u32;
+                for instance in &instances {
+                    if gpu_instances.len() >= MAX_MODEL_INSTANCES {
+                        stats.skipped_instances += 1;
+                        continue;
+                    }
+                    let model = instance.model * draw.model;
+                    gpu_instances.push(ModelInstance::with_override(
+                        model,
+                        &draw.material,
+                        instance.tint,
+                        instance.emissive,
+                    ));
+                    stats.triangles = stats.triangles.saturating_add(u64::from(draw.triangles));
+                }
+                let end = gpu_instances.len() as u32;
+                if end == start {
+                    continue;
+                }
+                stats.draw_calls += 1;
+                stats.instance_draws = stats.instance_draws.saturating_add(end - start);
+                draws.push(DynamicModelDraw {
+                    model_id: model_id.to_string(),
+                    mesh: draw.mesh,
+                    bind_group: draw.bind_group,
+                    instance_start: start,
+                    instance_end: end,
+                });
+            }
+        }
+
+        if gpu_instances.is_empty() {
+            self.dynamic_stats = stats;
+            return stats;
+        }
+        let bytes = (gpu_instances.len() * MODEL_INSTANCE_BYTES) as u64;
+        if bytes > max_buffer {
+            eprintln!("model instances skipped: {bytes} bytes exceeds the instance buffer limit");
+            stats.skipped_instances = stats
+                .skipped_instances
+                .saturating_add(gpu_instances.len() as u32);
+            self.dynamic_stats = stats;
+            return stats;
+        }
+        if gpu_instances.len() > self.dynamic_capacity {
+            self.dynamic_instances = create_instance_buffer(device, gpu_instances.len());
+            self.dynamic_capacity = gpu_instances.len();
+        }
+        queue.write_buffer(
+            &self.dynamic_instances,
+            0,
+            bytemuck::cast_slice(&gpu_instances),
+        );
+        self.dynamic_instance_count = gpu_instances.len() as u32;
+        self.dynamic_draws = draws;
+        self.dynamic_stats = stats;
+        stats
     }
 
     /// Validate and upload a scene once. Replacing a scene drops every previous
@@ -1021,7 +1368,7 @@ impl ModelSceneRenderer {
         eye: Vec3,
         light: &DirectionalLight,
     ) {
-        if self.draws.is_empty() {
+        if self.draws.is_empty() && self.dynamic_draws.is_empty() {
             return;
         }
         let uniform = ModelFrameUniform::new(view_proj, eye, light);
@@ -1036,7 +1383,7 @@ impl ModelSceneRenderer {
         depth_view: &wgpu::TextureView,
         hdr: bool,
     ) {
-        if self.draws.is_empty() {
+        if self.draws.is_empty() && self.dynamic_draws.is_empty() {
             return;
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1066,23 +1413,50 @@ impl ModelSceneRenderer {
             &self.pipeline
         });
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
-        pass.set_vertex_buffer(1, self.instances.slice(..));
-        for draw in &self.draws {
-            let mesh = &self.meshes[draw.mesh as usize];
-            let bind_group = if draw.bind_group == 0 {
-                &self.fallback.bind_group
-            } else {
-                &self.textures[(draw.bind_group - 1) as usize].bind_group
-            };
-            pass.set_bind_group(1, bind_group, &[]);
-            let instance_start = draw.instance;
-            let instance_end = instance_start + 1;
-            if instance_end > self.instance_count {
-                continue;
+        if !self.draws.is_empty() {
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            for draw in &self.draws {
+                let mesh = &self.meshes[draw.mesh as usize];
+                let bind_group = if draw.bind_group == 0 {
+                    &self.fallback.bind_group
+                } else {
+                    &self.textures[(draw.bind_group - 1) as usize].bind_group
+                };
+                pass.set_bind_group(1, bind_group, &[]);
+                let instance_start = draw.instance;
+                let instance_end = instance_start + 1;
+                if instance_end > self.instance_count {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.index_count, 0, instance_start..instance_end);
             }
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, instance_start..instance_end);
+        }
+        if !self.dynamic_draws.is_empty() {
+            pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
+            for draw in &self.dynamic_draws {
+                let Some(asset) = self.registered.get(&draw.model_id) else {
+                    continue;
+                };
+                let mesh = &asset.meshes[draw.mesh as usize];
+                let bind_group = if draw.bind_group == 0 {
+                    &self.fallback.bind_group
+                } else {
+                    &asset.textures[(draw.bind_group - 1) as usize].bind_group
+                };
+                if draw.instance_end > self.dynamic_instance_count {
+                    continue;
+                }
+                pass.set_bind_group(1, bind_group, &[]);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(
+                    0..mesh.index_count,
+                    0,
+                    draw.instance_start..draw.instance_end,
+                );
+            }
         }
     }
 }
@@ -1272,6 +1646,24 @@ mod tests {
                 model: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
             }],
         }
+    }
+
+    #[test]
+    fn instance_override_applies_transform_tint_and_emissive() {
+        let material = ModelMaterial {
+            base_color: [0.8, 0.5, 0.25, 1.0],
+            emissive: [0.02, 0.03, 0.04],
+            ..ModelMaterial::default()
+        };
+        let model = Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0));
+        let instance =
+            ModelInstance::with_override(model, &material, [0.5, 0.25, 1.0, 0.75], [0.1, 0.2, 0.3]);
+        assert_eq!(model.to_cols_array_2d(), instance.model);
+        assert_eq!([0.4, 0.125, 0.25, 0.75], instance.base_color);
+        assert!((instance.emissive_flags[0] - 0.12).abs() < 1e-6);
+        assert!((instance.emissive_flags[1] - 0.23).abs() < 1e-6);
+        assert!((instance.emissive_flags[2] - 0.34).abs() < 1e-6);
+        assert_eq!(0.0, instance.emissive_flags[3]);
     }
 
     #[test]

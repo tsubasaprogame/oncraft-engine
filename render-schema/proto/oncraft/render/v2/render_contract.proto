@@ -124,6 +124,22 @@ message RenderSkinnedEntity {
   repeated double palette = 9;
 }
 
+// One dynamic instance of a named imported model. `position` is world metres
+// (f64), `rotation` is Euler YXZ radians and `scale` multiplies the model's
+// local size, identical to the v1 JSON contract. `tint` multiplies the model
+// material base colour; `emissive` adds to its emissive. The model_id names a
+// client-side registered asset (`--model <id>=<path>`).
+message RenderModelInstance {
+  string id = 1;
+  string model_id = 2;
+  RenderVector3 position = 3;
+  RenderVector3 rotation = 4;
+  RenderVector3 scale = 5;
+  optional RenderColor tint = 6;
+  optional RenderColor emissive = 7;
+  optional string layer = 8;
+}
+
 message RenderModuleState {
   int32 slot_index = 1;
   string module_id = 2;
@@ -369,8 +385,11 @@ message RenderSnapshot {
   // Additive v1 GPU-skinning channel. An empty list is not encoded, so an
   // absent channel re-encodes exactly like older v2 payloads.
   repeated RenderSkinnedEntity skinned_entities = 102;
+  // Additive v1 dynamic model-instance channel. An empty list is not encoded,
+  // so an absent channel re-encodes exactly like older v2 payloads.
+  repeated RenderModelInstance model_instances = 103;
 
-  reserved 103 to 199; // v2 minor additions
+  reserved 104 to 199; // v2 minor additions
   reserved 200 to 299; // v3
 }
 

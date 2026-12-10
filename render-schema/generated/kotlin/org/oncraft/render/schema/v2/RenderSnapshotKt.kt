@@ -646,6 +646,113 @@ public object RenderSnapshotKt {
       _builder.clearSkinnedEntities()
     }
 
+
+    /**
+     * An uninstantiable, behaviorless type to represent the field in
+     * generics.
+     */
+    @kotlin.OptIn(com.google.protobuf.kotlin.OnlyForUseByGeneratedProtoCode::class)
+    public class ModelInstancesProxy private constructor() : com.google.protobuf.kotlin.DslProxy()
+    /**
+     * ```
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;`
+     */
+     public val modelInstances: com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderModelInstance, ModelInstancesProxy>
+      @kotlin.jvm.JvmSynthetic
+      get() = com.google.protobuf.kotlin.DslList(
+        _builder.getModelInstancesList()
+      )
+    /**
+     * ```
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;`
+     * @param value The modelInstances to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("addModelInstances")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderModelInstance, ModelInstancesProxy>.add(value: org.oncraft.render.schema.v2.RenderModelInstance) {
+      _builder.addModelInstances(value)
+    }
+    /**
+     * ```
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;`
+     * @param value The modelInstances to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("plusAssignModelInstances")
+    @Suppress("NOTHING_TO_INLINE")
+    public inline operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderModelInstance, ModelInstancesProxy>.plusAssign(value: org.oncraft.render.schema.v2.RenderModelInstance) {
+      add(value)
+    }
+    /**
+     * ```
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;`
+     * @param values The modelInstances to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("addAllModelInstances")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderModelInstance, ModelInstancesProxy>.addAll(values: kotlin.collections.Iterable<org.oncraft.render.schema.v2.RenderModelInstance>) {
+      _builder.addAllModelInstances(values)
+    }
+    /**
+     * ```
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;`
+     * @param values The modelInstances to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("plusAssignAllModelInstances")
+    @Suppress("NOTHING_TO_INLINE")
+    public inline operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderModelInstance, ModelInstancesProxy>.plusAssign(values: kotlin.collections.Iterable<org.oncraft.render.schema.v2.RenderModelInstance>) {
+      addAll(values)
+    }
+    /**
+     * ```
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;`
+     * @param index The index to set the value at.
+     * @param value The modelInstances to set.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("setModelInstances")
+    public operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderModelInstance, ModelInstancesProxy>.set(index: kotlin.Int, value: org.oncraft.render.schema.v2.RenderModelInstance) {
+      _builder.setModelInstances(index, value)
+    }
+    /**
+     * ```
+     * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+     * so an absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;`
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("clearModelInstances")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderModelInstance, ModelInstancesProxy>.clear() {
+      _builder.clearModelInstances()
+    }
+
   }
 }
 @kotlin.jvm.JvmSynthetic

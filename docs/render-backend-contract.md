@@ -48,3 +48,22 @@ These are extension points, not placeholder backends. Only capabilities needed b
 DX12 uses two frame slots. A slot fence is awaited only before reusing that slot's allocator or upload buffers; there is no full GPU wait immediately after `Present`. Initialization, resize and shutdown retain full GPU synchronization.
 
 Static vertex and index buffers live in default-heap resources. Initialization records one-time copies from temporary upload buffers, transitions the resources to `GENERIC_READ`, executes the copies and waits before releasing staging storage. Static meshes do not retain per-frame upload arenas.
+
+## Imported model-instance channel
+
+`RenderSnapshot.modelInstances` is an additive schema-v1 JSON channel
+(`RenderModelInstance`: `id`, `modelId`, `position`, `rotation`, `scale`,
+optional `tint`, optional `emissive`, optional `layer`). It carries gameplay
+instances of assets registered out-of-band on the client; the snapshot never
+contains geometry. Positions are `Double` world metres, rotation is Euler YXZ
+radians and scale multiplies the model's local size, matching `RenderEntity`.
+An empty list is not serialized, so old snapshots stay byte-identical. Binary
+schema v2 carries the same channel as field `103`.
+
+The native wgpu backend uploads each registered model once and caches its
+meshes, textures and material bind groups by id. Per tick it rewrites only an
+instance buffer, groups instances by `modelId` and model draw, and emits one
+multi-instance draw per model draw. Unknown ids are skipped with one log per
+id; non-finite transforms are skipped per instance. See
+[MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md) for CLI usage, limits and the
+Godot port example.
