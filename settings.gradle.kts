@@ -49,6 +49,10 @@ include(":world-streaming")
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
 include(":physics-jolt")
+// Pure deterministic damage, detach and plastic-deformation proxy model for breakable parts.
+include(":destruction-core")
+// Minimal Jolt breakable-parts vertical slice: fixed constraints, impact bridge, detach lifecycle.
+include(":destruction-jolt")
 // Deterministic CPU skeletal animation (no GPU, native or UI dependencies).
 include(":animation-core")
 // Versioned JSON skeleton/clip format. Keeps Jackson out of :animation-core.

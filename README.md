@@ -42,6 +42,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :pathfinding:test :procgen:test :behavior-tree:test
 .\gradlew.bat :steering:test :turn-scheduler:test :card-core:test
 .\gradlew.bat :input-actions:test :world-streaming:test :ai-core:test :ai-openai:test
+.\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 .\gradlew.bat :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
 ```
 
@@ -132,6 +133,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   from camera velocity, pin/unpin, retries, stale-request cancellation, stable
   events/stats and a caller-owned `CellSource` boundary. Real OCPK/terrain/GPU IO
   is intentionally outside the module.
+- `destruction-core` + `destruction-jolt` - deterministic damage and breakable
+  parts: a part graph with armor/criticality, damage distribution, detach
+  cascades, bounded plastic deformation proxy, FIFO events, Jolt fixed
+  constraints, contact relative-speed to impact conversion and reset. Parts fly
+  free as rigid bodies; this is not soft-body mesh deformation.
 
 ### Renderer (`render-client-rs`)
 
@@ -296,6 +302,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `turn-scheduler` | Deterministic initiative, rounds, phases, action points and timed effects |
 | `card-core` | Deterministic card zones, seeded shuffle/draw/reshuffle and visibility |
 | `world-streaming` | Deterministic cell/LOD coordinator with budgets, prediction and pinning |
+| `destruction-core`, `destruction-jolt` | Damage graph, detach cascades and Jolt breakable parts |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
@@ -517,6 +524,7 @@ Rust client remain separate processes.
 
 - [docs/INDEX.md](docs/INDEX.md) - public documentation map.
 - [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md), [docs/ECS-CORE.md](docs/ECS-CORE.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md), [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) - engine structure, persistence and streaming.
+- [docs/DESTRUCTION.md](docs/DESTRUCTION.md) - damage core and Jolt breakable parts.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) - networking.
@@ -528,10 +536,10 @@ Active development. Schema v1 and save/replay v1 are the stable contracts.
 Schema v2 binary transport is opt-in; the JSON path remains the default. New
 engine capabilities are added as additive modules and versioned documents.
 
-The destruction/deformation subsystem described in engine roadmaps is not part
-of this export yet; it is being built as a separate additive module rather than
-claimed as a finished feature. World streaming now has a deterministic
-coordinator; the OCPK/terrain/GPU adapter is the next step.
+The destruction/deformation subsystem now has a deterministic damage core and a
+Jolt breakable-parts bridge. Visual mesh deformation, welding and production car
+assets remain future work. World streaming now has a deterministic coordinator;
+the OCPK/terrain/GPU adapter is the next step.
 
 ## License and attribution
 
