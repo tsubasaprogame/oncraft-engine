@@ -148,6 +148,7 @@ fn noop_skinned_draws_share_the_pbr_terrain_color_and_depth_pass() {
         DirectionalLight::default(),
         vec![bar_mesh()],
         vec![SkinnedDraw::new(
+            "bar",
             SkinnedMeshHandle::new(0),
             frame.render_model(Mat4::from_translation(Vec3::new(256.0, 90.0, 8.0))),
             Material::new([0.2, 0.9, 0.4, 1.0], 0.1, 0.4, [0.0; 3]),

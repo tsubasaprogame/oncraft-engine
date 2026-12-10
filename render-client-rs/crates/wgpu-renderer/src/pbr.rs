@@ -1626,42 +1626,15 @@ impl PbrRenderer {
         self.draw_batches(pass);
     }
 
-    /// Encode the dedicated per-object motion-vector pass.
+    /// Draw the prepared PBR motion vectors into an already-open velocity pass.
     ///
-    /// It runs after the PBR colour pass with `depth_compare = Equal`, so only
-    /// surfaces that won the colour depth test write a vector. The target is
-    /// cleared to zero (valid lane `0`); pixels without a PBR surface therefore
-    /// fall back to camera-only reprojection in TAA. The pass is opened even
-    /// when the frame has no draws so the target never carries stale vectors.
-    pub(crate) fn encode_velocity(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        velocity_view: &wgpu::TextureView,
-        depth_view: &wgpu::TextureView,
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("oncraft-velocity"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: velocity_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth_view,
-                // Read-only depth: the colour pass already wrote it.
-                depth_ops: None,
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
+    /// The caller clears the target once and binds `depth_compare = Equal`
+    /// through this pipeline, so only surfaces that won the colour depth test
+    /// write a vector. When no PBR draw was prepared this is a no-op; the
+    /// caller's clear still invalidates every texel so TAA falls back to
+    /// camera-only reprojection instead of reading a stale object vector.
+    pub(crate) fn encode_velocity_into(&self, pass: &mut wgpu::RenderPass<'_>) {
         if !self.velocity_prepared {
-            // No PBR draws this frame: the clear above invalidates every texel
-            // so TAA falls back to camera-only reprojection instead of reading
-            // a stale object vector.
             return;
         }
         pass.set_pipeline(&self.velocity_pipeline);

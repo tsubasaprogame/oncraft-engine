@@ -12,8 +12,8 @@ use oncraft_client_core::{
     CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
 };
 use oncraft_wgpu_renderer::{
-    bar_mesh, CsmSettings, DirectionalLight, HdrPostSettings, Material, PbrDraw, PbrFrame,
-    RendererOptions, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle, TerrainFrame,
+    bar_mesh, CsmSettings, DirectionalLight, FrameOptions, HdrPostSettings, Material, PbrDraw,
+    PbrFrame, RendererOptions, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle, TerrainFrame,
     VegetationSettings, WgpuRenderer, SHARED_CASTER_ORDER,
 };
 
@@ -276,6 +276,7 @@ fn skinned_bar() -> SkinnedFrame {
         DirectionalLight::default(),
         vec![bar_mesh()],
         vec![SkinnedDraw::new(
+            "bar",
             SkinnedMeshHandle::new(0),
             Mat4::from_scale_rotation_translation(
                 Vec3::new(8.0, 16.0, 8.0),
@@ -307,17 +308,22 @@ fn noop_shared_csm_skinned_caster_is_opt_in() {
     // colour pass samples the same map. NOOP validates every pipeline/bind
     // group and the additional draw calls inside the existing cascade passes.
     renderer
-        .render_with_pbr_and_terrain_hdr_and_skinned(
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
             &prepared,
             &view,
             &pbr_frame,
             &terrain_frame,
             HdrPostSettings::default(),
             Some(&skinned),
+            FrameOptions::default().with_depth_prepass(),
         )
         .expect("skinned shared CSM frame");
     assert!(renderer.shared_shadow_active());
     assert_eq!(1, renderer.skinned_draw_count());
+    assert!(
+        renderer.skinned_depth_prepass_active(),
+        "shared-CSM prepass must also build the skinned Equal/no-write variant"
+    );
     assert_eq!(1, renderer.shared_shadow_skinned_casters());
     assert_eq!(1, renderer.shared_shadow_map_allocations());
     let stats = renderer.shared_shadow_culling_stats();

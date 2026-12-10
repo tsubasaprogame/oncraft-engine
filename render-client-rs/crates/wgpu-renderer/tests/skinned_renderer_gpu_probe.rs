@@ -15,8 +15,9 @@ use oncraft_client_core::{
     CAMERA_FOV_Y,
 };
 use oncraft_wgpu_renderer::{
-    bar_mesh, CsmSettings, DirectionalLight, HdrPostSettings, Material, NativeBackend, PbrFrame,
-    RendererOptions, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle, TerrainFrame, WgpuRenderer,
+    bar_mesh, CsmSettings, DirectionalLight, FrameOptions, HdrPostSettings, Material,
+    NativeBackend, PbrFrame, RendererOptions, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle,
+    TerrainFrame, WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -86,6 +87,7 @@ fn integrated_skinned_bar_is_visible_and_default_path_is_unchanged() {
         },
         vec![bar_mesh()],
         vec![SkinnedDraw::new(
+            "bar",
             SkinnedMeshHandle::new(0),
             Mat4::from_scale_rotation_translation(
                 Vec3::new(8.0, 6.0, 8.0),
@@ -164,6 +166,7 @@ fn shared_skinned_bar(frame: &CameraFrame) -> SkinnedFrame {
         shared_light(),
         vec![bar_mesh()],
         vec![SkinnedDraw::new(
+            "bar",
             SkinnedMeshHandle::new(0),
             frame.render_model(world),
             Material::new([0.7, 0.35, 0.12, 1.0], 0.0, 0.5, [0.0; 3]),
@@ -260,5 +263,159 @@ fn skinned_bar_casts_into_and_samples_the_shared_csm() {
     assert!(
         changed < total / 2,
         "skinned shadows should not rewrite the whole frame: {changed}/{total}"
+    );
+}
+
+fn animated_bar(offset_x: f32) -> SkinnedFrame {
+    SkinnedFrame::with_content(
+        DirectionalLight {
+            direction: [0.35, 0.8, 0.5],
+            color: [1.0, 0.97, 0.9],
+            intensity: 3.5,
+            ambient: [0.03, 0.035, 0.045],
+        },
+        vec![bar_mesh()],
+        vec![SkinnedDraw::new(
+            "animated-bar",
+            SkinnedMeshHandle::new(0),
+            Mat4::from_scale_rotation_translation(
+                Vec3::new(8.0, 6.0, 8.0),
+                Quat::from_rotation_y(0.3),
+                Vec3::new(offset_x, -3.0, 0.0),
+            ),
+            Material::new([0.9, 0.35, 0.12, 1.0], 0.0, 0.45, [0.0; 3]),
+            vec![Mat4::IDENTITY, Mat4::IDENTITY],
+        )],
+    )
+}
+
+#[test]
+#[ignore]
+fn animated_skinned_bar_writes_motion_vectors_and_depth_prepass() {
+    let renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    let mut renderer = match renderer {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            eprintln!("skipping skinned motion probe: no Vulkan adapter ({error})");
+            return;
+        }
+    };
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let pbr = PbrFrame::default();
+    let options = FrameOptions::TAA.with_motion_vectors().with_depth_prepass();
+
+    // The skinned depth prepass must not change colour for a fixed pose. The
+    // colour pass runs `Equal`/no-write over exactly the prepass depth.
+    let static_frame = animated_bar(0.0);
+    renderer
+        .render_with_pbr_and_skinned_options(
+            &prepared,
+            &view,
+            &pbr,
+            Some(&static_frame),
+            FrameOptions::default(),
+        )
+        .expect("skinned no-prepass reference");
+    let no_prepass = renderer
+        .read_offscreen_rgba()
+        .expect("no-prepass readback")
+        .2;
+    renderer
+        .render_with_pbr_and_skinned_options(
+            &prepared,
+            &view,
+            &pbr,
+            Some(&static_frame),
+            FrameOptions::default().with_depth_prepass(),
+        )
+        .expect("skinned depth-prepass frame");
+    assert!(renderer.skinned_depth_prepass_active());
+    let prepassed = renderer.read_offscreen_rgba().expect("prepass readback").2;
+    assert_eq!(
+        no_prepass, prepassed,
+        "skinned depth prepass must not change colour for a fixed pose"
+    );
+
+    // First appearance: history is absent, so previous == current and every
+    // valid skinned velocity must be exactly zero.
+    renderer
+        .render_with_pbr_and_skinned_options(&prepared, &view, &pbr, Some(&static_frame), options)
+        .expect("first animated skinned frame");
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert!(
+        renderer.skinned_depth_prepass_active(),
+        "depth_prepass must add the skinned depth-only pass"
+    );
+    assert_eq!(1, renderer.skinned_velocity_draw_count());
+    let (first_width, first_height, first_vectors) = renderer
+        .read_velocity_vectors()
+        .expect("first velocity readback");
+    let first_valid: usize = first_vectors
+        .iter()
+        .filter(|vector| vector[2] > 0.5)
+        .count();
+    let first_nonzero: usize = first_vectors
+        .iter()
+        .filter(|vector| vector[2] > 0.5 && vector[0].abs() + vector[1].abs() > 1.0e-4)
+        .count();
+    println!(
+        "skinned first frame: {first_width}x{first_height}, valid {first_valid}, nonzero {first_nonzero}"
+    );
+    assert!(first_valid > 0, "the BAR must cover velocity pixels");
+    assert_eq!(
+        0, first_nonzero,
+        "first appearance must produce zero object velocity"
+    );
+
+    // Move the model only. The cached previous model/palette must yield a
+    // non-zero vector over the same silhouette.
+    renderer
+        .render_with_pbr_and_skinned_options(
+            &prepared,
+            &view,
+            &pbr,
+            Some(&animated_bar(0.8)),
+            options,
+        )
+        .expect("second animated skinned frame");
+    assert!(renderer.skinned_depth_prepass_active());
+    let (_, _, second_vectors) = renderer
+        .read_velocity_vectors()
+        .expect("second velocity readback");
+    let second_valid: usize = second_vectors
+        .iter()
+        .filter(|vector| vector[2] > 0.5)
+        .count();
+    let second_nonzero: usize = second_vectors
+        .iter()
+        .filter(|vector| vector[2] > 0.5 && vector[0].abs() + vector[1].abs() > 1.0e-4)
+        .count();
+    let max_component = second_vectors
+        .iter()
+        .filter(|vector| vector[2] > 0.5)
+        .map(|vector| vector[0].abs().max(vector[1].abs()))
+        .fold(0.0f32, f32::max);
+    println!(
+        "skinned second frame: valid {second_valid}, nonzero {second_nonzero}, max component {max_component:.5}"
+    );
+    assert!(second_valid > 0);
+    assert!(
+        second_nonzero > 0,
+        "model movement must write a non-zero skinned velocity"
+    );
+    assert!(
+        max_component > 1.0e-3,
+        "skinned velocity must exceed the half-float noise floor"
     );
 }

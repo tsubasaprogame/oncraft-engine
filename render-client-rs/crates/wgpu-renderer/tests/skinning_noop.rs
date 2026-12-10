@@ -10,9 +10,10 @@ use oncraft_wgpu_renderer::device::create_instance;
 use oncraft_wgpu_renderer::{
     bone_palette_from_local, capsule_mesh, compose_bone_palette, compose_world_transforms,
     CsmFrame, CsmSettings, DirectionalLight, Material, NativeBackend, SkinnedDraw, SkinnedFrame,
-    SkinnedMesh, SkinnedMeshHandle, SkinnedVertex, SkinningError, SkinningRenderer,
-    CAPSULE_MESH_JOINTS, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES, SKINNED_VERTEX_BYTES,
-    SKINNING_FRAME_UNIFORM_BYTES, SKINNING_SHADOW_FRAME_UNIFORM_BYTES,
+    SkinnedMesh, SkinnedMeshHandle, SkinnedVertex, SkinningError, SkinningFrameOptions,
+    SkinningRenderer, CAPSULE_MESH_JOINTS, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES,
+    SKINNED_VELOCITY_INSTANCE_BYTES, SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES,
+    SKINNING_SHADOW_FRAME_UNIFORM_BYTES,
 };
 use wgpu::{
     DeviceDescriptor, ExperimentalFeatures, Features, Instance, Limits, MemoryHints,
@@ -67,6 +68,7 @@ fn identity_frame() -> SkinnedFrame {
         DirectionalLight::default(),
         vec![mesh],
         vec![SkinnedDraw::new(
+            "draw-0",
             SkinnedMeshHandle::new(0),
             Mat4::IDENTITY,
             Material::default(),
@@ -79,6 +81,7 @@ fn identity_frame() -> SkinnedFrame {
 fn vertex_and_instance_layouts_are_stable() {
     assert_eq!(64, SKINNED_VERTEX_BYTES);
     assert_eq!(176, SKINNED_INSTANCE_BYTES);
+    assert_eq!(160, SKINNED_VELOCITY_INSTANCE_BYTES);
     assert_eq!(128, SKINNING_FRAME_UNIFORM_BYTES);
     assert_eq!(416, SKINNING_SHADOW_FRAME_UNIFORM_BYTES);
 }
@@ -138,6 +141,7 @@ fn noop_prepare_accepts_a_capsule_frame() {
         DirectionalLight::default(),
         vec![capsule_mesh()],
         vec![SkinnedDraw::new(
+            "capsule",
             SkinnedMeshHandle::new(0),
             Mat4::IDENTITY,
             Material::default(),
@@ -391,6 +395,7 @@ fn frame_counts_and_draw_validation() {
     frame.validate().expect("valid frame");
 
     frame.draws.push(SkinnedDraw::new(
+        "draw-1",
         SkinnedMeshHandle::new(0),
         Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0)),
         Material::default(),
@@ -449,12 +454,14 @@ fn noop_pipeline_creation_and_prepare_counts() {
         vec![mesh],
         vec![
             SkinnedDraw::new(
+                "draw-0",
                 SkinnedMeshHandle::new(0),
                 Mat4::IDENTITY,
                 Material::default(),
                 vec![Mat4::IDENTITY, Mat4::IDENTITY],
             ),
             SkinnedDraw::new(
+                "draw-1",
                 SkinnedMeshHandle::new(0),
                 Mat4::from_translation(Vec3::new(0.5, 0.0, 0.0)),
                 Material::default(),
@@ -534,7 +541,7 @@ fn noop_pipeline_creation_and_prepare_counts() {
             ..Default::default()
         });
     }
-    renderer.encode(&mut encoder, &color_view, &depth_view, false);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, false);
     queue.submit(Some(encoder.finish()));
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
 
@@ -551,4 +558,185 @@ fn noop_pipeline_creation_and_prepare_counts() {
     assert_eq!(0, renderer.draw_count());
     assert_eq!(0, renderer.palette_joint_count());
     assert!(renderer.is_empty());
+}
+
+fn render_target(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+#[test]
+fn empty_skinned_frame_creates_no_prepass_or_velocity_work() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &SkinnedFrame::default(),
+            None,
+            SkinningFrameOptions {
+                depth_prepass: true,
+                motion_vectors: true,
+            },
+        )
+        .expect("empty frame with temporal options");
+    assert_eq!(0, renderer.draw_count());
+    assert!(!renderer.depth_prepass_active());
+    assert!(!renderer.velocity_prepared());
+    assert_eq!(0, renderer.velocity_draw_count());
+    assert_eq!(0, renderer.motion_history_len());
+}
+
+#[test]
+fn noop_prepass_and_velocity_encode_when_requested() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let options = SkinningFrameOptions {
+        depth_prepass: true,
+        motion_vectors: true,
+    };
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &identity_frame(),
+            None,
+            options,
+        )
+        .expect("prepare prepass/motion frame");
+    assert_eq!(1, renderer.draw_count());
+    assert!(renderer.depth_prepass_active());
+    assert!(renderer.velocity_prepared());
+    assert_eq!(1, renderer.velocity_draw_count());
+    assert_eq!(1, renderer.motion_history_len());
+    // The diagnostic counts current palettes only; previous palettes are
+    // appended to the same storage buffer for the velocity shader.
+    assert_eq!(2, renderer.palette_joint_count());
+
+    let (color, color_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-prepass-color",
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        64,
+        64,
+    );
+    let (depth, depth_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-prepass-depth",
+        oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        64,
+        64,
+    );
+    let (velocity, velocity_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-velocity",
+        wgpu::TextureFormat::Rgba16Float,
+        64,
+        64,
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-noop-temporal-encoder"),
+    });
+    {
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-noop-temporal-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+    }
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-noop-velocity-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &velocity_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        renderer.encode_velocity_into(&mut pass);
+    }
+    queue.submit(Some(encoder.finish()));
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    drop((color, depth, velocity));
+
+    // A later empty frame drops history and both work counters.
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::ZERO,
+            &SkinnedFrame::default(),
+            None,
+            options,
+        )
+        .expect("empty frame after motion");
+    assert_eq!(0, renderer.draw_count());
+    assert!(!renderer.depth_prepass_active());
+    assert!(!renderer.velocity_prepared());
+    assert_eq!(0, renderer.motion_history_len());
 }

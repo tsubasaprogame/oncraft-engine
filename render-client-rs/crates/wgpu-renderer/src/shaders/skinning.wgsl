@@ -310,3 +310,13 @@ fn fs_main_shadow(input: VertexOutput) -> @location(0) vec4<f32> {
     let color = direct + ambient + max(input.emissive.rgb, vec3<f32>(0.0));
     return vec4<f32>(color, 1.0);
 }
+
+/// Depth-only prepass entry. The vertex stage is the same `vs_main`, so the
+/// clip positions and the alpha cutoff match `fs_main` exactly. The pipeline
+/// has no colour targets and writes depth with `LessEqual`.
+@fragment
+fn fs_depth(input: VertexOutput) {
+    if (input.params.w > 0.0 && input.base_color.a < input.params.w) {
+        discard;
+    }
+}

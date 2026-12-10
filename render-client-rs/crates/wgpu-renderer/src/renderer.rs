@@ -49,7 +49,7 @@ use crate::shadow::{
     CascadeCasterStats, CsmFrame, CsmSettings, ShadowCasterCounts, ShadowRenderer,
     SharedShadowCullingStats, CASCADE_COUNT,
 };
-use crate::skinning::{SkinnedFrame, SkinningRenderer};
+use crate::skinning::{SkinnedFrame, SkinningFrameOptions, SkinningRenderer};
 use crate::sky::{self, SkyUniform};
 use crate::ssao::SsaoRenderer;
 use crate::taa::{camera_relative_view_proj as taa_relative_view_proj, TaaFrameInput, TaaRenderer};
@@ -926,6 +926,32 @@ impl WgpuRenderer {
         )
     }
 
+    /// Mixed PBR + terrain HDR frame with optional GPU-skinned draws and
+    /// explicit per-frame options (depth prepass / motion vectors).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_pbr_and_terrain_hdr_and_skinned_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        post: HdrPostSettings,
+        skinned: Option<&SkinnedFrame>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            Some(terrain),
+            None,
+            Some(post),
+            options,
+            skinned,
+        )
+    }
+
     /// PBR frame with optional GPU-skinned draws on the default sRGB target.
     ///
     /// This is the small opt-in used by clients that do not need terrain or
@@ -946,6 +972,34 @@ impl WgpuRenderer {
             None,
             None,
             FrameOptions::default(),
+            skinned,
+        )
+    }
+
+    /// PBR + optional GPU-skinned frame with explicit per-frame options.
+    ///
+    /// This is the temporal entry point: `FrameOptions::motion_vectors` makes
+    /// the prepared skinned draws write into the same velocity target as PBR,
+    /// and `FrameOptions::depth_prepass` adds the skinned depth-only pass after
+    /// the PBR prepass. With default options it is identical to
+    /// [`Self::render_with_pbr_and_skinned`].
+    pub fn render_with_pbr_and_skinned_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        skinned: Option<&SkinnedFrame>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            None,
+            None,
+            None,
+            options,
             skinned,
         )
     }
@@ -978,6 +1032,18 @@ impl WgpuRenderer {
     /// Draws prepared by the last skinned frame, for diagnostics and probes.
     pub fn skinned_draw_count(&self) -> u32 {
         self.skinning.draw_count()
+    }
+
+    /// Whether the last frame encoded the skinned depth-only prepass. False
+    /// when no skinned content was present or `FrameOptions::depth_prepass` was
+    /// off.
+    pub fn skinned_depth_prepass_active(&self) -> bool {
+        self.skinning.depth_prepass_active()
+    }
+
+    /// Skinned draws encoded into the shared velocity target in the last frame.
+    pub fn skinned_velocity_draw_count(&self) -> u32 {
+        self.skinning.velocity_draw_count()
     }
 
     /// Mixed PBR + terrain HDR frame with explicit post and per-frame options.
@@ -2405,25 +2471,34 @@ impl WgpuRenderer {
         } else {
             None
         };
+        let skinned_options = SkinningFrameOptions {
+            depth_prepass: options.depth_prepass,
+            motion_vectors: options.motion_vectors,
+        };
         if let Some(skinned_frame) = skinned {
             self.skinning
-                .prepare_with_shadow(
+                .prepare_with_shadow_and_options(
                     &self.device,
                     &self.queue,
                     render_view_proj,
+                    previous_render_view_proj,
                     camera_eye,
                     skinned_frame,
                     skinned_csm,
+                    skinned_options,
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
         } else {
             self.skinning
-                .prepare(
+                .prepare_with_shadow_and_options(
                     &self.device,
                     &self.queue,
                     render_view_proj,
+                    previous_render_view_proj,
                     camera_eye,
                     &SkinnedFrame::default(),
+                    None,
+                    skinned_options,
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
         }
@@ -2659,6 +2734,11 @@ impl WgpuRenderer {
                 FRAME_PASS_DEPTH_PREPASS => {
                     self.pbr
                         .encode_depth_prepass(&mut encoder, &self.depth.view);
+                    // Skinned draws write the same depth attachment immediately
+                    // after PBR. Both passes load/store, so the colour passes can
+                    // run `Equal` without depth writes.
+                    self.skinning
+                        .encode_depth_prepass(&mut encoder, &self.depth.view);
                 }
                 FRAME_PASS_PBR => self.pbr.encode(
                     &mut encoder,
@@ -2672,10 +2752,35 @@ impl WgpuRenderer {
                     scene_color_view,
                     &self.depth.view,
                     hdr_settings.is_some(),
+                    options.depth_prepass,
                 ),
                 FRAME_PASS_VELOCITY => {
-                    self.pbr
-                        .encode_velocity(&mut encoder, self.velocity.view(), &self.depth.view);
+                    // PBR and skinned draws share one velocity pass and target.
+                    // The clear is unconditional so TAA never reads a stale
+                    // object vector from an empty frame.
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("oncraft-velocity"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: self.velocity.view(),
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &self.depth.view,
+                            // Read-only depth: the colour/prepass passes
+                            // already wrote it.
+                            depth_ops: None,
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    });
+                    self.pbr.encode_velocity_into(&mut pass);
+                    self.skinning.encode_velocity_into(&mut pass);
+                    drop(pass);
                     let [width, height] = self.lifecycle.size();
                     self.motion_vectors_pixels = (width as usize).saturating_mul(height as usize);
                 }
