@@ -83,8 +83,9 @@
 
 | Документ | Содержание |
 |---|---|
-| [NETWORK-MODE.md](NETWORK-MODE.md) | Loopback TCP framing, host/client, deterministic world, demo и ограничения |
+| [NETWORK-MODE.md](NETWORK-MODE.md) | TCP framing, host/client, reconnect grace, rate limit, deterministic world, demo и ограничения |
 | [NET-TLS.md](NET-TLS.md) | Optional JDK TLS, keystore/cert setup, shared-secret auth, trust model, demo flags и ограничения |
+| [NET-DISCOVERY.md](NET-DISCOVERY.md) | UDP-объявления LAN-комнат, версионированный датаграм, beacon/listener, CLI и ограничения |
 | [NET-PREDICTION.md](NET-PREDICTION.md) | Client-side prediction/reconciliation, state export/restore, replay, error metrics и headless demo |
 | [NET-RENDER.md](NET-RENDER.md) | `WorldSnapshot` → `RenderSnapshot`, render TCP, solo-режим и native input |
 

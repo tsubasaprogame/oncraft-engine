@@ -12,7 +12,9 @@ import org.oncraft.net.NetRole
 import org.oncraft.net.NetSession
 import org.oncraft.net.NetSessionState
 import org.oncraft.net.Snapshot
+import java.net.InetAddress
 import java.util.ArrayDeque
+import java.util.TreeMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -35,11 +37,12 @@ data class HostTick(
 )
 
 /**
- * Host-authoritative network mode over loopback TCP.
+ * Host-authoritative network mode over framed TCP.
  *
  * Lifecycle:
- * 1. [bind] creates a [TcpServer] on `127.0.0.1` (port `0` means ephemeral) and starts one daemon
- *    accept thread. Accepted sockets are placed on a thread-safe queue.
+ * 1. [bind] creates a [TcpServer] on `bindAddress` (loopback by default, port `0` means
+ *    ephemeral) and starts one daemon accept thread. Accepted sockets are placed on a
+ *    thread-safe queue.
  * 2. [poll] drains accepted sockets, creates one server [NetSession] per connection (with a unique
  *    deterministic session-id prefix), and processes all queued envelopes. Handshake, sequence
  *    checks and session-id checks belong to `:net-protocol`.
@@ -59,9 +62,12 @@ class NetworkHost private constructor(
     private val protocolVersion: Int,
     private val seed: Long,
     private val authToken: String?,
+    private val reconnectGraceTicks: Int,
+    private val rateLimiterFactory: InboundRateLimiterFactory,
 ) : AutoCloseable {
     private class ClientConnection(
         val session: NetSession,
+        val rateLimiter: InboundRateLimiter,
     ) {
         var sessionId: String = ""
         var playerId: String? = null
@@ -78,6 +84,7 @@ class NetworkHost private constructor(
     private val connections = mutableListOf<ClientConnection>()
     private val acceptedTransports = ConcurrentLinkedQueue<FramedNetTransport>()
     private val pendingInputs = mutableListOf<PendingInput>()
+    private val disconnectedSince = TreeMap<String, Long>()
     private val rejectionLog = ArrayDeque<HostRejection>()
     private val accepting = AtomicBoolean(true)
     private val acceptThread: Thread
@@ -111,6 +118,15 @@ class NetworkHost private constructor(
     /** Accepted input frames waiting for the next [tick]. */
     val pendingInputCount: Int get() = pendingInputs.size
 
+    /** Players currently present in the authoritative world, connected or in grace. */
+    val playerCount: Int get() = world.playerCount
+
+    /** World capacity passed to [bind]. */
+    val maxPlayers: Int get() = world.maxPlayers
+
+    /** Ready players whose connection closed and whose grace window has not expired yet. */
+    val disconnectedPlayerIds: List<String> get() = disconnectedSince.keys.toList()
+
     init {
         require(hostId.isNotBlank()) { "hostId must not be blank" }
         acceptThread = Thread(::acceptLoop, "oncraft-net-host-accept").apply {
@@ -138,6 +154,7 @@ class NetworkHost private constructor(
             if (connection.closed || connection.session.state == NetSessionState.CLOSED ||
                 connection.session.state == NetSessionState.DISCONNECTED
             ) {
+                noteDisconnected(connection)
                 iterator.remove()
             }
         }
@@ -157,6 +174,7 @@ class NetworkHost private constructor(
             return failure(NetErrorCode.DISCONNECTED, "Host is closed")
         }
         poll()
+        expireDisconnectedPlayers()
 
         val accepted = pendingInputs.toList()
         pendingInputs.clear()
@@ -287,7 +305,7 @@ class NetworkHost private constructor(
                     record(null, listening.error, null)
                 }
                 is Result.Success -> {
-                    connections += ClientConnection(session)
+                    connections += ClientConnection(session, rateLimiterFactory.create())
                 }
             }
         }
@@ -312,6 +330,18 @@ class NetworkHost private constructor(
                 }
                 is Result.Success -> {
                     val event = received.value ?: break
+                    if (!connection.rateLimiter.tryAcquire()) {
+                        record(
+                            connection,
+                            NetProtocolException(
+                                NetErrorCode.RATE_LIMITED,
+                                "Inbound frame rate limit exceeded; closing connection",
+                            ),
+                            connection.playerId,
+                        )
+                        closeConnection(connection)
+                        break
+                    }
                     processed += 1
                     if (!handleEvent(connection, event)) break
                 }
@@ -352,8 +382,7 @@ class NetworkHost private constructor(
             false
         }
         is NetEvent.Disconnected -> {
-            connection.closed = true
-            connection.session.close()
+            closeConnection(connection)
             false
         }
     }
@@ -390,11 +419,11 @@ class NetworkHost private constructor(
                 ),
                 playerId,
             )
-            existing.closed = true
-            existing.session.close()
+            closeConnection(existing)
         }
         connection.playerId = playerId
         connection.ready = true
+        disconnectedSince.remove(playerId)
         return true
     }
 
@@ -434,8 +463,41 @@ class NetworkHost private constructor(
     private fun closeConnection(connection: ClientConnection) {
         if (connection.closed) return
         connection.closed = true
+        noteDisconnected(connection)
         connection.session.close()
     }
+
+    /**
+     * Records when a ready player lost its last live connection. Purely tick-based: the grace
+     * window is measured in host ticks, so replays and tests never depend on a wall clock.
+     */
+    private fun noteDisconnected(connection: ClientConnection) {
+        val playerId = connection.playerId ?: return
+        if (!connection.ready) return
+        disconnectedSince[playerId] = world.tick
+    }
+
+    /**
+     * Removes players whose grace window elapsed. A player that reconnected in the same poll is
+     * cleared in [handleReady] and is not touched here. Ties are resolved by sorted player id so
+     * worlds with the same command log expire in the same order.
+     */
+    private fun expireDisconnectedPlayers() {
+        if (reconnectGraceTicks < 0 || disconnectedSince.isEmpty()) return
+        val now = world.tick
+        val expired = disconnectedSince.entries
+            .filter { (now - it.value) >= reconnectGraceTicks }
+            .map { it.key }
+            .sorted()
+        for (playerId in expired) {
+            disconnectedSince.remove(playerId)
+            if (hasLiveConnection(playerId)) continue
+            world.removePlayer(playerId)
+        }
+    }
+
+    private fun hasLiveConnection(playerId: String): Boolean =
+        connections.any { it.ready && !it.closed && it.playerId == playerId }
 
     private fun record(
         connection: ClientConnection?,
@@ -463,14 +525,23 @@ class NetworkHost private constructor(
         private const val MAX_REJECTIONS = 128
         private const val ACCEPT_JOIN_MILLIS = 500L
 
+        /** Default reconnect window: 600 ticks, ten seconds at the demo's 60 Hz cadence. */
+        const val DEFAULT_RECONNECT_GRACE_TICKS: Int = 600
+
         /**
-         * Binds the host. [port] `0` selects an ephemeral loopback port exposed by [NetworkHost.port].
+         * Binds the host. [port] `0` selects an ephemeral port exposed by [NetworkHost.port].
          * [maxPlayers] is passed to [NetworkWorld] and must be in `1..8`.
          *
-         * [serverFactory] defaults to plaintext loopback TCP, preserving the historical behaviour.
-         * Pass a TLS factory (for example `TlsServerFactory` from `:net-tls`) for an encrypted
-         * listener. [sharedSecret] is the application-layer token every client must present in
-         * `clientHello`; `null` keeps the session unauthenticated.
+         * [serverFactory] defaults to plaintext TCP, preserving the historical behaviour.
+         * [bindAddress] defaults to loopback; pass a LAN address (or `0.0.0.0`) to accept remote
+         * peers. Pass a TLS factory (for example `TlsServerFactory` from `:net-tls`) for an
+         * encrypted listener. [sharedSecret] is the application-layer token every client must
+         * present in `clientHello`; `null` keeps the session unauthenticated.
+         *
+         * [reconnectGraceTicks] keeps a disconnected player's state for that many host ticks so a
+         * client can reconnect without losing its position; `0` removes it on the next tick.
+         * [rateLimiterFactory] creates one inbound frame limiter per connection; the default is
+         * unlimited and preserves existing throughput.
          */
         fun bind(
             hostId: String = "host",
@@ -481,6 +552,9 @@ class NetworkHost private constructor(
             maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
             serverFactory: NetServerFactory = PlaintextNetTransportFactory,
             sharedSecret: String? = null,
+            bindAddress: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
+            reconnectGraceTicks: Int = DEFAULT_RECONNECT_GRACE_TICKS,
+            rateLimiterFactory: InboundRateLimiterFactory = InboundRateLimiterFactory.UNLIMITED,
         ): Result<NetworkHost> {
             if (hostId.isBlank()) {
                 return Result.Failure(
@@ -495,13 +569,21 @@ class NetworkHost private constructor(
                     ),
                 )
             }
+            if (reconnectGraceTicks < 0) {
+                return Result.Failure(
+                    NetProtocolException(
+                        NetErrorCode.INVALID_FIELD,
+                        "reconnectGraceTicks must be >= 0, got $reconnectGraceTicks",
+                    ),
+                )
+            }
             if (sharedSecret != null) {
                 when (val token = NetAuth.validateRequiredToken(sharedSecret)) {
                     is Result.Failure -> return token
                     is Result.Success -> Unit
                 }
             }
-            val server = when (val bound = serverFactory.bind(port, maxFrameBytes)) {
+            val server = when (val bound = serverFactory.bind(bindAddress, port, maxFrameBytes)) {
                 is Result.Failure -> return bound
                 is Result.Success -> bound.value
             }
@@ -514,6 +596,8 @@ class NetworkHost private constructor(
                     protocolVersion = protocolVersion,
                     seed = seed,
                     authToken = sharedSecret,
+                    reconnectGraceTicks = reconnectGraceTicks,
+                    rateLimiterFactory = rateLimiterFactory,
                 ),
             )
         }

@@ -43,6 +43,7 @@ tasks.register<JavaExec>("runSolo") {
 
 dependencies {
     implementation(project(":net-mode"))
+    implementation(project(":net-discovery"))
     implementation(project(":net-tls"))
     implementation(project(":net-prediction"))
     implementation(project(":net-protocol"))

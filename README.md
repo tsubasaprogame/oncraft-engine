@@ -60,10 +60,12 @@ OnCraft — детерминированное игровое ядро и игр
 ### Сеть
 
 - `net-protocol` — версионированные envelope/messages, checksums и deterministic `NetSession`.
-- `net-mode` — loopback TCP host-authoritative режим на 8 игроков, fixed-step world, exact state export/restore и headless demo.
+- `net-mode` — TCP host-authoritative режим на 8 игроков (loopback по умолчанию, LAN bind), fixed-step world, reconnect grace, opt-in rate limit, exact state export/restore и headless demo.
+- `net-tls` — opt-in JDK TLS и shared-secret auth поверх framed transport.
+- `net-discovery` — UDP-объявления LAN-комнат и bounded listener; не передаёт секреты и не заменяет TLS/auth.
 - `net-prediction` — детерминированный client-side prediction/reconciliation поверх `NetworkWorld`: bounded history, replay, error metrics и socket-free demo; протокол и render contract не меняет.
 - `net-render-demo` — `WorldSnapshot` → `RenderSnapshot` → render TCP → native-клиент; окно играбельно через `SET_VEHICLE_INPUT`.
-- Пока это loopback-транспорт одного хоста: без NAT traversal, auth и dedicated server; prediction foundation ещё не подключён к render demo.
+- Пока это LAN/demo-транспорт одного хоста: без NAT traversal, relay, matchmaking и dedicated server; prediction foundation ещё не подключён к native launcher.
 
 ### Инструменты
 
@@ -177,7 +179,7 @@ seeded pickups, SQLite pocket-world save/load, schema-v1 `RenderSnapshot` и nat
 - `play-net.bat` — headless host/client demo.
 - `play-net-render.bat` — host + local client + render server + native window; W/S/A/D/Space/R отправляются как `SET_VEHICLE_INPUT`.
 - `.\gradlew.bat :net-prediction:run` — headless host + predicting client с scripted latency/loss, без сокетов.
-- Документация: [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md).
+- Документация: [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-TLS.md](docs/NET-TLS.md), [docs/NET-DISCOVERY.md](docs/NET-DISCOVERY.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md).
 
 ## Проверки
 
@@ -197,7 +199,7 @@ seeded pickups, SQLite pocket-world save/load, schema-v1 `RenderSnapshot` и nat
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 
 # Сеть и race
-.\gradlew.bat :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
+.\gradlew.bat :net-mode:test :net-tls:test :net-discovery:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
 
 # Рендер
 cd render-client-rs
@@ -233,7 +235,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
 | Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-import`, `render-pack`, `render-report`, scene preview) |
-| Сеть | `net-protocol`, `net-mode`, `net-prediction`, `net-render-demo` |
+| Сеть | `net-protocol`, `net-mode`, `net-tls`, `net-discovery`, `net-prediction`, `net-render-demo` |
 | Контент и ассеты | `asset-pipeline`, `animation-core`/`animation-format`, `scene-model`, `minigame-model` |
 | Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`/`audio-codecs-lgpl` (optional), `packaging`, `forza-telemetry`, `session-api`, `app` |
 | Хранение | `save-model`, `replay-model`, `ecs-save`, `world-db`, `pocket-worlds` |
@@ -272,7 +274,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) — AI/navigation foundations.
 - [docs/TURN-SCHEDULER.md](docs/TURN-SCHEDULER.md), [docs/CARD-CORE.md](docs/CARD-CORE.md) — turn-based/card genres.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md), [docs/AI-ONNX.md](docs/AI-ONNX.md) — AI runtime и адаптеры.
-- [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим и prediction foundation.
+- [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-TLS.md](docs/NET-TLS.md), [docs/NET-DISCOVERY.md](docs/NET-DISCOVERY.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим, TLS/auth, LAN discovery и prediction foundation.
 - [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md), [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md), [docs/RENDER-AUDIT-2026-12-10.md](docs/RENDER-AUDIT-2026-12-10.md) — рендер.
 - [docs/KTX2.md](docs/KTX2.md), [docs/ASSET-PACK.md](docs/ASSET-PACK.md) — текстуры и OCPK.
 - [docs/DEBUG-UI.md](docs/DEBUG-UI.md) — нативный egui-инспектор и hot reload.

@@ -78,6 +78,9 @@ enum class NetErrorCode {
 
     /** TLS configuration, keystore or truststore is missing or invalid. */
     TLS_CONFIGURATION,
+
+    /** The peer exceeded the host's inbound frame rate limit. */
+    RATE_LIMITED,
 }
 
 /**

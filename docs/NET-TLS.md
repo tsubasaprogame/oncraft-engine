@@ -80,6 +80,7 @@ val host = NetworkHost.bind(
     port = 0,
     serverFactory = TlsServerFactory(tls),
     sharedSecret = tls.sharedSecret,
+    bindAddress = InetAddress.getByName("0.0.0.0"), // LAN; omit for loopback
 ).getOrThrow()
 ```
 
@@ -200,12 +201,15 @@ no TLS flags: `:net-mode` does not depend on `:net-tls`, avoiding a module cycle
 
 ## Limitations
 
-- Loopback/LAN only. No NAT traversal, relays, matchmaking, discovery or dedicated-server
-  supervisor.
+- Loopback/LAN only. No NAT traversal, relays, matchmaking or dedicated-server supervisor.
+  LAN room discovery is a separate UDP layer documented in
+  [NET-DISCOVERY.md](NET-DISCOVERY.md); it does not change the TLS trust model.
 - No public PKI, CA service, certificate rotation, OCSP/CRL validation, pinning UI or secret
   storage. Certificates and tokens are caller-supplied.
-- No rate limiting or authorization: every authenticated peer can send every protocol message
-  its role allows.
+- No authorization: every authenticated peer can send every protocol message its role allows.
+  Optional per-connection rate limiting in `NetworkHost` runs after TLS decryption, framing and
+  envelope validation, before the host dispatches the event; a rejection closes that connection
+  with `RATE_LIMITED`.
 - TLS protects transport bytes and authenticates the server; the shared secret authenticates the
   client at the application layer. It is not a replacement for per-player accounts or
   authorization policies.

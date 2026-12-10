@@ -381,7 +381,9 @@ All tests bind port `0`. Every test closes the client, host and render server in
 
 ## Limits and non-goals
 
-- Loopback only (`127.0.0.1`); no LAN/WAN discovery, NAT traversal, matchmaking or TLS.
+- Gameplay TCP is loopback by default; `--bind` and `--connect` enable LAN sessions, and
+  `--announce` publishes the room over UDP for `:net-discovery`. No NAT traversal or matchmaking.
+  TLS/auth are available through the `:net-tls` flags documented in [NET-TLS.md](NET-TLS.md).
 - Client-side prediction is opt-in and local-player only. Remote players are not predicted; they
   can optionally be interpolated for display with `--interpolation-delay-ticks`, which samples
   authoritative history and never extrapolates. There is no rollback, lag compensation, hit
@@ -389,9 +391,9 @@ All tests bind port `0`. Every test closes the client, host and render server in
   `--interpolation-delay-ticks` model latency in the demo loop; they are not a network simulation.
   Neither is enabled by the default launcher and neither changes the render protocol or native
   client.
-- No authentication or anti-cheat: any local process on the loopback render port can send
-  `SET_VEHICLE_INPUT`. The host still validates and clamps values, and all authority stays in
-  `NetworkWorld`.
+- The render TCP port itself is unauthenticated: any local process on the loopback render port can
+  send `SET_VEHICLE_INPUT`. Gameplay auth/TLS protects the network session, not the render bridge.
+  The host still validates and clamps values, and all authority stays in `NetworkWorld`.
 - Input is intentionally bounded to at most one coalesced frame per host tick; the 15 Hz native
   heartbeat is not a simulation rate.
 - No interpolation or TAA integration in the wgpu client itself; this demo interpolates only the
@@ -404,4 +406,6 @@ All tests bind port `0`. Every test closes the client, host and render server in
   `reset` is acknowledged but ignored by `NetworkWorld`.
 - `NetworkWorld` is the generic 2D demo world, not the spaceship/flight simulation. This is a
   visible transport, mapping and input demo, not a gameplay integration.
-- No persistence, rate limiting, authentication or dedicated-server supervision.
+- No persistence or dedicated-server supervision. Host authentication/TLS and an opt-in
+  per-connection inbound frame limit (`--rate-limit`) come from `:net-mode`/`:net-tls`; the render
+  bridge has no rate limit of its own.

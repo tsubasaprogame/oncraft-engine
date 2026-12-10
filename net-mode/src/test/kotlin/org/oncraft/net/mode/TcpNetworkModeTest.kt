@@ -183,6 +183,143 @@ class TcpNetworkModeTest {
     }
 
     @Test
+    fun `disconnected player is removed after the reconnect grace window`() {
+        val host = NetworkHost.bind(port = 0, reconnectGraceTicks = 5).getOrThrow()
+        val client = NetworkClient.connect("player-1", host.port).getOrThrow()
+        try {
+            awaitCondition(message = "handshake did not complete") {
+                client.poll()
+                host.poll()
+                client.ready && host.readyPlayerIds == listOf("player-1")
+            }
+            host.tick().getOrThrow()
+
+            client.disconnect("grace test")
+            awaitCondition(message = "host did not record the disconnect") {
+                host.poll()
+                host.disconnectedPlayerIds == listOf("player-1")
+            }
+            assertEquals(1, host.playerCount, "the player must survive inside the grace window")
+
+            var ticks = 0
+            while (host.playerCount > 0 && ticks < 20) {
+                host.tick().getOrThrow()
+                ticks += 1
+            }
+
+            assertEquals(0, host.playerCount, "the player must expire after the grace window")
+            assertTrue(ticks in 1..10, "grace must expire deterministically, took $ticks ticks")
+            assertEquals(emptyList(), host.worldSnapshot().players)
+            assertEquals(emptyList(), host.disconnectedPlayerIds)
+        } finally {
+            client.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `reconnecting inside the grace window keeps the player state`() {
+        val host = NetworkHost.bind(port = 0, reconnectGraceTicks = 100).getOrThrow()
+        var client = NetworkClient.connect("player-1", host.port).getOrThrow()
+        var reconnected: NetworkClient? = null
+        try {
+            awaitCondition(message = "handshake did not complete") {
+                client.poll()
+                host.poll()
+                client.ready && host.readyPlayerIds == listOf("player-1")
+            }
+            client.sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "input did not arrive") {
+                host.poll()
+                host.pendingInputCount == 1
+            }
+            host.tick().getOrThrow()
+            client.poll()
+            val movedBefore = host.worldSnapshot().players.single()
+            assertTrue(movedBefore.x > 0.0, "the player must have moved before reconnecting")
+
+            client.disconnect("reconnect inside grace")
+            awaitCondition(message = "host did not record the disconnect") {
+                host.poll()
+                host.disconnectedPlayerIds == listOf("player-1")
+            }
+            host.tick().getOrThrow()
+            host.tick().getOrThrow()
+
+            reconnected = NetworkClient.connect("player-1", host.port).getOrThrow()
+            val fresh = reconnected!!
+            awaitCondition(message = "reconnect did not complete") {
+                fresh.poll()
+                host.poll()
+                fresh.ready && host.readyPlayerIds == listOf("player-1")
+            }
+
+            assertEquals(emptyList(), host.disconnectedPlayerIds)
+            val kept = host.worldSnapshot().players.single()
+            assertEquals("player-1", kept.playerId)
+            assertTrue(kept.x >= movedBefore.x, "reconnect must keep the authoritative position")
+        } finally {
+            reconnected?.close()
+            client.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `host closes a connection that exceeds the inbound frame rate limit`() {
+        val allowedFrames = 2 // clientHello + clientReady
+        val factory = InboundRateLimiterFactory {
+            var seen = 0
+            InboundRateLimiter {
+                seen += 1
+                seen <= allowedFrames
+            }
+        }
+        val host = NetworkHost.bind(port = 0, rateLimiterFactory = factory).getOrThrow()
+        val client = NetworkClient.connect("player-1", host.port).getOrThrow()
+        try {
+            awaitCondition(message = "handshake did not complete") {
+                client.poll()
+                host.poll()
+                client.ready && host.readyPlayerIds == listOf("player-1")
+            }
+
+            client.sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "rate limit was not reported") {
+                host.poll()
+                host.rejections.any { it.code == NetErrorCode.RATE_LIMITED }
+            }
+
+            assertEquals(0, host.connectedClientCount)
+        } finally {
+            client.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `host binds an explicit address and clients dial it by name`() {
+        val address = java.net.InetAddress.getByName("127.0.0.1")
+        val host = NetworkHost.bind(port = 0, bindAddress = address).getOrThrow()
+        val client = NetworkClient.connect(
+            playerId = "player-1",
+            port = host.port,
+            host = "127.0.0.1",
+        ).getOrThrow()
+        try {
+            awaitCondition(message = "handshake did not complete") {
+                client.poll()
+                host.poll()
+                client.ready && host.readyPlayerIds == listOf("player-1")
+            }
+            assertTrue(host.port in 1..65_535)
+        } finally {
+            client.close()
+            host.close()
+        }
+    }
+
+    @Test
     fun `protocol version mismatch is reported and the client never becomes ready`() {
         val host = NetworkHost.bind(port = 0).getOrThrow()
         val client = NetworkClient.connect(

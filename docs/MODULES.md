@@ -168,8 +168,9 @@ Rust/wgpu-клиент и его crates (`wgpu-renderer`, `native`, `render-asse
 | Модуль | Назначение |
 |---|---|
 | `:net-protocol` | Transport-agnostic schema v1: envelopes, hello/welcome, input, snapshots, acks, checksums и shared-secret `NetAuth` |
-| `:net-mode` | Loopback TCP host-authoritative режим, framed transport, deterministic generic world, exact state export/restore и headless demo |
+| `:net-mode` | TCP host-authoritative режим (loopback по умолчанию, LAN bind), framed transport, deterministic generic world, reconnect grace, opt-in inbound rate limit, exact state export/restore и headless demo |
 | `:net-tls` | Optional JDK TLS transport (`javax.net.ssl`), PKCS12/JKS keystores, TLS 1.2/1.3 policy, hostname verification и shared-secret auth; no runtime dependency |
+| `:net-discovery` | Unauthenticated UDP room announcements: versioned datagram codec, beacon, bounded listener и headless CLI; secrets/world state не передаются |
 | `:net-prediction` | Детерминированный client-side prediction/reconciliation: bounded history, replay необработанного input, error metrics и socket-free demo |
 | `:net-render-demo` | Мост `WorldSnapshot` → `RenderSnapshot`, render TCP server, solo host/client и native input |
 

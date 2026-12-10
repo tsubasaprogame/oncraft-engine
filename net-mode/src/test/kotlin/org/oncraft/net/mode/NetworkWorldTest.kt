@@ -80,6 +80,23 @@ class NetworkWorldTest {
     }
 
     @Test
+    fun `removing a player frees its slot and drops it from snapshots`() {
+        val world = NetworkWorld(maxPlayers = 1)
+        world.addPlayer("player-1").getOrThrow()
+        world.step().getOrThrow()
+        assertEquals(1, world.snapshot().players.size)
+
+        assertTrue(world.removePlayer("player-1"))
+        assertFalse(world.hasPlayer("player-1"))
+        assertEquals(0, world.playerCount)
+        assertEquals(0, world.snapshot().players.size)
+        assertFalse(world.removePlayer("player-1"), "removing twice is a no-op")
+
+        assertTrue(world.addPlayer("player-2").getOrThrow(), "the freed slot must be reusable")
+        assertEquals(listOf("player-2"), world.snapshot().players.map { it.playerId })
+    }
+
+    @Test
     fun `invalid commands and unknown players fail without throwing`() {
         val world = NetworkWorld()
         world.addPlayer("player-1").getOrThrow()

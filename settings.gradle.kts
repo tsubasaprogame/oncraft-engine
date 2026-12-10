@@ -213,6 +213,10 @@ include(":net-mode")
 // framed transport. Default plaintext path stays unchanged; no runtime dependency added.
 include(":net-tls")
 
+// Unauthenticated UDP room announcements for LAN discovery: a versioned datagram codec,
+// a beacon and a bounded listener. Advertises host/port only, never secrets or world state.
+include(":net-discovery")
+
 // Deterministic client-side prediction and reconciliation for the generic host-authoritative
 // world: bounded input history, replay, error metrics and a socket-free simulation demo.
 include(":net-prediction")
