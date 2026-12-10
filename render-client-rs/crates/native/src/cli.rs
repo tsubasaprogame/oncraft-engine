@@ -121,6 +121,9 @@ pub struct Args {
     pub demo: bool,
     /// Race demo input: W/S throttle, A/D steer, Space handbrake, R reset.
     pub race: bool,
+    /// Network demo input: the same vehicle keys, sent as `SET_VEHICLE_INPUT` while rendering
+    /// any entity/camera snapshot. Does not assume race-only snapshot fields.
+    pub net_input: bool,
     /// Не показывать окно (нужно автоматическому smoke-прогону).
     pub hidden: bool,
     /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
@@ -162,6 +165,7 @@ impl Default for Args {
             audio_dir: None,
             demo: false,
             race: false,
+            net_input: false,
             hidden: false,
             scene: None,
             camera_yaw: None,
@@ -219,6 +223,7 @@ Window (winit + wgpu):
   --adapter <NAME>         auto or warp; warp is the DX12 software adapter
   --demo                   render an embedded snapshot without a bridge
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
+  --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --scene <FILE>           snapshot JSON for --demo
   --camera-yaw <RAD>       initial camera yaw in radians
   --camera-distance <N>    initial camera distance (30 = zoom 1)
@@ -303,6 +308,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--demo" => parsed.demo = true,
             "--race" => parsed.race = true,
+            "--net-input" => parsed.net_input = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
             "--camera-yaw" => {
                 parsed.camera_yaw = Some(parse_finite_float(&mut iter, &flag)?);
@@ -349,6 +355,23 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         return Err(CliError::Conflict(
             "--race cannot be combined with --demo".to_string(),
         ));
+    }
+    if parsed.net_input {
+        if parsed.race {
+            return Err(CliError::Conflict(
+                "--net-input cannot be combined with --race".to_string(),
+            ));
+        }
+        if parsed.demo {
+            return Err(CliError::Conflict(
+                "--net-input needs a live bridge; --demo is offline".to_string(),
+            ));
+        }
+        if parsed.snapshot.is_some() {
+            return Err(CliError::Conflict(
+                "--net-input needs a live bridge; --snapshot replays a file".to_string(),
+            ));
+        }
     }
 
     if parsed.window {
@@ -401,6 +424,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (!parsed.audio, "--no-audio"),
             (parsed.demo, "--demo"),
             (parsed.hidden, "--hidden"),
+            (parsed.net_input, "--net-input"),
             (parsed.benchmark_seconds.is_some(), "--benchmark-seconds"),
             (
                 parsed.benchmark_warmup_seconds.is_some(),
@@ -516,6 +540,7 @@ mod tests {
         assert!(args.frames.is_none());
         assert_eq!(ProtocolMode::Json, args.protocol);
         assert!(!args.race);
+        assert!(!args.net_input);
     }
 
     #[test]
@@ -529,6 +554,25 @@ mod tests {
             vec!["--race", "--demo"],
             vec!["--window", "--race", "--demo"],
             vec!["--race", "--snapshot", "in.json"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must conflict"
+            );
+        }
+    }
+
+    #[test]
+    fn net_input_parses_for_a_window_and_conflicts_with_race_and_offline_sources() {
+        let window = run_args(&["--window", "--net-input"]);
+        assert!(window.net_input);
+        assert!(!window.race);
+
+        for items in [
+            vec!["--net-input"],
+            vec!["--window", "--net-input", "--race"],
+            vec!["--window", "--net-input", "--demo"],
+            vec!["--net-input", "--snapshot", "in.json"],
         ] {
             assert!(
                 matches!(parse_args(&items), Err(CliError::Conflict(_))),

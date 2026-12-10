@@ -370,6 +370,12 @@ function New-ClientArguments {
     if ($Race) {
         $clientArgs += '--race'
     }
+    if ($NetRender -and -not $Headless) {
+        # The network demo is playable: the normal window owns the vehicle input keys and
+        # sends SET_VEHICLE_INPUT over the existing render TCP transport. The headless smoke
+        # client stays read-only, so the smoke assertions remain deterministic.
+        $clientArgs += '--net-input'
+    }
     if (-not $Headless) {
         if (-not [string]::IsNullOrWhiteSpace($Adapter)) {
             $clientArgs += @('--adapter', $Adapter)
@@ -439,7 +445,8 @@ try {
     if ($NetRender) {
         # Keep the demo alive until the launcher stops it: a bounded --smoke host can
         # exit during a cold native build, before the smoke client ever connects.
-        $bridgeExtra = "-PnetRenderPort=$Port"
+        # --net-input makes the local client follow native input instead of the script.
+        $bridgeExtra = "-PnetRenderPort=$Port -PnetRenderInput=true"
     }
     else {
         $bridgeExtra = "-Doncraft.render.port=$Port"

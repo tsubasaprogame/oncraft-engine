@@ -4,7 +4,10 @@ import org.junit.jupiter.api.Test
 import org.oncraft.net.NetCommand
 import org.oncraft.net.mode.NetworkClient
 import org.oncraft.net.mode.NetworkHost
+import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RenderCameraMode
+import org.oncraft.render.api.RenderCommand
+import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderJson
 import org.oncraft.render.api.RenderSnapshot
 import java.io.BufferedReader
@@ -13,6 +16,7 @@ import java.net.Socket
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NetRenderIntegrationTest {
@@ -126,6 +130,176 @@ class NetRenderIntegrationTest {
         } finally {
             bridge.close()
             host.close()
+        }
+    }
+
+    @Test
+    fun `render vehicle input moves the host player and snapshots reflect it`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val bridge = NetRenderBridge(port = 0)
+        val client = NetworkClient.connect("player-1", host.port).getOrThrow()
+        try {
+            bridge.start()
+            assertTrue(
+                await(5_000L) {
+                    client.poll()
+                    host.poll()
+                    client.ready && host.readyPlayerIds == listOf("player-1")
+                },
+                "handshake did not complete",
+            )
+
+            Socket("127.0.0.1", bridge.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(
+                    InputStreamReader(socket.getInputStream(), Charsets.UTF_8),
+                )
+
+                // A burst of native commands between two host ticks must coalesce; the last
+                // values win and exactly one network input frame is sent per tick.
+                sendCommand(socket, vehicleCommand("c1", throttle = 0.3, steer = 0.1))
+                sendCommand(socket, vehicleCommand("c2", throttle = 0.7, steer = 0.5))
+                sendCommand(socket, vehicleCommand("c3", throttle = 1.0, steer = 1.0))
+                repeat(3) { assertTrue(readAck(reader).accepted) }
+                assertTrue(
+                    await(5_000L) { bridge.latestInput()?.throttle == 1.0 },
+                    "latest coalesced command did not reach the bridge",
+                )
+
+                var lastTick = 0L
+                repeat(12) {
+                    val input = assertNotNull(bridge.latestInput())
+                    client.sendInput(input.commands()).getOrThrow()
+                    assertTrue(
+                        await(5_000L) {
+                            host.poll()
+                            host.pendingInputCount >= 1
+                        },
+                        "coalesced input did not arrive",
+                    )
+                    val report = host.tick().getOrThrow()
+                    assertTrue(
+                        await(5_000L) {
+                            client.poll()
+                            client.latestSnapshot?.tick == report.tick
+                        },
+                        "snapshot tick ${report.tick} did not reach the client",
+                    )
+                    val render = assertNotNull(
+                        NetRenderMapper.map(
+                            NetWorldStateCodec.parse(assertNotNull(client.latestSnapshot)),
+                            client.playerId,
+                        ),
+                    )
+                    bridge.publish(render)
+                    lastTick = report.tick
+                }
+
+                val snapshot = readSnapshot(reader, lastTick)
+                val entity = assertNotNull(snapshot.entities.singleOrNull())
+                assertTrue(
+                    entity.position.x > 0.0,
+                    "thrust must move the player: ${entity.position}",
+                )
+                assertTrue(
+                    entity.rotation.y < Math.PI / 2.0,
+                    "steer must change the heading: ${entity.rotation}",
+                )
+                assertEquals(
+                    entity.id,
+                    assertNotNull(snapshot.camera).targetId,
+                )
+            }
+        } finally {
+            client.close()
+            bridge.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `invalid or unsupported render commands do not mutate the host world`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val bridge = NetRenderBridge(port = 0)
+        val client = NetworkClient.connect("player-1", host.port).getOrThrow()
+        try {
+            bridge.start()
+            assertTrue(
+                await(5_000L) {
+                    client.poll()
+                    host.poll()
+                    client.ready && host.readyPlayerIds == listOf("player-1")
+                },
+                "handshake did not complete",
+            )
+
+            Socket("127.0.0.1", bridge.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(
+                    InputStreamReader(socket.getInputStream(), Charsets.UTF_8),
+                )
+                sendCommand(
+                    socket,
+                    vehicleCommand("bad-schema", throttle = 1.0).copy(schemaVersion = 2),
+                )
+                sendCommand(
+                    socket,
+                    RenderCommand(commandId = "unsupported", kind = RenderCommandKind.START_TURN),
+                )
+
+                val invalid = readAck(reader)
+                assertEquals(false, invalid.accepted)
+                assertEquals(NetRenderInput.INCOMPATIBLE_SCHEMA_CODE, invalid.code)
+                val unsupported = readAck(reader)
+                assertEquals(false, unsupported.accepted)
+                assertEquals(NetRenderBridge.READ_ONLY_CODE, unsupported.code)
+                assertNull(bridge.latestInput())
+
+                repeat(12) {
+                    host.poll()
+                    host.tick().getOrThrow()
+                    client.poll()
+                }
+                val player = host.worldSnapshot().players.single()
+                assertEquals(0.0, player.x)
+                assertEquals(0.0, player.y)
+                assertEquals(0.0, player.heading)
+                assertNull(bridge.latestInput())
+            }
+        } finally {
+            client.close()
+            bridge.close()
+            host.close()
+        }
+    }
+
+    private fun vehicleCommand(
+        id: String,
+        throttle: Double = 0.0,
+        steer: Double = 0.0,
+        brake: Double = 0.0,
+        handbrake: Boolean = false,
+    ): RenderCommand = RenderCommand(
+        commandId = id,
+        kind = RenderCommandKind.SET_VEHICLE_INPUT,
+        throttle = throttle,
+        steer = steer,
+        brake = brake,
+        handbrake = handbrake,
+    )
+
+    private fun sendCommand(socket: Socket, command: RenderCommand) {
+        socket.getOutputStream().write("${RenderJson.encode(command)}\n".toByteArray(Charsets.UTF_8))
+        socket.getOutputStream().flush()
+    }
+
+    private fun readAck(reader: BufferedReader): CommandAck {
+        while (true) {
+            val line = reader.readLine() ?: error("server closed before a CommandAck")
+            when (val message = RenderJson.decodeServerMessage(line)) {
+                is CommandAck -> return message
+                else -> Unit
+            }
         }
     }
 

@@ -10,19 +10,20 @@ import org.oncraft.render.bridge.RenderTcpServer
  * Thin owner of the existing [RenderTcpServer].
  *
  * The server runs the JSON Lines schema-v1 transport in single-client mode. Socket I/O lives on
- * the server's daemon threads; [publish] is called only from the demo caller loop, so snapshot
- * mapping and simulation never run on a socket thread.
+ * the server's daemon threads; [publish] and [latestInput] are called only from the demo caller
+ * loop, so snapshot mapping and simulation never run on a socket thread.
  *
- * The network demo is read-only: client render commands are acknowledged as rejected instead of
- * being forwarded into the host-authoritative simulation.
+ * Client render commands other than `SET_VEHICLE_INPUT` are acknowledged as rejected. Vehicle
+ * input is validated by [NetRenderInput] and coalesced into at most one network input frame per
+ * host tick; the demo loop owns the pacing and forwards that frame through [NetworkClient].
  */
 class NetRenderBridge(
     port: Int,
-    private val onCommand: (RenderCommand) -> CommandAck = ::rejectCommand,
 ) : AutoCloseable {
+    private val input = NetRenderInput()
     private val server = RenderTcpServer(
         port = port,
-        onCommand = onCommand,
+        onCommand = input::handle,
         disconnectedAckRetention = 64,
         deltaEnabled = false,
         protocolMode = RenderProtocolMode.JSON,
@@ -40,6 +41,12 @@ class NetRenderBridge(
         server.publish(snapshot)
     }
 
+    /**
+     * Latest vehicle intent received from the native render client, or `null` while no input has
+     * arrived. The caller should send these commands at most once per host tick.
+     */
+    fun latestInput(): NetVehicleInput? = input.latest()
+
     override fun close() {
         server.close()
     }
@@ -51,7 +58,7 @@ class NetRenderBridge(
             commandId = command.commandId,
             accepted = false,
             code = READ_ONLY_CODE,
-            message = "The network render demo only visualises host snapshots",
+            message = "The network render demo only accepts SET_VEHICLE_INPUT commands",
         )
     }
 }

@@ -60,7 +60,7 @@ const RECONNECT_DELAY: Duration = Duration::from_millis(500);
 /// Верхняя граница интервала кадра. Vsync всё равно ограничит презентацию,
 /// но таймер не даёт циклу крутиться без сна при скрытом окне.
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
-/// Race heartbeat: 15 Hz keeps input alive without flooding the command queue.
+/// Vehicle-input heartbeat: 15 Hz keeps input alive without flooding the command queue.
 const RACE_HEARTBEAT: Duration = Duration::from_millis(66);
 
 /// Параметры окна и рендерера.
@@ -79,6 +79,9 @@ pub struct WindowOptions {
     pub demo: Option<SnapshotState>,
     /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
     pub race: bool,
+    /// Network render input layout: the same vehicle keys, but for any entity/camera snapshot
+    /// served by the network demo. Never assumes race-only snapshot fields.
+    pub net_input: bool,
     /// Начальные параметры камеры для сравнимых с эталоном кадров.
     pub camera_yaw: Option<f32>,
     pub camera_distance: Option<f32>,
@@ -100,6 +103,7 @@ impl Default for WindowOptions {
             exit_after: None,
             demo: None,
             race: false,
+            net_input: false,
             camera_yaw: None,
             camera_distance: None,
             hidden: false,
@@ -277,6 +281,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         exit_after: args.connect_seconds.map(Duration::from_secs),
         demo,
         race: args.race,
+        net_input: args.net_input,
         camera_yaw: args.camera_yaw,
         camera_distance: args.camera_distance,
         hidden: args.hidden,
@@ -497,6 +502,13 @@ impl WindowApp {
         self.client.as_ref().is_some_and(|client| !client.closed())
     }
 
+    /// True when W/S/A/D/Space/R drive `SET_VEHICLE_INPUT`. Race mode adds race-snapshot
+    /// assumptions elsewhere; net-input only needs the generic render transport and works with
+    /// any entity/camera snapshot.
+    fn vehicle_input_enabled(&self) -> bool {
+        self.options.race || self.options.net_input
+    }
+
     /// Подключиться или переподключиться, не блокируя кадр дольше таймаута.
     ///
     /// `connect_timeout` — три секунды на loopback; при отказе окно
@@ -664,7 +676,7 @@ impl WindowApp {
     /// Send the current vehicle input. `force` bypasses the heartbeat window,
     /// so a key change or reset is not delayed by up to one heartbeat period.
     fn send_race_input(&mut self, force: bool) {
-        if !self.options.race || self.demo.is_some() || !self.connected() {
+        if !self.vehicle_input_enabled() || self.demo.is_some() || !self.connected() {
             return;
         }
         if !force
@@ -698,7 +710,7 @@ impl WindowApp {
     }
 
     fn poll_race_input(&mut self) {
-        if self.options.race && self.demo.is_none() {
+        if self.vehicle_input_enabled() && self.demo.is_none() {
             self.send_race_input(false);
         }
     }
@@ -1283,7 +1295,7 @@ impl ApplicationHandler for WindowApp {
                 }
                 let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if self.options.race {
+                    if self.vehicle_input_enabled() {
                         if let Some(key) = key_from_code(code) {
                             if RaceKeyState::is_race_key(key) {
                                 self.handle_race_key(key, pressed);
@@ -1434,8 +1446,19 @@ mod tests {
         assert!(!options.renderer.force_fallback_adapter);
         assert!(options.demo.is_none());
         assert!(!options.race);
+        assert!(!options.net_input);
         assert!(!options.hidden);
         assert!(options.exit_after.is_none());
+    }
+
+    #[test]
+    fn net_input_options_are_independent_of_race_mode() {
+        let options = WindowOptions {
+            net_input: true,
+            ..WindowOptions::default()
+        };
+        assert!(options.net_input);
+        assert!(!options.race, "net-input must not enable race assumptions");
     }
 
     #[test]

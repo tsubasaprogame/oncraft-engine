@@ -176,7 +176,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   render TCP transport, and runs host + local client + optional bots in one
   process. Launch: `.\play-net-render.bat`; smoke:
   `.\play-net-render.bat -SmokeTest` (`system=net-demo`, `entities`, `CHASE`).
-  The native render client is read-only in this mode.
+  The native window is playable: W/S throttle, A/D steer, Space handbrake and R
+  reset are sent as `SET_VEHICLE_INPUT` over render TCP and mapped to generic
+  `thrust`/`turn`/`brake` `NetCommand`s with bounded coalescing. Headless smoke
+  stays read-only.
 
 ### AI runtime
 
@@ -207,7 +210,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
 | `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
 | `net-mode` | Loopback TCP host-authoritative network mode and deterministic headless demo |
-| `net-render-demo` | Visible network mode: world snapshots to render snapshots, render TCP, native client |
+| `net-render-demo` | Playable network mode: snapshots to render snapshots, render TCP, native input |
 | `ai-core` | Provider-neutral AI runtime, conversations, tools, orchestration and offline fallback |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
