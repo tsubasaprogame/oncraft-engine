@@ -82,8 +82,6 @@ OnCraft — детерминированное игровое ядро и игр
 .\gradlew.bat :app:run
 ```
 
-`demo.bat` относится к старому demo-лаунчеру и не является основным entry point.
-
 ### Native wgpu-клиент
 
 ```powershell
