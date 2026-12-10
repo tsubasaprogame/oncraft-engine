@@ -175,8 +175,11 @@ other platforms must build their own artifact on that platform; the DLL is not
 portable across operating systems.
 
 Rust/cargo is a build prerequisite for the default audio codec set, the same
-toolchain used by `render-client-rs`. Environments without Rust must pass
-`-Poncraft.audio.native.skip=true` and lose MP3/FLAC playback, never crash.
+toolchain used by `render-client-rs`. A C compiler is also required because
+`minimp3-sys` compiles the bundled minimp3 C sources through the `cc` crate
+(MSVC build tools on Windows, the usual system compiler on Linux/macOS).
+Environments without Rust must pass `-Poncraft.audio.native.skip=true` and lose
+MP3/FLAC playback, never crash.
 
 ## Optional LGPL module
 

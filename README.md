@@ -77,7 +77,7 @@ OnCraft — детерминированное игровое ядро и игр
 - JDK 17+.
 - Gradle wrapper из репозитория (Gradle 8.13+).
 - Windows x86-64 для Jolt и OpenAL native-библиотек; остальная JVM-часть кроссплатформенна.
-- Rust toolchain (`cargo`) для `render-client-rs` и для permissive MP3/FLAC cdylib (`:audio-openal:buildNativeAudioCodecs`). Без Rust передайте `-Poncraft.audio.native.skip=true`: WAV/OGG останутся, MP3/FLAC станут unsupported без crash.
+- Rust toolchain (`cargo`) и C-компилятор (MSVC build tools на Windows) для `render-client-rs` и permissive MP3/FLAC cdylib (`:audio-openal:buildNativeAudioCodecs`; `minimp3-sys` собирает C-исходники через `cc`). Без Rust передайте `-Poncraft.audio.native.skip=true`: WAV/OGG останутся, MP3/FLAC станут unsupported без crash.
 - Node.js LTS — только для web HUD (`ui-web/`).
 
 ## Быстрый старт

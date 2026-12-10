@@ -79,7 +79,8 @@ that links minimp3-sys 0.6.x (MIT, raw bindings), claxon 0.4.x (Apache-2.0),
 jni 0.21.x (MIT OR Apache-2.0) and test-only flacenc 0.5.x (Apache-2.0). The
 Gradle `:audio-openal:buildNativeAudioCodecs` task builds the cdylib and
 packages it as a JVM resource; the binary is generated, not checked in.
-Rust/cargo is a build prerequisite for the default codec set.
+Rust/cargo and a C compiler (for minimp3-sys/`cc`) are build prerequisites for
+the default codec set.
 
 ## Gates
 
