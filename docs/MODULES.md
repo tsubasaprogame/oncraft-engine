@@ -1,12 +1,13 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 71 уникальный Gradle-модуль. Ниже они сгруппированы по назначению; это не утверждение, что каждый модуль зависит от всех остальных в своей группе.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 91 уникальный Gradle-модуль. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
 
 ## Инфраструктура
 
 | Модуль | Назначение |
 |---|---|
 | `:core` | `Result`, ошибки, JSON/общие утилиты, `AssetRef`, настройки и архитектурные проверки |
+| `:engine-core` | Plugin v2: descriptors, typed `ServiceKey`, plugin groups, phases, неизменяемый `Schedule` и диагностика |
 | `:i18n` | Локализация и ресурсы сообщений |
 | `:event-model` | Типы игровых событий и фабрики |
 | `:event-engine` | Синхронный `InMemoryEventBus`, EventStore и подписки |
@@ -14,12 +15,33 @@
 | `:formula` | Разбор и вычисление формул |
 | `:content-validator` | Проверки ссылок, графов Activity, placeholders, mechanics и аудио |
 
-## Физика
+## Детерминированные жанровые фундаменты
 
 | Модуль | Назначение |
 |---|---|
 | `:physics` | Детерминированная 2D-физика на JVM: формы, контакты, CCD, broadphase и cross-machine determinism-тесты |
-| `:physics-jolt` | Opt-in 3D-бэкенд Jolt Physics: тела, формы, слои, CCD, raycast, контакты и fixed-step accumulator |
+| `:physics-jolt` | Opt-in 3D-бэкенд Jolt: тела, формы, слои, CCD, raycast, контакты, fixed-step accumulator и колёсные машины |
+| `:ecs-core` | Entity/component world с generation-checked `EntityId`, typed `ComponentKey`, стабильными запросами, deferred commands и ECS plugin |
+| `:ecs-save` | Versioned JSON v1 snapshot/restore ECS: typed component codecs, exact index/generation, free slots |
+| `:pathfinding` | Grid/hex/graph A* и Dijkstra, flow fields, supercover smoothing, search budgets |
+| `:procgen` | SplitMix64 streams, `seedOf`/`fork`, seeded shuffle/sample, weighted tables и dungeon generator |
+| `:behavior-tree` | Tick-based behavior trees: sequence/selector/parallel, decorators, typed blackboard, trace |
+| `:steering` | Локальное движение: seek/flee/arrive/pursue/evade, boids, obstacle avoidance, path following |
+| `:turn-scheduler` | Turn/round scheduler: initiative, фазы, action points, timed effects, skip/delay/stun, event log |
+| `:card-core` | Карты, зоны, seeded shuffle/draw/reshuffle, visibility и события |
+| `:input-actions` | Device-agnostic controls, action map, контексты/приоритеты, dead zones, buffering и chords |
+| `:race-rules` | Чистые tick-правила гонки: countdown, круги, лучший круг, standings и waypoint AI |
+
+Все модули этой группы не используют wall clock, `Random.Default` или hash-order в детерминированных путях. Platform/UI/network-адаптеры подключаются отдельно.
+
+## AI
+
+| Модуль | Назначение |
+|---|---|
+| `:ai-core` | Provider-neutral `AiRuntime`, conversations, tool definitions/registry, orchestrator и deterministic offline fallback |
+| `:ai-openai` | OpenAI-compatible Chat Completions adapter: tools, SSE streaming, timeouts, bounded body и redacted errors |
+
+`:ai-core` не содержит HTTP-клиента и модели. `:ai-openai` использует JDK `HttpClient`; тесты работают только с loopback HTTP server.
 
 ## Модели данных
 
@@ -47,8 +69,9 @@
 | `:social-model` | Социальные действия, эффекты, риски и конфиги |
 | `:market-model` | Рынки и предложения |
 | `:replay-model` | Autosave, snapshots, command log и replay contracts |
-| `:scene-model` | Versioned scene document (v1), atomic loader/saver, reflection-дескрипторы и deterministic prefabs (`ScenePrefab` v1 + instantiator) |
-| `:minigame-model` | Контракт мини-игр и их реализации без зависимости от Activity/UI |
+| `:save-model` | `GameSave` v1, секции, atomic save service и version checks |
+| `:scene-model` | Versioned scene document v1, atomic loader/saver, reflection-дескрипторы и deterministic prefabs |
+| `:minigame-model` | Контракт мини-игр без зависимости от Activity/UI |
 
 ## Движки предметной области
 
@@ -58,7 +81,7 @@
 | `:blueprint-engine` | Спавн по blueprints, loot и asset defaults |
 | `:galaxy-engine` | Маршруты, прыжки, топливо и состояние галактики |
 | `:player-engine` | Изменение и восстановление `PlayerState` |
-| `:multiplayer-engine` | Offline-заглушка multiplayer; сетевой игры нет |
+| `:multiplayer-engine` | Offline-заглушка multiplayer; реальный сетевой режим живёт в `:net-mode` |
 | `:dialogue-engine` | Dialogue sessions, условия и реестр диалогов |
 | `:world-engine` | Persistent instances, LOD, агрегатная симуляция и NPC world logic |
 | `:reputation-engine` | Правила изменения и затухания репутации |
@@ -72,7 +95,7 @@
 
 | Модуль | Назначение |
 |---|---|
-| `:app` | Минимальный entry point, регистрация save-секций и прикладные адаптеры |
+| `:app` | Минимальный entry point, регистрация save-секций и прикладные адаптеры; не игровой CLI |
 | `:session-api` | `FlightSession`, `WorldPhase`, `SessionConstants`, quest/session contracts |
 | `:slices-core` | `AppConfig`, CoreSlices, EventBus, WorldClock, RNG и TickConfig |
 | `:slices-content` | 16 источников JSON/player content |
@@ -96,38 +119,64 @@ Core → Content → Registry → Domain → Player → Session → Root
 | `:primitive-catalog` | Модель и тесты каталога примитивов |
 | `:primitive-catalog-ksp` | KSP-процессор каталога |
 
+## Контент, ассеты и анимация
+
+| Модуль | Назначение |
+|---|---|
+| `:asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
+| `:animation-core` | Детерминированная CPU-анимация: скелеты, клипы, blending, FSM |
+| `:animation-format` | Versioned JSON v1 для скелетов и клипов |
+| `:scene-model` | SceneDocument v1 и prefabs (см. также модели данных) |
+
+Rust-часть OCPK reader/registry и GPU residency живёт в `render-client-rs/crates/render-assets`; `:asset-pipeline` отвечает за cook/import на JVM.
+
 ## UI, аудио и внешний рендер
 
 | Модуль | Назначение |
 |---|---|
 | `:ui-desktop` | Compose Desktop, экраны игры, sandbox/model editor и JVM/Compose UI tests |
+| `:editor` | Редактор сцен/контента и связанные JVM-инструменты |
 | `:audio-engine` | Нативно-независимый `AudioEngine`, backend contract, streams и playlists |
 | `:audio-openal` | OpenAL backend, audio thread, source pool и PCM-декодеры |
-| `:render-api` | Версионированные DTO и JSON Lines protocol primitives |
+| `:render-api` | Версионированные DTO, `RenderSnapshot`/`RenderCommand` и JSON Lines primitives |
+| `:render-protocol-v2` | Opt-in binary envelope/frame codec schema v2 |
+| `:render-snapshot-client` | JVM-клиент снапшотов для тестов и инструментов |
+| `:demo-bot` | Детерминированный бот для demo/нагрузочных сценариев |
 | `:render-bridge` | Headless GameLoop, command gate, snapshot mapper и loopback TCP server |
 | `:render-lwjgl` | Отдельный GLFW/OpenGL-клиент, interpolation, камера и benchmark |
-| `:race-demo` | Запускаемая Jolt-симуляция гонки и публикация render snapshot для нативного клиента |
-| `:race-rules` | Чистые tick-правила гонки: countdown, круги, лучший круг, standings и waypoint AI |
+| `:race-demo` | Запускаемая Jolt-симуляция гонки и публикация render snapshot |
 | `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
-| `:packaging` | Детерминированный переносимый Windows-архив race demo: layout, manifest и тесты без GPU |
+| `:packaging` | Детерминированный переносимый Windows-архив race demo |
 
-Render TCP не относится к `:multiplayer-engine`: это локальный транспорт между ядром и визуальным клиентом.
+Rust/wgpu-клиент и его crates (`wgpu-renderer`, `native`, `render-assets`, `render-report`, scene preview) не являются Gradle-модулями; они собираются через `cargo` из `render-client-rs/`.
+
+`render-schema/` — каталог protobuf/codegen-артефактов, а не Gradle-модуль.
+
+## Сеть
+
+| Модуль | Назначение |
+|---|---|
+| `:net-protocol` | Transport-agnostic schema v1: envelopes, hello/welcome, input, snapshots, acks и checksums |
+| `:net-mode` | Loopback TCP host-authoritative режим, framed transport, deterministic generic world и headless demo |
+| `:net-render-demo` | Мост `WorldSnapshot` → `RenderSnapshot`, render TCP server, solo host/client и native input |
+
+`net-render-demo` — демонстрационный слой, а не замена игровому сетевому циклу. TCP-мост рендера и сетевой транспорт — разные протоколы.
 
 ## Направление зависимостей
 
 ```text
 core / models
       ↓
-engines / content-validator
+engines / content-validator / жанровые фундаменты
       ↓
 slices / session-api
       ↓
-app / render-bridge / ui-desktop
+app / render-bridge / ui-desktop / net-mode
       ↓
-render-lwjgl (клиент внешнего процесса)
+render-lwjgl / render-client-rs (внешние клиенты)
 ```
 
-Фактические зависимости каждого модуля нужно смотреть в его `build.gradle.kts`. Доменные модели и engines не должны зависеть от `ui-desktop`, `render-lwjgl` или `audio-openal`.
+Фактические зависимости каждого модуля нужно смотреть в его `build.gradle.kts`. Доменные модели, engines и жанровые фундаменты не должны зависеть от `ui-desktop`, `render-lwjgl`, `audio-openal` или Rust-крейтов.
 
 ## Удалённые модули
 

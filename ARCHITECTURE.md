@@ -14,13 +14,17 @@ CoreSlices ───────────────────────
                                         ▼
                               PlayerSlices ──► SessionSlices
                                                     │
-                         ┌──────────────────────────┴──────────────────────────┐
-                         ▼                                                     ▼
-                  :session-api                                      :render-bridge
-                         │                                                     │
-                  :ui-desktop                                     JSON Lines / loopback TCP
-                                                                             │
-                                                                      :render-lwjgl
+                         +----------------------------+----------------------------+
+                         |                            |                            |
+                  :session-api              :render-bridge          :net-mode / :net-render-demo
+                         |                            |                            |
+                  :ui-desktop          JSON v1 / binary v2                 loopback TCP
+                                                      |
+                                     +----------------+----------------+
+                                     |                                 |
+                              :render-lwjgl                 render-client-rs (wgpu)
+                                                                         |
+                                                                oncraft-native.exe
 ```
 
 Основные правила:
@@ -110,6 +114,73 @@ Writer использует блокирующую очередь вместо �
 Очередь pending-команд сервера ограничена 1024 элементами. При переполнении новая команда отклоняется с `COMMAND_QUEUE_FULL`. Клиент ограничивает собственный список неподтверждённых команд; вытесненная команда завершается локальным отказом `COMMAND_QUEUE_OVERFLOW`, а не остаётся «вечно отправленной». При формировании снапшота durability модуля читается один раз на снапшот и используется согласованно для состояния слотов и оружия.
 
 Это локальный транспорт ядро ↔ визуальный клиент, **не** сетевой multiplayer. Подробная приёмка — [docs/render-acceptance.md](docs/render-acceptance.md).
+
+### 4.1 Rust/wgpu-клиент
+
+`render-client-rs` — отдельный Cargo workspace, который подключается к тому же loopback TCP и не разделяет доменные типы с Kotlin:
+
+| Crate | Роль |
+|---|---|
+| `wgpu-renderer` | Render graph, PBR, CSM, HDR, terrain, vegetation, water, sky, particles, TAA, GPU skinning, motion vectors |
+| `native` | `oncraft-native.exe`: wgpu window, snapshot interpolation, input и CLI |
+| `render-assets` | OCPK reader/registry, GPU residency, leases, hot reload |
+| `render-report` | Headless acceptance report и same-adapter golden frames |
+
+Правила:
+
+- JSON v1 остаётся базовым контрактом; binary v2 — opt-in и не заменяет v1.
+- GPU-вызовы выполняет только поток, владеющий device/queue; Compose↔wgpu interop не добавлять.
+- Skinned-сущности идут additive-каналом; skinned depth prepass и velocity используют общие depth/velocity targets.
+- Golden frames сравниваются только на одном адаптере; кросс-адаптерный CI-гейт не используется.
+- GPU-пробы (`--ignored --nocapture`) требуют реального адаптера и не входят в обычный CI.
+
+### 4.2 Сетевой режим
+
+Сетевой режим не использует render TCP как игровой транспорт:
+
+```text
+:net-protocol (schema v1) ──► :net-mode (loopback TCP, host-authoritative)
+                                      │
+                                      ▼
+                         :net-render-demo (WorldSnapshot → RenderSnapshot)
+                                      │
+                                      ▼
+                           :render-bridge / native client
+```
+
+- `:net-mode` применяет input в стабильном порядке player/sequence и рассылает канонические snapshots.
+- `:net-render-demo` — demo-слой; native-окно read-only для мира, кроме `SET_VEHICLE_INPUT`, который маппится в `thrust`/`turn`/`brake`.
+- Нет prediction/reconciliation, rollback, interpolation, NAT traversal, auth и dedicated server.
+
+### 4.3 Жанрово-нейтральные фундаменты
+
+Эти модули не входят в bootstrap и не зависят от UI/рендера:
+
+- `:ecs-core` — entity/component world с generation и deferred commands;
+- `:pathfinding` — grid/hex/graph A*, flow fields;
+- `:procgen` — SplitMix64, seeded collections/tables, dungeon generator;
+- `:behavior-tree`, `:steering` — NPC decision/movement;
+- `:turn-scheduler`, `:card-core` — turn-based/card genres;
+- `:input-actions` — абстрактный ввод и контексты;
+- `:race-rules` — чистые правила гонки.
+
+Общее правило: детерминизм, отсутствие wall clock/RNG/hash-order, отсутствие платформенных зависимостей.
+
+### 4.4 AI runtime
+
+`:ai-core` задаёт provider-neutral `AiRuntime`, conversations, tool definitions/registry и orchestrator. `:ai-openai` реализует Chat Completions через JDK `HttpClient`, включая SSE streaming и tools. Модели, ключи и реальная сеть в тесты не входят; offline fallback остаётся обязательным.
+
+### 4.5 ECS persistence
+
+`:ecs-save` — отдельный versioned JSON v1 snapshot/restore для `:ecs-core`:
+
+- `ComponentCodec<T>` и неизменяемый `EcsCodecRegistry`;
+- exact entity index/generation, empty entities и free slots;
+- deterministic field/key/entry order; `save → load → save` даёт идентичный JSON;
+- unknown component policy (`FAIL` по умолчанию, `SKIP` явно);
+- systems, schedules, command buffers и reserved spawn ids не сериализуются.
+
+Это не замена `GameSave`: доменные секции сохраняются через `:save-model`, а ECS-мир — отдельным контрактом.
 
 ## 5. Сохранения и replay
 

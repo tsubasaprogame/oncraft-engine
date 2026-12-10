@@ -2,73 +2,126 @@
 
 ## С чего начать
 
-1. [README.md](../README.md) — возможности, запуск Compose UI и внешнего рендера.
-2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, потоки, render protocol, save/replay.
-3. [AGENTS.md](../AGENTS.md) — правила изменений и ключевые контракты.
-4. [MODULES.md](MODULES.md) — все 71 уникальный Gradle-модуль и их зависимости.
+1. [README.md](../README.md) — что уже есть, требования, быстрый старт и все лаунчеры.
+2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, render, network, ECS/AI и save/replay.
+3. [AGENTS.md](../AGENTS.md) — правила изменений, детерминизм и проверки.
+4. [MODULES.md](MODULES.md) — все Gradle-модули и их назначение.
 5. [AI_CONTEXT.md](../AI_CONTEXT.md) — краткий контекст для AI-агента.
 
 ## Действующие справочники
 
+### Ядро, ECS и жанровые фундаменты
+
 | Документ | Содержание |
 |---|---|
-| [QUESTS.md](QUESTS.md) | Текущая Activity/Step/Choice/Condition/Action-схема |
-| [ENGINE-PLUGINS.md](ENGINE-PLUGINS.md) | EnginePlugin v2: descriptors, typed services, plugin groups, diagnostics и детерминизм |
-| [ECS-CORE.md](ECS-CORE.md) | `:ecs-core`: детерминированные сущности, компоненты, запросы, команды, системы и plugin-интеграция |
-| [ECS-SAVE.md](ECS-SAVE.md) | `:ecs-save`: versioned JSON-снимки ECS-мира, typed component codecs, точное восстановление entity id/generation и детерминированный порядок |
-| [BEHAVIOR-TREE.md](BEHAVIOR-TREE.md) | `:behavior-tree`: детерминированные tick-based behavior trees, blackboard, running/reset/abort, диагностика и интеграция |
-| [TURN-SCHEDULER.md](TURN-SCHEDULER.md) | `:turn-scheduler`: детерминированные порядок ходов, раунды, фазы, action points, тайминги эффектов и событийный лог |
+| [ENGINE-PLUGINS.md](ENGINE-PLUGINS.md) | EnginePlugin v2: descriptors, typed services, groups, diagnostics |
+| [ECS-CORE.md](ECS-CORE.md) | Сущности, typed components, запросы, deferred commands, ECS plugin |
+| [ECS-SAVE.md](ECS-SAVE.md) | Versioned JSON v1 snapshot/restore ECS, codecs, exact id/generation |
+| [PATHFINDING.md](PATHFINDING.md) | Grid/hex/graph A*, Dijkstra, flow fields, smoothing, budgets |
+| [PROCGEN.md](PROCGEN.md) | SplitMix64 streams, seeded collections/tables, weighted rolls, dungeon generator |
+| [BEHAVIOR-TREE.md](BEHAVIOR-TREE.md) | Tick-based behavior trees, blackboard, running/reset/abort, trace |
+| [STEERING.md](STEERING.md) | Seek/arrive/pursue, boids, obstacle avoidance, path following, blending |
+| [TURN-SCHEDULER.md](TURN-SCHEDULER.md) | Инициатива, раунды, фазы, action points, timed effects, event log |
+| [CARD-CORE.md](CARD-CORE.md) | Card/deck/zone primitives, seeded shuffle/draw, visibility |
+| [INPUT-ACTIONS.md](INPUT-ACTIONS.md) | Device-agnostic controls, contexts, dead zones, buffering, chords |
+
+### AI
+
+| Документ | Содержание |
+|---|---|
+| [AI-CORE.md](AI-CORE.md) | Provider-neutral runtime, conversations, tools, orchestration, offline fallback |
+| [AI-OPENAI.md](AI-OPENAI.md) | OpenAI-compatible Chat Completions adapter, SSE streaming, errors |
+
+### Игровая логика и контент
+
+| Документ | Содержание |
+|---|---|
+| [QUESTS.md](QUESTS.md) | Activity/Step/Choice/Condition/Action-схема |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
-| [PROCGEN.md](PROCGEN.md) | `:procgen`: SplitMix64 streams, deterministic collections/tables, weighted rolls и dungeon generator |
-| [CARD-CORE.md](CARD-CORE.md) | `:card-core`: typed card/deck/zone primitives, seeded shuffle/draw/reshuffle, events и viewer-safe snapshots |
+| [NETWORK.md](NETWORK.md) | История и границы сетевой модели |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | GameSave v1, секции, version checks, replay-autosave |
-| [AI-CORE.md](AI-CORE.md) | `:ai-core`: provider-neutral AI runtime, tools, orchestration, offline fallback и adapter roadmap |
-| [PATHFINDING.md](PATHFINDING.md) | `:pathfinding`: детерминированный A*/Dijkstra для сеток, hex, взвешенных графов и flow fields |
-| [STEERING.md](STEERING.md) | `:steering`: детерминированные локальные силы (seek/arrive/pursue/wander, separation/alignment/cohesion, obstacle avoidance, path following), блендинг и fixed-step интеграция |
-| [INPUT-ACTIONS.md](INPUT-ACTIONS.md) | `:input-actions`: device-agnostic controls, action map, contexts/priority, dead zones, buffering, chords и tick-driven state |
-| [PHYSICS-JOLT.md](PHYSICS-JOLT.md) | Opt-in 3D-бэкенд Jolt: API, загрузка нативной библиотеки, детерминизм, жизненный цикл и ограничения |
-| [ASSET-PACK.md](ASSET-PACK.md) | Детерминированный cooked-пак OCPK v1: раскладка, Kotlin writer/reader, Rust reader/registry, handles, streaming, fixtures |
-| [CLI.md](CLI.md) | Почему CLI удалён и какие entry points существуют |
+| [SCENE_FORMAT.md](SCENE_FORMAT.md) | SceneDocument v1, atomic loader/saver и reflection-дескрипторы |
+| [PREFAB_FORMAT.md](PREFAB_FORMAT.md) | ScenePrefab v1 и deterministic instantiator |
+| [ASSET-PACK.md](ASSET-PACK.md) | OCPK v1: layout, Kotlin writer/reader, Rust reader/registry, handles, streaming |
+| [ANIMATION.md](ANIMATION.md) | Skeleton/clip conventions, FSM, units и JSON format |
 | [content/README.md](../content/README.md) | Каталоги контента, загрузка и валидация |
-| [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и датированные benchmark-результаты |
+
+### Физика и гонки
+
+| Документ | Содержание |
+|---|---|
+| [PHYSICS-JOLT.md](PHYSICS-JOLT.md) | Jolt backend: API, native library, determinism, lifecycle |
+| [RACE-PHYSICS.md](RACE-PHYSICS.md) | Машина, трасса, wheel controller и fixed-step race simulation |
+| [RACE-RULES.md](RACE-RULES.md) | Countdown, laps, best lap, standings, waypoint AI |
+| [RUNNING-RACE.md](RUNNING-RACE.md) | `play-race.bat`, `play-skinned.bat`, `play-forza.bat`, smoke и ограничения |
+| [FORZA-TELEMETRY.md](FORZA-TELEMETRY.md) | Forza Data Out, recorder, estimator и preset mapper |
+
+### Сеть
+
+| Документ | Содержание |
+|---|---|
+| [NETWORK-MODE.md](NETWORK-MODE.md) | Loopback TCP framing, host/client, deterministic world, demo и ограничения |
+| [NET-RENDER.md](NET-RENDER.md) | `WorldSnapshot` → `RenderSnapshot`, render TCP, solo-режим и native input |
+
+### Рендер
+
+| Документ | Содержание |
+|---|---|
+| [RUNNING-NATIVE.md](RUNNING-NATIVE.md) | `play-native.bat`, native wgpu client, backend/port/smoke |
+| [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и benchmark-результаты |
+| [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, vegetation, water, streaming, acceptance |
+| [RENDER-POST.md](RENDER-POST.md) | SSAO, bloom, HDR-проходы и ограничения post-цепочки |
+| [RENDER-PARTICLES.md](RENDER-PARTICLES.md) | Opt-in GPU-частицы, blending, depth fade |
+| [RENDER-TERRAIN.md](RENDER-TERRAIN.md) | Terrain chunks, LOD, camera-relative метры, кэш |
+| [RENDER-MOTION.md](RENDER-MOTION.md) | Depth prepass, PBR/skinned motion vectors, TAA-конвенции |
+| [RENDER-TAA.md](RENDER-TAA.md) | Camera-only TAA, history, neighborhood clamp, reset rules |
+| [PBR-BASELINE.md](PBR-BASELINE.md) | PBR baseline и сравнение |
+| [WORLD-UNITS.md](WORLD-UNITS.md) | Метры, f64-мир, camera-relative f32 и floating origin |
+| [SCENE_PREVIEW.md](SCENE_PREVIEW.md) | Headless scene preview CLI и persistent session protocol |
+| [render-backends.md](render-backends.md) | Backend choices и ограничения |
+| [render-backend-contract.md](render-backend-contract.md) | Контракт render backend |
+| [render-earth-import.md](render-earth-import.md) | Импорт Земли, GLB и ассеты |
+| [render-layered-sky.md](render-layered-sky.md) | Слои неба и атмосферы |
+
+### Инструменты и эксплуатация
+
+| Документ | Содержание |
+|---|---|
+| [CLI.md](CLI.md) | Почему игровой CLI удалён и какие entry points существуют |
+| [PERFORMANCE.md](PERFORMANCE.md) | Методика измерений и оптимизации |
+| [ASSET-LICENSES.md](ASSET-LICENSES.md) | Происхождение и лицензии ресурсов |
 | [PROJECT_DOCS.md](../PROJECT_DOCS.md) | Компактная карта документации |
 
-## Планирование и предметные дорожные карты
+## Планирование и дорожные карты
 
 Эти документы задают направление, но не заменяют проверку текущего кода.
 
 | Документ | Роль |
 |---|---|
-| [ENGINE-PROGRAM.md](ENGINE-PROGRAM.md) | Программа движка: Crysis/FlatOut 2/Morrowind/Space Rangers/Battlefield, workstreams и бюджеты |
-| [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, растительность, вода, стриминг и приёмочные сцены |
-| [RENDER-POST.md](RENDER-POST.md) | SSAO, bloom, порядок HDR-проходов и ограничения post-цепочки |
-| [RENDER-PARTICLES.md](RENDER-PARTICLES.md) | Opt-in GPU-частицы: данные, блендинг, depth-fade и порядок в графе |
-| [RENDER-TERRAIN.md](RENDER-TERRAIN.md) | GPU terrain, чанки, LOD, camera-relative метры и кэш |
-| [WORLD-UNITS.md](WORLD-UNITS.md) | Метры, f64-мир, camera-relative f32 и floating origin |
-| [ENGINE-REFERENCE-BEVY-GODOT.md](ENGINE-REFERENCE-BEVY-GODOT.md) | Референс уровня движка: Bevy/Godot → Kotlin + Rust, границы и дорожная карта |
+| [ENGINE-PROGRAM.md](ENGINE-PROGRAM.md) | Программа движка: workstreams и бюджеты |
+| [ENGINE-REFERENCE-BEVY-GODOT.md](ENGINE-REFERENCE-BEVY-GODOT.md) | Референс Bevy/Godot → Kotlin + Rust |
 | [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | Объём 1.0 и Playable Slice |
-| [ROADMAP.md](ROADMAP.md) | Общие приоритеты; датированные аудиты сохранены внутри |
-| [TD-REGISTRY.md](TD-REGISTRY.md) | Реестр технических задач и их статусов |
+| [ROADMAP.md](ROADMAP.md) | Общие приоритеты и датированные аудиты |
+| [TD-REGISTRY.md](TD-REGISTRY.md) | Реестр технических задач |
 | [WORK-BREAKDOWN.md](WORK-BREAKDOWN.md) | Фазы квестовой работы |
-| [COMBAT-ROADMAP.md](COMBAT-ROADMAP.md) | Боевая модель и дальнейшие шаги |
+| [COMBAT-ROADMAP.md](COMBAT-ROADMAP.md) | Боевая модель и следующие шаги |
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | Слоты, модули и лоадаут |
-| [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | Развитие Activity и narrative-инструментов |
+| [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | Activity и narrative-инструменты |
 | [LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md) | LOD, агрегатная симуляция и события мира |
 | [3D-ROADMAP.md](3D-ROADMAP.md) | Визуальные эффекты и развитие рендера |
-| [PROCEDURAL-SCENES.md](PROCEDURAL-SCENES.md) | Контракт взаимозаменяемых планет, интерьеров, NPC и seed-композиций |
-| [PROCEDURAL-SCENES-ROADMAP.md](PROCEDURAL-SCENES-ROADMAP.md) | Дорожная карта процедурных сцен; первый вертикальный срез — Земля |
-| [PERFORMANCE.md](PERFORMANCE.md) | Методика измерений и оптимизации |
+| [PROCEDURAL-SCENES.md](PROCEDURAL-SCENES.md) | Контракт процедурных планет/интерьеров/NPC |
+| [PROCEDURAL-SCENES-ROADMAP.md](PROCEDURAL-SCENES-ROADMAP.md) | Дорожная карта процедурных сцен |
 | [AI-QA-RESEARCH.md](AI-QA-RESEARCH.md) | Исследование автоматического QA |
-| [WORLD-BIBLE.md](WORLD-BIBLE.md) | Канон мира, расы, тон и ограничения сценариев |
+| [WORLD-BIBLE.md](WORLD-BIBLE.md) | Канон мира, расы, тон и ограничения |
 | [LESSONS.md](LESSONS.md) | Уроки прежних дефектов |
 | [HISTORY.md](HISTORY.md) | История проекта, не текущий план |
 
 ## Исследования и датированные материалы
 
-Следующие документы описывают состояние или решение на конкретную дату. Ссылки на удалённые QM/Mission/CLI, старые счётчики и прежние API внутри них — часть истории, а не руководство к текущему коду.
+Эти документы описывают состояние или решение на конкретную дату. Ссылки на удалённые QM/Mission/CLI, старые счётчики и прежние API внутри них — история, а не руководство к текущему коду.
 
 - [QUEST-PRIMITIVES-ANALYSIS.md](QUEST-PRIMITIVES-ANALYSIS.md) — анализ квестовых примитивов.
-- [TD-236-monaco-ai-world-editor-research.md](TD-236-monaco-ai-world-editor-research.md) — исследование Monaco, безопасного editor API и AI World Builder.
+- [TD-236-monaco-ai-world-editor-research.md](TD-236-monaco-ai-world-editor-research.md) — Monaco, безопасный editor API и AI World Builder.
 - [TD-235-npc-comm.md](TD-235-npc-comm.md) — дизайн NPC-связи.
 - [TD-200-chat-message-format.md](TD-200-chat-message-format.md) — формат игрового лога.
 - [REPORT-2026-10-19-chat.md](REPORT-2026-10-19-chat.md) — отчёт серии изменений чата.
@@ -92,10 +145,12 @@
 - **Slices bootstrap:** Core → Content → Registry → Domain → Player → Session → Root.
 - **FlightSession:** граница UI и системной сессии.
 - **Activity:** единственная актуальная система заданий; legacy Quest/Mission удалены.
-- **Render bridge:** версионированные DTO, headless GameLoop, loopback TCP и отдельный LWJGL-клиент.
-- **GameSave v1:** секционный save с проверкой версии; replay-autosave является отдельным форматом.
+- **Render bridge:** versioned DTO, headless GameLoop, loopback TCP; native wgpu и LWJGL — альтернативные клиенты.
+- **Network mode:** loopback host-authoritative demo, не production multiplayer.
+- **GameSave v1:** секционный save с проверкой версии; replay-autosave — отдельный формат.
+- **ECS:** deterministic entities/components; `ecs-save` — отдельный snapshot-контракт.
 - **Data-driven content:** JSON в `content/`, typed registries и validators.
-- **Детерминизм:** seeded RNG, стабильный порядок обработки и игровые тики вместо wall clock.
+- **Детерминизм:** seeded RNG, стабильный порядок обработки и тики вместо wall clock.
 - **UI-тесты:** JVM и headless Compose-тесты находятся в `ui-desktop/src/test`.
 
 ## Для контрибьюторов

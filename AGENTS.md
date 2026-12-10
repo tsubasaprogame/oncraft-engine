@@ -1,6 +1,6 @@
 # OnCraft — руководство для разработчика и AI-агента
 
-Этот файл описывает текущий код. Датированные TD, ADR, specs и plans в `docs/` — исторические документы; перед изменением архитектуры сверяйся с исходниками. Полная карта модулей — в [docs/MODULES.md](docs/MODULES.md), потоки и протоколы — в [ARCHITECTURE.md](ARCHITECTURE.md).
+Этот файл описывает текущий код. Датированные TD, ADR, specs и plans в `docs/` — исторические документы; перед изменением архитектуры сверяйся с исходниками. Полная карта модулей — в [docs/MODULES.md](docs/MODULES.md), потоки и протоколы — в [ARCHITECTURE.md](ARCHITECTURE.md), индекс документов — в [docs/INDEX.md](docs/INDEX.md).
 
 ## 1. Архитектура
 
@@ -42,8 +42,12 @@ AppConfig.fromArgs
 
 - `GameLoop` находится в `:slices-session`; мир тикает без Compose.
 - Основной UI — `:ui-desktop` (Compose Desktop).
-- Внешний рендер разделён на `:render-api`, `:render-bridge`, `:render-lwjgl`. Мост и GL-клиент — отдельные процессы, соединение по loopback TCP, порт по умолчанию `4747`.
-- `RenderSnapshot` и команды версионируются схемой `1`; доменные типы не проходят через render API.
+- Внешний рендер разделён на `:render-api`, `:render-bridge`, `:render-lwjgl` и Rust/wgpu-клиент `render-client-rs`. Мост и клиенты — отдельные процессы, соединение по loopback TCP, порт по умолчанию `4747`.
+- Рекомендуемый нативный клиент — `oncraft-native.exe` (`play-native.bat`, `play-race.bat`, `play-net-render.bat`); LWJGL остаётся альтернативой (`play.bat`).
+- `:render-lwjgl` рисует через OpenGL 3.3; `render-client-rs` — через wgpu с PBR, CSM, HDR, terrain, vegetation, water, particles, TAA, GPU skinning и motion vectors.
+- `RenderSnapshot` и команды версионируются схемой `1`; binary-транспорт — отдельная opt-in схема `2`. Доменные типы не проходят через render API.
+- Skinned-сущности передаются additive-каналом `RenderSkinnedEntity` в JSON v1 и binary v2; skinned depth prepass и velocity используют общий depth/velocity target.
+- GPU culling vegetation — opt-in; CPU-путь остаётся default и байт-совместимым.
 - Сетевые команды применяются на границе прохода игрового цикла через `CommandGate`. Повтор `commandId` не должен применять команду повторно.
 - Server pending queue ограничена 1024 командами. Переполнение сервера — `COMMAND_QUEUE_FULL`, eviction на клиенте — `COMMAND_QUEUE_OVERFLOW`; также используются `DISCONNECTED` и `INCOMPATIBLE_SCHEMA`.
 - GL-вызовы выполняет только поток, владеющий контекстом. Compose↔OpenGL interop не добавлять.
@@ -51,6 +55,39 @@ AppConfig.fromArgs
 - `ui-web/` — настраиваемый браузерный HUD и альтернативный клиент того же моста. `ui-web/server/runtime-server.mjs` только ретранслирует versioned render messages между loopback WebSocket и TCP; игровые правила в Node/React не дублировать.
 - Live web HUD запускается через `play-web.bat`; `npm run dev` без `?runtime=live` остаётся демонстрационным режимом для разработки компоновки.
 - Для render-модулей действуют quality gates LINE ≥ 80 %, BRANCH ≥ 75 %; GL-only классы `:render-lwjgl` исключены осознанно.
+
+### Жанрово-нейтральные фундаменты и AI
+
+Эти модули не входят в bootstrap slices и не зависят от UI/рендера. Они расширяют движок для любых жанров и должны оставаться детерминированными.
+
+| Модуль | Граница |
+|---|---|
+| `:ecs-core` | Сущности с generation, typed components, стабильные запросы, deferred commands, `EcsPlugin` |
+| `:ecs-save` | Versioned JSON v1 snapshot/restore: typed codecs, exact id/generation, free slots |
+| `:pathfinding` | Grid/hex/graph A*, Dijkstra, flow fields, smoothing; без steering |
+| `:procgen` | SplitMix64 streams, seeded collections/tables, dungeon generator; без `kotlin.random` |
+| `:behavior-tree` | Tick-based поведение NPC; blackboard, running/reset/abort, trace |
+| `:steering` | Локальное движение и boids; без collision resolution |
+| `:turn-scheduler` | Порядок ходов, раунды, фазы, action points, timed effects; без combat rules |
+| `:card-core` | Зоны карт, seeded shuffle/draw, visibility; без правил карт |
+| `:input-actions` | Абстрактный ввод, контексты, dead zones, buffering, chords; без платформенного polling |
+| `:ai-core` | Provider-neutral AI runtime, conversations, tool calling, offline fallback; без HTTP/модели |
+| `:ai-openai` | OpenAI-compatible HTTP adapter; без ключей и реальной сети в тестах |
+| `:race-rules` | Countdown/laps/standings/waypoint AI; без Jolt и рендера |
+
+Правила:
+
+- В детерминированных путях запрещены wall clock, `Random.Default`/`kotlin.random`, hash-order и параллельные потоки.
+- Публичные API не должны тянуть Compose, LWJGL, Jackson или platform-зависимости без необходимости.
+- Новые жанровые модули подключаются отдельным `include(...)` и документируются в `docs/INDEX.md`.
+- AI-адаптеры не поставляют модель и не выполняют реальных сетевых вызовов в тестах.
+
+### Сеть
+
+- `:net-protocol` — transport-agnostic schema v1.
+- `:net-mode` — loopback TCP host-authoritative режим и deterministic `NetworkWorld`.
+- `:net-render-demo` — мост `WorldSnapshot` → `RenderSnapshot` → render TCP; native-окно играбельно через `SET_VEHICLE_INPUT`.
+- Это loopback-транспорт и demo-слой, а не production multiplayer: нет prediction/reconciliation, NAT traversal, auth и dedicated server.
 
 Запуск и команды описаны в [README.md](README.md), приёмка — в [docs/render-acceptance.md](docs/render-acceptance.md).
 
@@ -136,14 +173,45 @@ UI использует контракт `FlightSession`: карта и сост
 Запускать узкие проверки затронутых модулей, затем необходимые интеграционные:
 
 ```bash
-./gradlew :slices-session:test :ui-desktop:test
+# Ядро, сессия и UI
+./gradlew :engine-core:test :slices-session:test :ui-desktop:test
+
+# Жанровые фундаменты
+./gradlew :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
+./gradlew :behavior-tree:test :steering:test :turn-scheduler:test
+./gradlew :card-core:test :input-actions:test
+
+# AI
+./gradlew :ai-core:test :ai-openai:test
+
+# Сеть, race, рендер-мост
+./gradlew :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
 ./gradlew :render-api:check :render-bridge:check :render-lwjgl:check
+
+# Аудио
 ./gradlew :audio-engine:test :audio-openal:test
 ```
 
-Для UI — `./gradlew :ui-desktop:run`. Для внешнего рендера сначала `:render-bridge:run`, затем `:render-lwjgl:run` в другом терминале. После ручной приёмки остановить оба процесса.
+Rust-рендер:
 
-`clean` и `--rerun-tasks` использовать только при необходимости. Не копировать старые количества тестов или «0 failures» в документацию без свежего прогона.
+```bash
+cd render-client-rs
+cargo test -p oncraft-wgpu-renderer
+cargo test -p oncraft-native
+cargo fmt --check
+cargo clippy -p oncraft-wgpu-renderer --all-targets --no-deps -- -D warnings
+```
+
+GPU-пробы запускаются с `--ignored --nocapture` и требуют реальный адаптер; они не входят в обычный CI-гейт. Golden frames сравниваются только на одном адаптере.
+
+Ручная приёмка:
+
+- UI — `./gradlew :ui-desktop:run`;
+- native wgpu — `play-native.bat` или `play-race.bat` / `play-net-render.bat`;
+- LWJGL — `play.bat` (bridge + `:render-lwjgl:run`);
+- web HUD — `play-web.bat`.
+
+После ручной приёмки остановить запущенные процессы. `clean` и `--rerun-tasks` использовать только при необходимости. Не копировать старые количества тестов или «0 failures» в документацию без свежего прогона.
 
 ## 6. Правила изменений
 
