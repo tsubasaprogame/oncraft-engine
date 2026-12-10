@@ -146,6 +146,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   `cell/<x>/<z>/lod<lod>` ids, `CellPayload` v1, a caller-driven `CellSource`
   with a per-poll load budget, pack writer and a headless CLI demo over
   `WorldStreamer`. Reads real pack bytes; GPU/terrain upload is the next layer.
+- `oncraft-render-streaming` (Rust) - cell streaming over OCPK and GPU
+  residency: parses cell payloads, acquires one `GpuAssetCache` lease per
+  referenced asset, holds handles/leases while resident, rolls back on failure,
+  unloads and releases everything deterministically, with a CLI and budgets.
 - `destruction-core` + `destruction-jolt` - deterministic damage and breakable
   parts: a part graph with armor/criticality, damage distribution, detach
   cascades, bounded plastic deformation proxy, FIFO events, Jolt fixed
@@ -345,6 +349,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |
+| `render-client-rs/crates/render-streaming` | OCPK cell streaming, GPU asset leases and deterministic unload |
 | `audio-engine` | Audio facade and no-op fallback |
 
 ## Runnable race demo
@@ -566,6 +571,7 @@ Rust client remain separate processes.
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) - damage core and Jolt breakable parts.
 - [docs/DESTRUCTION-DEMO.md](docs/DESTRUCTION-DEMO.md) - visible breakable-assembly demo.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) - OCPK cell adapter and CLI.
+- [docs/RENDER-STREAMING.md](docs/RENDER-STREAMING.md) - Rust cell streaming and GPU leases.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md) - networking and prediction.

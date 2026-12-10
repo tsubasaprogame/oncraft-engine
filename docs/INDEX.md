@@ -11,6 +11,7 @@ private tooling are not part of this export.
 - [ECS snapshots](ECS-SAVE.md) - versioned JSON snapshot/restore and typed codecs.
 - [World streaming](WORLD-STREAMING.md) - cells, LOD/hysteresis, budgets, prediction and pinning.
 - [World streaming OCPK](WORLD-STREAMING-OCPK.md) - cell payload, pack writer and caller-driven source.
+- [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
 - [Destruction](DESTRUCTION.md) - damage graph, detach cascades and Jolt breakable parts.
 - [Destruction demo](DESTRUCTION-DEMO.md) - visible breakable-assembly slice.
 

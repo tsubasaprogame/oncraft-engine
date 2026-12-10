@@ -1,0 +1,28 @@
+[package]
+name = "oncraft-render-streaming"
+description = "Caller-driven OCPK cell streaming with GPU asset residency for the OnCraft render client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "oncraft_render_streaming"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oncraft-cell-stream"
+path = "src/bin/oncraft-cell-stream.rs"
+
+[dependencies]
+oncraft-asset = { path = "../oncraft-asset" }
+oncraft-render-assets = { path = "../render-assets" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# NOOP lets the inspection CLI run headless; the library itself only uses the
+# wgpu types that GpuAssetCache already exposes.
+wgpu = { workspace = true, features = ["noop"] }
+pollster = { workspace = true }
+
+[dev-dependencies]
+wgpu = { workspace = true, features = ["noop"] }
+pollster = { workspace = true }
