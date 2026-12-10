@@ -156,6 +156,10 @@ include(":minigame-model")
 // Engine wave C: content-hash asset import, cache and hot reload.
 include(":asset-pipeline")
 
+// Sandboxed, deterministic Lua scripting for gameplay/modding (LuaJ 3.0.1).
+// Scripts read a host snapshot and queue allowlisted commands; no engine mutation, IO or network.
+include(":lua-scripting")
+
 // Model-agnostic neural/AI runtime foundation: typed requests, tool calling,
 // deterministic offline fallback. No model, HTTP client or native inference here.
 include(":ai-core")

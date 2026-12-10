@@ -35,6 +35,12 @@
 | [AI-CORE.md](AI-CORE.md) | Provider-neutral runtime, conversations, tools, orchestration, offline fallback |
 | [AI-OPENAI.md](AI-OPENAI.md) | OpenAI-compatible Chat Completions adapter, SSE streaming, errors |
 
+### Скриптинг
+
+| Документ | Описание |
+|---|---|
+| [LUA-SCRIPTING.md](LUA-SCRIPTING.md) | Sandboxed deterministic Lua: libs, host boundary, commands, budget/errors, replay |
+
 ### Игровая логика и контент
 
 | Документ | Содержание |
