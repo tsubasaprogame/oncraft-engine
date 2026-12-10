@@ -41,6 +41,7 @@ OnCraft — детерминированное игровое ядро и оди
 | Сеть | `:net-protocol`, `:net-mode`, `:net-render-demo` | [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) |
 | Аудио | `:audio-engine`, `:audio-openal` | [ARCHITECTURE.md](ARCHITECTURE.md#6-аудио) |
 | Контент | `content/`, `:slices-content`, `:slices-registry`, `:content-validator` | [content/README.md](content/README.md) |
+| Ассеты | `:asset-pipeline`, `render-import`, `render-assets` | [docs/ASSET-PACK.md](docs/ASSET-PACK.md), [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) |
 
 Полный перечень — [docs/MODULES.md](docs/MODULES.md).
 

@@ -29,6 +29,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `world-streaming` — детерминированный координатор стриминга: ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` для будущего OCPK/terrain IO.
 - `world-db` — SQLite-хранилище pocket worlds: metadata, cells по `(x,z,lod)`, ECS snapshots и caller-owned command log; только persistence, не симуляция.
 - `lua-scripting` — sandboxed LuaJ: детерминированный RNG/tick, instruction budget, read-only snapshot и allowlisted команды; движок не мутируется напрямую.
+- `render-import` (Rust) — детерминированный glTF/GLB import: meshes/materials/textures/skins/animations, PNG/JPEG/WebP, KTX2 passthrough, meshopt LOD, `oncraft-gltf-import` CLI.
 - `world-streaming-ocpk` — OCPK v1-адаптер: id `cell/<x>/<z>/lod<lod>`, канонический `CellPayload` v1, бюджетные чтения и детерминированный headless demo.
 - `destruction-core` + `destruction-jolt` — детерминированная модель повреждений (граф частей, critical/cosmetic, распределение урона, detach, deformation proxy) и Jolt-мост: fixed constraints, contact relative speed, отлёт деталей и reset.
 
@@ -181,8 +182,11 @@ OnCraft — детерминированное игровое ядро и игр
 cd render-client-rs
 cargo test -p oncraft-wgpu-renderer
 cargo test -p oncraft-native
+cargo test -p oncraft-render-import
 cargo fmt --check
 ```
+
+Если Windows-сборка `meshopt` падает на `cl.exe` из-за sandbox, укажите writable `TEMP`/`TMP` (например, `.run/temp`) перед `cargo`.
 
 GPU-пробы запускаются с `--ignored --nocapture`; они требуют адаптер и не входят в обычный CI-гейт. Golden frames сравниваются только на одном адаптере.
 
@@ -198,7 +202,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | AI | `ai-core`, `ai-openai` |
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
-| Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-report`, scene preview) |
+| Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-import`, `render-report`, scene preview) |
 | Сеть | `net-protocol`, `net-mode`, `net-prediction`, `net-render-demo` |
 | Контент и ассеты | `asset-pipeline`, `animation-core`/`animation-format`, `scene-model`, `minigame-model` |
 | Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`, `packaging`, `forza-telemetry`, `session-api`, `app` |
@@ -226,6 +230,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/ECS-SAVE.md](docs/ECS-SAVE.md) — versioned snapshot/restore для ECS.
 - [docs/WORLD-DB.md](docs/WORLD-DB.md) — SQLite pocket worlds, cells, ECS snapshots и command journal.
 - [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) — sandboxed Lua и host command boundary.
+- [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) — glTF/GLB import, meshopt LOD и CLI.
 - [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) — координатор стриминга мира.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) — OCPK cell id/payload, source, бюджет и CLI demo.
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) — damage core и Jolt breakable parts.

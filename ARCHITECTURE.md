@@ -126,6 +126,7 @@ Writer использует блокирующую очередь вместо �
 | `native` | `oncraft-native.exe`: wgpu window, snapshot interpolation, input и CLI |
 | `render-assets` | OCPK reader/registry, GPU residency, leases, hot reload, PNG/KTX2 texture upload |
 | `render-streaming` | OCPK cell loading, GPU asset leases, deterministic unload and cell CLI |
+| `render-import` | Deterministic glTF/GLB import, image decode, meshopt LOD and CLI |
 | `render-report` | Headless acceptance report и same-adapter golden frames |
 
 Правила:
