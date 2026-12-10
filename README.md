@@ -46,7 +46,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :input-actions:test :world-streaming:test :ai-core:test :ai-openai:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 .\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
-.\gradlew.bat :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
+.\gradlew.bat :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
 ```
 
 Rust renderer:
@@ -277,6 +277,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   reset are sent as `SET_VEHICLE_INPUT` over render TCP and mapped to generic
   `thrust`/`turn`/`brake` `NetCommand`s with bounded coalescing. Headless smoke
   stays read-only.
+- `net-prediction` - client-side prediction/reconciliation foundation for the
+  deterministic `NetworkWorld`: bounded per-tick history, replay of
+  unacknowledged input, idempotent duplicate/old snapshot handling, error
+  metrics and a socket-free latency/loss demo. It is a module, not yet wired
+  into the native net-render client.
 
 ### AI runtime
 
@@ -325,6 +330,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
 | `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
 | `net-mode` | Loopback TCP host-authoritative network mode and deterministic headless demo |
+| `net-prediction` | Client-side prediction/reconciliation, bounded history and socket-free demo |
 | `net-render-demo` | Playable network mode: snapshots to render snapshots, render TCP, native input |
 | `ai-core` | Provider-neutral AI runtime, conversations, tools, orchestration and offline fallback |
 | `ai-openai` | OpenAI-compatible Chat Completions adapter with tools, SSE streaming and safe errors |
@@ -554,7 +560,7 @@ Rust client remain separate processes.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) - OCPK cell adapter and CLI.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
-- [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) - networking.
+- [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md) - networking and prediction.
 - [docs/ANIMATION.md](docs/ANIMATION.md), [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) - animation and scene tooling.
 
 ## Status

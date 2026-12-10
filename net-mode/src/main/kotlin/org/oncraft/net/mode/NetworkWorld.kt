@@ -84,6 +84,35 @@ class NetworkWorld(
 
     fun hasPlayer(playerId: String): Boolean = players.containsKey(playerId)
 
+    /**
+     * Validates an input frame without mutating the world.
+     *
+     * [applyCommands] validates as it goes; callers such as predictive clients use this method
+     * first so an invalid frame cannot leave a partially applied control behind.
+     */
+    fun validateCommands(commands: List<NetCommand>): Result<Unit> {
+        for (command in commands) {
+            if (command.type !in WORLD_COMMANDS) {
+                return Result.Failure(
+                    OnCraftError.ValidationError(
+                        "Unsupported world command '${command.type}'",
+                    ),
+                )
+            }
+            try {
+                commandAmount(command)
+            } catch (error: IllegalArgumentException) {
+                return Result.Failure(
+                    OnCraftError.ValidationError(
+                        error.message ?: "Invalid command '${command.type}'",
+                        error,
+                    ),
+                )
+            }
+        }
+        return Result.Success(Unit)
+    }
+
     /** Applies one input frame's commands to the next [step]. */
     fun applyCommands(playerId: String, commands: List<NetCommand>): Result<Unit> {
         val player = players[playerId]
@@ -170,28 +199,67 @@ class NetworkWorld(
                 heading = player.heading,
             )
         }
-        val body = buildString {
-            append("{\"tick\":").append(currentTick).append(",\"players\":[")
-            rows.forEachIndexed { index, row ->
-                if (index > 0) append(',')
-                append("{\"id\":\"").append(row.playerId).append("\"")
-                append(",\"x\":").append(format(row.x))
-                append(",\"y\":").append(format(row.y))
-                append(",\"vx\":").append(format(row.vx))
-                append(",\"vy\":").append(format(row.vy))
-                append(",\"heading\":").append(format(row.heading))
-                append('}')
-            }
-            append("]}")
+        return snapshotOf(currentTick, rows)
+    }
+
+    /**
+     * Exports the exact world state, including pending controls and full-precision doubles.
+     *
+     * The result can be passed to [restore] to continue the identical trajectory. Players are
+     * ordered by `playerId`, matching [snapshot] order.
+     */
+    fun snapshotState(): NetworkWorldState = NetworkWorldState(
+        tick = currentTick,
+        players = players.values.map { player ->
+            PlayerWorldState(
+                playerId = player.playerId,
+                x = player.x,
+                y = player.y,
+                vx = player.vx,
+                vy = player.vy,
+                heading = player.heading,
+                thrust = player.thrust,
+                turn = player.turn,
+                brake = player.brake,
+            )
+        },
+    )
+
+    /**
+     * Replaces the whole world with [state].
+     *
+     * This is an exact restore: the tick, player set, positions, velocities, headings and pending
+     * controls all come from the state. Existing players not present in the state are removed.
+     * Malformed states, duplicate or unsorted players, a player count above [maxPlayers] and
+     * non-finite values fail without mutating the world.
+     */
+    fun restore(state: NetworkWorldState): Result<Unit> {
+        when (val validated = state.validate()) {
+            is Result.Failure -> return validated
+            is Result.Success -> Unit
         }
-        val checksum = NetChecksum.of(body)
-        val state = body.dropLast(1) + ",\"checksum\":\"" + checksum + "\"}"
-        return WorldSnapshot(
-            tick = currentTick,
-            players = rows,
-            checksum = checksum,
-            state = state,
-        )
+        if (state.players.size > maxPlayers) {
+            return Result.Failure(
+                OnCraftError.ValidationError(
+                    "World state has ${state.players.size} players, maximum is $maxPlayers",
+                ),
+            )
+        }
+        players.clear()
+        for (source in state.players) {
+            players[source.playerId] = MutablePlayer(source.playerId).apply {
+                x = source.x
+                y = source.y
+                vx = source.vx
+                vy = source.vy
+                heading = source.heading
+                thrust = source.thrust
+                turn = source.turn
+                brake = source.brake
+            }
+        }
+        currentTick = state.tick
+        return Result.Success(Unit)
     }
 
     private fun commandAmount(command: NetCommand): Double {
@@ -230,8 +298,12 @@ class NetworkWorld(
         private const val TURN_RATE = 2.0
         private const val DRAG_PER_STEP = 0.995
         private const val BRAKE_PER_STEP = 0.08
-        private val PLAYER_ID = Regex("[A-Za-z0-9_.-]{1,64}")
+        internal val PLAYER_ID = Regex("[A-Za-z0-9_.-]{1,64}")
         private val TWO_PI = 2.0 * PI
+        private val WORLD_COMMANDS = setOf("thrust", "turn", "brake")
+
+        /** True when [playerId] satisfies the world player-id contract. */
+        fun isValidPlayerId(playerId: String): Boolean = PLAYER_ID.matches(playerId)
 
         /**
          * Canonical JSON number formatting: six decimals, no locale, no negative zero.
@@ -243,7 +315,34 @@ class NetworkWorld(
             return String.format(Locale.ROOT, "%.6f", safe)
         }
 
-        internal fun normalizeAngle(angle: Double): Double {
+        /** Builds the canonical snapshot payload shared by [snapshot] and state export. */
+        internal fun snapshotOf(tick: Long, rows: List<PlayerSnapshot>): WorldSnapshot {
+            val body = buildString {
+                append("{\"tick\":").append(tick).append(",\"players\":[")
+                rows.forEachIndexed { index, row ->
+                    if (index > 0) append(',')
+                    append("{\"id\":\"").append(row.playerId).append("\"")
+                    append(",\"x\":").append(format(row.x))
+                    append(",\"y\":").append(format(row.y))
+                    append(",\"vx\":").append(format(row.vx))
+                    append(",\"vy\":").append(format(row.vy))
+                    append(",\"heading\":").append(format(row.heading))
+                    append('}')
+                }
+                append("]}")
+            }
+            val checksum = NetChecksum.of(body)
+            val state = body.dropLast(1) + ",\"checksum\":\"" + checksum + "\"}"
+            return WorldSnapshot(
+                tick = tick,
+                players = rows,
+                checksum = checksum,
+                state = state,
+            )
+        }
+
+        /** Normalizes an angle to `[-PI, PI)`. */
+        fun normalizeAngle(angle: Double): Double {
             var value = angle % TWO_PI
             if (value >= PI) value -= TWO_PI
             if (value < -PI) value += TWO_PI

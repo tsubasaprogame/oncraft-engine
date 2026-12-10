@@ -40,6 +40,7 @@ private tooling are not part of this export.
 ## Networking
 
 - [Network mode](NETWORK-MODE.md) - loopback TCP framing, host/client and deterministic world.
+- [Network prediction](NET-PREDICTION.md) - client-side prediction, reconciliation and replay.
 - [Network render](NET-RENDER.md) - snapshots to render entities, render TCP and native input.
 - [Network notes](NETWORK.md) - history and boundaries of the network model.
 
