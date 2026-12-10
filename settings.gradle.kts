@@ -1,6 +1,11 @@
-rootProject.name = "oncraft-engine"
+rootProject.name = "oncraft"
 
 include(":core")
+
+// Engine: plugins, phases and deterministic schedules.
+include(":engine-core")
+
+// Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
 include(":physics-jolt")
@@ -8,11 +13,6 @@ include(":physics-jolt")
 include(":animation-core")
 // Versioned JSON skeleton/clip format. Keeps Jackson out of :animation-core.
 include(":animation-format")
-// Forza Data Out telemetry parsing and the telemetry-derived Jolt vehicle preset.
-include(":forza-telemetry")
-
-// Workstream K: deterministic portable Windows x86-64 package for the race demo.
-include(":packaging")
 include(":entity-model")
 include(":template-model")
 include(":item-model")
@@ -37,10 +37,10 @@ include(":player-engine")
 include(":multiplayer-model")
 include(":multiplayer-engine")
 include(":save-model")
-
-// Versioned authoring scene format and reflection metadata for editor tooling.
+// Versioned authoring scene format and reflection metadata for the editor.
 // Separate from GameSave v1: a scene document is an input asset, not runtime state.
 include(":scene-model")
+include(":app")
 include(":dialogue-model")
 include(":dialogue-engine")
 include(":world-model")
@@ -49,25 +49,20 @@ include(":reputation-model")
 include(":reputation-engine")
 include(":faction-model")
 include(":content-validator")
+include(":ui-desktop")
+
+// Engine editor shell (Compose Desktop). Read-only first slice: no gameplay
+// commands, no render bridge; the live game UI and B8 reference are untouched.
+include(":editor")
 include(":combat-model")
 include(":combat-engine")
 include(":audio-engine")
+include(":audio-openal")
 
-// Engine: plugins, phases and deterministic schedules.
-include(":engine-core")
-
-// Engine wave C: content-hash asset import, cache and hot reload.
-include(":asset-pipeline")
-
-// Transport-agnostic, versioned network protocol foundation (schema v1).
-include(":net-protocol")
-// Runnable host-authoritative network mode over loopback TCP.
-include(":net-mode")
-// Visible network demo: WorldSnapshot -> RenderSnapshot -> render TCP -> native client.
-include(":net-render-demo")
-
+// TD-6c: session API
 include(":session-api")
 
+// TD-6c: slices
 include(":slices-core")
 include(":slices-content")
 include(":slices-registry")
@@ -76,23 +71,65 @@ include(":slices-player")
 include(":slices-session")
 include(":slices-root")
 
+// TD-21: Activities
 include(":activity-model")
 include(":stat-model")
 include(":stat-engine")
+include(":social-model")
+include(":social-engine")
 include(":social-model")
 include(":social-engine")
 include(":market-model")
 include(":market-engine")
 include(":activity-engine")
 
+// ACTIVITY Фаза 1: KSP-каталог примитивов.
+// Три модуля:
+//   :primitive-annotation    — чистая аннотация @PrimitiveDoc (без тестов, без KSP)
+//   :primitive-catalog       — PrimitiveEntry + тесты каталога
+//   :primitive-catalog-ksp   — KSP-процессор
 include(":primitive-annotation")
 include(":primitive-catalog")
 include(":primitive-catalog-ksp")
 
+// ACTIVITY Фаза 5: мини-игры как отдельный слой.
+// Контракт (Minigame) и игры (BomberGame) не зависят ни от UI,
+// ни от :activity-model — проверяется LayerRulesTest.
+include(":minigame-model")
+
+// Engine wave C: content-hash asset import, cache and hot reload.
+include(":asset-pipeline")
+
+// Model-agnostic neural/AI runtime foundation: typed requests, tool calling,
+// deterministic offline fallback. No model, HTTP client or native inference here.
+include(":ai-core")
+
+// Transport-agnostic, versioned network protocol foundation (schema v1).
+// No sockets, threads, gameplay integration or render contract changes yet.
+include(":net-protocol")
+
+// Runnable host-authoritative network mode over loopback TCP: framed transport,
+// deterministic generic world, headless demo. No render/race integration.
+include(":net-mode")
+
+// Client-side bridge from canonical network world snapshots to the existing
+// render TCP transport, plus a solo host/client/render demo and launcher smoke.
+include(":net-render-demo")
+
+// Внешний рендер: контракт без доменных и UI-зависимостей.
 include(":render-api")
 // Opt-in binary schema v2 transport (envelope + frame codec).
 include(":render-protocol-v2")
+include(":render-snapshot-client")
+include(":demo-bot")
 include(":render-bridge")
+include(":render-lwjgl")
 
-// Runnable FlatOut-style race demo over Jolt + the native renderer.
+// Runnable Jolt race demo: physics simulation -> render snapshot -> native chase camera.
 include(":race-demo")
+
+// Forza Horizon data-out parser/recorder and offline vehicle-preset estimator.
+include(":forza-telemetry")
+
+// Workstream K: deterministic portable Windows x86-64 package for the race demo.
+include(":packaging")

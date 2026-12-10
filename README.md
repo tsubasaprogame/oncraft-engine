@@ -178,6 +178,16 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   `.\play-net-render.bat -SmokeTest` (`system=net-demo`, `entities`, `CHASE`).
   The native render client is read-only in this mode.
 
+### AI runtime
+
+- `ai-core` - model-agnostic neural/AI runtime boundary: typed requests and
+  responses, conversations with deterministic truncation, validated tool
+  definitions with an allowlist, a bounded tool-calling orchestrator and a
+  repeatable offline `DeterministicAiRuntime` fallback. No model is bundled and
+  no HTTP/native inference dependency is pulled in; adapters such as
+  OpenAI-compatible HTTP, ONNX Runtime or llama.cpp implement `AiRuntime`
+  separately. See [`docs/AI-CORE.md`](docs/AI-CORE.md).
+
 ## Repository map
 
 | Path | Role |
@@ -198,6 +208,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
 | `net-mode` | Loopback TCP host-authoritative network mode and deterministic headless demo |
 | `net-render-demo` | Visible network mode: world snapshots to render snapshots, render TCP, native client |
+| `ai-core` | Provider-neutral AI runtime, conversations, tools, orchestration and offline fallback |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |
