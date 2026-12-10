@@ -15,6 +15,7 @@
 | [QUESTS.md](QUESTS.md) | Текущая Activity/Step/Choice/Condition/Action-схема |
 | [ENGINE-PLUGINS.md](ENGINE-PLUGINS.md) | EnginePlugin v2: descriptors, typed services, plugin groups, diagnostics и детерминизм |
 | [ECS-CORE.md](ECS-CORE.md) | `:ecs-core`: детерминированные сущности, компоненты, запросы, команды, системы и plugin-интеграция |
+| [BEHAVIOR-TREE.md](BEHAVIOR-TREE.md) | `:behavior-tree`: детерминированные tick-based behavior trees, blackboard, running/reset/abort, диагностика и интеграция |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
 | [PROCGEN.md](PROCGEN.md) | `:procgen`: SplitMix64 streams, deterministic collections/tables, weighted rolls и dungeon generator |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | GameSave v1, секции, version checks, replay-autosave |

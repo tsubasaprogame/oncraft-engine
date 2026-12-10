@@ -20,6 +20,10 @@ include(":pathfinding")
 // stable queries, deferred structural commands and engine-plugin wiring.
 include(":ecs-core")
 
+// Deterministic, tick-based behavior trees for NPC/enemy/agent decision logic.
+// Pure Kotlin/JVM, depends on :core only; not an ECS and not a planner.
+include(":behavior-tree")
+
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
