@@ -53,8 +53,9 @@ use crate::debug_ui::{
 };
 use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
-    InputState, Key, PointerButton, RaceInput, RaceKeyState,
+    InputState, Key, PointerButton, RaceInput,
 };
+use crate::input_map::{key_code_name, InputMapCommand, InputMapStore};
 use crate::render_loop::{
     chase_eye_world, chase_frame_for, frame_for, pbr_frame_for, skinned_frame_for,
 };
@@ -93,6 +94,9 @@ pub struct WindowOptions {
     pub hidden: bool,
     /// Opt-in egui inspector window.
     pub debug_ui: bool,
+    /// Explicit action/binding JSON. `None` uses `config/input-map.json` when
+    /// it exists, otherwise the embedded defaults.
+    pub input_map: Option<std::path::PathBuf>,
     /// Замер кадров и общий отчёт бенчмарка v1.
     pub benchmark: Option<BenchmarkOptions>,
     /// Render transport: JSON Lines, binary schema v2 or auto.
@@ -114,6 +118,7 @@ impl Default for WindowOptions {
             camera_distance: None,
             hidden: false,
             debug_ui: false,
+            input_map: None,
             benchmark: None,
             protocol: ProtocolMode::Json,
         }
@@ -293,6 +298,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         camera_distance: args.camera_distance,
         hidden: args.hidden,
         debug_ui: args.debug_ui,
+        input_map: args.input_map.clone(),
         benchmark,
         protocol: args.protocol,
     };
@@ -383,9 +389,8 @@ struct WindowApp {
     demo: Option<SnapshotState>,
     camera: OrbitCamera,
     input: InputState,
-    /// Race mode held keys and heartbeat state.
-    race_keys: RaceKeyState,
-    race_reset: bool,
+    /// Versioned action/binding map plus its resolver and file location.
+    input_map: InputMapStore,
     race_last_sent: Option<Instant>,
     race_last_input: RaceInput,
     audio: NativeAudioEngine,
@@ -467,6 +472,7 @@ impl WindowApp {
         };
         let debug_ui = options.debug_ui;
         let debug_ui_possible = !options.hidden;
+        let input_map = InputMapStore::new(options.input_map.clone());
         Self {
             size: [options.width.max(1), options.height.max(1)],
             right_dragging: false,
@@ -487,8 +493,7 @@ impl WindowApp {
                 input.ship_screen = std::env::var_os("ONCRAFT_SHIP_SCREEN").is_some();
                 input
             },
-            race_keys: RaceKeyState::default(),
-            race_reset: false,
+            input_map,
             race_last_sent: None,
             race_last_input: RaceInput::default(),
             audio,
@@ -540,7 +545,23 @@ impl WindowApp {
     /// only; the session and the render contract are untouched.
     fn refresh_debug_data(&mut self) {
         if !self.debug.enabled() {
+            self.input_map.cancel_rebind();
             return;
+        }
+        if !self.debug.state().visible {
+            self.input_map.cancel_rebind();
+        }
+        // The inspector only queues intents; applying them here keeps the
+        // input map, its resolver and the vehicle path in one owner.
+        let commands = self.debug.state_mut().drain_input_map_commands();
+        for command in commands {
+            match command {
+                InputMapCommand::BeginRebind(action) => {
+                    self.input_map.begin_rebind(&action);
+                }
+                InputMapCommand::CancelRebind => self.input_map.cancel_rebind(),
+                InputMapCommand::Reload => self.input_map.reload(),
+            }
         }
         let snapshot = self.live_state().map(|state| {
             SnapshotInfo::from_summary(&BridgeSummary::from_snapshot(&state.snapshot))
@@ -557,6 +578,7 @@ impl WindowApp {
             last_error: self.last_error.clone(),
         });
         self.debug.update_renderer(self.renderer_info());
+        self.debug.update_input_map(Some(self.input_map.view()));
     }
 
     /// True when W/S/A/D/Space/R drive `SET_VEHICLE_INPUT`. Race mode adds race-snapshot
@@ -712,20 +734,18 @@ impl WindowApp {
         }
     }
 
-    /// Race mode owns W/S/A/D/Space/R and never falls through to space HUD
-    /// actions. R is an edge-triggered reset; the others are held axes.
-    fn handle_race_key(&mut self, key: Key, pressed: bool) {
-        if key == Key::R {
-            if pressed {
-                self.race_reset = true;
-                self.send_race_input(true);
-            }
+    /// Vehicle mode owns the input map: every mapped key updates action state
+    /// and may send `SET_VEHICLE_INPUT`. Unmapped keys are swallowed exactly as
+    /// before, so race mode never falls through to space HUD actions.
+    fn handle_vehicle_key(&mut self, code: KeyCode, pressed: bool) {
+        let Some(name) = key_code_name(code) else {
+            return;
+        };
+        if !self.input_map.on_key(name, pressed) {
             return;
         }
-        if !self.race_keys.set_key(key, pressed) {
-            return;
-        }
-        if self.race_keys.input() != self.race_last_input {
+        let intent = self.input_map.vehicle_intent();
+        if intent.reset || intent.input() != self.race_last_input {
             self.send_race_input(true);
         }
     }
@@ -743,15 +763,18 @@ impl WindowApp {
         {
             return;
         }
-        let input = self.race_keys.input();
-        let reset = self.race_reset;
+        let intent = self.input_map.vehicle_intent();
+        let input = intent.input();
+        let reset = intent.reset;
         let result = self
             .client
             .as_mut()
             .map(|client| client.send_vehicle_input(&input, reset));
         match result {
             Some(Ok(_)) => {
-                self.race_reset = false;
+                if reset {
+                    self.input_map.take_reset();
+                }
                 self.race_last_sent = Some(Instant::now());
                 self.race_last_input = input;
             }
@@ -1365,6 +1388,22 @@ impl ApplicationHandler for WindowApp {
             self.debug.toggle(event_loop);
             return;
         }
+        // A rebind capture is modal: consume the next key before egui and the
+        // vehicle layout, so it can never leak into `SET_VEHICLE_INPUT`.
+        if self.input_map.capture_pending() {
+            if let WindowEvent::KeyboardInput { event, .. } = &event {
+                if event.state == ElementState::Pressed && !event.repeat {
+                    if let PhysicalKey::Code(code) = event.physical_key {
+                        if let Some(name) = key_code_name(code) {
+                            self.input_map.finish_rebind(name);
+                        } else {
+                            self.input_map.cancel_rebind();
+                        }
+                    }
+                }
+                return;
+            }
+        }
         // Inline overlay: egui sees every main-window event first and keeps
         // only the ones it consumed (pointer inside a panel, text focus).
         // Unconsumed keys still drive the vehicle/HUD exactly as before.
@@ -1377,6 +1416,12 @@ impl ApplicationHandler for WindowApp {
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            // Focus loss must not leave a held key feeding the car forever.
+            WindowEvent::Focused(false) => {
+                self.input_map.clear_held();
+                self.shift = false;
+                self.send_race_input(true);
+            }
             WindowEvent::Resized(size) => {
                 let width = size.width.max(1);
                 let height = size.height.max(1);
@@ -1431,14 +1476,8 @@ impl ApplicationHandler for WindowApp {
                 let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if self.vehicle_input_enabled() {
-                        if let Some(key) = key_from_code(code) {
-                            if RaceKeyState::is_race_key(key) {
-                                self.handle_race_key(key, pressed);
-                            }
-                        }
-                        return;
-                    }
-                    if pressed {
+                        self.handle_vehicle_key(code, pressed);
+                    } else if pressed {
                         self.handle_key(code);
                     }
                 }
@@ -1586,6 +1625,7 @@ mod tests {
         assert!(!options.net_input);
         assert!(!options.hidden);
         assert!(options.exit_after.is_none());
+        assert!(options.input_map.is_none());
     }
 
     #[test]

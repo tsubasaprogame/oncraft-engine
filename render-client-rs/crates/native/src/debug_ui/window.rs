@@ -22,6 +22,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use super::state::{ConnectionInfo, FrameMetrics, RendererInfo, SnapshotInfo, DEBUG_TOGGLE_KEY};
+use crate::input_map::{InputMapCommand, InputMapView};
 
 /// Default size of the inspector window, in logical points.
 const DEBUG_WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(420.0, 680.0);
@@ -33,6 +34,7 @@ pub struct DebugData {
     pub renderer: RendererInfo,
     pub snapshot: Option<SnapshotInfo>,
     pub connection: ConnectionInfo,
+    pub input_map: Option<InputMapView>,
 }
 
 pub struct DebugWindow {
@@ -206,6 +208,9 @@ pub(crate) fn draw_panels(root: &mut Ui, ui_state: &mut super::DebugUiState, dat
                                 }
                                 super::DebugPanel::Connection => connection_panel(ui, data),
                                 super::DebugPanel::Controls => controls_panel(ui, ui_state, data),
+                                super::DebugPanel::InputMap => {
+                                    input_map_panel(ui, ui_state, data);
+                                }
                             });
                     }
                 });
@@ -398,6 +403,87 @@ fn controls_panel(ui: &mut Ui, ui_state: &mut super::DebugUiState, data: &DebugD
     }
 }
 
+/// Input Map panel: lists actions and their bindings, arms a rebind capture
+/// and asks the window to reload the file. It queues intents only; the window
+/// owns the store, the resolver and the atomic save.
+fn input_map_panel(ui: &mut Ui, ui_state: &mut super::DebugUiState, data: &DebugData) {
+    let Some(view) = &data.input_map else {
+        ui.label(RichText::new("input map unavailable").weak());
+        return;
+    };
+
+    ui.label(RichText::new(&view.path).monospace());
+    ui.label(format!("source: {}", view.source));
+    if let Some(message) = &view.message {
+        ui.label(RichText::new(message).small());
+    }
+    if let Some(error) = &view.error {
+        ui.colored_label(egui::Color32::from_rgb(240, 120, 100), error);
+    }
+    for warning in &view.warnings {
+        ui.colored_label(egui::Color32::from_rgb(220, 190, 90), warning);
+    }
+
+    ui.horizontal(|ui| {
+        if ui
+            .add(Button::new("Reload from disk"))
+            .on_hover_text("Re-read the JSON; an invalid file keeps the active map")
+            .clicked()
+        {
+            ui_state.queue_input_map(InputMapCommand::Reload);
+        }
+        if view.pending_rebind.is_some() {
+            if ui.button("Cancel capture").clicked() {
+                ui_state.queue_input_map(InputMapCommand::CancelRebind);
+            }
+            ui.label(RichText::new("press the new key…").strong());
+        }
+    });
+
+    ui.separator();
+    Grid::new("oncraft_debug_input_map")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            for action in &view.actions {
+                ui.label(RichText::new(&action.id).monospace());
+                let bindings = if action.bindings.is_empty() {
+                    "—".to_string()
+                } else {
+                    action.bindings.join(", ")
+                };
+                let colour = if action.is_down {
+                    egui::Color32::from_rgb(130, 220, 140)
+                } else {
+                    egui::Color32::GRAY
+                };
+                ui.label(RichText::new(bindings).monospace().color(colour));
+                let capturing = view.pending_rebind.as_deref() == Some(action.id.as_str());
+                let label = if capturing {
+                    "press a key…"
+                } else {
+                    "Rebind"
+                };
+                if ui
+                    .add_enabled(!capturing, Button::new(label))
+                    .on_hover_text("Capture the next key and save the map")
+                    .clicked()
+                {
+                    ui_state.queue_input_map(InputMapCommand::BeginRebind(action.id.clone()));
+                }
+                ui.end_row();
+            }
+        });
+
+    ui.label(
+        RichText::new(
+            "F1 toggles this panel before the input map, so it cannot be rebound. Keyboard bindings drive the vehicle; mouse/gamepad entries are parsed and ignored.",
+        )
+        .small()
+        .weak(),
+    );
+}
+
 fn open_file_dialog(ui_state: &mut super::DebugUiState) {
     let mut dialog = rfd::FileDialog::new()
         .set_title("Open snapshot JSON")
@@ -455,6 +541,7 @@ mod tests {
     fn debug_data_defaults_do_not_invent_a_snapshot() {
         let data = DebugData::default();
         assert!(data.snapshot.is_none());
+        assert!(data.input_map.is_none());
         assert_eq!("reconnecting", data.connection.status_label());
         assert_eq!("none", data.renderer.backend);
         assert_eq!("n/a (no timestamps)", data.frame.gpu_label());

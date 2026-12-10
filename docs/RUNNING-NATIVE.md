@@ -123,6 +123,36 @@ ship screen a click selects the slot under the cursor. In the market
 the Kotlin bridge on the next game-loop pass; the client never simulates game
 rules locally.
 
+## Vehicle input (`--race` / `--net-input`)
+
+Vehicle modes resolve keys through the action/binding JSON instead of the
+hardcoded space layout. Defaults:
+
+| Action | Keyboard | Intent |
+|---|---|---|
+| `move_forward` | `W`, `Up` | throttle `+1` |
+| `move_backward` | `S`, `Down` | throttle `-1` |
+| `steer_left` | `A`, `Left` | steer `-1` |
+| `steer_right` | `D`, `Right` | steer `+1` |
+| `handbrake` | `Space` | handbrake on |
+| `brake` | `Shift` | brake `1` |
+| `reset` | `R` | one-shot reset edge |
+| `interact` | `E` | parsed; not sent as vehicle input |
+| `ui_accept` | `Enter` | parsed; not sent as vehicle input |
+| `ui_cancel` | `Escape` | parsed; not sent as vehicle input |
+| `toggle_debug_ui` | `F1` | debug toggle; reserved |
+
+The client reads `config/input-map.json` when it exists, or an explicit
+`--input-map <FILE>`. Missing or invalid files fall back to the embedded map
+with one log line, so `--race`, `--net-input`, `--demo` and smoke runs do not
+require a file. Opposite actions cancel (`W` + `S` → throttle `0`), the values
+are clamped and finite, and only an explicit reset adds `reset: true` to
+`SET_VEHICLE_INPUT`.
+
+Rebind from the debug inspector (F1 → Input Map panel), or edit the JSON and
+press `Reload from disk`. The full schema, resolution rules and limitations are
+in [INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).
+
 ## Debug inspector
 
 The launcher does not pass debug switches, but the built executable can be run
@@ -131,14 +161,18 @@ directly against an already running bridge (or with the embedded demo):
 ```bat
 render-client-rs\target\release\oncraft-native.exe --window --debug-ui
 render-client-rs\target\release\oncraft-native.exe --window --demo --debug-ui
+render-client-rs\target\release\oncraft-native.exe --window --race --debug-ui --input-map config\my-input-map.json
 ```
 
 `--debug-ui` requires `--window`; it is rejected by the headless smoke path.
 The inspector opens in its own window, shows live frame/snapshot/connection
 values, opens a snapshot JSON with `rfd`, and hot-reloads it through `notify`.
-`F1` toggles it. It is presentation-only and never changes vehicle input,
-simulation state or the render contract. See [DEBUG-UI.md](DEBUG-UI.md) for the
-panels, event routing and the window-composition limitation.
+Its Input Map panel lists actions and bindings, captures a rebind from the next
+key press, saves the JSON atomically and reloads it from disk without losing
+the active map on a parse error. `F1` toggles it. It is presentation-only for
+the simulation and never changes vehicle input except through the input-map
+file. See [DEBUG-UI.md](DEBUG-UI.md) for the panels and event routing and
+[INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md) for the schema.
 
 ## Logs
 
@@ -231,3 +265,5 @@ Get-NetTCPConnection -LocalPort 4747 -State Listen |
   next step, not to this launcher.
 - The debug inspector is an opt-in second window; the launcher does not expose a
   switch for it. Start `oncraft-native.exe` directly to use it.
+- Vehicle input is keyboard-only in this pass: mouse and gamepad bindings in the
+  JSON are parsed, preserved on save and ignored with a warning.

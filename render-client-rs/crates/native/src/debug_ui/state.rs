@@ -13,25 +13,28 @@ use oncraft_client_core::FrameTimings;
 use oncraft_protocol::{RenderCameraMode, RenderLocationKind, RenderWorldPhase};
 
 use crate::bridge::BridgeSummary;
+use crate::input_map::InputMapCommand;
 
 /// Key that opens and closes the debug UI. Also handled by the inspector window.
 pub const DEBUG_TOGGLE_KEY: &str = "F1";
 
-/// The four read-only panels of the inspector.
+/// The five panels of the inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DebugPanel {
     Performance,
     Snapshot,
     Connection,
     Controls,
+    InputMap,
 }
 
 impl DebugPanel {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Performance,
         Self::Snapshot,
         Self::Connection,
         Self::Controls,
+        Self::InputMap,
     ];
 
     pub fn title(self) -> &'static str {
@@ -40,6 +43,7 @@ impl DebugPanel {
             Self::Snapshot => "Snapshot",
             Self::Connection => "Connection",
             Self::Controls => "Controls",
+            Self::InputMap => "Input Map",
         }
     }
 }
@@ -51,6 +55,7 @@ pub struct PanelVisibility {
     pub snapshot: bool,
     pub connection: bool,
     pub controls: bool,
+    pub input_map: bool,
 }
 
 impl Default for PanelVisibility {
@@ -60,6 +65,7 @@ impl Default for PanelVisibility {
             snapshot: true,
             connection: true,
             controls: true,
+            input_map: true,
         }
     }
 }
@@ -71,6 +77,7 @@ impl PanelVisibility {
             DebugPanel::Snapshot => self.snapshot,
             DebugPanel::Connection => self.connection,
             DebugPanel::Controls => self.controls,
+            DebugPanel::InputMap => self.input_map,
         }
     }
 
@@ -80,6 +87,7 @@ impl PanelVisibility {
             DebugPanel::Snapshot => self.snapshot = visible,
             DebugPanel::Connection => self.connection = visible,
             DebugPanel::Controls => self.controls = visible,
+            DebugPanel::InputMap => self.input_map = visible,
         }
     }
 
@@ -417,6 +425,9 @@ pub struct DebugUiState {
     pub loaded: Option<LoadedScene>,
     pub last_scene_error: Option<String>,
     pub watch: WatchStatus,
+    /// UI intents for the input map. The panel never mutates the map itself;
+    /// the window drains these on the next frame.
+    pub input_map_commands: Vec<InputMapCommand>,
 }
 
 impl Default for DebugUiState {
@@ -427,11 +438,22 @@ impl Default for DebugUiState {
             loaded: None,
             last_scene_error: None,
             watch: WatchStatus::Off,
+            input_map_commands: Vec::new(),
         }
     }
 }
 
 impl DebugUiState {
+    /// Queue an input-map intent for the window.
+    pub fn queue_input_map(&mut self, command: InputMapCommand) {
+        self.input_map_commands.push(command);
+    }
+
+    /// Take every queued input-map intent.
+    pub fn drain_input_map_commands(&mut self) -> Vec<InputMapCommand> {
+        std::mem::take(&mut self.input_map_commands)
+    }
+
     /// Flip visibility and return the new value.
     pub fn toggle(&mut self) -> bool {
         self.visible = !self.visible;
@@ -445,6 +467,7 @@ impl DebugUiState {
         self.loaded = None;
         self.last_scene_error = None;
         self.watch = WatchStatus::Off;
+        self.input_map_commands.clear();
     }
 
     pub fn has_loaded_scene(&self) -> bool {
@@ -653,6 +676,25 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/command-v1.json");
         let text = std::fs::read_to_string(command).unwrap();
         assert!(parse_scene_text(&text).is_err());
+    }
+
+    #[test]
+    fn input_map_commands_are_queued_and_drained_once() {
+        let mut state = DebugUiState::default();
+        state.queue_input_map(InputMapCommand::BeginRebind("move_forward".to_string()));
+        state.queue_input_map(InputMapCommand::Reload);
+        let commands = state.drain_input_map_commands();
+        assert_eq!(
+            vec![
+                InputMapCommand::BeginRebind("move_forward".to_string()),
+                InputMapCommand::Reload
+            ],
+            commands
+        );
+        assert!(state.drain_input_map_commands().is_empty());
+        state.queue_input_map(InputMapCommand::CancelRebind);
+        state.clear();
+        assert!(state.drain_input_map_commands().is_empty());
     }
 
     #[test]

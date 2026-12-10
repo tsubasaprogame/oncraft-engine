@@ -4,9 +4,12 @@
 normal `play-native.bat`, `-SmokeTest`, headless client, `--presentation`,
 `--race` and `--net-input` paths are unchanged.
 
-The inspector is presentation-only. It reads the snapshot, frame timings and
-connection state that the window already owns, and it never calls the bridge,
-the simulation or a render-command mutator.
+The inspector is presentation-only with respect to the game. It reads the
+snapshot, frame timings and connection state that the window already owns, and
+it never calls the bridge, the simulation or a render-command mutator. Its
+Input Map panel is the one exception to "read-only": a user rebind edits the
+input-map JSON, never simulation state. See
+[INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).
 
 By default the inspector is **composited into the main wgpu window**: egui runs
 on the main window's event loop and its draw commands are recorded into the
@@ -21,6 +24,7 @@ render-client-rs\target\release\oncraft-native.exe --window --debug-ui
 render-client-rs\target\release\oncraft-native.exe --window --demo --debug-ui
 render-client-rs\target\release\oncraft-native.exe --window --race --debug-ui
 render-client-rs\target\release\oncraft-native.exe --window --net-input --debug-ui
+render-client-rs\target\release\oncraft-native.exe --window --race --debug-ui --input-map config\my-input-map.json
 ```
 
 | Flag | Meaning |
@@ -92,21 +96,26 @@ The native side keeps the egui painter (`egui-wgpu::Renderer`) private to
 | `×` / `Clear overlay` | Hide the inspector and forget the opened file. |
 
 `F1` is the only key the main window gives up. Space, `W`/`S`/`A`/`D`, mouse,
-wheel and every HUD key still follow the normal layout.
+wheel and every HUD key still follow the normal layout. Because `F1` is checked
+before the input map, it is reserved and cannot be rebound. While a rebind
+capture is armed, the next key press is consumed by the Input Map panel and
+never reaches the vehicle path.
 
 ## Event routing
 
 Inline mode uses the main window's event stream:
 
 1. `F1` is checked first and toggles the inspector.
-2. While the inspector is visible, every other event is passed to
+2. While a rebind capture is armed, the next key press is consumed by the
+   Input Map panel: it updates and saves the map and is never forwarded.
+3. While the inspector is visible, every other event is passed to
    `egui-winit`. When egui reports the event as consumed (pointer over a panel,
    text field focus, scroll inside the panel), it stops there and does not reach
    the vehicle/HUD path.
-3. Unconsumed events continue exactly as before, so driving, camera orbit,
+4. Unconsumed events continue exactly as before, so driving, camera orbit,
    wheel zoom and HUD clicks are unaffected when the pointer is outside the
    panel.
-4. `Esc` is handled after egui, so it hides the inspector unless a widget
+5. `Esc` is handled after egui, so it hides the inspector unless a widget
    consumed it.
 
 There is no code path that forwards inspector events to `SET_VEHICLE_INPUT` or
@@ -187,6 +196,24 @@ Missing timestamps are shown as `n/a (no timestamps)`, not as a fake `0 ms`.
 - panel visibility checkboxes;
 - watch status for the opened file.
 
+### Input Map
+
+- the active file path and whether it came from disk or the embedded defaults;
+- one row per action in stable (sorted) order, with its current bindings;
+- live `isDown`/value colouring for the action;
+- `Rebind` arms a capture; the next key press becomes the action's keyboard
+  binding, is saved to the loaded/default path and takes effect immediately;
+- `Cancel capture` disarms the capture without touching the map;
+- `Reload from disk` re-reads the file; a parse error is shown and the active
+  map is kept;
+- invalid-file and ignored-device warnings are shown without overwriting the
+  active map.
+
+The panel never touches the session or the renderer. It queues
+`BeginRebind`/`CancelRebind`/`Reload` intents; the window applies them to the
+input-map store and performs the atomic save. Full schema, resolution rules and
+defaults are in [INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).
+
 ## Hot reload
 
 `Open scene JSON…` parses the first non-empty line with the regular
@@ -232,8 +259,11 @@ rendered. Turning these features on remains a launch/build option.
 - There is no built-in screenshot button. Use the OS capture tool.
 - The native file dialog is modal for the process; the main render loop pauses
   while the dialog is open.
-- The inspector is read-only: no entity selection, no scene editing, no
-  simulation mutation.
+- The inspector does not edit scenes or simulation state. The Input Map panel
+  can write the input-map JSON; that is configuration, not simulation.
+- `F1` is reserved for the toggle and cannot be rebound through the panel.
+- Rebinding captures one key and replaces the action's keyboard bindings; it
+  does not edit `scale`, `deadZone`, `invert` or gamepad entries.
 
 ## Screenshots
 
@@ -258,10 +288,10 @@ cargo fmt --check
 cargo clippy -p oncraft-wgpu-renderer -p oncraft-native --all-targets --no-deps -- -D warnings
 ```
 
-Unit tests cover CLI parsing (`--debug-ui` default/conflict/help), panel
-toggles, frame-metric formatting, snapshot rows, connection labels, scene
-parsing, reload counting, watch event matching, the inline/fallback mode
-decision, and the LDR-format support check. The renderer NOOP test
-`overlay_hook_noop.rs` proves the hook runs exactly once per frame when set,
-never when `None`, can encode an empty `Load`/`Store` pass, and leaves the frame
-pixels identical. No test creates a GPU device or a window.
+Unit tests cover CLI parsing (`--debug-ui`/`--input-map` defaults, conflicts and
+help), panel toggles, frame-metric formatting, snapshot rows, connection labels,
+scene parsing, reload counting, watch event matching, input-map commands, the
+inline/fallback mode decision, and the LDR-format support check. The renderer
+NOOP test `overlay_hook_noop.rs` proves the hook runs exactly once per frame
+when set, never when `None`, can encode an empty `Load`/`Store` pass, and leaves
+the frame pixels identical. No test creates a GPU device or a window.

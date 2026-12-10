@@ -2466,6 +2466,7 @@ dependencies = [
  "pollster 0.4.0",
  "rfd",
  "rodio",
+ "serde",
  "serde_json",
  "wgpu",
  "winit",
