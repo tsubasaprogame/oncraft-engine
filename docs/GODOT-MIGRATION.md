@@ -284,12 +284,25 @@ render-client-rs\target\release\oncraft-gltf-import.exe --in ship.glb --ocpk ass
   Export with **no** compression and no Draco from Blender.
 - Textures cook to BC7 KTX2 with `--ktx2`; RGBA8 is the default. Details and limits:
   [GLTF-IMPORT.md](GLTF-IMPORT.md), [KTX2.md](KTX2.md).
-- **Current gap:** at `8cd338c6` the live render path does not consume `ImportedScene`.
-  `RenderEntity` is still `BOX`/`SPHERE`/`CAPSULE`. Runtime model-scene rendering (dynamic
-  model instances, imported skinned meshes, full material graph) is the layer being added
-  now. Cook your assets anyway — the importer and pack format are stable — but plan the
-  vertical slice around primitives until that layer lands. Verify before promising visual
-  parity: `Get-ChildItem render-client-rs/crates` and [GLTF-IMPORT.md](GLTF-IMPORT.md) §10.
+- **Static scene:** `play-model.bat assets\ship.ocpk` renders one imported
+  glTF/OCPK scene with `--model-scene`.
+- **Dynamic instances:** publish `RenderSnapshot.modelInstances` (id, modelId,
+  transform, tint) from gameplay and register models in the native client:
+
+  ```bat
+  oncraft-native.exe --window --scene snapshot.json ^
+    --model ship=assets\ship.ocpk --model station=assets\station.ocpk
+  ```
+
+  One GPU upload per `modelId`, instances are grouped by model; unknown ids are
+  skipped with one diagnostic. Static meshes only: no imported skinning,
+  animation, LOD or CSM shadow casting yet.
+- **Current gap:** at `8cd338c6` the live render path did not consume
+  `ImportedScene`; static `--model-scene` and dynamic `modelInstances` are now
+  implemented (see [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md)). Cook your
+  assets; the remaining visual gaps are imported skinning/animation, the full
+  material graph, LOD and shadows. Verify before promising parity. The importer
+  and pack format are stable.
 
 Units: metres, right-handed, **Y up**. The template maps a gameplay `(x, y)` plane to render
 `(x, height, z)`. Angles are radians; rotations are Euler in `RenderEntity`. Do not bake a
@@ -490,7 +503,9 @@ A scene that lands in two buckets is usually two scenes.
 4. Record SHA-256 and triangle counts in a small manifest (the CLI prints them).
 5. Check limits before you cook a 500k-triangle scene: 4M vertices/primitive,
    12M indices/primitive, 4096 texture dimension, 64 MiB/image, 256 MiB total.
-6. Accept the current gap: primitives in the live view until model-scene rendering lands.
+6. Check the result with `play-model.bat`, then wire ships/stations through
+   `RenderSnapshot.modelInstances` and `--model id=path`. Imported skinning,
+   animation, LOD and shadow casting remain follow-up work.
 
 ### Step 4 — choose the path and stand up the skeleton (1–2 h)
 
@@ -617,10 +632,11 @@ Visual rules:
 - The render contract is additive and versioned. `entities`/`camera` are JSON-schema-v1
   only: the binary protobuf v2 path does not carry them (it currently drops them on
   re-encode). Use `RenderProtocolMode.JSON` for now.
-- Section 3.7 covers the asset gap. Until model-scene rendering lands, ship visuals are
-  boxes/spheres/capsules with PBR colours; the space scene itself (star, orbits, planets,
-  stations, jump points) is already drawn by the client from `RenderBody`/`RenderStar`/
-  `RenderJumpPoint`/`RenderFacility`.
+- Section 3.7 covers the asset path. Static `--model-scene` and dynamic
+  `RenderSnapshot.modelInstances` render real glTF/OCPK meshes now; imported
+  skinning/animation, LOD and CSM shadow casting are still missing. The space
+  scene itself (star, orbits, planets, stations, jump points) is already drawn
+  by the client from `RenderBody`/`RenderStar`/`RenderJumpPoint`/`RenderFacility`.
 
 ---
 
