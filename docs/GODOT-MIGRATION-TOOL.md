@@ -2,11 +2,12 @@
 
 `oncraft-godot-migrate` makes a Godot project importable in one command. It parses a real
 `project.godot`, converts the `[input]` action map into a canonical `oncraft.input-map` v1
-document and writes a deterministic migration report with concrete next steps.
+document, inventories the text `.tscn` scene files and writes a deterministic migration report with
+concrete next steps.
 
 The tool understands the same input model as a space RPG built in Godot 3.x or 4.x: keyboard,
 gamepad buttons, sticks/triggers and mouse buttons. It does not open a window, poll a device or read
-a clock.
+a clock. Scene inventory is analysis only: `.tscn` files are not converted into OnCraft scenes.
 
 ## 1. Quick start
 
@@ -43,7 +44,13 @@ oncraft-godot-migrate --project . --out build\input-map.json --merge-default
 
 :: Parse, convert and validate without writing anything
 ... --dry-run
+
+:: Skip `.tscn` parsing when only the input map matters
+... --no-scenes
 ```
+
+Scene inventory is on by default and bounded to 1000 files. Use `--no-scenes` to skip it on large
+projects or when only the input map is needed.
 
 ### Options
 
@@ -55,6 +62,8 @@ oncraft-godot-migrate --project . --out build\input-map.json --merge-default
 | `--merge-default` | Add missing actions from the OnCraft default map. Converted actions win. |
 | `--defaults FILE` | Default map for the merge. Default: nearest `config/input-map.json` above the working directory. |
 | `--default-context ID` | Context for actions outside `ui_*`/`pause`/`cancel`. Default: `gameplay`. |
+| `--scenes` | Parse the `.tscn` scene inventory. Default. |
+| `--no-scenes` | Skip `.tscn` files entirely; no scene counter or scene tables. |
 | `--dry-run` | Full parse/convert/validate; no files written. |
 | `--help`, `-h` | Print usage and exit `0`. |
 
@@ -95,7 +104,58 @@ The parser is intentionally forgiving. It handles multiline `action={...}` dicti
 `Object(...)` arguments, `Vector2(...)`, `PackedStringArray(...)` and comments. Malformed lines,
 actions, events and unknown event classes become warnings; they never crash the run.
 
-## 3. Supported events and control mapping
+## 3. Scene inventory (`--scenes`)
+
+`--scenes` is enabled by default. The tool walks the project, reads every `.tscn` file in relative
+path order and adds a `scenes` object to the report. `--no-scenes` skips scene files entirely when
+only the input map matters. Scene inventory is analysis only; it is not a scene converter.
+
+Parsed per file:
+
+- `[gd_scene load_steps=N format=M uid="..."]` header (`format`, `load_steps`, `uid`);
+- `[ext_resource type="..." path="res://..." id="..."]` and
+  `[sub_resource type="..." id="..."]`;
+- `[node name="..." type="..." parent="..." instance=ExtResource("...")]`, including root nodes and
+  inherited scenes whose root instances a base scene;
+- `script = ExtResource("...")` on node sections. Only `.gd`/`.cs` targets count as attached scripts.
+
+Quoted values with escapes, multiline `PackedStringArray`, `NodePath(...)`, `Vector3(...)`,
+`Transform3D(...)`, dictionaries, `groups=[...]` headers and unknown properties are tolerated.
+Properties are not evaluated. A malformed or truncated file never aborts the run: it produces a
+`MALFORMED_SCENE` warning with the project-relative path and the rest of the project is still
+inventoried.
+
+The report aggregates:
+
+- scenes scanned/skipped, node count, external and sub resource counts;
+- node types, root types and nodes with `instance=ExtResource(...)`;
+- `res://` asset references by extension and by category (`mesh`, `material`, `texture`, `script`,
+  `audio`, `animation`, `scene`, plus `font`, `shader`, `environment`, `other`);
+- `.gd`/`.cs` scripts attached to nodes;
+- per-scene root type, node count, top node types, instance count and attached scripts.
+
+Limits:
+
+- at most 1000 `.tscn` files are parsed, in path order. Remaining files are counted as skipped and
+  reported with a `SCENE_LIMIT_REACHED` warning. Counts are exact for every parsed file.
+- a per-scene node type list keeps the top 20 types; `nodeTypeCount` still reports the exact number
+  of distinct types in that scene.
+- Markdown tables show at most 25 rows and 50 scene rows. The JSON report contains every parsed
+  scene and the full aggregate lists.
+- No property evaluation, no `.res`/`.tres`/binary resource parsing, no node-tree conversion.
+
+Practical port targets suggested by the inventory:
+
+| Godot | OnCraft target |
+|---|---|
+| `MeshInstance3D` + mesh/texture resources | glTF/GLB import + OCPK (`ImportedScene`, `:asset-pipeline`) |
+| `AnimationPlayer` / `AnimationTree` | `:animation-core` with `:animation-format` |
+| `Control` / `CanvasLayer` UI | Compose Desktop (`:ui-desktop`) or the `ui-web` HUD |
+| Instanced scenes (`instance=ExtResource(PackedScene)`) | `ScenePrefab` v1 (`:scene-model`, `docs/PREFAB_FORMAT.md`) |
+| `Node3D`/`Spatial` trees | `SceneDocument` v1 (`:scene-model`) or `:ecs-core` entities/components |
+| Nodes with a `.gd`/`.cs` script | Kotlin systems or `:lua-scripting` |
+
+## 4. Supported events and control mapping
 
 ### Keyboard
 
@@ -202,7 +262,7 @@ Action names are preserved exactly (`move_left`, `ui_accept`, …).
 This mirrors the engine default map: `pause` and `ui_cancel` can both use physical `Escape` because
 they live in different contexts and context priority resolves them.
 
-## 4. `--merge-default`
+## 5. `--merge-default`
 
 The merge adds actions from `config/input-map.json` that are missing from the converted project.
 Existing converted actions are never replaced, so a project's own bindings win. Missing default
@@ -212,7 +272,7 @@ non-merged one.
 If `--defaults` is omitted, the tool walks up from the working directory looking for
 `config/input-map.json`. In a repository checkout this is the project default map.
 
-## 5. Report contents
+## 6. Report contents
 
 `--report` writes a deterministic document with no timestamp or hash-ordered collections. Identical
 inputs produce identical bytes.
@@ -252,6 +312,49 @@ JSON report (`oncraft.godot-migration-report` v1):
     "byExtension": [{"extension": ".gd", "count": 1}],
     "files": ["scenes/main.tscn", "scripts/player.gd"]
   },
+  "scenes": {
+    "enabled": true,
+    "scanned": 2,
+    "skipped": 0,
+    "totalNodes": 9,
+    "totalExternalResources": 5,
+    "totalSubResources": 1,
+    "instancedScenes": 1,
+    "scriptAttachments": 2,
+    "formats": [{"format": 3, "count": 2}],
+    "nodeTypes": [{"type": "Node3D", "count": 2}],
+    "externalResourceTypes": [{"type": "Script", "count": 2}],
+    "subResourceTypes": [{"type": "StandardMaterial3D", "count": 1}],
+    "roots": [{"type": "Node3D", "count": 2}],
+    "assets": {
+      "total": 5,
+      "unique": 4,
+      "byExtension": [{"name": ".gd", "count": 2}],
+      "byType": [{"name": "script", "count": 2}]
+    },
+    "attachedScripts": [{"name": "scripts/player.gd", "count": 1}],
+    "scenes": [
+      {
+        "path": "scenes/main.tscn",
+        "format": 3,
+        "loadSteps": 4,
+        "uid": "uid://...",
+        "rootType": "Node3D",
+        "rootScene": null,
+        "nodeCount": 5,
+        "nodeTypeCount": 4,
+        "externalResources": 3,
+        "subResources": 1,
+        "instancedScenes": 1,
+        "scriptCount": 1,
+        "nodeTypes": [{"type": "Node3D", "count": 2}],
+        "scripts": ["scripts/player.gd"]
+      }
+    ],
+    "warnings": [
+      {"file": "scenes/broken.tscn", "line": 1, "code": "MALFORMED_SCENE", "message": "..."}
+    ]
+  },
   "spaceRpgSuggestions": [
     {
       "onCraftAction": "thrust_forward",
@@ -270,7 +373,18 @@ JSON report (`oncraft.godot-migration-report` v1):
 }
 ```
 
-The Markdown report contains the same information as tables plus a `## Next steps` list.
+The Markdown report contains the same information as tables plus `## Scenes` and `## Next steps`
+sections. Scene tables are bounded for readability; the JSON report is authoritative.
+
+### Scene inventory
+
+The `scenes` object is additive to report v1 and is always present. `enabled` is `false` under
+`--no-scenes`; `scanned` is zero when the project has no `.tscn` files and no warning is produced in
+that case. Paths in `scenes`, `attachedScripts` and `warnings` are project-relative and use `/`.
+
+Count tables are ordered deterministically: count descending, then name/type ascending. Format lists
+are ordered by format ascending with unknown formats last. Scene and script lists are path-ordered.
+`nodeTypes` inside a scene is capped at 20 entries while `nodeTypeCount` stays exact.
 
 ### Space RPG action suggestions
 
@@ -298,14 +412,20 @@ map (or in the game code) once the intended flight model is clear.
 The report recursively counts `.tscn`, `.gd`, `.tres`, `.import`, `.glb`, `.gltf`, common image
 formats (`.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`, `.bmp`, `.tga`, `.exr`, `.hdr`, `.ktx`) and common
 audio formats (`.ogg`, `.wav`, `.mp3`, `.flac`). `.godot`, `.git`, `node_modules` and `build`
-directories are skipped. Paths are relative and use `/`.
+directories are skipped. Paths are relative and use `/`. Scene *contents* are summarised separately
+in `scenes`; the source file inventory only counts files.
 
-## 6. Limitations
+## 7. Limitations
 
-- **No scene conversion.** `.tscn` files are counted in the report but not parsed into
-  `:scene-model` or ECS prefabs. That requires a separate scene importer.
-- **No GDScript conversion.** `.gd` files are counted only. There is no GDScript VM, transpiler or
-  automatic Kotlin/Lua rewrite.
+- **No scene conversion.** `.tscn` files are parsed for the inventory only: headers, resources, node
+  types, instances and attached scripts. They are not converted into `:scene-model` documents,
+  `ScenePrefab`, ECS prefabs or render entities. That requires a separate scene importer.
+- **No property evaluation.** Scene properties such as transforms, materials, animation tracks and
+  exported values are not evaluated. The inventory counts structure, resource references and types.
+- **No binary resource parsing.** `.res`, `.scn` and packed binary resources are not parsed. `.tres`
+  files are counted by the source inventory but their contents are not read.
+- **No GDScript conversion.** `.gd` files are counted and attached scripts are listed. There is no
+  GDScript VM, transpiler or automatic Kotlin/Lua rewrite.
 - **No resource conversion.** `.tres`/`.res`, materials, animations and imported binary assets are
   reported, not converted. Use JSON content, OCPK and `:animation-core` manually.
 - **Input map only.** Only `[input]` is converted. `[application]`, `[autoload]`, `[display]` and
@@ -320,20 +440,22 @@ directories are skipped. Paths are relative and use `/`.
 - **Godot 3 coverage** is based on the `config_version=4`, `scancode`/`physical_scancode` format.
   Unusual custom engine forks or hand-written files may still produce warnings.
 
-## 7. Recommended porting order
+## 8. Recommended porting order
 
 1. Run the converter and commit the generated input map.
 2. Review every warning. Rebind skipped controls manually; decide what to do with modified keys.
 3. Rename actions to the space RPG vocabulary (`thrust_forward`, `yaw_left`, `fire_primary`, …) and
    wire them to `InputActions` state in gameplay systems.
-4. Port scenes to `:scene-model` documents or `:ecs-core` prefabs. Start with the main scene and the
-   player ship.
-5. Port GDScript to Kotlin systems or `:lua-scripting`; translate signals to `:event`.
+4. Use the scene inventory to rank work: start with the main scene and the player ship, then port
+   `MeshInstance3D`/mesh resources to glTF/OCPK, `AnimationPlayer` to `:animation-core`, `Control`
+   screens to Compose/HUD and instanced scenes to `ScenePrefab`.
+5. Port GDScript to Kotlin systems or `:lua-scripting`; translate signals to `:event`. The inventory's
+   `attachedScripts` list is the shortest path to scripts that actually drive scenes.
 6. Move resources to JSON/OCPK, AnimationPlayer clips to `:animation-core`, physics bodies and ship
    collisions to `:physics-jolt`, and Control/CanvasLayer UI to Compose Desktop or `ui-web`.
 7. Keep the generated map under version control and re-run the tool after each Godot input change.
 
-## 8. Verification
+## 9. Verification
 
 ```bat
 .\gradlew.bat :godot-migrate:test :godot-migrate:check --console=plain
@@ -344,3 +466,8 @@ Tests cover Godot 3 and 4 fixtures (multiline dictionaries, keyboard, gamepad bu
 mouse, modifiers), duplicate actions, malformed/empty `[input]`, unknown controls, default merge,
 dry run, atomic writes, invalid project paths, exact canonical map output, report determinism,
 JSON/Markdown rendering and round-trip through `InputMapJson` into an `InputMap`.
+
+Scene inventory tests cover Godot 4 and Godot 3 `.tscn` headers, nested nodes, instanced scenes,
+sub_resource materials, attached `.gd`/`.cs` scripts, quoted escapes, multiline values, unknown
+properties, a malformed file warning, exact aggregate counts, per-scene caps, the file-count cap,
+`--no-scenes`, a project without scenes, relative paths and byte-identical JSON/Markdown output.

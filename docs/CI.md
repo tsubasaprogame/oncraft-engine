@@ -48,12 +48,12 @@ Use `workflow_dispatch` to force the full path without a code change.
 | Windows | 2x |
 | macOS | 10x |
 
-The public engine workflow keeps Kotlin on Linux because the public export has
-no Compose desktop UI and Jolt tests skip when the Windows native library is
-absent. The private workflow keeps the full Kotlin build on Windows for
-UI/Jolt/native-codec parity but still moves Rust, schema and license jobs to
-Linux. Generated job filters also avoid Windows for docs-only and unrelated
-changes.
+The public engine workflow runs PR Kotlin on Linux (fast compile/tests, no
+Windows-only LWJGL natives) and keeps the full Kotlin suite on Windows for
+`main`, where audio-openal and render-lwjgl tests need the Windows natives. The
+private workflow keeps the full Kotlin build on Windows for UI/Jolt/native-codec
+parity but still moves Rust, schema and license jobs to Linux. Changed-path
+filters also avoid Windows for docs-only and unrelated changes.
 
 ## Local equivalents
 

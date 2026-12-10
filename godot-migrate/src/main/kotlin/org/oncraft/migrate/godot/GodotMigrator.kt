@@ -30,6 +30,7 @@ data class GodotMigrateOptions(
     val defaults: Path? = null,
     val defaultContext: String = "gameplay",
     val dryRun: Boolean = false,
+    val scenes: Boolean = true,
 )
 
 data class GodotMigrationResult(
@@ -137,6 +138,7 @@ object GodotMigrator {
             config = InputMapConfig.fromJson(configJson),
             projectDirectory = projectDirectory,
             outputPath = options.output,
+            includeScenes = options.scenes,
         )
         return GodotMigrationResult(
             project = project,

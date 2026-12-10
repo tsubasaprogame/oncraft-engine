@@ -135,8 +135,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - `godot-migrate` - one-command Godot 3.x/4.x `project.godot` import: converts
   keyboard, gamepad button/axis and mouse actions into the canonical
   `oncraft.input-map` v1 document, validates it through `InputMap`, and writes a
-  deterministic migration report with an asset inventory and space-RPG action
-  suggestions. CLI: `oncraft-godot-migrate`.
+  deterministic migration report with an asset inventory, a `.tscn` scene/node
+  inventory (`--no-scenes` to skip) and space-RPG action suggestions. CLI:
+  `oncraft-godot-migrate`.
 - `lua-scripting` - sandboxed LuaJ for gameplay/modding: no os/io/package/debug,
   deterministic RNG/tick, per-call isolation, instruction budget, bounded logs
   and typed host snapshots. Scripts submit allowlisted commands; they never
@@ -387,7 +388,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `template-demo` | Copyable deterministic ECS + pocket-world + render snapshot starter |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
-| `godot-migrate` | Godot 3.x/4.x `project.godot` input conversion and migration report |
+| `godot-migrate` | Godot 3.x/4.x `project.godot` + `.tscn` inventory and migration report |
 | `lua-scripting` | Sandboxed deterministic Lua, host snapshots and command allowlist |
 | `lua-game-bridge` | Lua commands to NetworkWorld with exactly-once tick application |
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |

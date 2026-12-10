@@ -89,6 +89,15 @@ an ordinary inspectable window. `--model-camera` accepts `orbit` (default,
 framing. `--model-scene` cannot be combined with `--demo`, `--race` or
 `--net-input`.
 
+The one-command launcher builds the client if needed and skips the Kotlin
+bridge entirely:
+
+```bat
+play-model.bat render-client-rs\fixtures\model-scene\scene.json
+play-model.bat render-client-rs\fixtures\model-scene\scene.json -SmokeTest
+play-model.bat render-client-rs\fixtures\model-scene\scene.json -DebugUi
+```
+
 OCPK packs use the same flag; the loader selects the container by the `OCPK`
 magic:
 

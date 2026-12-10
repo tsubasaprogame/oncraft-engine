@@ -17,7 +17,10 @@ class GodotMigrateCliTest {
 
     @Test
     fun `help and usage exit codes are stable`() {
-        assertEquals(0, runCli("--help").exitCode)
+        val help = runCli("--help")
+        assertEquals(0, help.exitCode)
+        assertTrue(help.stdout.contains("--scenes"))
+        assertTrue(help.stdout.contains("--no-scenes"))
         assertEquals(2, runCli().exitCode)
         assertEquals(2, runCli("--unknown", "x").exitCode)
         assertEquals(2, runCli("--project", temporary.toString()).exitCode)
@@ -29,6 +32,49 @@ class GodotMigrateCliTest {
                 "--default-context", " ",
             ).exitCode,
         )
+        assertEquals(
+            2,
+            runCli(
+                "--project", temporary.toString(),
+                "--out", temporary.resolve("out.json").toString(),
+                "--scenes",
+                "--no-scenes",
+            ).exitCode,
+        )
+    }
+
+    @Test
+    fun `scene inventory is on by default and --no-scenes disables it`() {
+        val projectDirectory = temporary.resolve("scenes-project")
+        writeFixtureProject(projectDirectory)
+        copySceneFixtures(projectDirectory, "simple.tscn", "instanced.tscn")
+
+        val report = temporary.resolve("out/scenes.json")
+        val first = runCli(
+            "--project", projectDirectory.toString(),
+            "--out", temporary.resolve("out/input-map.json").toString(),
+            "--report", report.toString(),
+        )
+        assertEquals(0, first.exitCode, first.stderr)
+        assertTrue(first.stdout.contains("2 scenes"))
+        val tree = ObjectMapper().readTree(Files.readString(report, Charsets.UTF_8))
+        assertEquals(2, tree["scenes"]["scanned"].asInt())
+        assertEquals(7, tree["scenes"]["totalNodes"].asInt())
+        assertEquals(2, tree["scenes"]["instancedScenes"].asInt())
+        assertEquals(3, tree["scenes"]["assets"]["byType"].size())
+
+        val disabledReport = temporary.resolve("out/scenes-disabled.json")
+        val second = runCli(
+            "--project", projectDirectory.toString(),
+            "--out", temporary.resolve("out/input-map-2.json").toString(),
+            "--report", disabledReport.toString(),
+            "--no-scenes",
+        )
+        assertEquals(0, second.exitCode, second.stderr)
+        assertTrue(second.stdout.contains("0 scenes"))
+        val disabled = ObjectMapper().readTree(Files.readString(disabledReport, Charsets.UTF_8))
+        assertFalse(disabled["scenes"]["enabled"].asBoolean())
+        assertEquals(0, disabled["scenes"]["scanned"].asInt())
     }
 
     @Test

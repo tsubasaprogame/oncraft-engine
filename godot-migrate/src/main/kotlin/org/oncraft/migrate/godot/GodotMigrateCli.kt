@@ -63,6 +63,7 @@ class GodotMigrateCli(
                     defaults = options.defaults,
                     defaultContext = options.defaultContext,
                     dryRun = options.dryRun,
+                    scenes = options.scenes,
                 ),
             )
         } catch (error: GodotMigrationException) {
@@ -77,6 +78,7 @@ class GodotMigrateCli(
             "oncraft-godot-migrate: project '$projectName' (${result.project.detectedVersion.family}): " +
                 "${result.report.input.actionCount} actions, " +
                 "${result.report.input.eventCount} events, " +
+                "${result.report.scenes.scanned} scenes, " +
                 "${result.report.warnings.size} warnings",
         )
 
@@ -171,6 +173,11 @@ class GodotMigrateCli(
         if (defaultContext.isBlank() || defaultContext != defaultContext.trim()) {
             throw UsageException("--default-context must be a non-blank id without whitespace")
         }
+        val scenesFlag = raw["scenes"]?.let { it == "true" }
+        val noScenes = raw["no-scenes"] == "true"
+        if (scenesFlag != null && noScenes) {
+            throw UsageException("--scenes and --no-scenes are mutually exclusive")
+        }
         return CliOptions(
             help = false,
             project = project,
@@ -180,6 +187,7 @@ class GodotMigrateCli(
             mergeDefault = raw["merge-default"] == "true",
             defaultContext = defaultContext,
             dryRun = dryRun,
+            scenes = scenesFlag ?: !noScenes,
         )
     }
 
@@ -192,12 +200,13 @@ class GodotMigrateCli(
         val mergeDefault: Boolean = false,
         val defaultContext: String = "gameplay",
         val dryRun: Boolean = false,
+        val scenes: Boolean = true,
     )
 
     private class UsageException(message: String) : IllegalArgumentException(message)
 
     companion object {
-        private val FLAG_OPTIONS = setOf("help", "merge-default", "dry-run")
+        private val FLAG_OPTIONS = setOf("help", "merge-default", "dry-run", "scenes", "no-scenes")
         private val OPTION_NAMES = FLAG_OPTIONS + setOf(
             "project",
             "out",
@@ -209,8 +218,9 @@ class GodotMigrateCli(
         const val USAGE: String = """usage:
   oncraft-godot-migrate --project DIR --out FILE [options]
 
-Parse a Godot 3.x/4.x project.godot, convert its [input] actions into
-oncraft.input-map v1 and optionally write a deterministic migration report.
+Parse a Godot 3.x/4.x project.godot and .tscn scene inventory, convert the
+[input] actions into oncraft.input-map v1 and optionally write a deterministic
+migration report.
 
 Options:
   --project DIR          Godot project directory containing project.godot (required)
@@ -219,8 +229,13 @@ Options:
   --merge-default        add missing actions from the OnCraft default input map
   --defaults FILE        default map for --merge-default (default: config/input-map.json)
   --default-context ID   context for non-UI actions (default: gameplay)
+  --scenes               inventory .tscn scene files (default)
+  --no-scenes            skip .tscn parsing entirely
   --dry-run              parse, convert and validate without writing files
   --help, -h             show this help
+
+Scene inventory is bounded to 1000 files; if only the input map matters, use
+--no-scenes to avoid reading scene files.
 
 Exit codes: 0 success, 2 usage, 3 parse/validation, 4 IO."""
     }
