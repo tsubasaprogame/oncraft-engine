@@ -26,6 +26,20 @@
 //! SH9 irradiance and specular adds the prefiltered cubemap scaled by the
 //! analytic split-sum approximation.
 //!
+//! ## Opt-in GPU culling
+//!
+//! [`PbrFrame::gpu_culling`] (default `false`) uploads every candidate instance
+//! of both PBR batches (cube and sphere, the meshes behind the generic
+//! BOX/SPHERE/CAPSULE entities) and lets `pbr_culling.wgsl` compact them with
+//! three compute dispatches per non-empty batch. The colour and depth-prepass
+//! draws then use the compact buffer with `draw_indexed_indirect`. The compute
+//! pass mirrors [`pbr_cull_item`] exactly, so
+//! [`PbrFrame::frustum_culling`] remains the visibility switch: with it off the
+//! GPU keeps the whole input in order, with it on the GPU list matches the CPU
+//! reference. Shadows keep the existing per-cascade CPU selection and are fed
+//! by the unculled CPU batch, so the GPU list stays colour-only. Motion vectors
+//! currently force the CPU path because the velocity buffer is not compacted.
+//!
 //! ## Exact next step
 //!
 //! The opt-in HDR path, CSM and IBL now share the frame uniform/graph. Next is
@@ -383,6 +397,19 @@ pub struct PbrFrame {
     /// the visible list keeps the caller's order and the velocity history
     /// indices, but off-screen props no longer cast into the CSM either.
     pub frustum_culling: bool,
+    /// Opt-in GPU-driven culling for the instanced PBR batches.
+    ///
+    /// `false` (the default) is the existing CPU path and stays byte-compatible.
+    /// When enabled and the adapter offers compute + indirect draws, both the
+    /// cube and sphere batches upload every candidate and let the compute pass
+    /// compact the visible list in input order; the colour and depth-prepass
+    /// passes then draw it with `draw_indexed_indirect`. The shader mirrors
+    /// [`pbr_cull_item`], so [`Self::frustum_culling`] still decides whether
+    /// anything is culled. Shadows keep the existing per-cascade CPU path and
+    /// the CPU batch, so they are not affected by the camera-culled GPU list.
+    /// Motion vectors keep the CPU path because the velocity buffer is not
+    /// compacted. See [`crate::renderer::WgpuRenderer::pbr_gpu_culling_stats`].
+    pub gpu_culling: bool,
 }
 
 impl Default for PbrFrame {
@@ -393,6 +420,7 @@ impl Default for PbrFrame {
             shadows: true,
             ibl: None,
             frustum_culling: false,
+            gpu_culling: false,
         }
     }
 }
@@ -405,6 +433,7 @@ impl PbrFrame {
             shadows: true,
             ibl: None,
             frustum_culling: false,
+            gpu_culling: false,
         }
     }
 
@@ -415,6 +444,7 @@ impl PbrFrame {
             shadows: true,
             ibl: None,
             frustum_culling: false,
+            gpu_culling: false,
         }
     }
 
@@ -466,6 +496,17 @@ impl PbrFrame {
         self.frustum_culling = enabled;
         self
     }
+
+    /// Opt into GPU-driven culling for the instanced PBR batches.
+    ///
+    /// The adapter must support compute shaders and indirect draws; otherwise
+    /// the renderer keeps the CPU path, logs the reason once and reports it in
+    /// [`PbrGpuCullingStats`]. [`Self::frustum_culling`] remains the switch
+    /// that decides whether the compute pass culls anything.
+    pub fn with_gpu_culling(mut self, enabled: bool) -> Self {
+        self.gpu_culling = enabled;
+        self
+    }
 }
 
 /// GPU instance block. Model and normal matrices are stored as columns, the
@@ -500,6 +541,143 @@ impl PbrInstance {
                 [normal[2][0], normal[2][1], normal[2][2], 0.0],
             ],
             material: draw.material.uniform(),
+        }
+    }
+}
+
+/// Candidates processed by one PBR GPU-culling workgroup. The shader hard-codes
+/// the same `256`; keep the two in sync.
+pub const PBR_CULLING_WORKGROUP_SIZE: u32 = 256;
+
+/// Size of the indexed-indirect arguments written by the compute pass.
+pub const PBR_INDIRECT_ARGS_BYTES: usize = 20;
+
+/// Bytes in [`PbrCullingUniform`].
+pub const PBR_CULLING_UNIFORM_BYTES: usize = 144;
+
+/// What the adapter actually offers for the opt-in PBR GPU path.
+///
+/// Both flags come from `AdapterChoice::capabilities` (compute shaders and
+/// indirect execution). They are captured once at renderer creation; a device
+/// that lacks either keeps the CPU path for the whole session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PbrGpuSupport {
+    /// Compute shaders can be created.
+    pub compute: bool,
+    /// Indirect draw execution is available.
+    pub indirect: bool,
+}
+
+impl PbrGpuSupport {
+    /// Both compute and indirect draws are required for the full path.
+    pub fn supported(self) -> bool {
+        self.compute && self.indirect
+    }
+
+    /// Stable diagnostic text for the CPU fallback, or `None` when supported.
+    pub fn fallback_reason(self) -> Option<&'static str> {
+        if !self.compute {
+            Some("adapter lacks compute shaders")
+        } else if !self.indirect {
+            Some("adapter lacks indirect draws")
+        } else {
+            None
+        }
+    }
+}
+
+/// Diagnostics for the opt-in GPU-driven PBR culling path.
+///
+/// `requested` mirrors [`PbrFrame::gpu_culling`] for the last prepared frame.
+/// `active` is `true` only when the path was requested, the adapter supports it,
+/// motion vectors did not force the CPU path and non-empty candidates were
+/// uploaded, so tests can distinguish "not requested" from "fell back". The GPU
+/// writes the compact instance counts into the per-batch indirect buffers; this
+/// struct deliberately reports CPU-side counts and dispatch status without a
+/// mandatory readback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PbrGpuCullingStats {
+    /// [`PbrFrame::gpu_culling`] for the last frame.
+    pub requested: bool,
+    /// Device supports compute shaders and indirect draws.
+    pub supported: bool,
+    /// Compute passes and indirect draws were encoded for the last frame.
+    pub active: bool,
+    /// Why the requested path is unavailable; `None` when supported or not
+    /// requested.
+    pub fallback_reason: Option<&'static str>,
+    /// Candidates uploaded for both GPU batches; `0` when inactive.
+    pub candidate_count: usize,
+    /// Cube-batch candidates uploaded (all finite draws before culling).
+    pub cube_candidates: usize,
+    /// Sphere-batch candidates uploaded.
+    pub sphere_candidates: usize,
+    /// Workgroups dispatched by the cull/compact passes; `0` when inactive.
+    pub dispatch_workgroups: u32,
+    /// The colour and depth-prepass draws used `draw_indexed_indirect`.
+    pub indirect_draw: bool,
+    /// Instance slots across both compact output buffers.
+    pub output_capacity: usize,
+    /// CPU reference visible count (also the shadow-caster source).
+    pub cpu_visible: usize,
+    /// CPU reference culled count.
+    pub cpu_culled: usize,
+}
+
+/// Debug-only readback of the compact PBR GPU lists. Each argument array is the
+/// indexed-indirect block written by `scan_chunks`: `[index_count,
+/// instance_count, first_index, base_vertex, first_instance]`. The compact
+/// vectors hold exactly `instance_count` entries in deterministic input order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PbrGpuVisible {
+    pub cube: Vec<PbrInstance>,
+    pub cube_args: [u32; 5],
+    pub sphere: Vec<PbrInstance>,
+    pub sphere_args: [u32; 5],
+}
+
+/// Uniform consumed by `pbr_culling.wgsl`. Six normalised planes plus three
+/// `vec4`s keep the Rust and WGSL layouts 16-byte aligned (144 bytes).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct PbrCullingUniform {
+    /// Normalised frustum planes in the batch's space.
+    pub planes: [[f32; 4]; 6],
+    /// `x` min distance, `y` max distance, `z` sphere-mesh flag,
+    /// `w` frustum usable.
+    pub params: [f32; 4],
+    /// Render-space camera position in the same space as the model matrices.
+    pub eye: [f32; 4],
+    /// `x` candidate count, `y` instance budget, `z` index count, `w` reserved.
+    pub limits: [u32; 4],
+}
+
+impl PbrCullingUniform {
+    fn new(
+        frustum: Option<&Frustum>,
+        eye: Vec3,
+        sphere: bool,
+        candidate_count: usize,
+        index_count: u32,
+    ) -> Self {
+        let usable = frustum.filter(|frustum| frustum.is_usable());
+        let mut planes = [[0.0f32; 4]; 6];
+        if let Some(frustum) = usable {
+            planes = *frustum.planes();
+        }
+        let count = candidate_count.min(u32::MAX as usize) as u32;
+        Self {
+            planes,
+            // PBR has no CPU distance cull, so the band is effectively open and
+            // the shader matches `cull_instances` exactly.
+            params: [
+                0.0,
+                f32::MAX,
+                f32::from(u8::from(sphere)),
+                u32::from(usable.is_some()) as f32,
+            ],
+            eye: [eye.x, eye.y, eye.z, 1.0],
+            limits: [count, count, index_count, 0],
         }
     }
 }
@@ -911,6 +1089,474 @@ struct ShadowCasterInstance {
     instance: PbrInstance,
 }
 
+fn pbr_storage_entry(binding: u32, read_only: bool, min_size: u64) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(min_size),
+        },
+        count: None,
+    }
+}
+
+/// One mesh batch's GPU-culling resources: uniform, candidate/compact buffers,
+/// per-workgroup scan buffers and the indexed-indirect arguments.
+struct PbrGpuBatch {
+    label: &'static str,
+    uniform: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    candidates: wgpu::Buffer,
+    candidate_capacity: usize,
+    visible: wgpu::Buffer,
+    output_capacity: usize,
+    chunk_counts: wgpu::Buffer,
+    chunk_offsets: wgpu::Buffer,
+    chunk_capacity: usize,
+    indirect: wgpu::Buffer,
+    index_count: u32,
+    sphere: bool,
+    active: bool,
+    candidate_count: usize,
+    dispatch_workgroups: u32,
+}
+
+impl PbrGpuBatch {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        label: &'static str,
+        index_count: u32,
+        sphere: bool,
+    ) -> Self {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(match label {
+                "oncraft-pbr-cull-cube" => "oncraft-pbr-cull-cube-uniform",
+                _ => "oncraft-pbr-cull-sphere-uniform",
+            }),
+            size: PBR_CULLING_UNIFORM_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let candidate_capacity = 256;
+        let candidates = create_pbr_candidate_buffer(device, label, candidate_capacity);
+        let visible = create_pbr_output_buffer(device, label, candidate_capacity);
+        let chunk_capacity = pbr_chunk_capacity(candidate_capacity);
+        let (chunk_counts, chunk_offsets) = create_pbr_chunk_buffers(device, label, chunk_capacity);
+        let indirect = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(match label {
+                "oncraft-pbr-cull-cube" => "oncraft-pbr-cull-cube-indirect",
+                _ => "oncraft-pbr-cull-sphere-indirect",
+            }),
+            size: PBR_INDIRECT_ARGS_BYTES as u64,
+            usage: wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = create_pbr_cull_bind_group(
+            device,
+            layout,
+            &uniform,
+            &candidates,
+            &chunk_counts,
+            &chunk_offsets,
+            &visible,
+            &indirect,
+        );
+        Self {
+            label,
+            uniform,
+            bind_group,
+            candidates,
+            candidate_capacity,
+            visible,
+            output_capacity: candidate_capacity,
+            chunk_counts,
+            chunk_offsets,
+            chunk_capacity,
+            indirect,
+            index_count,
+            sphere,
+            active: false,
+            candidate_count: 0,
+            dispatch_workgroups: 0,
+        }
+    }
+
+    fn ensure_capacity(
+        &mut self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        needed: usize,
+    ) {
+        if needed <= self.candidate_capacity {
+            return;
+        }
+        let capacity = needed.next_power_of_two().max(256);
+        self.candidates = create_pbr_candidate_buffer(device, self.label, capacity);
+        self.visible = create_pbr_output_buffer(device, self.label, capacity);
+        self.candidate_capacity = capacity;
+        self.output_capacity = capacity;
+        let chunks = pbr_chunk_capacity(capacity);
+        if chunks > self.chunk_capacity {
+            let (counts, offsets) = create_pbr_chunk_buffers(device, self.label, chunks);
+            self.chunk_counts = counts;
+            self.chunk_offsets = offsets;
+            self.chunk_capacity = chunks;
+        }
+        // Bind groups reference whole buffers; reallocation invalidates them.
+        self.bind_group = create_pbr_cull_bind_group(
+            device,
+            layout,
+            &self.uniform,
+            &self.candidates,
+            &self.chunk_counts,
+            &self.chunk_offsets,
+            &self.visible,
+            &self.indirect,
+        );
+    }
+
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        frustum: Option<&Frustum>,
+        eye: Vec3,
+        instances: &[PbrInstance],
+    ) {
+        self.active = false;
+        self.candidate_count = 0;
+        self.dispatch_workgroups = 0;
+        if instances.is_empty() {
+            return;
+        }
+        self.ensure_capacity(device, layout, instances.len());
+        queue.write_buffer(&self.candidates, 0, bytemuck::cast_slice(instances));
+        queue.write_buffer(
+            &self.uniform,
+            0,
+            bytemuck::bytes_of(&PbrCullingUniform::new(
+                frustum,
+                eye,
+                self.sphere,
+                instances.len(),
+                self.index_count,
+            )),
+        );
+        self.candidate_count = instances.len();
+        self.dispatch_workgroups = (instances.len() as u32).div_ceil(PBR_CULLING_WORKGROUP_SIZE);
+        self.active = true;
+    }
+
+    fn read_visible(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<(Vec<PbrInstance>, [u32; 5])> {
+        if !self.active || self.candidate_count == 0 {
+            return None;
+        }
+        let args = read_pbr_buffer_bytes(
+            device,
+            queue,
+            &self.indirect,
+            0,
+            PBR_INDIRECT_ARGS_BYTES as u64,
+        )?;
+        let args: [u32; 5] = bytemuck::pod_read_unaligned(&args);
+        let count = (args[1] as usize).min(self.output_capacity);
+        if count == 0 {
+            return Some((Vec::new(), args));
+        }
+        let bytes = read_pbr_buffer_bytes(
+            device,
+            queue,
+            &self.visible,
+            0,
+            (count * PBR_INSTANCE_BYTES) as u64,
+        )?;
+        let visible: Vec<PbrInstance> = bytemuck::cast_slice::<u8, PbrInstance>(&bytes).to_vec();
+        Some((visible, args))
+    }
+}
+
+/// GPU resources shared by the two PBR batches. The compute pipelines are
+/// batch-agnostic; only the uniform (sphere flag + index count) and buffers
+/// differ.
+struct PbrGpuCulling {
+    pipelines: [wgpu::ComputePipeline; 3],
+    bind_group_layout: wgpu::BindGroupLayout,
+    cube: PbrGpuBatch,
+    sphere: PbrGpuBatch,
+    active: bool,
+    candidate_count: usize,
+    cube_candidates: usize,
+    sphere_candidates: usize,
+    dispatch_workgroups: u32,
+}
+
+impl PbrGpuCulling {
+    fn new(device: &wgpu::Device, cube_index_count: u32, sphere_index_count: u32) -> Self {
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-pbr-cull-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(PBR_CULLING_UNIFORM_BYTES as u64),
+                    },
+                    count: None,
+                },
+                pbr_storage_entry(1, true, PBR_INSTANCE_BYTES as u64),
+                pbr_storage_entry(2, false, 4),
+                pbr_storage_entry(3, false, 4),
+                pbr_storage_entry(4, false, PBR_INSTANCE_BYTES as u64),
+                pbr_storage_entry(5, false, PBR_INDIRECT_ARGS_BYTES as u64),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-pbr-cull-layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-pbr-cull-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/pbr_culling.wgsl").into()),
+        });
+        let pipelines = std::array::from_fn(|index| {
+            let entry = ["prepare_candidates", "scan_chunks", "compact_instances"][index];
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(match index {
+                    0 => "oncraft-pbr-cull-prepare",
+                    1 => "oncraft-pbr-cull-scan",
+                    _ => "oncraft-pbr-cull-compact",
+                }),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        });
+        let cube = PbrGpuBatch::new(
+            device,
+            &bind_group_layout,
+            "oncraft-pbr-cull-cube",
+            cube_index_count,
+            false,
+        );
+        let sphere = PbrGpuBatch::new(
+            device,
+            &bind_group_layout,
+            "oncraft-pbr-cull-sphere",
+            sphere_index_count,
+            true,
+        );
+        Self {
+            pipelines,
+            bind_group_layout,
+            cube,
+            sphere,
+            active: false,
+            candidate_count: 0,
+            cube_candidates: 0,
+            sphere_candidates: 0,
+            dispatch_workgroups: 0,
+        }
+    }
+
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frustum: Option<&Frustum>,
+        eye: Vec3,
+        cube: &[PbrInstance],
+        sphere: &[PbrInstance],
+    ) {
+        self.cube
+            .prepare(device, queue, &self.bind_group_layout, frustum, eye, cube);
+        self.sphere
+            .prepare(device, queue, &self.bind_group_layout, frustum, eye, sphere);
+        self.cube_candidates = self.cube.candidate_count;
+        self.sphere_candidates = self.sphere.candidate_count;
+        self.candidate_count = self.cube_candidates + self.sphere_candidates;
+        self.dispatch_workgroups = self.cube.dispatch_workgroups + self.sphere.dispatch_workgroups;
+        self.active = self.cube.active || self.sphere.active;
+    }
+
+    fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        for batch in [&self.cube, &self.sphere] {
+            if !batch.active {
+                continue;
+            }
+            // One dispatch per compute pass: wgpu inserts the storage-buffer
+            // barriers between passes, so the ordered scan and the compact
+            // scatter always observe the previous stage on every device.
+            for (index, workgroups) in [
+                (0usize, batch.dispatch_workgroups),
+                (1, 1),
+                (2, batch.dispatch_workgroups),
+            ] {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some(match index {
+                        0 => "oncraft-pbr-cull-prepare",
+                        1 => "oncraft-pbr-cull-scan",
+                        _ => "oncraft-pbr-cull-compact",
+                    }),
+                    timestamp_writes: None,
+                });
+                pass.set_bind_group(0, &batch.bind_group, &[]);
+                pass.set_pipeline(&self.pipelines[index]);
+                pass.dispatch_workgroups(workgroups, 1, 1);
+            }
+        }
+    }
+
+    fn output_capacity(&self) -> usize {
+        self.cube.output_capacity + self.sphere.output_capacity
+    }
+}
+
+// The six buffer bindings mirror the shader's group-0 layout; grouping them
+// into a struct would only add indirection at the two call sites.
+#[allow(clippy::too_many_arguments)]
+fn create_pbr_cull_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    candidates: &wgpu::Buffer,
+    chunk_counts: &wgpu::Buffer,
+    chunk_offsets: &wgpu::Buffer,
+    visible: &wgpu::Buffer,
+    indirect: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-pbr-cull-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: candidates.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: chunk_counts.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: chunk_offsets.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: visible.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: indirect.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+fn pbr_chunk_capacity(candidate_capacity: usize) -> usize {
+    candidate_capacity
+        .div_ceil(PBR_CULLING_WORKGROUP_SIZE as usize)
+        .max(1)
+}
+
+fn create_pbr_candidate_buffer(
+    device: &wgpu::Device,
+    label: &'static str,
+    capacity: usize,
+) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: (capacity.max(1) * PBR_INSTANCE_BYTES) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_pbr_output_buffer(
+    device: &wgpu::Device,
+    label: &'static str,
+    capacity: usize,
+) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: (capacity.max(1) * PBR_INSTANCE_BYTES) as u64,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::VERTEX
+            | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_pbr_chunk_buffers(
+    device: &wgpu::Device,
+    label: &'static str,
+    capacity: usize,
+) -> (wgpu::Buffer, wgpu::Buffer) {
+    let size = (capacity.max(1) * std::mem::size_of::<u32>()) as u64;
+    let counts = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let offsets = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    (counts, offsets)
+}
+
+/// Debug-only synchronous buffer readback used by acceptance probes. The render
+/// path never calls this, so a normal frame performs no GPU readback.
+fn read_pbr_buffer_bytes(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    offset: u64,
+    size: u64,
+) -> Option<Vec<u8>> {
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-pbr-cull-readback"),
+        size: size.max(4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-pbr-cull-readback"),
+    });
+    encoder.copy_buffer_to_buffer(buffer, offset, &staging, 0, size);
+    queue.submit(Some(encoder.finish()));
+    let slice = staging.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+    let mapped = slice.get_mapped_range().ok()?;
+    let bytes = mapped[..size as usize].to_vec();
+    drop(mapped);
+    staging.unmap();
+    Some(bytes)
+}
+
 /// GPU part of the PBR baseline. It owns the frame uniform, the pipeline and
 /// the two built-in meshes; the renderer only calls [`Self::prepare`] and
 /// [`Self::encode`].
@@ -947,6 +1593,23 @@ pub(crate) struct PbrRenderer {
     velocity_prepared: bool,
     /// Frustum-culling counters for the last prepared PBR list.
     culling: CullingStats,
+    /// Opt-in GPU culling resources; `None` when the adapter lacks compute or
+    /// indirect support. `gpu_fallback_reason` then explains the CPU fallback.
+    gpu: Option<PbrGpuCulling>,
+    gpu_fallback_reason: Option<&'static str>,
+    /// Emit the CPU-fallback reason at most once per renderer.
+    gpu_fallback_logged: bool,
+    /// [`PbrFrame::gpu_culling`] for the last prepared frame.
+    gpu_requested: bool,
+    /// Whether the compute passes and indirect draws were encoded.
+    gpu_active: bool,
+    /// Frame-level reason why a requested GPU path stayed on the CPU (for
+    /// example motion vectors), or `None`.
+    gpu_frame_fallback: Option<&'static str>,
+    gpu_candidate_count: usize,
+    gpu_cube_candidates: usize,
+    gpu_sphere_candidates: usize,
+    gpu_dispatch_workgroups: u32,
     /// Visible PBR casters split by mesh, in the same order the shadow pass
     /// draws them (all cubes, then all spheres).
     shadow_cube_casters: Vec<ShadowCasterInstance>,
@@ -968,6 +1631,7 @@ impl PbrRenderer {
         color_format: wgpu::TextureFormat,
         hdr_color_format: wgpu::TextureFormat,
         shadow: &ShadowRenderer,
+        gpu_support: PbrGpuSupport,
     ) -> Self {
         let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-pbr-frame-uniform"),
@@ -1166,6 +1830,9 @@ impl PbrRenderer {
             &sphere_vertices,
             &sphere_indices,
         );
+        let gpu = gpu_support
+            .supported()
+            .then(|| PbrGpuCulling::new(device, cube.index_count, sphere.index_count));
         Self {
             frame_uniform,
             frame_bind_group,
@@ -1208,6 +1875,16 @@ impl PbrRenderer {
             ),
             velocity_prepared: false,
             culling: CullingStats::default(),
+            gpu,
+            gpu_fallback_reason: gpu_support.fallback_reason(),
+            gpu_fallback_logged: false,
+            gpu_requested: false,
+            gpu_active: false,
+            gpu_frame_fallback: None,
+            gpu_candidate_count: 0,
+            gpu_cube_candidates: 0,
+            gpu_sphere_candidates: 0,
+            gpu_dispatch_workgroups: 0,
             shadow_cube_casters: Vec::new(),
             shadow_sphere_casters: Vec::new(),
             shadow_cube_instances: std::array::from_fn(|_| {
@@ -1237,6 +1914,13 @@ impl PbrRenderer {
         self.prev_sphere_models.clear();
         self.velocity_prepared = false;
         self.culling = CullingStats::default();
+        self.gpu_requested = false;
+        self.gpu_active = false;
+        self.gpu_frame_fallback = None;
+        self.gpu_candidate_count = 0;
+        self.gpu_cube_candidates = 0;
+        self.gpu_sphere_candidates = 0;
+        self.gpu_dispatch_workgroups = 0;
         self.shadow_cube_casters.clear();
         self.shadow_sphere_casters.clear();
         self.shadow_cube_counts = [0; CASCADE_COUNT];
@@ -1253,6 +1937,74 @@ impl PbrRenderer {
     /// Frustum-culling counters for the last prepared PBR list.
     pub(crate) fn culling_stats(&self) -> CullingStats {
         self.culling
+    }
+
+    /// Diagnostics for the opt-in GPU-driven PBR path.
+    pub(crate) fn gpu_culling_stats(&self) -> PbrGpuCullingStats {
+        let supported = self.gpu.is_some();
+        let fallback_reason = if self.gpu_requested && !supported {
+            self.gpu_fallback_reason
+        } else if self.gpu_requested && !self.gpu_active {
+            self.gpu_frame_fallback
+        } else {
+            None
+        };
+        PbrGpuCullingStats {
+            requested: self.gpu_requested,
+            supported,
+            active: self.gpu_requested && self.gpu_active,
+            fallback_reason,
+            candidate_count: self.gpu_candidate_count,
+            cube_candidates: self.gpu_cube_candidates,
+            sphere_candidates: self.gpu_sphere_candidates,
+            dispatch_workgroups: self.gpu_dispatch_workgroups,
+            indirect_draw: self.gpu_active,
+            output_capacity: self.gpu.as_ref().map_or(0, |gpu| gpu.output_capacity()),
+            cpu_visible: self.culling.visible,
+            cpu_culled: self.culling.culled,
+        }
+    }
+
+    /// Debug/acceptance readback of the GPU-written per-batch indirect
+    /// arguments and compact visible prefixes. Production frames never call
+    /// this; the render path itself does not depend on a readback.
+    pub(crate) fn read_gpu_visible(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<PbrGpuVisible> {
+        if !self.gpu_active {
+            return None;
+        }
+        let gpu = self.gpu.as_ref()?;
+        let (cube, cube_args) = if gpu.cube.active {
+            gpu.cube.read_visible(device, queue)?
+        } else {
+            (Vec::new(), [0; 5])
+        };
+        let (sphere, sphere_args) = if gpu.sphere.active {
+            gpu.sphere.read_visible(device, queue)?
+        } else {
+            (Vec::new(), [0; 5])
+        };
+        Some(PbrGpuVisible {
+            cube,
+            cube_args,
+            sphere,
+            sphere_args,
+        })
+    }
+
+    fn log_gpu_fallback_once(&mut self) {
+        if self.gpu_fallback_logged {
+            return;
+        }
+        eprintln!(
+            "PBR GPU culling unavailable: {}; using the CPU path",
+            self.gpu_fallback_reason
+                .unwrap_or("compute or indirect support missing")
+        );
+        self.gpu_fallback_logged = true;
     }
 
     /// Per-cascade caster counters from the last
@@ -1348,9 +2100,25 @@ impl PbrRenderer {
         space: Option<&oncraft_client_core::SpaceScene>,
         motion_vectors: bool,
     ) {
+        let requested = frame.gpu_culling;
         if frame.draws.is_empty() {
             self.clear();
+            self.gpu_requested = requested;
+            if requested && self.gpu.is_none() {
+                self.log_gpu_fallback_once();
+                self.gpu_frame_fallback = self.gpu_fallback_reason;
+            }
             return;
+        }
+        self.gpu_requested = requested;
+        self.gpu_active = false;
+        self.gpu_frame_fallback = None;
+        self.gpu_candidate_count = 0;
+        self.gpu_cube_candidates = 0;
+        self.gpu_sphere_candidates = 0;
+        self.gpu_dispatch_workgroups = 0;
+        if requested && self.gpu.is_none() {
+            self.log_gpu_fallback_once();
         }
         let uniform = match csm {
             Some(csm) if frame.shadows => {
@@ -1389,10 +2157,15 @@ impl PbrRenderer {
             }
             None => &frame.draws,
         };
+        // `frustum_culling` is the single visibility switch for both paths. The
+        // compute shader receives the same planes and mirrors `pbr_cull_item`,
+        // so the CPU reference and the GPU compact list agree.
+        let frustum = frame
+            .frustum_culling
+            .then(|| Frustum::from_view_proj(view_proj));
         let culled: crate::culling::CullingResult<PbrDraw>;
-        let visible: &[PbrDraw] = if frame.frustum_culling {
-            let frustum = Frustum::from_view_proj(view_proj);
-            culled = cull_instances(Some(&frustum), draws, pbr_cull_item);
+        let cpu_visible: &[PbrDraw] = if let Some(frustum) = frustum.as_ref() {
+            culled = cull_instances(Some(frustum), draws, pbr_cull_item);
             self.culling = culled.stats;
             &culled.instances
         } else {
@@ -1405,6 +2178,21 @@ impl PbrRenderer {
             };
             draws
         };
+        // The GPU path compacts the colour list, but shadows keep the existing
+        // per-cascade CPU selection and therefore the unculled CPU batch. When
+        // the path is unavailable (or motion vectors need the candidate-order
+        // velocity buffer) the existing CPU list is uploaded unchanged.
+        let use_gpu = requested && self.gpu.is_some() && !motion_vectors;
+        self.gpu_frame_fallback = if use_gpu {
+            None
+        } else if requested && self.gpu.is_none() {
+            self.gpu_fallback_reason
+        } else if requested && motion_vectors {
+            Some("motion vectors keep the PBR CPU path")
+        } else {
+            None
+        };
+        let upload: &[PbrDraw] = if use_gpu { draws } else { cpu_visible };
         let mut cube = Vec::new();
         let mut sphere = Vec::new();
         let mut cube_models = Vec::new();
@@ -1413,7 +2201,7 @@ impl PbrRenderer {
         let mut velocity_sphere = Vec::new();
         let mut shadow_cube = Vec::new();
         let mut shadow_sphere = Vec::new();
-        for draw in visible {
+        for draw in upload {
             let draw = *draw;
             let instance = PbrInstance::from_draw(&draw);
             let caster = ShadowCasterInstance {
@@ -1472,6 +2260,22 @@ impl PbrRenderer {
         }
         self.cube_count = cube.len() as u32;
         self.sphere_count = sphere.len() as u32;
+
+        // Opt-in GPU path: upload every candidate (including off-screen props)
+        // for both mesh batches and let the compute pass compact it. The CPU
+        // buffers above remain the shadow-caster source and the fallback.
+        if use_gpu {
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.prepare(device, queue, frustum.as_ref(), eye, &cube, &sphere);
+                if gpu.active {
+                    self.gpu_active = true;
+                    self.gpu_candidate_count = gpu.candidate_count;
+                    self.gpu_cube_candidates = gpu.cube_candidates;
+                    self.gpu_sphere_candidates = gpu.sphere_candidates;
+                    self.gpu_dispatch_workgroups = gpu.dispatch_workgroups;
+                }
+            }
+        }
 
         if motion_vectors {
             let uniform = VelocityUniform {
@@ -1548,6 +2352,14 @@ impl PbrRenderer {
         if self.cube_count == 0 && self.sphere_count == 0 {
             return;
         }
+        // The colour pass reads the compact buffer and indirect arguments, so
+        // the compute passes must finish first. When a depth prepass runs it
+        // already encoded the same chain; do not dispatch it twice.
+        if self.gpu_active && !depth_prepass {
+            if let Some(gpu) = &self.gpu {
+                gpu.encode(encoder);
+            }
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("oncraft-pbr"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1577,18 +2389,7 @@ impl PbrRenderer {
         });
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
         pass.set_bind_group(1, self.ibl.bind_group(), &[]);
-        if self.cube_count > 0 {
-            pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
-            pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
-            pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
-        }
-        if self.sphere_count > 0 {
-            pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
-            pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
-            pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
-        }
+        self.draw_batches(&mut pass);
     }
 
     /// Encode the opt-in depth-only prepass. It loads the existing scene depth
@@ -1602,6 +2403,13 @@ impl PbrRenderer {
     ) {
         if self.cube_count == 0 && self.sphere_count == 0 {
             return;
+        }
+        // The colour pass runs `Equal` against this depth and must read the same
+        // compact list, so encode the GPU cull chain before the prepass.
+        if self.gpu_active {
+            if let Some(gpu) = &self.gpu {
+                gpu.encode(encoder);
+            }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("oncraft-depth-prepass"),
@@ -1656,16 +2464,42 @@ impl PbrRenderer {
     fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.cube_count > 0 {
             pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
-            pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
             pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
+            if let Some(gpu) = self
+                .gpu
+                .as_ref()
+                .filter(|_| self.gpu_active && self.gpu_cube_active())
+            {
+                pass.set_vertex_buffer(1, gpu.cube.visible.slice(..));
+                pass.draw_indexed_indirect(&gpu.cube.indirect, 0);
+            } else {
+                pass.set_vertex_buffer(1, self.cube_instances.buffer.slice(..));
+                pass.draw_indexed(0..self.cube.index_count, 0, 0..self.cube_count);
+            }
         }
         if self.sphere_count > 0 {
             pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
-            pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
             pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
+            if let Some(gpu) = self
+                .gpu
+                .as_ref()
+                .filter(|_| self.gpu_active && self.gpu_sphere_active())
+            {
+                pass.set_vertex_buffer(1, gpu.sphere.visible.slice(..));
+                pass.draw_indexed_indirect(&gpu.sphere.indirect, 0);
+            } else {
+                pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
+                pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
+            }
         }
+    }
+
+    fn gpu_cube_active(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.cube.active)
+    }
+
+    fn gpu_sphere_active(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.sphere.active)
     }
 
     /// Encode one depth-only pass per active cascade using the light matrices
@@ -1910,6 +2744,60 @@ mod tests {
         assert!(ibl.is_enabled());
         assert_eq!(8, ibl.cubemap.size);
         assert!(frame.clone().without_ibl().ibl.is_none());
+    }
+
+    #[test]
+    fn gpu_culling_is_opt_in_and_keeps_the_cpu_default() {
+        assert!(!PbrFrame::default().gpu_culling);
+        assert!(!PbrFrame::new(DirectionalLight::default()).gpu_culling);
+        assert!(!PbrFrame::with_draws(DirectionalLight::default(), Vec::new()).gpu_culling);
+        assert!(PbrFrame::default().with_gpu_culling(true).gpu_culling);
+    }
+
+    #[test]
+    fn gpu_support_requires_compute_and_indirect() {
+        let full = PbrGpuSupport {
+            compute: true,
+            indirect: true,
+        };
+        assert!(full.supported());
+        assert_eq!(None, full.fallback_reason());
+        assert_eq!(
+            Some("adapter lacks compute shaders"),
+            PbrGpuSupport {
+                compute: false,
+                indirect: true
+            }
+            .fallback_reason()
+        );
+        assert_eq!(
+            Some("adapter lacks indirect draws"),
+            PbrGpuSupport {
+                compute: true,
+                indirect: false
+            }
+            .fallback_reason()
+        );
+    }
+
+    #[test]
+    fn culling_uniform_layout_matches_the_wgsl_struct() {
+        assert_eq!(144, std::mem::size_of::<PbrCullingUniform>());
+        assert_eq!(16, std::mem::align_of::<PbrCullingUniform>());
+        assert_eq!(0, std::mem::offset_of!(PbrCullingUniform, planes));
+        assert_eq!(96, std::mem::offset_of!(PbrCullingUniform, params));
+        assert_eq!(112, std::mem::offset_of!(PbrCullingUniform, eye));
+        assert_eq!(128, std::mem::offset_of!(PbrCullingUniform, limits));
+        assert_eq!(
+            PBR_CULLING_UNIFORM_BYTES,
+            std::mem::size_of::<PbrCullingUniform>()
+        );
+
+        let uniform = PbrCullingUniform::new(None, Vec3::new(1.0, 2.0, 3.0), true, 7, 36);
+        assert_eq!([1.0, 2.0, 3.0, 1.0], uniform.eye);
+        assert_eq!([0.0, f32::MAX, 1.0, 0.0], uniform.params);
+        assert_eq!([7, 7, 36, 0], uniform.limits);
+        assert_eq!([[0.0; 4]; 6], uniform.planes);
     }
 
     #[test]
