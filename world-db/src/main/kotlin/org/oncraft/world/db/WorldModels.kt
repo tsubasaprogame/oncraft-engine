@@ -75,6 +75,23 @@ data class EntityRecord(
 )
 
 /**
+ * One versioned ECS snapshot payload at a caller-owned simulation tick.
+ *
+ * The key is `(worldId, tick)`; [format] identifies the payload contract (for example
+ * `oncraft.ecs`) and [payload] is caller-owned text, normally the canonical versioned JSON produced
+ * by `:ecs-save`. The world persistence layer never parses or rewrites [payload].
+ *
+ * Multiple snapshots for the same world coexist and are ordered by [tick]. Saving the same tick
+ * again replaces the previous payload through [WorldDatabase.putSnapshot].
+ */
+data class WorldSnapshotRecord(
+    val worldId: String,
+    val tick: Long,
+    val format: String,
+    val payload: String,
+)
+
+/**
  * One entry in the caller-owned deterministic command log.
  *
  * Ordering is `(tick, sequence)`. [tick] and [sequence] are supplied by the caller; this layer does

@@ -7,7 +7,8 @@
 | Модуль | Назначение |
 |---|---|
 | `:core` | `Result`, ошибки, JSON/общие утилиты, `AssetRef`, настройки и архитектурные проверки |
-| `:world-db` | SQLite-хранилище pocket-worlds: world metadata, cells по `(x,z,lod)`, ECS snapshots и caller-owned command log; миграции и транзакции |
+| `:world-db` | SQLite-хранилище pocket-worlds: world metadata, versioned snapshots по `(world,tick)`, cells по `(x,z,lod)`, entity records и caller-owned command log; миграции v1→v2 и транзакции |
+| `:pocket-worlds` | End-to-end репозиторий pocket-worlds над `:world-db` и `:ecs-save`: metadata, точные ECS snapshots, cells, command journal, logical checksums и CLI demo |
 | `:engine-core` | Plugin v2: descriptors, typed `ServiceKey`, plugin groups, phases, неизменяемый `Schedule` и диагностика |
 | `:i18n` | Локализация и ресурсы сообщений |
 | `:event-model` | Типы игровых событий и фабрики |

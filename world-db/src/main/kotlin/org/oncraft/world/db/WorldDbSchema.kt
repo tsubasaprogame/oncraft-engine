@@ -1,7 +1,11 @@
 package org.oncraft.world.db
 
 /**
- * SQLite schema v1 and its migration chain.
+ * SQLite schema and its migration chain.
+ *
+ * Version history:
+ * - v1: worlds, cells, entities and commands.
+ * - v2: add `world_snapshots`, a versioned full-ECS snapshot per `(world_id, tick)`.
  *
  * Every migration is applied inside one transaction with the `schema_version` /
  * `schema_migrations` update, so a failed migration leaves the previous version intact.
@@ -92,6 +96,26 @@ internal object WorldDbSchema {
                 """
                 CREATE INDEX IF NOT EXISTS idx_commands_world_order
                     ON commands(world_id, tick, sequence)
+                """.trimIndent(),
+            ),
+        ),
+        Migration(
+            version = 2,
+            description = "versioned world snapshots",
+            statements = listOf(
+                """
+                CREATE TABLE IF NOT EXISTS world_snapshots (
+                    world_id TEXT NOT NULL,
+                    tick INTEGER NOT NULL CHECK (tick >= 0),
+                    format TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY (world_id, tick),
+                    FOREIGN KEY (world_id) REFERENCES pocket_worlds(id) ON DELETE CASCADE
+                )
+                """.trimIndent(),
+                """
+                CREATE INDEX IF NOT EXISTS idx_world_snapshots_world_order
+                    ON world_snapshots(world_id, tick)
                 """.trimIndent(),
             ),
         ),
