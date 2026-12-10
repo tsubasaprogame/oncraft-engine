@@ -352,6 +352,30 @@ class PredictionEngine(
         )
     }
 
+    /**
+     * Returns the engine to its fresh, uninitialised state.
+     *
+     * Used when the transport reconnects to a restarted host whose tick counter starts over: the
+     * old prediction history, remote players and statistics describe a different world epoch and
+     * must not be reconciled against new snapshots. The next snapshot initialises the world again.
+     */
+    fun reset() {
+        predictionWorld.restore(NetworkWorldState(tick = 0L, players = emptyList())).getOrThrow()
+        remotePlayers.clear()
+        history.clear()
+        interpolation?.clear()
+        lastAppliedServerTick = null
+        localPlayerPresent = false
+        lastOutcome = ReconcileOutcome.NONE
+        corrections = 0L
+        replayCount = 0
+        totalReplayCount = 0L
+        positionError = 0.0
+        headingError = 0.0
+        errorAvailable = false
+        clearVisualOffset()
+    }
+
     /** Stable bookkeeping snapshot. */
     fun stats(): PredictionStats = PredictionStats(
         predictedTick = predictionWorld.tick,

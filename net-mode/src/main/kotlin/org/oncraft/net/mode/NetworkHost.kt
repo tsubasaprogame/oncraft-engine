@@ -63,11 +63,13 @@ class NetworkHost private constructor(
     private val seed: Long,
     private val authToken: String?,
     private val reconnectGraceTicks: Int,
+    private val heartbeatTimeoutTicks: Int,
     private val rateLimiterFactory: InboundRateLimiterFactory,
 ) : AutoCloseable {
     private class ClientConnection(
         val session: NetSession,
         val rateLimiter: InboundRateLimiter,
+        var lastInboundTick: Long,
     ) {
         var sessionId: String = ""
         var playerId: String? = null
@@ -174,6 +176,7 @@ class NetworkHost private constructor(
             return failure(NetErrorCode.DISCONNECTED, "Host is closed")
         }
         poll()
+        expireIdleConnections()
         expireDisconnectedPlayers()
 
         val accepted = pendingInputs.toList()
@@ -305,7 +308,11 @@ class NetworkHost private constructor(
                     record(null, listening.error, null)
                 }
                 is Result.Success -> {
-                    connections += ClientConnection(session, rateLimiterFactory.create())
+                    connections += ClientConnection(
+                        session = session,
+                        rateLimiter = rateLimiterFactory.create(),
+                        lastInboundTick = world.tick,
+                    )
                 }
             }
         }
@@ -320,6 +327,8 @@ class NetworkHost private constructor(
                     if (code == NetErrorCode.DUPLICATE_SEQUENCE ||
                         code == NetErrorCode.OUT_OF_ORDER_SEQUENCE
                     ) {
+                        // A reachable peer sent a frame, even if the sequence was rejected.
+                        connection.lastInboundTick = world.tick
                         record(connection, received.error, connection.playerId)
                         processed += 1
                         continue
@@ -343,6 +352,7 @@ class NetworkHost private constructor(
                         break
                     }
                     processed += 1
+                    connection.lastInboundTick = world.tick
                     if (!handleEvent(connection, event)) break
                 }
             }
@@ -385,6 +395,9 @@ class NetworkHost private constructor(
             closeConnection(connection)
             false
         }
+        is NetEvent.PingReceived,
+        is NetEvent.PongReceived,
+        -> true
     }
 
     private fun handleReady(connection: ClientConnection, playerId: String): Boolean {
@@ -478,6 +491,35 @@ class NetworkHost private constructor(
     }
 
     /**
+     * Closes connections that stayed silent for [heartbeatTimeoutTicks] host ticks.
+     *
+     * A live client sends an application heartbeat (`ping`) even when it has no gameplay input,
+     * so half-open TCP connections do not linger as ghost players. The check is tick-based and
+     * therefore deterministic: it only runs when the caller advances the host. Closing a ready
+     * player starts the normal reconnect grace window.
+     */
+    private fun expireIdleConnections() {
+        if (heartbeatTimeoutTicks <= 0) return
+        val now = world.tick
+        val idle = connections
+            .filter { !it.closed && now - it.lastInboundTick >= heartbeatTimeoutTicks }
+            .sortedBy { it.sessionId }
+        for (connection in idle) {
+            val silentTicks = now - connection.lastInboundTick
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.HEARTBEAT_TIMEOUT,
+                    "No inbound frame for $silentTicks ticks " +
+                        "(timeout $heartbeatTimeoutTicks ticks)",
+                ),
+                connection.playerId,
+            )
+            closeConnection(connection)
+        }
+    }
+
+    /**
      * Removes players whose grace window elapsed. A player that reconnected in the same poll is
      * cleared in [handleReady] and is not touched here. Ties are resolved by sorted player id so
      * worlds with the same command log expire in the same order.
@@ -529,6 +571,12 @@ class NetworkHost private constructor(
         const val DEFAULT_RECONNECT_GRACE_TICKS: Int = 600
 
         /**
+         * Liveness window used by the render demo: 600 ticks, ten seconds at 60 Hz. The library
+         * default stays `0` (disabled) so existing hosts keep their behaviour unless they opt in.
+         */
+        const val DEFAULT_HEARTBEAT_TIMEOUT_TICKS: Int = 600
+
+        /**
          * Binds the host. [port] `0` selects an ephemeral port exposed by [NetworkHost.port].
          * [maxPlayers] is passed to [NetworkWorld] and must be in `1..8`.
          *
@@ -540,6 +588,8 @@ class NetworkHost private constructor(
          *
          * [reconnectGraceTicks] keeps a disconnected player's state for that many host ticks so a
          * client can reconnect without losing its position; `0` removes it on the next tick.
+         * [heartbeatTimeoutTicks] closes a connection that sent no frame for that many host ticks;
+         * `0` disables the check. Enable it together with [NetworkClient] [HeartbeatOptions].
          * [rateLimiterFactory] creates one inbound frame limiter per connection; the default is
          * unlimited and preserves existing throughput.
          */
@@ -554,6 +604,7 @@ class NetworkHost private constructor(
             sharedSecret: String? = null,
             bindAddress: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
             reconnectGraceTicks: Int = DEFAULT_RECONNECT_GRACE_TICKS,
+            heartbeatTimeoutTicks: Int = 0,
             rateLimiterFactory: InboundRateLimiterFactory = InboundRateLimiterFactory.UNLIMITED,
         ): Result<NetworkHost> {
             if (hostId.isBlank()) {
@@ -577,6 +628,14 @@ class NetworkHost private constructor(
                     ),
                 )
             }
+            if (heartbeatTimeoutTicks < 0) {
+                return Result.Failure(
+                    NetProtocolException(
+                        NetErrorCode.INVALID_FIELD,
+                        "heartbeatTimeoutTicks must be >= 0, got $heartbeatTimeoutTicks",
+                    ),
+                )
+            }
             if (sharedSecret != null) {
                 when (val token = NetAuth.validateRequiredToken(sharedSecret)) {
                     is Result.Failure -> return token
@@ -597,6 +656,7 @@ class NetworkHost private constructor(
                     seed = seed,
                     authToken = sharedSecret,
                     reconnectGraceTicks = reconnectGraceTicks,
+                    heartbeatTimeoutTicks = heartbeatTimeoutTicks,
                     rateLimiterFactory = rateLimiterFactory,
                 ),
             )

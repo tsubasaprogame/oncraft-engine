@@ -9,6 +9,7 @@ import org.oncraft.net.prediction.ReconcileOutcome
 import org.oncraft.net.prediction.RemoteInterpolationConfig
 import org.oncraft.render.api.RenderCameraMode
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -273,6 +274,38 @@ class NetPredictionSessionTest {
         assertTrue(diagnostics.contains("bufferedSnapshots=4"), diagnostics)
         assertTrue(diagnostics.contains("sampledRemoteTick=1.000000"), diagnostics)
         assertTrue(diagnostics.contains("remotePlayers=1"), diagnostics)
+    }
+
+    @Test
+    fun `reset drops buffered snapshots and accepts a restarted host epoch`() {
+        val host = hostWorld()
+        val session = NetPredictionSession(LOCAL, delayTicks = 4)
+        val snapshot = host.snapshot()
+        session.offer(snapshot)
+        repeat(2) { tick ->
+            host.applyCommands(REMOTE, remoteScript(tick)).getOrThrow()
+            host.step().getOrThrow()
+            session.offer(host.snapshot())
+        }
+        assertTrue(session.isInitialized)
+        assertTrue(session.pendingSnapshotCount > 0)
+        assertTrue(session.diagnosticText().contains("reconciliations="))
+
+        session.reset()
+
+        assertFalse(session.isInitialized)
+        assertEquals(-1L, session.lastServerTick)
+        assertEquals(0, session.pendingSnapshotCount)
+        assertNull(session.mergedSnapshot())
+
+        // The restarted host starts from a lower tick; without the reset this would be ignored.
+        val restarted = NetworkWorld()
+        restarted.addPlayer(LOCAL).getOrThrow()
+        restarted.addPlayer(REMOTE).getOrThrow()
+        session.offer(restarted.snapshot())
+        assertTrue(session.isInitialized)
+        assertEquals(0L, session.lastServerTick)
+        assertEquals(0.0, session.maxObservedPositionError)
     }
 
     private fun hostWorld(): NetworkWorld {

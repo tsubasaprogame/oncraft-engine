@@ -40,9 +40,10 @@ org.oncraft.net.mode
   TcpServer             framed listener, loopback by default, port 0 -> ephemeral port
   TcpNetTransport       NetTransport over a Socket (daemon reader/writer threads)
   RateLimit             InboundRateLimiter / factory, token-bucket implementation
+  Reconnect             HeartbeatOptions / ReconnectPolicy client supervision
   NetworkWorld          deterministic generic 2D world
-  NetworkHost           multi-client host, caller-driven tick, reconnect grace
-  NetworkClient         handshake, input, snapshot/ack polling
+  NetworkHost           multi-client host, caller-driven tick, reconnect grace, idle expiry
+  NetworkClient         handshake, input, snapshot/ack polling, heartbeat and auto-reconnect
   demo.NetDemoCli       headless two-client demo (optional --auth-token)
 ```
 
@@ -82,8 +83,13 @@ NetworkClient.poll()/sendInput()     writer: outbound queue -> frame -> Socket
 - The simulation never touches a socket. `NetSession`, `NetworkWorld`, `NetworkHost` and
   `NetworkClient` are single-threaded from the caller's point of view.
 - The host has one extra daemon thread that accepts sockets and puts transports on a queue.
-- No wall clock, RNG or scheduler participates in simulation state. `awaitReady`,
-  `awaitSnapshot` and the demo use timeouts only for orchestration.
+- A client with `ReconnectPolicy` has one daemon retry thread that reconnects after a transport
+  failure and hands the new session to the caller's next `poll()`. `poll()` and `sendInput()` never
+  block on it; only `awaitReady`/`awaitSnapshot` sleep.
+- No wall clock, RNG or scheduler participates in simulation state. Heartbeat and reconnect
+  supervision read a wall clock (injectable as `clockMillis`) because they supervise sockets, not
+  the deterministic world. `awaitReady`, `awaitSnapshot` and the demo use timeouts only for
+  orchestration.
 
 ## Host and client
 
@@ -137,6 +143,36 @@ tracking are isolated per connection. A protocol version mismatch fails the hand
   connection is closed and replaced. That replacement does not start a grace timer.
 - `host.playerCount`, `host.maxPlayers` and `host.disconnectedPlayerIds` expose the result.
 
+### Heartbeat and automatic reconnect
+
+Liveness supervision is opt-in and lives in `:net-mode`; the deterministic world and every protocol
+frame stay unchanged.
+
+- `NetworkClient.connect(heartbeat = HeartbeatOptions(intervalMillis, timeoutMillis))` sends
+  `ping` every `intervalMillis`. Any inbound frame, including the host's automatic `pong`, refreshes
+  the deadline. When no frame arrives for `timeoutMillis`, the client abandons the socket with
+  `HEARTBEAT_TIMEOUT`. `timeoutMillis` must be at least `intervalMillis`.
+- `NetworkHost.bind(heartbeatTimeoutTicks = N)` closes a connection that sent no frame for `N`
+  host ticks and records `HEARTBEAT_TIMEOUT` in `host.rejections`. `0` disables the check. The check
+  is tick-based, runs at the start of `tick()` before grace expiry, and closing a ready player
+  starts the ordinary reconnect grace window. A live client must therefore ping even when it has no
+  gameplay input; the bundled demo does.
+- `NetworkClient.connect(reconnect = ReconnectPolicy(...))` keeps the client alive after a
+  transport failure or missed heartbeat. A daemon worker retries with exponential backoff
+  (`initialDelayMillis`, `multiplier`, `maxDelayMillis`, optional `connectTimeoutMillis`) under the
+  same `playerId`. `poll()` installs the new session at the caller's next iteration and the normal
+  handshake resumes; input sent while `!ready` fails with `HANDSHAKE_REQUIRED` and should be skipped.
+  `maxAttempts = 0` retries until `close()`; a positive value closes the client after that many
+  failed attempts.
+- A successful reconnect increments `client.reconnectCount` and `client.connectionEpoch`, and clears
+  `client.lastError`. `lastDisconnectError` keeps the failure that abandoned the previous
+  connection. `client.reconnecting` is true while the worker is active. The host retains player
+  state through the grace window, so a reconnect inside it resumes from the same authoritative
+  position with a fresh session id.
+- Reconnect is client supervision, not a resume token: the host does not prove that the new
+  connection is the same peer beyond the `playerId` (plus TLS/auth when enabled). It also does not
+  cover a restarted host process, which starts from an empty world.
+
 ### Inbound rate limiting
 
 - `NetworkHost.bind(rateLimiterFactory = ...)` installs one limiter per accepted connection.
@@ -155,11 +191,12 @@ tracking are isolated per connection. A protocol version mismatch fails the hand
 `NetworkHost.tick()` is synchronous and caller-driven:
 
 1. `poll()` drains accepted sockets and all queued envelopes.
-2. Disconnected players whose grace window elapsed are removed from `NetworkWorld`.
-3. All pending input frames are applied in **ascending `playerId`, then sequence** order.
-4. `NetworkWorld.step()` advances exactly one fixed step (`1/60 s` by default).
-5. Accepted sequences are acknowledged.
-6. A canonical `Snapshot` is broadcast to every connected client.
+2. Connections silent past `heartbeatTimeoutTicks` are closed (`0` disables the check).
+3. Disconnected players whose grace window elapsed are removed from `NetworkWorld`.
+4. All pending input frames are applied in **ascending `playerId`, then sequence** order.
+5. `NetworkWorld.step()` advances exactly one fixed step (`1/60 s` by default).
+6. Accepted sequences are acknowledged.
+7. A canonical `Snapshot` is broadcast to every connected client.
 
 The host never sleeps or reads a clock. A real-time server can call `tick()` from a fixed-rate
 loop; the headless demo calls it as fast as TCP delivery allows. Clients only consume snapshots
@@ -268,6 +305,9 @@ Coverage:
   order, stable sorted player order, tick progression, 8-player bound, player removal and slot
   reuse, invalid command handling.
 - `RateLimitTest`: burst exhaustion, timed refill, burst cap, non-advancing clock, validation.
+- `ReconnectTest`: automatic reconnect inside grace with a retained player and position, bounded
+  retry giving up and closing, host idle expiry, client heartbeat keeping a quiet connection alive,
+  client heartbeat abandoning a silent host, backoff growth.
 - `TcpNetworkModeTest`: real loopback host + two clients, handshake, input, snapshots, acks,
   duplicate/out-of-order rejection, grace expiry, reconnect inside grace, rate-limit rejection,
   explicit bind address, protocol version mismatch.
@@ -287,7 +327,11 @@ in `finally`.
 - One host process; no dedicated-server supervisor or lobby service.
 - `Ack` is a notification, not a retransmission window. Lost TCP bytes are handled by TCP itself.
 - Reconnect keeps world state in memory for the grace window; expired players are removed and
-  there is no session restore across host restarts.
+  there is no session restore across host restarts. A restarted host therefore starts a new world
+  epoch even when the client reconnects to the same address.
+- Heartbeat and reconnect are client/host supervision only: they detect dead sockets and retry
+  transports. There is no resume token, peer attestation, anti-cheat or state reconciliation
+  beyond the existing `playerId` (and optional TLS/auth).
 - Maximum 8 world players; input is JSON, not binary.
 - A caller can require `clientHello.authToken` without TLS via `sharedSecret`; plaintext exposes
   that token, so use `:net-tls` for LAN sessions.
