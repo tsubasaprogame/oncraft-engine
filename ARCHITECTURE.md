@@ -174,7 +174,7 @@ Writer использует блокирующую очередь вместо �
 
 ### 4.4 AI runtime
 
-`:ai-core` задаёт provider-neutral `AiRuntime`, conversations, tool definitions/registry и orchestrator. `:ai-openai` реализует Chat Completions через JDK `HttpClient`, включая SSE streaming и tools. Модели, ключи и реальная сеть в тесты не входят; offline fallback остаётся обязательным.
+`:ai-core` задаёт provider-neutral `AiRuntime`, conversations, tool definitions/registry и orchestrator. `:ai-openai` реализует Chat Completions через JDK `HttpClient`, включая SSE streaming и tools. `:ai-onnx` даёт CPU-only ONNX Runtime tensor/session-фундамент для будущего локального text-адаптера; он не реализует `AiRuntime` и не содержит tokenizer. Модели, ключи и реальная сеть в тесты не входят; offline fallback остаётся обязательным.
 
 ### 4.5 ECS persistence
 

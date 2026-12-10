@@ -59,6 +59,7 @@ RootSlices.bootstrap(args)
 - `:world-streaming` — координатор ячеек/LOD/бюджетов; реальный OCPK/terrain IO подключается через `CellSource` позже.
 - `:destruction-core` — чистая damage-модель; `:destruction-jolt` — fixed constraints и detached parts. Мешевой деформации нет.
 - `:ai-core` — provider-neutral runtime; `:ai-openai` — HTTP adapter. Модели/ключи не в репозитории, реальная сеть не в тестах.
+- `:ai-onnx` — CPU-only ONNX Runtime foundation: Path/byte[] models, FLOAT/INT64/INT32/BOOL tensors, metadata и serialized `run`; tokenizer, bundled models и сеть отсутствуют.
 - `:lua-scripting` — sandbox на LuaJ: нет os/io/package/debug, deterministic RNG/tick, instruction budget; scripts только читают snapshot и submit-ят allowlisted команды.
 - `:lua-game-bridge` — применяет Lua-команды `thrust/turn/brake` к `NetworkWorld` ровно один раз за тик; caller-owned loop и checksums.
 - `:pocket-worlds` — SQLite + ECS-save: exact snapshots, cells, command journal; persistence only, не влияет на deterministic tick.
@@ -128,7 +129,7 @@ RootSlices.bootstrap(args)
 .\gradlew.bat :engine-core:test :ecs-core:test :ecs-save:test
 .\gradlew.bat :pathfinding:test :procgen:test :behavior-tree:test
 .\gradlew.bat :steering:test :turn-scheduler:test :card-core:test
-.\gradlew.bat :input-actions:test :ai-core:test :ai-openai:test
+.\gradlew.bat :input-actions:test :ai-core:test :ai-openai:test :ai-onnx:test
 .\gradlew.bat :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
 .\gradlew.bat :render-api:check :render-bridge:check :render-lwjgl:check
 

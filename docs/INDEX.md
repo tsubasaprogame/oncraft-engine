@@ -36,6 +36,7 @@
 |---|---|
 | [AI-CORE.md](AI-CORE.md) | Provider-neutral runtime, conversations, tools, orchestration, offline fallback |
 | [AI-OPENAI.md](AI-OPENAI.md) | OpenAI-compatible Chat Completions adapter, SSE streaming, errors |
+| [AI-ONNX.md](AI-ONNX.md) | CPU-only ONNX Runtime tensor/session foundation, model lifecycle, tensors, errors |
 
 ### Скриптинг
 

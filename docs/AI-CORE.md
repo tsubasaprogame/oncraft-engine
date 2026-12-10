@@ -241,9 +241,15 @@ Future modules implement `AiRuntime` and keep provider details out of the engine
 
 ### `:ai-onnx` — local ONNX Runtime
 
-- Load a user-supplied model and tokenizer; do not download or bundle weights.
+The CPU-only tensor/session foundation already exists in `:ai-onnx` (see `docs/AI-ONNX.md`): it
+loads caller-supplied ONNX models, validates typed tensors and runs serialized synchronous
+inference. It is not yet an `AiRuntime`.
+
+- Build a text adapter on top of `:ai-onnx`: load a user-supplied tokenizer/vocabulary; do not
+  download or bundle weights.
 - Map generation output to `AiResponse`; tool calling may be prompt-driven or constrained.
-- Keep native inference off the deterministic game loop; expose timeouts/cancellation.
+- Keep native inference off the deterministic game loop; expose cooperative cancellation and
+  caller-owned timeouts in the adapter.
 - No network access.
 
 ### `:ai-llama` — llama.cpp

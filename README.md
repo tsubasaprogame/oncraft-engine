@@ -39,6 +39,7 @@ OnCraft — детерминированное игровое ядро и игр
 
 - `ai-core` — provider-neutral `AiRuntime`, conversations, tool calling, allowlist и deterministic offline fallback.
 - `ai-openai` — OpenAI-compatible Chat Completions adapter: tools, SSE streaming, таймауты, bounded response body и redacted errors. Модели и ключи не входят в репозиторий.
+- `ai-onnx` — CPU-only ONNX Runtime foundation: загрузка caller-supplied моделей из Path/byte[], typed tensors и metadata, serialized `run` и stable error codes. Без tokenizer, bundled models и сети.
 
 ### Рендер
 
@@ -222,7 +223,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Slices | `slices-core`, `slices-content`, `slices-registry`, `slices-domain`, `slices-player`, `slices-session`, `slices-root` |
 | Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions`, `world-streaming`, `world-streaming-ocpk` |
 | Скриптинг | `lua-scripting`, `lua-game-bridge` |
-| AI | `ai-core`, `ai-openai` |
+| AI | `ai-core`, `ai-openai`, `ai-onnx` |
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
 | Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-import`, `render-pack`, `render-report`, scene preview) |
@@ -261,7 +262,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) — damage core и Jolt breakable parts.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) — AI/navigation foundations.
 - [docs/TURN-SCHEDULER.md](docs/TURN-SCHEDULER.md), [docs/CARD-CORE.md](docs/CARD-CORE.md) — turn-based/card genres.
-- [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) — AI runtime и адаптер.
+- [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md), [docs/AI-ONNX.md](docs/AI-ONNX.md) — AI runtime и адаптеры.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим и prediction foundation.
 - [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md), [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md), [docs/RENDER-AUDIT-2026-12-10.md](docs/RENDER-AUDIT-2026-12-10.md) — рендер.
 - [docs/KTX2.md](docs/KTX2.md), [docs/ASSET-PACK.md](docs/ASSET-PACK.md) — текстуры и OCPK.

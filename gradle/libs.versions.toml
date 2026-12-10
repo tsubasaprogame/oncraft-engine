@@ -14,6 +14,7 @@ snaploader = "1.2.0-stable"
 sqlite = "3.47.1.0"
 luaj = "3.0.1"
 license-report = "3.1.6"
+onnxruntime = "1.32.0"
 
 [libraries]
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
@@ -46,6 +47,7 @@ jolt-jni-native = { module = "com.github.stephengold:jolt-jni-Windows64", versio
 snaploader = { module = "io.github.electrostat-lab:snaploader", version.ref = "snaploader" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 luaj-jse = { module = "org.luaj:luaj-jse", version.ref = "luaj" }
+onnx-runtime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

@@ -182,6 +182,9 @@ include(":lua-game-bridge")
 include(":ai-core")
 // OpenAI-compatible Chat Completions adapter (JDK HttpClient, SSE streaming).
 include(":ai-openai")
+// CPU-only ONNX Runtime tensor/session foundation for local inference. Loads caller-supplied
+// models only: no bundled weights, no tokenizer, no network, no GPU execution provider.
+include(":ai-onnx")
 
 // Transport-agnostic, versioned network protocol foundation (schema v1).
 // No sockets, threads, gameplay integration or render contract changes yet.

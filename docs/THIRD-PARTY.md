@@ -105,6 +105,7 @@ artifacts are not shipped and are listed separately.
 | io.github.electrostat-lab:snaploader | 1.2.0-stable | BSD-3-Clause | Extract/load the Jolt native library | Long POM name accepted by the scoped rule |
 | org.xerial:sqlite-jdbc | 3.47.1.0 | Apache-2.0 | `:world-db` SQLite storage | SQLite itself is public domain |
 | org.luaj:luaj-jse | 3.0.1 | MIT | Sandboxed Lua scripting | |
+| com.microsoft.onnxruntime:onnxruntime | 1.32.0 | MIT | CPU-only local ONNX inference in `:ai-onnx` | Bundles CPU EP and native libraries; no GPU provider |
 | org.joml:joml | 1.10.8 | MIT | Math in `:render-lwjgl` | |
 | javazoom:jlayer | 1.0.1 | **LGPL-2.1** | MP3 decode in optional `:audio-codecs-lgpl` | Non-default, non-exported; see below |
 | org.jflac:jflac-codec | 1.5.2 | **LGPL-2.1** | FLAC decode in optional `:audio-codecs-lgpl` | Non-default, non-exported; see below |

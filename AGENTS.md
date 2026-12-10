@@ -82,6 +82,7 @@ AppConfig.fromArgs
 | `:destruction-jolt` | Fixed constraints, contact relative speed, detachment и reset на Jolt |
 | `:ai-core` | Provider-neutral AI runtime, conversations, tool calling, offline fallback; без HTTP/модели |
 | `:ai-openai` | OpenAI-compatible HTTP adapter; без ключей и реальной сети в тестах |
+| `:ai-onnx` | CPU-only ONNX Runtime: Path/byte[] models, typed tensors, metadata, serialized run; без tokenizer и сети |
 | `:race-rules` | Countdown/laps/standings/waypoint AI; без Jolt и рендера |
 
 Правила:
@@ -202,7 +203,7 @@ UI использует контракт `FlightSession`: карта и сост
 ./gradlew :destruction-core:test :destruction-jolt:test :physics-jolt:test
 
 # AI
-./gradlew :ai-core:test :ai-openai:test
+./gradlew :ai-core:test :ai-openai:test :ai-onnx:test
 
 # Сеть, race, рендер-мост
 ./gradlew :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test

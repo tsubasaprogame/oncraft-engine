@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 103 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 104 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
 
 ## Инфраструктура
 
@@ -49,8 +49,9 @@
 |---|---|
 | `:ai-core` | Provider-neutral `AiRuntime`, conversations, tool definitions/registry, orchestrator и deterministic offline fallback |
 | `:ai-openai` | OpenAI-compatible Chat Completions adapter: tools, SSE streaming, timeouts, bounded body и redacted errors |
+| `:ai-onnx` | CPU-only ONNX Runtime foundation: загрузка caller-supplied моделей из Path/byte[], typed tensors, metadata, serialized `run`, stable error codes |
 
-`:ai-core` не содержит HTTP-клиента и модели. `:ai-openai` использует JDK `HttpClient`; тесты работают только с loopback HTTP server.
+`:ai-core` не содержит HTTP-клиента и модели. `:ai-openai` использует JDK `HttpClient`; тесты работают только с loopback HTTP server. `:ai-onnx` не реализует `AiRuntime`, не содержит tokenizer и не скачивает модели: это tensor/session-инфраструктура для будущего локального text-адаптера.
 
 ## Модели данных
 
