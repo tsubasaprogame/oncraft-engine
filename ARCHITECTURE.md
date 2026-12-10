@@ -127,6 +127,7 @@ Writer использует блокирующую очередь вместо �
 | `render-assets` | OCPK reader/registry, GPU residency, leases, hot reload, PNG/KTX2 texture upload |
 | `render-streaming` | OCPK cell loading, GPU asset leases, deterministic unload and cell CLI |
 | `render-import` | Deterministic glTF/GLB import, image decode, meshopt LOD and CLI |
+| `render-pack` | OCPK v1 writer, atomic deterministic pack cook and glTF bridge |
 | `render-report` | Headless acceptance report и same-adapter golden frames |
 
 Правила:

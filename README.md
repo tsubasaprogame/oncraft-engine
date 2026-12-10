@@ -29,7 +29,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `world-streaming` — детерминированный координатор стриминга: ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` для будущего OCPK/terrain IO.
 - `world-db` — SQLite-хранилище pocket worlds: metadata, cells по `(x,z,lod)`, ECS snapshots и caller-owned command log; только persistence, не симуляция.
 - `lua-scripting` — sandboxed LuaJ: детерминированный RNG/tick, instruction budget, read-only snapshot и allowlisted команды; движок не мутируется напрямую.
-- `render-import` (Rust) — детерминированный glTF/GLB import: meshes/materials/textures/skins/animations, PNG/JPEG/WebP, KTX2 passthrough, meshopt LOD, `oncraft-gltf-import` CLI.
+- `render-import` (Rust) — детерминированный glTF/GLB import: meshes/materials/textures/skins/animations, PNG/JPEG/WebP, KTX2 passthrough, meshopt LOD, `oncraft-gltf-import` CLI; `--ocpk` cooks scene+textures в OCPK v1 через `render-pack`.
 - `world-streaming-ocpk` — OCPK v1-адаптер: id `cell/<x>/<z>/lod<lod>`, канонический `CellPayload` v1, бюджетные чтения и детерминированный headless demo.
 - `destruction-core` + `destruction-jolt` — детерминированная модель повреждений (граф частей, critical/cosmetic, распределение урона, detach, deformation proxy) и Jolt-мост: fixed constraints, contact relative speed, отлёт деталей и reset.
 
@@ -202,7 +202,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | AI | `ai-core`, `ai-openai` |
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
-| Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-import`, `render-report`, scene preview) |
+| Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-import`, `render-pack`, `render-report`, scene preview) |
 | Сеть | `net-protocol`, `net-mode`, `net-prediction`, `net-render-demo` |
 | Контент и ассеты | `asset-pipeline`, `animation-core`/`animation-format`, `scene-model`, `minigame-model` |
 | Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`, `packaging`, `forza-telemetry`, `session-api`, `app` |

@@ -44,7 +44,7 @@ AppConfig.fromArgs
 - Основной UI — `:ui-desktop` (Compose Desktop).
 - Внешний рендер разделён на `:render-api`, `:render-bridge`, `:render-lwjgl` и Rust/wgpu-клиент `render-client-rs`. Мост и клиенты — отдельные процессы, соединение по loopback TCP, порт по умолчанию `4747`.
 - Рекомендуемый нативный клиент — `oncraft-native.exe` (`play-native.bat`, `play-race.bat`, `play-net-render.bat`); LWJGL остаётся альтернативой (`play.bat`).
-- Rust-часть: `wgpu-renderer` (граф/проходы), `native` (окно/input), `render-assets` (OCPK/PNG/KTX2/GPU leases), `render-streaming` (cell entries + GPU leases), `render-import` (glTF/GLB + meshopt LOD), `render-report` (goldens).
+- Rust-часть: `wgpu-renderer` (граф/проходы), `native` (окно/input), `render-assets` (OCPK/PNG/KTX2/GPU leases), `render-streaming` (cell entries + GPU leases), `render-import` (glTF/GLB + meshopt LOD), `render-pack` (OCPK writer), `render-report` (goldens).
 - `:render-lwjgl` рисует через OpenGL 3.3; `render-client-rs` — через wgpu с PBR, CSM, HDR, terrain, vegetation, water, particles, TAA, GPU skinning и motion vectors.
 - `RenderSnapshot` и команды версионируются схемой `1`; binary-транспорт — отдельная opt-in схема `2`. Доменные типы не проходят через render API.
 - Skinned-сущности передаются additive-каналом `RenderSkinnedEntity` в JSON v1 и binary v2; skinned depth prepass и velocity используют общий depth/velocity target.

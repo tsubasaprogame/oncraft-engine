@@ -43,7 +43,7 @@ RootSlices.bootstrap(args)
 
 - `:render-api`: DTO и `RENDER_SCHEMA_VERSION = 1`; binary schema v2 — opt-in.
 - `:render-bridge`: headless GameLoop + loopback JSON Lines/TCP + `CommandGate`.
-- `:render-lwjgl` - отдельный GL-процесс; `render-client-rs` - Rust/wgpu-клиент `oncraft-native.exe`, включая KTX2 upload, cell streaming с GPU leases и glTF import.
+- `:render-lwjgl` - отдельный GL-процесс; `render-client-rs` - Rust/wgpu-клиент `oncraft-native.exe`, включая KTX2 upload, cell streaming с GPU leases, glTF import и OCPK cook.
 - TCP не является сетевым multiplayer.
 - Команды применяются на границе цикла, повтор `commandId` идемпотентен.
 - Pending queue сервера: 1024; переполнение — `COMMAND_QUEUE_FULL`. Клиентский eviction — `COMMAND_QUEUE_OVERFLOW`.
