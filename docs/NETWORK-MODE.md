@@ -12,24 +12,30 @@ animation and packaging integration are intentionally out of scope.
 
 | Module | Responsibility |
 |---|---|
-| `:net-protocol` | Envelope schema v1, canonical JSON, `NetSession`, `NetTransport`, checksums. |
+| `:net-protocol` | Envelope schema v1, canonical JSON, `NetSession`, `NetAuth`, `NetTransport`, checksums. |
 | `:net-mode` | TCP framing/transport, `NetworkHost`, `NetworkClient`, `NetworkWorld`, demo CLI. |
+| `:net-tls` | Optional JDK TLS transport and shared-secret configuration; not a dependency of `:net-mode`. |
 
 `TcpNetTransport` implements the existing `NetTransport` contract from `:net-protocol`; no adapter
-is needed. `NetSession` remains the owner of handshake, session ids, sequence checks and snapshot
-checksum verification.
+is needed. `NetSession` remains the owner of handshake, session ids, sequence checks, optional
+shared-secret authentication and snapshot checksum verification.
+
+`NetworkHost.bind` and `NetworkClient.connect` accept an optional framed transport factory. The
+default remains plaintext loopback TCP, so the bytes and behaviour described below are unchanged.
+See [NET-TLS.md](NET-TLS.md) for encrypted and authenticated sessions.
 
 Source packages:
 
 ```text
 org.oncraft.net.mode
-  NetFrames            u32-length framing + JSON codec
-  TcpServer            loopback listener, port 0 -> ephemeral port
-  TcpNetTransport      NetTransport over a Socket (daemon reader/writer threads)
-  NetworkWorld         deterministic generic 2D world
-  NetworkHost          multi-client host, caller-driven tick
-  NetworkClient        handshake, input, snapshot/ack polling
-  demo.NetDemoCli      headless two-client demo
+  NetFrames             u32-length framing + JSON codec
+  FramedTransport       FramedNetTransport / FramedServer / factory interfaces
+  TcpServer             loopback listener, port 0 -> ephemeral port
+  TcpNetTransport       NetTransport over a Socket (daemon reader/writer threads)
+  NetworkWorld          deterministic generic 2D world
+  NetworkHost           multi-client host, caller-driven tick
+  NetworkClient         handshake, input, snapshot/ack polling
+  demo.NetDemoCli       headless two-client demo (optional --auth-token)
 ```
 
 ## TCP framing
@@ -199,6 +205,7 @@ Options:
 --ticks <n>         number of host ticks (default 120, 1..100000)
 --clients <n>       number of clients (default 2, 1..8)
 --port <p>          loopback port (default 0 -> OS-assigned, 0..65535)
+--auth-token <t>    optional shared secret (plaintext transport; see NET-TLS.md)
 ```
 
 The demo hosts on `127.0.0.1`, connects the clients, runs a fixed deterministic input script,
@@ -238,12 +245,16 @@ in `finally`.
 ## Limitations and non-goals
 
 - Loopback only (`127.0.0.1`). No LAN/WAN discovery, NAT traversal, relays or matchmaking.
-- No TLS, authentication, authorization, encryption, rate limiting or persistence.
+- The default transport is plaintext and unauthenticated. Optional JDK TLS and shared-secret
+  authentication live in `:net-tls` and are opt-in (see [NET-TLS.md](NET-TLS.md)); this module
+  itself adds no encryption, authorization, rate limiting or persistence.
 - TCP only. No UDP, reliability layer, congestion control tuning or bandwidth optimization.
 - One host process; no dedicated-server supervisor or lobby service.
 - `Ack` is a notification, not a retransmission window. Lost TCP bytes are handled by TCP itself.
 - Reconnect keeps world state in memory; there is no session restore across host restarts.
 - Maximum 8 world players; input is JSON, not binary.
+- A caller can require `clientHello.authToken` without TLS via `sharedSecret`; plaintext exposes
+  that token, so use `:net-tls` for LAN sessions.
 - No client prediction, lag compensation or rollback in this transport path; clients consume host
   snapshots. `:net-prediction` is a separate additive foundation and is not integrated here yet.
 - Not integrated with `:render-api`, `:render-bridge`, race demo, animation, physics or packaging.

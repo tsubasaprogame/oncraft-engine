@@ -62,11 +62,13 @@ class NetSession(
     private val playerName: String = playerId,
     private val baseSeed: Long = 0L,
     private val sessionIdPrefix: String = "session",
+    private val authToken: String? = null,
 ) {
     init {
         require(playerId.isNotBlank()) { "playerId must not be blank" }
         require(sessionIdPrefix.isNotBlank()) { "sessionIdPrefix must not be blank" }
         require(protocolVersion >= 1) { "protocolVersion must be >= 1" }
+        if (authToken != null) NetAuth.validateRequiredToken(authToken).getOrThrow()
     }
 
     /** Empty before the handshake completes. Assigned by [ServerWelcome] afterwards. */
@@ -263,7 +265,7 @@ class NetSession(
             playerId = playerId,
             sequence = sequence,
             tick = tick,
-            payload = ClientHello(protocolVersion, playerName),
+            payload = ClientHello(protocolVersion, playerName, authToken),
         )
         val validation = NetJson.validate(envelope)
         if (validation is Result.Failure) return validation
@@ -281,6 +283,18 @@ class NetSession(
     ): Result<NetEvent> {
         if (role != NetRole.SERVER) {
             return unexpected(envelope.payload.type)
+        }
+        // Authenticate before allocating a session, mutating counters or touching world state.
+        // A missing token and a wrong token use different stable codes, but neither response
+        // reveals the configured value.
+        if (authToken != null) {
+            val provided = hello.authToken
+            if (provided == null) {
+                return failure(NetErrorCode.AUTH_REQUIRED, "Authentication token is required")
+            }
+            if (!NetAuth.matches(authToken, provided)) {
+                return failure(NetErrorCode.AUTH_FAILED, "Authentication failed")
+            }
         }
         // Every hello starts a fresh session, which is also the reconnect path.
         resetConnection()

@@ -200,6 +200,10 @@ include(":net-protocol")
 // deterministic generic world, headless demo. No render/race integration.
 include(":net-mode")
 
+// Optional JDK TLS (javax.net.ssl) and shared-secret authentication layered on the
+// framed transport. Default plaintext path stays unchanged; no runtime dependency added.
+include(":net-tls")
+
 // Deterministic client-side prediction and reconciliation for the generic host-authoritative
 // world: bounded input history, replay, error metrics and a socket-free simulation demo.
 include(":net-prediction")

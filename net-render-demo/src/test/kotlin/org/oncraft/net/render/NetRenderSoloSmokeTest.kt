@@ -3,7 +3,9 @@ package org.oncraft.net.render
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.nio.file.Paths
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class NetRenderSoloSmokeTest {
@@ -199,6 +201,65 @@ class NetRenderSoloSmokeTest {
     }
 
     @Test
+    fun `solo smoke runs with tls and a shared secret without echoing them`() {
+        val keystore = Paths.get(
+            requireNotNull(javaClass.getResource("/tls/test-keystore.p12")).toURI(),
+        ).toString()
+        val password = "changeit"
+        val token = "cli-integration-secret"
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val exit = PrintStream(out, true, Charsets.UTF_8).use { stdout ->
+            PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf(
+                        "--solo",
+                        "--smoke",
+                        "--bots", "1",
+                        "--ticks", "24",
+                        "--render-port", "0",
+                        "--tls",
+                        "--tls-keystore", keystore,
+                        "--tls-password", password,
+                        "--auth-token", token,
+                    ),
+                )
+            }
+        }
+
+        val text = out.toString(Charsets.UTF_8)
+        assertEquals(0, exit, "stderr=${err.toString(Charsets.UTF_8)}\nstdout=$text")
+        assertTrue(text.contains("tls=on auth=on"), text)
+        assertTrue(text.contains("net-render-demo: smoke ok"), text)
+        assertFalse(text.contains(password), "keystore password leaked to stdout")
+        assertFalse(text.contains(token), "auth token leaked to stdout")
+        assertFalse(err.toString(Charsets.UTF_8).contains(password), "keystore password leaked to stderr")
+    }
+
+    @Test
+    fun `tls options are rejected without tls and host tls requires a keystore`() {
+        val err = ByteArrayOutputStream()
+        val exit = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stdout ->
+            PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf("--solo", "--tls-keystore", "missing.p12"),
+                )
+            }
+        }
+        assertEquals(NetRenderCli.EXIT_USAGE, exit)
+        assertTrue(err.toString(Charsets.UTF_8).contains("require --tls"))
+
+        val hostErr = ByteArrayOutputStream()
+        val hostExit = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stdout ->
+            PrintStream(hostErr, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(arrayOf("--host", "--tls"))
+            }
+        }
+        assertEquals(NetRenderCli.EXIT_USAGE, hostExit)
+        assertTrue(hostErr.toString(Charsets.UTF_8).contains("--tls-keystore"))
+    }
+
+    @Test
     fun `help exits successfully and documents prediction`() {
         val out = ByteArrayOutputStream()
         val exit = NetRenderCli(
@@ -212,5 +273,7 @@ class NetRenderSoloSmokeTest {
         assertTrue(text.contains("--prediction"))
         assertTrue(text.contains("--prediction-delay-ticks"))
         assertTrue(text.contains("--interpolation-delay-ticks"))
+        assertTrue(text.contains("--tls"))
+        assertTrue(text.contains("--auth-token"))
     }
 }

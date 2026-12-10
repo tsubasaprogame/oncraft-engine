@@ -140,6 +140,14 @@ wall clock, RNG or threads.
 headless smoke runs and reproducible demos. `--net-input` replaces the local script with native
 input, so the local player stands still until the window sends its first frame.
 
+## TLS and shared-secret authentication
+
+The render demo passes the same `NetworkHost` / `NetworkClient` transport factories as any other
+caller. TLS and auth are off by default; `--tls`, `--tls-keystore`, `--tls-password`,
+`--tls-truststore`, `--tls-client-auth` and `--auth-token` opt in. The render contract and
+`RenderSnapshot` do not change. See [NET-TLS.md](NET-TLS.md) for the trust model, keystore setup,
+flag semantics and limits. Passwords and tokens are never echoed by the demo.
+
 ## Client-side prediction (`--prediction`)
 
 `--prediction` is additive and off by default; without it the loop maps the latest authoritative

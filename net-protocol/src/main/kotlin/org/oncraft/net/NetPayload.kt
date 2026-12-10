@@ -37,11 +37,19 @@ sealed interface NetPayload {
     val type: NetPayloadType
 }
 
-/** First client message. Sent with an empty envelope session id. */
-@JsonPropertyOrder("protocolVersion", "playerName")
+/**
+ * First client message. Sent with an empty envelope session id.
+ *
+ * [authToken] is an additive, optional shared secret. It is absent (not an empty string) for
+ * unauthenticated sessions, so the canonical JSON of a plaintext hello is unchanged. Hosts that
+ * require authentication reject a missing token with [NetErrorCode.AUTH_REQUIRED] and a wrong
+ * token with [NetErrorCode.AUTH_FAILED] before any world state is created.
+ */
+@JsonPropertyOrder("protocolVersion", "playerName", "authToken")
 data class ClientHello @JsonCreator constructor(
     @JsonProperty("protocolVersion") val protocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
     @JsonProperty("playerName") val playerName: String = "",
+    @JsonProperty("authToken") val authToken: String? = null,
 ) : NetPayload {
     override val type: NetPayloadType get() = NetPayloadType.CLIENT_HELLO
 }

@@ -31,14 +31,14 @@ import java.util.concurrent.atomic.AtomicReference
 class TcpServer private constructor(
     private val serverSocket: ServerSocket,
     private val maxFrameBytes: Int,
-) : AutoCloseable {
+) : FramedServer {
     /** Actual bound port. Never `0` once [TcpServer.bind] returned. */
-    val port: Int get() = serverSocket.localPort
+    override val port: Int get() = serverSocket.localPort
 
     val host: String get() = serverSocket.inetAddress.hostAddress
 
     /** Blocks until a client connects or the listener is closed. */
-    fun accept(): Result<TcpNetTransport> = try {
+    override fun accept(): Result<TcpNetTransport> = try {
         val socket = serverSocket.accept()
         socket.tcpNoDelay = true
         socket.keepAlive = true
@@ -127,10 +127,10 @@ class TcpServer private constructor(
  * [send] and [receive] only touch the queues, so the simulation thread is never blocked by a
  * socket. Ordering is FIFO per connection in both directions. [close] is idempotent.
  */
-class TcpNetTransport internal constructor(
+class TcpNetTransport(
     private val socket: Socket,
     private val maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
-) : NetTransport, AutoCloseable {
+) : FramedNetTransport, AutoCloseable {
     private val inbound = ConcurrentLinkedQueue<NetEnvelope>()
     private val outbound = LinkedBlockingQueue<ByteArray>(OUTBOUND_CAPACITY)
     private val running = AtomicBoolean(true)
@@ -146,7 +146,7 @@ class TcpNetTransport internal constructor(
         writer.start()
     }
 
-    val isClosed: Boolean get() = !running.get()
+    override val isClosed: Boolean get() = !running.get()
 
     override fun send(envelope: NetEnvelope): Result<Unit> {
         if (!running.get()) {
@@ -188,7 +188,7 @@ class TcpNetTransport internal constructor(
      * Waits until every frame accepted by [send] has been written and flushed.
      * Used for graceful disconnects and tests; returns `false` on timeout.
      */
-    fun awaitFlushed(timeoutMillis: Long): Boolean {
+    override fun awaitFlushed(timeoutMillis: Long): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         while (System.nanoTime() < deadline) {
             if (pendingWrites.get() == 0 && outbound.isEmpty()) return true
