@@ -41,6 +41,10 @@ include(":behavior-tree")
 // interrupts, phases, action points and timed status entries. Depends on :core only.
 include(":turn-scheduler")
 
+// Content-agnostic, deterministic world streaming coordinator: cell rings, LOD bands,
+// hysteresis, per-tick budgets, prediction, pinning and an adapter boundary. Depends on :core only.
+include(":world-streaming")
+
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.

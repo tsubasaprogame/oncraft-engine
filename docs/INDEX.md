@@ -9,6 +9,7 @@ private tooling are not part of this export.
 - [Engine plugins](ENGINE-PLUGINS.md) - plugin graph, typed services, groups and diagnostics.
 - [ECS](ECS-CORE.md) - entities, components, queries, deferred commands and plugin wiring.
 - [ECS snapshots](ECS-SAVE.md) - versioned JSON snapshot/restore and typed codecs.
+- [World streaming](WORLD-STREAMING.md) - cells, LOD/hysteresis, budgets, prediction and pinning.
 
 ## Gameplay foundations
 

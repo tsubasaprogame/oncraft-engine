@@ -41,7 +41,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :engine-core:test :ecs-core:test :ecs-save:test
 .\gradlew.bat :pathfinding:test :procgen:test :behavior-tree:test
 .\gradlew.bat :steering:test :turn-scheduler:test :card-core:test
-.\gradlew.bat :input-actions:test :ai-core:test :ai-openai:test
+.\gradlew.bat :input-actions:test :world-streaming:test :ai-core:test :ai-openai:test
 .\gradlew.bat :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
 ```
 
@@ -127,6 +127,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   exile/play plus custom zones, seeded shuffle/draw/mill/reshuffle, hand limits,
   one-zone invariants, visibility-filtered snapshots and event log. Rules,
   effects and targeting are caller-owned.
+- `world-streaming` - deterministic streaming coordinator for large worlds:
+  cell rings, LOD bands with hysteresis, per-tick load/unload budgets, prediction
+  from camera velocity, pin/unpin, retries, stale-request cancellation, stable
+  events/stats and a caller-owned `CellSource` boundary. Real OCPK/terrain/GPU IO
+  is intentionally outside the module.
 
 ### Renderer (`render-client-rs`)
 
@@ -290,6 +295,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `steering` | Local steering, boids, obstacle avoidance and path following |
 | `turn-scheduler` | Deterministic initiative, rounds, phases, action points and timed effects |
 | `card-core` | Deterministic card zones, seeded shuffle/draw/reshuffle and visibility |
+| `world-streaming` | Deterministic cell/LOD coordinator with budgets, prediction and pinning |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
@@ -510,7 +516,7 @@ Rust client remain separate processes.
 ## Documentation
 
 - [docs/INDEX.md](docs/INDEX.md) - public documentation map.
-- [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md), [docs/ECS-CORE.md](docs/ECS-CORE.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md) - engine structure and persistence.
+- [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md), [docs/ECS-CORE.md](docs/ECS-CORE.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md), [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) - engine structure, persistence and streaming.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) - networking.
@@ -522,9 +528,10 @@ Active development. Schema v1 and save/replay v1 are the stable contracts.
 Schema v2 binary transport is opt-in; the JSON path remains the default. New
 engine capabilities are added as additive modules and versioned documents.
 
-The destruction/deformation and world-streaming subsystems described in engine
-roadmaps are not part of this export yet; they are being built as separate
-additive modules rather than claimed as finished features.
+The destruction/deformation subsystem described in engine roadmaps is not part
+of this export yet; it is being built as a separate additive module rather than
+claimed as a finished feature. World streaming now has a deterministic
+coordinator; the OCPK/terrain/GPU adapter is the next step.
 
 ## License and attribution
 
