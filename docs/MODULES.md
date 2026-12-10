@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 97 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 98 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
 
 ## Инфраструктура
 
@@ -11,6 +11,7 @@
 | `:pocket-worlds` | End-to-end репозиторий pocket-worlds над `:world-db` и `:ecs-save`: metadata, точные ECS snapshots, cells, command journal, logical checksums и CLI demo |
 | `:template-demo` | Копируемый стартовый шаблон: deterministic ECS + seeded pickups, pocket-world save/load, schema-v1 `RenderSnapshot` и native launcher smoke |
 | `:engine-core` | Plugin v2: descriptors, typed `ServiceKey`, plugin groups, phases, неизменяемый `Schedule` и диагностика |
+| `:mode-runtime` | Scoped runtime modes: per-mode ECS, event subscriptions, explicit active/background tick cadence, render-publication gate, `ModeHost` и `ModeRuntimePlugin` |
 | `:i18n` | Локализация и ресурсы сообщений |
 | `:event` | Типы игровых событий, фабрики, `InMemoryEventBus`, EventStore и подписки |
 | `:tick-model` | Игровое время, tick configuration, accumulator и TimeScale |

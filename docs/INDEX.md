@@ -16,6 +16,7 @@
 | Документ | Содержание |
 |---|---|
 | [ENGINE-PLUGINS.md](ENGINE-PLUGINS.md) | EnginePlugin v2: descriptors, typed services, groups, diagnostics |
+| [RUNTIME-MODES.md](RUNTIME-MODES.md) | Scoped runtime modes: per-mode ECS, event subscriptions, tick cadence, render policy |
 | [ECS-CORE.md](ECS-CORE.md) | Сущности, typed components, запросы, deferred commands, ECS plugin |
 | [ECS-SAVE.md](ECS-SAVE.md) | Versioned JSON v1 snapshot/restore ECS, codecs, exact id/generation |
 | [WORLD-STREAMING.md](WORLD-STREAMING.md) | Ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, adapter boundary |
@@ -180,6 +181,7 @@
 - **Net prediction:** deterministic client-side prediction/replay поверх `NetworkWorld`; не меняет протокол и render contract.
 - **GameSave v1:** секционный save с проверкой версии; replay-autosave — отдельный формат.
 - **ECS:** deterministic entities/components; `ecs-save` — отдельный snapshot-контракт.
+- **Runtime modes:** scoped per-mode ECS/events и render gate; `ModeHost` не меняет глобальный `EventBus`.
 - **Data-driven content:** JSON в `content/`, typed registries и validators.
 - **Детерминизм:** seeded RNG, стабильный порядок обработки и тики вместо wall clock.
 - **UI-тесты:** JVM и headless Compose-тесты находятся в `ui-desktop/src/test`.

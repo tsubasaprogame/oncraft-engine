@@ -67,6 +67,7 @@ AppConfig.fromArgs
 |---|---|
 | `:ecs-core` | Сущности с generation, typed components, стабильные запросы, deferred commands, `EcsPlugin` |
 | `:ecs-save` | Versioned JSON v1 snapshot/restore: typed codecs, exact id/generation, free slots |
+| `:mode-runtime` | Scoped runtime modes: per-mode `EcsWorld`/`EcsRunner`, mode-owned event subscriptions, explicit tick cadence, render-publication gate, `ModeHost`/`ModeRuntimePlugin`; без renderer и глобального ECS |
 | `:pathfinding` | Grid/hex/graph A*, Dijkstra, flow fields, smoothing; без steering |
 | `:procgen` | SplitMix64 streams, seeded collections/tables, dungeon generator; без `kotlin.random` |
 | `:behavior-tree` | Tick-based поведение NPC; blackboard, running/reset/abort, trace |
@@ -193,7 +194,7 @@ UI использует контракт `FlightSession`: карта и сост
 ./gradlew :engine-core:test :slices-session:test :ui-desktop:test
 
 # Жанровые фундаменты
-./gradlew :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
+./gradlew :ecs-core:test :ecs-save:test :mode-runtime:test :pathfinding:test :procgen:test
 ./gradlew :behavior-tree:test :steering:test :turn-scheduler:test
 ./gradlew :card-core:test :input-actions:test :world-streaming:test :world-streaming-ocpk:test
 ./gradlew :world-db:test

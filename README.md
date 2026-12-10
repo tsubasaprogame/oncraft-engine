@@ -19,6 +19,7 @@ OnCraft — детерминированное игровое ядро и игр
 
 - `ecs-core` — сущности с generation, typed components, стабильные запросы, deferred commands и plugin-интеграция.
 - `ecs-save` — versioned JSON v1 для ECS: typed component codecs, точное восстановление index/generation, free slots и deterministic ordering.
+- `mode-runtime` — scoped runtime modes: per-mode ECS и event subscriptions, явная active/background tick cadence, render-policy gate (`FULL`/`THROTTLED`/`HEADLESS`/`PAUSED`) и `ModeHost` plugin.
 - `pathfinding` — grid/hex/graph A*, Dijkstra, flow fields, smoothing и search budgets.
 - `procgen` — SplitMix64-стримы, seeded collections, weighted tables и dungeon generator с гарантированной связностью.
 - `behavior-tree` — tick-based деревья решений с typed blackboard, running/reset/abort и trace.

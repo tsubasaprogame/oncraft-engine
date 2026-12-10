@@ -55,6 +55,7 @@ RootSlices.bootstrap(args)
 
 - `:ecs-core` — generation-checked entities, typed components, stable queries, deferred commands, `EcsPlugin`.
 - `:ecs-save` — versioned JSON v1 snapshot/restore ECS с exact id/generation.
+- `:mode-runtime` — scoped runtime modes: per-mode `EcsWorld`/`EcsRunner`, mode-owned event subscriptions, active/background tick cadence, `RenderPolicy` gate и `ModeHost`/`ModeRuntimePlugin`.
 - `:pathfinding`, `:procgen`, `:behavior-tree`, `:steering`, `:turn-scheduler`, `:card-core`, `:input-actions`, `:world-streaming`, `:race-rules` — чистые детерминированные модули без UI/платформы.
 - `:world-streaming` — координатор ячеек/LOD/бюджетов; реальный OCPK/terrain IO подключается через `CellSource` позже.
 - `:destruction-core` — чистая damage-модель; `:destruction-jolt` — fixed constraints и detached parts. Мешевой деформации нет.

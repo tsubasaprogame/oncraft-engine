@@ -44,6 +44,11 @@ include(":ecs-core")
 // out of :ecs-core.
 include(":ecs-save")
 
+// Scoped runtime modes: per-mode ECS worlds, mode-owned event subscriptions,
+// explicit active/background tick cadence and a render-publication gate.
+// Depends on :core, :ecs-core, :event and :engine-core; no renderer changes.
+include(":mode-runtime")
+
 // Deterministic, tick-based behavior trees for NPC/enemy/agent decision logic.
 // Pure Kotlin/JVM, depends on :core only; not an ECS and not a planner.
 include(":behavior-tree")
