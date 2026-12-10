@@ -27,6 +27,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `card-core` — зоны карт, seeded shuffle/draw/reshuffle, visibility и инвариант «карта в одной зоне».
 - `input-actions` — контексты ввода, приоритеты, dead zones, chords и tick-based buffering.
 - `world-streaming` — детерминированный координатор стриминга: ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` для будущего OCPK/terrain IO.
+- `world-db` — SQLite-хранилище pocket worlds: metadata, cells по `(x,z,lod)`, ECS snapshots и caller-owned command log; только persistence, не симуляция.
 - `world-streaming-ocpk` — OCPK v1-адаптер: id `cell/<x>/<z>/lod<lod>`, канонический `CellPayload` v1, бюджетные чтения и детерминированный headless demo.
 - `destruction-core` + `destruction-jolt` — детерминированная модель повреждений (граф частей, critical/cosmetic, распределение урона, detach, deformation proxy) и Jolt-мост: fixed constraints, contact relative speed, отлёт деталей и reset.
 
@@ -197,6 +198,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Сеть | `net-protocol`, `net-mode`, `net-prediction`, `net-render-demo` |
 | Контент и ассеты | `asset-pipeline`, `animation-core`/`animation-format`, `scene-model`, `minigame-model` |
 | Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`, `packaging`, `forza-telemetry`, `session-api`, `app` |
+| Хранение | `save-model`, `replay-model`, `ecs-save`, `world-db` |
 
 Полная карта — [docs/MODULES.md](docs/MODULES.md). Архитектурные границы — [ARCHITECTURE.md](ARCHITECTURE.md). Правила разработки и AI-агентов — [AGENTS.md](AGENTS.md).
 
@@ -218,6 +220,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md) — plugin v2 и typed services.
 - [docs/ECS-CORE.md](docs/ECS-CORE.md) — ECS.
 - [docs/ECS-SAVE.md](docs/ECS-SAVE.md) — versioned snapshot/restore для ECS.
+- [docs/WORLD-DB.md](docs/WORLD-DB.md) — SQLite pocket worlds, cells, ECS snapshots и command journal.
 - [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) — координатор стриминга мира.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) — OCPK cell id/payload, source, бюджет и CLI demo.
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) — damage core и Jolt breakable parts.
