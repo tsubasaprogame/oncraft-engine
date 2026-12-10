@@ -8,6 +8,8 @@ import java.util.concurrent.locks.LockSupport
 import kotlin.system.exitProcess
 import org.oncraft.forza.telemetry.ForzaPresetJson
 import org.oncraft.forza.telemetry.JoltPresetMapper
+import org.oncraft.race.rules.RaceEvent
+import org.oncraft.race.rules.RaceTicks
 
 private const val DEFAULT_PORT = 4747
 private const val TICKS_PER_SECOND = 60L
@@ -25,8 +27,9 @@ private const val LOG_EVERY_TICKS = 300L
 fun main() {
     val port = configuredPort()
     val presetPath = configuredPresetPath()
+    val botCount = configuredBotCount()
     val simulation = if (presetPath == null) {
-        RaceDemoSimulation()
+        RaceDemoSimulation(botCount = botCount)
     } else {
         try {
             val preset = ForzaPresetJson.read(presetPath)
@@ -36,7 +39,7 @@ fun main() {
                     "${preset.massAndDrag.mass.unit} power=${preset.engine.maxPower.value} " +
                     "${preset.engine.maxPower.unit} gears=${preset.drivetrain.gearRatios.size}",
             )
-            RaceDemoSimulation(vehicleConfig = vehicle)
+            RaceDemoSimulation(vehicleConfig = vehicle, botCount = botCount)
         } catch (error: Exception) {
             System.err.println("race-demo: cannot load preset '$presetPath': ${error.message}")
             exitProcess(2)
@@ -61,7 +64,8 @@ fun main() {
 
     println(
         "race-demo: track=${simulation.track.name} port=${server.localPort} " +
-            "physics=${TICKS_PER_SECOND}Hz snapshots=${TICKS_PER_SECOND / RaceDemoSimulation.PUBLISH_EVERY_TICKS}Hz",
+            "physics=${TICKS_PER_SECOND}Hz snapshots=${TICKS_PER_SECOND / RaceDemoSimulation.PUBLISH_EVERY_TICKS}Hz " +
+            "laps=${simulation.rulesConfig.lapCount} bots=${simulation.botIds.size}",
     )
     println("race-demo: controls W/S throttle, A/D steer, Space handbrake, R reset")
 
@@ -103,13 +107,26 @@ private fun runSimulationLoop(
         if (snapshot != null) {
             server.publish(snapshot)
         }
+        for (event in simulation.drainRaceEvents()) {
+            println("race-demo: race event $event")
+            if (event is RaceEvent.CarFinished) {
+                println("race-demo: standings ${formatStandings(simulation)}")
+            }
+        }
         if (simulation.tick - lastLogTick >= LOG_EVERY_TICKS) {
             lastLogTick = simulation.tick
             val input = simulation.currentInput
+            val applied = simulation.appliedInput
             println(
-                "race-demo: tick=${simulation.tick} speed=${formatSpeed(simulation.speed)} " +
+                "race-demo: tick=${simulation.tick} phase=${simulation.racePhase} " +
+                    "countdown=${simulation.countdownRemainingTicks} " +
+                    "speed=${formatSpeed(simulation.speed)} " +
                     "throttle=${input.throttle} steer=${input.steer} " +
-                    "next=${simulation.nextCheckpointId ?: "none"} laps=${simulation.lapsCompleted}",
+                    "appliedThrottle=${applied.throttle} appliedSteer=${applied.steer} " +
+                    "next=${simulation.nextCheckpointId ?: "none"} laps=${simulation.lapsCompleted} " +
+                    "lastLap=${RaceTicks.formatSeconds(simulation.lastLapTicks)}s " +
+                    "bestLap=${RaceTicks.formatSeconds(simulation.bestLapTicks)}s " +
+                    "bots=${simulation.botIds.size} finished=${simulation.playerFinished}",
             )
         }
 
@@ -123,6 +140,27 @@ private fun runSimulationLoop(
         }
     }
 }
+
+private fun configuredBotCount(): Int {
+    val raw = System.getProperty("oncraft.race.bots")?.trim()
+    if (raw.isNullOrEmpty()) {
+        return 0
+    }
+    val bots = raw.toIntOrNull()
+    if (bots == null || bots !in 0..RaceDemoSimulation.MAX_BOTS) {
+        System.err.println(
+            "race-demo: oncraft.race.bots must be 0..${RaceDemoSimulation.MAX_BOTS}, got '$raw'",
+        )
+        exitProcess(2)
+    }
+    return bots
+}
+
+private fun formatStandings(simulation: RaceDemoSimulation): String =
+    simulation.standings.joinToString(prefix = "[", postfix = "]") { standing ->
+        "${standing.rank}:${standing.carId}" +
+            if (standing.finished) "(finish@${standing.finishTick})" else "(lap=${standing.lapsCompleted})"
+    }
 
 private fun configuredPresetPath(): Path? {
     val raw = System.getProperty("oncraft.race.preset")?.trim()

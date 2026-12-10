@@ -202,6 +202,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
 | `forza-telemetry` | Forza Data Out parser, session recorder, physics estimator and Jolt preset mapper |
 | `packaging` | Deterministic portable Windows race-demo archive with manifest and launcher |
+| `race-demo`, `race-rules` | Runnable Jolt race slice; tick-based countdown, lap timing, standings and waypoint AI |
 | `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
 | `scene-model` | SceneDocument v1, prefabs, validation and reflection metadata |
 | `render-schema` | Protobuf schema v2 and Kotlin/Rust round-trip harness |
@@ -231,6 +232,12 @@ simulation, render entities and a chase camera.
 Controls: `W/S` throttle, `A/D` steer, `Space` handbrake, `R` reset. The demo
 uses JSON Lines (entities, camera and skinned entities are not yet part of binary
 v2). It requires the Jolt native library, currently Windows x86-64.
+
+Race rules live in `race-rules`: tick-based countdown, lap detection, last/best
+lap, finish and deterministic standings, plus a pure `WaypointDriver`. The demo
+can run up to three ghost AI opponents (no car-vs-car collision) with
+`-Doncraft.race.bots=N`; the default `0` keeps the original one-car snapshot
+composition.
 
 The opt-in GPU-skinning slice adds one animated two-bone `BAR` near the start,
 fed through the additive `RenderSkinnedEntity` channel (JSON v1 and binary v2):

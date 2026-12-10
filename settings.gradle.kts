@@ -125,6 +125,9 @@ include(":demo-bot")
 include(":render-bridge")
 include(":render-lwjgl")
 
+// Pure JVM race rules: tick-driven countdown, laps, standings and the waypoint AI driver.
+include(":race-rules")
+
 // Runnable Jolt race demo: physics simulation -> render snapshot -> native chase camera.
 include(":race-demo")
 
