@@ -385,6 +385,21 @@ impl Default for CsmFrame {
     }
 }
 
+/// Per-frame camera and light inputs for a CSM cascade fit.
+///
+/// Bundling the six values keeps [`ShadowRenderer::prepare`] readable and
+/// avoids a long positional argument list. The values are exactly the inputs
+/// [`CsmFrame::compute`] consumes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CsmCamera {
+    pub eye: Vec3,
+    pub forward: Vec3,
+    pub light_direction: Vec3,
+    pub aspect: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
 impl CsmFrame {
     /// Compute splits and light matrices for the current camera and light.
     ///
@@ -733,23 +748,14 @@ impl ShadowRenderer {
 
     /// Recompute cascades for the camera and upload one matrix per cascade.
     /// Called once per frame before the command encoder is opened.
-    pub(crate) fn prepare(
-        &mut self,
-        queue: &wgpu::Queue,
-        eye: Vec3,
-        forward: Vec3,
-        light_direction: Vec3,
-        aspect: f32,
-        near: f32,
-        far: f32,
-    ) -> CsmFrame {
+    pub(crate) fn prepare(&mut self, queue: &wgpu::Queue, camera: CsmCamera) -> CsmFrame {
         let frame = CsmFrame::compute(
-            eye,
-            forward,
-            light_direction,
-            aspect,
-            near,
-            far,
+            camera.eye,
+            camera.forward,
+            camera.light_direction,
+            camera.aspect,
+            camera.near,
+            camera.far,
             self.settings,
         );
         for (cascade, buffer) in self.uniforms.iter().enumerate() {

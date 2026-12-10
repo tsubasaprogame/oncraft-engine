@@ -122,8 +122,8 @@ fn pbr_hiz_occlusion_reprojects_and_preserves_pixels() {
     let prepared = PreparedFrame::default();
     let camera_a = camera(Vec3::new(0.0, 4.0, 20.0), Vec3::new(0.0, 4.0, 0.0));
     let camera_b = camera(Vec3::new(0.35, 4.1, 20.2), Vec3::new(0.0, 4.0, 0.0));
-    let view_a = view(camera_a.clone());
-    let view_b = view(camera_b.clone());
+    let view_a = view(camera_a);
+    let view_b = view(camera_b);
 
     // Default-path baseline for the byte-identical check at the end.
     renderer

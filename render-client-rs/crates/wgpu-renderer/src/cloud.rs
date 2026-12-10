@@ -313,6 +313,10 @@ pub fn weather_seed_offset(seed: u32) -> [f32; 3] {
 ///
 /// `time_seconds` — время анимации (в LWJGL это `tick / 30`); `opacity` —
 /// доля объёмного слоя при переходе к 2D-облакам дальнего плана.
+// The eight inputs are the public per-planet cloud contract (camera, planet,
+// light, time, profile, fade); grouping them into a struct would change the
+// published helper API and every call site for no functional gain.
+#[allow(clippy::too_many_arguments)]
 pub fn cloud_uniform(
     view_projection: Mat4,
     center: Vec3,
@@ -1221,7 +1225,7 @@ mod tests {
         let offset = weather_seed_offset(17);
         assert!((offset[0] - 17.715029).abs() < 1e-3, "{offset:?}");
         assert!((offset[1] + 30.734308).abs() < 1e-3, "{offset:?}");
-        assert!((offset[2] - 3.138390).abs() < 1e-3, "{offset:?}");
+        assert!((offset[2] - 3.138_39).abs() < 1e-3, "{offset:?}");
     }
 
     #[test]
@@ -1229,7 +1233,9 @@ mod tests {
         assert_eq!(208, CLOUD_UNIFORM_BYTES);
         assert_eq!(16, COMPOSITE_UNIFORM_BYTES);
         assert_eq!(32, WEATHER_UNIFORM_BYTES);
-        assert!(CLOUD_UNIFORM_STRIDE >= CLOUD_UNIFORM_BYTES);
+        const {
+            assert!(CLOUD_UNIFORM_STRIDE >= CLOUD_UNIFORM_BYTES);
+        }
     }
 
     #[test]
@@ -1269,13 +1275,17 @@ mod tests {
         assert_eq!(Some(GAS_GIANT_CLOUDS), CloudProfile::for_model("gas_giant"));
         assert_eq!(None, CloudProfile::for_model("moon"));
         assert_eq!(None, CloudProfile::for_model(""));
-        assert!(GAS_GIANT_CLOUDS.bands > 0.0);
-        assert!(EARTHLIKE_CLOUDS.bands < 0.01);
-        assert!(GAS_GIANT_CLOUDS.top > EARTHLIKE_CLOUDS.top);
+        const {
+            assert!(GAS_GIANT_CLOUDS.bands > 0.0);
+            assert!(EARTHLIKE_CLOUDS.bands < 0.01);
+            assert!(GAS_GIANT_CLOUDS.top > EARTHLIKE_CLOUDS.top);
+        }
         // Пятно есть только у газового гиганта.
         assert_eq!(0.0, EARTHLIKE_CLOUDS.spot[3]);
-        assert!(GAS_GIANT_CLOUDS.spot[3] > 0.0);
-        assert!(GAS_GIANT_CLOUDS.spot[2] > 0.0);
+        const {
+            assert!(GAS_GIANT_CLOUDS.spot[3] > 0.0);
+            assert!(GAS_GIANT_CLOUDS.spot[2] > 0.0);
+        }
     }
 
     #[test]
@@ -1303,15 +1313,21 @@ mod tests {
         }
         // Сатурн без пятна, Юпитер с пятном.
         assert_eq!(0.0, SATURN_CLOUDS.spot[3]);
-        assert!(GAS_GIANT_CLOUDS.spot[3] > 0.0);
+        const {
+            assert!(GAS_GIANT_CLOUDS.spot[3] > 0.0);
+        }
         // Венера плотнее Земли, полос у неё нет.
-        assert!(VENUS_CLOUDS.coverage > EARTHLIKE_CLOUDS.coverage);
+        const {
+            assert!(VENUS_CLOUDS.coverage > EARTHLIKE_CLOUDS.coverage);
+        }
         assert_eq!(0.0, VENUS_CLOUDS.bands);
         // Ледяные гиганты полосатые, но слабее газовых.
-        assert!(URANUS_CLOUDS.bands > 0.0);
-        assert!(URANUS_CLOUDS.bands < GAS_GIANT_CLOUDS.bands);
-        assert!(NEPTUNE_CLOUDS.tint[2] > NEPTUNE_CLOUDS.tint[0]);
-        assert!(URANUS_CLOUDS.tint[1] > URANUS_CLOUDS.tint[0]);
+        const {
+            assert!(URANUS_CLOUDS.bands > 0.0);
+            assert!(URANUS_CLOUDS.bands < GAS_GIANT_CLOUDS.bands);
+            assert!(NEPTUNE_CLOUDS.tint[2] > NEPTUNE_CLOUDS.tint[0]);
+            assert!(URANUS_CLOUDS.tint[1] > URANUS_CLOUDS.tint[0]);
+        }
     }
 
     #[test]

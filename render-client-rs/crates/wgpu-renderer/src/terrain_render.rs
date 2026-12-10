@@ -152,7 +152,7 @@ use crate::vegetation::{
     create_vegetation_shadow_pipeline, VegetationGpuCullingStats, VegetationGpuSupport,
     VegetationInstance, VegetationRenderer, VegetationSettings,
 };
-use crate::water::{WaterFrame, WaterRenderer, WaterSceneColor, WaterSettings};
+use crate::water::{WaterFrame, WaterFrameInputs, WaterRenderer, WaterSceneColor, WaterSettings};
 
 /// Bytes per packed terrain vertex. The struct is 16-byte aligned so one
 /// vertex spans exactly three `vec4` rows.
@@ -2734,9 +2734,11 @@ impl TerrainRenderer {
             queue,
             frame,
             elapsed_seconds,
-            depth_view,
-            scene_color,
-            view_proj_override,
+            WaterFrameInputs {
+                depth_view,
+                scene_color,
+                view_proj_override,
+            },
         );
 
         // Group 3 is always bound. IBL is consumed only by the PBR lighting

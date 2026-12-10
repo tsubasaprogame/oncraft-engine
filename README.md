@@ -225,7 +225,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/TURN-SCHEDULER.md](docs/TURN-SCHEDULER.md), [docs/CARD-CORE.md](docs/CARD-CORE.md) — turn-based/card genres.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) — AI runtime и адаптер.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим и prediction foundation.
-- [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md), [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md) — рендер.
+- [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md), [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md), [docs/RENDER-AUDIT-2026-12-10.md](docs/RENDER-AUDIT-2026-12-10.md) — рендер.
 - [docs/KTX2.md](docs/KTX2.md), [docs/ASSET-PACK.md](docs/ASSET-PACK.md) — текстуры и OCPK.
 - [docs/QUESTS.md](docs/QUESTS.md), [docs/GALAXY.md](docs/GALAXY.md), [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — контент и сохранения.
 

@@ -682,10 +682,7 @@ fn acceptance_scenes_report_frame_and_gpu_budgets() {
 
     let gpu_available = renderer.gpu_timers_available();
     let gpu_ok = if gpu_available {
-        gpu_results
-            .iter()
-            .map(|result| result.unwrap_or(false))
-            .all(|ok| ok)
+        gpu_results.iter().all(|result| result.unwrap_or(false))
     } else {
         println!("[perf] gpu budget: n/a (adapter has no timestamp features)");
         true

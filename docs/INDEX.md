@@ -79,6 +79,7 @@
 | [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, vegetation, water, streaming, acceptance |
 | [RENDER-POST.md](RENDER-POST.md) | SSAO, bloom, HDR-проходы и ограничения post-цепочки |
 | [RENDER-HIZ-OCCLUSION.md](RENDER-HIZ-OCCLUSION.md) | Opt-in Hi-Z occlusion culling for vegetation and PBR, camera reprojection, fallback, probes |
+| [RENDER-AUDIT-2026-12-10.md](RENDER-AUDIT-2026-12-10.md) | Clippy-долг Rust-рендерера и аудит горячего пути: находки, safe wins, deferred |
 | [RENDER-PARTICLES.md](RENDER-PARTICLES.md) | Opt-in GPU-частицы, blending, depth fade |
 | [RENDER-TERRAIN.md](RENDER-TERRAIN.md) | Terrain chunks, LOD, camera-relative метры, кэш |
 | [RENDER-MOTION.md](RENDER-MOTION.md) | Depth prepass, PBR/skinned motion vectors, TAA-конвенции |
@@ -134,6 +135,7 @@
 - [TD-200-chat-message-format.md](TD-200-chat-message-format.md) — формат игрового лога.
 - [REPORT-2026-10-19-chat.md](REPORT-2026-10-19-chat.md) — отчёт серии изменений чата.
 - [AUDIT-2026-12-10-FOUNDATIONS.md](AUDIT-2026-12-10-FOUNDATIONS.md) — аудит и оптимизация gameplay-фундаментов (streaming, ECS, pathfinding, procgen, behavior/steering, turn/card/input/destruction).
+- [RENDER-AUDIT-2026-12-10.md](RENDER-AUDIT-2026-12-10.md) — clippy-cleanup и аудит горячего пути Rust/wgpu-рендерера.
 - [TD-20-design.md](TD-20-design.md), [TD-20.1-design.md](TD-20.1-design.md) — ранние боевые дизайны.
 - [TD-21-activities-design.md](TD-21-activities-design.md) — ранняя Activity-модель.
 - [TD-50-blueprint-composition.md](TD-50-blueprint-composition.md) — композиция blueprint-контента.

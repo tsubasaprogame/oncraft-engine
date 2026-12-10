@@ -129,9 +129,8 @@ fn gpu_pbr_culling_matches_cpu_visibility_and_pixels() {
         cpu_culling.culled > 0,
         "the probe camera must reject props behind it"
     );
-    assert_eq!(
-        false,
-        renderer.pbr_gpu_culling_stats().requested,
+    assert!(
+        !renderer.pbr_gpu_culling_stats().requested,
         "the CPU reference must not request the GPU path"
     );
 

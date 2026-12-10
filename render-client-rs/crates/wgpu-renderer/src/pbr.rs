@@ -2324,14 +2324,20 @@ impl PbrRenderer {
             None
         };
         let upload: &[PbrDraw] = if use_gpu { draws } else { cpu_visible };
-        let mut cube = Vec::new();
-        let mut sphere = Vec::new();
-        let mut cube_models = Vec::new();
-        let mut sphere_models = Vec::new();
-        let mut velocity_cube = Vec::new();
-        let mut velocity_sphere = Vec::new();
-        let mut shadow_cube = Vec::new();
-        let mut shadow_sphere = Vec::new();
+        // Every draw lands in exactly one mesh batch; the shadow caster list is
+        // the same length as the instance list. Motion-vector instances are
+        // built only when the frame actually asks for them, so the default
+        // path no longer formats a velocity record per draw and throws it away.
+        let capacity = upload.len();
+        let motion_capacity = if motion_vectors { capacity } else { 0 };
+        let mut cube = Vec::with_capacity(capacity);
+        let mut sphere = Vec::with_capacity(capacity);
+        let mut cube_models = Vec::with_capacity(capacity);
+        let mut sphere_models = Vec::with_capacity(capacity);
+        let mut velocity_cube = Vec::with_capacity(motion_capacity);
+        let mut velocity_sphere = Vec::with_capacity(motion_capacity);
+        let mut shadow_cube = Vec::with_capacity(capacity);
+        let mut shadow_sphere = Vec::with_capacity(capacity);
         for draw in upload {
             let draw = *draw;
             let instance = PbrInstance::from_draw(&draw);
@@ -2339,36 +2345,41 @@ impl PbrRenderer {
                 bounds: pbr_cull_item(&draw).bounds,
                 instance,
             };
-            let material = draw.material.uniform();
-            let velocity = VelocityInstance {
-                model: draw.model.to_cols_array_2d(),
-                prev_model: draw.model.to_cols_array_2d(),
-                base_color: material.base_color,
-                params: material.params,
-            };
             match draw.mesh {
                 PbrMesh::Cube => {
-                    let previous = self
-                        .prev_cube_models
-                        .get(cube_models.len())
-                        .copied()
-                        .unwrap_or(draw.model);
-                    let mut velocity = velocity;
-                    velocity.prev_model = previous.to_cols_array_2d();
-                    velocity_cube.push(velocity);
+                    if motion_vectors {
+                        let previous = self
+                            .prev_cube_models
+                            .get(cube_models.len())
+                            .copied()
+                            .unwrap_or(draw.model);
+                        let material = draw.material.uniform();
+                        velocity_cube.push(VelocityInstance {
+                            model: draw.model.to_cols_array_2d(),
+                            prev_model: previous.to_cols_array_2d(),
+                            base_color: material.base_color,
+                            params: material.params,
+                        });
+                    }
                     cube_models.push(draw.model);
                     cube.push(instance);
                     shadow_cube.push(caster);
                 }
                 PbrMesh::Sphere => {
-                    let previous = self
-                        .prev_sphere_models
-                        .get(sphere_models.len())
-                        .copied()
-                        .unwrap_or(draw.model);
-                    let mut velocity = velocity;
-                    velocity.prev_model = previous.to_cols_array_2d();
-                    velocity_sphere.push(velocity);
+                    if motion_vectors {
+                        let previous = self
+                            .prev_sphere_models
+                            .get(sphere_models.len())
+                            .copied()
+                            .unwrap_or(draw.model);
+                        let material = draw.material.uniform();
+                        velocity_sphere.push(VelocityInstance {
+                            model: draw.model.to_cols_array_2d(),
+                            prev_model: previous.to_cols_array_2d(),
+                            base_color: material.base_color,
+                            params: material.params,
+                        });
+                    }
                     sphere_models.push(draw.model);
                     sphere.push(instance);
                     shadow_sphere.push(caster);

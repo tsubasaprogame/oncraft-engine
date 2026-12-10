@@ -223,8 +223,8 @@ pub fn generate_mip_chain(asset: &TextureAsset) -> Vec<TextureAsset> {
                         count += 1;
                     }
                 }
-                for channel in 0..4 {
-                    rgba.push(((sum[channel] + count / 2) / count) as u8);
+                for channel_sum in sum {
+                    rgba.push(((channel_sum + count / 2) / count) as u8);
                 }
             }
         }
