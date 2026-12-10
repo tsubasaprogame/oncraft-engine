@@ -45,8 +45,11 @@ use crate::benchmark::{
     write_report, BenchmarkMetadata, BenchmarkOptions, BenchmarkRecorder, BenchmarkSnapshot,
     FrameCounts,
 };
-use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
+use crate::bridge::{BridgeClient, BridgeSummary, NativeSession, SendError, CONNECT_TIMEOUT};
 use crate::cli::{AdapterPreference, Args, ProtocolMode};
+use crate::debug_ui::{
+    is_toggle_event, ConnectionInfo, DebugUi, RendererInfo, SnapshotInfo, DEBUG_TOGGLE_KEY,
+};
 use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
     InputState, Key, PointerButton, RaceInput, RaceKeyState,
@@ -87,6 +90,8 @@ pub struct WindowOptions {
     pub camera_distance: Option<f32>,
     /// Не показывать окно (автоматический smoke).
     pub hidden: bool,
+    /// Opt-in egui inspector window.
+    pub debug_ui: bool,
     /// Замер кадров и общий отчёт бенчмарка v1.
     pub benchmark: Option<BenchmarkOptions>,
     /// Render transport: JSON Lines, binary schema v2 or auto.
@@ -107,6 +112,7 @@ impl Default for WindowOptions {
             camera_yaw: None,
             camera_distance: None,
             hidden: false,
+            debug_ui: false,
             benchmark: None,
             protocol: ProtocolMode::Json,
         }
@@ -285,6 +291,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         camera_yaw: args.camera_yaw,
         camera_distance: args.camera_distance,
         hidden: args.hidden,
+        debug_ui: args.debug_ui,
         benchmark,
         protocol: args.protocol,
     };
@@ -409,6 +416,10 @@ struct WindowApp {
     adapter: Option<AdapterChoice>,
     benchmark: Option<BenchmarkRecorder>,
     benchmark_written: Option<std::path::PathBuf>,
+    /// Presentation-only egui inspector. Disabled by default; never mutates
+    /// simulation or renderer state.
+    debug: DebugUi,
+    debug_frame_clock: Option<Instant>,
 }
 
 impl WindowApp {
@@ -453,6 +464,8 @@ impl WindowApp {
                 None
             }
         };
+        let debug_ui = options.debug_ui;
+        let debug_ui_possible = !options.hidden;
         Self {
             size: [options.width.max(1), options.height.max(1)],
             right_dragging: false,
@@ -495,11 +508,54 @@ impl WindowApp {
             adapter: None,
             benchmark,
             benchmark_written: None,
+            debug: DebugUi::new(debug_ui, debug_ui_possible),
+            debug_frame_clock: None,
         }
     }
 
     fn connected(&self) -> bool {
         self.client.as_ref().is_some_and(|client| !client.closed())
+    }
+
+    /// Public renderer counters for the inspector. Nothing here is a new
+    /// renderer API: adapter, size, frame index and timestamp support are
+    /// already public.
+    fn renderer_info(&self) -> RendererInfo {
+        let mut info = RendererInfo::default();
+        if let Some(adapter) = &self.adapter {
+            info.backend = backend_name(adapter.backend).to_string();
+            info.adapter = adapter.name.clone();
+            info.device_type = format!("{:?}", adapter.device_type);
+        }
+        if let Some(renderer) = &self.renderer {
+            info.frame_index = renderer.frame_index();
+            info.size = renderer.size();
+            info.gpu_timers = renderer.gpu_timers_available();
+        }
+        info
+    }
+
+    /// Feed live values to the debug UI. Snapshot data is cloned for display
+    /// only; the session and the render contract are untouched.
+    fn refresh_debug_data(&mut self) {
+        if !self.debug.enabled() {
+            return;
+        }
+        let snapshot = self.live_state().map(|state| {
+            SnapshotInfo::from_summary(&BridgeSummary::from_snapshot(&state.snapshot))
+        });
+        self.debug.update_snapshot(snapshot);
+        self.debug.update_connection(ConnectionInfo {
+            host: self.host.clone(),
+            port: self.port,
+            protocol: self.protocol.as_str().to_string(),
+            connected: self.connected(),
+            demo: self.demo.is_some(),
+            generation: self.session.generation(),
+            received: self.session.received(),
+            last_error: self.last_error.clone(),
+        });
+        self.debug.update_renderer(self.renderer_info());
     }
 
     /// True when W/S/A/D/Space/R drive `SET_VEHICLE_INPUT`. Race mode adds race-snapshot
@@ -1070,6 +1126,14 @@ impl WindowApp {
         match render_result {
             Ok(timings) => {
                 self.frames += 1;
+                if self.debug.enabled() {
+                    let delta = self
+                        .debug_frame_clock
+                        .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
+                    self.debug_frame_clock = Some(now);
+                    let info = self.renderer_info();
+                    self.debug.observe_frame(delta, &timings, info);
+                }
                 if self.frames == 1 {
                     // Capture scripts wait for this line instead of guessing
                     // how long WARP needs to compile shaders and present.
@@ -1230,6 +1294,10 @@ impl ApplicationHandler for WindowApp {
         self.adapter = Some(adapter.clone());
         self.renderer = Some(renderer);
         self.window = Some(window.clone());
+        if self.debug.enabled() {
+            println!("debug-ui: enabled ({DEBUG_TOGGLE_KEY} toggles the inspector)");
+            self.debug.ensure_window(event_loop);
+        }
         window.request_redraw();
         self.poll_connection();
     }
@@ -1237,9 +1305,25 @@ impl ApplicationHandler for WindowApp {
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
+        window_id: WindowId,
         event: WindowEvent,
     ) {
+        // The inspector has its own window and input stream. It never receives
+        // vehicle events, and events it consumes stop there.
+        if self.debug.owns_window(window_id) {
+            self.debug.handle_event(&event);
+            if event == WindowEvent::RedrawRequested {
+                self.debug.render();
+            }
+            return;
+        }
+        // F1 is the only key the debug UI takes from the main window. It is
+        // checked before the action/vehicle layouts so it cannot become a
+        // gameplay command.
+        if self.debug.enabled() && is_toggle_event(&event) {
+            self.debug.toggle(event_loop);
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -1323,6 +1407,8 @@ impl ApplicationHandler for WindowApp {
         }
         self.poll_connection();
         self.poll_race_input();
+        self.refresh_debug_data();
+        self.debug.tick(event_loop);
         if let Some(window) = &self.window {
             window.request_redraw();
         }

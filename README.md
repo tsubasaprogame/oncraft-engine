@@ -27,6 +27,7 @@ Vulkan/DX12-capable adapter.
 # Run the native wgpu client against the render bridge
 .\play-native.bat
 .\play-native.bat -SmokeTest
+.\play-native.bat -DebugUi
 
 # Race vertical slice and network render demo
 .\play-race.bat
@@ -585,6 +586,7 @@ Rust client remain separate processes.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md) - networking and prediction.
 - [docs/ANIMATION.md](docs/ANIMATION.md), [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) - animation and scene tooling.
+- [docs/DEBUG-UI.md](docs/DEBUG-UI.md) - native egui inspector, hot reload and stats.
 - [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md) - Hi-Z occlusion and reprojection.
 - [docs/RENDER-AUDIT-2026-12-10.md](docs/RENDER-AUDIT-2026-12-10.md) - renderer clippy cleanup and audit.
 - [docs/AUDIT-2026-12-10-FOUNDATIONS.md](docs/AUDIT-2026-12-10-FOUNDATIONS.md) - foundations audit, fixes and deferred items.

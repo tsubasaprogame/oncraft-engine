@@ -26,8 +26,21 @@ pbjson = "0.9.0"
 # contracts and must land with its own backend matrix, not with an effect.
 wgpu = "=30.0.2"
 # winit 0.30 pinned exactly: 0.31 is still beta, and window/surface event
-# contracts must not drift with a routine dependency update.
-winit = "=0.30.12"
+# contracts must not drift with a routine dependency update. 0.30.13 is the
+# minimum required by egui-winit 0.38 for the opt-in native debug UI.
+winit = "=0.30.13"
+# Opt-in native debug/editor overlay (`oncraft-native --debug-ui`). egui
+# 0.38 targets wgpu 30, the same major used by the renderer. These crates are
+# only linked into `oncraft-native`; the simulation and render contract stay
+# untouched.
+egui = "=0.38.0"
+egui-wgpu = { version = "=0.38.0", features = ["winit"] }
+egui-winit = "=0.38.0"
+# Native file dialog for opening a snapshot JSON in the debug UI.
+rfd = "=0.18.0"
+# File watching for hot reload of the opened snapshot JSON. Note: notify is
+# released under CC0-1.0 (public domain), not MIT/Apache-2.0.
+notify = "=9.0.0"
 # rodio 0.23 pinned exactly. Only the formats used by the Kotlin client are
 # enabled; recording and dithering are not part of the visual client.
 rodio = { version = "=0.23.0", default-features = false, features = [

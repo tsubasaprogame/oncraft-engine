@@ -14,7 +14,8 @@ param(
     [ValidateSet('', 'auto', 'warp')]
     [string]$Adapter = '',
     [switch]$NoAudio,
-    [switch]$NoVsync
+    [switch]$NoVsync,
+    [switch]$DebugUi
 )
 
 Set-StrictMode -Version Latest
@@ -389,6 +390,9 @@ function New-ClientArguments {
         # sends SET_VEHICLE_INPUT over the existing render TCP transport. The headless smoke
         # client stays read-only, so the smoke assertions remain deterministic.
         $clientArgs += '--net-input'
+    }
+    if ($DebugUi -and -not $Headless) {
+        $clientArgs += '--debug-ui'
     }
     if (-not $Headless) {
         if (-not [string]::IsNullOrWhiteSpace($Adapter)) {

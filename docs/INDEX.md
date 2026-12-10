@@ -39,6 +39,7 @@ private tooling are not part of this export.
 
 - [Animation](ANIMATION.md) - skeletons, clips, FSM and JSON format.
 - [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol.
+- [Debug UI](DEBUG-UI.md) - native egui inspector, snapshot hot reload and stats.
 
 ## Networking
 

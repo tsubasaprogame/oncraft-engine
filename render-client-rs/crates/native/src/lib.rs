@@ -15,6 +15,7 @@ pub mod audio;
 pub mod benchmark;
 pub mod bridge;
 pub mod cli;
+pub mod debug_ui;
 pub mod input;
 pub mod render_loop;
 pub mod window;

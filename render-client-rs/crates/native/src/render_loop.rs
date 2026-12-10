@@ -274,7 +274,7 @@ pub fn palette_from_flat_doubles(palette: &[f64]) -> Result<Vec<Mat4>, String> {
     if palette.is_empty() {
         return Err("palette is empty".to_string());
     }
-    if palette.len() % 16 != 0 {
+    if !palette.len().is_multiple_of(16) {
         return Err(format!(
             "palette length {} is not a multiple of 16",
             palette.len()
@@ -285,7 +285,7 @@ pub fn palette_from_flat_doubles(palette: &[f64]) -> Result<Vec<Mat4>, String> {
         return Err(format!("palette has {joints} bones, max {MAX_SKIN_JOINTS}"));
     }
     let mut matrices = Vec::with_capacity(joints);
-    for (joint, chunk) in palette.chunks_exact(16).enumerate() {
+    for (joint, chunk) in palette.as_chunks::<16>().0.iter().enumerate() {
         if !chunk.iter().all(|value| value.is_finite()) {
             return Err(format!("palette bone {joint} is not finite"));
         }
@@ -865,7 +865,7 @@ mod tests {
         let mesh = bar_mesh();
         assert!(mesh.vertices.len() >= 8);
         assert_eq!(12, mesh.triangle_count());
-        assert_eq!(BAR_MESH_JOINTS as u32, mesh.joint_count);
+        assert_eq!(BAR_MESH_JOINTS, mesh.joint_count);
         for vertex in &mesh.vertices {
             assert!((vertex.weights.iter().sum::<f32>() - 1.0).abs() < 1e-6);
             let joint = vertex.joint_indices[0];
@@ -948,7 +948,7 @@ mod tests {
 
         assert_eq!(1, skinned.meshes.len());
         assert_eq!(1, skinned.draws.len());
-        assert_eq!(CAPSULE_MESH_JOINTS as u32, skinned.meshes[0].joint_count);
+        assert_eq!(CAPSULE_MESH_JOINTS, skinned.meshes[0].joint_count);
         assert!(skinned.meshes[0].triangle_count() >= 12);
         assert_eq!(0, skinned.draws[0].mesh.index());
         assert_eq!(2, skinned.draws[0].bone_palette.len());
