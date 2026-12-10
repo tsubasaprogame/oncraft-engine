@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.model.Action
 import org.oncraft.activity.model.ActionType
@@ -266,6 +267,7 @@ class MechanicsValidatorTest {
     @Test
     fun `detective declares only dice and stays consistent`() {
         val file = projectRoot().resolve("content/activities/detective_case.json")
+        assumeTrue(Files.exists(file), "Missing private content fixture: $file")
         val act = mapper.readValue(Files.readString(file), Activity::class.java)
 
         val enabled = act.mechanics?.enabled
@@ -279,6 +281,7 @@ class MechanicsValidatorTest {
     @Test
     fun `all real activities are consistent with their mechanics`() {
         val dir = projectRoot().resolve("content/activities")
+        assumeTrue(Files.isDirectory(dir), "Missing private content directory: $dir")
         val acts = Files.list(dir).use { s ->
             s.filter { it.toString().endsWith(".json") }
                 .map { mapper.readValue(Files.readString(it), Activity::class.java) }

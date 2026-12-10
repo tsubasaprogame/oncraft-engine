@@ -5,6 +5,7 @@ import com.fasterxml.jackson.module.kotlin.KotlinModule
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.model.Activity
 
@@ -34,6 +35,7 @@ class RealContentPlaceholderTest {
 
     private fun loadAll(): List<Pair<String, Activity>> {
         val dir = projectRoot().resolve("content/activities")
+        assumeTrue(Files.isDirectory(dir), "Missing private content directory: $dir")
         return Files.list(dir).use { s ->
             s.filter { it.toString().endsWith(".json") }
                 .map { it.fileName.toString() to mapper.readValue(Files.readString(it), Activity::class.java) }

@@ -1,5 +1,6 @@
 package org.oncraft.content.validator
 
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -82,6 +83,10 @@ class MarketValidatorTest {
         val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .firstOrNull { it.resolve("settings.gradle.kts").exists() }
             ?: error("project root not found")
+        assumeTrue(
+            root.resolve("content/markets").toFile().isDirectory,
+            "Missing private content/markets; the engine export ships no market fixtures",
+        )
 
         fun ids(dir: String): Set<String> {
             val d = root.resolve("content").resolve(dir)
