@@ -72,6 +72,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   with resume/restart policies, parallel thresholds, inverter/repeat/retry/
   cooldown/timeout/guard decorators, a typed blackboard, reset/abort semantics
   and bounded traces. No wall clock or RNG.
+- `steering` - deterministic local movement: seek/flee/arrive/pursue/evade,
+  wander with explicit state, separation/alignment/cohesion, circle obstacle
+  avoidance, path following, weighted blending with force clamp and a fixed-step
+  world. Complements `pathfinding` global routes.
 
 ### Renderer (`render-client-rs`)
 
@@ -231,6 +235,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
 | `behavior-tree` | Deterministic tick-based NPC/agent decision trees with typed blackboard |
+| `steering` | Local steering, boids, obstacle avoidance and path following |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |

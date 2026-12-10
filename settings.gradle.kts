@@ -16,6 +16,10 @@ include(":engine-core")
 // weighted graphs and per-goal flow fields. Depends on :core only.
 include(":pathfinding")
 
+// Deterministic local steering and avoidance for RTS units, crowds, NPCs, boids and
+// vehicles. Complements :pathfinding (global routes) with local forces. Depends on :core only.
+include(":steering")
+
 // Deterministic, genre-agnostic ECS foundation: entities, typed components,
 // stable queries, deferred structural commands and engine-plugin wiring.
 include(":ecs-core")
