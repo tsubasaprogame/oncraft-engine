@@ -80,6 +80,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   initiative order with stable ids, side alternation, interrupts, explicit
   START/ACTION/END phases, action points, timed status effects, skip/delay/stun
   and a monotonic event log. Scheduling only; no combat rules.
+- `card-core` - deterministic card/deck/zones foundation: library/hand/discard/
+  exile/play plus custom zones, seeded shuffle/draw/mill/reshuffle, hand limits,
+  one-zone invariants, visibility-filtered snapshots and event log. Rules,
+  effects and targeting are caller-owned.
 
 ### Renderer (`render-client-rs`)
 
@@ -241,6 +245,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `behavior-tree` | Deterministic tick-based NPC/agent decision trees with typed blackboard |
 | `steering` | Local steering, boids, obstacle avoidance and path following |
 | `turn-scheduler` | Deterministic initiative, rounds, phases, action points and timed effects |
+| `card-core` | Deterministic card zones, seeded shuffle/draw/reshuffle and visibility |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
