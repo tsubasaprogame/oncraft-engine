@@ -47,7 +47,7 @@ Status is about **usable capability**, not about a module existing with a simila
 
 | Godot | Status | SR2 | Workaround | Roadmap |
 |---|---|---|---|---|
-| `MeshInstance3D` with an imported mesh | missing | **blocker for visuals** | `RenderEntity` primitives `BOX`/`SPHERE`/`CAPSULE`; the space scene's planets/stations are drawn procedurally from `RenderBody`/`RenderFacility` | glTF importer + OCPK are done; runtime model-scene rendering (dynamic instances, imported skinned meshes, full materials) is the layer being added now. Verify `render-client-rs/crates` before promising it |
+| `MeshInstance3D` with an imported mesh | partial | **visual parity workable** | `RenderEntity` primitives `BOX`/`SPHERE`/`CAPSULE` for gameplay entities; static imported scenes via `--model-scene`; dynamic instances via `RenderSnapshot.modelInstances` + `--model <id>=<path>` | Static meshes only: no imported skinning/animation, LOD, CSM shadow casting or full material graph |
 | Imported skinned character mesh | missing | pain (crew/NPCs) | `RenderSkinnedEntity` supports `BAR`/`CAPSULE` with a 1..128 bone palette only | GPU skinning exists; imported skinned mesh path does not |
 | `Skeleton3D` / `BoneAttachment3D` | partial | pain | `:animation-core` skeleton (parent index, bind TRS), CPU evaluation | No attachment nodes |
 | `Camera3D` (perspective, first person, ortho) | partial | pain | `RenderCamera`: `ORBIT` (legacy space) or `CHASE` (`targetId`, `distance`, `height`, yaw/pitch offsets, `fov`). No first-person, no ortho, no free-fly | Adding a camera mode is a versioned contract change |

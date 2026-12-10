@@ -60,6 +60,18 @@ play-model.bat assets\ship.ocpk -SmokeTest
 play-model.bat assets\ship.ocpk -DebugUi
 ```
 
+Динамические корабли/станции: игра публикует `RenderSnapshot.modelInstances`
+(`id`, `modelId`, transform, tint), а native регистрирует модели по id:
+
+```bat
+oncraft-native.exe --window --scene snapshot.json ^
+  --model ship=assets\ship.ocpk --model station=assets\station.ocpk
+```
+
+Одна GPU-загрузка на `modelId`, инстансы группируются по модели; неизвестный id
+пропускается с диагностикой. Пока только статические меши: без imported skinning,
+animation, LOD и CSM-теней.
+
 Если своих моделей ещё нет, сначала проверьте пайплайн на встроенной фикстуре:
 
 ```bat
@@ -106,8 +118,8 @@ play-model.bat render-client-rs\fixtures\model-scene\scene.json
 
 ## 5. Что пока отсутствует или ограничено
 
-- динамические модели в `RenderSnapshot` — в работе; статическая `--model-scene`
-  сцена уже работает;
+- dynamic instances уже работают через `RenderSnapshot.modelInstances` и
+  `--model id=path`; статическая `--model-scene` сцена — тоже;
 - imported skinning/animation sampling в рендерере — нет, только procedural BAR/CAPSULE;
 - полный PBR material graph, normal/metallic/roughness-текстуры в model-scene — нет;
 - `Sprite2D`/`TileMap` — нет render-канала, использовать Compose Canvas или
