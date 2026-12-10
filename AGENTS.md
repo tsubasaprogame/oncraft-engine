@@ -37,6 +37,8 @@ AppConfig.fromArgs
 - `SessionCacheStore` — изменяемый край кэша системных сессий; не размножать такое состояние по другим slice-объектам.
 - `RootSlicesFacade`, `QuestEngine`, `QuestLoader`, legacy mission/QM API и `:ui-cli` удалены. Не возвращать их по старым документам.
 - `:app` не является игровым CLI: он выполняет bootstrap, регистрирует save-секции и печатает диагностику.
+- Общие build-настройки — included build `build-logic` (`oncraft.kotlin-library`, `oncraft.jackson-library`, `oncraft.application`, `oncraft.junit5`, `oncraft.render-quality`). Новые модули подключают конвенцию, а не копируют `plugins`/JUnit/JaCoCo-блоки.
+- Консолидированные модули: `:event` (event model + in-memory bus), `:reputation` (model + engine), `:stat` (model + d20 engine), `:primitive-catalog` (entry + `@PrimitiveDoc`). Kotlin-пакеты не менялись; подробности и дальнейший план — в [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md).
 
 ### Runtime и рендер
 
@@ -250,6 +252,7 @@ GPU-пробы запускаются с `--ignored --nocapture` и требую
 3. Сохранять детерминизм, обратную совместимость JSON и существующие save-проверки.
 4. Для сложного рефакторинга сначала записать ограничения и план; не смешивать независимые изменения.
 5. Не возвращать удалённые модули и API из исторических документов.
+6. Новые модули подключать через convention-плагины `build-logic`; не дублировать JUnit/JaCoCo/Jackson-блоки в `build.gradle.kts`.
 6. Перед завершением проверить diff, ссылки/запуск и тесты, относящиеся к изменению. Явно сообщать, что проверено, а что нет.
 
 ## 7. Лицензии сторонних компонентов

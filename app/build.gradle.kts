@@ -1,6 +1,5 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
-    application
+    id("oncraft.application")
 }
 
 dependencies {
@@ -20,13 +19,13 @@ dependencies {
     implementation(project(":multiplayer-engine"))
     implementation(project(":save-model"))
     implementation(project(":template-model"))
-    implementation(project(":event-engine"))
+    implementation(project(":event"))
     implementation(project(":blueprint-model"))
     implementation(project(":blueprint-engine"))
     implementation(project(":dialogue-model"))
     implementation(project(":dialogue-engine"))
     implementation(project(":world-engine"))
-    implementation(project(":reputation-engine"))
+    implementation(project(":reputation"))
     implementation(project(":faction-model"))
     implementation(project(":content-validator"))
     implementation(project(":audio-engine"))
@@ -36,10 +35,6 @@ dependencies {
     implementation(libs.jackson.databind)
     implementation(libs.slf4j.api)
     implementation(libs.slf4j.simple)
-
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
 }
 
 application {

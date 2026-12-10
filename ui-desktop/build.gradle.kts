@@ -17,7 +17,7 @@ dependencies {
     implementation(project(":galaxy-engine"))
     implementation(project(":dialogue-model"))
     implementation(project(":dialogue-engine"))
-    implementation(project(":event-model"))
+    implementation(project(":event"))
     implementation(project(":i18n"))
     implementation(project(":tick-model"))
     implementation(project(":combat-engine"))

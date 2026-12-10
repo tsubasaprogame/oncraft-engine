@@ -1,14 +1,14 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    id("oncraft.kotlin-library")
 }
 
 /**
- * ACTIVITY Фаза 1: каталог примитивов (PrimitiveEntry + GeneratedPrimitiveCatalog).
+ * ACTIVITY Фаза 1: каталог примитивов.
  *
- * Зависит от `:primitive-annotation` (аннотация), но сам **без KSP**:
- * аннотацию видят авторы примитивов напрямую, а процессор живёт отдельно.
+ * Содержит `PrimitiveEntry` и аннотацию `@PrimitiveDoc` (бывший
+ * `:primitive-annotation`): аннотация нужна только авторам примитивов в
+ * `:activity-model`, поэтому отдельный модуль с одним файлом не оправдан.
+ *
+ * KSP-процессор по-прежнему живёт отдельно в `:primitive-catalog-ksp` и
+ * подключается только в `:activity-model`.
  */
-dependencies {
-    api(project(":primitive-annotation"))
-    testImplementation(libs.kotlin.test)
-}

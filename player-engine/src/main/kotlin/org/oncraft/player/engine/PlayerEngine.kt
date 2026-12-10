@@ -81,7 +81,7 @@ class PlayerEngine(
         if (factionId.isBlank() || delta == 0) return null
         val active = currentState as? PlayerState.Active ?: return null
         val current = active.reputation[factionId] ?: 0
-        // Границы шкалы живут в `ReputationThresholds` (:reputation-model),
+        // Границы шкалы живут в `ReputationThresholds` (:reputation),
         // но :player-engine не должен тянуть модель репутации ради двух чисел.
         val updated = (current + delta).coerceIn(REPUTATION_MIN, REPUTATION_MAX)
         if (updated == current) return current
@@ -308,7 +308,7 @@ class PlayerEngine(
         /**
          * Шкала репутации — единый источник в `ReputationThresholds`.
          *
-         * Раньше числа дублировались здесь и в `:reputation-model`, а в
+         * Раньше числа дублировались здесь и в `:reputation`, а в
          * комментарии стояла ссылка на страж-тест, которого не было —
          * расхождение могло пройти незамеченным. Теперь значения берутся
          * из модуля: одна правка меняет шкалу везде.

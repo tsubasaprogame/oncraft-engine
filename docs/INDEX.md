@@ -6,7 +6,8 @@
 2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, render, network, ECS/AI и save/replay.
 3. [AGENTS.md](../AGENTS.md) — правила изменений, детерминизм и проверки.
 4. [MODULES.md](MODULES.md) — все Gradle-модули и их назначение.
-5. [AI_CONTEXT.md](../AI_CONTEXT.md) — краткий контекст для AI-агента.
+5. [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md) — аудит графа, convention-плагины и план сокращения модулей.
+6. [AI_CONTEXT.md](../AI_CONTEXT.md) — краткий контекст для AI-агента.
 
 ## Действующие справочники
 

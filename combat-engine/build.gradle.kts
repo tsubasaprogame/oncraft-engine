@@ -8,7 +8,7 @@ dependencies {
     api(project(":system-state"))
     api(project(":flight-engine"))
     api(project(":space-model"))
-    api(project(":event-model"))
+    api(project(":event"))
     api(project(":tick-model"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))

@@ -1,9 +1,5 @@
-plugins { alias(libs.plugins.kotlin.jvm) }
+plugins { id("oncraft.kotlin-library") }
 
 dependencies {
     api(project(":core"))
-
-    testImplementation(libs.kotlin.test)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
 }

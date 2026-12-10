@@ -5,7 +5,7 @@ dependencies {
     api(project(":galaxy-model"))
 
     implementation(libs.kotlin.coroutines.core)
-    implementation(project(":event-model"))
+    implementation(project(":event"))
 
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))

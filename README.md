@@ -181,6 +181,8 @@ seeded pickups, SQLite pocket-world save/load, schema-v1 `RenderSnapshot` и nat
 
 Запускать узкие проверки затронутых модулей, затем интеграционные. Полный `build` перед крупными изменениями.
 
+Общие настройки модулей живут в included build `build-logic/`: `oncraft.kotlin-library`, `oncraft.jackson-library`, `oncraft.application`, `oncraft.junit5`, `oncraft.render-quality`. Новые модули подключают конвенцию вместо копирования `plugins`/`testImplementation`/JaCoCo-блоков.
+
 ```powershell
 # Ядро и сессия
 .\gradlew.bat :engine-core:test :slices-session:test :ui-desktop:test
@@ -218,8 +220,8 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 
 | Группа | Модули |
 |---|---|
-| Ядро | `core`, `engine-core`, `i18n`, `event-model`/`event-engine`, `tick-model`, `formula` |
-| Домен | `*-model`, `*-engine` (ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat, world) |
+| Ядро | `core`, `engine-core`, `i18n`, `event`, `tick-model`, `formula` |
+| Домен | `*-model`, `*-engine` (ship, galaxy, combat, activity, dialogue, market, inventory, social, world); консолидированные `event`, `reputation`, `stat` |
 | Slices | `slices-core`, `slices-content`, `slices-registry`, `slices-domain`, `slices-player`, `slices-session`, `slices-root` |
 | Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions`, `world-streaming`, `world-streaming-ocpk` |
 | Скриптинг | `lua-scripting`, `lua-game-bridge` |
@@ -232,7 +234,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`/`audio-codecs-lgpl` (optional), `packaging`, `forza-telemetry`, `session-api`, `app` |
 | Хранение | `save-model`, `replay-model`, `ecs-save`, `world-db`, `pocket-worlds` |
 
-Полная карта — [docs/MODULES.md](docs/MODULES.md). Архитектурные границы — [ARCHITECTURE.md](ARCHITECTURE.md). Правила разработки и AI-агентов — [AGENTS.md](AGENTS.md).
+Полная карта — [docs/MODULES.md](docs/MODULES.md); аудит и план консолидации — [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md). Архитектурные границы — [ARCHITECTURE.md](ARCHITECTURE.md). Правила разработки и AI-агентов — [AGENTS.md](AGENTS.md).
 
 ## Сохранения и детерминизм
 

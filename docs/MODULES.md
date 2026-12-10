@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 104 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 100 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
 
 ## Инфраструктура
 
@@ -12,8 +12,7 @@
 | `:template-demo` | Копируемый стартовый шаблон: deterministic ECS + seeded pickups, pocket-world save/load, schema-v1 `RenderSnapshot` и native launcher smoke |
 | `:engine-core` | Plugin v2: descriptors, typed `ServiceKey`, plugin groups, phases, неизменяемый `Schedule` и диагностика |
 | `:i18n` | Локализация и ресурсы сообщений |
-| `:event-model` | Типы игровых событий и фабрики |
-| `:event-engine` | Синхронный `InMemoryEventBus`, EventStore и подписки |
+| `:event` | Типы игровых событий, фабрики, `InMemoryEventBus`, EventStore и подписки |
 | `:tick-model` | Игровое время, tick configuration, accumulator и TimeScale |
 | `:formula` | Разбор и вычисление формул |
 | `:content-validator` | Проверки ссылок, графов Activity, placeholders, mechanics и аудио |
@@ -71,11 +70,9 @@
 | `:multiplayer-model` | Модели режимов и состояния multiplayer |
 | `:dialogue-model` | Диалоги, узлы, выборы, условия и действия |
 | `:world-model` | Persistent instances, NPC goals/state и модели живого мира |
-| `:reputation-model` | Репутация, правила и пороги |
 | `:faction-model` | Фракции и `FactionRegistry` |
 | `:combat-model` | Combat state/plans, оружие, выстрелы и AI-профили |
 | `:activity-model` | `Activity`, `Step`, `Choice`, действия, условия, финалы и экранные конфиги |
-| `:stat-model` | Параметры, ресурсы, пороги и stat configs |
 | `:social-model` | Социальные действия, эффекты, риски и конфиги |
 | `:market-model` | Рынки и предложения |
 | `:replay-model` | Autosave, snapshots, command log и replay contracts |
@@ -94,10 +91,10 @@
 | `:multiplayer-engine` | Offline-заглушка multiplayer; реальный сетевой режим живёт в `:net-mode` |
 | `:dialogue-engine` | Dialogue sessions, условия и реестр диалогов |
 | `:world-engine` | Persistent instances, LOD, агрегатная симуляция и NPC world logic |
-| `:reputation-engine` | Правила изменения и затухания репутации |
+| `:reputation` | Репутация: пороги/правила (`model`) и вычисление/затухание (`engine`) |
 | `:combat-engine` | Разрешение боя, урон, выстрелы и боевые задачи |
 | `:activity-engine` | Переходы Activity, действия, статы, логи и финалы |
-| `:stat-engine` | d20, критические исходы и изменения статов |
+| `:stat` | Параметры/ресурсы (`model`) и d20-разрешение (`engine`) |
 | `:social-engine` | Социальные проверки, эффекты и свидетели |
 | `:market-engine` | Покупка и продажа |
 
@@ -125,8 +122,7 @@ Core → Content → Registry → Domain → Player → Session → Root
 
 | Модуль | Назначение |
 |---|---|
-| `:primitive-annotation` | Аннотация `@PrimitiveDoc` для каталога квестовых примитивов |
-| `:primitive-catalog` | Модель и тесты каталога примитивов |
+| `:primitive-catalog` | `PrimitiveEntry`, аннотация `@PrimitiveDoc` и тесты каталога |
 | `:primitive-catalog-ksp` | KSP-процессор каталога |
 
 ## Контент, ассеты и анимация
@@ -191,6 +187,8 @@ render-lwjgl / render-client-rs (внешние клиенты)
 
 Фактические зависимости каждого модуля нужно смотреть в его `build.gradle.kts`. Доменные модели, engines и жанровые фундаменты не должны зависеть от `ui-desktop`, `render-lwjgl`, `audio-openal` или Rust-крейтов.
 
-## Удалённые модули
+## Удалённые и слитые модули
 
 `:quest-model`, `:parser-qm`, `:parser-qmm`, `:mission-model`, `:mission-engine`, старый `:engine`, `:ui-cli` и `:grid-model` удалены. Activity заменяет старые quest/mission-системы; пространственная модель находится в `:space-model` и `:system-state`.
+
+В ходе консолидации (см. [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md)) удалены как отдельные Gradle-модули: `:event-model` + `:event-engine` → `:event`, `:reputation-model` + `:reputation-engine` → `:reputation`, `:stat-model` + `:stat-engine` → `:stat`, `:primitive-annotation` → `:primitive-catalog`. Kotlin-пакеты этих модулей не переименовывались.
