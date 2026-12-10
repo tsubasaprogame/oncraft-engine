@@ -124,7 +124,8 @@ Writer использует блокирующую очередь вместо �
 |---|---|
 | `wgpu-renderer` | Render graph, PBR, CSM, HDR, terrain, vegetation, water, sky, particles, TAA, GPU skinning, motion vectors |
 | `native` | `oncraft-native.exe`: wgpu window, snapshot interpolation, input и CLI |
-| `render-assets` | OCPK reader/registry, GPU residency, leases, hot reload |
+| `render-assets` | OCPK reader/registry, GPU residency, leases, hot reload, PNG/KTX2 texture upload |
+| `render-streaming` | OCPK cell loading, GPU asset leases, deterministic unload and cell CLI |
 | `render-report` | Headless acceptance report и same-adapter golden frames |
 
 Правила:

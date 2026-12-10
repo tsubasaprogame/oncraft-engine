@@ -132,7 +132,7 @@ Core → Content → Registry → Domain → Player → Session → Root
 | `:animation-format` | Versioned JSON v1 для скелетов и клипов |
 | `:scene-model` | SceneDocument v1 и prefabs (см. также модели данных) |
 
-Rust-часть OCPK reader/registry и GPU residency живёт в `render-client-rs/crates/render-assets`; `:asset-pipeline` отвечает за cook/import на JVM.
+Rust-часть OCPK reader/registry, GPU residency, KTX2 upload и cell streaming живёт в `render-client-rs/crates/{render-assets,render-streaming}`; `:asset-pipeline` отвечает за cook/import на JVM.
 
 ## UI, аудио и внешний рендер
 
@@ -153,7 +153,7 @@ Rust-часть OCPK reader/registry и GPU residency живёт в `render-clie
 | `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
 | `:packaging` | Детерминированный переносимый Windows-архив race demo |
 
-Rust/wgpu-клиент и его crates (`wgpu-renderer`, `native`, `render-assets`, `render-report`, scene preview) не являются Gradle-модулями; они собираются через `cargo` из `render-client-rs/`.
+Rust/wgpu-клиент и его crates (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-report`, scene preview) не являются Gradle-модулями; они собираются через `cargo` из `render-client-rs/`.
 
 `render-schema/` — каталог protobuf/codegen-артефактов, а не Gradle-модуль.
 

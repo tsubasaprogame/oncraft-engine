@@ -193,7 +193,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | AI | `ai-core`, `ai-openai` |
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
-| Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-report`, scene preview) |
+| Рендер (Rust) | `render-client-rs` (`wgpu-renderer`, `native`, `render-assets`, `render-streaming`, `render-report`, scene preview) |
 | Сеть | `net-protocol`, `net-mode`, `net-prediction`, `net-render-demo` |
 | Контент и ассеты | `asset-pipeline`, `animation-core`/`animation-format`, `scene-model`, `minigame-model` |
 | Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`, `packaging`, `forza-telemetry`, `session-api`, `app` |
@@ -232,8 +232,9 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 ## Текущие ограничения
 
 - Тонкая настройка Jolt (масса, CdA, руль, длинная трасса) отложена.
-- Сетевой режим — loopback, без NAT traversal и auth; `net-prediction` даёт deterministic prediction foundation, но render demo его пока не использует.
+- Сетевой режим — loopback, без NAT traversal и auth; `net-prediction` подключён к demo через `--prediction`, но remote prediction/interpolation нет.
 - AI-адаптеры не поставляют модель и не ходят в сеть из тестов.
-- `world-streaming` — детерминированный координатор; `world-streaming-ocpk` читает OCPK-ячейки, но GPU-загрузка и renderer-интеграция ещё впереди.
+- `world-streaming` + `world-streaming-ocpk` читают OCPK-ячейки, Rust `render-streaming` держит GPU leases; интеграция с terrain/frame graph ещё впереди.
+- KTX2 загружается в GPU, но материалы рендера ещё не используют его как источник текстур.
 - Destruction — честный слой «детали отваливаются по урону» с deformation proxy; мешевой деформации/сварки пока нет.
 - GPU culling, skinning и motion vectors покрыты пробами, но кросс-адаптерные golden-гейты сознательно не используются.
