@@ -133,6 +133,7 @@ Space Rangers 2) на OnCraft: что совпадает, что требует 
 | [GODOT-MIGRATION.md](GODOT-MIGRATION.md) | Матрица совместимости, таблица маппинга (сцены/сигналы/GDScript/InputMap/ресурсы/анимация/физика/UI/save), пошаговый план на день, 2D/3D-ограничения и подводные камни детерминизма |
 | [GODOT-COMPATIBILITY.md](GODOT-COMPATIBILITY.md) | Детальный список пробелов по фичам Godot (Sprite2D, TileMap, Control UI, GDScript, ShaderMaterial, AnimationTree, NavigationAgent, Particles, export templates) с обходными путями и статусом |
 | [AI-GODOT-MIGRATION-PROMPTS.md](AI-GODOT-MIGRATION-PROMPTS.md) | Готовые промпты для Claude/Codex/Kimi: общий контекст репозитория, задачи (инвентаризация, input map, ассеты, gameplay loop, render/camera, save, приёмка), формат отчёта |
+| [GODOT-PORT-DAY-CHECKLIST.md](GODOT-PORT-DAY-CHECKLIST.md) | Короткий русский чеклист на первый день: input, ассеты, `play-model`, вертикальный срез и ограничения |
 
 ## Планирование и дорожные карты
 
