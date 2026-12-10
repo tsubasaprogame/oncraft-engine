@@ -121,6 +121,17 @@
 | [AUDIO-CODECS.md](AUDIO-CODECS.md) | PCM decoder SPI, default WAV/OGG/MP3/FLAC, native JNI codecs и optional LGPL module |
 | [PROJECT_DOCS.md](../PROJECT_DOCS.md) | Компактная карта документации |
 
+## Миграция с Godot
+
+Практические документы для переноса существующей Godot 4.x игры (3D space RPG в духе
+Space Rangers 2) на OnCraft: что совпадает, что требует переписывания и чего нет.
+
+| Документ | Содержание |
+|---|---|
+| [GODOT-MIGRATION.md](GODOT-MIGRATION.md) | Матрица совместимости, таблица маппинга (сцены/сигналы/GDScript/InputMap/ресурсы/анимация/физика/UI/save), пошаговый план на день, 2D/3D-ограничения и подводные камни детерминизма |
+| [GODOT-COMPATIBILITY.md](GODOT-COMPATIBILITY.md) | Детальный список пробелов по фичам Godot (Sprite2D, TileMap, Control UI, GDScript, ShaderMaterial, AnimationTree, NavigationAgent, Particles, export templates) с обходными путями и статусом |
+| [AI-GODOT-MIGRATION-PROMPTS.md](AI-GODOT-MIGRATION-PROMPTS.md) | Готовые промпты для Claude/Codex/Kimi: общий контекст репозитория, задачи (инвентаризация, input map, ассеты, gameplay loop, render/camera, save, приёмка), формат отчёта |
+
 ## Планирование и дорожные карты
 
 Эти документы задают направление, но не заменяют проверку текущего кода.

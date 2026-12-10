@@ -254,6 +254,9 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/INDEX.md](docs/INDEX.md) — индекс актуальных документов.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — схема модулей, потоков и протоколов.
 - [docs/MODULES.md](docs/MODULES.md) — карта всех Gradle-модулей.
+- [docs/GODOT-MIGRATION.md](docs/GODOT-MIGRATION.md) — перенос Godot-игры: совместимость, маппинг, план на день.
+- [docs/GODOT-COMPATIBILITY.md](docs/GODOT-COMPATIBILITY.md) — пробелы по фичам Godot и обходные пути.
+- [docs/AI-GODOT-MIGRATION-PROMPTS.md](docs/AI-GODOT-MIGRATION-PROMPTS.md) — промпты миграции для Claude/Codex/Kimi.
 - [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md) — plugin v2 и typed services.
 - [docs/ECS-CORE.md](docs/ECS-CORE.md) — ECS.
 - [docs/ECS-SAVE.md](docs/ECS-SAVE.md) — versioned snapshot/restore для ECS.

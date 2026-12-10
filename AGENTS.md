@@ -1,6 +1,6 @@
 # OnCraft — руководство для разработчика и AI-агента
 
-Этот файл описывает текущий код. Датированные TD, ADR, specs и plans в `docs/` — исторические документы; перед изменением архитектуры сверяйся с исходниками. Полная карта модулей — в [docs/MODULES.md](docs/MODULES.md), потоки и протоколы — в [ARCHITECTURE.md](ARCHITECTURE.md), индекс документов — в [docs/INDEX.md](docs/INDEX.md).
+Этот файл описывает текущий код. Датированные TD, ADR, specs и plans в `docs/` — исторические документы; перед изменением архитектуры сверяйся с исходниками. Полная карта модулей — в [docs/MODULES.md](docs/MODULES.md), потоки и протоколы — в [ARCHITECTURE.md](ARCHITECTURE.md), индекс документов — в [docs/INDEX.md](docs/INDEX.md). Перенос внешнего проекта с Godot — [docs/GODOT-MIGRATION.md](docs/GODOT-MIGRATION.md), список пробелов — [docs/GODOT-COMPATIBILITY.md](docs/GODOT-COMPATIBILITY.md), промпты для агентов — [docs/AI-GODOT-MIGRATION-PROMPTS.md](docs/AI-GODOT-MIGRATION-PROMPTS.md).
 
 ## 1. Архитектура
 
