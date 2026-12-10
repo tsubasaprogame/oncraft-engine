@@ -248,15 +248,21 @@ systems: 2
 ## 9. Save/replay
 
 Модуль не содержит сериализации и не добавляет секцию в `GameSave v1`.
+JSON-снимки мира вынесены в отдельный модуль `:ecs-save` (см.
+[ECS-SAVE.md](ECS-SAVE.md)).
 
 - Компоненты — произвольные `Any`; кодеки принадлежат вызывающему коду и
   конкретной игре.
 - `EntityId` имеет смысл только внутри конкретного экземпляра мира. Сохранять
   и восстанавливать нужно и таблицу слотов/generation-ов, и компоненты, и
   свободный список, если требуется побитовая совместимость handle-ов.
+- Для этого `EcsWorld` предоставляет additive snapshot-API: `componentKeys`,
+  `forEachComponent`, `slotCount`, `freeSlots`, `restoreEntity` и
+  `restoreFreeSlot`.
 - Replay может записывать команды в FIFO-порядке, но формат и версия — тоже
   ответственность вызывающего кода.
-- Модуль не сериализует `EcsSchedule` и не является ECS-секцией автосейва.
+- Модуль не сериализует `EcsSchedule` и не является ECS-секцией автосейва;
+  `:ecs-save` сохраняет только `EcsWorld`.
 
 ## 10. Отличия от Bevy
 
@@ -276,7 +282,8 @@ systems: 2
 ## 11. Ограничения и non-goals
 
 - Нет archetype-ECS, параллельных систем, work-stealing, reflection-DI.
-- Нет встроенной сериализации, snapshot/restore, network replication.
+- Нет встроенной сериализации; JSON snapshot/restore живёт в отдельном `:ecs-save`,
+  network replication не реализован.
 - Нет multi-world manager-а: один `EcsPlugin` — один мир в приложении.
 - Нет потокобезопасности: мир, расписание и буфер команд — single-threaded.
 - Нет автоматического удаления «сиротских» компонентов за пределами

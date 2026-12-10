@@ -132,6 +132,103 @@ class EcsWorld {
     fun componentCount(key: ComponentKey<*>): Int = storages[key]?.values?.size ?: 0
 
     /**
+     * Every component key that has ever been used in this world, sorted by the
+     * stable [ComponentKey.name].
+     *
+     * A key whose components were all removed stays listed until the world is
+     * discarded; snapshot writers should skip keys with a zero
+     * [componentCount]. The result is a detached list.
+     */
+    fun componentKeys(): List<ComponentKey<*>> = storages.keys.sortedBy { it.name }
+
+    /**
+     * Invokes [action] for every component stored under [key], in ascending
+     * entity-index order.
+     *
+     * The `(entity, value)` pairs are captured before the first callback, so
+     * adding, replacing or removing components during the walk is safe and does
+     * not change the current snapshot. An entity destroyed before its turn is
+     * skipped. Stored values are passed as-is (not deep-copied); components are
+     * expected to be treated as immutable values.
+     */
+    fun <T : Any> forEachComponent(key: ComponentKey<T>, action: (EntityId, T) -> Unit) {
+        val storage = storages[key] ?: return
+        if (storage.values.isEmpty()) return
+
+        val snapshot = ArrayList<Pair<EntityId, T>>(storage.values.size)
+        for ((index, value) in storage.values) {
+            if (index !in alive.indices || !alive[index]) continue
+            @Suppress("UNCHECKED_CAST")
+            snapshot += EntityId(index, generations[index]) to (value as T)
+        }
+        for ((entity, value) in snapshot) {
+            if (isAlive(entity)) action(entity, value)
+        }
+    }
+
+    /**
+     * Number of entity slots ever allocated, including alive, reserved, free and
+     * retired slots. Equal to the next index appended by [create].
+     */
+    fun slotCount(): Int = generations.size
+
+    /**
+     * Detached snapshot of the deterministic free set, ordered by index.
+     *
+     * Free slots are destroyed slots waiting for reuse by [create]. Reserved
+     * slots (pending [EcsCommands.spawn] commands) are not free. Slots retired at
+     * `Int.MAX_VALUE` are not free either.
+     */
+    fun freeSlots(): List<EntityId> = freeIndices.map { EntityId(it, generations[it]) }
+
+    /**
+     * Restores one alive entity at exactly [entity]'s index and generation.
+     *
+     * This is the snapshot/restore primitive, not a normal allocation path: it
+     * does not consult the free set for an id, it restores the caller's exact
+     * value. Missing intermediate slots are created as non-free dead slots.
+     *
+     * Returns `false` and mutates nothing when the index already holds an alive
+     * or reserved entity. A dead/free slot may be promoted to alive at the given
+     * generation; the index is removed from the free set. [aliveCount] increases
+     * by one on success. Later [destroy] still advances the generation normally.
+     */
+    fun restoreEntity(entity: EntityId): Boolean {
+        if (!canRestoreSlot(entity)) return false
+        ensureSlotCapacity(entity.index)
+        generations[entity.index] = entity.generation
+        alive[entity.index] = true
+        reserved[entity.index] = false
+        freeIndices.remove(entity.index)
+        aliveCount++
+        return true
+    }
+
+    /**
+     * Restores one destroyed/free slot at exactly [entity]'s index and
+     * generation, without making it alive.
+     *
+     * Returns `false` and mutates nothing when the index already holds an alive
+     * or reserved entity. A generation of `Int.MAX_VALUE` restores a retired
+     * slot (not reusable); any other generation puts the index into the free set
+     * so [create] reuses it with exactly that generation. [aliveCount] is not
+     * changed.
+     */
+    fun restoreFreeSlot(entity: EntityId): Boolean {
+        if (!canRestoreSlot(entity)) return false
+        ensureSlotCapacity(entity.index)
+        generations[entity.index] = entity.generation
+        alive[entity.index] = false
+        reserved[entity.index] = false
+        if (entity.generation == Int.MAX_VALUE) {
+            freeIndices.remove(entity.index)
+        } else {
+            freeIndices.add(entity.index)
+        }
+        return true
+    }
+
+    /**
      * Snapshot of every alive entity, ordered by entity index.
      *
      * The result is detached: later world mutations do not change it.
@@ -311,6 +408,21 @@ class EcsWorld {
             componentCounts = counts,
             registeredSystems = systemIds.toList(),
         )
+    }
+
+    /** True when [entity]'s slot is absent or currently dead and unreserved. */
+    private fun canRestoreSlot(entity: EntityId): Boolean {
+        if (entity.index !in generations.indices) return true
+        return !alive[entity.index] && !reserved[entity.index]
+    }
+
+    /** Grows the slot table so [index] is addressable; gaps are dead, non-free slots. */
+    private fun ensureSlotCapacity(index: Int) {
+        while (generations.size <= index) {
+            generations.add(0)
+            alive.add(false)
+            reserved.add(false)
+        }
     }
 
     /**

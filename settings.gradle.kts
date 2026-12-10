@@ -28,6 +28,11 @@ include(":steering")
 // stable queries, deferred structural commands and engine-plugin wiring.
 include(":ecs-core")
 
+// Versioned JSON persistence for ECS worlds: typed component codecs, exact
+// entity id/generation restoration and deterministic snapshots. Keeps Jackson
+// out of :ecs-core.
+include(":ecs-save")
+
 // Deterministic, tick-based behavior trees for NPC/enemy/agent decision logic.
 // Pure Kotlin/JVM, depends on :core only; not an ECS and not a planner.
 include(":behavior-tree")
