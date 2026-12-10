@@ -1,0 +1,241 @@
+# glTF/GLB Import v1
+
+`oncraft-render-import` turns real glTF 2.0 models into a deterministic,
+versioned JSON scene that the render client can consume. It is a **cook-time
+tool**, not a renderer integration: there is no GPU code, no Kotlin coupling
+and no wall clock in the output.
+
+- Rust crate: `render-client-rs/crates/render-import` (`oncraft-render-import`).
+- CLI: `oncraft-gltf-import`.
+- Schema: `ImportedScene` v1, `format = "oncraft.gltf"`, `version = 1`.
+- Tests: `cargo test -p oncraft-render-import`.
+- Related formats: [ASSET-PACK.md](ASSET-PACK.md) (OCPK transport) and
+  [KTX2.md](KTX2.md) (runtime KTX2 upload).
+
+The crate uses `#![forbid(unsafe_code)]`. `gltf`, `image`, `meshopt`,
+`serde`/`serde_json` and `thiserror` are MIT/Apache-2.0 dependencies. The
+`meshopt` crate vendors meshoptimizer and performs its own internal FFI; the
+importer itself contains no `unsafe` blocks.
+
+## 1. Supported input
+
+| Feature | Support |
+|---|---|
+| `.gltf` + external buffers/images | Yes; relative URIs resolve against the model directory |
+| `.glb` (embedded JSON + BIN) | Yes |
+| Embedded `data:` URIs | Yes, when they are base64 data URIs |
+| Indexed and non-indexed triangle meshes | Yes |
+| Triangle strips and fans | Converted to triangle lists deterministically |
+| Positions, normals, tangents | Preserved |
+| `TEXCOORD_0..3` | Preserved; sets must be contiguous from 0 |
+| `COLOR_0..1` | Preserved as RGBA f32 |
+| `JOINTS_0` / `WEIGHTS_0` | Preserved as `[u16; 4]` / `[f32; 4]` |
+| Materials | Base color, metallic/roughness, emissive, alpha mode/cutoff, double-sided |
+| PBR texture slots | Base color, metallic/roughness, normal, occlusion, emissive |
+| Samplers | Mag/min filter and wrap modes |
+| Skins | Joint node indices, skeleton root, inverse bind matrices |
+| Animations | Translation, rotation, scale and morph-weight sampler outputs |
+| Cameras | Perspective and orthographic |
+| Lights | `KHR_lights_punctual` directional, point and spot |
+| PNG / JPEG / WebP textures | Decoded to tightly packed RGBA8 |
+| KTX2 textures | Passed through unchanged (header dimensions recorded) |
+
+Points, lines and line loops are rejected with an explicit error. Unknown
+attributes are ignored; recognized attributes above the supported set count
+are rejected rather than dropped. Morph targets themselves are not imported in
+v1; morph-weight animation sampler data is preserved.
+
+### External references
+
+External buffers and images are read relative to the model file. Absolute
+paths, Windows drive paths and URI schemes other than `data:` are rejected.
+This keeps cook output independent of the machine layout.
+
+## 2. Determinism and ordering
+
+The importer is deterministic: the same input bytes and options produce the
+same `ImportedScene` values and byte-identical JSON.
+
+- Collections are `Vec`s, never `HashMap`s.
+- Nodes, meshes, primitive lists, materials, textures, skins, animations,
+  cameras and lights are sorted by source index, then name.
+- Animation samplers and channels are sorted by source index.
+- Primitive LODs are sorted by level.
+- Struct declaration order is the JSON field order; there is no map-order
+  serialization.
+- All floats must be finite. NaN and infinity fail the import.
+- JSON key order in the input does not affect output: glTF is parsed into
+  typed structs, not into a value map used for emission.
+- Texture blobs are content-addressed as `textures/<sha256>.<ext>`, so equal
+  payloads deduplicate and different inputs cannot silently reuse a blob.
+- No timestamps, random values, host names or working-directory paths enter
+  the output.
+
+Unreferenced animation samplers are omitted from the `samplers` list, but the
+kept sampler entries preserve their source index and channels continue to
+reference that index. All other source collections are imported even when
+unreferenced.
+
+## 3. Resource limits
+
+`ImportLimits` is checked before large allocations or decoding. Defaults:
+
+| Limit | Default |
+|---|---:|
+| Nodes | 65,536 |
+| Meshes / materials | 16,384 |
+| Textures / images | 65,536 |
+| Primitives total / per mesh | 65,536 / 4,096 |
+| Vertices total / per primitive | 16,000,000 / 4,000,000 |
+| Indices total / per primitive | 48,000,000 / 12,000,000 |
+| Texture bytes per image (encoded and decoded) | 64 MiB |
+| Texture bytes total (unique images) | 256 MiB |
+| Texture dimension | 4096 (CLI override: `--max-texture`) |
+| Buffer bytes (declared and loaded) | 512 MiB |
+| Skins / joints per skin | 4096 / 65,536 |
+| Animations / samplers / channels per animation | 4096 / 4096 / 16,384 |
+| Animation keys per sampler | 1,000,000 |
+| Cameras / lights | 4096 / 4096 |
+
+Failures are typed `ImportError` values with the limit name, actual value and
+maximum value.
+
+## 4. CLI
+
+```text
+oncraft-gltf-import --in model.glb --out imported.json --lods 3 \
+    [--no-optimize] [--max-texture 4096] [--lod-ratio 0.5] [--help]
+```
+
+| Option | Meaning |
+|---|---|
+| `--in <PATH>` | Input `.gltf` or `.glb` |
+| `--out <PATH>` | Output JSON; texture blobs go to `<dir>/textures/` |
+| `--lods <N>` | Total LOD levels including level 0 (1..8, default 1) |
+| `--lod-ratio <R>` | Triangle ratio per successive level (default 0.5) |
+| `--no-optimize` | Skip vertex-cache/fetch optimization on the base mesh |
+| `--max-texture <N>` | Override the maximum texture dimension |
+| `-h`, `--help` | Print usage |
+
+Exit codes:
+
+| Code | Meaning |
+|---:|---|
+| 0 | Success or `--help` |
+| 2 | Usage/argument error |
+| 3 | Import/content error |
+| 4 | Filesystem I/O error (input, external buffer/image, output) |
+
+On success the CLI prints the JSON SHA-256, node/mesh/primitive counts, source
+and optimized vertex/triangle counts, LOD triangle totals, and every written
+blob with its SHA-256 and length.
+
+Example output tree:
+
+```text
+imported.json
+textures/3f2c...e1.rgba8
+textures/91ab...07.ktx2
+```
+
+## 5. Output schema v1
+
+`ImportedScene` fields, in serialization order:
+
+```text
+format, version, source,
+nodes, meshes, materials, textures, skins, animations, cameras, lights, stats
+```
+
+- `source`: container (`glb`/`gltf`), generator, copyright, sorted
+  `extensions_used`/`extensions_required`.
+- `nodes`: `index`, optional `name`, optional `parent`, TRS, optional
+  `mesh`/`skin`/`camera`/`light`.
+- `meshes`: `index`, optional `name`, `primitives`.
+- `primitives`: `index`, `source_mode`, optional `material`,
+  `source_triangle_count`, `geometry`, and `lods`.
+- `geometry`: positions, optional normals/tangents, UV sets, color sets,
+  optional joints/weights, indices, bounds, vertex/triangle counts. Indices
+  always describe a triangle list.
+- `lods`: `level` (1..N), requested `ratio`, relative simplifier error, and a
+  complete `geometry` snapshot with the same attribute sets as the base.
+- `materials`: factors, alpha mode/cutoff, double-sided, and texture refs.
+- `textures`: source image index, MIME, `format` (`rgba8` or `ktx2`), width,
+  height, byte length, SHA-256, relative blob path, sampler settings.
+- `skins`: joints, optional skeleton node, optional column-major 4x4 inverse
+  bind matrices (glTF/GPU layout).
+- `animations`: samplers (`interpolation`, `input` times, typed `output`) and
+  channels (`sampler`, `target_node`, `path`).
+- `cameras`: perspective/orthographic parameters.
+- `lights`: kind, color, intensity, range, optional spot cone.
+- `stats`: deterministic aggregate counts used by the CLI and cook logs.
+
+Texture payload bytes are **not** embedded in JSON. `ImportedTexture::bytes()`
+returns them on a freshly imported scene; after a JSON round-trip the bytes are
+empty and the `blob` file is the payload.
+
+All geometry is stored as float arrays in source units; the importer does not
+apply axis conversion or unit scaling.
+
+## 6. meshoptimizer, LODs and attributes
+
+With optimization enabled (default), every primitive is processed as:
+
+1. `optimize_vertex_cache` on the triangle indices.
+2. `optimize_vertex_fetch` on one POD vertex record containing positions,
+   normals, tangents, UV sets, color sets, joints and weights.
+
+This keeps all attributes synchronized; UVs, tangents and skin data are never
+silently discarded. `--no-optimize` skips these two passes for the base
+geometry. LOD generation still simplifies and compacts each generated level.
+
+`--lods N` produces levels `1..N-1`. Level `i` targets
+`floor(source_triangles * ratio^i)` triangles, with at least one triangle.
+`meshopt::simplify_decoder` uses a relative target error of `0.01`; the actual
+relative error is recorded per LOD. Simplification only removes vertices and
+reuses the original attribute streams, so bounds cannot expand. Each LOD is
+then cache/fetch optimized and compacted independently. The report contains
+source, optimized and per-LOD triangle counts.
+
+## 7. Textures and KTX2
+
+- PNG, JPEG and WebP are decoded with `image` and converted to tightly packed
+  RGBA8. Width, height and raw byte length are checked against limits.
+- WebP is handled by the importer even though the glTF `image` importer used
+  by the `gltf` crate only covers PNG/JPEG.
+- KTX2 images are detected by `mimeType` or the KTX2 identifier and are passed
+  through byte-for-byte. The importer reads `pixelWidth`/`pixelHeight` from the
+  KTX2 header and records `format = "ktx2"`. It does not transcode BasisLZ,
+  Zstd or ZLIB data.
+- `KHR_texture_basisu` is accepted as a texture source indirection.
+- Duplicate image payloads share a content-addressed blob path.
+
+## 8. Extensions
+
+Supported extension names:
+
+- `KHR_lights_punctual`
+- `KHR_materials_emissive_strength`
+- `KHR_texture_basisu`
+
+Any other extension in `extensionsUsed` or `extensionsRequired` is rejected.
+This includes `KHR_draco_mesh_compression` and `EXT_meshopt_compression`: the
+importer neither decompresses Draco nor decodes meshopt-compressed glTF
+buffers, so it fails loudly instead of producing wrong geometry.
+
+## 9. Limitations and next steps
+
+- No renderer integration yet. `ImportedScene` is not a `RenderSnapshot` and
+  the live render path does not read it.
+- No OCPK cooking yet. The next step is to pack `imported.json` and its blobs
+  into OCPK v1 entries (`MODEL`, `TEXTURE`) with importer metadata
+  (`importerId = "gltf"`, version, source SHA-256, dependencies).
+- No morph target geometry, Draco, meshopt-compressed glTF, GPU compression,
+  basis transcoding, or texture mip generation.
+- No image re-encoding to KTX2; raw RGBA8 blobs are uncompressed.
+- Materials outside core PBR metallic-roughness and the supported extensions
+  are rejected by the extension gate.
+- Animation samplers are exported as authored; clip sampling and state graphs
+  remain in the Kotlin `animation-core`/`animation-format` layer.
+- External URI resolution is local-filesystem only and rejects absolute paths
+  and all URI schemes except base64 `data:`.

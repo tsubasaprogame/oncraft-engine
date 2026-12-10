@@ -243,6 +243,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   caller-driven `ResidencyWatcher` couples `PackWatcher` polling to GPU
   retirement, and the `oncraft-asset-gpu` CLI lists, uploads and polls OCPK
   packs headlessly.
+- `oncraft-render-import` (Rust) - deterministic glTF/GLB import: nodes,
+  meshes, core PBR materials, PNG/JPEG/WebP textures, KTX2 pass-through,
+  skins, TRS/morph-weight animations, cameras and `KHR_lights_punctual`.
+  meshopt vertex-cache/fetch optimization and LOD generation; stable JSON and
+  content-addressed texture blobs. CLI: `oncraft-gltf-import`.
 - Kotlin writer + Rust reader share committed cross-language fixtures.
 
 ### Scene and prefab authoring
@@ -364,6 +369,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |
 | `render-client-rs/crates/render-streaming` | OCPK cell streaming, GPU asset leases and deterministic unload |
+| `render-client-rs/crates/render-import` | Deterministic glTF/GLB import, image decode and meshopt LOD |
 | `audio-engine` | Audio facade and no-op fallback |
 
 ## Runnable race demo
@@ -588,6 +594,7 @@ Rust client remain separate processes.
 - [docs/RENDER-STREAMING.md](docs/RENDER-STREAMING.md) - Rust cell streaming and GPU leases.
 - [docs/WORLD-DB.md](docs/WORLD-DB.md) - SQLite pocket-world persistence.
 - [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) - sandboxed Lua and command boundary.
+- [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) - glTF/GLB import and meshopt LOD.
 - [docs/KTX2.md](docs/KTX2.md) - KTX2 formats, upload and feature gating.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.

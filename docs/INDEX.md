@@ -13,6 +13,7 @@ private tooling are not part of this export.
 - [World streaming OCPK](WORLD-STREAMING-OCPK.md) - cell payload, pack writer and caller-driven source.
 - [World DB](WORLD-DB.md) - SQLite pocket worlds, cells, ECS snapshots and command journal.
 - [Lua scripting](LUA-SCRIPTING.md) - sandbox, deterministic RNG and host command boundary.
+- [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
 - [KTX2](KTX2.md) - KTX2 container parsing and GPU upload for compressed textures.
 - [Destruction](DESTRUCTION.md) - damage graph, detach cascades and Jolt breakable parts.
