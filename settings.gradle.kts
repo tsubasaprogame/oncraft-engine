@@ -164,6 +164,10 @@ include(":asset-pipeline")
 // Scripts read a host snapshot and queue allowlisted commands; no engine mutation, IO or network.
 include(":lua-scripting")
 
+// Deterministic bridge from the sandboxed Lua runtime to the generic host-authoritative
+// NetworkWorld: read-only snapshots, allowlisted thrust/turn/brake commands, caller-owned ticks.
+include(":lua-game-bridge")
+
 // Model-agnostic neural/AI runtime foundation: typed requests, tool calling,
 // deterministic offline fallback. No model, HTTP client or native inference here.
 include(":ai-core")

@@ -41,6 +41,7 @@
 | Документ | Описание |
 |---|---|
 | [LUA-SCRIPTING.md](LUA-SCRIPTING.md) | Sandboxed deterministic Lua: libs, host boundary, commands, budget/errors, replay |
+| [LUA-GAME-BRIDGE.md](LUA-GAME-BRIDGE.md) | Lua → `NetworkWorld`: host snapshot, allowlist `thrust`/`turn`/`brake`, tick/apply semantics, replay versions, demo |
 
 ### Игровая логика и контент
 
