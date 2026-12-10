@@ -111,7 +111,6 @@ include(":player-engine")
 include(":multiplayer-model")
 include(":multiplayer-engine")
 include(":save-model")
-// Versioned authoring scene format and reflection metadata for the editor.
 // Separate from GameSave v1: a scene document is an input asset, not runtime state.
 include(":scene-model")
 include(":app")
@@ -122,11 +121,8 @@ include(":world-engine")
 include(":reputation")
 include(":faction-model")
 include(":content-validator")
-include(":ui-desktop")
 
-// Engine editor shell (Compose Desktop). Read-only first slice: no gameplay
 // commands, no render bridge; the live game UI and B8 reference are untouched.
-include(":editor")
 include(":combat-model")
 include(":combat-engine")
 include(":audio-engine")
