@@ -43,6 +43,7 @@ fn count_kind<F: Fn(&CellStreamingEventKind) -> bool>(
 
 #[test]
 fn loads_the_ring_and_holds_one_lease_per_asset() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let pack = standard_pack(&support::grid_cells(1, &[0]));
     let mut store = store_from_pack(&pack);
@@ -107,6 +108,7 @@ fn loads_the_ring_and_holds_one_lease_per_asset() {
 
 #[test]
 fn duplicate_asset_ids_share_one_lease() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let coord = CellCoord::new(0, 0);
     let payload = CellPayload::new(
@@ -155,6 +157,7 @@ fn duplicate_asset_ids_share_one_lease() {
 
 #[test]
 fn unload_releases_every_lease_and_handle() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let pack = standard_pack(&[(CellCoord::new(0, 0), 0)]);
     let mut store = store_from_pack(&pack);
@@ -193,6 +196,7 @@ fn unload_releases_every_lease_and_handle() {
 
 #[test]
 fn max_resident_cells_caps_the_ring() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let pack = standard_pack(&support::grid_cells(2, &[0]));
     let mut store = store_from_pack(&pack);
@@ -220,6 +224,7 @@ fn max_resident_cells_caps_the_ring() {
 
 #[test]
 fn gpu_budget_is_reported_and_unload_sweeps_idle_resources() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let pack = standard_pack(&[(CellCoord::new(0, 0), 0)]);
     let mut store = store_from_pack(&pack);
@@ -245,6 +250,7 @@ fn gpu_budget_is_reported_and_unload_sweeps_idle_resources() {
 
 #[test]
 fn missing_asset_rolls_back_and_retries_before_terminal_failure() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let coord = CellCoord::new(0, 0);
     let pack = support::build_pack(vec![
@@ -330,6 +336,7 @@ fn missing_asset_rolls_back_and_retries_before_terminal_failure() {
 
 #[test]
 fn malformed_mismatched_and_missing_entries_fail_without_leaks() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let coord = CellCoord::new(0, 0);
     let malformed = support::build_pack(vec![(
@@ -386,6 +393,7 @@ fn malformed_mismatched_and_missing_entries_fail_without_leaks() {
 
 #[test]
 fn pin_protects_a_cell_outside_the_ring() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let anchor = CellCoord::new(5, 5);
     let pack = standard_pack(&[
@@ -437,6 +445,7 @@ fn pin_protects_a_cell_outside_the_ring() {
 
 #[test]
 fn lod_change_reloads_the_cell() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let pack = standard_pack(&support::grid_cells(2, &[0, 1]));
     let mut store = store_from_pack(&pack);
@@ -516,6 +525,7 @@ fn lod_change_reloads_the_cell() {
 
 #[test]
 fn negative_coordinates_and_duplicate_assets_are_deterministic() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let first = CellCoord::new(-1, -2);
     let second = CellCoord::new(-2, -3);
@@ -555,6 +565,7 @@ fn negative_coordinates_and_duplicate_assets_are_deterministic() {
 
 #[test]
 fn repeated_runs_produce_identical_events_residents_and_checksums() {
+    let _serial = support::serial();
     let (device, queue) = require_device();
     let pack = standard_pack(&support::grid_cells(1, &[0]));
     let path = [
