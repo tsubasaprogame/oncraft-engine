@@ -126,7 +126,7 @@ Core → Content → Registry → Domain → Player → Session → Root
 
 | Модуль | Назначение |
 |---|---|
-| `:godot-migrate` | One-command Godot 3.x/4.x `project.godot`: `[input]` → `oncraft.input-map` v1, optional default merge, deterministic migration report и CLI `oncraft-godot-migrate` |
+| `:godot-migrate` | One-command Godot 3.x/4.x `project.godot`: `[input]` → `oncraft.input-map` v1, bounded `.tscn` scene inventory, optional default merge, deterministic migration report и CLI `oncraft-godot-migrate` |
 
 ## Контент, ассеты и анимация
 

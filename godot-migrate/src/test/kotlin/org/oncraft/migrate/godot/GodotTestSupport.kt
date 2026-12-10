@@ -36,6 +36,15 @@ internal fun writeFixtureProject(directory: Path, fixture: String = "project.god
     )
 }
 
+/** Copies `fixtures/scenes/<name>` into `<target>/scenes/<name>`. */
+internal fun copySceneFixtures(target: Path, vararg names: String) {
+    for (name in names) {
+        val path = target.resolve("scenes").resolve(name)
+        Files.createDirectories(path.parent)
+        Files.writeString(path, fixtureText("scenes/$name"), Charsets.UTF_8)
+    }
+}
+
 internal data class CliResult(
     val exitCode: Int,
     val stdout: String,

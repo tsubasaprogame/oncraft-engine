@@ -1,0 +1,21 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Texture2D" path="res://textures/hull.png" id="1_tex"]
+[ext_resource type="AudioStreamOggVorbis" path="res://audio/engine.ogg" id="2_audio"]
+
+[node name="Station" type="Node3D"]
+
+[node name="Body" type="StaticBody3D" parent="."]
+
+[node name="Hull" type="MeshInstance3D" parent="Body"]
+multiline_text = PackedStringArray(
+"one",
+"two"
+)
+node_path = NodePath("../Body")
+offset = Vector3(0, 0, 0)
+
+[node name="Dock" type="Marker3D" parent="Body/Hull"]
+
+[node name="Music" type="AudioStreamPlayer3D" parent="."]
+stream = ExtResource("2_audio")

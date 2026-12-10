@@ -102,6 +102,7 @@ data class MappingRecommendation(
     "project",
     "input",
     "sourceFiles",
+    "scenes",
     "spaceRpgSuggestions",
     "warnings",
     "mappingRecommendations",
@@ -113,6 +114,7 @@ data class GodotMigrationReport(
     val project: ProjectReport,
     val input: InputReport,
     val sourceFiles: SourceFileReport,
+    val scenes: SceneInventoryReport,
     val spaceRpgSuggestions: List<SpaceRpgSuggestion>,
     val warnings: List<MigrationWarning>,
     val mappingRecommendations: List<MappingRecommendation>,
@@ -147,11 +149,17 @@ object GodotMigrationReportBuilder {
 
     private val SKIPPED_DIRECTORIES = setOf(".godot", ".git", "node_modules", "build")
 
+    private const val MAX_MARKDOWN_TABLE_ROWS = 25
+    private const val MAX_MARKDOWN_SCENE_ROWS = 50
+    private const val MAX_MARKDOWN_SCENE_TYPES = 3
+
     private val MAPPING_RECOMMENDATIONS = listOf(
         MappingRecommendation(
             godot = ".tscn scenes",
             onCraft = ":scene-model documents or :ecs-core prefabs",
-            note = "Manual port; node trees become authored scene nodes or entities/components.",
+            note = "Inventory only, then manual port: MeshInstance3D -> glTF/OCPK, " +
+                "AnimationPlayer -> :animation-core, Control -> Compose, " +
+                "instanced scenes -> ScenePrefab.",
         ),
         MappingRecommendation(
             godot = ".gd GDScript",
@@ -191,8 +199,10 @@ object GodotMigrationReportBuilder {
         config: InputMapConfig,
         projectDirectory: Path,
         outputPath: Path? = null,
+        includeScenes: Boolean = true,
     ): GodotMigrationReport {
         val sources = scanSources(projectDirectory)
+        val scenes = GodotSceneInventoryBuilder.build(projectDirectory, enabled = includeScenes)
         val canonical = config.canonicalized()
         val contexts = canonical.contexts.map { it.id }
         val convertedByName = conversion.actions.associateBy { it.name }
@@ -237,6 +247,7 @@ object GodotMigrationReportBuilder {
                 actions = actionReports,
             ),
             sourceFiles = sources,
+            scenes = scenes,
             spaceRpgSuggestions = suggestions,
             warnings = conversion.warnings.sortedWith(
                 compareBy({ it.code }, { it.action.orEmpty() }, { it.line ?: 0 }, { it.message }),
@@ -361,6 +372,136 @@ object GodotMigrationReportBuilder {
                 text.line("- `${file}`")
             }
             text.line()
+        }
+
+        text.line("## Scenes")
+        text.line()
+        if (!report.scenes.enabled) {
+            text.line("Scene inventory disabled (`--no-scenes`).")
+            text.line()
+        } else if (report.scenes.scanned == 0) {
+            text.line("No `.tscn` scenes found.")
+            text.line()
+        } else {
+            text.line("| Metric | Value |")
+            text.line("|---|---|")
+            text.line("| Scenes scanned | ${report.scenes.scanned} |")
+            text.line("| Scenes skipped | ${report.scenes.skipped} |")
+            text.line("| Nodes | ${report.scenes.totalNodes} |")
+            text.line("| External resources | ${report.scenes.totalExternalResources} |")
+            text.line("| Sub resources | ${report.scenes.totalSubResources} |")
+            text.line("| Instanced scenes | ${report.scenes.instancedScenes} |")
+            text.line("| Script attachments | ${report.scenes.scriptAttachments} |")
+            text.line(
+                "| `res://` asset references | ${report.scenes.assets.total} " +
+                    "(${report.scenes.assets.unique} unique) |",
+            )
+            text.line()
+            if (report.scenes.skipped > 0) {
+                text.line(
+                    "> ${report.scenes.skipped} scene file(s) were not parsed " +
+                        "(scan cap or read error). See scene warnings.",
+                )
+                text.line()
+            }
+
+            text.countTable(
+                title = "Formats",
+                firstHeader = "Format",
+                secondHeader = "Scenes",
+                rows = report.scenes.formats.map {
+                    (it.format?.toString() ?: "unknown") to it.count
+                },
+                noun = "formats",
+            )
+            text.countTable(
+                title = "Root node types",
+                firstHeader = "Root type",
+                secondHeader = "Scenes",
+                rows = report.scenes.roots.map { it.type to it.count },
+                noun = "root types",
+            )
+            text.countTable(
+                title = "Node types",
+                firstHeader = "Node type",
+                secondHeader = "Nodes",
+                rows = report.scenes.nodeTypes.map { it.type to it.count },
+                noun = "node types",
+            )
+            text.countTable(
+                title = "External resource types",
+                firstHeader = "External resource type",
+                secondHeader = "References",
+                rows = report.scenes.externalResourceTypes.map { it.type to it.count },
+                noun = "resource types",
+            )
+            text.countTable(
+                title = "Sub resource types",
+                firstHeader = "Sub resource type",
+                secondHeader = "Resources",
+                rows = report.scenes.subResourceTypes.map { it.type to it.count },
+                noun = "resource types",
+            )
+            text.countTable(
+                title = "Asset extensions",
+                firstHeader = "Asset extension",
+                secondHeader = "References",
+                rows = report.scenes.assets.byExtension.map { it.name to it.count },
+                noun = "extensions",
+            )
+            text.countTable(
+                title = "Asset categories",
+                firstHeader = "Asset category",
+                secondHeader = "References",
+                rows = report.scenes.assets.byType.map { it.name to it.count },
+                noun = "categories",
+            )
+            if (report.scenes.attachedScripts.isNotEmpty()) {
+                text.countTable(
+                    title = "Attached scripts",
+                    firstHeader = "Attached script",
+                    secondHeader = "Nodes",
+                    rows = report.scenes.attachedScripts.map { it.name to it.count },
+                    noun = "scripts",
+                )
+            }
+
+            text.line("### Scene files")
+            text.line()
+            text.line("| Scene | Format | Root | Nodes | Instanced | Scripts | Top node types |")
+            text.line("|---|---|---|---|---|---|---|")
+            val shownScenes = report.scenes.scenes.take(MAX_MARKDOWN_SCENE_ROWS)
+            for (scene in shownScenes) {
+                val topTypes = scene.nodeTypes.take(MAX_MARKDOWN_SCENE_TYPES).joinToString(", ") {
+                    "${it.type} ${it.count}"
+                }
+                text.line(
+                    "| `${cell(scene.path)}` | ${scene.format ?: "unknown"} | " +
+                        "${cell(scene.rootType)} | ${scene.nodeCount} | ${scene.instancedScenes} | " +
+                        "${scene.scriptCount} | ${cell(topTypes)} |",
+                )
+            }
+            text.line()
+            if (report.scenes.scenes.size > shownScenes.size) {
+                text.line(
+                    "Showing ${shownScenes.size} of ${report.scenes.scenes.size} scenes; " +
+                        "the JSON report lists every scanned scene.",
+                )
+                text.line()
+            }
+            if (report.scenes.warnings.isNotEmpty()) {
+                text.line("### Scene warnings")
+                text.line()
+                text.line("| File | Line | Code | Message |")
+                text.line("|---|---|---|---|")
+                for (warning in report.scenes.warnings) {
+                    text.line(
+                        "| ${cell(warning.file ?: "")} | ${warning.line ?: ""} | " +
+                            "${cell(warning.code)} | ${cell(warning.message)} |",
+                    )
+                }
+                text.line()
+            }
         }
 
         text.line("## Space RPG action suggestions")
@@ -561,8 +702,9 @@ object GodotMigrationReportBuilder {
         }
         steps += "Replace Input.is_action_pressed/is_action_just_pressed calls with InputActions " +
             "action state inside the OnCraft tick."
-        steps += "Port .tscn scenes to :scene-model documents or :ecs-core prefabs; automatic " +
-            "scene conversion is not implemented yet."
+        steps += "Port .tscn scenes manually: use the scene inventory to rank scenes, then map " +
+            "MeshInstance3D to glTF/OCPK, AnimationPlayer to :animation-core, Control to " +
+            "Compose and instanced scenes to ScenePrefab. Automatic conversion is not implemented."
         steps += "Port GDScript to Kotlin systems or :lua-scripting and translate signals to :event."
         steps += "Move .tres resources to JSON/OCPK, AnimationPlayer clips to :animation-core, " +
             "physics bodies to :physics-jolt and Control UI to Compose/HUD."
@@ -584,6 +726,28 @@ object GodotMigrationReportBuilder {
 
     private fun cell(value: String): String =
         value.replace("\r\n", " ").replace('\n', ' ').replace("|", "\\|")
+
+    private fun StringBuilder.countTable(
+        title: String,
+        firstHeader: String,
+        secondHeader: String,
+        rows: List<Pair<String, Int>>,
+        noun: String,
+    ) {
+        if (rows.isEmpty()) return
+        line("### $title")
+        line()
+        line("| $firstHeader | $secondHeader |")
+        line("|---|---|")
+        for ((name, count) in rows.take(MAX_MARKDOWN_TABLE_ROWS)) {
+            line("| ${cell(name)} | $count |")
+        }
+        line()
+        if (rows.size > MAX_MARKDOWN_TABLE_ROWS) {
+            line("Showing $MAX_MARKDOWN_TABLE_ROWS of ${rows.size} $noun.")
+            line()
+        }
+    }
 
     private fun StringBuilder.line(text: String = ""): StringBuilder =
         append(text).append('\n')
