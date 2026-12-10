@@ -2,6 +2,9 @@ rootProject.name = "oncraft"
 
 include(":core")
 
+// Device-agnostic, deterministic action/input mapping (no native, UI or clock dependency).
+include(":input-actions")
+
 // Engine: plugins, phases and deterministic schedules.
 include(":engine-core")
 
