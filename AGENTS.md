@@ -75,6 +75,7 @@ AppConfig.fromArgs
 | `:world-streaming` | Ячейки/кольца, LOD/hysteresis, бюджеты, prediction, pinning, retry/cancel; без реального IO |
 | `:world-streaming-ocpk` | OCPK-адаптер: `CellPayload` v1, caller-driven source, бюджеты и headless demo |
 | `:world-db` | SQLite pocket-worlds: cells, ECS snapshots, command journal; ordered persistence |
+| `:pocket-worlds` | World-db + ecs-save repository: exact ECS restore, cells, commands, checksums |
 | `:lua-scripting` | Sandboxed LuaJ: deterministic RNG/tick, instruction budget, typed host snapshot и allowlisted commands |
 | `:destruction-core` | Граф частей, урон/броня/criticality, detach, deformation proxy; без Jolt |
 | `:destruction-jolt` | Fixed constraints, contact relative speed, detachment и reset на Jolt |
@@ -190,6 +191,7 @@ UI использует контракт `FlightSession`: карта и сост
 ./gradlew :behavior-tree:test :steering:test :turn-scheduler:test
 ./gradlew :card-core:test :input-actions:test :world-streaming:test :world-streaming-ocpk:test
 ./gradlew :world-db:test
+./gradlew :pocket-worlds:test
 ./gradlew :lua-scripting:test
 
 # Destruction и физика

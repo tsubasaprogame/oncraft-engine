@@ -28,6 +28,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `input-actions` — контексты ввода, приоритеты, dead zones, chords и tick-based buffering.
 - `world-streaming` — детерминированный координатор стриминга: ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` для будущего OCPK/terrain IO.
 - `world-db` — SQLite-хранилище pocket worlds: metadata, cells по `(x,z,lod)`, ECS snapshots и caller-owned command log; только persistence, не симуляция.
+- `pocket-worlds` — end-to-end репозиторий: `:world-db` + `:ecs-save`, exact ECS round-trip, cells, command journal, logical checksums и CLI demo.
 - `lua-scripting` — sandboxed LuaJ: детерминированный RNG/tick, instruction budget, read-only snapshot и allowlisted команды; движок не мутируется напрямую.
 - `render-import` (Rust) — детерминированный glTF/GLB import: meshes/materials/textures/skins/animations, PNG/JPEG/WebP, KTX2 passthrough, meshopt LOD, `oncraft-gltf-import` CLI; `--ocpk` cooks scene+textures в OCPK v1 через `render-pack`.
 - `world-streaming-ocpk` — OCPK v1-адаптер: id `cell/<x>/<z>/lod<lod>`, канонический `CellPayload` v1, бюджетные чтения и детерминированный headless demo.
@@ -172,7 +173,7 @@ OnCraft — детерминированное игровое ядро и игр
 .\gradlew.bat :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
 .\gradlew.bat :behavior-tree:test :steering:test :turn-scheduler:test :card-core:test
 .\gradlew.bat :input-actions:test :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test
-.\gradlew.bat :lua-scripting:test :world-db:test
+.\gradlew.bat :lua-scripting:test :world-db:test :pocket-worlds:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 
 # Сеть и race
@@ -206,7 +207,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Сеть | `net-protocol`, `net-mode`, `net-prediction`, `net-render-demo` |
 | Контент и ассеты | `asset-pipeline`, `animation-core`/`animation-format`, `scene-model`, `minigame-model` |
 | Инструменты | `ui-desktop`, `editor`, `audio-engine`/`audio-openal`, `packaging`, `forza-telemetry`, `session-api`, `app` |
-| Хранение | `save-model`, `replay-model`, `ecs-save`, `world-db` |
+| Хранение | `save-model`, `replay-model`, `ecs-save`, `world-db`, `pocket-worlds` |
 
 Полная карта — [docs/MODULES.md](docs/MODULES.md). Архитектурные границы — [ARCHITECTURE.md](ARCHITECTURE.md). Правила разработки и AI-агентов — [AGENTS.md](AGENTS.md).
 
@@ -229,6 +230,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/ECS-CORE.md](docs/ECS-CORE.md) — ECS.
 - [docs/ECS-SAVE.md](docs/ECS-SAVE.md) — versioned snapshot/restore для ECS.
 - [docs/WORLD-DB.md](docs/WORLD-DB.md) — SQLite pocket worlds, cells, ECS snapshots и command journal.
+- [docs/POCKET-WORLDS.md](docs/POCKET-WORLDS.md) — end-to-end pocket-world repository, exact ECS restore и CLI.
 - [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) — sandboxed Lua и host command boundary.
 - [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) — glTF/GLB import, meshopt LOD и CLI.
 - [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) — координатор стриминга мира.

@@ -218,6 +218,16 @@ Writer использует блокирующую очередь вместо �
 
 Lua не входит в deterministic tick сам по себе: вызовы должны быть сериализованы и зафиксированы caller-ом.
 
+### 4.9 Pocket worlds
+
+`:pocket-worlds` связывает SQLite и ECS persistence:
+
+- `:world-db` schema v2: `world_snapshots(world,tick)` рядом с cells/entities/commands; v1 мигрирует в v2;
+- `EcsSnapshotCodec` сериализует ECS-мир, `PocketWorldRepository` сохраняет/загружает exact index/generation, free slots и components;
+- `createWithSnapshot` коммитит world + snapshot одной транзакцией; cells и command journal остаются ordered SQL;
+- CLI создаёт мир, пишет snapshots/cells/commands, переоткрывает БД и печатает checksums;
+- это persistence-слой: тик, replay и command log остаются каноническими.
+
 ## 5. Сохранения и replay
 
 ### Обычный save
