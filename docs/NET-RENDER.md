@@ -14,7 +14,9 @@ at most one generic `thrust`/`turn`/`brake` frame per host tick to its authorita
 The optional `--prediction` switch wires the additive `:net-prediction` engine into the same loop.
 The local client then applies each input frame to a local prediction world immediately and
 reconciles the merged view against buffered server snapshots; the render contract and the native
-client are unchanged.
+client are unchanged. `--interpolation-delay-ticks N` additionally samples remote players from a
+bounded authoritative history so they move between snapshots instead of stepping at the snapshot
+rate.
 
 ```text
 native window input ── SET_VEHICLE_INPUT ── RenderTcpServer ── NetRenderInput (validate + coalesce)
@@ -54,8 +56,8 @@ NetRenderMapper      pure WorldSnapshot -> RenderSnapshot mapping
 NetWorldStateCodec   parser for the canonical Snapshot.state JSON
 NetRenderInput       render-command validation and latest-input coalescing
 NetRenderBridge      owner of the existing RenderTcpServer
-NetPredictionSession prediction engine + delayed snapshot buffer + merged view
-NetRenderCli         --host / --client / --solo / --smoke / --net-input / --prediction loop
+NetPredictionSession prediction engine + delayed snapshot buffer + merged/interpolated view
+NetRenderCli         --host / --client / --solo / --smoke / --net-input / --prediction / --interpolation-delay-ticks loop
 NetRenderMain        process entry point
 ```
 
@@ -173,14 +175,45 @@ snapshots reach the engine unchanged and are reported as `IGNORED_DUPLICATE` / `
 The published `WorldSnapshot` is built from:
 
 - the predicted local player at `PredictionEngine.predictedTick`;
-- remote players copied from the newest authoritative snapshot;
+- remote players copied from the newest authoritative snapshot, or sampled from the bounded
+  interpolation history when `--interpolation-delay-ticks` is enabled;
 - both lists sorted by `playerId`.
 
 `NetRenderMapper` therefore keeps its existing `net-player-<id>` ids, palette colours, box geometry,
 `ENTITY_HEIGHT`, yaw mapping and CHASE camera. The predicted local player changes every local tick,
-so the native window shows motion between and after server snapshots; remote players still step at
-the authoritative snapshot rate. The render protocol remains schema v1 and the native client is not
-changed.
+so the native window shows motion between and after server snapshots. Without interpolation remote
+players step at the authoritative snapshot rate; with interpolation their display position is
+sampled between authoritative snapshots. The render protocol remains schema v1 and the native
+client is not changed.
+
+### Remote interpolation (`--interpolation-delay-ticks`)
+
+`--interpolation-delay-ticks N` (0..1000) enables remote interpolation and implies `--prediction`.
+It is off unless the flag is present, so the default and prediction-only paths are unchanged and
+are covered by tests.
+
+```powershell
+.\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --interpolation-delay-ticks 2" --console=plain
+.\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction --interpolation-delay-ticks 2" --console=plain
+```
+
+Per loop tick:
+
+1. every new authoritative snapshot is parsed, stored as `latestWorld`, and fed to
+   `RemoteInterpolationBuffer` on arrival (independently of `--prediction-delay-ticks`);
+2. the local input frame is applied once to the prediction world, exactly as before;
+3. the merged view samples remote players at `latestRemoteTick - N` (or an explicit caller render
+   tick via `PredictionEngine.renderState` / `NetPredictionSession.mergedSnapshot(renderTick)`);
+4. the local player always comes from prediction and is never sampled from authoritative history.
+
+Sampling interpolates position and velocity linearly and heading along the shortest wrapped path.
+Ticks before the oldest or after the newest retained snapshot clamp; there is no extrapolation. The
+history keeps `maxSnapshots = 120` newest entries per remote player. Duplicate and out-of-order
+snapshots are ignored. A player that joins begins at its first snapshot; a player that leaves is
+removed.
+
+Diagnostics include `interpolation=on|off`, `interpolationDelayTicks`, `bufferedSnapshots`,
+`sampledRemoteTick`, `remotePlayers` and `ignoredRemoteSnapshots` alongside the prediction stats.
 
 ### Diagnostics
 
@@ -188,7 +221,7 @@ Prediction stats are printed at the existing bounded cadence (tick 1 and every 1
 the smoke and final summary:
 
 ```text
-net-render-demo: prediction predictedTick=120 lastServerTick=117 replayCount=3 totalReplayCount=348 positionError=0.000001 headingError=0.000000 corrections=116 historySize=3 lastOutcome=RECONCILED localPlayerPresent=true errorAvailable=true maxPositionError=0.000001 finalPositionError=0.000001 maxHeadingError=0.000001 reconciliations=117 delayTicks=3 pendingSnapshots=3
+net-render-demo: prediction predictedTick=120 lastServerTick=117 replayCount=3 totalReplayCount=348 positionError=0.000001 headingError=0.000000 corrections=116 historySize=3 lastOutcome=RECONCILED localPlayerPresent=true errorAvailable=true maxPositionError=0.000001 finalPositionError=0.000001 maxHeadingError=0.000001 reconciliations=117 delayTicks=3 pendingSnapshots=3 interpolation=on interpolationDelayTicks=2 bufferedSnapshots=234 sampledRemoteTick=115.000000 remotePlayers=2 ignoredRemoteSnapshots=0
 ```
 
 `positionError`/`finalPositionError` are the last measured error at the applied server tick;
@@ -259,14 +292,16 @@ render-client-rs\target\release\oncraft-native.exe --window --net-input --port 4
 render snapshot with entities was published. A run that produces no entity snapshot exits `1`.
 `--smoke` is valid with `--solo` and `--client`.
 
-The smoke summary also reports prediction state when the flag is enabled:
+The smoke summary also reports prediction and interpolation state when those flags are enabled:
 
 ```powershell
 .\gradlew.bat :net-render-demo:run --args="--solo --smoke --prediction --prediction-delay-ticks 2 --bots 1" --console=plain
+.\gradlew.bat :net-render-demo:run --args="--solo --smoke --interpolation-delay-ticks 2 --bots 2 --ticks 120" --console=plain
 ```
 
 ```text
-net-render-demo: smoke ok ticks=240 published=240 entities=2 camera=CHASE mode=solo prediction=on
+net-render-demo: smoke ok ticks=240 published=240 entities=2 camera=CHASE mode=solo prediction=on interpolation=off
+net-render-demo: smoke ok ticks=120 published=120 entities=3 camera=CHASE mode=solo prediction=on interpolation=on
 ```
 
 ### Help
@@ -325,30 +360,35 @@ Coverage:
   snapshots reflect it. Invalid/unsupported commands are rejected without mutating the world.
 - `NetPredictionSessionTest` — predicted local snapshot before the next server snapshot, lockstep
   reconciliation against a `NetworkWorld` within tolerance, delayed buffering with replay, duplicate
-  and old snapshots ignored, remote players taken from the newest snapshot, stable ordering, mapper
-  ids/colours/camera and delayed-input validation.
-- `NetRenderSoloSmokeTest` — bounded `--solo --smoke` runs with and without `--net-input` and with
-  `--prediction` (no native window); asserts exit `0`, entity snapshots, both actual ports and the
-  prediction diagnostic line. Also asserts `--prediction` is rejected for `--host`,
-  `--prediction-delay-ticks` requires `--prediction`, and `--help` documents both.
+  and old snapshots ignored, remote players taken from the newest snapshot, remote interpolation
+  midpoint and authoritative end values, unchanged non-interpolated path, interpolation diagnostics,
+  stable ordering, mapper ids/colours/camera and delayed-input validation.
+- `NetRenderSoloSmokeTest` — bounded `--solo --smoke` runs with and without `--net-input`, with
+  `--prediction` and with `--interpolation-delay-ticks` (no native window); asserts exit `0`, entity
+  snapshots, both actual ports and the prediction/interpolation diagnostic lines. Also asserts
+  `--prediction` is rejected for `--host`, `--prediction-delay-ticks` requires `--prediction`,
+  interpolation implies prediction and requires a local client, and `--help` documents the flags.
 
 All tests bind port `0`. Every test closes the client, host and render server in `finally`.
 
 ## Limits and non-goals
 
 - Loopback only (`127.0.0.1`); no LAN/WAN discovery, NAT traversal, matchmaking or TLS.
-- Client-side prediction is opt-in and local-player only. Remote players are not predicted or
-  interpolated; they step at the authoritative snapshot rate. There is no rollback, lag
-  compensation, input delay or multi-local-player prediction. `--prediction-delay-ticks` models
-  snapshot latency in the demo loop; it is not a network simulation. It is not enabled by the
-  default launcher and does not change the render protocol or native client.
+- Client-side prediction is opt-in and local-player only. Remote players are not predicted; they
+  can optionally be interpolated for display with `--interpolation-delay-ticks`, which samples
+  authoritative history and never extrapolates. There is no rollback, lag compensation, hit
+  detection or multi-local-player prediction. `--prediction-delay-ticks` and
+  `--interpolation-delay-ticks` model latency in the demo loop; they are not a network simulation.
+  Neither is enabled by the default launcher and neither changes the render protocol or native
+  client.
 - No authentication or anti-cheat: any local process on the loopback render port can send
   `SET_VEHICLE_INPUT`. The host still validates and clamps values, and all authority stays in
   `NetworkWorld`.
 - Input is intentionally bounded to at most one coalesced frame per host tick; the 15 Hz native
   heartbeat is not a simulation rate.
-- No interpolation or TAA integration in the wgpu client for this demo; positions jump at the
-  network tick rate if the client polls slower than the host.
+- No interpolation or TAA integration in the wgpu client itself; this demo interpolates only the
+  remote-player display positions sampled from network history. If the caller polls slower than the
+  host, remote positions are sampled between snapshots rather than extrapolated.
 - JSON Lines schema v1 only. Binary schema v2 intentionally does not carry entity/camera channels.
 - `RenderTcpServer` serves one active render client at a time. Multiple network players are
   supported by the host; the render transport is a single-viewer window.

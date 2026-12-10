@@ -296,6 +296,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - The visible net-render demo can enable it with `--prediction` and simulate
   snapshot latency with `--prediction-delay-ticks N`; the local player is
   rendered from prediction, remote players from the newest snapshot.
+- `--interpolation-delay-ticks N` additionally enables deterministic remote
+  interpolation: bounded per-player snapshot history, linear position/velocity,
+  wrap-safe heading and a caller-chosen render tick. Local prediction is
+  unchanged; missing/stale history clamps instead of extrapolating.
 
 ### AI runtime
 

@@ -14,7 +14,7 @@ module consumes its snapshots.
 | Module | Responsibility |
 |---|---|
 | `:net-mode` | Existing TCP host/client, deterministic `NetworkWorld`, snapshots, additive state export/restore. |
-| `:net-prediction` | Prediction config/history, `PredictionEngine`, error metrics, headless simulation demo. |
+| `:net-prediction` | Prediction config/history, `PredictionEngine`, remote interpolation, error metrics, headless simulation demo. |
 
 `:net-prediction` depends on `:net-mode`, `:net-protocol` (for `NetCommand`) and `:core`. It does
 not depend on sockets, threads, Jackson, Compose, LWJGL, the render contract, race, physics, ECS or
@@ -27,7 +27,9 @@ org.oncraft.net.prediction
   PredictionConfig      validated history/replay/smoothing settings
   PredictedInput        one local input frame at a predicted tick
   PredictionHistory     bounded per-tick input + predicted local state
-  PredictionEngine      prediction world, reconcile/replay, stats, visual pose
+  PredictionEngine      prediction world, reconcile/replay, stats, visual pose, render view
+  PredictionRenderState merged predicted-local + interpolated-remote display view
+  RemoteInterpolationBuffer  bounded authoritative remote history + sampling
   PredictionStats       stable bookkeeping and toText()
   ReconcileOutcome      deterministic result of one snapshot
   demo.PredictionSimulationDemo  headless host + client with scripted latency/loss
@@ -115,9 +117,10 @@ intact.
 | Lag `> maxReplayTicks`, gap or trimmed history | `RESYNC_HISTORY` | Install authority at `T`, clear history, report zero replay. |
 
 After a successful replay the predicted tick is unchanged. Remote players are copied from the
-snapshot and are **not** put into the prediction world; they stay frozen at authoritative values
-until the next snapshot. Local physics is player-independent in `NetworkWorld`, so replaying only
-the local player is exact.
+snapshot and are **not** put into the prediction world: `predictedState()` keeps them at
+authoritative values until the next snapshot, while the optional `renderState()` can sample them
+between snapshots for display. Local physics is player-independent in `NetworkWorld`, so replaying
+only the local player is exact.
 
 The engine requires the same `stepSeconds` as the host. The wire snapshot does not carry the
 simulation step, so a mismatch cannot be detected from a snapshot alone.
@@ -152,6 +155,86 @@ presence. `toText()` is a stable single line with six-decimal `Locale.ROOT` numb
 and error metrics are never modified by smoothing. Use `localPlayerState()` for gameplay and
 `visualPose()` only for drawing.
 
+## Remote player interpolation
+
+Remote players are still never predicted or replayed, but an optional
+`RemoteInterpolationBuffer` can display them smoothly between authoritative snapshots. Enable it by
+passing a `RemoteInterpolationConfig` to the engine:
+
+```kotlin
+val engine = PredictionEngine(
+    localPlayerId = "player-1",
+    remoteInterpolation = RemoteInterpolationConfig(
+        interpolationDelayTicks = 2, // sample two ticks behind the newest authority
+        maxSnapshots = 120,          // bounded per-player history
+    ),
+)
+```
+
+`PredictionEngine.interpolation` is the resulting buffer, or `null` when interpolation is disabled.
+It is fed from `reconcile` and, in the demo session, directly on snapshot arrival so the
+`--prediction-delay-ticks` buffer does not add a second delay.
+
+### Buffer semantics
+
+`RemoteInterpolationBuffer` stores a sorted, bounded `TreeMap<tick, RemoteSnapshot>` per remote
+player. The observable API is:
+
+```kotlin
+fun observe(tick: Long, players: List<PlayerWorldState>): Int
+fun sample(renderTick: Double): List<InterpolatedRemotePlayer>
+fun sample(renderTick: Long): List<InterpolatedRemotePlayer>
+fun samplePlayer(playerId: String, renderTick: Double): InterpolatedRemotePlayer?
+fun sampleTick(): Double?          // latestTick - interpolationDelayTicks, clamped to >= 0
+val latestTick: Long?
+val bufferedSnapshotCount: Int
+val playerCount: Int
+val ignoredSnapshotCount: Long
+```
+
+Rules, all deterministic and free of wall clock/RNG:
+
+- **Local exclusion:** `localPlayerId` is never recorded or sampled, so a predicted local pose can
+  never be replaced by server history.
+- **Monotonic ticks:** a snapshot whose tick is not newer than the last observed tick is ignored as
+  a whole; duplicate and out-of-order snapshots cannot roll back the active roster or history.
+  Stale per-player entries are counted in `ignoredSnapshotCount`.
+- **Bounds:** each player keeps at most `maxSnapshots` newest entries; the oldest is dropped first.
+- **Join/leave:** only players present in the newest observed snapshot remain active. A player that
+  disappears is removed with its history; a player that joins starts with one snapshot and clamps
+  to it until a second arrives.
+- **Missing player:** `samplePlayer` returns `null` and `sample` simply omits the player.
+- **Sampling:** positions and velocities interpolate linearly; heading interpolates along the
+  shortest wrapped path (`normalizeAngle(to - from)` scaled by the fraction), so it crosses
+  `+/-PI` without spinning. An exact tick returns that snapshot with `alpha = 0`.
+- **Clamping:** a render tick before the oldest retained snapshot clamps to the oldest, after the
+  newest clamps to the newest, and a player with a single snapshot clamps to it. `clamped` is true
+  in all of those cases. There is no extrapolation.
+- **Validation:** `interpolationDelayTicks` must be in `0..1000`; `maxSnapshots` must be in
+  `1..10000`; render ticks must be finite.
+
+### Render-tick model
+
+The caller chooses the render tick. `PredictionEngine.renderState(renderTick)` samples remote
+players at that tick while the local player remains the predicted state at `predictedTick`:
+
+```kotlin
+data class PredictionRenderState(
+    val predictedTick: Long,
+    val sampledRemoteTick: Double,
+    val interpolated: Boolean,
+    val localPlayerId: String,
+    val players: List<PlayerWorldState>, // sorted by id
+)
+```
+
+When `renderTick` is omitted the buffer uses `latestTick - interpolationDelayTicks` (clamped at
+zero). A typical caller passes `latestServerTick - delay`, which gives interpolation a later
+snapshot to interpolate towards. The render tick may be fractional; for example sampling tick `2.5`
+between authoritative ticks `2` and `3` returns the midpoint. `renderState` never changes
+`predictedState()` or `reconcile` semantics; without a buffer it returns exactly `predictedState`.
+`renderSnapshot(renderTick)` wraps it as a canonical `WorldSnapshot`.
+
 ## Headless demo
 
 ```powershell
@@ -184,6 +267,7 @@ The engine is integrated behind the opt-in `--prediction` flag documented in
 ```powershell
 .\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction" --console=plain
 .\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction --prediction-delay-ticks 3" --console=plain
+.\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --interpolation-delay-ticks 2" --console=plain
 .\gradlew.bat :net-render-demo:run --args="--solo --smoke --prediction --prediction-delay-ticks 2 --bots 1" --console=plain
 ```
 
@@ -197,34 +281,41 @@ The engine is integrated behind the opt-in `--prediction` flag documented in
 3. `--prediction-delay-ticks N` buffers later snapshots until `N` newer ones have arrived. The first
    snapshot initialises immediately (there is no authoritative state to predict from before it), so
    with `N > 0` the predicted tick runs ahead and reconciliation replays the unacknowledged inputs.
-4. The session builds a merged `WorldSnapshot`: predicted local player + remote players from the
-   newest authoritative snapshot, sorted by id. It is converted to the existing canonical
-   `WorldSnapshot` shape before `NetRenderMapper` sees it, so the schema-v1 render contract and the
-   native client are untouched.
-5. Publish happens when the merged canonical state changes, so the local box moves between server
-   snapshots and a reconciliation correction at an unchanged tick is still visible.
+4. `--interpolation-delay-ticks N` enables remote interpolation and implies `--prediction`. It is
+   off unless the flag is present, so the default path is unchanged. The session feeds the buffer
+   on snapshot arrival (independently of the prediction delay) and samples remote players at the
+   newest authoritative tick minus `N`; the local player stays predicted.
+5. The session builds a merged `WorldSnapshot`: predicted local player + remote players, sorted by
+   id. Without interpolation the remote list is the newest authoritative snapshot, as before. The
+   merged state is converted to the existing canonical `WorldSnapshot` shape before
+   `NetRenderMapper` sees it, so the schema-v1 render contract and the native client are untouched.
+6. Publish happens when the merged canonical state changes, so the local box moves between server
+   snapshots and a reconciliation correction at an unchanged tick is still visible. With
+   interpolation the remote boxes also move between the snapshots that would previously have made
+   them step.
 
 Prediction is accepted only with a local client (`--solo` or `--client`). With `--host` the CLI
-rejects it, and `--prediction-delay-ticks` without `--prediction` is a usage error. In `--client`
-mode without local input the session still reconciles snapshots, but there is no local input to
-predict ahead; combine it with `--net-input` for visible prediction.
+rejects it, and `--prediction-delay-ticks` without `--prediction` is a usage error.
+`--interpolation-delay-ticks` also requires `--solo`/`--client` and implies `--prediction`; it is
+off unless the flag is present. In `--client` mode without local input the session still reconciles
+snapshots, but there is no local input to predict ahead; combine it with `--net-input` for visible
+prediction.
 
 ### Diagnostics
 
-The demo prints the engine stats plus demo-side error tracking every 120 ticks and in the smoke /
-final summary:
+The demo prints the engine stats plus demo-side error and interpolation tracking every 120 ticks and
+in the smoke / final summary:
 
 ```text
-net-render-demo: prediction predictedTick=120 lastServerTick=117 replayCount=3 totalReplayCount=348 positionError=0.000001 headingError=0.000000 corrections=116 historySize=3 lastOutcome=RECONCILED localPlayerPresent=true errorAvailable=true maxPositionError=0.000001 finalPositionError=0.000001 maxHeadingError=0.000001 reconciliations=117 delayTicks=3 pendingSnapshots=3
+net-render-demo: prediction predictedTick=120 lastServerTick=117 replayCount=3 totalReplayCount=348 positionError=0.000001 headingError=0.000000 corrections=116 historySize=3 lastOutcome=RECONCILED localPlayerPresent=true errorAvailable=true maxPositionError=0.000001 finalPositionError=0.000001 maxHeadingError=0.000001 reconciliations=117 delayTicks=3 pendingSnapshots=3 interpolation=on interpolationDelayTicks=2 bufferedSnapshots=234 sampledRemoteTick=115.000000 remotePlayers=2 ignoredRemoteSnapshots=0
 ```
 
 `positionError` is the final measured error at the last applied server tick, `maxPositionError` the
 largest measured error over the run, `corrections` every applied snapshot after initialisation,
 `reconciliations` the applied snapshots excluding ignored duplicates/older ones, and
-`pendingSnapshots` the delay buffer depth.
-
-Remote players stay frozen between applied snapshots and will visibly step until interpolation is
-added (see limits).
+`pendingSnapshots` the delay buffer depth. Interpolation adds `interpolation=on|off`,
+`interpolationDelayTicks`, `bufferedSnapshots`, `sampledRemoteTick`, `remotePlayers` and
+`ignoredRemoteSnapshots`.
 
 ## Tests
 
@@ -243,19 +334,33 @@ Coverage:
 - `PredictionHistoryTest` — trimming, duplicate/rewound ticks, discard, contiguous ranges and state
   refresh.
 - `PredictionConfigTest` — config, player-id and step validation.
+- `RemoteInterpolationBufferTest` — exact lerp, wrapped heading midpoint, clamping before/after the
+  history, bounds/trim, duplicate and out-of-order snapshots, missing player, join/leave, local
+  exclusion, deterministic sorted samples, delay clamping and validation.
+- `PredictionRenderStateTest` — remote midpoint between snapshots and authoritative end values,
+  local-player exclusion, default render state identical to `predictedState`, deterministic repeats.
 - `PredictionSimulationDemoTest` — bounded tracking with latency/loss, zero-delay exactness and
   deterministic reports.
 - `NetPredictionSessionTest` in `:net-render-demo` — predicted snapshot before the next server
   snapshot, lockstep and delayed reconciliation against a real `NetworkWorld`, duplicate/old
-  snapshot handling, remote players from the newest snapshot, stable merged ordering and mapper
+  snapshot handling, remote players from the newest snapshot, remote interpolation midpoint and
+  authoritative end values, default unchanged, diagnostics, stable merged ordering and mapper
   ids/colours/camera.
-- `NetRenderSoloSmokeTest` — bounded `--solo --smoke --prediction` run without a native window;
-  exits `0` and reports entities, CHASE camera and prediction diagnostics.
+- `NetRenderSoloSmokeTest` — bounded `--solo --smoke --prediction` runs and an
+  `--interpolation-delay-ticks` run without a native window; exits `0` and reports entities, CHASE
+  camera and prediction/interpolation diagnostics. Also asserts interpolation implies prediction
+  and is rejected for `--host`.
 
 ## Limits and non-goals
 
-- No rollback or prediction of remote players; they are frozen at the latest snapshot.
-- No interpolation, extrapolation or visual smoothing of remote players.
+- No rollback or prediction of remote players. They are never simulated; interpolation only samples
+  authoritative history for display.
+- Remote interpolation is opt-in and display-only: no extrapolation past the newest snapshot, no
+  lag compensation, no hit detection, no rewind and no authority over gameplay state. A missing or
+  stale snapshot clamps rather than guessing.
+- The demo has no snapshot loss or jitter model beyond the deterministic loopback timing, so
+  `--interpolation-delay-ticks` mainly makes remote history sampling explicit and smooths any
+  snapshot gaps the caller observes; it is not a network emulator.
 - No anti-cheat, authentication, encryption, rate limiting or server validation beyond the existing
   `NetworkWorld` command checks.
 - No input-delay compensation: with a fixed one-way input delay the client is ahead of the server's
@@ -266,7 +371,8 @@ Coverage:
 - No protocol, render contract, socket, thread or wall-clock changes. The module is caller-driven
   and deterministic.
 - The `--prediction` wire-up is a loopback demo integration, not a gameplay or production
-  multiplayer stack. It predicts only the local player, does not predict or interpolate remote
-  players, has no rollback, lag compensation, input delay or multiple local players, and is off by
-  default in the launcher. `--prediction-delay-ticks` is a deterministic loopback latency model,
-  not a network emulator.
+  multiplayer stack. It predicts only the local player and never predicts remote players;
+  remote interpolation is an optional display-only sampling of authoritative history. It has no
+  rollback, lag compensation, input delay or multiple local players, and is off by default in the
+  launcher. `--prediction-delay-ticks` and `--interpolation-delay-ticks` are deterministic loopback
+  latency models, not a network emulator.

@@ -96,6 +96,77 @@ class NetRenderSoloSmokeTest {
     }
 
     @Test
+    fun `solo smoke with remote interpolation is bounded and reports diagnostics`() {
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val exit = PrintStream(out, true, Charsets.UTF_8).use { stdout ->
+            PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf(
+                        "--solo",
+                        "--smoke",
+                        "--interpolation-delay-ticks", "2",
+                        "--bots", "1",
+                        "--ticks", "30",
+                        "--render-port", "0",
+                    ),
+                )
+            }
+        }
+
+        val text = out.toString(Charsets.UTF_8)
+        assertEquals(0, exit, "stderr=${err.toString(Charsets.UTF_8)}\nstdout=$text")
+        assertTrue(text.contains("prediction=on"), text)
+        assertTrue(text.contains("interpolation=on remoteDelay=2"), text)
+        assertTrue(text.contains("interpolation=on"), text)
+        assertTrue(text.contains("interpolationDelayTicks=2"), text)
+        assertTrue(text.contains("bufferedSnapshots="), text)
+        assertTrue(text.contains("sampledRemoteTick="), text)
+        assertTrue(text.contains("remotePlayers="), text)
+        assertTrue(text.contains("net-render-demo: smoke ok"), text)
+        assertTrue(Regex("entities=[1-9]\\d*").containsMatchIn(text), text)
+        assertTrue(text.contains("camera=CHASE"), text)
+    }
+
+    @Test
+    fun `interpolation implies prediction and requires a local client`() {
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val exit = PrintStream(out, true, Charsets.UTF_8).use { stdout ->
+            PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf(
+                        "--solo",
+                        "--smoke",
+                        "--interpolation-delay-ticks", "2",
+                        "--bots", "1",
+                        "--ticks", "24",
+                        "--render-port", "0",
+                    ),
+                )
+            }
+        }
+        val text = out.toString(Charsets.UTF_8)
+        assertEquals(0, exit, "stderr=${err.toString(Charsets.UTF_8)}\nstdout=$text")
+        assertTrue(text.contains("prediction=on"), text)
+
+        val hostErr = ByteArrayOutputStream()
+        val hostExit = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stdout ->
+            PrintStream(hostErr, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf("--host", "--interpolation-delay-ticks", "2"),
+                )
+            }
+        }
+        assertEquals(NetRenderCli.EXIT_USAGE, hostExit)
+        assertTrue(
+            hostErr.toString(Charsets.UTF_8)
+                .contains("--interpolation-delay-ticks requires --solo or --client"),
+            hostErr.toString(Charsets.UTF_8),
+        )
+    }
+
+    @Test
     fun `prediction requires a local client mode`() {
         val err = ByteArrayOutputStream()
         val exit = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stdout ->
@@ -140,5 +211,6 @@ class NetRenderSoloSmokeTest {
         assertTrue(text.contains("oncraft-net-render-demo"))
         assertTrue(text.contains("--prediction"))
         assertTrue(text.contains("--prediction-delay-ticks"))
+        assertTrue(text.contains("--interpolation-delay-ticks"))
     }
 }

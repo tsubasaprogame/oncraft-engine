@@ -24,7 +24,9 @@ data class PredictedPose(
  * immediately, one fixed step per [applyLocalInput] call, and the state plus commands are recorded
  * per tick. Remote players never enter the prediction world: they are copied from the latest
  * authoritative snapshot and stay frozen until the next snapshot, which keeps them out of local
- * prediction and replay.
+ * prediction and replay. When [remoteInterpolation] is configured, reconciled snapshots are also
+ * fed to a bounded [RemoteInterpolationBuffer], so [renderState] can display remote players
+ * interpolated at any render tick while [predictedState] and [reconcile] stay unchanged.
  *
  * [reconcile] applies a server snapshot at its tick, replays every retained unacknowledged local
  * input up to the current predicted tick and reports the error between the previously predicted
@@ -38,6 +40,7 @@ class PredictionEngine(
     val localPlayerId: String,
     val config: PredictionConfig = PredictionConfig(),
     stepSeconds: Double = NetworkWorld.DEFAULT_STEP_SECONDS,
+    remoteInterpolation: RemoteInterpolationConfig? = null,
 ) {
     init {
         require(NetworkWorld.isValidPlayerId(localPlayerId)) {
@@ -47,6 +50,13 @@ class PredictionEngine(
             "stepSeconds must be finite and > 0, got $stepSeconds"
         }
     }
+
+    /**
+     * Optional bounded history of authoritative remote snapshots. When present, [renderState] can
+     * sample remote players at any render tick; the local player is never recorded in it.
+     */
+    val interpolation: RemoteInterpolationBuffer? =
+        remoteInterpolation?.let { RemoteInterpolationBuffer(localPlayerId, it) }
 
     private val predictionWorld = NetworkWorld(maxPlayers = 1, stepSeconds = stepSeconds)
     private val remotePlayers = TreeMap<String, PlayerWorldState>()
@@ -98,6 +108,55 @@ class PredictionEngine(
 
     /** Canonical display snapshot of [predictedState], ready for snapshot-oriented consumers. */
     fun predictedSnapshot(): Result<WorldSnapshot> = predictedState().toSnapshot()
+
+    /**
+     * Merged render view with the predicted local player and remote players sampled at
+     * [renderTick].
+     *
+     * - The local player always comes from the prediction world at [predictedTick]; authoritative
+     *   local history is never used for display.
+     * - With an [interpolation] buffer, remote players are interpolated at [renderTick]. When
+     *   [renderTick] is `null`, [RemoteInterpolationBuffer.sampleTick] is used
+     *   (`latestRemoteTick - interpolationDelayTicks`).
+     * - Without interpolation the result is exactly [predictedState], so existing callers keep
+     *   their frozen-at-snapshot behaviour.
+     *
+     * [PredictionRenderState.sampledRemoteTick] is the tick remote players were sampled at; the
+     * returned predicted tick is always the local simulation tick.
+     */
+    fun renderState(renderTick: Double? = null): PredictionRenderState {
+        val buffer = interpolation
+        if (buffer == null) {
+            val state = predictedState()
+            return PredictionRenderState(
+                predictedTick = state.tick,
+                sampledRemoteTick = lastAppliedServerTick?.toDouble() ?: -1.0,
+                interpolated = false,
+                localPlayerId = localPlayerId,
+                players = state.players,
+            )
+        }
+        val sampled = renderTick ?: buffer.sampleTick() ?: (lastAppliedServerTick?.toDouble() ?: 0.0)
+        val remotes = buffer.sample(sampled).map { it.toPlayerWorldState() }
+        val local = localPlayerState()
+        val combined = ArrayList<PlayerWorldState>(remotes.size + 1)
+        combined.addAll(remotes)
+        local?.let { combined.add(it) }
+        combined.sortBy { it.playerId }
+        return PredictionRenderState(
+            predictedTick = predictionWorld.tick,
+            sampledRemoteTick = sampled,
+            interpolated = true,
+            localPlayerId = localPlayerId,
+            players = combined,
+        )
+    }
+
+    /** Canonical display snapshot of [renderState], ready for [WorldSnapshot] consumers. */
+    fun renderSnapshot(renderTick: Double? = null): Result<WorldSnapshot> {
+        val state = renderState(renderTick)
+        return NetworkWorldState(state.predictedTick, state.players).toSnapshot()
+    }
 
     /**
      * Applies one local input frame at the current predicted tick and advances exactly one fixed
@@ -173,6 +232,17 @@ class PredictionEngine(
             }
             if (serverTick < appliedTick) {
                 return Result.Success(ignored(ReconcileOutcome.IGNORED_OLD, serverTick))
+            }
+        }
+
+        // Only strictly newer snapshots reach this point, so the remote history stays monotonic.
+        // The buffer excludes the local player and never influences prediction or reconcile. A
+        // caller that already fed the buffer (for example a session that observes on arrival) is
+        // not recorded twice.
+        interpolation?.let { buffer ->
+            val latest = buffer.latestTick
+            if (latest == null || serverTick > latest) {
+                buffer.observe(serverTick, state.players)
             }
         }
 
