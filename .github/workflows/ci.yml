@@ -115,7 +115,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libudev-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev \
-            libxcursor-dev libxrandr-dev
+            libxcursor-dev libxrandr-dev libasound2-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: render-client-rs
