@@ -6,6 +6,7 @@
 повторного импорта.
 
 - Kotlin writer/reader: `:asset-pipeline`, `org.oncraft.asset.pipeline`.
+- Rust writer: `oncraft-render-pack` в `render-client-rs/crates/render-pack`.
 - Rust reader: `oncraft-asset` в `render-client-rs/crates/oncraft-asset`.
 - Rust runtime: `AssetId`, `AssetHandle`, `AssetStore`, `FileAssetPack` в том же
   крейте.
@@ -118,7 +119,9 @@ Reader обязан отклонить:
 `FileAssetPack::payload(...)` / `AssetStore::load(...)`. Полная проверка —
 `verifyHashes()` / `verify_hashes()`.
 
-## 4. Kotlin API (`:asset-pipeline`)
+## 4. Cook writers
+
+### 4.1 Kotlin (`:asset-pipeline`)
 
 ```kotlin
 val writer = AssetPackWriter(
@@ -158,6 +161,46 @@ writer.write(Path.of("build/assets.ocpk"))
 использует те же правила, поэтому id из Kotlin и Rust сортируются одинаково.
 Kotlin не дублирует runtime-registry: handles, refcount'ы и LRU живут только в
 Rust-клиенте.
+
+### 4.2 Rust writer (`oncraft-render-pack`)
+
+`oncraft-render-pack` — отдельный крейт, чтобы не менять reader. Он зависит от
+`oncraft-asset` только ради `AssetKind`, констант раскладки и SHA-256, поэтому
+writer и reader не могут разойтись в формате или алгоритме хэша.
+
+```rust
+use oncraft_asset::AssetKind;
+use oncraft_render_pack::{write, PackEntry};
+
+let stats = write(
+    std::path::Path::new("assets.ocpk"),
+    [
+        PackEntry::new("scene/imported.json", AssetKind::Model, scene_json)
+            .with_metadata(r#"{"importerId":"gltf","importerVersion":1}"#),
+        PackEntry::new("textures/3f2c...e1.rgba8", AssetKind::Texture, rgba8_bytes),
+    ],
+)?;
+println!("{} {} {}", stats.sha256_hex(), stats.size, stats.entry_count);
+```
+
+- `build(entries)` / `build_with_limits(entries, limits)` возвращают
+  канонические байты; `write(path, entries)` дополнительно пишет атомарно:
+  соседний `.<name>.tmp`, затем rename с заменой, fallback `remove + rename`.
+- `PackEntry` содержит `id`, `kind` (`AssetKind`), `bytes` и необязательные
+  `sourcePath`/`metadata`. Пустые и дублирующиеся id, id/sourcePath длиннее
+  `0xFFFF` байт и metadata длиннее `u32::MAX` отклоняются до записи.
+- Записи сортируются по беззнаковым UTF-8 байтам id; порядок входа не влияет
+  на байты файла. `PackStats` возвращает SHA-256 всего пака, размер и число
+  записей.
+- `PackLimits` умеет только ужесточать абсолютные лимиты reader'а; поднять
+  `MAX_PACK_BYTES` выше 2 GiB нельзя. Это ограничение документировано в
+  константе и в разделе 7.
+- Крейт `#![forbid(unsafe_code)]`, не использует wall clock и случайные
+  значения; tmp-имя не входит в содержимое пака.
+
+glTF-путь (`oncraft-gltf-import --ocpk`) использует этот writer и пишет
+`scene/imported.json` (`MODEL`) плюс `textures/<sha256>.<ext>` (`TEXTURE`).
+Подробности — в [GLTF-IMPORT.md](GLTF-IMPORT.md).
 
 ## 5. Rust API (`oncraft-asset`)
 
@@ -418,6 +461,9 @@ residency-слой: texture и buffer, cache hit, release и retirement.
 
 ## 7. Ограничения и следующие шаги
 
+- Rust writer собирает пак одним `Vec<u8>` и ограничен 2 GiB
+  (`MAX_PACK_BYTES`). Kotlin writer ограничен `Int.MAX_VALUE` по той же
+  причине; streaming-writer'а и версии `2` пока нет.
 - Нет сжатия на стороне cooker'а: готовые KTX2 (RGBA8/BC7/BC5/BC3/BC4/BC6H)
   читаются runtime'ом как есть (`docs/KTX2.md`), но encoder'а, transcoder'а и
   supercompression-декодера в репозитории нет. BasisLZ/Zstd/ZLIB KTX2

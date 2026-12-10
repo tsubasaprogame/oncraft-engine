@@ -247,7 +247,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   meshes, core PBR materials, PNG/JPEG/WebP textures, KTX2 pass-through,
   skins, TRS/morph-weight animations, cameras and `KHR_lights_punctual`.
   meshopt vertex-cache/fetch optimization and LOD generation; stable JSON and
-  content-addressed texture blobs. CLI: `oncraft-gltf-import`.
+  content-addressed texture blobs. `--ocpk` cooks the scene and textures into
+  an OCPK v1 pack through `oncraft-render-pack`.
+- `oncraft-render-pack` (Rust) - deterministic OCPK v1 writer: sorted ids,
+  per-entry SHA-256, 64-byte alignment, atomic replace and `AssetStore`
+  round-trip. It is independent of the reader implementation.
 - Kotlin writer + Rust reader share committed cross-language fixtures.
 
 ### Scene and prefab authoring
@@ -370,6 +374,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |
 | `render-client-rs/crates/render-streaming` | OCPK cell streaming, GPU asset leases and deterministic unload |
 | `render-client-rs/crates/render-import` | Deterministic glTF/GLB import, image decode and meshopt LOD |
+| `render-client-rs/crates/render-pack` | Deterministic OCPK v1 writer and glTF cook bridge |
 | `audio-engine` | Audio facade and no-op fallback |
 
 ## Runnable race demo

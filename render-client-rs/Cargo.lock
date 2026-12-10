@@ -2233,9 +2233,18 @@ dependencies = [
  "gltf",
  "image",
  "meshopt",
+ "oncraft-asset",
+ "oncraft-render-pack",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oncraft-render-pack"
+version = "0.1.0"
+dependencies = [
+ "oncraft-asset",
 ]
 
 [[package]]
