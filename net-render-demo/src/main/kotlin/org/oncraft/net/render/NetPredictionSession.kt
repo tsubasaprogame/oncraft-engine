@@ -9,6 +9,8 @@ import org.oncraft.net.prediction.PredictionConfig
 import org.oncraft.net.prediction.PredictionEngine
 import org.oncraft.net.prediction.ReconcileOutcome
 import org.oncraft.net.prediction.ReconcileResult
+import org.oncraft.net.prediction.RemoteInterpolationBuffer
+import org.oncraft.net.prediction.RemoteInterpolationConfig
 import java.util.ArrayDeque
 import java.util.Locale
 
@@ -19,7 +21,8 @@ import java.util.Locale
  * into a merged world view:
  *
  * - the local player is the predicted state at [PredictionEngine.predictedTick];
- * - remote players are copied from the latest authoritative snapshot and never predicted;
+ * - remote players are copied from the latest authoritative snapshot and never predicted, or
+ *   interpolated from a bounded snapshot history when [RemoteInterpolationConfig] is supplied;
  * - players are sorted by id, so [NetRenderMapper] keeps its existing entity order, ids and
  *   colours.
  *
@@ -35,6 +38,7 @@ class NetPredictionSession(
     val localPlayerId: String,
     val delayTicks: Int = 0,
     config: PredictionConfig = PredictionConfig(),
+    remoteInterpolation: RemoteInterpolationConfig? = null,
 ) {
     init {
         require(delayTicks in 0..config.maxReplayTicks) {
@@ -46,7 +50,11 @@ class NetPredictionSession(
     }
 
     /** Prediction engine; exposed for tests and diagnostics. */
-    val engine: PredictionEngine = PredictionEngine(localPlayerId, config)
+    val engine: PredictionEngine =
+        PredictionEngine(localPlayerId, config, remoteInterpolation = remoteInterpolation)
+
+    /** Remote interpolation buffer, or `null` when interpolation is disabled. */
+    val interpolation: RemoteInterpolationBuffer? get() = engine.interpolation
 
     private val pending = ArrayDeque<WorldSnapshot>()
     private var latestAuthoritativeTick: Long = -1L
@@ -118,14 +126,22 @@ class NetPredictionSession(
     }
 
     /**
-     * Merged render view: predicted local player at [predictedTick], remote players from the
-     * newest authoritative snapshot, all sorted by player id.
+     * Merged render view: predicted local player at [predictedTick] plus remote players.
+     *
+     * Without interpolation remote players are copied from the newest authoritative snapshot, as
+     * before. With interpolation they are sampled at [renderTick] (or the buffer's default
+     * `latestRemoteTick - interpolationDelayTicks` when `null`). The local player always comes from
+     * prediction and is never sampled from authoritative history.
      *
      * Returns `null` until a snapshot contains the local player, so the caller can publish the
      * plain authoritative view in the meantime.
      */
-    fun mergedSnapshot(): WorldSnapshot? {
+    fun mergedSnapshot(renderTick: Double? = null): WorldSnapshot? {
         val local = engine.localPlayerState() ?: return null
+        if (interpolation != null) {
+            val render = engine.renderState(renderTick)
+            return NetworkWorldState(engine.predictedTick, render.players).toSnapshot().getOrThrow()
+        }
         val players = ArrayList<PlayerWorldState>(latestRemotePlayers.size + 1)
         players.addAll(latestRemotePlayers)
         players.add(local)
@@ -144,6 +160,14 @@ class NetPredictionSession(
             append(" reconciliations=").append(reconciliations)
             append(" delayTicks=").append(delayTicks)
             append(" pendingSnapshots=").append(pending.size)
+            append(" interpolation=").append(if (interpolation != null) "on" else "off")
+            interpolation?.let { buffer ->
+                append(" interpolationDelayTicks=").append(buffer.interpolationDelayTicks)
+                append(" bufferedSnapshots=").append(buffer.bufferedSnapshotCount)
+                append(" sampledRemoteTick=").append(metric(buffer.sampleTick() ?: 0.0))
+                append(" remotePlayers=").append(buffer.playerCount)
+                append(" ignoredRemoteSnapshots=").append(buffer.ignoredSnapshotCount)
+            }
         }
     }
 
@@ -152,6 +176,9 @@ class NetPredictionSession(
         val state = NetworkWorldState.fromSnapshot(snapshot).getOrThrow()
         latestAuthoritativeTick = snapshot.tick
         latestRemotePlayers = state.players.filter { it.playerId != localPlayerId }
+        // Feed the interpolation history as soon as a snapshot arrives, independently of the
+        // prediction delay. Duplicate ticks fed later by reconcile are ignored by the buffer.
+        interpolation?.observe(state.tick, state.players)
     }
 
     private fun reconcile(snapshot: WorldSnapshot): ReconcileResult {

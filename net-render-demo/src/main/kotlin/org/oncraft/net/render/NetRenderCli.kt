@@ -5,6 +5,7 @@ import org.oncraft.net.NetCommand
 import org.oncraft.net.mode.NetworkClient
 import org.oncraft.net.mode.NetworkHost
 import org.oncraft.net.mode.WorldSnapshot
+import org.oncraft.net.prediction.RemoteInterpolationConfig
 import java.io.IOException
 import java.io.PrintStream
 import java.util.concurrent.TimeUnit
@@ -28,6 +29,9 @@ import java.util.concurrent.locks.LockSupport
  * merged view (predicted local player + latest authoritative remote players) is published instead
  * of the raw server snapshot. `--prediction-delay-ticks N` buffers server snapshots for `N` ticks
  * before reconciling them, which makes the reconciliation path visible on loopback.
+ * `--interpolation-delay-ticks N` implies `--prediction` and samples remote players from a bounded
+ * authoritative history `N` ticks behind the newest snapshot instead of freezing them at snapshot
+ * rate; the local predicted player is unchanged.
  *
  * Socket threads never run simulation or mapping. The caller loop below owns every host tick,
  * network poll, render mapping and render publish. Fixed-step pacing uses a monotonic clock only
@@ -107,12 +111,20 @@ class NetRenderCli(
                 NetPredictionSession(
                     localPlayerId = config.playerId,
                     delayTicks = config.predictionDelayTicks,
+                    remoteInterpolation = config.interpolationDelayTicks?.let {
+                        RemoteInterpolationConfig(interpolationDelayTicks = it)
+                    },
                 )
             } else {
                 null
             }
             val predictionInfo = if (prediction != null) {
-                " prediction=on delay=${prediction.delayTicks}"
+                buildString {
+                    append(" prediction=on delay=").append(prediction.delayTicks)
+                    prediction.interpolation?.let {
+                        append(" interpolation=on remoteDelay=").append(it.interpolationDelayTicks)
+                    }
+                }
             } else {
                 ""
             }
@@ -324,8 +336,10 @@ class NetRenderCli(
                 out.println(
                     "net-render-demo: smoke ok ticks=$tick published=$published " +
                         "entities=$lastEntities camera=$lastCamera mode=${mode.label}" +
-                        (prediction?.let { " prediction=${if (it.isInitialized) "on" else "off"}" }
-                            ?: ""),
+                        (prediction?.let {
+                            " prediction=${if (it.isInitialized) "on" else "off"}" +
+                                " interpolation=${if (it.interpolation != null) "on" else "off"}"
+                        } ?: ""),
                 )
                 return EXIT_OK
             }
@@ -458,8 +472,16 @@ class NetRenderCli(
         if (netInput && mode == RunMode.HOST) {
             throw IllegalArgumentException("--net-input requires --solo or --client")
         }
-        val prediction = options.containsKey("prediction")
-        if (prediction && mode == RunMode.HOST) {
+        val interpolationRequested = options.containsKey("interpolation-delay-ticks")
+        if (interpolationRequested && mode == RunMode.HOST) {
+            throw IllegalArgumentException(
+                "--interpolation-delay-ticks requires --solo or --client",
+            )
+        }
+        // Remote interpolation implies prediction: it is only meaningful once the local client has
+        // a prediction session to render beside.
+        val prediction = options.containsKey("prediction") || interpolationRequested
+        if (options.containsKey("prediction") && mode == RunMode.HOST) {
             throw IllegalArgumentException("--prediction requires --solo or --client")
         }
         if (!prediction && options.containsKey("prediction-delay-ticks")) {
@@ -472,6 +494,17 @@ class NetRenderCli(
             0,
             NetPredictionSession.MAX_DELAY_TICKS,
         )
+        val interpolationDelayTicks = if (interpolationRequested) {
+            intOption(
+                options,
+                "interpolation-delay-ticks",
+                RemoteInterpolationConfig.DEFAULT_INTERPOLATION_DELAY_TICKS,
+                0,
+                RemoteInterpolationConfig.MAX_INTERPOLATION_DELAY_TICKS,
+            )
+        } else {
+            null
+        }
         val bots = intOption(options, "bots", 0, 0, if (mode == RunMode.HOST) 8 else 7)
         val hostPort = intOption(options, "host-port", 0, 0, 65_535)
         val renderPortDefault = if (mode == RunMode.CLIENT) DEFAULT_RENDER_PORT else 0
@@ -501,6 +534,7 @@ class NetRenderCli(
             netInput = netInput,
             prediction = prediction,
             predictionDelayTicks = predictionDelayTicks,
+            interpolationDelayTicks = interpolationDelayTicks,
         )
     }
 
@@ -590,6 +624,7 @@ class NetRenderCli(
         val netInput: Boolean,
         val prediction: Boolean,
         val predictionDelayTicks: Int,
+        val interpolationDelayTicks: Int?,
     )
 
     companion object {
@@ -620,13 +655,14 @@ class NetRenderCli(
             "player-id",
             "ticks",
             "prediction-delay-ticks",
+            "interpolation-delay-ticks",
         )
 
         const val USAGE: String = """usage:
   oncraft-net-render-demo --host [--bots N] [--host-port P]
-  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N]]
-  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N]]
-  oncraft-net-render-demo --solo --smoke [--bots N] [--ticks N] [--prediction [--prediction-delay-ticks N]]
+  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]]
+  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]]
+  oncraft-net-render-demo --solo --smoke [--bots N] [--ticks N] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]]
 
 Modes:
   --host                 headless host-authoritative NetworkWorld fixed-step loop
@@ -645,6 +681,9 @@ Options:
   --ticks N              bound the loop to N ticks (--smoke defaults to 240)
   --prediction-delay-ticks N
                          buffer server snapshots for N ticks before reconciling (0..120, default 0)
+  --interpolation-delay-ticks N
+                         interpolate remote players N ticks behind authority (0..1000, typical 2);
+                         implies --prediction and is off unless this flag is given
 
 Render mapping: players are sorted by id, world x/y map to render x/z at a fixed height,
 heading maps to yaw, and the camera chases the local player (ORBIT when that player is unknown).
@@ -657,6 +696,12 @@ snapshot merges the predicted local player with remote players from the newest a
 snapshot; duplicate and older snapshots are ignored. Without --prediction the loop maps the
 latest authoritative snapshot unchanged. --prediction-delay-ticks only has an effect together
 with --prediction and simulates snapshot latency in this loopback demo.
+
+Interpolation (--solo or --client only): --interpolation-delay-ticks enables remote-player
+interpolation and implies --prediction. Remote players are sampled from a bounded authoritative
+history at the latest server tick minus the configured delay; the local player stays predicted.
+Without the flag remote players remain at the newest authoritative snapshot and the default
+path is unchanged.
 """
     }
 }

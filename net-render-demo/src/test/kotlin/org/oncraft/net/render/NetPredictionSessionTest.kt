@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Test
 import org.oncraft.net.NetCommand
 import org.oncraft.net.mode.NetworkWorld
 import org.oncraft.net.mode.PlayerWorldState
+import org.oncraft.net.mode.WorldSnapshot
 import org.oncraft.net.prediction.ReconcileOutcome
+import org.oncraft.net.prediction.RemoteInterpolationConfig
 import org.oncraft.render.api.RenderCameraMode
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -191,12 +193,97 @@ class NetPredictionSessionTest {
         assertTrue(failure is IllegalArgumentException, "unexpected $failure")
     }
 
+    @Test
+    fun `remote interpolation samples between snapshots and ends at authority`() {
+        val host = hostWorld()
+        val session = NetPredictionSession(
+            LOCAL,
+            remoteInterpolation = RemoteInterpolationConfig(
+                interpolationDelayTicks = 0,
+                maxSnapshots = 16,
+            ),
+        )
+        val snapshots = mutableListOf(host.snapshot())
+        session.offer(snapshots.last())
+        repeat(4) { tick ->
+            host.applyCommands(REMOTE, remoteScript(tick)).getOrThrow()
+            host.step().getOrThrow()
+            snapshots += host.snapshot()
+            session.offer(snapshots.last())
+        }
+        // Local prediction has moved beyond every authoritative snapshot.
+        session.applyLocalInput(thrust("1"))
+
+        val remoteAt2 = remote(snapshots[2])
+        val remoteAt3 = remote(snapshots[3])
+        val midway = assertNotNull(session.mergedSnapshot(renderTick = 2.5))
+        val midwayRemote = remote(midway)
+        assertEquals((remoteAt2.x + remoteAt3.x) / 2.0, midwayRemote.x, 1e-5)
+        assertEquals((remoteAt2.y + remoteAt3.y) / 2.0, midwayRemote.y, 1e-5)
+
+        val authoritative = assertNotNull(session.mergedSnapshot(renderTick = 4.0))
+        val authoritativeRemote = remote(authoritative)
+        val expected = remote(snapshots[4])
+        assertEquals(expected.x, authoritativeRemote.x, 1e-5)
+        assertEquals(expected.y, authoritativeRemote.y, 1e-5)
+
+        val local = assertNotNull(session.engine.localPlayerState())
+        assertEquals(local.x, authoritative.players.first { it.playerId == LOCAL }.x, 1e-6)
+        assertEquals(listOf(REMOTE), session.interpolation!!.playerIds)
+    }
+
+    @Test
+    fun `merged view without interpolation still uses the newest snapshot`() {
+        val host = hostWorld()
+        val session = NetPredictionSession(LOCAL)
+        session.offer(host.snapshot())
+        repeat(3) { tick ->
+            host.applyCommands(REMOTE, remoteScript(tick)).getOrThrow()
+            host.step().getOrThrow()
+            session.offer(host.snapshot())
+        }
+        session.applyLocalInput(thrust("1"))
+
+        val newest = host.snapshot().players.first { it.playerId == REMOTE }
+        val merged = assertNotNull(session.mergedSnapshot(renderTick = 0.5))
+        val mergedRemote = merged.players.first { it.playerId == REMOTE }
+        assertEquals(newest.x, mergedRemote.x, 1e-5)
+        assertEquals(newest.y, mergedRemote.y, 1e-5)
+        assertNull(session.interpolation)
+        assertTrue(session.diagnosticText().contains("interpolation=off"))
+    }
+
+    @Test
+    fun `interpolation diagnostics report delay buffered snapshots and sampled tick`() {
+        val host = hostWorld()
+        val session = NetPredictionSession(
+            LOCAL,
+            remoteInterpolation = RemoteInterpolationConfig(interpolationDelayTicks = 2),
+        )
+        session.offer(host.snapshot())
+        repeat(3) {
+            host.applyCommands(REMOTE, remoteScript(it)).getOrThrow()
+            host.step().getOrThrow()
+            session.offer(host.snapshot())
+        }
+
+        val diagnostics = session.diagnosticText()
+        assertTrue(diagnostics.contains("interpolation=on"), diagnostics)
+        assertTrue(diagnostics.contains("interpolationDelayTicks=2"), diagnostics)
+        assertTrue(diagnostics.contains("bufferedSnapshots=4"), diagnostics)
+        assertTrue(diagnostics.contains("sampledRemoteTick=1.000000"), diagnostics)
+        assertTrue(diagnostics.contains("remotePlayers=1"), diagnostics)
+    }
+
     private fun hostWorld(): NetworkWorld {
         val host = NetworkWorld()
         host.addPlayer(LOCAL).getOrThrow()
         host.addPlayer(REMOTE).getOrThrow()
         return host
     }
+
+    private fun remote(snapshot: WorldSnapshot) =
+        snapshot.players.first { it.playerId == REMOTE }
 
     private fun assertPlayerEquals(
         expected: org.oncraft.net.mode.PlayerSnapshot,
