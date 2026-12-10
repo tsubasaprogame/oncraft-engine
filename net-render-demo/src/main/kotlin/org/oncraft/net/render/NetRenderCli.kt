@@ -18,6 +18,10 @@ import java.util.concurrent.locks.LockSupport
  * - `--client` connects to a remote host and serves the mapped snapshot over the render TCP port;
  * - `--solo` starts host, one local client, optional bots and the render server in one process.
  *
+ * `--net-input` replaces the deterministic local-client script with the coalesced vehicle input
+ * received from the native render client. The caller loop reads that input at most once per host
+ * tick and sends at most one network input frame, so socket bursts cannot flood the host.
+ *
  * Socket threads never run simulation or mapping. The caller loop below owns every host tick,
  * network poll, render mapping and render publish. Fixed-step pacing uses a monotonic clock only
  * for orchestration; the world itself advances exactly once per loop iteration.
@@ -127,7 +131,8 @@ class NetRenderCli(
                 localClient = localClient,
                 automatedClients = automatedClients,
                 render = render,
-                automateLocal = config.mode == RunMode.SOLO,
+                automateLocal = config.mode == RunMode.SOLO && !config.netInput,
+                netInput = config.netInput,
                 ticks = config.ticks,
                 smoke = config.smoke,
             )
@@ -145,6 +150,7 @@ class NetRenderCli(
         automatedClients: List<NetworkClient>,
         render: NetRenderBridge?,
         automateLocal: Boolean,
+        netInput: Boolean,
         ticks: Long?,
         smoke: Boolean,
     ): Int {
@@ -173,6 +179,13 @@ class NetRenderCli(
                 host?.poll()
 
                 var inputsSent = 0
+                if (netInput && localClient != null) {
+                    val latest = render?.latestInput()
+                    if (latest != null) {
+                        localClient.sendInput(latest.commands()).getOrThrow()
+                        inputsSent += 1
+                    }
+                }
                 if (automateLocal && localClient != null) {
                     localClient.sendInput(script(automatedClients.size, tick)).getOrThrow()
                     inputsSent += 1
@@ -385,6 +398,10 @@ class NetRenderCli(
         if (smoke && mode == RunMode.HOST) {
             throw IllegalArgumentException("--smoke requires --solo or --client")
         }
+        val netInput = options.containsKey("net-input")
+        if (netInput && mode == RunMode.HOST) {
+            throw IllegalArgumentException("--net-input requires --solo or --client")
+        }
         val bots = intOption(options, "bots", 0, 0, if (mode == RunMode.HOST) 8 else 7)
         val hostPort = intOption(options, "host-port", 0, 0, 65_535)
         val renderPortDefault = if (mode == RunMode.CLIENT) DEFAULT_RENDER_PORT else 0
@@ -411,6 +428,7 @@ class NetRenderCli(
             bots = bots,
             ticks = ticks,
             smoke = smoke,
+            netInput = netInput,
         )
     }
 
@@ -497,6 +515,7 @@ class NetRenderCli(
         val bots: Int,
         val ticks: Long?,
         val smoke: Boolean,
+        val netInput: Boolean,
     )
 
     companion object {
@@ -518,19 +537,20 @@ class NetRenderCli(
         private const val TICK_NANOS = 1_000_000_000L / 60L
         private val PLAYER_ID = Regex("[A-Za-z0-9_.-]{1,64}")
 
-        private val FLAG_OPTIONS = setOf("host", "client", "solo", "smoke")
+        private val FLAG_OPTIONS = setOf("host", "client", "solo", "smoke", "net-input")
         private val VALUE_OPTIONS = setOf("bots", "host-port", "render-port", "player-id", "ticks")
 
         const val USAGE: String = """usage:
   oncraft-net-render-demo --host [--bots N] [--host-port P]
-  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N]
-  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N]
+  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--net-input]
+  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--net-input]
   oncraft-net-render-demo --solo --smoke [--bots N] [--ticks N]
 
 Modes:
   --host                 headless host-authoritative NetworkWorld fixed-step loop
   --client               connect to a host, map WorldSnapshot to RenderSnapshot and serve it
   --solo                 host + one local client + render server in one process
+  --net-input            drive the local client from coalesced native SET_VEHICLE_INPUT commands
   --smoke                bounded run; exit 0 after at least one snapshot with entities
   --help                 print this help
 
@@ -543,6 +563,8 @@ Options:
 
 Render mapping: players are sorted by id, world x/y map to render x/z at a fixed height,
 heading maps to yaw, and the camera chases the local player (ORBIT when that player is unknown).
+Without --net-input solo mode keeps sending its deterministic local script. With --net-input
+the local client sends at most one coalesced input frame per host tick.
 """
     }
 }

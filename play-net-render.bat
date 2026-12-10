@@ -1,8 +1,9 @@
 @echo off
 rem One-command launcher for the host-authoritative network demo + native render client.
 rem Starts :net-render-demo in --solo mode on the chosen render port, then opens the
-rem existing native client. The demo maps canonical WorldSnapshots to RenderSnapshots
-rem and serves them over the normal render TCP transport.
+rem existing native client. The demo maps canonical WorldSnapshots to RenderSnapshots,
+rem serves them over the normal render TCP transport and accepts native vehicle input
+rem (W/S/A/D/Space/R) through SET_VEHICLE_INPUT.
 rem
 rem Examples:
 rem   play-net-render.bat

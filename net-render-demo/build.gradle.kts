@@ -28,8 +28,12 @@ tasks.register<JavaExec>("runSolo") {
     val renderPort = providers.gradleProperty("netRenderPort").orElse("0")
     val smoke = providers.gradleProperty("netRenderSmoke").orElse("false")
     val ticks = providers.gradleProperty("netRenderTicks")
+    val netInput = providers.gradleProperty("netRenderInput").orElse("true")
 
     val launchArgs = mutableListOf("--solo", "--bots", "1", "--render-port", renderPort.get())
+    if (netInput.get().toBoolean()) {
+        launchArgs += "--net-input"
+    }
     if (smoke.get().toBoolean()) {
         launchArgs += "--smoke"
         ticks.orNull?.let { launchArgs += listOf("--ticks", it) }
