@@ -41,6 +41,7 @@ OnCraft — детерминированное игровое ядро и игр
 
 - PBR, 4-каскадный CSM с per-cascade culling, HDR/ACES, bloom, SSAO, TAA/FXAA.
 - Terrain 16 км, vegetation с LOD и opt-in GPU culling + indirect draw, water, sky, clouds, particles.
+- PBR поддерживает opt-in GPU culling для cube/sphere-батчей (compute compact + indexed-indirect, CPU fallback).
 - GPU skinning, shared CSM для skinned-моделей, skinned depth prepass и motion vectors.
 - Deterministic render report, same-adapter golden frames, scene preview CLI, GPU timings и acceptance scenes.
 - JSON Lines schema v1 и opt-in binary schema v2; additive `RenderSkinnedEntity` в обоих каналах.

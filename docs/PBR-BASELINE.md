@@ -6,6 +6,11 @@
 
 ## Что сделано
 
+> Позже добавлены HDR/CSM/IBL, CPU frustum culling и opt-in GPU-driven culling
+> для cube/sphere-батчей (`PbrFrame::with_gpu_culling`, `pbr_culling.wgsl`,
+> `WgpuRenderer::pbr_gpu_culling_stats`). Раздел «Ограничения baseline» ниже
+> описывает исходный срез и не перечисляет эти более поздние возможности.
+
 - `wgpu-renderer/src/pbr.rs`:
   - `Material` — линейный baseColor RGBA, metallic, roughness, emissive;
     безопасные defaults. `Material::from_srgb` декодирует sRGB один раз на

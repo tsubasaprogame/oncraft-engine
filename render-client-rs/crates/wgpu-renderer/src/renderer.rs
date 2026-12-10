@@ -39,7 +39,7 @@ use crate::instance_batch;
 use crate::model_asset;
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
 use crate::particles::{ParticleFrame, ParticleRenderer};
-use crate::pbr::{PbrFrame, PbrRenderer};
+use crate::pbr::{PbrFrame, PbrGpuCullingStats, PbrGpuSupport, PbrGpuVisible, PbrRenderer};
 use crate::post::HdrPostSettings;
 use crate::render_graph::{
     RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc, TextureExtent,
@@ -442,7 +442,18 @@ impl WgpuRenderer {
         let overlay = OverlayGpu::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
-        let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
+        let pbr_gpu_support = PbrGpuSupport {
+            compute: adapter.capabilities.compute_culling,
+            indirect: adapter.capabilities.indirect_drawing,
+        };
+        let pbr = PbrRenderer::new(
+            &device,
+            &queue,
+            OFFSCREEN_FORMAT,
+            HDR_FORMAT,
+            &shadow,
+            pbr_gpu_support,
+        );
         let mut skinning = SkinningRenderer::new(&device, OFFSCREEN_FORMAT, HDR_FORMAT);
         skinning.set_shadow_resources(&shadow);
         let vegetation_gpu_support = VegetationGpuSupport {
@@ -616,7 +627,18 @@ impl WgpuRenderer {
         let overlay = OverlayGpu::new(&device, &queue, format)?;
         let background = CityBackground::new(&device, &queue, format)?;
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
-        let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
+        let pbr_gpu_support = PbrGpuSupport {
+            compute: adapter_choice.capabilities.compute_culling,
+            indirect: adapter_choice.capabilities.indirect_drawing,
+        };
+        let pbr = PbrRenderer::new(
+            &device,
+            &queue,
+            format,
+            HDR_FORMAT,
+            &shadow,
+            pbr_gpu_support,
+        );
         let mut skinning = SkinningRenderer::new(&device, format, HDR_FORMAT);
         skinning.set_shadow_resources(&shadow);
         let vegetation_gpu_support = VegetationGpuSupport {
@@ -1559,11 +1581,33 @@ impl WgpuRenderer {
     /// Frustum-culling counters for the last prepared PBR instance list.
     ///
     /// Culling is opt-in through [`PbrFrame::with_frustum_culling`], so the
-    /// default frame reports `input == visible` and `culled == 0`. When
-    /// enabled the same buffer feeds the shared CSM caster pass, so the
-    /// counters also describe the casters that were dropped.
+    /// default frame reports `input == visible` and `culled == 0`. When enabled
+    /// the counters are the CPU reference for both the CPU draw and the GPU
+    /// compute cull. On the GPU path the CPU batch keeps every candidate for the
+    /// shared CSM casters, so [`Self::pbr_gpu_culling_stats`] reports the GPU
+    /// compact counts instead.
     pub fn pbr_culling_stats(&self) -> CullingStats {
         self.pbr.culling_stats()
+    }
+
+    /// Diagnostics for the opt-in GPU-driven PBR cull of the last frame.
+    ///
+    /// `requested` mirrors [`PbrFrame::gpu_culling`], `supported` is the
+    /// adapter's compute + indirect capability, `active` means the compute
+    /// dispatches and indirect draws were actually encoded, and
+    /// `fallback_reason` explains a requested-but-unavailable path (including
+    /// the motion-vector CPU fallback). Counts are CPU-side; production never
+    /// reads the GPU-written indirect arguments.
+    pub fn pbr_gpu_culling_stats(&self) -> PbrGpuCullingStats {
+        self.pbr.gpu_culling_stats()
+    }
+
+    /// Debug/acceptance helper: read back the GPU-written per-batch
+    /// indexed-indirect arguments and compact visible prefixes of the last
+    /// GPU-culled PBR frame. Returns `None` on the CPU path. Like
+    /// [`Self::read_offscreen_rgba`] this is not part of the render path.
+    pub fn read_pbr_gpu_visible(&self) -> Option<PbrGpuVisible> {
+        self.pbr.read_gpu_visible(&self.device, &self.queue)
     }
 
     /// Frustum-culling counters for the ship instance batch of the last frame.

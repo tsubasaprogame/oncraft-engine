@@ -72,6 +72,11 @@ wgpu-renderer: RenderGraph
 - **Вода**: planar reflection/refraction, normal map, foam, depth fade; реки/моря.
 - **Небо**: layered sky + time-of-day; туман/volumetric fog.
 - **Пропсы**: instancing, LOD, decals, destruction debris.
+- **GPU culling**: vegetation использует opt-in compute compact + indirect.
+  PBR cube/sphere-батчи (BOX/SPHERE/CAPSULE сущности) получили тот же
+  opt-in путь (`PbrFrame::with_gpu_culling` + `frustum_culling`); шейдер
+  повторяет CPU AABB-тест, shadow casters остаются на per-cascade CPU-пути,
+  motion vectors временно требуют CPU-путь. По умолчанию CPU-путь байт-совместим.
 - **Интерьеры**: portals/occlusion culling; отдельный набор проходов.
 
 ## 6. Масштаб

@@ -25,6 +25,8 @@ enum Kind {
     Compute,
     /// Three ordered vegetation-culling compute entry points.
     VegetationCulling,
+    /// Three ordered PBR-culling compute entry points.
+    PbrCulling,
 }
 
 /// Имя файла, исходник и ожидаемые entry point-ы.
@@ -218,6 +220,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         include_str!("../src/shaders/vegetation_culling.wgsl"),
         Kind::VegetationCulling,
     ),
+    (
+        // Opt-in PBR GPU culling: same three-stage compact for cube/sphere.
+        "pbr_culling",
+        include_str!("../src/shaders/pbr_culling.wgsl"),
+        Kind::PbrCulling,
+    ),
 ];
 
 #[test]
@@ -344,6 +352,23 @@ fn every_shader_has_the_expected_entry_points() {
                 );
             }
             Kind::VegetationCulling => {
+                for expected in ["prepare_candidates", "scan_chunks", "compact_instances"] {
+                    assert!(
+                        module.entry_points.iter().any(|entry| {
+                            entry.name == expected && entry.stage == naga::ShaderStage::Compute
+                        }),
+                        "{name}.wgsl lacks the {expected} compute entry point"
+                    );
+                }
+                assert!(
+                    module
+                        .entry_points
+                        .iter()
+                        .all(|entry| entry.stage == naga::ShaderStage::Compute),
+                    "{name}.wgsl must contain only compute entry points"
+                );
+            }
+            Kind::PbrCulling => {
                 for expected in ["prepare_candidates", "scan_chunks", "compact_instances"] {
                     assert!(
                         module.entry_points.iter().any(|entry| {

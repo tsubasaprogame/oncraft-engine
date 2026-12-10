@@ -98,7 +98,9 @@ pub use particles::{
 };
 pub use pbr::{
     cube_mesh, sphere_mesh, srgb_to_linear_channel, DirectionalLight, Material, MaterialUniform,
-    PbrDraw, PbrFrame, PbrFrameUniform, PbrInstance, PbrMesh, PBR_INSTANCE_BYTES,
+    PbrCullingUniform, PbrDraw, PbrFrame, PbrFrameUniform, PbrGpuCullingStats, PbrGpuSupport,
+    PbrGpuVisible, PbrInstance, PbrMesh, PBR_CULLING_UNIFORM_BYTES, PBR_CULLING_WORKGROUP_SIZE,
+    PBR_INDIRECT_ARGS_BYTES, PBR_INSTANCE_BYTES,
 };
 pub use post::HdrPostSettings;
 pub use render_graph::{
