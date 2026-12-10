@@ -58,6 +58,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
 .\gradlew.bat :template-demo:test :pocket-worlds:test
 .\gradlew.bat :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
+.\gradlew.bat :audio-engine:test :audio-openal:test
 ```
 
 Rust renderer:
@@ -390,6 +391,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-client-rs/crates/render-import` | Deterministic glTF/GLB import, image decode and meshopt LOD |
 | `render-client-rs/crates/render-pack` | Deterministic OCPK v1 writer and glTF cook bridge |
 | `audio-engine` | Audio facade and no-op fallback |
+| `audio-openal` | OpenAL backend, WAV/OGG + native MP3/FLAC decoders |
 
 ## Runnable race demo
 
@@ -616,6 +618,7 @@ Rust client remain separate processes.
 - [docs/TEMPLATE.md](docs/TEMPLATE.md) - copyable deterministic game template.
 - [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) - sandboxed Lua and command boundary.
 - [docs/LUA-GAME-BRIDGE.md](docs/LUA-GAME-BRIDGE.md) - Lua to NetworkWorld bridge.
+- [docs/AUDIO-CODECS.md](docs/AUDIO-CODECS.md) - permissive codecs and optional LGPL isolation.
 - [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) - glTF/GLB import and meshopt LOD.
 - [docs/KTX2.md](docs/KTX2.md) - KTX2 formats, upload and feature gating.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
@@ -649,6 +652,6 @@ credited. Third-party components and their licenses are listed in NOTICE.
 - [docs/LICENSING.md](docs/LICENSING.md) - add-dependency policy and compatibility rules.
 - [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) - direct/notable transitive inventory and exceptions.
 - `cargo deny` checks Rust licenses/advisories/bans/sources; `./gradlew checkLicense` checks JVM runtime dependencies.
-- The current default build includes LGPL-2.1 audio codecs (JLayer/jFLAC) behind `:audio-openal`; this is documented as a release blocker for a permissive-only distribution. MPL-2.0 `symphonia` is a scoped exception.
+- The default build is permissive-only: WAV/OGG via LWJGL/stb and MP3/FLAC via the native `minimp3` (MIT) / `claxon` (Apache-2.0) cdylib built by Gradle. LGPL JLayer/jFLAC live in the optional `:audio-codecs-lgpl` module, which is not part of this public export. MPL-2.0 `symphonia` is a scoped exception.
 
 Copyright 2026 tsubasaprogame.

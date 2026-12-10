@@ -1,0 +1,4 @@
+org.oncraft.audio.openal.decode.WavDecoderProvider
+org.oncraft.audio.openal.decode.OggDecoderProvider
+org.oncraft.audio.openal.decode.NativeMp3DecoderProvider
+org.oncraft.audio.openal.decode.NativeFlacDecoderProvider

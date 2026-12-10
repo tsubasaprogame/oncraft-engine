@@ -28,7 +28,17 @@ allprojects {
 licenseReport {
     // Scan the root project and every module from the root task, so
     // `./gradlew checkLicense` is a single CI gate.
-    projects = arrayOf(project) + project.subprojects
+    //
+    // `:audio-codecs-lgpl` is the one deliberate exclusion: it is an optional,
+    // non-default module carrying LGPL-2.1 JLayer/jFLAC JARs. It is never part
+    // of the public/permissive distribution. Its obligations are documented in
+    // docs/AUDIO-CODECS.md and docs/THIRD-PARTY.md, and the default
+    // permissive runtime is enforced by
+    // :audio-openal:verifyPermissiveRuntimeClasspath. The scoped entries in
+    // config/allowed-licenses.json exist only for opt-in private builds.
+    val scannedProjects = (arrayOf(project) + project.subprojects)
+        .filterNot { it.name == "audio-codecs-lgpl" }
+    projects = scannedProjects.toTypedArray()
     configurations = arrayOf("runtimeClasspath")
     renderers = arrayOf<ReportRenderer>(
         InventoryHtmlReportRenderer("index.html", "OnCraft runtime dependencies"),

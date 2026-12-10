@@ -12,6 +12,7 @@ members = [
     "crates/render-streaming",
     "crates/scene-preview",
     "crates/render-report",
+    "crates/audio-codecs-native",
 ]
 
 # Зависимости фиксируются на уровне workspace (правило плана wgpu:
@@ -58,6 +59,12 @@ pollster = "0.4"
 fontdue = "0.9"
 # PNG-декодер для OCM1-моделей: дневная карта и ночные огни Земли.
 png = "0.17"
+# Permissive MP3/FLAC decoding for the JVM audio backend (JNI cdylib).
+# minimp3-sys exposes the minimp3 0.6.x C decoder (MIT) without the vulnerable
+# safe-wrapper dependency; claxon is Apache-2.0 and jni is MIT OR Apache-2.0.
+minimp3-sys = "0.6.0"
+claxon = "0.4.3"
+jni = "0.21.1"
 
 [workspace.package]
 version = "0.1.0"

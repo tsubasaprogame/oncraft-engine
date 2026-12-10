@@ -1,6 +1,6 @@
 # Third-party components
 
-Last audited: 2026-12-10, base commit `e16816d9`, branch `agent/license-audit`.
+Last audited: 2026-12-10, base commit `9eb7293b`, branch `agent/audio-permissive`.
 
 This inventory covers every direct Rust and Gradle dependency that can end up in
 an OnCraft binary, plus notable transitive licenses. It does **not** replace the
@@ -57,6 +57,10 @@ Versions are the locked versions from `Cargo.lock`.
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | Error derives in render-import | glTF still uses 1.0.69 transitively |
 | naga | 30.0.2 | MIT OR Apache-2.0 | WGSL validation in tests | Dev-dependency only |
 | proptest | 1.12.0 | MIT OR Apache-2.0 | OCPK property tests | Dev-dependency only |
+| minimp3-sys | 0.6.0 | MIT | Raw minimp3 0.6.x C bindings for default MP3 decode | `audio-codecs-native`; avoids the vulnerable `minimp3` wrapper/`slice-ring-buffer` |
+| claxon | 0.4.3 | Apache-2.0 | Default FLAC decode in the audio JNI cdylib | `audio-codecs-native`, permissive path |
+| jni | 0.21.1 | MIT OR Apache-2.0 | JNI bridge for the audio cdylib | Choose Apache-2.0 |
+| flacenc | 0.5.1 | Apache-2.0 | Generate FLAC fixtures in Rust tests | Dev-dependency only; not shipped |
 
 `render-schema/rust` uses prost 0.14.6, pbjson 0.9.0, serde 1.0.230 and
 serde_json 1.0.157 under the same licenses. `render-schema/codegen` uses
@@ -102,8 +106,13 @@ artifacts are not shipped and are listed separately.
 | org.xerial:sqlite-jdbc | 3.47.1.0 | Apache-2.0 | `:world-db` SQLite storage | SQLite itself is public domain |
 | org.luaj:luaj-jse | 3.0.1 | MIT | Sandboxed Lua scripting | |
 | org.joml:joml | 1.10.8 | MIT | Math in `:render-lwjgl` | |
-| javazoom:jlayer | 1.0.1 | **LGPL-2.1** | MP3 decode in `:audio-openal` | Exception, see below |
-| org.jflac:jflac-codec | 1.5.2 | **LGPL-2.1** | FLAC decode in `:audio-openal` | Exception, see below |
+| javazoom:jlayer | 1.0.1 | **LGPL-2.1** | MP3 decode in optional `:audio-codecs-lgpl` | Non-default, non-exported; see below |
+| org.jflac:jflac-codec | 1.5.2 | **LGPL-2.1** | FLAC decode in optional `:audio-codecs-lgpl` | Non-default, non-exported; see below |
+
+The default MP3/FLAC path is not a Gradle library dependency: it is the
+generated `audio-openal` JNI resource built from the Apache-2.0
+`oncraft-audio-codecs-native` crate (minimp3 + claxon). Rust/cargo is a build
+prerequisite for the default codec set.
 
 Test-only (not in a shipped runtime):
 
@@ -131,17 +140,21 @@ Build and audit tooling (not linked into the product):
    are separate files, used unmodified, and their source is available from
    crates.io. `deny.toml` allows MPL-2.0 **only** for these ten crates, not
    globally. Any modification must stay under MPL-2.0 and the source must remain
-   available. No permissive decoder with equivalent FLAC/Vorbis/MP3 coverage is
-   currently available in the graph.
-3. **jlayer 1.0.1 and jflac-codec 1.5.2 — LGPL-2.1.** Runtime dependencies of
-   the optional `:audio-openal` MP3/FLAC path. They are unmodified,
-   dynamically linked JARs; their source is published by the upstream projects
-   and Maven Central. LGPL-2.1 compliance (notice, source availability,
-   relinking) is possible but this is **not** an Apache-2.0-only distribution.
-   They are a release blocker for a permissive-only SDK/engine artifact and
-   should be replaced with permissive decoders (or an external process/plugin
-   boundary) before that release. The Gradle allow-list scopes them to these two
-   artifacts so a new LGPL dependency cannot slip in silently.
+   available; modified files must not be presented as Apache-2.0. The native
+   renderer still uses this stack through rodio; the JVM audio path now has
+   permissive claxon/minimp3 alternatives, but they are not wired into rodio.
+   Revisit before a standalone SDK release.
+3. **jlayer 1.0.1 and jflac-codec 1.5.2 — LGPL-2.1.** Confined to the
+   optional `:audio-codecs-lgpl` module. They are unmodified, dynamically
+   linked JARs; their source is published by the upstream projects and Maven
+   Central. The module is not a dependency of `:audio-engine`, `:audio-openal`,
+   `:ui-desktop` or `:render-lwjgl` by default, is excluded from the
+   `checkLicense` scan, and must be omitted from public/permissive exports.
+   The default MP3/FLAC path is the permissive native cdylib (minimp3/claxon).
+   If a private build distributes this module, LGPL-2.1 obligations apply:
+   notice, source availability and the ability to relink. The scoped Gradle
+   allow-list entries exist only for that opt-in private build; they do not
+   make LGPL part of the Apache-2.0 licensed default artifact.
 4. **Dual-licensed dependencies.** `self_cell` (Apache-2.0 OR GPL-2.0-only) and
    `r-efi` (MIT OR Apache-2.0 OR LGPL-2.1-or-later) are used under their
    permissive options. The copyleft option is not exercised. No
@@ -162,6 +175,11 @@ Build and audit tooling (not linked into the product):
 `cargo deny check advisories` reports no open vulnerabilities, yanked crates or
 unmaintained warnings for the locked graph at this commit.
 
+RUSTSEC-2025-0044 (`slice-ring-buffer`, four double-free issues) is avoided
+deliberately: `audio-codecs-native` uses the raw `minimp3-sys` 0.6 bindings, not
+the `minimp3` 0.6.1 safe wrapper that pulls the vulnerable crate. The codec
+crate keeps the whole input in memory and needs no ring buffer.
+
 ## Deferred / out of scope
 
 - **`ui-web/` npm dependencies.** The web HUD has its own `package.json` and
@@ -171,8 +189,10 @@ unmaintained warnings for the locked graph at this commit.
 - **Earth model and B8 city background.** Upstream rights are undocumented; see
   [ASSET-LICENSES.md](ASSET-LICENSES.md). They are not Apache-2.0 and must be
   confirmed or replaced before external distribution.
-- **LGPL audio decoders.** Replace JLayer/jFLAC, or move decoding behind an
-  external/plugin process, before claiming a permissive-only distribution.
+- **LGPL audio decoders.** JLayer/jFLAC are isolated in the optional
+  `:audio-codecs-lgpl` module and replaced by permissive native decoders in the
+  default build. Keep them out of public exports; see
+  [AUDIO-CODECS.md](AUDIO-CODECS.md).
 - **MPL-2.0 symphonia.** Keep the scoped exception under review at every
   dependency refresh; do not promote MPL-2.0 to the global allow-list casually.
 
@@ -193,7 +213,8 @@ unmaintained warnings for the locked graph at this commit.
   distributed; shipping it would require a separate review.
 - LGPL-2.1 requires dynamic linking, notice, source availability and the ability
   to relink. It is not compatible with a "permissive only" claim. The two audio
-  JARs above are the only LGPL components and are documented as exceptions.
+  JARs above are confined to the optional, non-default module and are not part
+  of the public/default artifact; the default audio path is permissive.
 - GPL, AGPL and SSPL are not allowed anywhere in engine core or shipped modules.
   `deny.toml` denies them by omission from the allow-list; the Gradle allow-list
   does the same for the JVM side.
