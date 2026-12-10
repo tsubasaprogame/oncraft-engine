@@ -824,11 +824,12 @@ fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, Ktx2Error> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[allow(clippy::duplicate_mod)]
-    #[path = "../../../tests/support/ktx2_builder.rs"]
-    mod fixture;
+#[allow(clippy::duplicate_mod)]
+#[path = "../tests/support/ktx2_builder.rs"]
+mod fixture;
 
+#[cfg(test)]
+mod tests {
     use super::*;
 
     fn params() -> fixture::Params {
