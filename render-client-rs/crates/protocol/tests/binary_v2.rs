@@ -81,6 +81,7 @@ fn binary_v2_drops_entities_and_camera_until_the_proto_schema_learns_them() {
         yaw_offset: 0.0,
         pitch_offset: 0.0,
         fov: None,
+        ..Default::default()
     });
 
     let envelope = envelope_from_server_message(&RenderServerMessage::Snapshot(snapshot.clone()))

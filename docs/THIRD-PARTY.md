@@ -105,6 +105,7 @@ artifacts are not shipped and are listed separately.
 | org.lwjgl:lwjgl, lwjgl-opengl, lwjgl-glfw, lwjgl-openal, lwjgl-stb (+ natives) | 3.3.6 | BSD-3-Clause | LWJGL renderer and OpenAL audio | Native binaries in `runtimeOnly` |
 | com.google.protobuf:protobuf-java, protobuf-kotlin, protobuf-java-util | 3.25.5 | BSD-3-Clause | Schema v2 transport | |
 | com.github.stephengold:jolt-jni-Windows64 | 8.0.0 | MIT | Jolt 3D physics JNI | Jolt Physics is MIT, Copyright Jorrit Rouwe |
+| org.recast4j:recast, detour, detour-crowd | 1.5.12 | Zlib | Navmesh construction, path queries and crowd in `:navmesh` | Copyright (c) 2015 Mikko Mononen, Piotr Piastucki; notice in `NOTICE` |
 | io.github.electrostat-lab:snaploader | 1.2.0-stable | BSD-3-Clause | Extract/load the Jolt native library | Long POM name accepted by the scoped rule |
 | org.xerial:sqlite-jdbc | 3.47.1.0 | Apache-2.0 | `:world-db` SQLite storage | SQLite itself is public domain |
 | org.luaj:luaj-jse | 3.0.1 | MIT | Sandboxed Lua scripting | |

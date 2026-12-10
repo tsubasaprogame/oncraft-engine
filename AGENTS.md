@@ -38,7 +38,7 @@ AppConfig.fromArgs
 - `RootSlicesFacade`, `QuestEngine`, `QuestLoader`, legacy mission/QM API и `:ui-cli` удалены. Не возвращать их по старым документам.
 - `:app` не является игровым CLI: он выполняет bootstrap, регистрирует save-секции и печатает диагностику.
 - Общие build-настройки — included build `build-logic` (`oncraft.kotlin-library`, `oncraft.jackson-library`, `oncraft.application`, `oncraft.junit5`, `oncraft.render-quality`). Новые модули подключают конвенцию, а не копируют `plugins`/JUnit/JaCoCo-блоки.
-- Консолидированные модули: `:event` (event model + in-memory bus), `:reputation` (model + engine), `:stat` (model + d20 engine), `:primitive-catalog` (entry + `@PrimitiveDoc`), `:dialogue` (dialogue schema + engine), `:social` (social actions + checks), `:galaxy` (galaxy model + jumps/fuel), `:world` (world model + LOD/aggregate sim). Kotlin-пакеты не менялись; всего 100 модулей, 50 на convention-плагинах. Подробности и дальнейший план — в [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md).
+- Консолидированные модули: `:event` (event model + in-memory bus), `:reputation` (model + engine), `:stat` (model + d20 engine), `:primitive-catalog` (entry + `@PrimitiveDoc`), `:dialogue` (dialogue schema + engine), `:social` (social actions + checks), `:galaxy` (galaxy model + jumps/fuel), `:world` (world model + LOD/aggregate sim). Kotlin-пакеты не менялись; всего 103 модуля, 53 на convention-плагинах. Подробности и дальнейший план — в [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md).
 
 ### Runtime и рендер
 
@@ -70,6 +70,7 @@ AppConfig.fromArgs
 | `:ecs-save` | Versioned JSON v1 snapshot/restore: typed codecs, exact id/generation, free slots |
 | `:mode-runtime` | Scoped runtime modes: per-mode `EcsWorld`/`EcsRunner`, mode-owned event subscriptions, explicit tick cadence, render-publication gate, `ModeHost`/`ModeRuntimePlugin`; без renderer и глобального ECS |
 | `:pathfinding` | Grid/hex/graph A*, Dijkstra, flow fields, smoothing; без steering |
+| `:navmesh` | Recast/Detour navmesh: build, path/nearest/ray/random queries, crowd; без renderer и IO |
 | `:procgen` | SplitMix64 streams, seeded collections/tables, dungeon generator; без `kotlin.random` |
 | `:behavior-tree` | Tick-based поведение NPC; blackboard, running/reset/abort, trace |
 | `:steering` | Локальное движение и boids; без collision resolution |
@@ -88,6 +89,7 @@ AppConfig.fromArgs
 | `:ai-openai` | OpenAI-compatible HTTP adapter; без ключей и реальной сети в тестах |
 | `:ai-onnx` | CPU-only ONNX Runtime: Path/byte[] models, typed tensors, metadata, serialized run; без tokenizer и сети |
 | `:race-rules` | Countdown/laps/standings/waypoint AI; без Jolt и рендера |
+| `:fps-core` | First-person controller на Jolt `CharacterVirtual`, hitscan-оружие и арена; без UI и рендера |
 
 Правила:
 
@@ -198,6 +200,7 @@ UI использует контракт `FlightSession`: карта и сост
 
 # Жанровые фундаменты
 ./gradlew :ecs-core:test :ecs-save:test :mode-runtime:test :pathfinding:test :procgen:test
+./gradlew :navmesh:test :fps-core:test :fps-demo:test
 ./gradlew :behavior-tree:test :steering:test :turn-scheduler:test
 ./gradlew :card-core:test :input-actions:test :world-streaming:test :world-streaming-ocpk:test
 ./gradlew :world-db:test
@@ -213,7 +216,7 @@ UI использует контракт `FlightSession`: карта и сост
 
 # Сеть, race, рендер-мост
 ./gradlew :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
-./gradlew :render-api:check :render-bridge:check :render-lwjgl:check
+./gradlew :fps-core:test :fps-demo:test :render-api:check :render-bridge:check :render-lwjgl:check
 
 # Аудио
 ./gradlew :audio-engine:test :audio-openal:test :audio-codecs-lgpl:test

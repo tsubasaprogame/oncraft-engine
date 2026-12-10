@@ -152,6 +152,8 @@ pub struct Args {
     /// Network demo input: the same vehicle keys, sent as `SET_VEHICLE_INPUT` while rendering
     /// any entity/camera snapshot. Does not assume race-only snapshot fields.
     pub net_input: bool,
+    /// First-person demo input: WASD + mouse look + LMB fire, sent as `SET_FPS_INPUT`.
+    pub fps: bool,
     /// Не показывать окно (нужно автоматическому smoke-прогону).
     pub hidden: bool,
     /// Opt-in egui inspector window (`--debug-ui`).
@@ -160,6 +162,8 @@ pub struct Args {
     pub input_map: Option<PathBuf>,
     /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
     pub scene: Option<PathBuf>,
+    /// Отрисовать кадр без окна и сохранить PNG. Работает с `--demo`/`--scene`.
+    pub screenshot: Option<PathBuf>,
     /// Imported glTF scene JSON or OCPK pack. In headless mode it is loaded,
     /// validated and reported; with `--window` it is rendered without a bridge.
     pub model_scene: Option<PathBuf>,
@@ -206,10 +210,12 @@ impl Default for Args {
             demo: false,
             race: false,
             net_input: false,
+            fps: false,
             hidden: false,
             debug_ui: false,
             input_map: None,
             scene: None,
+            screenshot: None,
             model_scene: None,
             models: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
@@ -274,7 +280,10 @@ Window (winit + wgpu):
   --model-camera <MODE>    orbit (default) or front framing for --model-scene
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
+  --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
   --scene <FILE>           snapshot JSON for --demo
+  --screenshot <FILE>      render one frame offscreen to PNG (no window); use
+                           with --scene/--demo and optional camera flags
   --camera-yaw <RAD>       initial camera yaw in radians
   --camera-distance <N>    initial camera distance (30 = zoom 1)
   --hidden                 do not show the demo window
@@ -361,7 +370,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--demo" => parsed.demo = true,
             "--race" => parsed.race = true,
             "--net-input" => parsed.net_input = true,
+            "--fps" => parsed.fps = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
+            "--screenshot" => {
+                parsed.screenshot = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
             "--model-scene" => {
                 parsed.model_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
             }
@@ -456,6 +469,32 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         }
     }
 
+    if parsed.fps {
+        if parsed.race {
+            return Err(CliError::Conflict(
+                "--fps cannot be combined with --race".to_string(),
+            ));
+        }
+        if parsed.net_input {
+            return Err(CliError::Conflict(
+                "--fps cannot be combined with --net-input".to_string(),
+            ));
+        }
+        if parsed.demo {
+            return Err(CliError::Conflict(
+                "--fps needs a live bridge; --demo is offline".to_string(),
+            ));
+        }
+        if parsed.snapshot.is_some() {
+            return Err(CliError::Conflict(
+                "--fps needs a live bridge; --snapshot replays a file".to_string(),
+            ));
+        }
+        if !parsed.window {
+            return Err(CliError::Conflict("--fps needs --window".to_string()));
+        }
+    }
+
     if parsed.model_camera != ModelCameraMode::Orbit && parsed.model_scene.is_none() {
         return Err(CliError::Conflict(
             "--model-camera requires --model-scene".to_string(),
@@ -472,12 +511,41 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.demo, "--demo"),
             (parsed.race, "--race"),
             (parsed.net_input, "--net-input"),
+            (parsed.fps, "--fps"),
         ] {
             if set {
                 return Err(CliError::Conflict(format!(
                     "--model-scene is bridge-free and cannot be combined with {flag}"
                 )));
             }
+        }
+    }
+
+    if parsed.screenshot.is_some() {
+        if parsed.window {
+            return Err(CliError::Conflict(
+                "--screenshot renders offscreen; do not combine it with --window".to_string(),
+            ));
+        }
+        if parsed.model_scene.is_some() {
+            return Err(CliError::Conflict(
+                "--screenshot renders snapshot scenes; --model-scene is not supported".to_string(),
+            ));
+        }
+        if parsed.race || parsed.net_input || parsed.fps {
+            return Err(CliError::Conflict(
+                "--screenshot is offline and cannot use live input".to_string(),
+            ));
+        }
+        if parsed.snapshot.is_some()
+            || parsed.dump_snapshot.is_some()
+            || parsed.frames.is_some()
+            || parsed.presentation
+        {
+            return Err(CliError::Conflict(
+                "--screenshot is its own headless mode; drop the snapshot/diagnostics flags"
+                    .to_string(),
+            ));
         }
     }
 
@@ -532,11 +600,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         for (set, flag) in [
             (parsed.audio_dir.is_some(), "--audio-dir"),
             (!parsed.audio, "--no-audio"),
-            (parsed.demo, "--demo"),
+            (parsed.demo && parsed.screenshot.is_none(), "--demo"),
             (parsed.hidden && parsed.model_scene.is_none(), "--hidden"),
             (parsed.debug_ui, "--debug-ui"),
             (parsed.input_map.is_some(), "--input-map"),
             (parsed.net_input, "--net-input"),
+            (parsed.fps, "--fps"),
             (parsed.benchmark_seconds.is_some(), "--benchmark-seconds"),
             (
                 parsed.benchmark_warmup_seconds.is_some(),
@@ -545,14 +614,31 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.benchmark_report.is_some(), "--benchmark-report"),
             (parsed.benchmark_scene.is_some(), "--benchmark-scene"),
             (parsed.benchmark_seed.is_some(), "--benchmark-seed"),
-            (adapter_set, "--adapter"),
-            (parsed.scene.is_some(), "--scene"),
-            (parsed.camera_yaw.is_some(), "--camera-yaw"),
-            (parsed.camera_distance.is_some(), "--camera-distance"),
+            (adapter_set && parsed.screenshot.is_none(), "--adapter"),
+            (
+                parsed.scene.is_some() && parsed.screenshot.is_none(),
+                "--scene",
+            ),
+            (
+                parsed.camera_yaw.is_some() && parsed.screenshot.is_none(),
+                "--camera-yaw",
+            ),
+            (
+                parsed.camera_distance.is_some() && parsed.screenshot.is_none(),
+                "--camera-distance",
+            ),
         ] {
             if set {
                 return Err(CliError::Conflict(format!("{flag} requires --window")));
             }
+        }
+        if parsed.screenshot.is_some()
+            && parsed.adapter == AdapterPreference::Warp
+            && !matches!(parsed.backend, NativeBackend::Auto | NativeBackend::Dx12)
+        {
+            return Err(CliError::Conflict(
+                "--adapter warp is a DX12 adapter; use --backend dx12 or auto".to_string(),
+            ));
         }
     }
 
@@ -685,6 +771,27 @@ mod tests {
             vec!["--window", "--net-input", "--race"],
             vec!["--window", "--net-input", "--demo"],
             vec!["--net-input", "--snapshot", "in.json"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must conflict"
+            );
+        }
+    }
+
+    #[test]
+    fn fps_parses_for_a_window_and_conflicts_with_other_input_modes() {
+        let window = run_args(&["--window", "--fps"]);
+        assert!(window.fps);
+        assert!(!window.race);
+        assert!(!window.net_input);
+
+        for items in [
+            vec!["--fps"],
+            vec!["--window", "--fps", "--race"],
+            vec!["--window", "--fps", "--net-input"],
+            vec!["--window", "--fps", "--demo"],
+            vec!["--fps", "--snapshot", "in.json"],
         ] {
             assert!(
                 matches!(parse_args(&items), Err(CliError::Conflict(_))),
@@ -1113,6 +1220,48 @@ mod tests {
             Err(CliError::Conflict(_))
         ));
         assert!(USAGE.contains("--model <ID>=<FILE>"));
+    }
+
+    #[test]
+    fn screenshot_is_a_headless_mode_with_scene_and_camera_flags() {
+        let args = run_args(&[
+            "--screenshot",
+            "target/shot.png",
+            "--scene",
+            "target/live-snapshot.json",
+            "--camera-distance",
+            "220",
+            "--camera-yaw",
+            "2.6",
+            "--backend",
+            "vulkan",
+        ]);
+        assert_eq!(Some(PathBuf::from("target/shot.png")), args.screenshot);
+        assert_eq!(Some(PathBuf::from("target/live-snapshot.json")), args.scene);
+        assert_eq!(Some(220.0), args.camera_distance);
+        assert_eq!(Some(2.6), args.camera_yaw);
+        assert!(!args.window);
+        assert!(USAGE.contains("--screenshot <FILE>"));
+    }
+
+    #[test]
+    fn screenshot_rejects_window_and_live_only_modes() {
+        for items in [
+            vec!["--window", "--screenshot", "shot.png"],
+            vec!["--screenshot", "shot.png", "--model-scene", "scene.json"],
+            vec!["--screenshot", "shot.png", "--race"],
+            vec!["--screenshot", "shot.png", "--snapshot", "a.json"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must be rejected"
+            );
+        }
+        // Без --screenshot эти флаги остаются оконными.
+        assert!(matches!(
+            parse_args(&["--scene", "a.json"]),
+            Err(CliError::Conflict(_))
+        ));
     }
 
     #[test]

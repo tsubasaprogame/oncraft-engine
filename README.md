@@ -56,6 +56,7 @@ OnCraft — детерминированное игровое ядро и игр
 - JSON Lines schema v1 и opt-in binary schema v2; additive `RenderSkinnedEntity` в обоих каналах.
 - OCPK asset pack, GPU residency/leases, hot reload и `oncraft-asset-gpu` CLI.
 - KTX2 upload: RGBA8, BC7, BC5, BC3, BC4, BC6H; mips/layers/cubemap, BC feature gating, без runtime-энкодера.
+- Headless-скриншот `--screenshot <FILE>`: один offscreen-кадр из demo-сцены или JSON-снапшота в PNG, без окна и захвата экрана; камера задаётся `--camera-distance`/`--camera-yaw`.
 
 ### Сеть
 
@@ -142,6 +143,18 @@ OnCraft — детерминированное игровое ядро и игр
 - `play-skinned.bat` — opt-in анимированный skinned `BAR`.
 - `play-forza.bat` — пресет из Forza telemetry.
 - Документация: [docs/RUNNING-RACE.md](docs/RUNNING-RACE.md), [docs/RACE-PHYSICS.md](docs/RACE-PHYSICS.md), [docs/RACE-RULES.md](docs/RACE-RULES.md).
+
+### Шутер от первого лица
+
+```powershell
+.\play-fps.bat
+.\play-fps.bat -SmokeTest
+```
+
+`play-fps.bat` — детерминированная Jolt-арена с `CharacterVirtual`, hitscan-оружием и
+first-person камерой. Управление: WASD, мышь, Space (прыжок), Shift (спринт),
+Ctrl (присед), LMB (огонь), F (перезарядка), R (респавн).
+Документация: [docs/FPS.md](docs/FPS.md), [docs/NAVMESH.md](docs/NAVMESH.md).
 
 ### Разрушения
 

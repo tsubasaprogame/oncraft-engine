@@ -14,6 +14,7 @@
     { "moduleLicense": "Zlib" },
 
     { "moduleLicense": ".*BSD-3.*", "moduleName": "io.github.electrostat-lab:snaploader" },
+    { "moduleLicense": "Zlib License", "moduleName": "org.recast4j:.*" },
 
     { "moduleLicense": "GNU Lesser General Public License", "moduleName": "javazoom:jlayer" },
     { "moduleLicense": "LGPL-2.1-only", "moduleName": "org.jflac:jflac-codec" }

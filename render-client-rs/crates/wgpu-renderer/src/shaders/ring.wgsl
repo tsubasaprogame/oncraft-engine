@@ -7,6 +7,7 @@
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
+    sun_position: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -25,15 +26,25 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) radial: f32,
     @location(1) color: vec4<f32>,
+    @location(2) shade: f32,
 };
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     let world = input.center + input.position * input.radius;
+    // Кольцо лежит в плоскости XZ: яркость зависит от высоты солнца над
+    // ней. Ночная сторона газового гиганта не обязана светиться так же,
+    // как дневная.
+    let to_sun = scene.sun_position.xyz - input.center;
+    var shade = 1.0;
+    if (length(to_sun) > 1e-3) {
+        shade = 0.35 + 0.65 * abs(normalize(to_sun).y);
+    }
     var output: VertexOutput;
     output.clip_position = scene.view_proj * vec4<f32>(world, 1.0);
     output.radial = input.uv.x;
     output.color = input.color;
+    output.shade = shade;
     return output;
 }
 
@@ -53,6 +64,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if (alpha <= 0.002) {
         discard;
     }
-    let tint = input.color.rgb * (0.95 + 0.12 * band(r * 60.0));
+    let tint = input.color.rgb * (0.95 + 0.12 * band(r * 60.0)) * input.shade;
     return vec4<f32>(tint, alpha);
 }

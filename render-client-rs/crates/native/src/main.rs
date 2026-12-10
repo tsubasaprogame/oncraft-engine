@@ -39,6 +39,15 @@ fn run() -> i32 {
 }
 
 fn run_with(args: Args) -> i32 {
+    if let Some(path) = &args.screenshot {
+        return match oncraft_native::screenshot::render(&args, path) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("{error}");
+                2
+            }
+        };
+    }
     if args.window {
         return oncraft_native::window::run_cli(&args);
     }
@@ -378,6 +387,7 @@ fn camera_mode_name(mode: RenderCameraMode) -> &'static str {
     match mode {
         RenderCameraMode::Orbit => "ORBIT",
         RenderCameraMode::Chase => "CHASE",
+        RenderCameraMode::FirstPerson => "FIRST_PERSON",
     }
 }
 

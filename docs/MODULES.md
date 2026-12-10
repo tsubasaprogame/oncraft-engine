@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 99 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 103 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней. История сокращения и план дальнейшей консолидации — в [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md).
 
 ## Инфраструктура
 
@@ -23,7 +23,9 @@
 | Модуль | Назначение |
 |---|---|
 | `:physics` | Детерминированная 2D-физика на JVM: формы, контакты, CCD, broadphase и cross-machine determinism-тесты |
-| `:physics-jolt` | Opt-in 3D-бэкенд Jolt: тела, формы, слои, CCD, raycast, контакты, fixed-step accumulator и колёсные машины |
+| `:physics-jolt` | Opt-in 3D-бэкенд Jolt: тела, формы, слои, CCD, raycast, контакты, fixed-step accumulator, колёсные машины и `CharacterVirtual` |
+| `:navmesh` | Recast/Detour navmesh (Zlib): построение из triangle soup, path/nearest/ray/random queries, crowd |
+| `:fps-core` | Детерминированный FPS-контроллер на `CharacterVirtual`, hitscan-оружие и арена; без UI и рендера |
 | `:destruction-core` | Чистая модель повреждений: граф частей, здоровье/броня, critical/cosmetic, detach-каскады, deformation proxy и события |
 | `:destruction-jolt` | Jolt-мост: breakable fixed constraints, contact relative speed, отлёт деталей, reset и proxy-визуалы |
 | `:ecs-core` | Entity/component world с generation-checked `EntityId`, typed `ComponentKey`, стабильными запросами, deferred commands и ECS plugin |
@@ -155,6 +157,7 @@ Rust-часть OCPK reader/registry, GPU residency, KTX2 upload и cell streami
 | `:render-bridge` | Headless GameLoop, command gate, snapshot mapper и loopback TCP server |
 | `:render-lwjgl` | Отдельный GLFW/OpenGL-клиент, interpolation, камера и benchmark |
 | `:race-demo` | Запускаемая Jolt-симуляция гонки и публикация render snapshot |
+| `:fps-demo` | Запускаемая FPS-арена: Jolt `CharacterVirtual` → `RenderSnapshot` → native first-person client |
 | `:destruction-demo` | Запускаемая Jolt-сцена разрушения: breakable assembly → render entities → native window |
 | `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
 | `:packaging` | Детерминированный переносимый Windows-архив race demo |

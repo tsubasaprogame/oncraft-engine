@@ -153,6 +153,29 @@ Rebind from the debug inspector (F1 → Input Map panel), or edit the JSON and
 press `Reload from disk`. The full schema, resolution rules and limitations are
 in [INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).
 
+## FPS input (`--fps`)
+
+`--fps` is a window-only mode for the `:fps-demo` arena. It locks the cursor,
+reads raw mouse motion and sends `SET_FPS_INPUT` at 15 Hz plus immediately on a
+key/button change:
+
+| Action | Input |
+|---|---|
+| move | `W`/`A`/`S`/`D` |
+| look | mouse motion (raw counts; the server applies sensitivity) |
+| jump | `Space` |
+| sprint | `Shift` |
+| crouch | `Ctrl` |
+| fire | left mouse button (held) |
+| reload | `F` |
+| reset | `R` |
+
+`--fps` conflicts with `--race`, `--net-input`, `--demo` and `--snapshot`; it
+requires `--window`. The server owns movement, look sensitivity and the fixed
+60 Hz tick; the client only sends intent. The first-person camera comes from
+the snapshot (`FIRST_PERSON`, `eyePosition`, `yaw`, `pitch`), and the viewmodel
+is a client-local PBR placeholder. See [FPS.md](FPS.md).
+
 ## Debug inspector
 
 The launcher does not pass debug switches, but the built executable can be run
@@ -196,7 +219,7 @@ render-client-rs\target\release\oncraft-native.exe --window ^
   useful for automated GPU smoke runs. Hidden windows are not guaranteed to
   receive compositor redraws on every host, so the synchronous frame is
   deliberate.
-- `--model-scene` conflicts with `--demo`, `--race` and `--net-input`.
+- `--model-scene` conflicts with `--demo`, `--race`, `--net-input` and `--fps`.
 
 The runtime currently draws static geometry, base-colour factors/textures and
 one directional light; skinning, animation, LOD switching and the full material

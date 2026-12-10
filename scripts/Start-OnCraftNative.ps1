@@ -6,6 +6,7 @@ param(
     [switch]$Race,
     [switch]$Skinned,
     [switch]$NetRender,
+    [switch]$Fps,
     [switch]$Destruction,
     [switch]$Template,
     [string]$Preset = '',
@@ -64,6 +65,15 @@ if ($Template) {
     $Destruction = $false
 }
 
+# -Fps owns its own Jolt arena host; it is a window-only input mode.
+if ($Fps) {
+    $Race = $false
+    $Skinned = $false
+    $NetRender = $false
+    $Destruction = $false
+    $Template = $false
+}
+
 # Each host mode swaps only the host application; the native client, transport and logs stay shared.
 $hostProject = if ($NetRender) {
     ':net-render-demo:runSolo'
@@ -76,6 +86,9 @@ elseif ($Destruction) {
 }
 elseif ($Template) {
     ':template-demo:run'
+}
+elseif ($Fps) {
+    ':fps-demo:run'
 }
 else {
     ':render-bridge:run'
@@ -92,10 +105,13 @@ elseif ($Destruction) {
 elseif ($Template) {
     ':template-demo:classes'
 }
+elseif ($Fps) {
+    ':fps-demo:classes'
+}
 else {
     ':render-bridge:classes'
 }
-$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } elseif ($Template) { 'Template demo' } else { 'Render bridge' }
+$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } elseif ($Template) { 'Template demo' } elseif ($Fps) { 'FPS demo' } else { 'Render bridge' }
 
 $bridge = $null
 $client = $null
@@ -407,6 +423,9 @@ function New-ClientArguments {
         # client stays read-only, so the smoke assertions remain deterministic.
         $clientArgs += '--net-input'
     }
+    if ($Fps -and -not $Headless) {
+        $clientArgs += '--fps'
+    }
     if ($DebugUi -and -not $Headless) {
         $clientArgs += '--debug-ui'
     }
@@ -490,7 +509,7 @@ try {
         if ($Skinned) {
             $bridgeExtra = "$bridgeExtra -Doncraft.race.skinned=true"
         }
-        if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template) {
+        if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template -and -not $Fps) {
             $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
         }
     }
@@ -596,6 +615,18 @@ try {
                 throw "SMOKE FAIL: the template snapshot is not using the CHASE camera. See $smokeOut"
             }
             Write-Host "SMOKE PASS: template snapshot for system=template-demo with entities and a CHASE camera received. Logs: $logDir"
+        }
+        elseif ($Fps) {
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=fps-demo\b') {
+                throw "SMOKE FAIL: no FPS snapshot for system=fps-demo was received. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
+                throw "SMOKE FAIL: the FPS snapshot has no entities. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bcamera=FIRST_PERSON\b') {
+                throw "SMOKE FAIL: the FPS snapshot is not using the FIRST_PERSON camera. See $smokeOut"
+            }
+            Write-Host "SMOKE PASS: FPS snapshot for system=fps-demo with entities and a FIRST_PERSON camera received. Logs: $logDir"
         }
         else {
             if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=sol\b') {

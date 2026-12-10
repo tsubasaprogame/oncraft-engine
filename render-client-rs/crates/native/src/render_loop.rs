@@ -16,7 +16,7 @@ use oncraft_client_core::{
     chase_camera_frame, orbit_camera_frame, prepare_entities, prepare_frame, BodyKind, CameraFrame,
     CameraView, ChaseCameraSpec, EntityMesh, FrameInput, PreparedEntity, PreparedFrame,
     RenderOrigin, SnapshotState, ViewDescription, VisualBody, VisualEntity, VisualShip,
-    WorldPosition,
+    WorldPosition, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
 };
 use oncraft_protocol::{
     RenderBodyKind, RenderCamera, RenderCameraMode, RenderEntity, RenderMeshKind,
@@ -205,6 +205,132 @@ pub fn chase_eye_world(state: &SnapshotState) -> Option<WorldPosition> {
         .iter()
         .find(|entity| entity.id == target_id)?;
     Some(chase_spec(camera, target).eye_world(entity_world_position(target)))
+}
+
+/// World-space eye of a FIRST_PERSON camera.
+///
+/// The eye comes from `eyePosition` when present, otherwise from
+/// `targetId + eyeHeight`. `None` for other modes or a missing target.
+pub fn first_person_eye_world(state: &SnapshotState) -> Option<WorldPosition> {
+    let camera = state.snapshot.camera.as_ref()?;
+    if camera.mode != RenderCameraMode::FirstPerson {
+        return None;
+    }
+    if let Some(eye) = camera.eye_position {
+        return Some(WorldPosition {
+            x: eye.x,
+            y: eye.y,
+            z: eye.z,
+        });
+    }
+    let target_id = camera.target_id.as_deref()?;
+    let target = state
+        .snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.id == target_id)?;
+    let eye_height = camera
+        .eye_height
+        .filter(|value| value.is_finite())
+        .unwrap_or(1.62);
+    Some(WorldPosition {
+        x: target.position.x,
+        y: target.position.y + eye_height,
+        z: target.position.z,
+    })
+}
+
+/// Camera-relative FIRST_PERSON frame for the snapshot, if it asks for one.
+///
+/// Yaw 0 looks along +Z; positive pitch looks up. The frame is a pure function
+/// of the snapshot and render origin, so it is deterministic across runs.
+pub fn first_person_frame_for(
+    state: &SnapshotState,
+    view_width: f32,
+    view_height: f32,
+    origin: RenderOrigin,
+) -> Option<CameraFrame> {
+    let camera = state.snapshot.camera.as_ref()?;
+    if camera.mode != RenderCameraMode::FirstPerson {
+        return None;
+    }
+    let eye_world = first_person_eye_world(state)?;
+    let eye = origin.relative_f32(eye_world);
+    let yaw = f64::from(camera.yaw.unwrap_or(0.0));
+    let pitch = f64::from(camera.pitch.unwrap_or(0.0));
+    let cos_pitch = pitch.cos();
+    let forward = Vec3::new(
+        (yaw.sin() * cos_pitch) as f32,
+        pitch.sin() as f32,
+        (yaw.cos() * cos_pitch) as f32,
+    );
+    let fov = camera
+        .fov
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(CAMERA_FOV_Y);
+    CameraFrame::from_look_at(
+        eye,
+        eye + forward,
+        fov,
+        CAMERA_NEAR,
+        CAMERA_FAR,
+        view_width,
+        view_height,
+    )
+    .ok()
+    .map(|frame| frame.with_render_origin(origin))
+}
+
+/// Frame for the snapshot's CHASE or FIRST_PERSON camera; ORBIT falls back.
+pub fn scene_camera_frame_for(
+    state: &SnapshotState,
+    view_width: f32,
+    view_height: f32,
+    origin: RenderOrigin,
+) -> Option<CameraFrame> {
+    match state.snapshot.camera.as_ref()?.mode {
+        RenderCameraMode::Chase => chase_frame_for(state, view_width, view_height, origin),
+        RenderCameraMode::FirstPerson => {
+            first_person_frame_for(state, view_width, view_height, origin)
+        }
+        RenderCameraMode::Orbit => None,
+    }
+}
+
+/// World-space eye for the snapshot's CHASE or FIRST_PERSON camera.
+pub fn scene_camera_eye_world(state: &SnapshotState) -> Option<WorldPosition> {
+    match state.snapshot.camera.as_ref()?.mode {
+        RenderCameraMode::Chase => chase_eye_world(state),
+        RenderCameraMode::FirstPerson => first_person_eye_world(state),
+        RenderCameraMode::Orbit => None,
+    }
+}
+
+/// Camera-relative first-person viewmodel: a simple gun box and a centre dot.
+///
+/// The draws use the existing PBR path with camera-relative model matrices, so
+/// no protocol or renderer change is required. This is a placeholder for an
+/// imported weapon model.
+pub fn fps_viewmodel_draws(frame: &CameraFrame) -> Vec<PbrDraw> {
+    let forward = frame.forward;
+    let right = Vec3::new(forward.z, 0.0, -forward.x).normalize_or_zero();
+    let up = forward.cross(right).normalize_or_zero();
+    let gun_model = Mat4::from_cols(
+        (right * 0.07).extend(0.0),
+        (up * 0.07).extend(0.0),
+        (forward * 0.3).extend(0.0),
+        (right * 0.22 + up * -0.18 + forward * 0.55).extend(1.0),
+    );
+    let gun = PbrDraw::cube(
+        gun_model,
+        Material::from_srgb([0.16, 0.18, 0.22, 1.0], 0.6, 0.35, [0.0, 0.0, 0.0]),
+    );
+    let dot_model = Mat4::from_translation(forward * 0.5) * Mat4::from_scale(Vec3::splat(0.004));
+    let dot = PbrDraw::sphere(
+        dot_model,
+        Material::from_srgb([1.0, 1.0, 1.0, 1.0], 0.0, 1.0, [1.0, 1.0, 1.0]),
+    );
+    vec![gun, dot]
 }
 
 /// Map one prepared entity onto the renderer's PBR mesh material.
@@ -751,6 +877,7 @@ mod tests {
                 yaw_offset: 0.0,
                 pitch_offset: 0.0,
                 fov: None,
+                ..Default::default()
             }),
             skinned_entities: Vec::new(),
             model_instances: Vec::new(),
@@ -767,6 +894,66 @@ mod tests {
         ViewDescription::new(camera, width as u32, height as u32)
             .with_camera_frame(frame)
             .with_render_origin(frame.render_origin)
+    }
+
+    #[test]
+    fn first_person_camera_uses_eye_position_and_look_angles() {
+        let mut state = entity_snapshot(RenderCameraMode::FirstPerson);
+        {
+            let camera = state.snapshot.camera.as_mut().expect("camera");
+            camera.target_id = None;
+            camera.eye_position = Some(oncraft_protocol::RenderVector3 {
+                x: 1.0,
+                y: 2.0,
+                z: 3.0,
+            });
+            camera.yaw = Some(0.0);
+            camera.pitch = Some(0.0);
+            camera.fov = Some(1.0);
+        }
+
+        let frame = first_person_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO)
+            .expect("first-person frame");
+        assert!((frame.eye - Vec3::new(1.0, 2.0, 3.0)).length() < 1e-5);
+        assert!((frame.forward - Vec3::new(0.0, 0.0, 1.0)).length() < 1e-5);
+        assert!((frame.fov_y_radians - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn first_person_camera_can_follow_a_target_entity() {
+        let mut state = entity_snapshot(RenderCameraMode::FirstPerson);
+        {
+            let camera = state.snapshot.camera.as_mut().expect("camera");
+            camera.target_id = Some("b-car".to_string());
+            camera.eye_position = None;
+            camera.eye_height = Some(1.62);
+            camera.yaw = Some(std::f32::consts::FRAC_PI_2);
+            camera.pitch = Some(0.0);
+        }
+
+        let eye = first_person_eye_world(&state).expect("eye");
+        assert!((eye.x - 25.0).abs() < 1e-6);
+        assert!((eye.y - (0.5 + 1.62)).abs() < 1e-6);
+        assert!((eye.z - 100.0).abs() < 1e-6);
+
+        let frame = first_person_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO)
+            .expect("first-person frame");
+        assert!((frame.forward - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn scene_camera_dispatches_between_chase_and_first_person() {
+        let chase = entity_snapshot(RenderCameraMode::Chase);
+        assert!(scene_camera_frame_for(&chase, 800.0, 600.0, RenderOrigin::ZERO).is_some());
+        assert!(scene_camera_eye_world(&chase).is_some());
+
+        let first_person = entity_snapshot(RenderCameraMode::FirstPerson);
+        assert!(scene_camera_frame_for(&first_person, 800.0, 600.0, RenderOrigin::ZERO).is_some());
+        assert!(scene_camera_eye_world(&first_person).is_some());
+
+        let orbit = entity_snapshot(RenderCameraMode::Orbit);
+        assert!(scene_camera_frame_for(&orbit, 800.0, 600.0, RenderOrigin::ZERO).is_none());
+        assert!(scene_camera_eye_world(&orbit).is_none());
     }
 
     #[test]

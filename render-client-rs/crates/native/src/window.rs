@@ -36,10 +36,12 @@ use oncraft_wgpu_renderer::{
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::audio::{AudioOptions, AudioStatus, NativeAudioEngine};
 use crate::benchmark::{
@@ -53,14 +55,14 @@ use crate::debug_ui::{
 };
 use crate::gamepad::GamepadAdapter;
 use crate::input::{
-    actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
-    InputState, Key, PointerButton, RaceInput,
+    actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click, FpsInput,
+    FpsKeyState, InputState, Key, PointerButton, RaceInput,
 };
 use crate::input_map::{key_code_name, InputMapCommand, InputMapStore};
 use crate::model_scene::{LoadedModelScene, LoadedNamedModel};
 use crate::render_loop::{
-    chase_eye_world, chase_frame_for, frame_for, model_instance_frame_for, pbr_frame_for,
-    skinned_frame_for,
+    fps_viewmodel_draws, frame_for, model_instance_frame_for, pbr_frame_for,
+    scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
 };
 
 /// Пауза перед повторным подключением.
@@ -98,6 +100,8 @@ pub struct WindowOptions {
     /// Network render input layout: the same vehicle keys, but for any entity/camera snapshot
     /// served by the network demo. Never assumes race-only snapshot fields.
     pub net_input: bool,
+    /// First-person input layout: WASD, mouse look, jump, fire, reload, reset.
+    pub fps: bool,
     /// Начальные параметры камеры для сравнимых с эталоном кадров.
     pub camera_yaw: Option<f32>,
     pub camera_distance: Option<f32>,
@@ -128,6 +132,7 @@ impl Default for WindowOptions {
             model_camera: ModelCameraMode::Orbit,
             race: false,
             net_input: false,
+            fps: false,
             camera_yaw: None,
             camera_distance: None,
             hidden: false,
@@ -336,6 +341,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         model_camera: args.model_camera,
         race: args.race,
         net_input: args.net_input,
+        fps: args.fps,
         camera_yaw: args.camera_yaw,
         camera_distance: args.camera_distance,
         hidden: args.hidden,
@@ -469,6 +475,11 @@ struct WindowApp {
     gamepad: GamepadAdapter,
     race_last_sent: Option<Instant>,
     race_last_input: RaceInput,
+    fps_last_sent: Option<Instant>,
+    fps_last_input: FpsInput,
+    fps_keys: FpsKeyState,
+    fps_look_dx: f32,
+    fps_look_dy: f32,
     audio: NativeAudioEngine,
     audio_scene: AudioScene,
     /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
@@ -583,6 +594,11 @@ impl WindowApp {
             gamepad,
             race_last_sent: None,
             race_last_input: RaceInput::default(),
+            fps_last_sent: None,
+            fps_last_input: FpsInput::default(),
+            fps_keys: FpsKeyState::default(),
+            fps_look_dx: 0.0,
+            fps_look_dy: 0.0,
             audio,
             audio_scene: AudioScene::new(),
             hud_atlas,
@@ -882,6 +898,68 @@ impl WindowApp {
         }
     }
 
+    /// FPS mode owns keyboard/mouse input and sends `SET_FPS_INPUT`.
+    fn handle_fps_key(&mut self, code: KeyCode, pressed: bool) {
+        let Some(key) = key_from_code(code) else {
+            return;
+        };
+        if self.fps_keys.set_key(key, pressed) {
+            self.send_fps_input(true);
+        }
+    }
+
+    fn handle_fps_fire(&mut self, pressed: bool) {
+        if self.fps_keys.set_fire(pressed) {
+            self.send_fps_input(true);
+        }
+    }
+
+    /// Send the current FPS input. Look deltas are accumulated mouse counts and
+    /// are cleared only after a successful send, so a dropped command does not
+    /// lose a mouse movement.
+    fn send_fps_input(&mut self, force: bool) {
+        if !self.options.fps || self.demo.is_some() || !self.connected() {
+            return;
+        }
+        if !force
+            && self
+                .fps_last_sent
+                .is_some_and(|last| last.elapsed() < RACE_HEARTBEAT)
+        {
+            return;
+        }
+        let input = self
+            .fps_keys
+            .input(f64::from(self.fps_look_dx), -f64::from(self.fps_look_dy));
+        let reset = self.fps_keys.take_reset();
+        let result = self
+            .client
+            .as_mut()
+            .map(|client| client.send_fps_input(&input, reset));
+        match result {
+            Some(Ok(_)) => {
+                self.fps_last_sent = Some(Instant::now());
+                self.fps_last_input = input;
+                self.fps_look_dx = 0.0;
+                self.fps_look_dy = 0.0;
+            }
+            Some(Err(SendError::Io(error))) => {
+                self.last_error = Some(format!("send failed: {error}"));
+                if let Some(client) = self.client.take() {
+                    client.shutdown();
+                }
+            }
+            Some(Err(error)) => eprintln!("fps input rejected: {error}"),
+            None => {}
+        }
+    }
+
+    fn poll_fps_input(&mut self) {
+        if self.options.fps && self.demo.is_none() {
+            self.send_fps_input(false);
+        }
+    }
+
     /// Poll the optional gamepad once per frame. A snapshot change is applied
     /// to the shared resolver immediately; in vehicle modes it also bypasses
     /// the heartbeat so a new button/axis value is not delayed.
@@ -1158,7 +1236,7 @@ impl WindowApp {
         if let Some(state) = &state {
             // CHASE scenes are authored in world metres rather than map units:
             // rebase on the chase eye, not on the space camera focus.
-            if let Some(eye) = chase_eye_world(state) {
+            if let Some(eye) = scene_camera_eye_world(state) {
                 self.floating_origin.update(eye);
             } else {
                 let camera_world = WorldPosition::new(
@@ -1205,7 +1283,7 @@ impl WindowApp {
         view.space_unit_meters = space_unit_meters;
         view.render_origin = self.floating_origin.origin();
         let chase = state.as_ref().and_then(|state| {
-            chase_frame_for(
+            scene_camera_frame_for(
                 state,
                 self.size[0] as f32,
                 self.size[1] as f32,
@@ -1215,7 +1293,12 @@ impl WindowApp {
         if let Some(frame) = chase {
             view = view.with_camera_frame(frame);
         }
-        let pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
+        let mut pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
+        if self.options.fps {
+            if let (Some(pbr), Some(frame)) = (pbr.as_mut(), chase) {
+                pbr.draws.extend(fps_viewmodel_draws(&frame));
+            }
+        }
         let skinned = state
             .as_ref()
             .and_then(|state| skinned_frame_for(state, &view));
@@ -1438,6 +1521,13 @@ impl ApplicationHandler for WindowApp {
                 return;
             }
         };
+        if self.options.fps {
+            if let Err(error) = window.set_cursor_grab(CursorGrabMode::Locked) {
+                eprintln!("fps cursor grab failed: {error}");
+            }
+            window.set_cursor_visible(false);
+            event_loop.listen_device_events(DeviceEvents::Always);
+        }
 
         let size = window.inner_size();
         let width = size.width.max(1);
@@ -1540,6 +1630,21 @@ impl ApplicationHandler for WindowApp {
         self.poll_connection();
     }
 
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if !self.options.fps {
+            return;
+        }
+        if let DeviceEvent::MouseMotion { delta } = event {
+            self.fps_look_dx += delta.0 as f32;
+            self.fps_look_dy += delta.1 as f32;
+        }
+    }
+
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1611,6 +1716,9 @@ impl ApplicationHandler for WindowApp {
                 self.shift = modifiers.state().shift_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
+                if self.options.fps {
+                    return;
+                }
                 let x = position.x as f32;
                 if self.right_dragging {
                     if let Some(last_x) = self.last_cursor_x {
@@ -1621,6 +1729,9 @@ impl ApplicationHandler for WindowApp {
                 self.cursor = (x, position.y as f32);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.options.fps {
+                    return;
+                }
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 50.0,
@@ -1628,6 +1739,12 @@ impl ApplicationHandler for WindowApp {
                 self.zoom(lines);
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if self.options.fps {
+                    if button == MouseButton::Left {
+                        self.handle_fps_fire(state == ElementState::Pressed);
+                    }
+                    return;
+                }
                 match button {
                     // Правая кнопка — орбита камеры, как в LWJGL-эталоне.
                     MouseButton::Right => {
@@ -1649,7 +1766,9 @@ impl ApplicationHandler for WindowApp {
                 }
                 let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if self.vehicle_input_enabled() {
+                    if self.options.fps {
+                        self.handle_fps_key(code, pressed);
+                    } else if self.vehicle_input_enabled() {
                         self.handle_vehicle_key(code, pressed);
                     } else if pressed {
                         self.handle_key(code);
@@ -1672,6 +1791,7 @@ impl ApplicationHandler for WindowApp {
         self.poll_connection();
         self.poll_gamepad();
         self.poll_race_input();
+        self.poll_fps_input();
         self.refresh_debug_data();
         self.debug.tick(event_loop);
         if let Some(window) = &self.window {
@@ -1749,6 +1869,9 @@ fn key_from_code(code: KeyCode) -> Option<Key> {
         KeyCode::KeyT => Some(Key::T),
         KeyCode::KeyJ => Some(Key::J),
         KeyCode::KeyM => Some(Key::M),
+        KeyCode::KeyF => Some(Key::F),
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Key::Shift),
+        KeyCode::ControlLeft | KeyCode::ControlRight => Some(Key::Control),
         KeyCode::Escape => Some(Key::Escape),
         KeyCode::Enter | KeyCode::NumpadEnter => Some(Key::Enter),
         KeyCode::Tab => Some(Key::Tab),

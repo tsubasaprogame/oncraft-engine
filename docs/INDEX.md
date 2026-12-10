@@ -6,7 +6,7 @@
 2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, render, network, ECS/AI и save/replay.
 3. [AGENTS.md](../AGENTS.md) — правила изменений, детерминизм и проверки.
 4. [MODULES.md](MODULES.md) — все Gradle-модули и их назначение.
-5. [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md) — аудит графа, convention-плагины, фазы слияния (100 → 96) и план сокращения модулей.
+5. [MODULE-CONSOLIDATION.md](MODULE-CONSOLIDATION.md) — аудит графа, convention-плагины, фазы слияния и план сокращения модулей.
 6. [AI_CONTEXT.md](../AI_CONTEXT.md) — краткий контекст для AI-агента.
 7. [CI.md](CI.md) — фильтры CI, PR/main-политика и бюджет hosted-runner'ов.
 
@@ -26,6 +26,8 @@
 | [POCKET-WORLDS.md](POCKET-WORLDS.md) | End-to-end repository: world metadata, versioned ECS snapshots, cells, command journal, checksums и CLI demo |
 | [TEMPLATE.md](TEMPLATE.md) | Copyable template: deterministic ECS + seeded pickups, pocket-world save/load, RenderSnapshot, native launcher и smoke |
 | [PATHFINDING.md](PATHFINDING.md) | Grid/hex/graph A*, Dijkstra, flow fields, smoothing, budgets |
+| [NAVMESH.md](NAVMESH.md) | Recast/Detour navmesh: build, path/nearest/ray/random queries, crowd, determinism |
+| [FPS.md](FPS.md) | First-person controller на Jolt `CharacterVirtual`, hitscan, `SET_FPS_INPUT`, first-person camera и viewmodel |
 | [PROCGEN.md](PROCGEN.md) | SplitMix64 streams, seeded collections/tables, weighted rolls, dungeon generator |
 | [BEHAVIOR-TREE.md](BEHAVIOR-TREE.md) | Tick-based behavior trees, blackboard, running/reset/abort, trace |
 | [STEERING.md](STEERING.md) | Seek/arrive/pursue, boids, obstacle avoidance, path following, blending |

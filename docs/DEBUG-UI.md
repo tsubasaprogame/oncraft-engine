@@ -260,7 +260,7 @@ rendered. Turning these features on remains a launch/build option.
   automatic hidden-demo runs unchanged.
 - The benchmark path is not debug-UI aware: do not combine `--debug-ui` with
   `--benchmark-seconds` when collecting comparable numbers.
-- There is no built-in screenshot button. Use the OS capture tool.
+- The debug UI has no screenshot button. For a reproducible frame use the offscreen CLI (`--screenshot <FILE>`); use the OS capture tool only for the inspector itself.
 - The native file dialog is modal for the process; the main render loop pauses
   while the dialog is open.
 - The inspector does not edit scenes or simulation state. The Input Map panel
@@ -275,7 +275,14 @@ rendered. Turning these features on remains a launch/build option.
 
 ## Screenshots
 
-For a reproducible inspector screenshot, run the bundled demo and capture the
+For a reproducible game frame (no window, no OS capture), render it offscreen:
+
+```bat
+render-client-rs\target\release\oncraft-native.exe --screenshot shot.png --backend vulkan --scene target/live-snapshot.json --camera-distance 220 --camera-yaw 2.6
+```
+
+The PNG is written by the renderer itself, so it always matches the frame the
+GPU drew. For the inspector panel itself, run the bundled demo and capture the
 main window with the OS tool:
 
 ```bat

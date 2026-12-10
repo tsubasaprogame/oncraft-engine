@@ -71,6 +71,7 @@ pub enum RenderCommandKind {
     SellMarketItem,
     Refuel,
     SetVehicleInput,
+    SetFpsInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,10 +256,13 @@ pub enum RenderCameraMode {
     #[default]
     Orbit,
     Chase,
+    FirstPerson,
 }
 
 /// Optional per-frame camera. `ORBIT` keeps the existing space behaviour;
 /// `CHASE` follows `target_id` with the supplied lens and offsets.
+/// `FIRST_PERSON` places the eye at `target_id + eye_height` and looks along
+/// `yaw`/`pitch` (radians, positive pitch looks up).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderCamera {
@@ -276,6 +280,14 @@ pub struct RenderCamera {
     pub pitch_offset: f32,
     #[serde(default)]
     pub fov: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eye_position: Option<RenderVector3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eye_height: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -719,6 +731,26 @@ pub struct RenderCommand {
     pub handbrake: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<bool>,
+    /// First-person demo input, additive schema-v1 payload for `SET_FPS_INPUT`.
+    /// Omitted fields keep the previous value; axes are clamped to `-1..1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_z: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crouch: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_yaw_delta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_pitch_delta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reload: Option<bool>,
     #[serde(default = "command_type")]
     pub r#type: RenderMessageType,
 }
@@ -741,6 +773,15 @@ impl RenderCommand {
             brake: None,
             handbrake: None,
             reset: None,
+            move_x: None,
+            move_z: None,
+            jump: None,
+            sprint: None,
+            crouch: None,
+            look_yaw_delta: None,
+            look_pitch_delta: None,
+            fire: None,
+            reload: None,
             r#type: RenderMessageType::Command,
         }
     }

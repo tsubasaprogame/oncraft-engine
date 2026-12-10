@@ -58,6 +58,10 @@ pub enum Key {
     D,
     /// Race reset.
     R,
+    /// FPS sprint / FPS reload.
+    Shift,
+    Control,
+    F,
     /// Цифры 1..=9.
     Digit(u8),
 }
@@ -143,6 +147,111 @@ pub fn vehicle_input_command(
     command.steer = Some(input.steer);
     command.brake = Some(input.brake);
     command.handbrake = Some(input.handbrake);
+    if reset {
+        command.reset = Some(true);
+    }
+    command
+}
+
+/// Continuous first-person input sent to the FPS demo.
+///
+/// `move_x`/`move_z` are in `-1..1`, look deltas are raw mouse counts. The
+/// server owns sensitivity, clamping and the fixed-step simulation.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FpsInput {
+    pub move_x: f64,
+    pub move_z: f64,
+    pub jump: bool,
+    pub sprint: bool,
+    pub crouch: bool,
+    pub fire: bool,
+    pub reload: bool,
+    pub look_yaw_delta: f64,
+    pub look_pitch_delta: f64,
+}
+
+/// Held-key state for FPS mode. R is an edge action handled by the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FpsKeyState {
+    w: bool,
+    s: bool,
+    a: bool,
+    d: bool,
+    space: bool,
+    shift: bool,
+    ctrl: bool,
+    fire: bool,
+    reload: bool,
+    reset: bool,
+}
+
+impl FpsKeyState {
+    /// Update a held key. Returns true when [key] belongs to FPS mode.
+    pub fn set_key(&mut self, key: Key, pressed: bool) -> bool {
+        match key {
+            Key::W => self.w = pressed,
+            Key::S => self.s = pressed,
+            Key::A => self.a = pressed,
+            Key::D => self.d = pressed,
+            Key::Space => self.space = pressed,
+            Key::Shift => self.shift = pressed,
+            Key::Control => self.ctrl = pressed,
+            Key::F => self.reload = pressed,
+            Key::R => {
+                self.reset = pressed;
+                return true;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Update the mouse fire button. Returns true when the value changed.
+    pub fn set_fire(&mut self, fire: bool) -> bool {
+        if self.fire == fire {
+            return false;
+        }
+        self.fire = fire;
+        true
+    }
+
+    pub fn take_reset(&mut self) -> bool {
+        let reset = self.reset;
+        self.reset = false;
+        reset
+    }
+
+    pub fn input(&self, look_yaw_delta: f64, look_pitch_delta: f64) -> FpsInput {
+        FpsInput {
+            move_x: axis(self.d, self.a),
+            move_z: axis(self.w, self.s),
+            jump: self.space,
+            sprint: self.shift,
+            crouch: self.ctrl,
+            fire: self.fire,
+            reload: self.reload,
+            look_yaw_delta,
+            look_pitch_delta,
+        }
+    }
+}
+
+/// Build the additive `SET_FPS_INPUT` command.
+pub fn fps_input_command(
+    command_id: impl Into<String>,
+    input: &FpsInput,
+    reset: bool,
+) -> RenderCommand {
+    let mut command = RenderCommand::new(command_id, RenderCommandKind::SetFpsInput);
+    command.move_x = Some(input.move_x);
+    command.move_z = Some(input.move_z);
+    command.jump = Some(input.jump);
+    command.sprint = Some(input.sprint);
+    command.crouch = Some(input.crouch);
+    command.fire = Some(input.fire);
+    command.reload = Some(input.reload);
+    command.look_yaw_delta = Some(input.look_yaw_delta);
+    command.look_pitch_delta = Some(input.look_pitch_delta);
     if reset {
         command.reset = Some(true);
     }
@@ -1500,6 +1609,74 @@ mod tests {
         );
 
         let heartbeat = vehicle_input_command("1-8", &input, false);
+        let heartbeat_line = oncraft_protocol::encode_command_line(&heartbeat).unwrap();
+        assert!(
+            !heartbeat_line.contains("\"reset\""),
+            "heartbeat must not repeat reset: {heartbeat_line}"
+        );
+    }
+
+    #[test]
+    fn fps_key_state_maps_wasd_and_mouse_look() {
+        let mut keys = FpsKeyState::default();
+        assert!(keys.set_key(Key::W, true));
+        assert!(keys.set_key(Key::D, true));
+        assert!(keys.set_key(Key::Space, true));
+        assert!(keys.set_key(Key::Shift, true));
+        assert!(keys.set_key(Key::Control, true));
+        assert!(keys.set_key(Key::F, true));
+        assert!(keys.set_key(Key::R, true));
+        assert!(keys.set_fire(true));
+        assert!(!keys.set_fire(true), "fire is level-triggered");
+        assert!(
+            !keys.set_key(Key::C, true),
+            "space HUD keys stay outside FPS mode"
+        );
+
+        let input = keys.input(10.0, -5.0);
+        assert_eq!(1.0, input.move_z);
+        assert_eq!(1.0, input.move_x);
+        assert!(input.jump);
+        assert!(input.sprint);
+        assert!(input.crouch);
+        assert!(input.fire);
+        assert!(input.reload);
+        assert_eq!(10.0, input.look_yaw_delta);
+        assert_eq!(-5.0, input.look_pitch_delta);
+        assert!(keys.take_reset());
+        assert!(!keys.take_reset());
+    }
+
+    #[test]
+    fn fps_input_command_serializes_additive_fields() {
+        let input = FpsInput {
+            move_x: 0.5,
+            move_z: 1.0,
+            jump: true,
+            sprint: false,
+            crouch: true,
+            fire: true,
+            reload: false,
+            look_yaw_delta: 12.0,
+            look_pitch_delta: -3.0,
+        };
+        let command = fps_input_command("1-9", &input, true);
+        assert_eq!(
+            oncraft_protocol::RenderCommandKind::SetFpsInput,
+            command.kind
+        );
+        let line = oncraft_protocol::encode_command_line(&command).unwrap();
+        assert!(line.contains(r#""kind":"SET_FPS_INPUT""#), "{line}");
+        assert!(line.contains(r#""moveZ":1.0"#), "{line}");
+        assert!(line.contains(r#""lookYawDelta":12.0"#), "{line}");
+        assert!(line.contains(r#""fire":true"#), "{line}");
+        assert!(line.contains(r#""reset":true"#), "{line}");
+        assert_eq!(
+            command,
+            oncraft_protocol::decode_command_line(&line).unwrap()
+        );
+
+        let heartbeat = fps_input_command("1-10", &input, false);
         let heartbeat_line = oncraft_protocol::encode_command_line(&heartbeat).unwrap();
         assert!(
             !heartbeat_line.contains("\"reset\""),
