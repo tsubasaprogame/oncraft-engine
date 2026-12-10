@@ -77,7 +77,10 @@ wgpu-renderer: RenderGraph
   opt-in путь (`PbrFrame::with_gpu_culling` + `frustum_culling`); шейдер
   повторяет CPU AABB-тест, shadow casters остаются на per-cascade CPU-пути,
   motion vectors временно требуют CPU-путь. По умолчанию CPU-путь байт-совместим.
-- **Интерьеры**: portals/occlusion culling; отдельный набор проходов.
+- **Интерьеры**: portals и Hi-Z occlusion culling. Hi-Z реализован opt-in для
+  vegetation GPU cull (`VegetationSettings::occlusion_culling`): previous-frame
+  depth pyramid, консервативный max-тест, fallback на frustum-only при
+  изменении камеры. Portals — отдельный следующий шаг.
 
 ## 6. Масштаб
 

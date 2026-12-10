@@ -27,6 +27,8 @@ enum Kind {
     VegetationCulling,
     /// Three ordered PBR-culling compute entry points.
     PbrCulling,
+    /// One compute entry point building a single Hi-Z level.
+    HiZBuild,
 }
 
 /// Имя файла, исходник и ожидаемые entry point-ы.
@@ -226,6 +228,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         include_str!("../src/shaders/pbr_culling.wgsl"),
         Kind::PbrCulling,
     ),
+    (
+        // Conservative 2x2 max-depth reduction for the opt-in Hi-Z pyramids.
+        "hiz_build",
+        include_str!("../src/shaders/hiz_build.wgsl"),
+        Kind::HiZBuild,
+    ),
 ];
 
 #[test]
@@ -377,6 +385,21 @@ fn every_shader_has_the_expected_entry_points() {
                         "{name}.wgsl lacks the {expected} compute entry point"
                     );
                 }
+                assert!(
+                    module
+                        .entry_points
+                        .iter()
+                        .all(|entry| entry.stage == naga::ShaderStage::Compute),
+                    "{name}.wgsl must contain only compute entry points"
+                );
+            }
+            Kind::HiZBuild => {
+                assert!(
+                    module.entry_points.iter().any(|entry| {
+                        entry.name == "build_level" && entry.stage == naga::ShaderStage::Compute
+                    }),
+                    "{name}.wgsl lacks the build_level compute entry point"
+                );
                 assert!(
                     module
                         .entry_points

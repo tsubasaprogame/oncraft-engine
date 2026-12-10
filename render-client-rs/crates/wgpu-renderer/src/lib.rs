@@ -18,6 +18,7 @@ pub mod error;
 pub mod fxaa;
 pub mod gpu_timing;
 mod hdr;
+pub mod hiz;
 pub mod ibl;
 pub mod instance_batch;
 pub mod model_asset;
@@ -72,6 +73,12 @@ pub use gpu_timing::{
     REQUIRED_TIMESTAMP_FEATURES, TIMING_RING_SLOTS,
 };
 pub use hdr::HDR_FORMAT;
+pub use hiz::{
+    hiz_mip_for_rect, hiz_occluded_cpu, reduce_max_2x2, HiZBuildUniform, HiZFrameSource, HiZLevel,
+    HiZOcclusionStats, HiZOcclusionUniform, HiZPyramidLayout, HiZSupport, DEFAULT_HIZ_DEPTH_BIAS,
+    HIZ_BUILD_UNIFORM_BYTES, HIZ_BUILD_WORKGROUP, HIZ_OCCLUSION_UNIFORM_BYTES, HIZ_VIEW_EPSILON,
+    MAX_HIZ_DEPTH_BIAS, MAX_HIZ_LEVELS,
+};
 pub use ibl::{
     brdf_approx, cubemap_direction, f32_to_f16_bits, generate_cubemap, sanitize_cubemap_size,
     sh_uniform_rows, CubemapMip, Ibl, IblCubemap, IblEnvironment, IblSettings, IblUniform, Sh9,

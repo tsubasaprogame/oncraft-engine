@@ -7,6 +7,9 @@ This document covers the opt-in GPU timestamp path added to
 acceptance scenes. It does **not** change the default sRGB image, shaders,
 materials or scene content.
 
+See [RENDER-HIZ-OCCLUSION.md](RENDER-HIZ-OCCLUSION.md) for the opt-in Hi-Z
+occlusion cull layered on top of the GPU vegetation path.
+
 ## 1. What is measured
 
 `FrameTimings` now has two GPU fields in addition to `cpu_submit_ms`:

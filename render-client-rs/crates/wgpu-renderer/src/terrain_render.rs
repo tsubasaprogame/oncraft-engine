@@ -2288,6 +2288,7 @@ impl TerrainRenderer {
         color_format: wgpu::TextureFormat,
         hdr_color_format: wgpu::TextureFormat,
         vegetation_gpu_support: VegetationGpuSupport,
+        hiz_layout: Option<&wgpu::BindGroupLayout>,
     ) -> Self {
         let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-terrain-frame-uniform"),
@@ -2419,6 +2420,7 @@ impl TerrainRenderer {
             hdr_color_format,
             &terrain_shadow_bgl,
             vegetation_gpu_support,
+            hiz_layout,
         );
         let water = WaterRenderer::new(device, queue, color_format, hdr_color_format);
 
@@ -2662,6 +2664,7 @@ impl TerrainRenderer {
 
     /// Select chunks, upload new meshes and write the frame uniform. Existing
     /// meshes are reused by `(chunk, lod)` key. Called before encoding.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -2672,6 +2675,7 @@ impl TerrainRenderer {
         scene_color: Option<WaterSceneColor<'_>>,
         shared_shadows: bool,
         view_proj_override: Option<Mat4>,
+        hiz_bind_group: Option<&wgpu::BindGroup>,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
         // Group 2 is always bound. A frame without atmosphere writes the
@@ -2719,6 +2723,7 @@ impl TerrainRenderer {
             &plans,
             elapsed_seconds,
             view_proj_override,
+            hiz_bind_group,
         );
 
         // Water reuses the same camera/light/atmosphere and the selected
