@@ -4009,6 +4009,221 @@ impl<'de> serde::Deserialize<'de> for RenderMessageType {
         deserializer.deserialize_any(GeneratedVisitor)
     }
 }
+impl serde::Serialize for RenderModelInstance {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if !self.id.is_empty() {
+            len += 1;
+        }
+        if !self.model_id.is_empty() {
+            len += 1;
+        }
+        if self.position.is_some() {
+            len += 1;
+        }
+        if self.rotation.is_some() {
+            len += 1;
+        }
+        if self.scale.is_some() {
+            len += 1;
+        }
+        if self.tint.is_some() {
+            len += 1;
+        }
+        if self.emissive.is_some() {
+            len += 1;
+        }
+        if self.layer.is_some() {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderModelInstance", len)?;
+        if !self.id.is_empty() {
+            struct_ser.serialize_field("id", &self.id)?;
+        }
+        if !self.model_id.is_empty() {
+            struct_ser.serialize_field("modelId", &self.model_id)?;
+        }
+        if let Some(v) = self.position.as_ref() {
+            struct_ser.serialize_field("position", v)?;
+        }
+        if let Some(v) = self.rotation.as_ref() {
+            struct_ser.serialize_field("rotation", v)?;
+        }
+        if let Some(v) = self.scale.as_ref() {
+            struct_ser.serialize_field("scale", v)?;
+        }
+        if let Some(v) = self.tint.as_ref() {
+            struct_ser.serialize_field("tint", v)?;
+        }
+        if let Some(v) = self.emissive.as_ref() {
+            struct_ser.serialize_field("emissive", v)?;
+        }
+        if let Some(v) = self.layer.as_ref() {
+            struct_ser.serialize_field("layer", v)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderModelInstance {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "id",
+            "model_id",
+            "modelId",
+            "position",
+            "rotation",
+            "scale",
+            "tint",
+            "emissive",
+            "layer",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            Id,
+            ModelId,
+            Position,
+            Rotation,
+            Scale,
+            Tint,
+            Emissive,
+            Layer,
+            __SkipField__,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "id" => Ok(GeneratedField::Id),
+                            "modelId" | "model_id" => Ok(GeneratedField::ModelId),
+                            "position" => Ok(GeneratedField::Position),
+                            "rotation" => Ok(GeneratedField::Rotation),
+                            "scale" => Ok(GeneratedField::Scale),
+                            "tint" => Ok(GeneratedField::Tint),
+                            "emissive" => Ok(GeneratedField::Emissive),
+                            "layer" => Ok(GeneratedField::Layer),
+                            _ => Ok(GeneratedField::__SkipField__),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = RenderModelInstance;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct oncraft.render.v2.RenderModelInstance")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<RenderModelInstance, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut id__ = None;
+                let mut model_id__ = None;
+                let mut position__ = None;
+                let mut rotation__ = None;
+                let mut scale__ = None;
+                let mut tint__ = None;
+                let mut emissive__ = None;
+                let mut layer__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::Id => {
+                            if id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("id"));
+                            }
+                            id__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::ModelId => {
+                            if model_id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("modelId"));
+                            }
+                            model_id__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::Position => {
+                            if position__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("position"));
+                            }
+                            position__ = map_.next_value()?;
+                        }
+                        GeneratedField::Rotation => {
+                            if rotation__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("rotation"));
+                            }
+                            rotation__ = map_.next_value()?;
+                        }
+                        GeneratedField::Scale => {
+                            if scale__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("scale"));
+                            }
+                            scale__ = map_.next_value()?;
+                        }
+                        GeneratedField::Tint => {
+                            if tint__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("tint"));
+                            }
+                            tint__ = map_.next_value()?;
+                        }
+                        GeneratedField::Emissive => {
+                            if emissive__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("emissive"));
+                            }
+                            emissive__ = map_.next_value()?;
+                        }
+                        GeneratedField::Layer => {
+                            if layer__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("layer"));
+                            }
+                            layer__ = map_.next_value()?;
+                        }
+                        GeneratedField::__SkipField__ => {
+                            let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RenderModelInstance {
+                    id: id__.unwrap_or_default(),
+                    model_id: model_id__.unwrap_or_default(),
+                    position: position__,
+                    rotation: rotation__,
+                    scale: scale__,
+                    tint: tint__,
+                    emissive: emissive__,
+                    layer: layer__,
+                })
+            }
+        }
+        deserializer.deserialize_struct("oncraft.render.v2.RenderModelInstance", FIELDS, GeneratedVisitor)
+    }
+}
 impl serde::Serialize for RenderModuleState {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -6081,6 +6296,9 @@ impl serde::Serialize for RenderSnapshot {
         if !self.skinned_entities.is_empty() {
             len += 1;
         }
+        if !self.model_instances.is_empty() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderSnapshot", len)?;
         if self.schema_version != 0 {
             struct_ser.serialize_field("schemaVersion", &self.schema_version)?;
@@ -6138,6 +6356,9 @@ impl serde::Serialize for RenderSnapshot {
         if !self.skinned_entities.is_empty() {
             struct_ser.serialize_field("skinnedEntities", &self.skinned_entities)?;
         }
+        if !self.model_instances.is_empty() {
+            struct_ser.serialize_field("modelInstances", &self.model_instances)?;
+        }
         struct_ser.end()
     }
 }
@@ -6171,6 +6392,8 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
             "spaceUnit",
             "skinned_entities",
             "skinnedEntities",
+            "model_instances",
+            "modelInstances",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -6191,6 +6414,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
             RenderOrigin,
             SpaceUnit,
             SkinnedEntities,
+            ModelInstances,
             __SkipField__,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
@@ -6229,6 +6453,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                             "renderOrigin" | "render_origin" => Ok(GeneratedField::RenderOrigin),
                             "spaceUnit" | "space_unit" => Ok(GeneratedField::SpaceUnit),
                             "skinnedEntities" | "skinned_entities" => Ok(GeneratedField::SkinnedEntities),
+                            "modelInstances" | "model_instances" => Ok(GeneratedField::ModelInstances),
                             _ => Ok(GeneratedField::__SkipField__),
                         }
                     }
@@ -6264,6 +6489,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                 let mut render_origin__ = None;
                 let mut space_unit__ = None;
                 let mut skinned_entities__ = None;
+                let mut model_instances__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::SchemaVersion => {
@@ -6370,6 +6596,12 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                             }
                             skinned_entities__ = Some(map_.next_value()?);
                         }
+                        GeneratedField::ModelInstances => {
+                            if model_instances__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("modelInstances"));
+                            }
+                            model_instances__ = Some(map_.next_value()?);
+                        }
                         GeneratedField::__SkipField__ => {
                             let _ = map_.next_value::<serde::de::IgnoredAny>()?;
                         }
@@ -6392,6 +6624,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                     render_origin: render_origin__,
                     space_unit: space_unit__,
                     skinned_entities: skinned_entities__.unwrap_or_default(),
+                    model_instances: model_instances__.unwrap_or_default(),
                 })
             }
         }

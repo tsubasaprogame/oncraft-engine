@@ -498,6 +498,7 @@ mod tests {
             bodies: 3,
             entities: 4,
             skinned_entities: 5,
+            model_instances: 6,
             camera: Some(oncraft_protocol::RenderCameraMode::Chase),
             player: None,
         };

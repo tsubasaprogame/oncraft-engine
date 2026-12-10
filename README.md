@@ -207,7 +207,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Anti-aliasing | FXAA and camera-only TAA with history, neighborhood clamp and reset rules |
 | Motion | Opt-in depth prepass and per-object PBR + skinned motion vectors feeding TAA |
 | Generic entities | Additive `RenderEntity` BOX/SPHERE/CAPSULE channel with ORBIT/CHASE camera for non-space scenes |
-| Imported models | `--model-scene <JSON|OCPK>` static glTF scene: validated TRS hierarchy, one-shot GPU upload, RGBA8 base-colour textures and orbit/front framing; no skinning or animation runtime yet |
+| Imported models | `--model-scene <JSON|OCPK>` static glTF scene, plus `--model <id>=<path>` assets driven by the additive `RenderSnapshot.modelInstances` channel: one GPU upload per model, grouping by `modelId`, tint/emissive, per-instance transforms; no skinning, animation or LOD yet |
 | World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
 | Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
 | Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers; one-shot or persistent `--session` protocol |

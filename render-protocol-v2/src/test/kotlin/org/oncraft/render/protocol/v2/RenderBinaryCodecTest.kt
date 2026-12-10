@@ -39,6 +39,9 @@ class RenderBinaryCodecTest {
     private fun skinnedSnapshot(): RenderSnapshot =
         assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture("skinned-snapshot-v1.json")))
 
+    private fun modelInstanceSnapshot(): RenderSnapshot =
+        assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture("model-instances-snapshot-v1.json")))
+
     private fun roundTrip(snapshot: RenderSnapshot): RenderSnapshot {
         val frame = RenderBinaryFrame.encode(RenderBinaryCodec.snapshotEnvelope(snapshot).toByteArray())
         val envelope = RenderBinaryCodec.decodeEnvelopeFrame(frame)
@@ -317,6 +320,33 @@ class RenderBinaryCodecTest {
         assertEquals(0.35f, capsule.metallic)
         assertEquals(0.25f, capsule.roughness)
         assertEquals(0.5, capsule.palette[29])
+    }
+
+    @Test
+    fun `model instances round trip through binary v2`() {
+        val original = modelInstanceSnapshot()
+        assertEquals(3, original.modelInstances.size)
+
+        val decoded = roundTrip(original)
+
+        assertEquals(original.modelInstances, decoded.modelInstances)
+        assertEquals("ship", decoded.modelInstances[0].modelId)
+        assertEquals("station", decoded.modelInstances[2].modelId)
+        assertEquals("ships", decoded.modelInstances[0].layer)
+        assertEquals(0.8f, decoded.modelInstances[0].tint?.r)
+        assertEquals(0.2f, decoded.modelInstances[1].emissive?.g)
+        assertEquals(2.0, decoded.modelInstances[2].scale.x)
+    }
+
+    @Test
+    fun `empty model instance channel stays absent in binary v2`() {
+        val original = snapshot()
+        assertTrue(original.modelInstances.isEmpty())
+
+        val decoded = roundTrip(original)
+
+        assertTrue(decoded.modelInstances.isEmpty())
+        assertTrue(decoded.skinnedEntities.isEmpty())
     }
 
     @Test

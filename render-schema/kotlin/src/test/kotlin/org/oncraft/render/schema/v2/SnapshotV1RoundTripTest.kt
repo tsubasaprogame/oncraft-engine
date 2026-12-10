@@ -154,6 +154,39 @@ class SnapshotV1RoundTripTest {
     }
 
     @Test
+    fun `model instances parse and round trip with generated types`() {
+        val snapshot = RenderSnapshot.newBuilder()
+            .also { JsonFormat.parser().ignoringUnknownFields().merge(fixture("model-instances-snapshot-v1.json"), it) }
+            .build()
+
+        assertEquals(3, snapshot.modelInstancesCount)
+        val first = snapshot.getModelInstances(0)
+        assertEquals("ship-a", first.id)
+        assertEquals("ship", first.modelId)
+        assertEquals(-3.0, first.position.x)
+        assertEquals(0.35, first.rotation.y)
+        assertEquals(1.0, first.scale.x)
+        assertEquals(0.8f, first.tint.r)
+        assertEquals("ships", first.layer)
+        assertFalse(first.hasEmissive())
+
+        val second = snapshot.getModelInstances(1)
+        assertFalse(second.hasTint())
+        assertEquals(0.2f, second.emissive.g)
+
+        val station = snapshot.getModelInstances(2)
+        assertEquals("station", station.modelId)
+        assertEquals(2.0, station.scale.x)
+        assertEquals("stations", station.layer)
+
+        val printed = JsonFormat.printer().print(snapshot)
+        val reparsed = RenderSnapshot.newBuilder()
+            .also { JsonFormat.parser().ignoringUnknownFields().merge(printed, it) }
+            .build()
+        assertEquals(snapshot.modelInstancesList, reparsed.modelInstancesList)
+    }
+
+    @Test
     fun `unknown json fields are ignored like v1`() {
         val withFutureField = fixture().replaceFirst("{", """{"futureField":123,""")
         val snapshot = RenderSnapshot.newBuilder()

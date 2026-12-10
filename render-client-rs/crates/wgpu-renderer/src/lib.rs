@@ -95,8 +95,9 @@ pub use model_asset::{
     ModelAsset, TextureAsset, SKY_TEXTURE_FILES,
 };
 pub use model_scene::{
-    ModelDraw, ModelFilter, ModelMaterial, ModelMesh, ModelScene, ModelSceneError, ModelSceneStats,
-    ModelTexture, ModelWrap, MAX_MODEL_DRAWS, MAX_MODEL_INDICES, MAX_MODEL_VERTICES,
+    ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelInstanceStats,
+    ModelMaterial, ModelMesh, ModelScene, ModelSceneError, ModelSceneStats, ModelTexture,
+    ModelWrap, MAX_MODEL_DRAWS, MAX_MODEL_INDICES, MAX_MODEL_INSTANCES, MAX_MODEL_VERTICES,
 };
 pub use overlay::{
     build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,

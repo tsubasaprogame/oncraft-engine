@@ -23,9 +23,9 @@ use oncraft_protocol::{
     RenderSkinnedEntity, RenderSkinnedMeshKind,
 };
 use oncraft_wgpu_renderer::{
-    bar_mesh, capsule_mesh, DirectionalLight, Material, PbrDraw, PbrFrame, PbrMesh, SkinnedDraw,
-    SkinnedFrame, SkinnedMesh, SkinnedMeshHandle, BAR_MESH_JOINTS, CAPSULE_MESH_JOINTS,
-    MAX_SKIN_JOINTS,
+    bar_mesh, capsule_mesh, srgb_to_linear_channel, DirectionalLight, Material, ModelInstanceDraw,
+    ModelInstanceFrame, PbrDraw, PbrFrame, PbrMesh, SkinnedDraw, SkinnedFrame, SkinnedMesh,
+    SkinnedMeshHandle, BAR_MESH_JOINTS, CAPSULE_MESH_JOINTS, MAX_SKIN_JOINTS,
 };
 
 /// Визуальные корабли из авторитетного состояния.
@@ -422,6 +422,83 @@ pub fn skinned_frame_for(state: &SnapshotState, view: &ViewDescription) -> Optio
     ))
 }
 
+/// Build the dynamic model-instance frame for a snapshot.
+///
+/// Transforms use the same world-metre / Euler-YXZ / scale convention as
+/// `RenderEntity`: the render origin is subtracted in `f64`, then the matrix is
+/// pre-translated into the shared camera frame. `RenderColor.tint` is sRGB and
+/// is converted to linear before it multiplies the model material; `emissive`
+/// is additive linear RGB. Invalid transforms are logged per instance and
+/// skipped. Unknown model ids are left for the renderer, which logs once per
+/// id and skips those instances without failing the frame.
+pub fn model_instance_frame_for(
+    state: &SnapshotState,
+    view: &ViewDescription,
+) -> Option<ModelInstanceFrame> {
+    if state.snapshot.model_instances.is_empty() {
+        return None;
+    }
+    let frame = camera_frame_for_view(view)?;
+    let mut instances = Vec::with_capacity(state.snapshot.model_instances.len());
+    for instance in &state.snapshot.model_instances {
+        if !instance.position.x.is_finite()
+            || !instance.position.y.is_finite()
+            || !instance.position.z.is_finite()
+            || !instance.rotation.x.is_finite()
+            || !instance.rotation.y.is_finite()
+            || !instance.rotation.z.is_finite()
+            || !instance.scale.x.is_finite()
+            || !instance.scale.y.is_finite()
+            || !instance.scale.z.is_finite()
+        {
+            eprintln!(
+                "model instance '{}' skipped: transform contains a non-finite value",
+                instance.id
+            );
+            continue;
+        }
+        let rotation = Quat::from_euler(
+            EulerRot::YXZ,
+            instance.rotation.y as f32,
+            instance.rotation.x as f32,
+            instance.rotation.z as f32,
+        );
+        let scale = Vec3::new(
+            instance.scale.x as f32,
+            instance.scale.y as f32,
+            instance.scale.z as f32,
+        );
+        let relative_translation = Vec3::new(
+            (instance.position.x - frame.render_origin.x) as f32,
+            (instance.position.y - frame.render_origin.y) as f32,
+            (instance.position.z - frame.render_origin.z) as f32,
+        );
+        let world_model =
+            Mat4::from_scale_rotation_translation(scale, rotation, relative_translation);
+        let mut draw = ModelInstanceDraw::new(
+            instance.id.clone(),
+            instance.model_id.clone(),
+            frame.render_model(world_model),
+        );
+        if let Some(tint) = instance.tint {
+            draw.tint = [
+                srgb_to_linear_channel(tint.r),
+                srgb_to_linear_channel(tint.g),
+                srgb_to_linear_channel(tint.b),
+                tint.a,
+            ];
+        }
+        if let Some(emissive) = instance.emissive {
+            draw.emissive = [emissive.r, emissive.g, emissive.b];
+        }
+        instances.push(draw);
+    }
+    if instances.is_empty() {
+        return None;
+    }
+    Some(ModelInstanceFrame::with_instances(instances))
+}
+
 /// Камера, сфокусированная на корабле игрока.
 ///
 /// Если игрока в снапшоте нет, камера остаётся в начале координат: пустой
@@ -463,8 +540,8 @@ mod tests {
     use super::*;
     use oncraft_protocol::{
         decode_frame, decode_server_line, payload_from_envelope, EnvelopePayload, RenderColor,
-        RenderJumpPoint, RenderMessageType, RenderPoint, RenderServerMessage, RenderSnapshot,
-        RenderVector3, RenderWorldPhase, RENDER_SCHEMA_VERSION,
+        RenderJumpPoint, RenderMessageType, RenderModelInstance, RenderPoint, RenderServerMessage,
+        RenderSnapshot, RenderVector3, RenderWorldPhase, RENDER_SCHEMA_VERSION,
     };
     use oncraft_wgpu_renderer::{capsule_mesh, PbrMesh, CAPSULE_MESH_JOINTS};
     use std::path::PathBuf;
@@ -676,6 +753,7 @@ mod tests {
                 fov: None,
             }),
             skinned_entities: Vec::new(),
+            model_instances: Vec::new(),
         };
         SnapshotState::from_full(snapshot)
     }
@@ -1030,5 +1108,115 @@ mod tests {
         let matrices = palette_from_flat_doubles(&identity_palette()).expect("identity palette");
         assert_eq!(2, matrices.len());
         assert_eq!(Mat4::IDENTITY, matrices[0]);
+    }
+
+    fn model_instance_state(instances: Vec<RenderModelInstance>) -> SnapshotState {
+        let mut state = entity_snapshot(RenderCameraMode::Chase);
+        state.snapshot.model_instances = instances;
+        state
+    }
+
+    #[test]
+    fn model_instances_use_the_entity_transform_convention() {
+        let origin = RenderOrigin::new(16_000.0, 0.0, 0.0).unwrap();
+        let state = model_instance_state(vec![RenderModelInstance {
+            id: "ship-1".to_string(),
+            model_id: "frigate".to_string(),
+            position: RenderVector3 {
+                x: 16_003.0,
+                y: 1.0,
+                z: -7.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: std::f64::consts::FRAC_PI_2,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 2.0,
+                y: 2.0,
+                z: 2.0,
+            },
+            tint: Some(RenderColor {
+                r: 0.5,
+                g: 0.25,
+                b: 1.0,
+                a: 0.75,
+            }),
+            emissive: Some(RenderColor {
+                r: 0.1,
+                g: 0.2,
+                b: 0.3,
+                a: 1.0,
+            }),
+            layer: Some("ships".to_string()),
+        }]);
+        // Keep the snapshot camera target present.
+        let frame = chase_frame_for(&state, 1280.0, 720.0, origin).expect("chase");
+        let view = view_with(frame, 1280.0, 720.0);
+        let used = camera_frame_for_view(&view).expect("camera frame");
+        let instances = model_instance_frame_for(&state, &view).expect("instance frame");
+        assert_eq!(1, instances.instances.len());
+        let draw = &instances.instances[0];
+        assert_eq!("ship-1", draw.id);
+        assert_eq!("frigate", draw.model_id);
+
+        let relative = Vec3::new(
+            (16_003.0 - used.render_origin.x) as f32,
+            (1.0 - used.render_origin.y) as f32,
+            (-7.0 - used.render_origin.z) as f32,
+        );
+        let expected = used.render_model(Mat4::from_scale_rotation_translation(
+            Vec3::splat(2.0),
+            Quat::from_euler(EulerRot::YXZ, std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+            relative,
+        ));
+        assert!(
+            (draw.model.w_axis.truncate() - expected.w_axis.truncate()).length() < 1e-4,
+            "{:?} != {:?}",
+            draw.model.w_axis,
+            expected.w_axis
+        );
+        assert!((draw.tint[0] - srgb_to_linear_channel(0.5)).abs() < 1e-6);
+        assert!((draw.tint[1] - srgb_to_linear_channel(0.25)).abs() < 1e-6);
+        assert_eq!(0.75, draw.tint[3]);
+        assert_eq!([0.1, 0.2, 0.3], draw.emissive);
+
+        // An absent channel keeps the legacy frame path.
+        let empty = model_instance_state(Vec::new());
+        assert!(model_instance_frame_for(&empty, &view).is_none());
+    }
+
+    #[test]
+    fn non_finite_model_instances_are_skipped_without_failing_the_frame() {
+        let mut state = model_instance_state(vec![RenderModelInstance {
+            id: "bad".to_string(),
+            model_id: "rock".to_string(),
+            position: RenderVector3 {
+                x: f64::NAN,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3::default(),
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+            tint: None,
+            emissive: None,
+            layer: None,
+        }]);
+        let frame = chase_frame_for(&state, 800.0, 600.0, RenderOrigin::ZERO).expect("chase");
+        let view = view_with(frame, 800.0, 600.0);
+        assert!(model_instance_frame_for(&state, &view).is_none());
+
+        let mut good = state.snapshot.model_instances[0].clone();
+        good.id = "good".to_string();
+        good.position.x = 1.0;
+        state.snapshot.model_instances.push(good);
+        let instances = model_instance_frame_for(&state, &view).expect("one valid instance");
+        assert_eq!(1, instances.instances.len());
+        assert_eq!("good", instances.instances[0].id);
     }
 }

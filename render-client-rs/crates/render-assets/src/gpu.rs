@@ -794,16 +794,17 @@ fn padded_size(len: usize) -> Result<u64, GpuResidencyError> {
 }
 
 #[cfg(test)]
+#[allow(clippy::duplicate_mod)]
+#[path = "../tests/support/ktx2_builder.rs"]
+mod fixture;
+
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use oncraft_asset::AssetPack;
 
     use super::*;
-
-    #[allow(clippy::duplicate_mod)]
-    #[path = "../../../tests/support/ktx2_builder.rs"]
-    mod fixture;
 
     fn fixture_path() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))

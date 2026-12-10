@@ -40,7 +40,10 @@ use crate::hiz::{
 };
 use crate::instance_batch;
 use crate::model_asset;
-use crate::model_scene::{ModelScene, ModelSceneError, ModelSceneRenderer, ModelSceneStats};
+use crate::model_scene::{
+    ModelInstanceFrame, ModelInstanceStats, ModelScene, ModelSceneError, ModelSceneRenderer,
+    ModelSceneStats,
+};
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
 use crate::particles::{ParticleFrame, ParticleRenderer};
 use crate::pbr::{PbrFrame, PbrGpuCullingStats, PbrGpuSupport, PbrGpuVisible, PbrRenderer};
@@ -891,6 +894,45 @@ impl WgpuRenderer {
         scene: Option<&ModelScene>,
     ) -> Result<ModelSceneStats, ModelSceneError> {
         self.model_scene.set_scene(&self.device, &self.queue, scene)
+    }
+
+    /// Validate and upload one named model once. The id is used by snapshot
+    /// `modelInstances`; a duplicate id is rejected. Geometry, textures and
+    /// material bind groups are cached until [`Self::clear_model_assets`].
+    pub fn register_model_asset(
+        &mut self,
+        id: &str,
+        scene: &ModelScene,
+    ) -> Result<ModelSceneStats, ModelSceneError> {
+        self.model_scene
+            .register_model(&self.device, &self.queue, id, scene)
+    }
+
+    /// Drop every named model and dynamic instance buffer. The static
+    /// `set_model_scene` path is untouched.
+    pub fn clear_model_assets(&mut self) {
+        self.model_scene.clear_registered_models();
+    }
+
+    /// Number of named models currently registered for dynamic instances.
+    pub fn registered_model_count(&self) -> u32 {
+        self.model_scene.registered_model_count()
+    }
+
+    /// Upload this frame's dynamic instances. Only the instance buffer is
+    /// rewritten; registered geometry/textures stay on the GPU. Unknown model
+    /// ids are skipped with one log per id.
+    pub fn set_model_instances(
+        &mut self,
+        frame: Option<&ModelInstanceFrame>,
+    ) -> ModelInstanceStats {
+        self.model_scene
+            .set_instances(&self.device, &self.queue, frame)
+    }
+
+    /// Counters for the last dynamic instance frame; all zero when none was set.
+    pub fn model_instance_stats(&self) -> ModelInstanceStats {
+        self.model_scene.instance_stats()
     }
 
     /// Counters for the loaded static scene; all zero when no scene is set.

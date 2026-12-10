@@ -387,6 +387,60 @@ fn skinned_entities_round_trip_and_stay_additive() {
 }
 
 #[test]
+fn model_instances_round_trip_and_stay_additive() {
+    let line = fixture("model-instances-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(&line).unwrap() else {
+        panic!("model-instance fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(1, snapshot.schema_version);
+    assert_eq!(3, snapshot.model_instances.len());
+    let ship = &snapshot.model_instances[0];
+    assert_eq!("ship-a", ship.id);
+    assert_eq!("ship", ship.model_id);
+    assert_eq!(-3.0, ship.position.x);
+    assert_eq!(0.35, ship.rotation.y);
+    assert_eq!(1.0, ship.scale.x);
+    assert_eq!(0.8, ship.tint.expect("tint").r);
+    assert_eq!(Some("ships"), ship.layer.as_deref());
+    assert!(ship.emissive.is_none());
+    assert_eq!("station", snapshot.model_instances[2].model_id);
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""modelInstances""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded model-instance fixture must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // An empty channel is omitted, so old snapshots stay byte-compatible.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.model_instances.is_empty());
+    let plain_json = serde_json::to_string(&plain).unwrap();
+    assert!(!plain_json.contains("modelInstances"), "{plain_json}");
+
+    // A minimal instance relies on the documented defaults.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "modelInstances":[{"id":"m1","modelId":"rock","futureField":42}]
+    }"#;
+    let RenderServerMessage::Snapshot(minimal) = decode_server_line(minimal).unwrap() else {
+        panic!("minimal model-instance snapshot must decode");
+    };
+    let instance = &minimal.model_instances[0];
+    assert_eq!(
+        oncraft_protocol::RenderVector3::default(),
+        instance.position
+    );
+    assert_eq!(1.0, instance.scale.x);
+    assert!(instance.tint.is_none());
+}
+
+#[test]
 fn malformed_json_is_rejected() {
     let error = decode_server_line("{ not json").unwrap_err();
     assert!(matches!(error, ProtocolError::MalformedJson(_)));

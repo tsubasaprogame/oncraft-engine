@@ -7,8 +7,8 @@
 use glam::{Mat4, Vec3};
 use oncraft_client_core::{CameraView, PreparedFrame, ViewDescription};
 use oncraft_wgpu_renderer::{
-    ModelDraw, ModelFilter, ModelMaterial, ModelMesh, ModelScene, ModelSceneError, ModelTexture,
-    ModelWrap, RendererOptions, Vertex, WgpuRenderer,
+    ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelMaterial, ModelMesh,
+    ModelScene, ModelSceneError, ModelTexture, ModelWrap, RendererOptions, Vertex, WgpuRenderer,
 };
 
 fn view(width: u32, height: u32) -> ViewDescription {
@@ -97,6 +97,67 @@ fn noop_model_scene_uploads_and_draws_static_geometry() {
         .set_model_scene(None)
         .expect("clearing a scene is infallible");
     assert_eq!(0, renderer.model_scene_draw_count());
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
+        .expect("legacy frame still encodes");
+}
+
+#[test]
+fn noop_dynamic_models_upload_once_and_report_draws() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let scene = scene_with_texture();
+
+    let ship = renderer
+        .register_model_asset("ship", &scene)
+        .expect("ship uploads on NOOP");
+    assert_eq!(2, ship.draws);
+    let station = renderer
+        .register_model_asset("station", &scene)
+        .expect("station uploads on NOOP");
+    assert_eq!(2, station.draws);
+    assert_eq!(2, renderer.registered_model_count());
+    assert!(matches!(
+        renderer.register_model_asset("ship", &scene),
+        Err(ModelSceneError::DuplicateModelId(_))
+    ));
+
+    let frame = ModelInstanceFrame::with_instances(vec![
+        ModelInstanceDraw::new("ship-a", "ship", Mat4::IDENTITY),
+        ModelInstanceDraw::new(
+            "ship-b",
+            "ship",
+            Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0)),
+        ),
+        ModelInstanceDraw::new(
+            "station-a",
+            "station",
+            Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
+        ),
+        ModelInstanceDraw::new("ghost", "missing", Mat4::IDENTITY),
+    ]);
+    let stats = renderer.set_model_instances(Some(&frame));
+    assert_eq!(2, stats.registered_models);
+    assert_eq!(3, stats.instances);
+    assert_eq!(4, stats.draw_calls, "two draws per model");
+    assert_eq!(6, stats.instance_draws);
+    assert_eq!(6, stats.triangles);
+    assert_eq!(1, stats.skipped_unknown_models);
+    assert_eq!(4, renderer.model_scene_draw_count());
+
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
+        .expect("dynamic models encode inside the PBR node");
+    assert_eq!(4, renderer.model_scene_draw_count());
+    assert_eq!(3, renderer.model_instance_stats().instances);
+
+    // Clearing the frame removes only dynamic draws; registered models stay.
+    renderer.set_model_instances(None);
+    assert_eq!(0, renderer.model_scene_draw_count());
+    assert_eq!(2, renderer.registered_model_count());
+
+    renderer.clear_model_assets();
+    assert_eq!(0, renderer.registered_model_count());
     renderer
         .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
         .expect("legacy frame still encodes");

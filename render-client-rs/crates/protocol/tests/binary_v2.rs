@@ -333,6 +333,38 @@ fn skinned_bar_and_capsule_match_between_json_and_binary() {
 }
 
 #[test]
+fn model_instances_match_between_json_and_binary() {
+    let json_line = fixture_text("model-instances-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(from_json) = decode_server_line(&json_line).unwrap() else {
+        panic!("model-instance JSON fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(3, from_json.model_instances.len());
+    assert_eq!("ship", from_json.model_instances[0].model_id);
+    assert_eq!("station", from_json.model_instances[2].model_id);
+    assert_eq!(Some("ships"), from_json.model_instances[0].layer.as_deref());
+    assert!(from_json.model_instances[0].tint.is_some());
+    assert!(from_json.model_instances[1].emissive.is_some());
+
+    let envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(from_json.clone())).unwrap();
+    let restored = snapshot_from(&envelope);
+    assert_eq!(from_json.model_instances, restored.model_instances);
+    // Generic entities/camera are still JSON-v1 only; the model-instance
+    // channel is expected to survive binary v2.
+    assert!(restored.entities.is_empty());
+    assert!(restored.camera.is_none());
+
+    // An empty channel stays absent, so old v2 payloads re-encode identically.
+    let bytes = std::fs::read(fixture("envelope-v2.bin")).unwrap();
+    let old = decode_frame(&bytes).unwrap();
+    let old_snapshot = snapshot_from(&old);
+    assert!(old_snapshot.model_instances.is_empty());
+    let reencoded =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(old_snapshot)).unwrap();
+    assert_eq!(bytes, encode_envelope_frame(&reencoded).unwrap());
+}
+
+#[test]
 fn old_v2_payload_without_skinned_field_reencodes_byte_identically() {
     let bytes = std::fs::read(fixture("envelope-v2.bin")).unwrap();
     let envelope = decode_frame(&bytes).unwrap();

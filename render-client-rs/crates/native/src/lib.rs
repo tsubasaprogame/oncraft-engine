@@ -37,7 +37,11 @@ pub use input::{
     InputState, Key, PointerButton, PICK_RADIUS_PX,
 };
 pub use model_scene::{
-    load_model_scene, LoadedModelScene, ModelSceneBounds, ModelSceneLoadError, ModelSceneSummary,
-    SceneSource, SCENE_ENTRY_ID,
+    load_model_scene, load_named_models, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
+    ModelSceneLoadError, ModelSceneSummary, NamedModelSpec, SceneSource, MAX_MODEL_ID_LEN,
+    SCENE_ENTRY_ID,
 };
-pub use render_loop::{camera_following_player, frame_for, visual_bodies, visual_ships};
+pub use render_loop::{
+    camera_following_player, frame_for, model_instance_frame_for, visual_bodies, visual_entities,
+    visual_ships,
+};

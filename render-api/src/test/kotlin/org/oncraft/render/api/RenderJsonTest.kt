@@ -826,4 +826,88 @@ class RenderJsonTest {
         assertEquals(0.5f, minimal.skinnedEntities.single().roughness)
         assertEquals(emptyList(), minimal.skinnedEntities.single().palette)
     }
+
+    @Test
+    fun `model instances survive schema one json round trip`() {
+        val ship = RenderModelInstance(
+            id = "ship-1",
+            modelId = "frigate",
+            position = RenderVector3(16_000.0015, 2.5, -80.0),
+            rotation = RenderVector3(0.0, 0.5, 0.0),
+            scale = RenderVector3(1.0, 1.0, 1.0),
+            tint = RenderColor(0.8f, 0.4f, 0.2f, 1f),
+            emissive = RenderColor(0.1f, 0.2f, 0.3f, 1f),
+            layer = "ships",
+        )
+        val asteroid = RenderModelInstance(
+            id = "asteroid-1",
+            modelId = "rock",
+            position = RenderVector3(-4.0, 0.0, 7.5),
+            rotation = RenderVector3(0.1, -0.2, 0.3),
+            scale = RenderVector3(2.0, 1.5, 2.0),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 30,
+            tick = 900,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            modelInstances = listOf(ship, asteroid),
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        val restored = RenderJson.decodeServerMessage(encoded)
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertTrue(encoded.contains("\"modelInstances\""))
+        assertTrue(encoded.contains("\"modelId\":\"frigate\""))
+        assertEquals(16_000.0015, restored.modelInstances[0].position.x)
+        assertEquals(RenderColor(0.8f, 0.4f, 0.2f, 1f), restored.modelInstances[0].tint)
+        assertEquals("ships", restored.modelInstances[0].layer)
+        assertEquals(null, restored.modelInstances[1].tint)
+        assertEquals(null, restored.modelInstances[1].emissive)
+        assertEquals(RenderVector3(2.0, 1.5, 2.0), restored.modelInstances[1].scale)
+    }
+
+    @Test
+    fun `model instances are an additive schema one field`() {
+        val plain = RenderSnapshot(
+            sequence = 31,
+            tick = 0,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+        )
+        val encoded = RenderJson.encode(plain)
+        assertTrue(!encoded.contains("\"modelInstances\""))
+
+        val legacy = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+                 "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[]}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(emptyList(), legacy.modelInstances)
+
+        val minimal = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":2,"tick":0,
+                 "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+                 "modelInstances":[{"id":"m1","modelId":"rock","futureField":42}]}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(minimal)
+        val instance = minimal.modelInstances.single()
+        assertEquals("rock", instance.modelId)
+        assertEquals(RenderVector3(), instance.position)
+        assertEquals(RenderVector3(), instance.rotation)
+        assertEquals(RenderVector3(1.0, 1.0, 1.0), instance.scale)
+        assertEquals(null, instance.tint)
+        assertEquals(null, instance.emissive)
+        assertEquals(null, instance.layer)
+    }
 }

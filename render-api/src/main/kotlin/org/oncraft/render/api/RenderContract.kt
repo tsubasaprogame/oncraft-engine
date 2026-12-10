@@ -94,6 +94,40 @@ data class RenderEntity(
     val layer: String? = null,
 )
 
+/**
+ * Один динамический экземпляр именованного импортированного модели.
+ *
+ * Контракт аддитивный, schema v1: канал `modelInstances` не сериализуется,
+ * когда список пуст, поэтому старые снапшоты остаются байт-в-байт прежними.
+ *
+ * Единицы и поворот совпадают с [RenderEntity]:
+ * - `position` — мировые метры (`Double`, f64), ось `y` вверх; клиент вычитает
+ *   `renderOrigin` до перевода в `f32`;
+ * - `rotation` — углы Эйлера в радианах, порядок YXZ (`rotation.y`, затем
+ *   `rotation.x`, затем `rotation.z`), как у [RenderEntity];
+ * - `scale` — множитель к локальным размерам модели.
+ *
+ * `tint` умножает базовый цвет материала модели (sRGB, `null` — белый),
+ * `emissive` добавляется к эмиссии материала (`null` — без добавки). `layer`
+ * — непрозрачный тег для игрового кода; рендер его не интерпретирует.
+ * `modelId` ссылается на именованный ассет, зарегистрированный клиентом
+ * (`--model <id>=<path>`); неизвестный id пропускается с однократным логом.
+ */
+data class RenderModelInstance(
+    val id: String,
+    val modelId: String,
+    val position: RenderVector3 = RenderVector3(),
+    val rotation: RenderVector3 = RenderVector3(),
+    val scale: RenderVector3 = RenderVector3(1.0, 1.0, 1.0),
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val tint: RenderColor? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val emissive: RenderColor? = null,
+    /** Необязательный слой/тег для игрового кода; рендер его не интерпретирует. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val layer: String? = null,
+)
+
 /** Примитив для GPU-скиннинга: двухкостный `BAR` или двухкостный `CAPSULE`. */
 enum class RenderSkinnedMeshKind { BAR, CAPSULE }
 
@@ -417,6 +451,14 @@ data class RenderSnapshot(
      */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val skinnedEntities: List<RenderSkinnedEntity> = emptyList(),
+    /**
+     * Динамические экземпляры именованных импортированных моделей.
+     * Аддитивное поле schema v1: пустой список не сериализуется, поэтому
+     * старые снапшоты остаются байт-в-байт прежними. Binary schema v2
+     * передаёт тот же канал полем `modelInstances` (103).
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val modelInstances: List<RenderModelInstance> = emptyList(),
 ) : RenderServerMessage
 
 data class RenderCommand(

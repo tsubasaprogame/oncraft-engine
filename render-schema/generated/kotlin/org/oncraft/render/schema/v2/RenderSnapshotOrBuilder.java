@@ -301,4 +301,53 @@ public interface RenderSnapshotOrBuilder extends
    */
   org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder getSkinnedEntitiesOrBuilder(
       int index);
+
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  java.util.List<org.oncraft.render.schema.v2.RenderModelInstance> 
+      getModelInstancesList();
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  org.oncraft.render.schema.v2.RenderModelInstance getModelInstances(int index);
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  int getModelInstancesCount();
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  java.util.List<? extends org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder> 
+      getModelInstancesOrBuilderList();
+  /**
+   * <pre>
+   * Additive v1 dynamic model-instance channel. An empty list is not encoded,
+   * so an absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderModelInstance model_instances = 103;</code>
+   */
+  org.oncraft.render.schema.v2.RenderModelInstanceOrBuilder getModelInstancesOrBuilder(
+      int index);
 }
