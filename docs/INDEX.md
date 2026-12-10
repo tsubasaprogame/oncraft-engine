@@ -19,6 +19,7 @@
 | [TURN-SCHEDULER.md](TURN-SCHEDULER.md) | `:turn-scheduler`: детерминированные порядок ходов, раунды, фазы, action points, тайминги эффектов и событийный лог |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
 | [PROCGEN.md](PROCGEN.md) | `:procgen`: SplitMix64 streams, deterministic collections/tables, weighted rolls и dungeon generator |
+| [CARD-CORE.md](CARD-CORE.md) | `:card-core`: typed card/deck/zone primitives, seeded shuffle/draw/reshuffle, events и viewer-safe snapshots |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | GameSave v1, секции, version checks, replay-autosave |
 | [AI-CORE.md](AI-CORE.md) | `:ai-core`: provider-neutral AI runtime, tools, orchestration, offline fallback и adapter roadmap |
 | [PATHFINDING.md](PATHFINDING.md) | `:pathfinding`: детерминированный A*/Dijkstra для сеток, hex, взвешенных графов и flow fields |

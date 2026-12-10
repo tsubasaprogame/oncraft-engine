@@ -9,6 +9,10 @@ include(":input-actions")
 // weighted tables and a dependency-free dungeon generator. Depends on :core only.
 include(":procgen")
 
+// Deterministic card/deck/zone primitives: typed ids, deck construction, per-player zones,
+// seeded shuffle/draw/reshuffle, events and viewer-safe snapshots. Depends on :core and :procgen.
+include(":card-core")
+
 // Engine: plugins, phases and deterministic schedules.
 include(":engine-core")
 
