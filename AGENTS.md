@@ -72,6 +72,7 @@ AppConfig.fromArgs
 | `:card-core` | Зоны карт, seeded shuffle/draw, visibility; без правил карт |
 | `:input-actions` | Абстрактный ввод, контексты, dead zones, buffering, chords; без платформенного polling |
 | `:world-streaming` | Ячейки/кольца, LOD/hysteresis, бюджеты, prediction, pinning, retry/cancel; без реального IO |
+| `:world-streaming-ocpk` | OCPK-адаптер: `CellPayload` v1, caller-driven source, бюджеты и headless demo |
 | `:destruction-core` | Граф частей, урон/броня/criticality, detach, deformation proxy; без Jolt |
 | `:destruction-jolt` | Fixed constraints, contact relative speed, detachment и reset на Jolt |
 | `:ai-core` | Provider-neutral AI runtime, conversations, tool calling, offline fallback; без HTTP/модели |
@@ -183,7 +184,7 @@ UI использует контракт `FlightSession`: карта и сост
 # Жанровые фундаменты
 ./gradlew :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
 ./gradlew :behavior-tree:test :steering:test :turn-scheduler:test
-./gradlew :card-core:test :input-actions:test :world-streaming:test
+./gradlew :card-core:test :input-actions:test :world-streaming:test :world-streaming-ocpk:test
 
 # Destruction и физика
 ./gradlew :destruction-core:test :destruction-jolt:test :physics-jolt:test
