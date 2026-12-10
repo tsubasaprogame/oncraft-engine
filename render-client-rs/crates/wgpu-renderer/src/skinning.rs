@@ -200,6 +200,57 @@ impl SkinnedMesh {
     }
 }
 
+/// Built-in two-bone `BAR` mesh.
+///
+/// A unit-height open-ended box along local `+Y`: eight shared corners, twelve
+/// triangles, all base vertices rigidly bound to joint 0 and all top vertices
+/// to joint 1. Every vertex has exactly one influence with weight `1.0`.
+/// The geometry is a pure function of its constants, so clients built from the
+/// same crate always upload identical bytes.
+pub fn bar_mesh() -> SkinnedMesh {
+    const HALF: f32 = 0.1;
+    const HEIGHT: f32 = 1.0;
+    // Base ring (joint 0), then top ring (joint 1). Winding is outward/CCW.
+    let positions = [
+        [-HALF, 0.0, -HALF],
+        [HALF, 0.0, -HALF],
+        [HALF, 0.0, HALF],
+        [-HALF, 0.0, HALF],
+        [-HALF, HEIGHT, -HALF],
+        [HALF, HEIGHT, -HALF],
+        [HALF, HEIGHT, HALF],
+        [-HALF, HEIGHT, HALF],
+    ];
+    let joints = [0, 0, 0, 0, 1, 1, 1, 1];
+    let vertices = positions
+        .iter()
+        .zip(joints)
+        .map(|(position, joint)| {
+            let normal = Vec3::new(
+                position[0],
+                if joint == 0 { -0.5 } else { 0.5 },
+                position[2],
+            )
+            .normalize_or_zero()
+            .to_array();
+            SkinnedVertex::single_joint(*position, normal, [0.0, 0.0], joint)
+        })
+        .collect();
+    // 2 bottom + 2 top triangles, then four side quads.
+    let indices = vec![
+        0, 1, 2, 0, 2, 3, // bottom (-Y)
+        4, 6, 5, 4, 7, 6, // top (+Y)
+        0, 4, 5, 0, 5, 1, // -Z
+        3, 2, 6, 3, 6, 7, // +Z
+        1, 5, 6, 1, 6, 2, // +X
+        0, 3, 7, 0, 7, 4, // -X
+    ];
+    SkinnedMesh::new(vertices, indices, 2).expect("built-in BAR mesh must be valid")
+}
+
+/// Joint count of [`bar_mesh`].
+pub const BAR_MESH_JOINTS: u32 = 2;
+
 /// Index into [`SkinnedFrame::meshes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SkinnedMeshHandle(u32);

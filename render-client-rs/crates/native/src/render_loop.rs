@@ -11,6 +11,7 @@
 //! — свойство клиента, а не графического API. Так же оно окажется в одном
 //! месте, когда появятся свободная камера и зум.
 
+use glam::{EulerRot, Mat4, Quat, Vec3};
 use oncraft_client_core::{
     chase_camera_frame, orbit_camera_frame, prepare_entities, prepare_frame, BodyKind, CameraFrame,
     CameraView, ChaseCameraSpec, EntityMesh, FrameInput, PreparedEntity, PreparedFrame,
@@ -19,8 +20,12 @@ use oncraft_client_core::{
 };
 use oncraft_protocol::{
     RenderBodyKind, RenderCamera, RenderCameraMode, RenderEntity, RenderMeshKind,
+    RenderSkinnedEntity,
 };
-use oncraft_wgpu_renderer::{DirectionalLight, Material, PbrDraw, PbrFrame, PbrMesh};
+use oncraft_wgpu_renderer::{
+    bar_mesh, DirectionalLight, Material, PbrDraw, PbrFrame, PbrMesh, SkinnedDraw, SkinnedFrame,
+    SkinnedMeshHandle, BAR_MESH_JOINTS, MAX_SKIN_JOINTS,
+};
 
 /// Визуальные корабли из авторитетного состояния.
 pub fn visual_ships(state: &SnapshotState) -> Vec<VisualShip> {
@@ -223,6 +228,22 @@ fn entity_draw(entity: &PreparedEntity) -> PbrDraw {
     }
 }
 
+/// Camera frame shared by entity and skinned preparation.
+///
+/// A snapshot CHASE frame wins; otherwise the current orbit camera is
+/// reconstructed as a camera-relative frame.
+fn camera_frame_for_view(view: &ViewDescription) -> Option<CameraFrame> {
+    match view.custom_frame {
+        Some(frame) => Some(frame),
+        None => orbit_camera_frame(
+            &view.current,
+            view.current.view_width,
+            view.current.view_height,
+        )
+        .ok(),
+    }
+}
+
 /// Build the PBR frame for a snapshot, or `None` when it has no entities.
 ///
 /// An empty entity list returns `None`, so the live space path never gains an
@@ -234,21 +255,134 @@ pub fn pbr_frame_for(state: &SnapshotState, view: &ViewDescription) -> Option<Pb
     if entities.is_empty() {
         return None;
     }
-    let frame = match view.custom_frame {
-        Some(frame) => frame,
-        None => orbit_camera_frame(
-            &view.current,
-            view.current.view_width,
-            view.current.view_height,
-        )
-        .ok()?,
-    };
+    let frame = camera_frame_for_view(view)?;
     let prepared = prepare_entities(&entities, view.render_origin, &frame);
     if prepared.is_empty() {
         return None;
     }
     let draws = prepared.iter().map(entity_draw).collect();
     Some(PbrFrame::with_draws(DirectionalLight::default(), draws))
+}
+
+/// Parse a flat column-major palette into per-bone [`Mat4`] values.
+///
+/// The contract is 16 `f64` per bone, 1..=128 bones. Every value must be
+/// finite. Invalid input is a recoverable error: the caller logs it and skips
+/// the entity instead of panicking.
+pub fn palette_from_flat_doubles(palette: &[f64]) -> Result<Vec<Mat4>, String> {
+    if palette.is_empty() {
+        return Err("palette is empty".to_string());
+    }
+    if palette.len() % 16 != 0 {
+        return Err(format!(
+            "palette length {} is not a multiple of 16",
+            palette.len()
+        ));
+    }
+    let joints = palette.len() / 16;
+    if joints > MAX_SKIN_JOINTS {
+        return Err(format!("palette has {joints} bones, max {MAX_SKIN_JOINTS}"));
+    }
+    let mut matrices = Vec::with_capacity(joints);
+    for (joint, chunk) in palette.chunks_exact(16).enumerate() {
+        if !chunk.iter().all(|value| value.is_finite()) {
+            return Err(format!("palette bone {joint} is not finite"));
+        }
+        let mut columns = [0.0f32; 16];
+        for (target, value) in columns.iter_mut().zip(chunk) {
+            *target = *value as f32;
+        }
+        matrices.push(Mat4::from_cols_array(&columns));
+    }
+    Ok(matrices)
+}
+
+/// Convert one protocol skinned entity into a renderer draw.
+///
+/// `BAR` is the only supported mesh today, so its palette must contain exactly
+/// two joints. Returns the reason as a `String` when the entity cannot be
+/// represented; the caller logs and skips that entity.
+fn skinned_draw(entity: &RenderSkinnedEntity, frame: &CameraFrame) -> Result<SkinnedDraw, String> {
+    if !entity.position.x.is_finite()
+        || !entity.position.y.is_finite()
+        || !entity.position.z.is_finite()
+        || !entity.rotation.x.is_finite()
+        || !entity.rotation.y.is_finite()
+        || !entity.rotation.z.is_finite()
+        || !entity.scale.x.is_finite()
+        || !entity.scale.y.is_finite()
+        || !entity.scale.z.is_finite()
+    {
+        return Err("transform contains a non-finite value".to_string());
+    }
+    let palette = palette_from_flat_doubles(&entity.palette)?;
+    if palette.len() != BAR_MESH_JOINTS as usize {
+        return Err(format!(
+            "BAR needs {BAR_MESH_JOINTS} bones, palette has {}",
+            palette.len()
+        ));
+    }
+    let rotation = Quat::from_euler(
+        EulerRot::YXZ,
+        entity.rotation.y as f32,
+        entity.rotation.x as f32,
+        entity.rotation.z as f32,
+    );
+    let scale = Vec3::new(
+        entity.scale.x as f32,
+        entity.scale.y as f32,
+        entity.scale.z as f32,
+    );
+    let relative_translation = Vec3::new(
+        (entity.position.x - frame.render_origin.x) as f32,
+        (entity.position.y - frame.render_origin.y) as f32,
+        (entity.position.z - frame.render_origin.z) as f32,
+    );
+    let world_model = Mat4::from_scale_rotation_translation(scale, rotation, relative_translation);
+    Ok(SkinnedDraw::new(
+        SkinnedMeshHandle::new(0),
+        frame.render_model(world_model),
+        Material::from_srgb(
+            [
+                entity.base_color.r,
+                entity.base_color.g,
+                entity.base_color.b,
+                entity.base_color.a,
+            ],
+            entity.metallic,
+            entity.roughness,
+            [0.0; 3],
+        ),
+        palette,
+    ))
+}
+
+/// Build the skinned frame for a snapshot, or `None` when it has no skinned
+/// entities or none of them can be converted.
+///
+/// Invalid palettes are logged per entity and skipped, so a malformed entity
+/// never takes down the frame or panics.
+pub fn skinned_frame_for(state: &SnapshotState, view: &ViewDescription) -> Option<SkinnedFrame> {
+    if state.snapshot.skinned_entities.is_empty() {
+        return None;
+    }
+    let frame = camera_frame_for_view(view)?;
+    let mesh = bar_mesh();
+    let mut draws = Vec::new();
+    for entity in &state.snapshot.skinned_entities {
+        match skinned_draw(entity, &frame) {
+            Ok(draw) => draws.push(draw),
+            Err(reason) => eprintln!("skinned entity '{}' skipped: {reason}", entity.id),
+        }
+    }
+    if draws.is_empty() {
+        return None;
+    }
+    Some(SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![mesh],
+        draws,
+    ))
 }
 
 /// Камера, сфокусированная на корабле игрока.
@@ -503,6 +637,7 @@ mod tests {
                 pitch_offset: 0.0,
                 fov: None,
             }),
+            skinned_entities: Vec::new(),
         };
         SnapshotState::from_full(snapshot)
     }
@@ -638,5 +773,145 @@ mod tests {
         let camera = camera_following_player(&state, 800.0, 600.0);
         let view = ViewDescription::new(camera, 800, 600);
         assert!(pbr_frame_for(&state, &view).is_none());
+    }
+
+    fn identity_palette() -> Vec<f64> {
+        let mut palette = Vec::with_capacity(32);
+        for _ in 0..2 {
+            palette.extend_from_slice(&[
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ]);
+        }
+        palette
+    }
+
+    fn skinned_entity(id: &str) -> RenderSkinnedEntity {
+        RenderSkinnedEntity {
+            id: id.to_string(),
+            mesh: oncraft_protocol::RenderSkinnedMeshKind::Bar,
+            position: RenderVector3 {
+                x: 25.0,
+                y: 0.0,
+                z: 100.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: std::f64::consts::FRAC_PI_2,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 2.0,
+                z: 1.0,
+            },
+            base_color: RenderColor {
+                r: 0.2,
+                g: 0.9,
+                b: 0.4,
+                a: 1.0,
+            },
+            metallic: 0.1,
+            roughness: 0.35,
+            palette: identity_palette(),
+        }
+    }
+
+    fn skinned_snapshot(entities: Vec<RenderSkinnedEntity>) -> SnapshotState {
+        let mut state = entity_snapshot(RenderCameraMode::Chase);
+        state.snapshot.skinned_entities = entities;
+        state
+    }
+
+    #[test]
+    fn bar_mesh_is_two_bones_twelve_triangles_with_normalised_weights() {
+        let mesh = bar_mesh();
+        assert!(mesh.vertices.len() >= 8);
+        assert_eq!(12, mesh.triangle_count());
+        assert_eq!(BAR_MESH_JOINTS as u32, mesh.joint_count);
+        for vertex in &mesh.vertices {
+            assert!((vertex.weights.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+            let joint = vertex.joint_indices[0];
+            assert!(joint < BAR_MESH_JOINTS);
+            if vertex.position[1] == 0.0 {
+                assert_eq!(0, joint, "base vertices belong to joint 0");
+            } else {
+                assert_eq!(1, joint, "top vertices belong to joint 1");
+            }
+        }
+    }
+
+    #[test]
+    fn skinned_entity_becomes_one_camera_relative_bar_draw() {
+        let state = skinned_snapshot(vec![skinned_entity("bar-1")]);
+        let frame = chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).expect("chase");
+        let view = view_with(frame, 1280.0, 720.0);
+        let skinned = skinned_frame_for(&state, &view).expect("skinned frame");
+
+        assert_eq!(1, skinned.meshes.len());
+        assert_eq!(1, skinned.draws.len());
+        assert_eq!(12, skinned.meshes[0].triangle_count());
+        let draw = &skinned.draws[0];
+        assert_eq!(BAR_MESH_JOINTS as usize, draw.bone_palette.len());
+        assert_eq!(Mat4::IDENTITY, draw.bone_palette[0]);
+
+        let expected = RenderOrigin::ZERO
+            .relative_f32(WorldPosition::new(25.0, 0.0, 100.0).unwrap())
+            - frame.eye;
+        assert!(
+            (draw.model.w_axis.truncate() - expected).length() < 1e-4,
+            "{:?} != {expected:?}",
+            draw.model.w_axis
+        );
+        assert!((draw.material.base_color[3] - 1.0).abs() < 1e-6);
+        assert!((draw.material.metallic - 0.1).abs() < 1e-6);
+        assert!(draw.model.is_finite());
+    }
+
+    #[test]
+    fn invalid_palettes_are_skipped_without_panicking() {
+        let short = RenderSkinnedEntity {
+            palette: vec![1.0, 0.0, 0.0],
+            ..skinned_entity("short")
+        };
+        let non_finite = RenderSkinnedEntity {
+            palette: {
+                let mut palette = identity_palette();
+                palette[3] = f64::NAN;
+                palette
+            },
+            ..skinned_entity("nan")
+        };
+        let valid = skinned_entity("valid");
+
+        let state = skinned_snapshot(vec![short, non_finite, valid]);
+        let frame = chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).expect("chase");
+        let view = view_with(frame, 1280.0, 720.0);
+        let skinned = skinned_frame_for(&state, &view).expect("one valid draw survives");
+        assert_eq!(1, skinned.draws.len());
+        assert_eq!(2, skinned.draws[0].bone_palette.len());
+
+        let only_invalid = skinned_snapshot(vec![RenderSkinnedEntity {
+            palette: Vec::new(),
+            ..skinned_entity("empty")
+        }]);
+        assert!(skinned_frame_for(&only_invalid, &view).is_none());
+    }
+
+    #[test]
+    fn empty_skinned_channel_keeps_the_old_frame_path() {
+        let state = fixture_state();
+        let camera = camera_following_player(&state, 800.0, 600.0);
+        let view = ViewDescription::new(camera, 800, 600);
+        assert!(skinned_frame_for(&state, &view).is_none());
+    }
+
+    #[test]
+    fn flat_palette_rejects_bad_length_and_non_finite_values() {
+        assert!(palette_from_flat_doubles(&[]).is_err());
+        assert!(palette_from_flat_doubles(&[1.0; 15]).is_err());
+        assert!(palette_from_flat_doubles(&[f64::INFINITY; 16]).is_err());
+        let matrices = palette_from_flat_doubles(&identity_palette()).expect("identity palette");
+        assert_eq!(2, matrices.len());
+        assert_eq!(Mat4::IDENTITY, matrices[0]);
     }
 }

@@ -9,7 +9,7 @@ application {
 
 tasks.named<JavaExec>("run") {
     workingDir = rootDir
-    listOf("oncraft.render.port", "oncraft.race.preset").forEach { name ->
+    listOf("oncraft.render.port", "oncraft.race.preset", "oncraft.race.skinned").forEach { name ->
         System.getProperty(name)?.let { systemProperty(name, it) }
     }
 }
@@ -18,6 +18,8 @@ dependencies {
     // RenderTcpServer is the existing single-client loopback transport.
     implementation(project(":render-bridge"))
     implementation(project(":physics-jolt"))
+    // Deterministic CPU sampling for the opt-in skinned bar.
+    implementation(project(":animation-core"))
     // Optional telemetry-derived vehicle presets for the demo.
     implementation(project(":forza-telemetry"))
     testImplementation(libs.kotlin.test)

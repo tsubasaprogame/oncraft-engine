@@ -165,7 +165,7 @@ fn frames_reached(session: &NativeSession, frames: Option<u64>) -> bool {
 fn print_summary(label: &str, summary: &BridgeSummary) {
     let camera = summary.camera.map(camera_mode_name).unwrap_or("none");
     println!(
-        "{label}: sequence={} tick={} system={} phase={} location={} ships={} bodies={} entities={} camera={camera}",
+        "{label}: sequence={} tick={} system={} phase={} location={} ships={} bodies={} entities={} skinnedEntities={} camera={camera}",
         summary.sequence,
         summary.tick,
         summary.system_id,
@@ -173,7 +173,8 @@ fn print_summary(label: &str, summary: &BridgeSummary) {
         location_name(summary.location_kind),
         summary.ships,
         summary.bodies,
-        summary.entities
+        summary.entities,
+        summary.skinned_entities
     );
     if let Some(planet) = &summary.planet_id {
         println!("  planet: {planet}");

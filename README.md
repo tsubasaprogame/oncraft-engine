@@ -49,7 +49,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Terrain | 16 km world, LOD chunks, splat textures, normal maps, self-shadowing, fog |
 | Vegetation | Alpha-card grass, 4 natural variants, density, cell cache, LOD, CSM |
 | Culling / LOD | Deterministic CPU frustum culling for vegetation, PBR instances and ships; distance LOD bands, per-pass stats, near shadow-caster retention |
-| Skinning | Standalone GPU linear blend skinning, 4 influences / 128 joints per draw, PBR direct light, sRGB and HDR targets; not yet wired to the render contract |
+| Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, PBR direct light, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 channel with an animated two-bone `BAR` demo |
 | Water | Depth-aware refraction/foam, SSR/reflection, graded LOD rings |
 | Sky | Atmosphere, aerial perspective/fog, star field, clouds |
 | Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR |
@@ -97,10 +97,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - `animation-format` - versioned JSON v1 for skeletons and clips: explicit units,
   canonical field/channel/key order, finite-number validation and round-trip
   fixtures. Jackson stays out of `animation-core`.
-- Pure Kotlin/JVM; no wall clock, RNG, GPU or native dependencies. A standalone
-  GPU linear-blend skinning foundation exists in the renderer but is not yet
-  wired to the render contract; morph targets, IK and blend trees are follow-up
-  work.
+- Pure Kotlin/JVM; no wall clock, RNG, GPU or native dependencies. The renderer
+  consumes an additive `RenderSkinnedEntity` JSON v1 channel (currently one
+  two-bone `BAR` mesh); binary v2 does not carry the field yet. Morph targets, IK
+  and blend trees are follow-up work.
 - See [`docs/ANIMATION.md`](docs/ANIMATION.md) for conventions and limits.
 
 ### Assets
@@ -133,10 +133,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 
 - **Schema v1 (default)** — JSON Lines over loopback TCP, typed
   snapshots/deltas/commands/acks/errors, `RENDER_SCHEMA_VERSION = 1`.
-- **Schema v2 (opt-in binary)** — protobuf `RenderEnvelope` in
+- **Schema v2 (opt-in binary)** - protobuf `RenderEnvelope` in
   `"OC2\0" + u32 big-endian length` frames, 8 MiB limit. Supports snapshots,
   deltas, commands, acks, errors and a client hello; preserves `renderOrigin` and
-  `spaceUnit`.
+  `spaceUnit`. `skinnedEntities` is JSON v1 only and is not encoded by binary v2
+  yet.
 - Kotlin bridge modes: `json` (default), `binary`, `dual` (starts JSON, switches
   a connection after its first binary frame).
 - Rust client modes: `json`, `binary`, `auto`; JSON remains the default.
@@ -187,8 +188,19 @@ simulation, render entities and a chase camera.
 ```
 
 Controls: `W/S` throttle, `A/D` steer, `Space` handbrake, `R` reset. The demo
-uses JSON Lines (entities and camera are not yet part of binary v2). It requires
-the Jolt native library, currently Windows x86-64.
+uses JSON Lines (entities, camera and skinned entities are not yet part of binary
+v2). It requires the Jolt native library, currently Windows x86-64.
+
+The opt-in GPU-skinning slice adds one animated two-bone `BAR` near the start,
+fed through the additive `RenderSkinnedEntity` JSON v1 channel:
+
+```powershell
+.\play-skinned.bat
+.\play-skinned.bat -SmokeTest
+```
+
+Normal `play-race.bat` remains byte-compatible: the skinned channel is empty and
+the native client takes the old render path.
 
 The telemetry-derived preset runs through the same launcher with a preset path:
 

@@ -599,6 +599,8 @@ pub struct BridgeSummary {
     pub bodies: usize,
     /// Generic entities (race cars, track pieces); old snapshots have none.
     pub entities: usize,
+    /// GPU-skinned entities; old snapshots have none.
+    pub skinned_entities: usize,
     /// Optional snapshot camera mode; `None` is the legacy orbit camera.
     pub camera: Option<RenderCameraMode>,
     pub player: Option<PlayerSummary>,
@@ -643,6 +645,7 @@ impl BridgeSummary {
             ships: snapshot.ships.len(),
             bodies: snapshot.bodies.len(),
             entities: snapshot.entities.len(),
+            skinned_entities: snapshot.skinned_entities.len(),
             camera: snapshot.camera.as_ref().map(|camera| camera.mode),
             player,
         }

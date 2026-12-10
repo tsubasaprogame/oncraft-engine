@@ -1,5 +1,14 @@
 package org.oncraft.race.demo
 
+import org.oncraft.animation.AnimationClip
+import org.oncraft.animation.AnimationPlayer
+import org.oncraft.animation.Bone
+import org.oncraft.animation.BoneChannel
+import org.oncraft.animation.Quat as AnimQuat
+import org.oncraft.animation.QuatKey
+import org.oncraft.animation.Skeleton
+import org.oncraft.animation.Transform
+import org.oncraft.animation.Vec3 as AnimVec3
 import org.oncraft.physics.jolt.Quat
 import org.oncraft.physics.jolt.RaceSnapshot
 import org.oncraft.physics.jolt.RaceTrack
@@ -9,6 +18,8 @@ import org.oncraft.render.api.RenderCameraMode
 import org.oncraft.render.api.RenderColor
 import org.oncraft.render.api.RenderEntity
 import org.oncraft.render.api.RenderMeshKind
+import org.oncraft.render.api.RenderSkinnedEntity
+import org.oncraft.render.api.RenderSkinnedMeshKind
 import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.render.api.RenderVector3
 import org.oncraft.render.api.RenderWorldPhase
@@ -31,7 +42,39 @@ data class RaceCarPose(
  * never uses randomness. The native client also sorts entities by id, so the published order is
  * deterministic twice over.
  */
-class RaceScene(private val track: RaceTrack) {
+class RaceScene(
+    private val track: RaceTrack,
+    private val skinnedEnabled: Boolean = skinnedEnabledFromProperty(),
+) {
+
+    private val barSkeleton: Skeleton = Skeleton(
+        listOf(
+            Bone("base", parentIndex = -1, bindPose = Transform()),
+            Bone(
+                "tip",
+                parentIndex = 0,
+                bindPose = Transform(translation = AnimVec3(0f, 1f, 0f)),
+            ),
+        ),
+    )
+    private val barClip: AnimationClip = AnimationClip(
+        name = "bar-sway",
+        durationSeconds = 2f,
+        channels = listOf(
+            BoneChannel(
+                boneIndex = 1,
+                rotation = listOf(
+                    QuatKey(0f, AnimQuat.IDENTITY),
+                    QuatKey(1f, AnimQuat.fromAxisAngle(AnimVec3.UNIT_X, 0.55f)),
+                    QuatKey(2f, AnimQuat.IDENTITY),
+                ),
+            ),
+        ),
+    )
+    private val barPlayer: AnimationPlayer = AnimationPlayer(barSkeleton, barClip)
+    private val barInverseBind: List<DoubleArray> = barSkeleton.bindWorldPoses.map { pose ->
+        transformToColumnMajor(inverseOf(pose))
+    }
 
     fun carPose(race: RaceSnapshot): RaceCarPose {
         val transform = race.carTransform
@@ -55,6 +98,7 @@ class RaceScene(private val track: RaceTrack) {
             bodies = emptyList(),
             entities = buildEntities(race.nextCheckpointIndex, pose),
             camera = CHASE_CAMERA,
+            skinnedEntities = buildSkinnedEntities(race.tick),
         )
     }
 
@@ -204,9 +248,113 @@ class RaceScene(private val track: RaceTrack) {
         layer = layer,
     )
 
+    private fun buildSkinnedEntities(tick: Long): List<RenderSkinnedEntity> {
+        if (!skinnedEnabled) {
+            return emptyList()
+        }
+        barPlayer.seek(tick / PHYSICS_HZ)
+        val world = barPlayer.evaluate().world
+        val palette = ArrayList<Double>(world.size * 16)
+        for (index in world.indices) {
+            palette.addAll(multiply(transformToColumnMajor(world[index]), barInverseBind[index]).toList())
+        }
+        val start = track.startPose.position
+        return listOf(
+            RenderSkinnedEntity(
+                id = SKINNED_ID,
+                mesh = RenderSkinnedMeshKind.BAR,
+                position = RenderVector3(
+                    x = (start.x + 3f).toDouble(),
+                    y = 0.02,
+                    z = (start.z + 2.5f).toDouble(),
+                ),
+                rotation = RenderVector3(x = 0.0, y = 0.35, z = 0.0),
+                scale = RenderVector3(x = 0.7, y = 1.8, z = 0.7),
+                baseColor = RenderColor(r = 0.20f, g = 0.90f, b = 0.40f),
+                metallic = 0.15f,
+                roughness = 0.4f,
+                palette = palette,
+            ),
+        )
+    }
+
+    private fun inverseOf(transform: Transform): Transform {
+        val rotation = transform.rotation.normalized()
+        val inverseRotation = AnimQuat(-rotation.x, -rotation.y, -rotation.z, rotation.w)
+        val rotated = inverseRotation.rotate(
+            AnimVec3(
+                -transform.translation.x,
+                -transform.translation.y,
+                -transform.translation.z,
+            ),
+        )
+        return Transform(
+            translation = AnimVec3(
+                rotated.x / transform.scale.x,
+                rotated.y / transform.scale.y,
+                rotated.z / transform.scale.z,
+            ),
+            rotation = inverseRotation,
+            scale = AnimVec3(
+                1f / transform.scale.x,
+                1f / transform.scale.y,
+                1f / transform.scale.z,
+            ),
+        )
+    }
+
+    private fun transformToColumnMajor(transform: Transform): DoubleArray {
+        val q = transform.rotation.normalized()
+        val x = q.x.toDouble()
+        val y = q.y.toDouble()
+        val z = q.z.toDouble()
+        val w = q.w.toDouble()
+        val xx = x * x
+        val yy = y * y
+        val zz = z * z
+        val xy = x * y
+        val xz = x * z
+        val yz = y * z
+        val wx = w * x
+        val wy = w * y
+        val wz = w * z
+        val sx = transform.scale.x.toDouble()
+        val sy = transform.scale.y.toDouble()
+        val sz = transform.scale.z.toDouble()
+        return doubleArrayOf(
+            (1.0 - 2.0 * (yy + zz)) * sx, 2.0 * (xy + wz) * sx, 2.0 * (xz - wy) * sx, 0.0,
+            2.0 * (xy - wz) * sy, (1.0 - 2.0 * (xx + zz)) * sy, 2.0 * (yz + wx) * sy, 0.0,
+            2.0 * (xz + wy) * sz, 2.0 * (yz - wx) * sz, (1.0 - 2.0 * (xx + yy)) * sz, 0.0,
+            transform.translation.x.toDouble(),
+            transform.translation.y.toDouble(),
+            transform.translation.z.toDouble(),
+            1.0,
+        )
+    }
+
+    private fun multiply(left: DoubleArray, right: DoubleArray): DoubleArray {
+        require(left.size == 16 && right.size == 16) { "4x4 matrices must contain 16 values" }
+        val result = DoubleArray(16)
+        for (column in 0 until 4) {
+            for (row in 0 until 4) {
+                var value = 0.0
+                for (k in 0 until 4) {
+                    value += left[k * 4 + row] * right[column * 4 + k]
+                }
+                result[column * 4 + row] = value
+            }
+        }
+        return result
+    }
+
     companion object {
         const val SYSTEM_ID: String = "race-demo"
         const val CAR_ID: String = "car"
+        const val SKINNED_ID: String = "skinned-bar"
+        const val PHYSICS_HZ: Float = 60f
+
+        fun skinnedEnabledFromProperty(): Boolean =
+            System.getProperty("oncraft.race.skinned")?.trim()?.equals("true", ignoreCase = true) == true
 
         val CHASE_CAMERA: RenderCamera = RenderCamera(
             mode = RenderCameraMode.CHASE,
