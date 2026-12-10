@@ -68,6 +68,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   seeded dungeon generator (rectangle/round/L-shaped rooms, corridors, doors,
   guaranteed connectivity). Save/replay reproducibility is versioned by
   `Procgen.VERSION`.
+- `behavior-tree` - deterministic tick-based behavior trees: sequence/selector
+  with resume/restart policies, parallel thresholds, inverter/repeat/retry/
+  cooldown/timeout/guard decorators, a typed blackboard, reset/abort semantics
+  and bounded traces. No wall clock or RNG.
 
 ### Renderer (`render-client-rs`)
 
@@ -226,6 +230,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
+| `behavior-tree` | Deterministic tick-based NPC/agent decision trees with typed blackboard |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
