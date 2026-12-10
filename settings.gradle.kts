@@ -5,6 +5,10 @@ include(":core")
 // Device-agnostic, deterministic action/input mapping (no native, UI or clock dependency).
 include(":input-actions")
 
+// Deterministic seeded generation primitives: SplitMix64 streams, collection/table helpers,
+// weighted tables and a dependency-free dungeon generator. Depends on :core only.
+include(":procgen")
+
 // Engine: plugins, phases and deterministic schedules.
 include(":engine-core")
 

@@ -16,6 +16,7 @@
 | [ENGINE-PLUGINS.md](ENGINE-PLUGINS.md) | EnginePlugin v2: descriptors, typed services, plugin groups, diagnostics и детерминизм |
 | [ECS-CORE.md](ECS-CORE.md) | `:ecs-core`: детерминированные сущности, компоненты, запросы, команды, системы и plugin-интеграция |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
+| [PROCGEN.md](PROCGEN.md) | `:procgen`: SplitMix64 streams, deterministic collections/tables, weighted rolls и dungeon generator |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | GameSave v1, секции, version checks, replay-autosave |
 | [AI-CORE.md](AI-CORE.md) | `:ai-core`: provider-neutral AI runtime, tools, orchestration, offline fallback и adapter roadmap |
 | [PATHFINDING.md](PATHFINDING.md) | `:pathfinding`: детерминированный A*/Dijkstra для сеток, hex, взвешенных графов и flow fields |
