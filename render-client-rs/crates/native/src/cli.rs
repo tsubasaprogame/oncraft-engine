@@ -126,6 +126,8 @@ pub struct Args {
     pub net_input: bool,
     /// Не показывать окно (нужно автоматическому smoke-прогону).
     pub hidden: bool,
+    /// Opt-in egui inspector window (`--debug-ui`).
+    pub debug_ui: bool,
     /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
     pub scene: Option<PathBuf>,
     /// Начальный поворот камеры в радианах; нужен для сравнимых кадров.
@@ -167,6 +169,7 @@ impl Default for Args {
             race: false,
             net_input: false,
             hidden: false,
+            debug_ui: false,
             scene: None,
             camera_yaw: None,
             camera_distance: None,
@@ -228,6 +231,7 @@ Window (winit + wgpu):
   --camera-yaw <RAD>       initial camera yaw in radians
   --camera-distance <N>    initial camera distance (30 = zoom 1)
   --hidden                 do not show the demo window
+  --debug-ui               open the opt-in egui inspector (F1 toggles; needs --window)
   --no-vsync               disable vertical sync
   --audio-dir <DIR>        directory with combat/*.wav; default auto-detect
   --no-audio               start with the null audio engine
@@ -317,6 +321,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                 parsed.camera_distance = Some(parse_positive_float(&mut iter, &flag)?);
             }
             "--hidden" => parsed.hidden = true,
+            "--debug-ui" => parsed.debug_ui = true,
             "--no-vsync" => parsed.vsync = false,
             "--audio-dir" => {
                 parsed.audio_dir = Some(PathBuf::from(take_value(&mut iter, &flag)?));
@@ -424,6 +429,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (!parsed.audio, "--no-audio"),
             (parsed.demo, "--demo"),
             (parsed.hidden, "--hidden"),
+            (parsed.debug_ui, "--debug-ui"),
             (parsed.net_input, "--net-input"),
             (parsed.benchmark_seconds.is_some(), "--benchmark-seconds"),
             (
@@ -654,6 +660,7 @@ mod tests {
         assert_eq!(AdapterPreference::Auto, defaults.adapter);
         assert!(!defaults.demo);
         assert!(!defaults.hidden);
+        assert!(!defaults.debug_ui);
         assert!(defaults.scene.is_none());
         assert!(defaults.vsync);
         assert!(defaults.audio);
@@ -764,6 +771,27 @@ mod tests {
                 "{items:?} must require --window"
             );
         }
+    }
+
+    #[test]
+    fn debug_ui_flag_is_off_by_default_and_requires_the_window() {
+        assert!(!run_args(&[]).debug_ui);
+        let args = run_args(&["--window", "--debug-ui"]);
+        assert!(args.debug_ui);
+        assert!(run_args(&["--window", "--demo", "--debug-ui"]).debug_ui);
+        assert!(
+            run_args(&["--window", "--demo", "--hidden", "--debug-ui"]).debug_ui,
+            "hidden demos accept the flag but must not create a visible UI"
+        );
+        assert!(matches!(
+            parse_args(&["--debug-ui"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&["--snapshot", "in.json", "--debug-ui"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(USAGE.contains("--debug-ui"));
     }
 
     #[test]

@@ -123,6 +123,23 @@ ship screen a click selects the slot under the cursor. In the market
 the Kotlin bridge on the next game-loop pass; the client never simulates game
 rules locally.
 
+## Debug inspector
+
+The launcher does not pass debug switches, but the built executable can be run
+directly against an already running bridge (or with the embedded demo):
+
+```bat
+render-client-rs\target\release\oncraft-native.exe --window --debug-ui
+render-client-rs\target\release\oncraft-native.exe --window --demo --debug-ui
+```
+
+`--debug-ui` requires `--window`; it is rejected by the headless smoke path.
+The inspector opens in its own window, shows live frame/snapshot/connection
+values, opens a snapshot JSON with `rfd`, and hot-reloads it through `notify`.
+`F1` toggles it. It is presentation-only and never changes vehicle input,
+simulation state or the render contract. See [DEBUG-UI.md](DEBUG-UI.md) for the
+panels, event routing and the window-composition limitation.
+
 ## Logs
 
 ```
@@ -212,3 +229,5 @@ Get-NetTCPConnection -LocalPort 4747 -State Listen |
   mode is a separate vertical slice launched with `play-race.bat`; see
   [docs/RUNNING-RACE.md](RUNNING-RACE.md). Menus and save loading belong to the
   next step, not to this launcher.
+- The debug inspector is an opt-in second window; the launcher does not expose a
+  switch for it. Start `oncraft-native.exe` directly to use it.
