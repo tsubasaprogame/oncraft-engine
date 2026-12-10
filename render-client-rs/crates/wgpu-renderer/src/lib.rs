@@ -22,6 +22,7 @@ pub mod hiz;
 pub mod ibl;
 pub mod instance_batch;
 pub mod model_asset;
+pub mod model_scene;
 pub mod overlay;
 pub mod particles;
 pub mod pbr;
@@ -92,6 +93,10 @@ pub use instance_batch::{
 pub use model_asset::{
     default_layered_sky_dir, default_models_dir, load_earth, load_layered_sky, EarthAsset,
     ModelAsset, TextureAsset, SKY_TEXTURE_FILES,
+};
+pub use model_scene::{
+    ModelDraw, ModelFilter, ModelMaterial, ModelMesh, ModelScene, ModelSceneError, ModelSceneStats,
+    ModelTexture, ModelWrap, MAX_MODEL_DRAWS, MAX_MODEL_INDICES, MAX_MODEL_VERTICES,
 };
 pub use overlay::{
     build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,

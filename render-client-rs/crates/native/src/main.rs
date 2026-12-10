@@ -42,6 +42,9 @@ fn run_with(args: Args) -> i32 {
     if args.window {
         return oncraft_native::window::run_cli(&args);
     }
+    if let Some(path) = &args.model_scene {
+        return run_model_scene_headless(path, args.presentation);
+    }
     if let Some(path) = &args.snapshot {
         return match oncraft_native::read_snapshot(path) {
             Ok(snapshot) => {
@@ -152,6 +155,75 @@ fn finish(session: &NativeSession, args: &Args) -> i32 {
         println!("dumped snapshot to {}", path.display());
     }
     0
+}
+
+/// Headless `--model-scene`: read, validate and report without creating a GPU
+/// device or connecting to a bridge.
+fn run_model_scene_headless(path: &std::path::Path, presentation: bool) -> i32 {
+    let loaded = match oncraft_native::load_model_scene(path) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("{error}");
+            return 2;
+        }
+    };
+    print_model_scene_summary(&loaded);
+    if presentation {
+        for (index, draw) in loaded.scene.draws.iter().enumerate() {
+            let mesh = &loaded.scene.meshes[draw.mesh];
+            let material = &loaded.scene.materials[draw.material];
+            println!(
+                "  draw {index}: mesh={} vertices={} triangles={} material={} base_color=({:.3}, {:.3}, {:.3}, {:.3}) metallic={:.3} roughness={:.3} texture={}",
+                draw.mesh,
+                mesh.vertices.len(),
+                mesh.triangle_count(),
+                draw.material,
+                material.base_color[0],
+                material.base_color[1],
+                material.base_color[2],
+                material.base_color[3],
+                material.metallic,
+                material.roughness,
+                material
+                    .base_color_texture
+                    .map_or_else(|| "none".to_string(), |texture| texture.to_string())
+            );
+        }
+    }
+    0
+}
+
+fn print_model_scene_summary(loaded: &oncraft_native::LoadedModelScene) {
+    let summary = loaded.summary;
+    let bounds = loaded.bounds;
+    println!(
+        "model-scene: path={} source={} nodes={} mesh_nodes={} meshes={} primitives={} materials={} textures={} draws={} vertices={} triangles={} texture_bytes={} skins={} animations={} skinned_nodes={}",
+        loaded.path.display(),
+        loaded.source.as_str(),
+        summary.source_nodes,
+        summary.mesh_nodes,
+        summary.source_meshes,
+        summary.primitives,
+        summary.materials,
+        summary.textures,
+        summary.draws,
+        summary.vertices,
+        summary.triangles,
+        summary.texture_bytes,
+        summary.skins,
+        summary.animations,
+        summary.skinned_nodes
+    );
+    println!(
+        "  bounds min=({:.2}, {:.2}, {:.2}) max=({:.2}, {:.2}, {:.2}) radius={:.2}",
+        bounds.min[0],
+        bounds.min[1],
+        bounds.min[2],
+        bounds.max[0],
+        bounds.max[1],
+        bounds.max[2],
+        bounds.radius()
+    );
 }
 
 fn deadline_passed(deadline: Option<Instant>) -> bool {

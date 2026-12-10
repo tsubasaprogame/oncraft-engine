@@ -19,6 +19,7 @@ pub mod debug_ui;
 pub mod gamepad;
 pub mod input;
 pub mod input_map;
+pub mod model_scene;
 pub mod render_loop;
 pub mod window;
 
@@ -34,5 +35,9 @@ pub use cli::{parse, Args, CliAction, CliError, ProtocolMode, USAGE};
 pub use input::{
     actions_for_click, actions_for_key, nearest_landable, pending_assignments, pick_ship, Click,
     InputState, Key, PointerButton, PICK_RADIUS_PX,
+};
+pub use model_scene::{
+    load_model_scene, LoadedModelScene, ModelSceneBounds, ModelSceneLoadError, ModelSceneSummary,
+    SceneSource, SCENE_ENTRY_ID,
 };
 pub use render_loop::{camera_following_player, frame_for, visual_bodies, visual_ships};

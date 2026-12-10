@@ -74,6 +74,32 @@ impl ProtocolMode {
     }
 }
 
+/// Camera preset for a bridge-free imported model scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelCameraMode {
+    /// Interactive orbit framed on the scene bounds; yaw starts at a 3/4 view.
+    Orbit,
+    /// Same orbit camera, framed straight down the model's -Z front axis.
+    Front,
+}
+
+impl ModelCameraMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "orbit" => Some(Self::Orbit),
+            "front" => Some(Self::Front),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Orbit => "orbit",
+            Self::Front => "front",
+        }
+    }
+}
+
 fn protocol_from_env() -> Result<ProtocolMode, CliError> {
     match std::env::var("oncraft.render.protocol") {
         Ok(value) => ProtocolMode::parse(&value).ok_or_else(|| CliError::InvalidValue {
@@ -132,6 +158,11 @@ pub struct Args {
     pub input_map: Option<PathBuf>,
     /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
     pub scene: Option<PathBuf>,
+    /// Imported glTF scene JSON or OCPK pack. In headless mode it is loaded,
+    /// validated and reported; with `--window` it is rendered without a bridge.
+    pub model_scene: Option<PathBuf>,
+    /// Camera preset used when framing `--model-scene`.
+    pub model_camera: ModelCameraMode,
     /// Начальный поворот камеры в радианах; нужен для сравнимых кадров.
     pub camera_yaw: Option<f32>,
     /// Начальная дистанция камеры; переводится в зум `BASE / distance`.
@@ -174,6 +205,8 @@ impl Default for Args {
             debug_ui: false,
             input_map: None,
             scene: None,
+            model_scene: None,
+            model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
             camera_distance: None,
             benchmark_seconds: None,
@@ -228,6 +261,9 @@ Window (winit + wgpu):
   --backend <NAME>         auto, dx12, vulkan or gl; default auto
   --adapter <NAME>         auto or warp; warp is the DX12 software adapter
   --demo                   render an embedded snapshot without a bridge
+  --model-scene <FILE>     render an imported glTF scene (JSON or OCPK) without a bridge;
+                           without --window, validate it and print mesh/draw counts
+  --model-camera <MODE>    orbit (default) or front framing for --model-scene
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --scene <FILE>           snapshot JSON for --demo
@@ -318,6 +354,17 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--race" => parsed.race = true,
             "--net-input" => parsed.net_input = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
+            "--model-scene" => {
+                parsed.model_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--model-camera" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.model_camera =
+                    ModelCameraMode::parse(&value).ok_or_else(|| CliError::InvalidValue {
+                        flag: flag.clone(),
+                        value,
+                    })?;
+            }
             "--camera-yaw" => {
                 parsed.camera_yaw = Some(parse_finite_float(&mut iter, &flag)?);
             }
@@ -386,6 +433,25 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         }
     }
 
+    if parsed.model_camera != ModelCameraMode::Orbit && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--model-camera requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.model_scene.is_some() {
+        for (set, flag) in [
+            (parsed.demo, "--demo"),
+            (parsed.race, "--race"),
+            (parsed.net_input, "--net-input"),
+        ] {
+            if set {
+                return Err(CliError::Conflict(format!(
+                    "--model-scene is bridge-free and cannot be combined with {flag}"
+                )));
+            }
+        }
+    }
+
     if parsed.window {
         // Эти флаги описывают headless-цикл; в окне они молча ничего не
         // сделали бы, поэтому отказ лучше тихого игнорирования.
@@ -404,8 +470,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         if parsed.scene.is_some() && !parsed.demo {
             return Err(CliError::Conflict("--scene requires --demo".to_string()));
         }
-        if parsed.hidden && !parsed.demo {
-            return Err(CliError::Conflict("--hidden requires --demo".to_string()));
+        if parsed.hidden && !parsed.demo && parsed.model_scene.is_none() {
+            return Err(CliError::Conflict(
+                "--hidden requires --demo or --model-scene".to_string(),
+            ));
         }
         if parsed.benchmark_seconds.is_some() != parsed.benchmark_report.is_some() {
             return Err(CliError::Conflict(
@@ -435,7 +503,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.audio_dir.is_some(), "--audio-dir"),
             (!parsed.audio, "--no-audio"),
             (parsed.demo, "--demo"),
-            (parsed.hidden, "--hidden"),
+            (parsed.hidden && parsed.model_scene.is_none(), "--hidden"),
             (parsed.debug_ui, "--debug-ui"),
             (parsed.input_map.is_some(), "--input-map"),
             (parsed.net_input, "--net-input"),
@@ -910,6 +978,75 @@ mod tests {
                 "{items:?} must be a conflict"
             );
         }
+    }
+
+    #[test]
+    fn model_scene_parses_for_headless_and_window_modes() {
+        let headless = run_args(&[
+            "--model-scene",
+            "fixtures/model-scene-v1.json",
+            "--presentation",
+        ]);
+        assert_eq!(
+            Some(PathBuf::from("fixtures/model-scene-v1.json")),
+            headless.model_scene
+        );
+        assert_eq!(ModelCameraMode::Orbit, headless.model_camera);
+        assert!(headless.presentation);
+        assert!(!headless.window);
+
+        let window = run_args(&[
+            "--window",
+            "--model-scene",
+            "assets/scene.ocpk",
+            "--model-camera",
+            "front",
+            "--hidden",
+            "--connect-seconds",
+            "2",
+        ]);
+        assert!(window.window);
+        assert!(window.hidden);
+        assert_eq!(ModelCameraMode::Front, window.model_camera);
+        assert_eq!(Some(2), window.connect_seconds);
+
+        assert_eq!(
+            ModelCameraMode::Orbit,
+            ModelCameraMode::parse("ORBIT").unwrap()
+        );
+        assert_eq!(
+            ModelCameraMode::Front,
+            ModelCameraMode::parse("front").unwrap()
+        );
+        assert!(ModelCameraMode::parse("chase").is_none());
+    }
+
+    #[test]
+    fn model_scene_conflicts_are_explicit() {
+        for items in [
+            vec!["--model-scene", "scene.json", "--demo"],
+            vec!["--model-scene", "scene.json", "--race"],
+            vec!["--model-scene", "scene.json", "--net-input"],
+            vec!["--model-camera", "front"],
+            vec!["--window", "--model-scene", "scene.json", "--demo"],
+            vec!["--window", "--model-scene", "scene.json", "--race"],
+            vec!["--window", "--model-scene", "scene.json", "--net-input"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must be a conflict"
+            );
+        }
+        assert!(matches!(
+            parse_args(&["--window", "--model-camera", "sideways"]),
+            Err(CliError::Conflict(_)) | Err(CliError::InvalidValue { .. })
+        ));
+        assert!(matches!(
+            parse_args(&["--model-scene", "scene.json", "--model-camera", "sideways"]),
+            Err(CliError::InvalidValue { .. })
+        ));
+        assert!(USAGE.contains("--model-scene"));
+        assert!(USAGE.contains("--model-camera"));
     }
 
     #[test]

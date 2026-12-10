@@ -1,0 +1,1323 @@
+//! Static imported-model scene runtime.
+//!
+//! The glTF/GLB importer (`oncraft-render-import`) produces an
+//! [`ImportedScene`](https://docs.rs/oncraft-render-import) JSON document. This
+//! module is the renderer half: it accepts a small, already-flattened CPU scene
+//! (meshes, materials, textures and node world transforms) and uploads it to
+//! wgpu once. Nothing is uploaded per frame; `prepare` only refreshes the frame
+//! uniform.
+//!
+//! The dedicated pipeline is deliberately narrow:
+//!
+//! * one directional light, metallic/roughness factors and optional base-colour
+//!   texture — a simple PBR-ish path, not the full glTF material graph;
+//! * camera and depth come from the main renderer (`view_proj` and the shared
+//!   depth attachment), so imported meshes depth-test against ships and
+//!   terrain;
+//! * no skinning, animation, morph targets, Draco or meshopt-compressed glTF.
+//!
+//! The scene is static: node transforms are baked into [`ModelDraw::model`]
+//! when the scene is built, so a future animation path can replace the draw
+//! matrix without changing the GPU layout. Draws are encoded after the existing
+//! PBR node, reusing its colour target and depth buffer.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat3, Mat4, Vec3};
+
+use crate::model_asset::{generate_mip_chain, TextureAsset};
+use crate::pbr::DirectionalLight;
+use crate::renderer::DEPTH_FORMAT;
+use crate::scene::{Vertex, VERTEX_BYTES};
+
+/// Maximum number of vertices one imported mesh may contain.
+pub const MAX_MODEL_VERTICES: usize = 4_000_000;
+/// Maximum number of indices one imported mesh may contain.
+pub const MAX_MODEL_INDICES: usize = 12_000_000;
+/// Upper bound on the number of draw calls a single scene may contain.
+pub const MAX_MODEL_DRAWS: usize = 65_536;
+
+/// How texture coordinates wrap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelWrap {
+    Repeat,
+    ClampToEdge,
+    MirrorRepeat,
+}
+
+impl ModelWrap {
+    fn address_mode(self) -> wgpu::AddressMode {
+        match self {
+            Self::Repeat => wgpu::AddressMode::Repeat,
+            Self::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+            Self::MirrorRepeat => wgpu::AddressMode::MirrorRepeat,
+        }
+    }
+}
+
+/// Texture sampling filter from the source sampler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelFilter {
+    Nearest,
+    Linear,
+}
+
+impl ModelFilter {
+    fn filter_mode(self) -> wgpu::FilterMode {
+        match self {
+            Self::Nearest => wgpu::FilterMode::Nearest,
+            Self::Linear => wgpu::FilterMode::Linear,
+        }
+    }
+
+    fn mipmap_filter(self) -> wgpu::MipmapFilterMode {
+        // Imported assets are minified; a linear mip filter keeps them readable
+        // without a runtime sampler LOD bias.
+        match self {
+            Self::Nearest => wgpu::MipmapFilterMode::Nearest,
+            Self::Linear => wgpu::MipmapFilterMode::Linear,
+        }
+    }
+}
+
+/// One RGBA8 texture uploaded for the scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelTexture {
+    pub width: u32,
+    pub height: u32,
+    /// Tightly packed row-major RGBA8 (`width * height * 4` bytes).
+    pub rgba: Vec<u8>,
+    pub wrap_s: ModelWrap,
+    pub wrap_t: ModelWrap,
+    pub mag_filter: ModelFilter,
+    pub min_filter: ModelFilter,
+}
+
+/// One CPU material. `base_color` is linear RGBA, as glTF stores it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelMaterial {
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+    /// Index into [`ModelScene::textures`]; `None` uses the white fallback.
+    pub base_color_texture: Option<usize>,
+    /// Alpha-test cutoff in `0..=1`; `0` disables the test.
+    pub alpha_cutoff: f32,
+}
+
+impl Default for ModelMaterial {
+    fn default() -> Self {
+        Self {
+            base_color: [0.8, 0.8, 0.8, 1.0],
+            metallic: 0.0,
+            roughness: 0.55,
+            emissive: [0.0; 3],
+            base_color_texture: None,
+            alpha_cutoff: 0.0,
+        }
+    }
+}
+
+/// One indexed triangle mesh, shared by every node that references it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelMesh {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+}
+
+impl ModelMesh {
+    pub fn triangle_count(&self) -> u32 {
+        (self.indices.len() / 3) as u32
+    }
+
+    pub fn bounds(&self) -> ([f32; 3], [f32; 3]) {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for vertex in &self.vertices {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(vertex.position[axis]);
+                max[axis] = max[axis].max(vertex.position[axis]);
+            }
+        }
+        (min, max)
+    }
+}
+
+/// One render-space draw: a mesh, a material and a baked node world transform.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelDraw {
+    pub mesh: usize,
+    pub material: usize,
+    pub model: Mat4,
+}
+
+/// CPU scene handed to [`crate::WgpuRenderer::set_model_scene`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelScene {
+    pub meshes: Vec<ModelMesh>,
+    pub materials: Vec<ModelMaterial>,
+    pub textures: Vec<ModelTexture>,
+    pub draws: Vec<ModelDraw>,
+}
+
+/// Aggregate counters reported after a scene was accepted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ModelSceneStats {
+    pub meshes: u32,
+    pub materials: u32,
+    pub textures: u32,
+    pub draws: u32,
+    pub vertices: u64,
+    pub triangles: u64,
+    pub texture_bytes: u64,
+}
+
+impl ModelScene {
+    pub fn stats(&self) -> ModelSceneStats {
+        ModelSceneStats {
+            meshes: self.meshes.len() as u32,
+            materials: self.materials.len() as u32,
+            textures: self.textures.len() as u32,
+            draws: self.draws.len() as u32,
+            vertices: self
+                .meshes
+                .iter()
+                .map(|mesh| mesh.vertices.len() as u64)
+                .sum(),
+            triangles: self
+                .meshes
+                .iter()
+                .map(|mesh| mesh.triangle_count() as u64)
+                .sum(),
+            texture_bytes: self
+                .textures
+                .iter()
+                .map(|texture| texture.rgba.len() as u64)
+                .sum(),
+        }
+    }
+
+    /// Reject scenes the GPU path cannot represent. This is pure CPU work and
+    /// runs before any GPU object is created, so a malformed scene returns a
+    /// clear error instead of panicking inside wgpu.
+    pub fn validate(&self) -> Result<(), ModelSceneError> {
+        if self.meshes.is_empty() && !self.draws.is_empty() {
+            return Err(ModelSceneError::EmptyScene(
+                "draws reference a scene without meshes",
+            ));
+        }
+        if self.draws.len() > MAX_MODEL_DRAWS {
+            return Err(ModelSceneError::TooManyDraws {
+                count: self.draws.len(),
+                max: MAX_MODEL_DRAWS,
+            });
+        }
+        for (index, mesh) in self.meshes.iter().enumerate() {
+            if mesh.vertices.is_empty() {
+                return Err(ModelSceneError::EmptyMesh(index));
+            }
+            if mesh.vertices.len() > MAX_MODEL_VERTICES {
+                return Err(ModelSceneError::TooManyVertices {
+                    mesh: index,
+                    count: mesh.vertices.len(),
+                    max: MAX_MODEL_VERTICES,
+                });
+            }
+            if mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3) {
+                return Err(ModelSceneError::InvalidIndices {
+                    mesh: index,
+                    detail: format!(
+                        "index count {} is not a non-zero multiple of 3",
+                        mesh.indices.len()
+                    ),
+                });
+            }
+            if mesh.indices.len() > MAX_MODEL_INDICES {
+                return Err(ModelSceneError::InvalidIndices {
+                    mesh: index,
+                    detail: format!(
+                        "index count {} exceeds the limit {MAX_MODEL_INDICES}",
+                        mesh.indices.len()
+                    ),
+                });
+            }
+            for (vertex_index, vertex) in mesh.vertices.iter().enumerate() {
+                if !vertex.position.iter().all(|value| value.is_finite())
+                    || !vertex.normal.iter().all(|value| value.is_finite())
+                    || !vertex.uv.iter().all(|value| value.is_finite())
+                {
+                    return Err(ModelSceneError::NonFiniteVertex {
+                        mesh: index,
+                        vertex: vertex_index,
+                    });
+                }
+            }
+            for (offset, index_value) in mesh.indices.iter().enumerate() {
+                if *index_value as usize >= mesh.vertices.len() {
+                    return Err(ModelSceneError::IndexOutOfRange {
+                        mesh: index,
+                        offset,
+                        index: *index_value,
+                        vertices: mesh.vertices.len(),
+                    });
+                }
+            }
+        }
+        for (index, texture) in self.textures.iter().enumerate() {
+            if texture.width == 0 || texture.height == 0 {
+                return Err(ModelSceneError::EmptyTexture(index));
+            }
+            let expected = u64::from(texture.width)
+                .checked_mul(u64::from(texture.height))
+                .and_then(|pixels| pixels.checked_mul(4))
+                .ok_or(ModelSceneError::ArithmeticOverflow("texture size"))?;
+            if texture.rgba.len() as u64 != expected {
+                return Err(ModelSceneError::TextureSizeMismatch {
+                    texture: index,
+                    actual: texture.rgba.len() as u64,
+                    expected,
+                });
+            }
+        }
+        for (index, material) in self.materials.iter().enumerate() {
+            if let Some(texture) = material.base_color_texture {
+                if texture >= self.textures.len() {
+                    return Err(ModelSceneError::InvalidMaterialTexture {
+                        material: index,
+                        texture,
+                        textures: self.textures.len(),
+                    });
+                }
+            }
+            if !material.base_color.iter().all(|value| value.is_finite())
+                || !material.emissive.iter().all(|value| value.is_finite())
+                || !material.metallic.is_finite()
+                || !material.roughness.is_finite()
+                || !material.alpha_cutoff.is_finite()
+            {
+                return Err(ModelSceneError::NonFiniteMaterial(index));
+            }
+        }
+        for (index, draw) in self.draws.iter().enumerate() {
+            if draw.mesh >= self.meshes.len() {
+                return Err(ModelSceneError::InvalidDrawMesh {
+                    draw: index,
+                    mesh: draw.mesh,
+                    meshes: self.meshes.len(),
+                });
+            }
+            if draw.material >= self.materials.len() {
+                return Err(ModelSceneError::InvalidDrawMaterial {
+                    draw: index,
+                    material: draw.material,
+                    materials: self.materials.len(),
+                });
+            }
+            if !draw.model.is_finite() {
+                return Err(ModelSceneError::NonFiniteDrawTransform(index));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Errors from scene validation or GPU upload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelSceneError {
+    EmptyScene(&'static str),
+    EmptyMesh(usize),
+    EmptyTexture(usize),
+    TooManyDraws {
+        count: usize,
+        max: usize,
+    },
+    TooManyVertices {
+        mesh: usize,
+        count: usize,
+        max: usize,
+    },
+    InvalidIndices {
+        mesh: usize,
+        detail: String,
+    },
+    IndexOutOfRange {
+        mesh: usize,
+        offset: usize,
+        index: u32,
+        vertices: usize,
+    },
+    NonFiniteVertex {
+        mesh: usize,
+        vertex: usize,
+    },
+    NonFiniteMaterial(usize),
+    NonFiniteDrawTransform(usize),
+    InvalidMaterialTexture {
+        material: usize,
+        texture: usize,
+        textures: usize,
+    },
+    InvalidDrawMesh {
+        draw: usize,
+        mesh: usize,
+        meshes: usize,
+    },
+    InvalidDrawMaterial {
+        draw: usize,
+        material: usize,
+        materials: usize,
+    },
+    TextureSizeMismatch {
+        texture: usize,
+        actual: u64,
+        expected: u64,
+    },
+    ArithmeticOverflow(&'static str),
+    TextureTooLarge {
+        texture: usize,
+        width: u32,
+        height: u32,
+        max: u32,
+    },
+    BufferTooLarge {
+        what: &'static str,
+        size: u64,
+        max: u64,
+    },
+}
+
+impl std::fmt::Display for ModelSceneError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyScene(detail) => write!(formatter, "model scene is empty: {detail}"),
+            Self::EmptyMesh(mesh) => write!(formatter, "model mesh {mesh} has no vertices"),
+            Self::EmptyTexture(texture) => {
+                write!(formatter, "model texture {texture} has a zero dimension")
+            }
+            Self::TooManyDraws { count, max } => {
+                write!(formatter, "model scene has {count} draws, max {max}")
+            }
+            Self::TooManyVertices { mesh, count, max } => {
+                write!(
+                    formatter,
+                    "model mesh {mesh} has {count} vertices, max {max}"
+                )
+            }
+            Self::InvalidIndices { mesh, detail } => {
+                write!(formatter, "model mesh {mesh} has invalid indices: {detail}")
+            }
+            Self::IndexOutOfRange {
+                mesh,
+                offset,
+                index,
+                vertices,
+            } => write!(
+                formatter,
+                "model mesh {mesh} index {offset} = {index} is outside {vertices} vertices"
+            ),
+            Self::NonFiniteVertex { mesh, vertex } => write!(
+                formatter,
+                "model mesh {mesh} vertex {vertex} contains a non-finite value"
+            ),
+            Self::NonFiniteMaterial(material) => {
+                write!(formatter, "model material {material} contains a non-finite value")
+            }
+            Self::NonFiniteDrawTransform(draw) => write!(
+                formatter,
+                "model draw {draw} has a non-finite world transform"
+            ),
+            Self::InvalidMaterialTexture {
+                material,
+                texture,
+                textures,
+            } => write!(
+                formatter,
+                "model material {material} references texture {texture}, but the scene has {textures}"
+            ),
+            Self::InvalidDrawMesh {
+                draw,
+                mesh,
+                meshes,
+            } => write!(
+                formatter,
+                "model draw {draw} references mesh {mesh}, but the scene has {meshes}"
+            ),
+            Self::InvalidDrawMaterial {
+                draw,
+                material,
+                materials,
+            } => write!(
+                formatter,
+                "model draw {draw} references material {material}, but the scene has {materials}"
+            ),
+            Self::TextureSizeMismatch {
+                texture,
+                actual,
+                expected,
+            } => write!(
+                formatter,
+                "model texture {texture} has {actual} RGBA bytes, expected {expected}"
+            ),
+            Self::ArithmeticOverflow(what) => write!(formatter, "{what} arithmetic overflowed"),
+            Self::TextureTooLarge {
+                texture,
+                width,
+                height,
+                max,
+            } => write!(
+                formatter,
+                "model texture {texture} is {width}x{height}, device limit is {max}"
+            ),
+            Self::BufferTooLarge { what, size, max } => {
+                write!(formatter, "model {what} is {size} bytes, device limit is {max}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ModelSceneError {}
+
+/// One instance block uploaded for a draw.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct ModelInstance {
+    model: [[f32; 4]; 4],
+    normal: [[f32; 4]; 3],
+    base_color: [f32; 4],
+    /// Linear RGB emissive, `w` is `1.0` when the material samples a texture.
+    emissive_flags: [f32; 4],
+    /// `x` metallic, `y` roughness, `z` alpha cutoff, `w` reserved.
+    params: [f32; 4],
+}
+
+const MODEL_INSTANCE_BYTES: usize = std::mem::size_of::<ModelInstance>();
+
+impl ModelInstance {
+    fn new(draw: &ModelDraw, material: &ModelMaterial) -> Self {
+        let linear = Mat3::from_mat4(draw.model);
+        let normal = if linear.determinant().abs() > 1e-8 {
+            linear.inverse().transpose()
+        } else {
+            Mat3::IDENTITY
+        };
+        let normal = normal.to_cols_array_2d();
+        Self {
+            model: draw.model.to_cols_array_2d(),
+            normal: [
+                [normal[0][0], normal[0][1], normal[0][2], 0.0],
+                [normal[1][0], normal[1][1], normal[1][2], 0.0],
+                [normal[2][0], normal[2][1], normal[2][2], 0.0],
+            ],
+            base_color: material.base_color,
+            emissive_flags: [
+                material.emissive[0].max(0.0),
+                material.emissive[1].max(0.0),
+                material.emissive[2].max(0.0),
+                if material.base_color_texture.is_some() {
+                    1.0
+                } else {
+                    0.0
+                },
+            ],
+            params: [
+                material.metallic.clamp(0.0, 1.0),
+                material.roughness.clamp(0.04, 1.0),
+                material.alpha_cutoff.clamp(0.0, 1.0),
+                0.0,
+            ],
+        }
+    }
+}
+
+/// Per-frame uniform: camera and one directional light.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct ModelFrameUniform {
+    view_proj: [[f32; 4]; 4],
+    camera_position: [f32; 4],
+    light_direction: [f32; 4],
+    light_color: [f32; 4],
+    ambient: [f32; 4],
+}
+
+impl ModelFrameUniform {
+    fn new(view_proj: Mat4, eye: Vec3, light: &DirectionalLight) -> Self {
+        let direction = light.unit_direction();
+        let intensity = light.intensity.max(0.0);
+        Self {
+            view_proj: view_proj.to_cols_array_2d(),
+            camera_position: [eye.x, eye.y, eye.z, 1.0],
+            light_direction: [direction.x, direction.y, direction.z, 0.0],
+            light_color: [
+                light.color[0].max(0.0) * intensity,
+                light.color[1].max(0.0) * intensity,
+                light.color[2].max(0.0) * intensity,
+                0.0,
+            ],
+            ambient: [
+                light.ambient[0].max(0.0),
+                light.ambient[1].max(0.0),
+                light.ambient[2].max(0.0),
+                0.0,
+            ],
+        }
+    }
+}
+
+const MODEL_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 24,
+        shader_location: 2,
+    },
+];
+
+const MODEL_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 0,
+        shader_location: 4,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 32,
+        shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 8,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 80,
+        shader_location: 9,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 96,
+        shader_location: 10,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 112,
+        shader_location: 11,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 128,
+        shader_location: 12,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 144,
+        shader_location: 13,
+    },
+];
+
+fn model_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: VERTEX_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &MODEL_VERTEX_ATTRIBUTES,
+    }
+}
+
+fn model_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: MODEL_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &MODEL_INSTANCE_ATTRIBUTES,
+    }
+}
+
+struct GpuModelMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+}
+
+struct GpuModelTexture {
+    bind_group: wgpu::BindGroup,
+    /// Kept alive with the bind group.
+    _texture: wgpu::Texture,
+}
+
+struct GpuModelDraw {
+    mesh: u32,
+    bind_group: u32,
+    instance: u32,
+}
+
+struct FallbackTexture {
+    bind_group: wgpu::BindGroup,
+    _texture: wgpu::Texture,
+    _view: wgpu::TextureView,
+}
+
+/// GPU state for one static imported scene.
+pub(crate) struct ModelSceneRenderer {
+    pipeline: wgpu::RenderPipeline,
+    hdr_pipeline: wgpu::RenderPipeline,
+    frame_uniform: wgpu::Buffer,
+    frame_bind_group: wgpu::BindGroup,
+    texture_bgl: wgpu::BindGroupLayout,
+    fallback: FallbackTexture,
+    meshes: Vec<GpuModelMesh>,
+    textures: Vec<GpuModelTexture>,
+    draws: Vec<GpuModelDraw>,
+    instances: wgpu::Buffer,
+    instance_count: u32,
+    draw_count: u32,
+    triangle_count: u64,
+    stats: ModelSceneStats,
+}
+
+impl ModelSceneRenderer {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        color_format: wgpu::TextureFormat,
+        hdr_color_format: wgpu::TextureFormat,
+    ) -> Self {
+        let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-model-frame-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(
+                        std::mem::size_of::<ModelFrameUniform>() as u64,
+                    ),
+                },
+                count: None,
+            }],
+        });
+        let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-model-frame-uniform"),
+            size: std::mem::size_of::<ModelFrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-model-frame-bg"),
+            layout: &frame_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_uniform.as_entire_binding(),
+            }],
+        });
+        let texture_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-model-texture-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-model-layout"),
+            bind_group_layouts: &[Some(&frame_bgl), Some(&texture_bgl)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-model-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/model_scene.wgsl").into()),
+        });
+        let pipeline = create_model_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            color_format,
+            "oncraft-model-pipeline",
+        );
+        let hdr_pipeline = create_model_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            hdr_color_format,
+            "oncraft-model-hdr-pipeline",
+        );
+        let (fallback_texture, fallback_view) = create_fallback_texture(device, queue);
+        let fallback_sampler = create_sampler(
+            device,
+            ModelWrap::Repeat,
+            ModelWrap::Repeat,
+            ModelFilter::Linear,
+            ModelFilter::Linear,
+        );
+        let fallback_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-model-fallback-bg"),
+            layout: &texture_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&fallback_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&fallback_sampler),
+                },
+            ],
+        });
+        let instances = create_instance_buffer(device, 1);
+        Self {
+            pipeline,
+            hdr_pipeline,
+            frame_uniform,
+            frame_bind_group,
+            texture_bgl,
+            fallback: FallbackTexture {
+                bind_group: fallback_bind_group,
+                _texture: fallback_texture,
+                _view: fallback_view,
+            },
+            meshes: Vec::new(),
+            textures: Vec::new(),
+            draws: Vec::new(),
+            instances,
+            instance_count: 0,
+            draw_count: 0,
+            triangle_count: 0,
+            stats: ModelSceneStats::default(),
+        }
+    }
+
+    pub(crate) fn stats(&self) -> ModelSceneStats {
+        self.stats
+    }
+
+    pub(crate) fn draw_count(&self) -> u32 {
+        self.draw_count
+    }
+
+    pub(crate) fn triangle_count(&self) -> u64 {
+        self.triangle_count
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.meshes.clear();
+        self.textures.clear();
+        self.draws.clear();
+        self.instance_count = 0;
+        self.draw_count = 0;
+        self.triangle_count = 0;
+        self.stats = ModelSceneStats::default();
+    }
+
+    /// Validate and upload a scene once. Replacing a scene drops every previous
+    /// GPU resource; an empty scene clears the path without touching the frame.
+    pub(crate) fn set_scene(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: Option<&ModelScene>,
+    ) -> Result<ModelSceneStats, ModelSceneError> {
+        self.clear();
+        let Some(scene) = scene else {
+            return Ok(ModelSceneStats::default());
+        };
+        scene.validate()?;
+        let stats = scene.stats();
+        if stats.draws == 0 {
+            return Ok(stats);
+        }
+        let max_texture = device.limits().max_texture_dimension_2d;
+        for (index, texture) in scene.textures.iter().enumerate() {
+            if texture.width > max_texture || texture.height > max_texture {
+                return Err(ModelSceneError::TextureTooLarge {
+                    texture: index,
+                    width: texture.width,
+                    height: texture.height,
+                    max: max_texture,
+                });
+            }
+        }
+        let max_buffer = device.limits().max_buffer_size;
+        for mesh in &scene.meshes {
+            check_buffer_size(
+                "vertex buffer",
+                (mesh.vertices.len() * VERTEX_BYTES) as u64,
+                max_buffer,
+            )?;
+            check_buffer_size(
+                "index buffer",
+                (mesh.indices.len() * std::mem::size_of::<u32>()) as u64,
+                max_buffer,
+            )?;
+        }
+        check_buffer_size(
+            "instance buffer",
+            (scene.draws.len() * MODEL_INSTANCE_BYTES) as u64,
+            max_buffer,
+        )?;
+
+        // Textures first: material bind groups reference them.
+        self.textures.reserve_exact(scene.textures.len().max(1));
+        for texture in &scene.textures {
+            self.textures
+                .push(self.upload_texture(device, queue, texture)?);
+        }
+
+        for mesh in &scene.meshes {
+            self.meshes.push(upload_mesh(device, queue, mesh)?);
+        }
+
+        let instances: Vec<ModelInstance> = scene
+            .draws
+            .iter()
+            .map(|draw| ModelInstance::new(draw, &scene.materials[draw.material]))
+            .collect();
+        let mut draws = Vec::with_capacity(scene.draws.len());
+        for (index, draw) in scene.draws.iter().enumerate() {
+            let material = &scene.materials[draw.material];
+            let bind_group = match material.base_color_texture {
+                Some(texture) => (texture + 1) as u32,
+                None => 0,
+            };
+            draws.push(GpuModelDraw {
+                mesh: u32::try_from(draw.mesh)
+                    .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
+                bind_group,
+                instance: index as u32,
+            });
+        }
+        self.instances = create_instance_buffer(device, scene.draws.len());
+        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
+        self.instance_count = instances.len() as u32;
+        self.draws = draws;
+        self.draw_count = scene.draws.len() as u32;
+        // Per-draw triangles: one mesh may be instanced by several nodes.
+        self.triangle_count = scene
+            .draws
+            .iter()
+            .map(|draw| scene.meshes[draw.mesh].triangle_count() as u64)
+            .sum::<u64>();
+        self.stats = ModelSceneStats {
+            triangles: self.triangle_count,
+            ..stats
+        };
+        Ok(self.stats)
+    }
+
+    fn upload_texture(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &ModelTexture,
+    ) -> Result<GpuModelTexture, ModelSceneError> {
+        let asset = TextureAsset {
+            width: texture.width,
+            height: texture.height,
+            rgba: texture.rgba.clone(),
+        };
+        let mips = generate_mip_chain(&asset);
+        let mip_levels = u32::try_from(mips.len())
+            .map_err(|_| ModelSceneError::ArithmeticOverflow("texture mips"))?;
+        let gpu_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("oncraft-model-texture"),
+            size: wgpu::Extent3d {
+                width: texture.width,
+                height: texture.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: mip_levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (level, mip) in mips.iter().enumerate() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &gpu_texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &mip.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(mip.width * 4),
+                    rows_per_image: Some(mip.height),
+                },
+                wgpu::Extent3d {
+                    width: mip.width,
+                    height: mip.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let view = gpu_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let sampler = create_sampler(
+            device,
+            texture.wrap_s,
+            texture.wrap_t,
+            texture.mag_filter,
+            texture.min_filter,
+        );
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-model-texture-bg"),
+            layout: &self.texture_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        Ok(GpuModelTexture {
+            bind_group,
+            _texture: gpu_texture,
+        })
+    }
+
+    /// Refresh the camera/light uniform. Runs once per frame; geometry,
+    /// textures and instance data stay cached from [`Self::set_scene`].
+    pub(crate) fn prepare(
+        &mut self,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        eye: Vec3,
+        light: &DirectionalLight,
+    ) {
+        if self.draws.is_empty() {
+            return;
+        }
+        let uniform = ModelFrameUniform::new(view_proj, eye, light);
+        queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+    }
+
+    /// Encode the static draws into the already-open PBR colour/depth targets.
+    pub(crate) fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        hdr: bool,
+    ) {
+        if self.draws.is_empty() {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-model-scene"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(if hdr {
+            &self.hdr_pipeline
+        } else {
+            &self.pipeline
+        });
+        pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for draw in &self.draws {
+            let mesh = &self.meshes[draw.mesh as usize];
+            let bind_group = if draw.bind_group == 0 {
+                &self.fallback.bind_group
+            } else {
+                &self.textures[(draw.bind_group - 1) as usize].bind_group
+            };
+            pass.set_bind_group(1, bind_group, &[]);
+            let instance_start = draw.instance;
+            let instance_end = instance_start + 1;
+            if instance_end > self.instance_count {
+                continue;
+            }
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.index_count, 0, instance_start..instance_end);
+        }
+    }
+}
+
+fn check_buffer_size(what: &'static str, size: u64, max: u64) -> Result<(), ModelSceneError> {
+    if size > max {
+        return Err(ModelSceneError::BufferTooLarge { what, size, max });
+    }
+    Ok(())
+}
+
+fn create_instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-model-instances"),
+        size: (count.max(1) * MODEL_INSTANCE_BYTES) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn upload_mesh(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mesh: &ModelMesh,
+) -> Result<GpuModelMesh, ModelSceneError> {
+    let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-model-vertices"),
+        size: (mesh.vertices.len() * VERTEX_BYTES) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&vertex_buffer, 0, bytemuck::cast_slice(&mesh.vertices));
+    let index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-model-indices"),
+        size: (mesh.indices.len() * std::mem::size_of::<u32>()) as u64,
+        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&index_buffer, 0, bytemuck::cast_slice(&mesh.indices));
+    Ok(GpuModelMesh {
+        vertices: vertex_buffer,
+        indices: index_buffer,
+        index_count: u32::try_from(mesh.indices.len())
+            .map_err(|_| ModelSceneError::ArithmeticOverflow("index count"))?,
+    })
+}
+
+fn create_sampler(
+    device: &wgpu::Device,
+    wrap_s: ModelWrap,
+    wrap_t: ModelWrap,
+    mag_filter: ModelFilter,
+    min_filter: ModelFilter,
+) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("oncraft-model-sampler"),
+        address_mode_u: wrap_s.address_mode(),
+        address_mode_v: wrap_t.address_mode(),
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: mag_filter.filter_mode(),
+        min_filter: min_filter.filter_mode(),
+        mipmap_filter: min_filter.mipmap_filter(),
+        ..Default::default()
+    })
+}
+
+fn create_fallback_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-model-white"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &[255, 255, 255, 255],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+fn create_model_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    color_format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(model_vertex_layout()), Some(model_instance_layout())],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            // Imported assets disagree about winding. Culling is disabled so a
+            // scene never loses half its surfaces; opacity remains depth-tested.
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn triangle_scene() -> ModelScene {
+        ModelScene {
+            meshes: vec![ModelMesh {
+                vertices: vec![
+                    Vertex {
+                        position: [0.0, 0.0, 0.0],
+                        normal: [0.0, 1.0, 0.0],
+                        uv: [0.0, 0.0],
+                    },
+                    Vertex {
+                        position: [1.0, 0.0, 0.0],
+                        normal: [0.0, 1.0, 0.0],
+                        uv: [1.0, 0.0],
+                    },
+                    Vertex {
+                        position: [0.0, 0.0, 1.0],
+                        normal: [0.0, 1.0, 0.0],
+                        uv: [0.0, 1.0],
+                    },
+                ],
+                indices: vec![0, 1, 2],
+            }],
+            materials: vec![ModelMaterial::default()],
+            textures: Vec::new(),
+            draws: vec![ModelDraw {
+                mesh: 0,
+                material: 0,
+                model: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
+            }],
+        }
+    }
+
+    #[test]
+    fn validate_accepts_a_tiny_triangle() {
+        let scene = triangle_scene();
+        scene.validate().expect("triangle validates");
+        assert_eq!(1, scene.stats().draws);
+        assert_eq!(3, scene.stats().vertices);
+        assert_eq!(1, scene.stats().triangles);
+    }
+
+    #[test]
+    fn validate_rejects_out_of_range_indices() {
+        let mut scene = triangle_scene();
+        scene.meshes[0].indices[2] = 9;
+        assert!(matches!(
+            scene.validate(),
+            Err(ModelSceneError::IndexOutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_rejects_non_finite_transforms() {
+        let mut scene = triangle_scene();
+        scene.draws[0].model.w_axis.x = f32::NAN;
+        assert!(matches!(
+            scene.validate(),
+            Err(ModelSceneError::NonFiniteDrawTransform(0))
+        ));
+    }
+
+    #[test]
+    fn validate_rejects_a_texture_with_the_wrong_byte_count() {
+        let mut scene = triangle_scene();
+        scene.textures.push(ModelTexture {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 8],
+            wrap_s: ModelWrap::Repeat,
+            wrap_t: ModelWrap::Repeat,
+            mag_filter: ModelFilter::Linear,
+            min_filter: ModelFilter::Linear,
+        });
+        assert!(matches!(
+            scene.validate(),
+            Err(ModelSceneError::TextureSizeMismatch { .. })
+        ));
+    }
+}

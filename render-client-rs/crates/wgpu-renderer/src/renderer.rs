@@ -40,6 +40,7 @@ use crate::hiz::{
 };
 use crate::instance_batch;
 use crate::model_asset;
+use crate::model_scene::{ModelScene, ModelSceneError, ModelSceneRenderer, ModelSceneStats};
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
 use crate::particles::{ParticleFrame, ParticleRenderer};
 use crate::pbr::{PbrFrame, PbrGpuCullingStats, PbrGpuSupport, PbrGpuVisible, PbrRenderer};
@@ -363,6 +364,10 @@ pub struct WgpuRenderer {
     /// GPU skeletal skinning. Draws nothing unless the caller supplies a
     /// non-empty [`SkinnedFrame`] through an opt-in method.
     skinning: SkinningRenderer,
+    /// Static imported glTF scene. Empty by default; a scene uploaded through
+    /// [`WgpuRenderer::set_model_scene`] is drawn inside the PBR node with the
+    /// same camera and depth target.
+    model_scene: ModelSceneRenderer,
     /// Cascaded shadow maps shared by the sRGB and HDR PBR paths.
     shadow: ShadowRenderer,
     /// GPU terrain chunks. Draws nothing unless the caller supplies a
@@ -536,6 +541,7 @@ impl WgpuRenderer {
                 index & 128 != 0,
             )
         });
+        let model_scene = ModelSceneRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
 
         Ok(Self {
             adapter,
@@ -552,6 +558,7 @@ impl WgpuRenderer {
             hdr,
             tonemap,
             color_format: OFFSCREEN_FORMAT,
+            model_scene,
             ldr,
             fxaa,
             fxaa_pixels: 0,
@@ -733,6 +740,7 @@ impl WgpuRenderer {
                 index & 128 != 0,
             )
         });
+        let model_scene = ModelSceneRenderer::new(&device, &queue, format, HDR_FORMAT);
 
         Ok(Self {
             adapter: adapter_choice,
@@ -749,6 +757,7 @@ impl WgpuRenderer {
             hdr,
             tonemap,
             color_format: format,
+            model_scene,
             ldr,
             fxaa,
             fxaa_pixels: 0,
@@ -869,6 +878,34 @@ impl WgpuRenderer {
         options: FrameOptions,
     ) -> Result<FrameTimings, RenderError> {
         self.render_frame(frame, view, presentation, None, None, None, options)
+    }
+
+    /// Upload or clear the static imported-model scene.
+    ///
+    /// The scene is converted to GPU buffers and textures once; the next
+    /// frames only refresh the camera/light uniform. Passing `None` clears the
+    /// path and restores byte-identical legacy frames. Validation and device
+    /// limits are checked before any GPU object is created.
+    pub fn set_model_scene(
+        &mut self,
+        scene: Option<&ModelScene>,
+    ) -> Result<ModelSceneStats, ModelSceneError> {
+        self.model_scene.set_scene(&self.device, &self.queue, scene)
+    }
+
+    /// Counters for the loaded static scene; all zero when no scene is set.
+    pub fn model_scene_stats(&self) -> ModelSceneStats {
+        self.model_scene.stats()
+    }
+
+    /// Number of imported draws encoded in the last frame.
+    pub fn model_scene_draw_count(&self) -> u32 {
+        self.model_scene.draw_count()
+    }
+
+    /// Per-draw triangle total for the loaded scene.
+    pub fn model_scene_triangle_count(&self) -> u64 {
+        self.model_scene.triangle_count()
     }
 
     /// Нарисовать кадр с PBR-геометрией и одним направленным светом.
@@ -2744,6 +2781,12 @@ impl WgpuRenderer {
         } else {
             self.pbr.clear();
         }
+        // The static imported scene reuses the main camera, depth and one
+        // directional light. An empty scene is a no-op, so the legacy frame is
+        // untouched when no model was uploaded.
+        let model_light = pbr.map(|frame| frame.light).unwrap_or_default();
+        self.model_scene
+            .prepare(&self.queue, render_view_proj, camera_eye, &model_light);
         // Per-cascade PBR caster selection is a shared-CSM-only step. The
         // default PBR shadow path keeps drawing its full batches, so nothing
         // changes when no shared CSM is active.
@@ -3042,13 +3085,21 @@ impl WgpuRenderer {
                     self.skinning
                         .encode_depth_prepass(&mut encoder, &self.depth.view);
                 }
-                FRAME_PASS_PBR => self.pbr.encode(
-                    &mut encoder,
-                    scene_color_view,
-                    &self.depth.view,
-                    hdr_settings.is_some(),
-                    options.depth_prepass,
-                ),
+                FRAME_PASS_PBR => {
+                    self.pbr.encode(
+                        &mut encoder,
+                        scene_color_view,
+                        &self.depth.view,
+                        hdr_settings.is_some(),
+                        options.depth_prepass,
+                    );
+                    self.model_scene.encode(
+                        &mut encoder,
+                        scene_color_view,
+                        &self.depth.view,
+                        hdr_settings.is_some(),
+                    );
+                }
                 FRAME_PASS_SKINNED => self.skinning.encode(
                     &mut encoder,
                     scene_color_view,

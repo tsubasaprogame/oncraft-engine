@@ -95,6 +95,13 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        // Static imported-model scene: one directional light and an optional
+        // base-colour texture.
+        "model_scene",
+        include_str!("../src/shaders/model_scene.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "velocity",
         include_str!("../src/shaders/velocity.wgsl"),
         Kind::Fullscreen,
