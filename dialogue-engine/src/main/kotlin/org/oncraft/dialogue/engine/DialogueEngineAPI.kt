@@ -45,7 +45,7 @@ interface DialogueEngineAPI {
     /**
      * Закрыть сессию диалога.
      */
-    fun closeSession(sessionId: String): Boolean
+    fun closeSession(sessionId: String, tick: Long = 0L): Boolean
 
     /**
      * Все активные сессии.

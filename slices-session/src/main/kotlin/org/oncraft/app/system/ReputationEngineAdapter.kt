@@ -139,7 +139,7 @@ class ReputationEngineAdapter(
             eventBus?.publish(
                 BetrayalEvent(
                     eventId = EventFactory.nextId(),
-                    timestampMs = EventFactory.now(),
+                    timestampMs = EventFactory.at(systemState.tick),
                     attackerId = event.shooterId,
                     victimId = event.targetId,
                     faction = shooterFaction,

@@ -45,21 +45,21 @@ val quests=QuestSessionImpl(activitySlices,activityEngine,registry.activity,play
 CoroutineScope(SupervisorJob()+Dispatchers.Default).launch{activitySlices.migrateQuestStats()}
 core.eventBus.subscribe(EventListener{activitySlices.enqueue(it)})
 val reputationEngine=ReputationEngine();val lootRoller=LootRoller()
-core.eventBus.subscribe("loot.picked_up"){if(it is org.oncraft.event.model.LootPickedUpEvent)runBlocking{it.items.forEach{item->playerEngine.addItem(item.templateId,item.count)}}}
+core.eventBus.subscribe("loot.picked_up"){if(it is org.oncraft.event.model.LootPickedUpEvent)runBlocking{it.items.forEach{item->playerEngine.addItem(item.templateId,item.count,activitySlices.currentTick)}}}
 val moduleWearApplier=ModuleWearApplier(playerEngine,core.eventBus,commandLog)
 core.eventBus.subscribe("modules.worn"){if(it is org.oncraft.event.model.ModulesWorn)runBlocking{moduleWearApplier.apply(it)}}
 val autoSaveService=org.oncraft.replay.save.AutoSaveService(config.saveDir)
 val autoSaveCoordinator=org.oncraft.replay.save.AutoSaveCoordinator(org.oncraft.replay.save.AutoSaveTrigger(),org.oncraft.replay.save.SessionSnapshotter(autoSaveService),autoSaveService,commandLog,config.gameSeed)
 val sessionCache=SessionCacheStore()
 val marketSlices=MarketSlices(registry.market,MarketEngine,playerEngine,core.eventBus){sessionCache.currentSystemId()}
-val playerShipRef=normalizedPlayer.activeShip?:run{val starter=createStarterShip(registry.template,registry.module,registry.hull);val updated=normalizePlayerModules(normalizedPlayer.withShip(starter),registry.module);runBlocking{playerEngine.restore(updated)};updated.activeShip?:starter}
+val playerShipRef=normalizedPlayer.activeShip?:run{val starter=createStarterShip(registry.template,registry.module,registry.hull);val updated=normalizePlayerModules(normalizedPlayer.withShip(starter),registry.module);runBlocking{playerEngine.restore(updated, 0L)};updated.activeShip?:starter}
 val playerShipId=playerShipRef.id
 val systemSpawner=SystemSpawner(registry.blueprint,domain.blueprintSpawner,instanceRegistry,registry.hull,registry.module,registry.template,eventBus=core.eventBus)
 val moduleDurability=playerModuleDurability(playerEngine)
 val moduleWeaponResolver=ModuleWeaponResolver(registry.module,{id->((runBlocking{playerEngine.current()}as? Result.Success)?.value as? PlayerState.Active)?.inventory?.find(id)?.templateId},moduleDurability)
 val dialogueActionApplier=player.dialogueActionApplierFactory(playerEngine)
 val systemsDir=config.systemsDir
-val sessionLoader:(String)->FlightSession?={systemId->sessionCache.get(systemId)?:run{when(val r=FileSystemMapSource(systemsDir).load(systemId)){is Result.Success->{val initial=SystemSession.start(r.value,playerShipRef,eventBus=core.eventBus);val seed=config.gameSeed.xor(systemId.hashCode().toLong());val has=instanceRegistry.all().any{inst->(inst.location is InstanceLocation.InSystem&&(inst.location as InstanceLocation.InSystem).systemId==systemId)||(inst.location is InstanceLocation.InHangar&&(inst.location as InstanceLocation.InHangar).hangar.systemId==systemId)};if(!has)systemSpawner.populateHangars(r.value,initial.state.tick,seed,config.npcPerHangar);val populated=systemSpawner.populate(r.value,playerShipId,initial.state,seed);val session=SystemSession(r.value,playerShipId,populated,initial.time,instanceRegistry,eventBus=core.eventBus,reputationResolver=ReputationResolver(registry.faction),lootRoller=lootRoller,blueprintRegistry=registry.blueprint,commandLog=commandLog,systemSpawner=systemSpawner,moduleDurability=moduleDurability);session.weaponResolver=moduleWeaponResolver;session.aiProfileResolver={it?.let{registry.faction.get(it)?.aiProfile}?.let{registry.aiProfile.get(it)}};session.isHostile={a,b->resolveHostility(registry,playerEngine,a,b)};session.npcShipFactory={inst,coords->systemSpawner.rebuildShip(inst,coords,kotlin.random.Random(seed.xor(inst.instanceId.hashCode().toLong())))};sessionCache.put(systemId,session);session};is Result.Failure->null}}}
+val sessionLoader:(String)->FlightSession?={systemId->sessionCache.get(systemId)?:run{when(val r=FileSystemMapSource(systemsDir).load(systemId)){is Result.Success->{val initial=SystemSession.start(r.value,playerShipRef,eventBus=core.eventBus);val seed=config.gameSeed.xor(systemId.hashCode().toLong());val has=instanceRegistry.all().any{inst->(inst.location is InstanceLocation.InSystem&&(inst.location as InstanceLocation.InSystem).systemId==systemId)||(inst.location is InstanceLocation.InHangar&&(inst.location as InstanceLocation.InHangar).hangar.systemId==systemId)};if(!has)systemSpawner.populateHangars(r.value,initial.state.tick,seed,config.npcPerHangar);val populated=systemSpawner.populate(r.value,playerShipId,initial.state,seed);val session=SystemSession(r.value,playerShipId,populated,initial.time,instanceRegistry,eventBus=core.eventBus,reputationResolver=ReputationResolver(registry.faction),lootRoller=lootRoller,blueprintRegistry=registry.blueprint,commandLog=commandLog,systemSpawner=systemSpawner,moduleDurability=moduleDurability,npcMarketFor={facilityId->marketSlices.marketSnapshot(facilityId)});session.weaponResolver=moduleWeaponResolver;session.aiProfileResolver={it?.let{registry.faction.get(it)?.aiProfile}?.let{registry.aiProfile.get(it)}};session.isHostile={a,b->resolveHostility(registry,playerEngine,a,b)};session.npcShipFactory={inst,coords->systemSpawner.rebuildShip(inst,coords,kotlin.random.Random(seed.xor(inst.instanceId.hashCode().toLong())))};sessionCache.put(systemId,session);session};is Result.Failure->null}}}
 val transitionMutex=Mutex();val locationTransitions=LocationTransitionService(domain.galaxyEngine,transitionMutex,sessionLoader)
 val interactions=InteractionSession(domain.dialogueEngine,activitySlices,dialogueActionApplier,playerEngine,domain.galaxyEngine,registry.activity,localPlayerId,transitionMutex)
 val reputationAdapter=ReputationEngineAdapter(reputationEngine,core.eventBus,instanceRegistry,{sessionCache.get(it)?.state},{id,delta->playerEngine.adjustReputation(id,delta);Unit},localPlayerId)
@@ -69,6 +69,15 @@ val galaxyLazy=lazy{runBlocking{content.galaxySource.load()}.let{if(it is Result
 val aggregateTicker=WorldAggregateTicker({instanceRegistry},{galaxyLazy.value},{sessionCache.currentSystemId()},{lodManager})
 return SessionSlices(instanceRegistry,systemSpawner,moduleWeaponResolver,playerEngine,playerShipRef,playerShipId,dialogueActionApplier,sessionCache,sessionLoader,locationTransitions,interactions,aggregateTicker,lodManager,autoSaveCoordinator,SystemRuntimeFactory.ROUND_TRIP_NOOP,activitySlices,quests,marketSlices,reputationEngine,lootRoller,socialOrchestrator,reputationAdapter,org.oncraft.reputation.engine.ReputationDecay())
 }}
+
+/**
+ * Самый свежий тик загруженных систем. Пока системы нет — тик квестов.
+ *
+ * Нужен UI и мосту: события, рождённые действием игрока вне доменного
+ * `tick()`, должны нести игровое время, а не wall clock.
+ */
+fun currentTick():Long=sessionCache.all().maxOfOrNull{it.gameTime.tick}?:activitySlices.currentTick
+
 /**
  * Сетевой статус сессии для интерфейса.
  *

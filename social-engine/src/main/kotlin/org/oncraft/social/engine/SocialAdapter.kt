@@ -12,7 +12,7 @@ import org.oncraft.stat.model.StatId
 /**
  * Оркестратор social-действия.
  *
- * Связывает :social-engine с :event-model:
+ * Связывает :social-engine с :event:
  *   - собирает candidateIds через provider (актуальный список каждый раз);
  *   - вызывает SocialEngine.resolve;
  *   - публикует события (action_applied всегда, caught_* при поимке);
@@ -70,7 +70,7 @@ class SocialAdapter(
         eventBus.publish(
             SocialActionAppliedEvent(
                 eventId = org.oncraft.event.model.EventFactory.nextId(),
-                timestampMs = org.oncraft.event.model.EventFactory.now(),
+                timestampMs = org.oncraft.event.model.EventFactory.at(tick),
                 actorId = result.actorId,
                 targetId = result.targetId,
                 actionId = result.action.raw,
@@ -87,7 +87,7 @@ class SocialAdapter(
                 "caught_lying" -> eventBus.publish(
                     CaughtLyingEvent(
                         eventId = org.oncraft.event.model.EventFactory.nextId(),
-                        timestampMs = org.oncraft.event.model.EventFactory.now(),
+                        timestampMs = org.oncraft.event.model.EventFactory.at(tick),
                         actorId = result.actorId,
                         targetId = result.targetId,
                         systemId = systemId,
@@ -98,7 +98,7 @@ class SocialAdapter(
                 "caught_stealing" -> eventBus.publish(
                     CaughtStealingEvent(
                         eventId = org.oncraft.event.model.EventFactory.nextId(),
-                        timestampMs = org.oncraft.event.model.EventFactory.now(),
+                        timestampMs = org.oncraft.event.model.EventFactory.at(tick),
                         actorId = result.actorId,
                         targetId = result.targetId,
                         systemId = systemId,

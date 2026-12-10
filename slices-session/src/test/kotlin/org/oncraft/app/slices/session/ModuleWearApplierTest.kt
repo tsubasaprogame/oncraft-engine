@@ -257,12 +257,12 @@ class ModuleWearApplierTest {
         var restoreCalls: Int = 0
             private set
 
-        override suspend fun restore(state: PlayerState): Result<PlayerState> {
+        override suspend fun restore(state: PlayerState, tick: Long): Result<PlayerState> {
             restoreCalls++
             if (failRestore) {
                 return Result.Failure(OnCraftError.EngineError("restore rejected"))
             }
-            return delegate.restore(state)
+            return delegate.restore(state, tick)
         }
     }
 }

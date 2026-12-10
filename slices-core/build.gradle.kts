@@ -5,8 +5,7 @@ plugins {
 dependencies {
     api(project(":core"))
     api(project(":tick-model"))
-    api(project(":event-model"))
-    api(project(":event-engine"))
+    api(project(":event"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

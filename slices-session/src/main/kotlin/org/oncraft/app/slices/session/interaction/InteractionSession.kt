@@ -148,7 +148,7 @@ class InteractionSession(
             val applied = when (action) {
                 is DialogueAction.StartActivity -> acceptActivityLocked(action.activityId)
                 is DialogueAction.CompleteActivity -> turnInActivityLocked(action.activityId)
-                else -> actionApplier.apply(action)
+                else -> actionApplier.apply(action, activities.currentTick)
             }
             if (applied is Result.Failure) {
                 failure = applied
@@ -156,13 +156,13 @@ class InteractionSession(
             }
         }
         if (execution.nextNodeId == null) {
-            dialogues.closeSession(sessionId)
+            dialogues.closeSession(sessionId, activities.currentTick)
         }
         return failure ?: Result.Success(execution)
     }
 
     private fun closeDialogueLocked(sessionId: String): Result<Unit> =
-        if (dialogues.closeSession(sessionId)) {
+        if (dialogues.closeSession(sessionId, activities.currentTick)) {
             Result.Success(Unit)
         } else {
             Result.Failure(OnCraftError.DialogueNotFound("No active session: $sessionId"))

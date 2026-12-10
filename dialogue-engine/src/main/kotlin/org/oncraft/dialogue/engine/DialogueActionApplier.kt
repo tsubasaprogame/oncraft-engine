@@ -13,5 +13,5 @@ import org.oncraft.dialogue.model.DialogueAction
  * неизвестный templateId и т.д.).
  */
 interface DialogueActionApplier {
-    suspend fun apply(action: DialogueAction): Result<Unit>
+    suspend fun apply(action: DialogueAction, tick: Long = 0L): Result<Unit>
 }

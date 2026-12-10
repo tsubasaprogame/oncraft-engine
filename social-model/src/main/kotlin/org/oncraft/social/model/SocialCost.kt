@@ -6,7 +6,7 @@ import org.oncraft.stat.model.StatDelta
 /**
  * Цена социального действия.
  *
- * Не хардкодит energy/bid — использует StatDelta из :stat-model.
+ * Не хардкодит energy/bid — использует StatDelta из :stat.
  * Это делает social-model content-agnostic: если другой квест
  * захочет своё топливо для social, оно просто будет в конфиге.
  *

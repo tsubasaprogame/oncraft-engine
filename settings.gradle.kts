@@ -1,3 +1,14 @@
+pluginManagement {
+    // Shared Gradle conventions (Kotlin library, Jackson, application, JUnit,
+    // render coverage). Kept in a separate included build so module scripts stay
+    // declarative and the plugin classpath does not leak into :core.
+    includeBuild("build-logic")
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
 rootProject.name = "oncraft"
 
 include(":core")
@@ -80,8 +91,7 @@ include(":animation-format")
 include(":entity-model")
 include(":template-model")
 include(":item-model")
-include(":event-model")
-include(":event-engine")
+include(":event")
 include(":inventory-model")
 include(":character-model")
 include(":ship-model")
@@ -109,8 +119,7 @@ include(":dialogue-model")
 include(":dialogue-engine")
 include(":world-model")
 include(":world-engine")
-include(":reputation-model")
-include(":reputation-engine")
+include(":reputation")
 include(":faction-model")
 include(":content-validator")
 include(":ui-desktop")
@@ -137,10 +146,7 @@ include(":slices-root")
 
 // TD-21: Activities
 include(":activity-model")
-include(":stat-model")
-include(":stat-engine")
-include(":social-model")
-include(":social-engine")
+include(":stat")
 include(":social-model")
 include(":social-engine")
 include(":market-model")
@@ -148,11 +154,11 @@ include(":market-engine")
 include(":activity-engine")
 
 // ACTIVITY Фаза 1: KSP-каталог примитивов.
-// Три модуля:
-//   :primitive-annotation    — чистая аннотация @PrimitiveDoc (без тестов, без KSP)
-//   :primitive-catalog       — PrimitiveEntry + тесты каталога
+// Два модуля:
+//   :primitive-catalog       — PrimitiveEntry + аннотация @PrimitiveDoc + тесты каталога
 //   :primitive-catalog-ksp   — KSP-процессор
-include(":primitive-annotation")
+// Аннотация раньше жила отдельным :primitive-annotation; её единственным
+// потребителем был каталог, поэтому она слита в :primitive-catalog.
 include(":primitive-catalog")
 include(":primitive-catalog-ksp")
 
@@ -177,6 +183,9 @@ include(":lua-game-bridge")
 include(":ai-core")
 // OpenAI-compatible Chat Completions adapter (JDK HttpClient, SSE streaming).
 include(":ai-openai")
+// CPU-only ONNX Runtime tensor/session foundation for local inference. Loads caller-supplied
+// models only: no bundled weights, no tokenizer, no network, no GPU execution provider.
+include(":ai-onnx")
 
 // Transport-agnostic, versioned network protocol foundation (schema v1).
 // No sockets, threads, gameplay integration or render contract changes yet.

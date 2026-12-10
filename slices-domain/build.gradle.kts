@@ -11,7 +11,7 @@ dependencies {
     api(project(":dialogue-engine"))
     api(project(":galaxy-engine"))
     api(project(":multiplayer-engine"))
-    api(project(":reputation-engine"))
+    api(project(":reputation"))
     api(project(":item-model"))
     api(project(":blueprint-engine"))
     api(project(":faction-model"))

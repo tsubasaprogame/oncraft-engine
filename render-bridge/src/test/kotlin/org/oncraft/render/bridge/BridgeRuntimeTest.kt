@@ -148,6 +148,7 @@ class BridgeRuntimeTest {
             Socket(InetAddress.getLoopbackAddress(), server.localPort).use { reconnected ->
                 reconnected.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(reconnected.getInputStream(), Charsets.UTF_8))
+                awaitActiveClient(server)
                 val ack = RenderJson.decodeServerMessage(reader.readLine())
                 assertIs<CommandAck>(ack)
                 val snapshot = RenderJson.decodeServerMessage(reader.readLine())
@@ -524,7 +525,6 @@ class BridgeRuntimeTest {
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
 
-                awaitActiveClient(server)
                 runBlocking { runtime.initialize() }
                 val initial = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
 
@@ -561,6 +561,9 @@ class BridgeRuntimeTest {
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
 
+                // The accept loop must register the writer before the first
+                // publish; on a slow CI runner initialize() could win the race
+                // and the LOCATION_REFRESH_FAILED error would be dropped.
                 awaitActiveClient(server)
                 runBlocking { runtime.initialize() }
                 val error = assertIs<org.oncraft.render.api.RenderProtocolError>(
@@ -579,6 +582,15 @@ class BridgeRuntimeTest {
         } finally {
             server.close()
         }
+    }
+
+    private fun awaitActiveClient(server: RenderTcpServer) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (server.hasActiveClient()) return
+            Thread.sleep(5)
+        }
+        error("server did not register the connected client")
     }
 
     @Test
@@ -890,15 +902,6 @@ class BridgeRuntimeTest {
             galaxy,
             LocationTransitionService(wrapped) { session },
         )
-    }
-
-    private fun awaitActiveClient(server: RenderTcpServer) {
-        val deadline = System.currentTimeMillis() + 5_000
-        while (System.currentTimeMillis() < deadline) {
-            if (server.hasActiveClient()) return
-            Thread.sleep(5)
-        }
-        error("server did not register the connected client")
     }
 
     private fun drain(runtime: BridgeRuntime) = runBlocking {

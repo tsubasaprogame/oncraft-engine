@@ -3,9 +3,9 @@ plugins {
 }
 
 dependencies {
-    // :social-model симметричен :stat-model — content-agnostic.
-    // StatId нужен, чтобы ссылаться на параметры (:stat-model).
-    api(project(":stat-model"))
+    // :social-model симметричен :stat — content-agnostic.
+    // StatId нужен, чтобы ссылаться на параметры (:stat).
+    api(project(":stat"))
 
     implementation(libs.jackson.module.kotlin)
 

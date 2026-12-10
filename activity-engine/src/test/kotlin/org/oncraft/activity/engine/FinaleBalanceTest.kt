@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 class FinaleBalanceTest {
 
-    // ── Точная копия StatEngine.resolveRoll из :stat-engine ──
+    // ── Точная копия StatEngine.resolveRoll из :stat ──
     private fun rollD20(rng: Random): Int {
         val raw = rng.nextInt(1, 21)
         return when {

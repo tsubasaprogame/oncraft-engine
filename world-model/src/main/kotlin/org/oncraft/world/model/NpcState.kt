@@ -79,7 +79,17 @@ data class NpcState(
      * ещё не записана (новый NPC или старый сейв).
      */
     @JsonProperty("lastX") val lastX: Int? = null,
-    @JsonProperty("lastY") val lastY: Int? = null
+    @JsonProperty("lastY") val lastY: Int? = null,
+    /**
+     * Вместимость трюма корабля на момент последней посадки — снимок
+     * `ShipInstance.cargoCapacity`, как [hullPercent] для прочности.
+     *
+     * Пока NPC в космосе, источник правды — сам `ShipInstance`; при посадке
+     * корабль исчезает из системы, и это поле сохраняет вместимость для
+     * ангарной экономики. `0` — неизвестна (старый сейв или NPC ещё не
+     * садился): покупки не выполняются, пока значение не обновится посадкой.
+     */
+    @JsonProperty("cargoCapacity") val cargoCapacity: Int = 0
 ) {
     /**
      * Флаг, что состояние изменилось и нужен flush в overrides.

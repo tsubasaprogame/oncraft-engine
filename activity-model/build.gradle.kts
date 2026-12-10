@@ -2,14 +2,14 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
     // ACTIVITY Фаза 1: каталог примитивов генерируется при компиляции.
     // KSP подключён именно здесь, а не глобально: аннотации живут в
-    // :primitive-annotation, но обрабатываются в этом модуле.
+    // :primitive-catalog, но обрабатываются в этом модуле.
     alias(libs.plugins.ksp)
 }
 
 dependencies {
     api(project(":core"))
     api(project(":entity-model"))
-    api(project(":stat-model"))
+    api(project(":stat"))
     api(project(":primitive-catalog"))
     api(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)

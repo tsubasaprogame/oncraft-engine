@@ -46,7 +46,8 @@ class ModuleWearApplier(
             inventory.wear(target.instanceId, event.wearPerModule)
         }
         val restored = playerEngine.restore(
-            player.copy(inventory = updated, version = player.version + 1)
+            player.copy(inventory = updated, version = player.version + 1),
+            event.tick,
         )
         if (restored !is Result.Success) return
 

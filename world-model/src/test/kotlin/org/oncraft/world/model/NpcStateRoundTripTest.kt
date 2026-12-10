@@ -19,7 +19,8 @@ class NpcStateRoundTripTest {
             cargo = mapOf("ore" to 50, "fuel" to 100),
             credits = 5000,
             homeObjectId = "planet_mars",
-            busyUntilTick = 9999L
+            busyUntilTick = 9999L,
+            cargoCapacity = 42,
         )
 
         val jsonNode: JsonNode = NpcOverrides.serialize(originalState)
@@ -31,6 +32,7 @@ class NpcStateRoundTripTest {
         assertEquals(originalState.credits, parsedState.credits)
         assertEquals(originalState.homeObjectId, parsedState.homeObjectId)
         assertEquals(originalState.busyUntilTick, parsedState.busyUntilTick)
+        assertEquals(originalState.cargoCapacity, parsedState.cargoCapacity)
     }
 
     @Test

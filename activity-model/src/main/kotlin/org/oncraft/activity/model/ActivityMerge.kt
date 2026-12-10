@@ -186,4 +186,3 @@ object ActivityMerge {
         else -> minOf(a, b)
     }
 }
-

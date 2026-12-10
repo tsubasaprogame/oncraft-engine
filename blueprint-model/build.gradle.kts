@@ -6,8 +6,8 @@ dependencies {
     api(project(":core"))
     api(project(":entity-model"))
     // INVENTORY-ROADMAP шаг 1: ModuleBlueprint.modifiers несёт StatModifier/StatOp.
-    // :stat-model зависит только от Jackson — цикла нет.
-    api(project(":stat-model"))
+    // :stat зависит только от Jackson — цикла нет.
+    api(project(":stat"))
     api(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
     testImplementation(libs.kotlin.test)

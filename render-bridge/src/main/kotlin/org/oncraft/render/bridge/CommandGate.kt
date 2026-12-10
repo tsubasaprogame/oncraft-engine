@@ -88,7 +88,7 @@ class CommandGate(
 
                     command.kind in LOCATION_COMMANDS -> drainLocation(command, session)
 
-                    command.kind in INTERACTION_COMMANDS -> drainInteraction(command)
+                    command.kind in INTERACTION_COMMANDS -> drainInteraction(command, session)
 
                     else -> {
                         val result: Result<*> = when (command.kind) {
@@ -146,9 +146,9 @@ class CommandGate(
         return resultAck(command.commandId, handler.jump(command.targetId!!))
     }
 
-    private suspend fun drainInteraction(command: RenderCommand): CommandAck {
+    private suspend fun drainInteraction(command: RenderCommand, session: FlightSession): CommandAck {
         val handler = interactionBoundary ?: return rejection(command.commandId, "INTERACTION_UNAVAILABLE")
-        return resultAck(command.commandId, handler.dispatch(command))
+        return resultAck(command.commandId, handler.dispatch(command, session.gameTime.tick))
     }
 
     private suspend fun drainLocation(command: RenderCommand, session: FlightSession): CommandAck {

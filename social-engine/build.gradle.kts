@@ -4,13 +4,12 @@ plugins {
 
 dependencies {
     api(project(":social-model"))
-    api(project(":event-model"))
-    api(project(":stat-engine"))
+    api(project(":event"))
+    api(project(":stat"))
 
     implementation(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
 
-    testImplementation(project(":event-engine"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

@@ -1,0 +1,139 @@
+{
+  "id": "dark_forest",
+  "title": "The Dark Forest",
+  "version": "1.0",
+  "startLocationId": "camp",
+  "parameters": [
+    { "id": "hp", "type": "NUMBER", "initialValue": 100, "critical": true, "minValue": 0, "maxValue": 200 },
+    { "id": "ammo", "type": "NUMBER", "initialValue": 10 },
+    { "id": "has_key", "type": "BOOLEAN", "initialValue": false }
+  ],
+  "locations": {
+    "camp": {
+      "id": "camp",
+      "title": "Campfire",
+      "text": "You sit by a dying campfire in the dark forest. The trees loom around you, and you hear strange sounds in the distance. Two paths lead away from the camp.",
+      "transitions": [
+        {
+          "id": "t1",
+          "targetLocationId": "cave",
+          "text": "Enter the dark cave ahead",
+          "conditions": [],
+          "actions": ["dec_ammo"]
+        },
+        {
+          "id": "t2",
+          "targetLocationId": "ruins",
+          "text": "Follow the old stone path to the ruins",
+          "conditions": [],
+          "actions": []
+        }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "cave": {
+      "id": "cave",
+      "title": "Dark Cave",
+      "text": "The cave is damp and cold. You see a narrow passage leading deeper, and a faint light coming from above — an exit?",
+      "transitions": [
+        {
+          "id": "t3",
+          "targetLocationId": "treasure",
+          "text": "Descend deeper into the cave",
+          "conditions": [
+            { "expression": "hp > 20" }
+          ],
+          "actions": []
+        },
+        {
+          "id": "t4",
+          "targetLocationId": "camp",
+          "text": "Climb back to the camp",
+          "conditions": [],
+          "actions": []
+        }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "treasure": {
+      "id": "treasure",
+      "title": "Treasure Chamber",
+      "text": "You found a hidden chamber filled with ancient treasure! A golden key glints in the corner. You take it.",
+      "transitions": [
+        {
+          "id": "t5",
+          "targetLocationId": "victory",
+          "text": "Return to camp with the treasure",
+          "conditions": [],
+          "actions": []
+        }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "ruins": {
+      "id": "ruins",
+      "title": "Ancient Ruins",
+      "text": "You arrive at crumbling stone ruins. An old door stands before you, locked. You need a key to enter.",
+      "transitions": [
+        {
+          "id": "t6",
+          "targetLocationId": "inside_ruins",
+          "text": "Open the door with the golden key",
+          "conditions": [
+            { "expression": "has_key == true" }
+          ],
+          "actions": []
+        },
+        {
+          "id": "t7",
+          "targetLocationId": "camp",
+          "text": "Turn back to camp",
+          "conditions": [],
+          "actions": []
+        }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "inside_ruins": {
+      "id": "inside_ruins",
+      "title": "Inside the Ruins",
+      "text": "The door creaks open. Inside, you find ancient writings and a powerful artifact. You have discovered the secret of the ruins!",
+      "transitions": [],
+      "onEnterActions": [],
+      "terminal": true,
+      "fail": false
+    },
+    "death": {
+      "id": "death",
+      "title": "You Died",
+      "text": "Your wounds are too severe. The darkness takes you...",
+      "transitions": [],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": true
+    },
+    "victory": {
+      "id": "victory",
+      "title": "Victory!",
+      "text": "You return to camp with the treasure. The forest is behind you now. You survived!",
+      "transitions": [],
+      "onEnterActions": [],
+      "terminal": true,
+      "fail": false
+    }
+  },
+  "actions": {
+    "dec_hp": "Уменьшить hp на 1",
+    "inc_hp": "Увеличить hp на 1",
+    "dec_ammo": "Уменьшить ammo на 1",
+    "has_key_check": "Проверить наличие ключа"
+  }
+}

@@ -17,22 +17,22 @@ class PlayerDialogueActionApplier(
     private val playerEngine: PlayerEngineAPI
 ) : DialogueActionApplier {
 
-    override suspend fun apply(action: DialogueAction): Result<Unit> {
+    override suspend fun apply(action: DialogueAction, tick: Long): Result<Unit> {
         return when (action) {
             is DialogueAction.GiveCredits ->
-                playerEngine.addCredits(action.amount).map { }
+                playerEngine.addCredits(action.amount, tick).map { }
 
             is DialogueAction.TakeCredits ->
-                playerEngine.spendCredits(action.amount).map { }
+                playerEngine.spendCredits(action.amount, tick).map { }
 
             is DialogueAction.GiveItem ->
-                playerEngine.addItem(action.templateId, action.count).map { }
+                playerEngine.addItem(action.templateId, action.count, tick).map { }
 
             is DialogueAction.TakeItem ->
-                playerEngine.removeItem(action.templateId, action.count).map { }
+                playerEngine.removeItem(action.templateId, action.count, tick).map { }
 
             is DialogueAction.AddReputation ->
-                playerEngine.addReputation(action.factionId, action.delta).map { }
+                playerEngine.addReputation(action.factionId, action.delta, tick).map { }
 
             // Старые миссии удалены — no-op
             is DialogueAction.StartMission ->

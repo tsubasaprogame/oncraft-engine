@@ -53,7 +53,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :pathfinding:test :procgen:test :behavior-tree:test
 .\gradlew.bat :steering:test :turn-scheduler:test :card-core:test
 .\gradlew.bat :input-actions:test :lua-scripting:test :lua-game-bridge:test :world-db:test :pocket-worlds:test
-.\gradlew.bat :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test
+.\gradlew.bat :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test :ai-onnx:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 .\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
 .\gradlew.bat :template-demo:test :pocket-worlds:test
@@ -342,6 +342,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   response/finish-reason mapping, SSE streaming, bounded response bodies,
   request/connect timeouts and redacted stable error codes. Tests use a local
   loopback HTTP server only. See [`docs/AI-OPENAI.md`](docs/AI-OPENAI.md).
+- `ai-onnx` - CPU-only ONNX Runtime foundation: load models from Path/byte[],
+  typed FLOAT/INT64/INT32/BOOL tensors, input/output metadata, serialized `run`
+  and stable error codes. No tokenizer, network or GPU providers yet.
 
 ## Repository map
 
@@ -384,6 +387,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `net-render-demo` | Playable network mode: snapshots to render snapshots, render TCP, native input |
 | `ai-core` | Provider-neutral AI runtime, conversations, tools, orchestration and offline fallback |
 | `ai-openai` | OpenAI-compatible Chat Completions adapter with tools, SSE streaming and safe errors |
+| `ai-onnx` | CPU-only ONNX Runtime tensor/session foundation |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |
@@ -623,6 +627,8 @@ Rust client remain separate processes.
 - [docs/KTX2.md](docs/KTX2.md) - KTX2 formats, upload and feature gating.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
+- [docs/AI-ONNX.md](docs/AI-ONNX.md) - CPU ONNX Runtime foundation.
+- [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md) - module graph audit and consolidation plan.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md) - networking and prediction.
 - [docs/ANIMATION.md](docs/ANIMATION.md), [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) - animation and scene tooling.
 - [docs/DEBUG-UI.md](docs/DEBUG-UI.md) - native egui inspector, hot reload and stats.

@@ -10,7 +10,13 @@ data class ContentSnapshot(
     val facilityIds: Set<String>,
     val factionIds: Set<String>,
     val blueprintIds: Set<String>,
-    val dialogueIds: Set<String>
+    val dialogueIds: Set<String>,
+    /**
+     * `StationLocation.stationId`: сценические локации вида `facility:<id>`.
+     * Это не facility для входа (`enterFacility`), но `Step.locationId`
+     * описывает место сцены, а не точку входа.
+     */
+    val stationIds: Set<String> = emptySet(),
 ) {
     companion object {
         val EMPTY = ContentSnapshot(
@@ -19,7 +25,8 @@ data class ContentSnapshot(
             facilityIds = emptySet(),
             factionIds = emptySet(),
             blueprintIds = emptySet(),
-            dialogueIds = emptySet()
+            dialogueIds = emptySet(),
+            stationIds = emptySet(),
         )
     }
 }

@@ -9,7 +9,7 @@ import org.oncraft.tick.model.TickConfig
 /**
  * TD-6c: CoreSlices — фундамент. Не знает про AppConfig.
  *
- * Правило: Core — лист. Зависит только от :core, :tick-model, :event-model.
+ * Правило: Core — лист. Зависит только от :core, :tick-model, :event.
  * Slice = data class, не singleton. Передаётся явно.
  *
  * Общего `Random` здесь нет намеренно. Один экземпляр на весь мир означает

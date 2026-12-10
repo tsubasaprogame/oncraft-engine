@@ -81,7 +81,7 @@ class PlayerEngine(
         if (factionId.isBlank() || delta == 0) return null
         val active = currentState as? PlayerState.Active ?: return null
         val current = active.reputation[factionId] ?: 0
-        // Границы шкалы живут в `ReputationThresholds` (:reputation-model),
+        // Границы шкалы живут в `ReputationThresholds` (:reputation),
         // но :player-engine не должен тянуть модель репутации ради двух чисел.
         val updated = (current + delta).coerceIn(REPUTATION_MIN, REPUTATION_MAX)
         if (updated == current) return current
@@ -89,7 +89,7 @@ class PlayerEngine(
         return updated
     }
 
-    override suspend fun addCredits(amount: Long): Result<PlayerState> {
+    override suspend fun addCredits(amount: Long, tick: Long): Result<PlayerState> {
         return try {
             require(amount > 0) { "Amount must be positive: $amount" }
             if (currentState.credits > Long.MAX_VALUE - amount) {
@@ -100,7 +100,7 @@ class PlayerEngine(
 
             eventBus?.publish(CreditsChangedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 playerId = playerId,
                 oldValue = currentState.credits,
                 newValue = newState.credits,
@@ -113,7 +113,7 @@ class PlayerEngine(
         }
     }
 
-    override suspend fun spendCredits(amount: Long): Result<PlayerState> {
+    override suspend fun spendCredits(amount: Long, tick: Long): Result<PlayerState> {
         return try {
             require(amount > 0) { "Amount must be positive: $amount" }
             if (currentState.credits < amount) {
@@ -126,7 +126,7 @@ class PlayerEngine(
 
             eventBus?.publish(CreditsChangedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 playerId = playerId,
                 oldValue = currentState.credits,
                 newValue = newState.credits,
@@ -139,7 +139,7 @@ class PlayerEngine(
         }
     }
 
-    override suspend fun addItem(itemId: String, qty: Int): Result<PlayerState> {
+    override suspend fun addItem(itemId: String, qty: Int, tick: Long): Result<PlayerState> {
         return try {
             require(itemId.isNotBlank()) { "Item id must not be blank" }
             require(qty > 0) { "Quantity must be positive: $qty" }
@@ -153,7 +153,7 @@ class PlayerEngine(
 
             eventBus?.publish(ItemAddedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 playerId = playerId,
                 itemId = itemId,
                 count = qty,
@@ -166,7 +166,7 @@ class PlayerEngine(
         }
     }
 
-    override suspend fun removeItem(itemId: String, qty: Int): Result<PlayerState> {
+    override suspend fun removeItem(itemId: String, qty: Int, tick: Long): Result<PlayerState> {
         return try {
             require(itemId.isNotBlank()) { "Item id must not be blank" }
             require(qty > 0) { "Quantity must be positive: $qty" }
@@ -185,7 +185,7 @@ class PlayerEngine(
 
             eventBus?.publish(ItemRemovedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 playerId = playerId,
                 itemId = itemId,
                 count = qty,
@@ -206,13 +206,14 @@ class PlayerEngine(
         return currentState.inventory.totalCount(itemId)
     }
 
-    override suspend fun addReputation(factionId: String, delta: Int): Result<PlayerState> =
-        addReputationWithReason(factionId, delta, "player_reputation_changed")
+    override suspend fun addReputation(factionId: String, delta: Int, tick: Long): Result<PlayerState> =
+        addReputationWithReason(factionId, delta, "player_reputation_changed", tick)
 
     suspend fun addReputationWithReason(
         factionId: String,
         delta: Int,
         reason: String,
+        tick: Long = 0L,
     ): Result<PlayerState> {
         return try {
             require(factionId.isNotBlank()) { "Faction id must not be blank" }
@@ -223,7 +224,7 @@ class PlayerEngine(
 
             eventBus?.publish(ReputationChangedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 actorId = playerId,
                 targetId = factionId,
                 oldValue = currentRep,
@@ -242,11 +243,11 @@ class PlayerEngine(
         return currentState.reputation[factionId] ?: 0
     }
 
-    override suspend fun restore(state: PlayerState): Result<PlayerState> =
-        restoreMutex.withLock { commitLocked(state) }
+    override suspend fun restore(state: PlayerState, tick: Long): Result<PlayerState> =
+        restoreMutex.withLock { commitLocked(state, tick) }
 
     /** Caller must hold [restoreMutex]; keeps restore and update commits identical. */
-    private suspend fun commitLocked(state: PlayerState): Result<PlayerState> {
+    private suspend fun commitLocked(state: PlayerState, tick: Long): Result<PlayerState> {
         if (state.playerId != this.playerId) {
             return Result.Failure(OnCraftError.EngineError(
                 "playerId mismatch: ${state.playerId} != $playerId"
@@ -261,7 +262,7 @@ class PlayerEngine(
         eventBus?.publish(
             PlayerStateChangedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 playerId = playerId,
             )
         )
@@ -272,17 +273,21 @@ class PlayerEngine(
      * TD-22-quest-corelib: атомарное обновление PlayerState.Active.
      * Используется для flags и подобных мутаций.
      */
-    suspend fun updateActive(transform: (PlayerState.Active) -> PlayerState.Active): Result<Unit> =
+    suspend fun updateActive(
+        tick: Long = 0L,
+        transform: (PlayerState.Active) -> PlayerState.Active,
+    ): Result<Unit> =
         restoreMutex.withLock {
             val active = currentState as? PlayerState.Active
                 ?: return@withLock Result.Success(Unit)
-            when (val result = commitLocked(transform(active))) {
+            when (val result = commitLocked(transform(active), tick)) {
                 is Result.Success -> Result.Success(Unit)
                 is Result.Failure -> Result.Failure(result.error)
             }
         }
 
     suspend fun <T> updateActiveOutcome(
+        tick: Long = 0L,
         transform: (PlayerState.Active) -> ActiveUpdate<T>,
     ): Result<T> = restoreMutex.withLock {
         val active = currentState as? PlayerState.Active
@@ -292,7 +297,7 @@ class PlayerEngine(
 
         when (val update = transform(active)) {
             is ActiveUpdate.Keep -> Result.Success(update.value)
-            is ActiveUpdate.Commit -> when (val committed = commitLocked(update.state)) {
+            is ActiveUpdate.Commit -> when (val committed = commitLocked(update.state, tick)) {
                 is Result.Success -> Result.Success(update.value)
                 is Result.Failure -> Result.Failure(committed.error)
             }
@@ -303,7 +308,7 @@ class PlayerEngine(
         /**
          * Шкала репутации — единый источник в `ReputationThresholds`.
          *
-         * Раньше числа дублировались здесь и в `:reputation-model`, а в
+         * Раньше числа дублировались здесь и в `:reputation`, а в
          * комментарии стояла ссылка на страж-тест, которого не было —
          * расхождение могло пройти незамеченным. Теперь значения берутся
          * из модуля: одна правка меняет шкалу везде.
