@@ -15,6 +15,11 @@ on:
       - 'docs/**'
       - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run every job regardless of changed paths
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -30,10 +35,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      kotlin: ${{ steps.filter.outputs.kotlin }}
-      rust: ${{ steps.filter.outputs.rust }}
-      schema: ${{ steps.filter.outputs.schema }}
-      licenses: ${{ steps.filter.outputs.licenses }}
+      kotlin: ${{ steps.force.outputs.kotlin || steps.filter.outputs.kotlin }}
+      rust: ${{ steps.force.outputs.rust || steps.filter.outputs.rust }}
+      schema: ${{ steps.force.outputs.schema || steps.filter.outputs.schema }}
+      licenses: ${{ steps.force.outputs.licenses || steps.filter.outputs.licenses }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
@@ -71,6 +76,14 @@ jobs:
               - 'LICENSE'
               - 'docs/THIRD-PARTY.md'
               - '.github/workflows/ci.yml'
+      - name: Force every path (manual full run)
+        id: force
+        if: github.event_name == 'workflow_dispatch' && inputs.full
+        run: |
+          echo "kotlin=true" >> "$GITHUB_OUTPUT"
+          echo "rust=true" >> "$GITHUB_OUTPUT"
+          echo "schema=true" >> "$GITHUB_OUTPUT"
+          echo "licenses=true" >> "$GITHUB_OUTPUT"
 
   kotlin:
     name: Kotlin engine
