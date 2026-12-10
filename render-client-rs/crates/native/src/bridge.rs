@@ -936,9 +936,13 @@ mod tests {
         let server = thread::spawn(move || {
             for _ in 0..2 {
                 let (mut stream, _) = listener.accept().unwrap();
-                stream.write_all(snapshot.as_bytes()).unwrap();
-                stream.write_all(b"\n").unwrap();
-                stream.flush().unwrap();
+                // The client may close as soon as it has one snapshot; a
+                // POSIX socket reports EPIPE on the remaining writes while
+                // Windows buffers them. The test asserts client state, not
+                // server write success.
+                let _ = stream.write_all(snapshot.as_bytes());
+                let _ = stream.write_all(b"\n");
+                let _ = stream.flush();
                 thread::sleep(Duration::from_millis(100));
             }
         });
