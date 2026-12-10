@@ -1,0 +1,22 @@
+[package]
+name = "oncraft-render-report"
+description = "Deterministic headless render report and golden-frame capture for the acceptance scenes"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "oncraft_render_report"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oncraft-render-report"
+path = "src/main.rs"
+
+[dependencies]
+oncraft-client-core = { path = "../client-core" }
+oncraft-wgpu-renderer = { path = "../wgpu-renderer" }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+png = { workspace = true }
