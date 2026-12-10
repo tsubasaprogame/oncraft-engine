@@ -63,6 +63,11 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   contexts, dead zones/rescaling/inversion, combined bindings, chords, input
   buffering and tick-driven `wasPressed`/`wasReleased` state. No LWJGL/winit
   dependency; platform adapters feed abstract frames.
+- `procgen` - deterministic SplitMix64 streams and stable string/fork seeding,
+  Fisher-Yates shuffle/sampling, weighted tables with count ranges and a
+  seeded dungeon generator (rectangle/round/L-shaped rooms, corridors, doors,
+  guaranteed connectivity). Save/replay reproducibility is versioned by
+  `Procgen.VERSION`.
 
 ### Renderer (`render-client-rs`)
 
@@ -220,6 +225,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `ecs-core` | Deterministic entities, typed components, stable queries and deferred commands |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
+| `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
 | `physics`, `physics-jolt` | Deterministic 2D physics and opt-in Jolt 3D backend |
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
