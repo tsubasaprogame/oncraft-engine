@@ -224,8 +224,9 @@ class DecoderTest {
 
     private fun projectFile(path: String): File {
         val direct = File(path)
-        if (direct.exists()) return direct
-        return File("..", path).canonicalFile.also { assertTrue(it.exists(), "Missing fixture: $path") }
+        val resolved = if (direct.exists()) direct else File("..", path).canonicalFile
+        assumeTrue(resolved.isFile, "Missing private content fixture: $path")
+        return resolved
     }
 
     private fun writeWav(
