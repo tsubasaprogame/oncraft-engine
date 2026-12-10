@@ -100,6 +100,10 @@ include(":minigame-model")
 // Engine wave C: content-hash asset import, cache and hot reload.
 include(":asset-pipeline")
 
+// Transport-agnostic, versioned network protocol foundation (schema v1).
+// No sockets, threads, gameplay integration or render contract changes yet.
+include(":net-protocol")
+
 // Внешний рендер: контракт без доменных и UI-зависимостей.
 include(":render-api")
 // Opt-in binary schema v2 transport (envelope + frame codec).

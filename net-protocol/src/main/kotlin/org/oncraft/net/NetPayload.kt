@@ -1,0 +1,121 @@
+package org.oncraft.net
+
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonPropertyOrder
+
+/**
+ * Wire discriminator carried in [NetEnvelope.type].
+ *
+ * [wireName] is the exact JSON string. Request and response types are listed explicitly so an
+ * unknown or misspelled type is rejected instead of silently ignored.
+ */
+enum class NetPayloadType(val wireName: String) {
+    CLIENT_HELLO("clientHello"),
+    SERVER_WELCOME("serverWelcome"),
+    CLIENT_READY("clientReady"),
+    INPUT_FRAME("inputFrame"),
+    SNAPSHOT("snapshot"),
+    ACK("ack"),
+    DISCONNECT("disconnect"),
+    ;
+
+    companion object {
+        fun fromWireName(name: String): NetPayloadType? = entries.firstOrNull { it.wireName == name }
+    }
+}
+
+/**
+ * Transport-agnostic payloads of schema v1.
+ *
+ * The model deliberately contains no gameplay types. Commands are opaque name/value pairs so game
+ * rules stay outside this foundation.
+ */
+sealed interface NetPayload {
+    @get:JsonIgnore
+    val type: NetPayloadType
+}
+
+/** First client message. Sent with an empty envelope session id. */
+@JsonPropertyOrder("protocolVersion", "playerName")
+data class ClientHello @JsonCreator constructor(
+    @JsonProperty("protocolVersion") val protocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
+    @JsonProperty("playerName") val playerName: String = "",
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.CLIENT_HELLO
+}
+
+/** Server answer to [ClientHello]. Establishes the session id used by every later message. */
+@JsonPropertyOrder("sessionId", "tick", "seed")
+data class ServerWelcome @JsonCreator constructor(
+    @JsonProperty("sessionId") val sessionId: String,
+    @JsonProperty("tick") val tick: Long,
+    @JsonProperty("seed") val seed: Long,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.SERVER_WELCOME
+}
+
+/** Empty client message confirming that the welcome was processed. */
+data object ClientReady : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.CLIENT_READY
+}
+
+/**
+ * One client input frame.
+ *
+ * [sequence] mirrors the envelope sequence and is validated to be identical. [tick] is the tick
+ * the commands target; the caller supplies it, this module never invents gameplay timing.
+ */
+@JsonPropertyOrder("tick", "sequence", "commands")
+data class InputFrame @JsonCreator constructor(
+    @JsonProperty("tick") val tick: Long,
+    @JsonProperty("sequence") val sequence: Long,
+    @JsonProperty("commands") val commands: List<NetCommand> = emptyList(),
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.INPUT_FRAME
+}
+
+/**
+ * Host-authoritative state sample.
+ *
+ * [state] is an opaque string owned by the game layer. [checksum] is verified by the receiving
+ * session against [NetChecksum.of] of [state]. A `null` state is hashed as an empty string.
+ */
+@JsonPropertyOrder("tick", "checksum", "state")
+data class Snapshot @JsonCreator constructor(
+    @JsonProperty("tick") val tick: Long,
+    @JsonProperty("checksum") val checksum: String,
+    @JsonProperty("state") val state: String? = null,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.SNAPSHOT
+}
+
+/** Acknowledgement of an accepted sequence number. */
+@JsonPropertyOrder("sequence")
+data class Ack @JsonCreator constructor(
+    @JsonProperty("sequence") val sequence: Long,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.ACK
+}
+
+/** Graceful session termination. */
+@JsonPropertyOrder("reason")
+data class Disconnect @JsonCreator constructor(
+    @JsonProperty("reason") val reason: String,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.DISCONNECT
+}
+
+/**
+ * Generic, game-agnostic command.
+ *
+ * [payload] keys are sorted on write, so two maps with the same entries produce byte-identical
+ * JSON regardless of insertion order. Values are strings to keep this foundation free of game
+ * types; the game layer decides how to parse them.
+ */
+@JsonPropertyOrder("type", "payload")
+data class NetCommand @JsonCreator constructor(
+    @JsonProperty("type") val type: String,
+    @JsonProperty("payload") val payload: Map<String, String> = emptyMap(),
+)

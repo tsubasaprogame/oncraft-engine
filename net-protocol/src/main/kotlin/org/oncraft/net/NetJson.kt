@@ -1,0 +1,493 @@
+package org.oncraft.net
+
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.SerializationFeature
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import com.fasterxml.jackson.module.kotlin.KotlinModule
+import org.oncraft.core.errors.Result
+
+/**
+ * Canonical JSON reader and writer for [NetEnvelope].
+ *
+ * The writer emits compact UTF-8 JSON with a fixed field order, command payload maps sorted by
+ * key, and no dependency on the platform line separator. The reader ignores unknown fields, which
+ * keeps additive evolution safe, but rejects a missing or unsupported schema version, an unknown
+ * message type, malformed numbers, and envelope/payload inconsistencies.
+ *
+ * Writer and reader return core [Result] values. Failures carry [NetProtocolException] with a
+ * stable [NetErrorCode].
+ */
+object NetJson {
+    private val mapper: ObjectMapper = ObjectMapper()
+        .registerModule(KotlinModule.Builder().build())
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+        .setSerializationInclusion(JsonInclude.Include.NON_NULL)
+        .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+
+    private val NON_FINITE_TEXT = setOf("NaN", "Infinity", "-Infinity", "+Infinity")
+
+    /** Serializes [envelope] to canonical compact JSON. */
+    fun encode(envelope: NetEnvelope): Result<String> = try {
+        validateOrThrow(envelope)
+        Result.Success(mapper.writeValueAsString(envelopeToNode(envelope)))
+    } catch (e: NetProtocolException) {
+        Result.Failure(e)
+    } catch (e: Exception) {
+        Result.Failure(
+            NetProtocolException(
+                NetErrorCode.INVALID_JSON,
+                "Net JSON write failed: ${e.message}",
+                e,
+            ),
+        )
+    }
+
+    /** Serializes [envelope] to canonical UTF-8 bytes. */
+    fun encodeBytes(envelope: NetEnvelope): Result<ByteArray> =
+        encode(envelope).map { it.toByteArray(Charsets.UTF_8) }
+
+    /** Parses and validates a JSON envelope. */
+    fun decode(json: String): Result<NetEnvelope> = try {
+        Result.Success(decodeOrThrow(json))
+    } catch (e: NetProtocolException) {
+        Result.Failure(e)
+    } catch (e: JsonProcessingException) {
+        Result.Failure(
+            NetProtocolException(
+                NetErrorCode.INVALID_JSON,
+                "Net JSON is invalid: ${e.originalMessage}",
+                e,
+            ),
+        )
+    } catch (e: Exception) {
+        Result.Failure(
+            NetProtocolException(
+                NetErrorCode.INVALID_JSON,
+                "Net envelope decode failed: ${e.message}",
+                e,
+            ),
+        )
+    }
+
+    /** Parses and validates a UTF-8 encoded JSON envelope. */
+    fun decodeBytes(bytes: ByteArray): Result<NetEnvelope> =
+        decode(bytes.toString(Charsets.UTF_8))
+
+    /** Structural and semantic validation without consuming or producing JSON. */
+    fun validate(envelope: NetEnvelope): Result<Unit> = try {
+        validateOrThrow(envelope)
+        Result.Success(Unit)
+    } catch (e: NetProtocolException) {
+        Result.Failure(e)
+    }
+
+    private fun decodeOrThrow(json: String): NetEnvelope {
+        if (json.isBlank()) {
+            throw error(NetErrorCode.INVALID_JSON, "Net envelope JSON is empty")
+        }
+        val root = mapper.readTree(json) as? ObjectNode
+            ?: throw error(NetErrorCode.INVALID_JSON, "Net envelope JSON root must be an object")
+
+        val schemaNode = root.get("schemaVersion")
+            ?: throw error(
+                NetErrorCode.MISSING_FIELD,
+                "Net envelope is missing required field 'schemaVersion'",
+            )
+        if (!schemaNode.isIntegralNumber || !schemaNode.canConvertToInt()) {
+            throw error(
+                NetErrorCode.INVALID_FIELD,
+                "Net envelope field 'schemaVersion' must be an integer",
+            )
+        }
+        val schemaVersion = schemaNode.intValue()
+        if (schemaVersion != NetProtocol.CURRENT_VERSION) {
+            throw error(
+                NetErrorCode.UNSUPPORTED_VERSION,
+                "Unsupported network schema version $schemaVersion " +
+                    "(supported: ${NetProtocol.CURRENT_VERSION})",
+            )
+        }
+
+        val typeText = root.requiredText("type")
+        val type = NetPayloadType.fromWireName(typeText)
+            ?: throw error(
+                NetErrorCode.UNKNOWN_MESSAGE_TYPE,
+                "Unknown network message type '$typeText'",
+            )
+        val sessionId = root.requiredText("sessionId")
+        val playerId = root.requiredText("playerId")
+        val sequence = root.requiredNonNegativeLong("sequence", NetErrorCode.INVALID_SEQUENCE)
+        val tick = root.requiredNonNegativeLong("tick", NetErrorCode.INVALID_TICK)
+        val payload = decodePayload(type, root.requiredObject("payload"))
+
+        val envelope = NetEnvelope(
+            schemaVersion = schemaVersion,
+            type = type,
+            sessionId = sessionId,
+            playerId = playerId,
+            sequence = sequence,
+            tick = tick,
+            payload = payload,
+        )
+        validateOrThrow(envelope)
+        return envelope
+    }
+
+    private fun decodePayload(type: NetPayloadType, node: ObjectNode): NetPayload = when (type) {
+        NetPayloadType.CLIENT_HELLO -> ClientHello(
+            protocolVersion = node.requiredPositiveInt("protocolVersion"),
+            playerName = node.requiredText("playerName"),
+        )
+        NetPayloadType.SERVER_WELCOME -> ServerWelcome(
+            sessionId = node.requiredText("sessionId"),
+            tick = node.requiredNonNegativeLong("tick", NetErrorCode.INVALID_TICK),
+            seed = node.requiredLong("seed"),
+        )
+        NetPayloadType.CLIENT_READY -> ClientReady
+        NetPayloadType.INPUT_FRAME -> InputFrame(
+            tick = node.requiredNonNegativeLong("tick", NetErrorCode.INVALID_TICK),
+            sequence = node.requiredNonNegativeLong("sequence", NetErrorCode.INVALID_SEQUENCE),
+            commands = node.requiredArray("commands").mapIndexed { index, command ->
+                decodeCommand(command, index)
+            },
+        )
+        NetPayloadType.SNAPSHOT -> Snapshot(
+            tick = node.requiredNonNegativeLong("tick", NetErrorCode.INVALID_TICK),
+            checksum = node.requiredText("checksum"),
+            state = node.optionalText("state"),
+        )
+        NetPayloadType.ACK -> Ack(
+            sequence = node.requiredNonNegativeLong("sequence", NetErrorCode.INVALID_SEQUENCE),
+        )
+        NetPayloadType.DISCONNECT -> Disconnect(reason = node.requiredText("reason"))
+    }
+
+    private fun decodeCommand(node: JsonNode, index: Int): NetCommand {
+        val command = node as? ObjectNode
+            ?: throw error(NetErrorCode.INVALID_FIELD, "commands[$index] must be an object")
+        val type = command.requiredText("type")
+        if (type.isBlank()) {
+            throw error(NetErrorCode.INVALID_FIELD, "commands[$index].type must not be blank")
+        }
+        val payloadNode = command.get("payload")
+        val payload = when {
+            payloadNode == null || payloadNode.isNull -> emptyMap()
+            payloadNode.isObject -> {
+                val sorted = sortedMapOf<String, String>()
+                val fields = payloadNode.fields()
+                while (fields.hasNext()) {
+                    val (key, value) = fields.next()
+                    if (key.isBlank()) {
+                        throw error(
+                            NetErrorCode.INVALID_FIELD,
+                            "commands[$index].payload contains a blank key",
+                        )
+                    }
+                    if (!value.isTextual) {
+                        throw error(
+                            NetErrorCode.INVALID_FIELD,
+                            "commands[$index].payload['$key'] must be a string",
+                        )
+                    }
+                    sorted[key] = value.textValue()
+                }
+                sorted
+            }
+            else -> throw error(
+                NetErrorCode.INVALID_FIELD,
+                "commands[$index].payload must be an object",
+            )
+        }
+        return NetCommand(type, payload)
+    }
+
+    private fun validateOrThrow(envelope: NetEnvelope) {
+        if (envelope.schemaVersion != NetProtocol.CURRENT_VERSION) {
+            throw error(
+                NetErrorCode.UNSUPPORTED_VERSION,
+                "Unsupported network schema version ${envelope.schemaVersion} " +
+                    "(supported: ${NetProtocol.CURRENT_VERSION})",
+            )
+        }
+        if (envelope.type != envelope.payload.type) {
+            throw error(
+                NetErrorCode.INVALID_FIELD,
+                "Envelope type '${envelope.type.wireName}' does not match payload type " +
+                    "'${envelope.payload.type.wireName}'",
+            )
+        }
+        if (envelope.playerId.isBlank()) {
+            throw error(NetErrorCode.INVALID_FIELD, "Envelope playerId must not be blank")
+        }
+        if (envelope.sequence < 0) {
+            throw error(
+                NetErrorCode.INVALID_SEQUENCE,
+                "Envelope sequence must be non-negative, got ${envelope.sequence}",
+            )
+        }
+        if (envelope.tick < 0) {
+            throw error(
+                NetErrorCode.INVALID_TICK,
+                "Envelope tick must be non-negative, got ${envelope.tick}",
+            )
+        }
+
+        when (val payload = envelope.payload) {
+            is ClientHello -> {
+                if (envelope.sessionId.isNotEmpty()) {
+                    throw error(
+                        NetErrorCode.INVALID_FIELD,
+                        "ClientHello must not carry a session id, got '${envelope.sessionId}'",
+                    )
+                }
+                if (payload.protocolVersion < 1) {
+                    throw error(
+                        NetErrorCode.INVALID_FIELD,
+                        "ClientHello protocolVersion must be >= 1, got ${payload.protocolVersion}",
+                    )
+                }
+                if (payload.playerName.isBlank()) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ClientHello playerName must not be blank")
+                }
+            }
+            is ServerWelcome -> {
+                if (payload.sessionId.isBlank()) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ServerWelcome sessionId must not be blank")
+                }
+                if (envelope.sessionId != payload.sessionId) {
+                    throw error(
+                        NetErrorCode.SESSION_MISMATCH,
+                        "ServerWelcome envelope session '${envelope.sessionId}' does not match " +
+                            "payload session '${payload.sessionId}'",
+                    )
+                }
+                if (payload.tick < 0) {
+                    throw error(
+                        NetErrorCode.INVALID_TICK,
+                        "ServerWelcome tick must be non-negative, got ${payload.tick}",
+                    )
+                }
+            }
+            ClientReady -> requireSession(envelope, "ClientReady")
+            is InputFrame -> {
+                requireSession(envelope, "InputFrame")
+                if (payload.tick < 0) {
+                    throw error(
+                        NetErrorCode.INVALID_TICK,
+                        "InputFrame tick must be non-negative, got ${payload.tick}",
+                    )
+                }
+                if (payload.sequence < 0) {
+                    throw error(
+                        NetErrorCode.INVALID_SEQUENCE,
+                        "InputFrame sequence must be non-negative, got ${payload.sequence}",
+                    )
+                }
+                if (payload.sequence != envelope.sequence) {
+                    throw error(
+                        NetErrorCode.INVALID_SEQUENCE,
+                        "InputFrame sequence ${payload.sequence} does not match envelope sequence " +
+                            "${envelope.sequence}",
+                    )
+                }
+                payload.commands.forEachIndexed { index, command -> validateCommand(command, index) }
+            }
+            is Snapshot -> {
+                requireSession(envelope, "Snapshot")
+                if (payload.tick < 0) {
+                    throw error(
+                        NetErrorCode.INVALID_TICK,
+                        "Snapshot tick must be non-negative, got ${payload.tick}",
+                    )
+                }
+                if (payload.checksum.isBlank()) {
+                    throw error(NetErrorCode.INVALID_FIELD, "Snapshot checksum must not be blank")
+                }
+            }
+            is Ack -> {
+                requireSession(envelope, "Ack")
+                if (payload.sequence < 0) {
+                    throw error(
+                        NetErrorCode.INVALID_SEQUENCE,
+                        "Ack sequence must be non-negative, got ${payload.sequence}",
+                    )
+                }
+            }
+            is Disconnect -> {
+                // An empty session id is tolerated so a peer can explain why a handshake failed.
+            }
+        }
+    }
+
+    private fun requireSession(envelope: NetEnvelope, messageType: String) {
+        if (envelope.sessionId.isBlank()) {
+            throw error(
+                NetErrorCode.SESSION_MISMATCH,
+                "$messageType requires a non-empty session id",
+            )
+        }
+    }
+
+    private fun validateCommand(command: NetCommand, index: Int) {
+        if (command.type.isBlank()) {
+            throw error(NetErrorCode.INVALID_FIELD, "commands[$index].type must not be blank")
+        }
+        command.payload.forEach { (key, _) ->
+            if (key.isBlank()) {
+                throw error(
+                    NetErrorCode.INVALID_FIELD,
+                    "commands[$index].payload contains a blank key",
+                )
+            }
+        }
+    }
+
+    private fun envelopeToNode(envelope: NetEnvelope): ObjectNode {
+        val root = mapper.createObjectNode()
+        root.put("schemaVersion", envelope.schemaVersion)
+        root.put("type", envelope.type.wireName)
+        root.put("sessionId", envelope.sessionId)
+        root.put("playerId", envelope.playerId)
+        root.put("sequence", envelope.sequence)
+        root.put("tick", envelope.tick)
+        root.set<ObjectNode>("payload", payloadToNode(envelope.payload))
+        return root
+    }
+
+    private fun payloadToNode(payload: NetPayload): ObjectNode {
+        val node = mapper.createObjectNode()
+        when (payload) {
+            is ClientHello -> {
+                node.put("protocolVersion", payload.protocolVersion)
+                node.put("playerName", payload.playerName)
+            }
+            is ServerWelcome -> {
+                node.put("sessionId", payload.sessionId)
+                node.put("tick", payload.tick)
+                node.put("seed", payload.seed)
+            }
+            ClientReady -> {
+                // Empty object.
+            }
+            is InputFrame -> {
+                node.put("tick", payload.tick)
+                node.put("sequence", payload.sequence)
+                val commands = node.putArray("commands")
+                payload.commands.forEach { commands.add(commandToNode(it)) }
+            }
+            is Snapshot -> {
+                node.put("tick", payload.tick)
+                node.put("checksum", payload.checksum)
+                payload.state?.let { node.put("state", it) }
+            }
+            is Ack -> node.put("sequence", payload.sequence)
+            is Disconnect -> node.put("reason", payload.reason)
+        }
+        return node
+    }
+
+    private fun commandToNode(command: NetCommand): ObjectNode {
+        val node = mapper.createObjectNode()
+        node.put("type", command.type)
+        val payload = node.putObject("payload")
+        command.payload.toSortedMap().forEach { (key, value) -> payload.put(key, value) }
+        return node
+    }
+
+    private fun ObjectNode.requiredNode(field: String): JsonNode {
+        val node = get(field)
+        if (node == null || node.isNull) {
+            throw error(
+                NetErrorCode.MISSING_FIELD,
+                "Net envelope is missing required field '$field'",
+            )
+        }
+        return node
+    }
+
+    private fun ObjectNode.requiredObject(field: String): ObjectNode {
+        val node = requiredNode(field)
+        return node as? ObjectNode
+            ?: throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be an object")
+    }
+
+    private fun ObjectNode.requiredArray(field: String): ArrayNode {
+        val node = requiredNode(field)
+        return node as? ArrayNode
+            ?: throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be an array")
+    }
+
+    private fun ObjectNode.requiredText(field: String): String {
+        val node = requiredNode(field)
+        if (!node.isTextual) {
+            throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be a string")
+        }
+        return node.textValue()
+    }
+
+    private fun ObjectNode.optionalText(field: String): String? {
+        val node = get(field) ?: return null
+        if (node.isNull) return null
+        if (!node.isTextual) {
+            throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be a string or null")
+        }
+        return node.textValue()
+    }
+
+    private fun ObjectNode.requiredLong(field: String): Long {
+        val node = requiredNode(field)
+        rejectNonFiniteText(node, field)
+        if (!node.isIntegralNumber || !node.canConvertToLong()) {
+            throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be a 64-bit integer")
+        }
+        return node.longValue()
+    }
+
+    private fun ObjectNode.requiredNonNegativeLong(field: String, code: NetErrorCode): Long {
+        val node = requiredNode(field)
+        if (node.isTextual && node.textValue() in NON_FINITE_TEXT) {
+            throw error(code, "Net field '$field' must be an integer, got '${node.textValue()}'")
+        }
+        if (!node.isIntegralNumber || !node.canConvertToLong()) {
+            throw error(code, "Net field '$field' must be a 64-bit integer")
+        }
+        val value = node.longValue()
+        if (value < 0) {
+            throw error(code, "Net field '$field' must be non-negative, got $value")
+        }
+        return value
+    }
+
+    private fun ObjectNode.requiredPositiveInt(field: String): Int {
+        val node = requiredNode(field)
+        rejectNonFiniteText(node, field)
+        if (!node.isIntegralNumber || !node.canConvertToInt()) {
+            throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be a 32-bit integer")
+        }
+        val value = node.intValue()
+        if (value < 1) {
+            throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be >= 1, got $value")
+        }
+        return value
+    }
+
+    private fun rejectNonFiniteText(node: JsonNode, field: String) {
+        if (node.isTextual && node.textValue() in NON_FINITE_TEXT) {
+            throw error(
+                NetErrorCode.INVALID_FIELD,
+                "Net field '$field' must be an integer, got '${node.textValue()}'",
+            )
+        }
+    }
+
+    private fun error(
+        code: NetErrorCode,
+        message: String,
+        cause: Throwable? = null,
+    ): NetProtocolException = NetProtocolException(code, message, cause)
+}
