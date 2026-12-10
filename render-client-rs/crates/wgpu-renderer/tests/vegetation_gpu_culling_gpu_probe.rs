@@ -175,10 +175,7 @@ fn gpu_vegetation_culling_matches_cpu_visibility_and_pixels() {
         "the probe camera must cull grass behind it"
     );
     assert_eq!(cpu_culling.visible, cpu_visible);
-    assert_eq!(
-        false,
-        renderer.terrain_vegetation_gpu_culling_stats().requested
-    );
+    assert!(!renderer.terrain_vegetation_gpu_culling_stats().requested);
 
     // GPU path with the same scene and settings.
     let gpu_frame = plain.clone().with_vegetation(gpu_settings(true));

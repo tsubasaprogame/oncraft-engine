@@ -110,7 +110,7 @@ fn probe_bridge_frame_offscreen() {
     let (width, height, rgba) = renderer.read_offscreen_rgba().expect("readback");
     let mut ppm = Vec::with_capacity((width * height * 3 + 64) as usize);
     ppm.extend_from_slice(format!("P6\n{width} {height}\n255\n").as_bytes());
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         ppm.extend_from_slice(&pixel[..3]);
     }
     let path =
@@ -255,7 +255,7 @@ fn probe_solar_system_offscreen() {
     let (width, height, rgba) = renderer.read_offscreen_rgba().expect("readback");
     let mut ppm = Vec::with_capacity((width * height * 3 + 64) as usize);
     ppm.extend_from_slice(format!("P6\n{width} {height}\n255\n").as_bytes());
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         ppm.extend_from_slice(&pixel[..3]);
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -338,7 +338,7 @@ fn probe_pluto_barycenter_offscreen() {
     let (width, height, rgba) = renderer.read_offscreen_rgba().expect("readback");
     let mut ppm = Vec::with_capacity((width * height * 3 + 64) as usize);
     ppm.extend_from_slice(format!("P6\n{width} {height}\n255\n").as_bytes());
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         ppm.extend_from_slice(&pixel[..3]);
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -564,7 +564,7 @@ pub fn water_distorted_screen_uv(
 /// Background depth (`>= WATER_BACKGROUND_DEPTH`), negative probes and
 /// non-finite values are rejected so the shader keeps the sky fallback.
 pub fn water_depth_sample_valid(depth: f32) -> bool {
-    depth.is_finite() && depth >= 0.0 && depth < WATER_BACKGROUND_DEPTH
+    depth.is_finite() && (0.0..WATER_BACKGROUND_DEPTH).contains(&depth)
 }
 
 /// A copyable scene-colour source for the resolve texture.
@@ -578,6 +578,17 @@ pub(crate) struct WaterSceneColor<'a> {
     pub format: wgpu::TextureFormat,
     pub width: u32,
     pub height: u32,
+}
+
+/// Optional scene targets for one water frame.
+///
+/// The depth view is always required (the water pass samples and tests it);
+/// scene colour is present only when the current target advertises `COPY_SRC`,
+/// and the projection override is set by the TAA path.
+pub(crate) struct WaterFrameInputs<'a> {
+    pub depth_view: &'a wgpu::TextureView,
+    pub scene_color: Option<WaterSceneColor<'a>>,
+    pub view_proj_override: Option<Mat4>,
 }
 
 /// One packed water vertex in camera-relative metres.
@@ -806,7 +817,7 @@ pub fn water_grid_indices(quads: u32) -> Vec<u32> {
 const WAVE_DIRECTIONS: [[f64; 2]; 3] = [
     [1.0, 0.0],
     [0.514_495_755_427_526_5, 0.857_492_925_712_544_1],
-    [-0.707_106_781_186_547_6, -0.707_106_781_186_547_5],
+    [-std::f64::consts::FRAC_1_SQRT_2, -0.707_106_781_186_547_5],
 ];
 
 const WAVE_FREQUENCY_MULTIPLIERS: [f64; 3] = [1.0, 1.73, 2.71];
@@ -902,7 +913,9 @@ fn sanitize_finite(value: f64) -> f64 {
 pub const MAX_WATER_THICKNESS: f32 = 1_000_000.0;
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
-    if !(edge1 > edge0) || !value.is_finite() {
+    // `partial_cmp` keeps the NaN contract of the previous `!(edge1 > edge0)`:
+    // an unordered edge is treated as an invalid ramp, not as "greater".
+    if edge1.partial_cmp(&edge0) != Some(std::cmp::Ordering::Greater) || !value.is_finite() {
         return 0.0;
     }
     let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
@@ -1691,10 +1704,13 @@ impl WaterRenderer {
         queue: &wgpu::Queue,
         frame: &TerrainFrame<'_>,
         elapsed_seconds: f32,
-        depth_view: &wgpu::TextureView,
-        scene_color: Option<WaterSceneColor<'_>>,
-        view_proj_override: Option<Mat4>,
+        inputs: WaterFrameInputs<'_>,
     ) {
+        let WaterFrameInputs {
+            depth_view,
+            scene_color,
+            view_proj_override,
+        } = inputs;
         self.active = false;
         self.vertex_count = 0;
         self.resolve_ready = false;
@@ -2092,6 +2108,27 @@ mod tests {
         let rebound = water_wave(f64::NAN, f64::INFINITY, f64::NAN, &settings);
         assert!(rebound.0.is_finite());
         assert!(rebound.1.iter().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn diagonal_wave_direction_keeps_the_exact_constant() {
+        // The clippy cleanup replaced the decimal literal with
+        // `f64::consts::FRAC_1_SQRT_2`; pinning the constant keeps the water
+        // animation and its pixel output from drifting.
+        assert_eq!(-std::f64::consts::FRAC_1_SQRT_2, WAVE_DIRECTIONS[2][0]);
+        let length = WAVE_DIRECTIONS[2][0].hypot(WAVE_DIRECTIONS[2][1]);
+        assert!((length - 1.0).abs() < 1e-12, "{length}");
+    }
+
+    #[test]
+    fn smoothstep_rejects_unordered_or_non_finite_inputs() {
+        assert_eq!(0.0, smoothstep(1.0, 1.0, 0.5), "zero-width ramp");
+        assert_eq!(0.0, smoothstep(2.0, 1.0, 1.5), "inverted ramp");
+        assert_eq!(0.0, smoothstep(f32::NAN, 1.0, 0.5), "NaN lower edge");
+        assert_eq!(0.0, smoothstep(0.0, f32::NAN, 0.5), "NaN upper edge");
+        assert_eq!(0.0, smoothstep(0.0, 1.0, f32::NAN), "NaN value");
+        assert_eq!(0.0, smoothstep(0.0, 1.0, f32::INFINITY), "infinite value");
+        assert!((smoothstep(0.0, 1.0, 0.5) - 0.5).abs() < 1e-6);
     }
 
     #[test]

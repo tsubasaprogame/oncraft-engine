@@ -70,7 +70,7 @@ fn ship_screen_offscreen_capture() {
     let (width, height, rgba) = renderer.read_offscreen_rgba().expect("readback");
     let mut ppm = Vec::with_capacity((width * height * 3 + 64) as usize);
     ppm.extend_from_slice(format!("P6\n{width} {height}\n255\n").as_bytes());
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         ppm.extend_from_slice(&pixel[..3]);
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -123,7 +123,7 @@ fn market_screen_offscreen_capture() {
     let (width, height, rgba) = renderer.read_offscreen_rgba().expect("readback");
     let mut ppm = Vec::with_capacity((width * height * 3 + 64) as usize);
     ppm.extend_from_slice(format!("P6\n{width} {height}\n255\n").as_bytes());
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         ppm.extend_from_slice(&pixel[..3]);
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -176,12 +176,11 @@ fn bright_hud_text(name: &str) -> usize {
         .expect("frame render");
 
     let (width, _height, rgba) = renderer.read_offscreen_rgba().expect("readback");
-    let bright = (8..34)
+    (8..34)
         .flat_map(|y| (16..360).map(move |x| (x, y)))
         .filter(|&(x, y)| {
             let index = ((y * width + x) * 4) as usize;
             rgba[index] > 200 && rgba[index + 1] > 200 && rgba[index + 2] > 200
         })
-        .count();
-    bright
+        .count()
 }

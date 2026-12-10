@@ -97,7 +97,7 @@ fn occlusion(camera: &CameraFrame) -> PbrFrame {
 
 fn render(renderer: &mut WgpuRenderer, camera: &CameraFrame, frame: &PbrFrame) {
     renderer
-        .render_with_pbr(&PreparedFrame::default(), &view(camera.clone()), frame)
+        .render_with_pbr(&PreparedFrame::default(), &view(*camera), frame)
         .expect("NOOP PBR frame");
 }
 
@@ -259,7 +259,7 @@ fn pbr_occlusion_requires_the_gpu_path_and_motion_vectors_keep_the_cpu_path() {
     renderer
         .render_with_pbr_options(
             &PreparedFrame::default(),
-            &view(camera.clone()),
+            &view(camera),
             &occlusion(&camera).with_occlusion_reprojection(true),
             FrameOptions::NONE.with_motion_vectors(),
         )

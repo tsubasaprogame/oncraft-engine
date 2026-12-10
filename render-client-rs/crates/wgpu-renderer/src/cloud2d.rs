@@ -401,7 +401,9 @@ mod tests {
     #[test]
     fn uniform_layout_matches_the_shader() {
         assert_eq!(96, CLOUD2D_UNIFORM_BYTES);
-        assert!(CLOUD2D_UNIFORM_STRIDE >= CLOUD2D_UNIFORM_BYTES);
+        const {
+            assert!(CLOUD2D_UNIFORM_STRIDE >= CLOUD2D_UNIFORM_BYTES);
+        }
     }
 
     #[test]

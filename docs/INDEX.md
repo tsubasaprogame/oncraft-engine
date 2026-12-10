@@ -54,3 +54,4 @@ private tooling are not part of this export.
 - The renderer consumes versioned DTOs only; domain types never cross render TCP.
 - [2026-12-10 foundations audit](AUDIT-2026-12-10-FOUNDATIONS.md) - findings, fixes and deferred items.
 - [Hi-Z occlusion](RENDER-HIZ-OCCLUSION.md) - depth pyramid, conservative test, PBR/vegetation culling, reprojection and fallback.
+- [Render audit 2026-12-10](RENDER-AUDIT-2026-12-10.md) - clippy debt cleanup and hot-path audit.

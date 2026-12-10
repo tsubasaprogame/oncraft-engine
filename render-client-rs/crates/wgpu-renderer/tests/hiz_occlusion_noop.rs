@@ -83,7 +83,7 @@ fn occlusion_is_disabled_by_default_and_builds_no_pyramid_work() {
             .expect("NOOP renderer");
     let terrain = terrain();
     let camera = ground_camera();
-    let view = view(camera.clone());
+    let view = view(camera);
     let frame = terrain_frame(&terrain, &camera, settings(true, false));
 
     renderer
@@ -116,7 +116,7 @@ fn occlusion_waits_for_depth_history_then_uses_the_previous_frame() {
             .expect("NOOP renderer");
     let terrain = terrain();
     let camera = ground_camera();
-    let view = view(camera.clone());
+    let view = view(camera);
     let frame = terrain_frame(&terrain, &camera, settings(true, true));
 
     // First frame: the depth target has never been rendered, so no pyramid is
@@ -178,10 +178,10 @@ fn camera_change_falls_back_to_frustum_only_and_recovers() {
     let frame = terrain_frame(&terrain, &camera, settings(true, true));
 
     renderer
-        .render_with_terrain(&PreparedFrame::default(), &view(camera.clone()), &frame)
+        .render_with_terrain(&PreparedFrame::default(), &view(camera), &frame)
         .expect("seed depth frame");
     renderer
-        .render_with_terrain(&PreparedFrame::default(), &view(camera.clone()), &frame)
+        .render_with_terrain(&PreparedFrame::default(), &view(camera), &frame)
         .expect("stable Hi-Z frame");
     assert!(renderer.hiz_occlusion_stats().active);
 
@@ -199,11 +199,7 @@ fn camera_change_falls_back_to_frustum_only_and_recovers() {
     .expect("valid moved camera");
     let moved_frame = terrain_frame(&terrain, &moved, settings(true, true));
     renderer
-        .render_with_terrain(
-            &PreparedFrame::default(),
-            &view(moved.clone()),
-            &moved_frame,
-        )
+        .render_with_terrain(&PreparedFrame::default(), &view(moved), &moved_frame)
         .expect("moved Hi-Z frame");
     let moved_stats = renderer.hiz_occlusion_stats();
     println!("moved Hi-Z frame: {moved_stats:?}");
@@ -236,10 +232,10 @@ fn camera_change_uses_reprojection_when_enabled() {
     };
     let frame = terrain_frame(&terrain, &camera, reprojected);
     renderer
-        .render_with_terrain(&PreparedFrame::default(), &view(camera.clone()), &frame)
+        .render_with_terrain(&PreparedFrame::default(), &view(camera), &frame)
         .expect("seed depth frame");
     renderer
-        .render_with_terrain(&PreparedFrame::default(), &view(camera.clone()), &frame)
+        .render_with_terrain(&PreparedFrame::default(), &view(camera), &frame)
         .expect("stable Hi-Z frame");
     assert!(renderer.hiz_occlusion_stats().active);
 
@@ -255,11 +251,7 @@ fn camera_change_uses_reprojection_when_enabled() {
     .expect("valid moved camera");
     let moved_frame = terrain_frame(&terrain, &moved, reprojected);
     renderer
-        .render_with_terrain(
-            &PreparedFrame::default(),
-            &view(moved.clone()),
-            &moved_frame,
-        )
+        .render_with_terrain(&PreparedFrame::default(), &view(moved), &moved_frame)
         .expect("reprojected Hi-Z frame");
     let stats = renderer.hiz_occlusion_stats();
     println!("reprojected vegetation Hi-Z frame: {stats:?}");
@@ -279,7 +271,7 @@ fn empty_candidates_keep_the_culling_dispatch_off() {
             .expect("NOOP renderer");
     let terrain = terrain();
     let camera = ground_camera();
-    let view = view(camera.clone());
+    let view = view(camera);
     // Seed one depth frame with normal settings.
     let seeded = terrain_frame(&terrain, &camera, settings(false, false));
     renderer

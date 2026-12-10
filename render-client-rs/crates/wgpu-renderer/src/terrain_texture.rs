@@ -861,7 +861,7 @@ fn procedural_texel(layer: usize, x: u32, y: u32, noise: u32) -> [u8; 3] {
         }
         // Broken grass noise with an occasional darker blade.
         1 => {
-            let value = if noise % 17 == 0 {
+            let value = if noise.is_multiple_of(17) {
                 178
             } else {
                 192 + (noise % 42) as i32
@@ -870,8 +870,12 @@ fn procedural_texel(layer: usize, x: u32, y: u32, noise: u32) -> [u8; 3] {
         }
         // Two-pixel rock checker with a fine crack.
         2 => {
-            let checker = if (x / 2 + y / 2) % 2 == 0 { 206 } else { 232 };
-            let value = if noise % 23 == 0 {
+            let checker = if (x / 2 + y / 2).is_multiple_of(2) {
+                206
+            } else {
+                232
+            };
+            let value = if noise.is_multiple_of(23) {
                 checker - 26
             } else {
                 checker + (noise % 9) as i32
@@ -880,7 +884,7 @@ fn procedural_texel(layer: usize, x: u32, y: u32, noise: u32) -> [u8; 3] {
         }
         // Mostly bright snow with sparse cool speckles.
         _ => {
-            let value = if noise % 19 == 0 {
+            let value = if noise.is_multiple_of(19) {
                 208
             } else {
                 240 + (noise % 13) as i32
@@ -932,7 +936,7 @@ mod tests {
         }));
         let first = left.mip(0).unwrap();
         for (index, layer) in first.layers().iter().enumerate() {
-            assert!(layer.chunks_exact(4).all(|pixel| pixel[3] == 255));
+            assert!(layer.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
             assert_ne!(
                 solid_layer(first.width(), first.height(), [0, 0, 0, 255]),
                 *layer,
@@ -1072,9 +1076,9 @@ mod tests {
 
         let first = left.mip(0).unwrap();
         for layer in first.layers() {
-            assert!(layer.chunks_exact(4).all(|pixel| pixel[3] == 255));
+            assert!(layer.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
             // Tangent-space normals must be mostly +Z, never fully sideways.
-            assert!(layer.chunks_exact(4).all(|pixel| pixel[2] >= 96));
+            assert!(layer.as_chunks::<4>().0.iter().all(|pixel| pixel[2] >= 96));
         }
         for mip in left.mips() {
             for layer in 0..TERRAIN_NORMAL_LAYERS {
@@ -1094,7 +1098,9 @@ mod tests {
         assert_ne!(layers[2], layers[3]);
         // Detail must actually tilt some texels away from flat.
         assert!(layers.iter().all(|layer| layer
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[0].abs_diff(128) > 8 || pixel[1].abs_diff(128) > 8)));
     }
 
@@ -1108,7 +1114,7 @@ mod tests {
         assert!(normal[1].abs() < 0.02, "{normal:?}");
         assert!(normal[2] > 0.99, "{normal:?}");
 
-        let layers = std::array::from_fn(|_| vec![128u8, 128, 255, 255].repeat(4));
+        let layers = std::array::from_fn(|_| [128u8, 128, 255, 255].repeat(4));
         let normals = TerrainNormalMaps::from_rgba8(2, 2, layers, 5).unwrap();
         assert_eq!(2, normals.mip_level_count());
         for mip in normals.mips() {

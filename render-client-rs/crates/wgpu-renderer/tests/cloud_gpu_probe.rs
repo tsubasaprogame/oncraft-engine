@@ -157,7 +157,7 @@ fn render_profile(
     let data = slice.get_mapped_range().expect("mapped range");
     let mut ppm = Vec::with_capacity((WIDTH * HEIGHT * 3 + 64) as usize);
     ppm.extend_from_slice(format!("P6\n{WIDTH} {HEIGHT}\n255\n").as_bytes());
-    for pixel in data.chunks_exact(4) {
+    for pixel in data.as_chunks::<4>().0 {
         ppm.extend_from_slice(&pixel[..3]);
     }
     drop(data);
@@ -172,7 +172,9 @@ fn render_profile(
     // Clear color (0.02, 0.05, 0.15) в линейном пространстве после sRGB-кодирования.
     let background = [39u8, 63u8, 108u8];
     ppm[ppm.len() - (WIDTH * HEIGHT * 3) as usize..]
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|pixel| {
             (pixel[0] as i32 - background[0] as i32).abs() > 8
                 || (pixel[1] as i32 - background[1] as i32).abs() > 8

@@ -584,6 +584,7 @@ Rust client remain separate processes.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md) - networking and prediction.
 - [docs/ANIMATION.md](docs/ANIMATION.md), [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) - animation and scene tooling.
 - [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md) - Hi-Z occlusion and reprojection.
+- [docs/RENDER-AUDIT-2026-12-10.md](docs/RENDER-AUDIT-2026-12-10.md) - renderer clippy cleanup and audit.
 - [docs/AUDIT-2026-12-10-FOUNDATIONS.md](docs/AUDIT-2026-12-10-FOUNDATIONS.md) - foundations audit, fixes and deferred items.
 
 ## Status

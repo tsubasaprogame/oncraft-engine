@@ -49,7 +49,7 @@ use crate::render_graph::{
 };
 use crate::scene::{self, SceneUniform};
 use crate::shadow::{
-    CascadeCasterStats, CsmFrame, CsmSettings, ShadowCasterCounts, ShadowRenderer,
+    CascadeCasterStats, CsmCamera, CsmFrame, CsmSettings, ShadowCasterCounts, ShadowRenderer,
     SharedShadowCullingStats, CASCADE_COUNT,
 };
 use crate::skinning::{SkinnedFrame, SkinningFrameOptions, SkinningRenderer};
@@ -1312,6 +1312,10 @@ impl WgpuRenderer {
     }
 
     /// Mixed PBR + terrain HDR frame with particles and explicit options.
+    // Clippy counts `&mut self` plus the seven frame components. This is a
+    // published renderer entry point; folding the arguments into a struct
+    // would change the public API, so the explicit list stays.
+    #[allow(clippy::too_many_arguments)]
     pub fn render_with_pbr_and_terrain_hdr_particles_options(
         &mut self,
         frame: &PreparedFrame,
@@ -2520,7 +2524,7 @@ impl WgpuRenderer {
         // disabled the existing separate paths stay in charge.
         let shared_shadows = custom_frame.is_some()
             && terrain.is_some_and(|frame| !frame.is_empty())
-            && pbr.map_or(true, |frame| frame.shadows);
+            && pbr.is_none_or(|frame| frame.shadows);
 
         // A custom frame owns every camera in the frame. Validate the terrain
         // matrix before preparing any shadow state so a mismatch is rejected
@@ -2556,12 +2560,14 @@ impl WgpuRenderer {
                 .unwrap_or_default();
             shared_csm = Some(self.shadow.prepare(
                 &self.queue,
-                camera_eye,
-                camera_forward,
-                light.unit_direction(),
-                camera_aspect,
-                camera_near,
-                camera_far,
+                CsmCamera {
+                    eye: camera_eye,
+                    forward: camera_forward,
+                    light_direction: light.unit_direction(),
+                    aspect: camera_aspect,
+                    near: camera_near,
+                    far: camera_far,
+                },
             ));
         } else if let Some(pbr_frame) = pbr {
             if !pbr_frame.is_empty() && pbr_frame.shadows {
@@ -2571,12 +2577,14 @@ impl WgpuRenderer {
                 // eye and the client-core near/far range.
                 csm_frame = Some(self.shadow.prepare(
                     &self.queue,
-                    camera_eye,
-                    camera_forward,
-                    pbr_frame.light.unit_direction(),
-                    camera_aspect,
-                    camera_near,
-                    camera_far,
+                    CsmCamera {
+                        eye: camera_eye,
+                        forward: camera_forward,
+                        light_direction: pbr_frame.light.unit_direction(),
+                        aspect: camera_aspect,
+                        near: camera_near,
+                        far: camera_far,
+                    },
                 ));
             }
         }

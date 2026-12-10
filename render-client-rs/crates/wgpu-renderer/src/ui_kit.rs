@@ -78,6 +78,10 @@ pub fn push_quad(
 }
 
 /// Нарисовать строку в произвольной точке и записать её в список строк кадра.
+// Clippy counts nine parameters. This helper is the published UI-kit text
+// entry point used by every screen; merging position/size into structs would
+// change that API, so the explicit list is intentional.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_text_at(
     frame: &mut OverlayFrame,
     atlas: &GlyphAtlas,
