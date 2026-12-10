@@ -38,7 +38,7 @@ AppConfig.fromArgs
 - `RootSlicesFacade`, `QuestEngine`, `QuestLoader`, legacy mission/QM API и `:ui-cli` удалены. Не возвращать их по старым документам.
 - `:app` не является игровым CLI: он выполняет bootstrap, регистрирует save-секции и печатает диагностику.
 - Общие build-настройки — included build `build-logic` (`oncraft.kotlin-library`, `oncraft.jackson-library`, `oncraft.application`, `oncraft.junit5`, `oncraft.render-quality`). Новые модули подключают конвенцию, а не копируют `plugins`/JUnit/JaCoCo-блоки.
-- Консолидированные модули: `:event` (event model + in-memory bus), `:reputation` (model + engine), `:stat` (model + d20 engine), `:primitive-catalog` (entry + `@PrimitiveDoc`), `:dialogue` (dialogue schema + engine), `:social` (social actions + checks), `:galaxy` (galaxy model + jumps/fuel), `:world` (world model + LOD/aggregate sim). Kotlin-пакеты не менялись; всего 96 модулей, 46 на convention-плагинах. Подробности и дальнейший план — в [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md).
+- Консолидированные модули: `:event` (event model + in-memory bus), `:reputation` (model + engine), `:stat` (model + d20 engine), `:primitive-catalog` (entry + `@PrimitiveDoc`), `:dialogue` (dialogue schema + engine), `:social` (social actions + checks), `:galaxy` (galaxy model + jumps/fuel), `:world` (world model + LOD/aggregate sim). Kotlin-пакеты не менялись; всего 99 модулей, 49 на convention-плагинах. Подробности и дальнейший план — в [docs/MODULE-CONSOLIDATION.md](docs/MODULE-CONSOLIDATION.md).
 
 ### Runtime и рендер
 
