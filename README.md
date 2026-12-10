@@ -160,6 +160,12 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   accepted frames and broadcasts canonical snapshots; reconnect keeps world
   state. Headless demo: `.\play-net.bat` or
   `.\gradlew.bat :net-mode:run --args="--ticks 120 --clients 2"`.
+- `net-render-demo` - visible network mode: maps canonical `WorldSnapshot`
+  players to `RenderSnapshot` entities and a CHASE camera, serves the existing
+  render TCP transport, and runs host + local client + optional bots in one
+  process. Launch: `.\play-net-render.bat`; smoke:
+  `.\play-net-render.bat -SmokeTest` (`system=net-demo`, `entities`, `CHASE`).
+  The native render client is read-only in this mode.
 
 ## Repository map
 
@@ -180,6 +186,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
 | `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
 | `net-mode` | Loopback TCP host-authoritative network mode and deterministic headless demo |
+| `net-render-demo` | Visible network mode: world snapshots to render snapshots, render TCP, native client |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
 | `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |

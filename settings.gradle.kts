@@ -63,6 +63,8 @@ include(":asset-pipeline")
 include(":net-protocol")
 // Runnable host-authoritative network mode over loopback TCP.
 include(":net-mode")
+// Visible network demo: WorldSnapshot -> RenderSnapshot -> render TCP -> native client.
+include(":net-render-demo")
 
 include(":session-api")
 

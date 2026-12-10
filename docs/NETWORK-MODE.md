@@ -244,3 +244,5 @@ in `finally`.
 - Maximum 8 world players; input is JSON, not binary.
 - No client prediction, lag compensation or rollback; clients render/consume host snapshots.
 - Not integrated with `:render-api`, `:render-bridge`, race demo, animation, physics or packaging.
+  The additive, opt-in `:net-render-demo` visualisation is documented in
+  [NET-RENDER.md](NET-RENDER.md); this module itself stays transport + world only.

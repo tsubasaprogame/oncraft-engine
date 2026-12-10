@@ -1,0 +1,548 @@
+package org.oncraft.net.render
+
+import org.oncraft.core.errors.Result
+import org.oncraft.net.NetCommand
+import org.oncraft.net.mode.NetworkClient
+import org.oncraft.net.mode.NetworkHost
+import java.io.IOException
+import java.io.PrintStream
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.LockSupport
+
+/**
+ * Headless network render demo.
+ *
+ * Modes:
+ * - `--host` starts only the authoritative host (optionally with bot clients);
+ * - `--client` connects to a remote host and serves the mapped snapshot over the render TCP port;
+ * - `--solo` starts host, one local client, optional bots and the render server in one process.
+ *
+ * Socket threads never run simulation or mapping. The caller loop below owns every host tick,
+ * network poll, render mapping and render publish. Fixed-step pacing uses a monotonic clock only
+ * for orchestration; the world itself advances exactly once per loop iteration.
+ */
+class NetRenderCli(
+    private val out: PrintStream = System.out,
+    private val err: PrintStream = System.err,
+) {
+    fun run(args: Array<String>): Int {
+        val options = try {
+            parseOptions(args)
+        } catch (error: IllegalArgumentException) {
+            err.println("net-render-demo: ${error.message}")
+            err.println(USAGE)
+            return EXIT_USAGE
+        }
+        if (options.containsKey("help")) {
+            out.println(USAGE)
+            return EXIT_OK
+        }
+        val config = try {
+            parseConfig(options)
+        } catch (error: IllegalArgumentException) {
+            err.println("net-render-demo: ${error.message}")
+            err.println(USAGE)
+            return EXIT_USAGE
+        }
+        return try {
+            execute(config)
+        } catch (error: Exception) {
+            err.println("net-render-demo: ${error.message ?: error.javaClass.simpleName}")
+            EXIT_FAILURE
+        }
+    }
+
+    private fun execute(config: Config): Int {
+        var host: NetworkHost? = null
+        var render: NetRenderBridge? = null
+        val clients = mutableListOf<NetworkClient>()
+        return try {
+            if (config.mode == RunMode.HOST || config.mode == RunMode.SOLO) {
+                when (val bound = NetworkHost.bind(port = config.hostPort)) {
+                    is Result.Failure -> {
+                        err.println("net-render-demo: cannot bind host: ${bound.error.message}")
+                        return EXIT_IO
+                    }
+                    is Result.Success -> host = bound.value
+                }
+            }
+            if (config.mode == RunMode.CLIENT || config.mode == RunMode.SOLO) {
+                render = try {
+                    NetRenderBridge(config.renderPort).also { it.start() }
+                } catch (error: IOException) {
+                    err.println("net-render-demo: cannot bind render port: ${error.message}")
+                    return EXIT_IO
+                }
+            }
+
+            val hostPort = host?.port ?: config.hostPort
+            val localClient = if (config.mode == RunMode.HOST) {
+                null
+            } else {
+                val connected = connectWithRetry(config.playerId, hostPort)
+                    ?: return EXIT_IO
+                clients += connected
+                connected
+            }
+            repeat(config.bots) { index ->
+                val playerId = "bot-${index + 1}"
+                val connected = connectWithRetry(playerId, hostPort)
+                    ?: return EXIT_IO
+                clients += connected
+            }
+
+            when (config.mode) {
+                RunMode.HOST -> out.println(
+                    "net-render-demo: mode=host host=127.0.0.1:${host?.port} bots=${config.bots}",
+                )
+                RunMode.CLIENT -> out.println(
+                    "net-render-demo: mode=client host=127.0.0.1:$hostPort " +
+                        "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
+                        "bots=${config.bots}",
+                )
+                RunMode.SOLO -> out.println(
+                    "net-render-demo: mode=solo host=127.0.0.1:${host?.port} " +
+                        "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
+                        "bots=${config.bots}",
+                )
+            }
+
+            if (!awaitReady(host, clients, HANDSHAKE_TIMEOUT_MILLIS)) {
+                err.println(
+                    "net-render-demo: handshake did not complete " +
+                        "(ready=${clients.map { it.playerId to it.ready }})",
+                )
+                return EXIT_IO
+            }
+
+            val automatedClients = if (localClient == null) {
+                clients.toList()
+            } else {
+                clients.filter { it !== localClient }
+            }
+            runLoop(
+                mode = config.mode,
+                host = host,
+                localClient = localClient,
+                automatedClients = automatedClients,
+                render = render,
+                automateLocal = config.mode == RunMode.SOLO,
+                ticks = config.ticks,
+                smoke = config.smoke,
+            )
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            render?.close()
+            host?.close()
+        }
+    }
+
+    private fun runLoop(
+        mode: RunMode,
+        host: NetworkHost?,
+        localClient: NetworkClient?,
+        automatedClients: List<NetworkClient>,
+        render: NetRenderBridge?,
+        automateLocal: Boolean,
+        ticks: Long?,
+        smoke: Boolean,
+    ): Int {
+        val running = AtomicBoolean(true)
+        val mainThread = Thread.currentThread()
+        val hook = Thread(
+            {
+                running.set(false)
+                runCatching { mainThread.join(SHUTDOWN_JOIN_MILLIS) }
+            },
+            "net-render-demo-shutdown",
+        )
+        runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+
+        var tick = 0L
+        var lastPublishedTick = -1L
+        var published = 0
+        var publishedWithEntities = 0
+        var lastEntities = 0
+        var lastCamera = "none"
+        var nextTickNanos = System.nanoTime()
+
+        try {
+            while (running.get() && (ticks == null || tick < ticks)) {
+                tick += 1
+                host?.poll()
+
+                var inputsSent = 0
+                if (automateLocal && localClient != null) {
+                    localClient.sendInput(script(automatedClients.size, tick)).getOrThrow()
+                    inputsSent += 1
+                }
+                automatedClients.forEachIndexed { index, client ->
+                    client.sendInput(script(index, tick)).getOrThrow()
+                    inputsSent += 1
+                }
+
+                if (host != null) {
+                    if (inputsSent > 0) {
+                        val arrived = await(IO_TIMEOUT_MILLIS) {
+                            host.poll()
+                            host.pendingInputCount >= inputsSent
+                        }
+                        if (!arrived) {
+                            throw IllegalStateException(
+                                "inputs for tick $tick did not arrive " +
+                                    "(pending=${host.pendingInputCount}/$inputsSent)",
+                            )
+                        }
+                    }
+                    val report = host.tick().getOrThrow()
+                    if (localClient != null) {
+                        val delivered = await(IO_TIMEOUT_MILLIS) {
+                            host.poll()
+                            localClient.poll()
+                            localClient.latestSnapshot?.tick == report.tick
+                        }
+                        if (!delivered) {
+                            throw IllegalStateException(
+                                "snapshot for tick ${report.tick} did not reach " +
+                                    "${localClient.playerId}",
+                            )
+                        }
+                    }
+                    automatedClients.forEach { it.poll() }
+                } else {
+                    localClient?.poll()
+                    automatedClients.forEach { it.poll() }
+                }
+
+                if (localClient != null && render != null) {
+                    val networkSnapshot = localClient.latestSnapshot
+                    if (networkSnapshot != null && networkSnapshot.tick > lastPublishedTick) {
+                        val world = NetWorldStateCodec.parse(networkSnapshot)
+                        val renderSnapshot = NetRenderMapper.map(world, localClient.playerId)
+                        if (renderSnapshot != null) {
+                            render.publish(renderSnapshot)
+                            published += 1
+                            lastEntities = renderSnapshot.entities.size
+                            lastCamera = renderSnapshot.camera?.mode?.name ?: "none"
+                            if (renderSnapshot.entities.isNotEmpty()) publishedWithEntities += 1
+                        }
+                        lastPublishedTick = networkSnapshot.tick
+                    }
+                }
+
+                if (tick == 1L || tick % LOG_EVERY_TICKS == 0L) {
+                    logTick(mode, tick, host, localClient, lastEntities, lastCamera, published)
+                }
+
+                nextTickNanos += TICK_NANOS
+                val remaining = nextTickNanos - System.nanoTime()
+                if (remaining > 0L) {
+                    LockSupport.parkNanos(remaining)
+                } else {
+                    nextTickNanos = System.nanoTime()
+                }
+            }
+
+            if (smoke) {
+                val served = if (render != null) {
+                    publishedWithEntities > 0
+                } else {
+                    (host?.worldSnapshot()?.players?.isNotEmpty() == true)
+                }
+                if (!served) {
+                    err.println(
+                        "net-render-demo: smoke failed: no snapshot with entities was served " +
+                            "(ticks=$tick published=$published)",
+                    )
+                    return EXIT_FAILURE
+                }
+                out.println(
+                    "net-render-demo: smoke ok ticks=$tick published=$published " +
+                        "entities=$lastEntities camera=$lastCamera mode=${mode.label}",
+                )
+                return EXIT_OK
+            }
+
+            out.println(
+                "net-render-demo: final ticks=$tick published=$published " +
+                    "entities=$lastEntities camera=$lastCamera mode=${mode.label}",
+            )
+            return EXIT_OK
+        } finally {
+            running.set(false)
+            runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+        }
+    }
+
+    private fun logTick(
+        mode: RunMode,
+        tick: Long,
+        host: NetworkHost?,
+        localClient: NetworkClient?,
+        entities: Int,
+        camera: String,
+        published: Int,
+    ) {
+        val players = host?.worldSnapshot()?.players?.size ?: localClient?.latestSnapshot?.let {
+            NetWorldStateCodec.parse(it).players.size
+        } ?: 0
+        out.println(
+            "net-render-demo: tick=$tick players=$players published=$published " +
+                "entities=$entities camera=$camera mode=${mode.label}",
+        )
+    }
+
+    private fun connectWithRetry(playerId: String, port: Int): NetworkClient? {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MILLIS)
+        var lastError: Throwable? = null
+        while (System.nanoTime() < deadline) {
+            when (val connected = NetworkClient.connect(playerId = playerId, port = port)) {
+                is Result.Success -> return connected.value
+                is Result.Failure -> {
+                    lastError = connected.error
+                    Thread.sleep(RETRY_DELAY_MILLIS)
+                }
+            }
+        }
+        err.println(
+            "net-render-demo: cannot connect '$playerId' to 127.0.0.1:$port: " +
+                (lastError?.message ?: "timeout"),
+        )
+        return null
+    }
+
+    private fun awaitReady(
+        host: NetworkHost?,
+        clients: List<NetworkClient>,
+        timeoutMillis: Long,
+    ): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (System.nanoTime() < deadline) {
+            clients.forEach { it.poll() }
+            host?.poll()
+            if (clients.any { it.closed }) return false
+            if (clients.all { it.ready } &&
+                (host == null || host.readyPlayerIds.size == clients.size)
+            ) {
+                return true
+            }
+            Thread.sleep(1)
+        }
+        clients.forEach { it.poll() }
+        host?.poll()
+        return clients.all { it.ready } &&
+            (host == null || host.readyPlayerIds.size == clients.size)
+    }
+
+    private fun await(timeoutMillis: Long, condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(1)
+        }
+        return condition()
+    }
+
+    /**
+     * Deterministic bot/local input script. The phase depends only on the player index and tick,
+     * so two runs with the same tick count produce the same host world.
+     */
+    private fun script(playerIndex: Int, tick: Long): List<NetCommand> {
+        val phase = ((tick + playerIndex * 7L) % 30L).toInt()
+        val thrust = when {
+            phase < 18 -> "1"
+            phase < 24 -> "0.25"
+            else -> "0"
+        }
+        val turn = when (((tick / 5L + playerIndex) % 4L).toInt()) {
+            0 -> "1"
+            1 -> "0"
+            2 -> "-0.5"
+            else -> "-1"
+        }
+        val commands = mutableListOf(
+            NetCommand("thrust", mapOf("amount" to thrust)),
+            NetCommand("turn", mapOf("amount" to turn)),
+        )
+        if ((tick + playerIndex * 3L) % 17L == 0L) {
+            commands += NetCommand("brake", mapOf("amount" to "0.5"))
+        }
+        return commands
+    }
+
+    private fun parseConfig(options: Map<String, String>): Config {
+        val modes = listOf(
+            RunMode.HOST to options.containsKey("host"),
+            RunMode.CLIENT to options.containsKey("client"),
+            RunMode.SOLO to options.containsKey("solo"),
+        ).filter { it.second }
+        if (modes.size != 1) {
+            throw IllegalArgumentException("choose exactly one of --host, --client, --solo")
+        }
+        val mode = modes.single().first
+        val smoke = options.containsKey("smoke")
+        if (smoke && mode == RunMode.HOST) {
+            throw IllegalArgumentException("--smoke requires --solo or --client")
+        }
+        val bots = intOption(options, "bots", 0, 0, if (mode == RunMode.HOST) 8 else 7)
+        val hostPort = intOption(options, "host-port", 0, 0, 65_535)
+        val renderPortDefault = if (mode == RunMode.CLIENT) DEFAULT_RENDER_PORT else 0
+        val renderPort = intOption(options, "render-port", renderPortDefault, 0, 65_535)
+        val playerId = options["player-id"] ?: DEFAULT_PLAYER_ID
+        if (!PLAYER_ID.matches(playerId)) {
+            throw IllegalArgumentException(
+                "--player-id must match ${PLAYER_ID.pattern} (1..64 chars), got '$playerId'",
+            )
+        }
+        if (mode == RunMode.CLIENT && hostPort == 0) {
+            throw IllegalArgumentException("--client requires --host-port in 1..65535")
+        }
+        val ticks = when {
+            options.containsKey("ticks") -> intOption(options, "ticks", 0, 1, MAX_TICKS).toLong()
+            smoke -> DEFAULT_SMOKE_TICKS
+            else -> null
+        }
+        return Config(
+            mode = mode,
+            hostPort = hostPort,
+            renderPort = renderPort,
+            playerId = playerId,
+            bots = bots,
+            ticks = ticks,
+            smoke = smoke,
+        )
+    }
+
+    private fun intOption(
+        options: Map<String, String>,
+        name: String,
+        default: Int,
+        minimum: Int,
+        maximum: Int,
+    ): Int {
+        val text = options[name] ?: return default
+        val value = text.toIntOrNull()
+        if (value == null || value !in minimum..maximum) {
+            throw IllegalArgumentException(
+                "--$name must be an integer in $minimum..$maximum, got '$text'",
+            )
+        }
+        return value
+    }
+
+    private fun parseOptions(args: Array<String>): Map<String, String> {
+        val options = LinkedHashMap<String, String>()
+        var index = 0
+        while (index < args.size) {
+            val token = args[index]
+            if (token == "--help" || token == "-h") {
+                options["help"] = "true"
+                index++
+                continue
+            }
+            if (!token.startsWith("--")) {
+                throw IllegalArgumentException("unexpected argument '$token'")
+            }
+            val equals = token.indexOf('=')
+            val key: String
+            val value: String?
+            if (equals >= 0) {
+                key = token.substring(2, equals)
+                value = token.substring(equals + 1)
+                index++
+            } else {
+                key = token.substring(2)
+                if (key in FLAG_OPTIONS) {
+                    value = null
+                    index++
+                } else {
+                    if (index + 1 >= args.size) {
+                        throw IllegalArgumentException("missing value for --$key")
+                    }
+                    value = args[index + 1]
+                    index += 2
+                }
+            }
+            if (key !in FLAG_OPTIONS && key !in VALUE_OPTIONS) {
+                throw IllegalArgumentException("unknown option --$key")
+            }
+            if (key in FLAG_OPTIONS) {
+                if (equals >= 0) {
+                    throw IllegalArgumentException("--$key does not take a value")
+                }
+                if (options.put(key, "true") != null) {
+                    throw IllegalArgumentException("duplicate option --$key")
+                }
+            } else {
+                if (options.put(key, value ?: "") != null) {
+                    throw IllegalArgumentException("duplicate option --$key")
+                }
+            }
+        }
+        return options
+    }
+
+    private enum class RunMode(val label: String) {
+        HOST("host"),
+        CLIENT("client"),
+        SOLO("solo"),
+    }
+
+    private data class Config(
+        val mode: RunMode,
+        val hostPort: Int,
+        val renderPort: Int,
+        val playerId: String,
+        val bots: Int,
+        val ticks: Long?,
+        val smoke: Boolean,
+    )
+
+    companion object {
+        const val EXIT_OK = 0
+        const val EXIT_FAILURE = 1
+        const val EXIT_USAGE = 2
+        const val EXIT_IO = 3
+
+        private const val DEFAULT_PLAYER_ID = "player-1"
+        private const val DEFAULT_RENDER_PORT = 4747
+        private const val DEFAULT_SMOKE_TICKS = 240L
+        private const val MAX_TICKS = 100_000
+        private const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
+        private const val CONNECT_TIMEOUT_MILLIS = 5_000L
+        private const val RETRY_DELAY_MILLIS = 50L
+        private const val IO_TIMEOUT_MILLIS = 5_000L
+        private const val SHUTDOWN_JOIN_MILLIS = 1_500L
+        private const val LOG_EVERY_TICKS = 120L
+        private const val TICK_NANOS = 1_000_000_000L / 60L
+        private val PLAYER_ID = Regex("[A-Za-z0-9_.-]{1,64}")
+
+        private val FLAG_OPTIONS = setOf("host", "client", "solo", "smoke")
+        private val VALUE_OPTIONS = setOf("bots", "host-port", "render-port", "player-id", "ticks")
+
+        const val USAGE: String = """usage:
+  oncraft-net-render-demo --host [--bots N] [--host-port P]
+  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N]
+  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N]
+  oncraft-net-render-demo --solo --smoke [--bots N] [--ticks N]
+
+Modes:
+  --host                 headless host-authoritative NetworkWorld fixed-step loop
+  --client               connect to a host, map WorldSnapshot to RenderSnapshot and serve it
+  --solo                 host + one local client + render server in one process
+  --smoke                bounded run; exit 0 after at least one snapshot with entities
+  --help                 print this help
+
+Options:
+  --bots N               deterministic bot clients (default 0, host max 8, solo/client max 7)
+  --host-port P          host TCP port (default 0 -> ephemeral; --client requires 1..65535)
+  --render-port P        render TCP port (default 0 for host/solo, 4747 for client)
+  --player-id ID         local player id (default player-1)
+  --ticks N              bound the loop to N ticks (--smoke defaults to 240)
+
+Render mapping: players are sorted by id, world x/y map to render x/z at a fixed height,
+heading maps to yaw, and the camera chases the local player (ORBIT when that player is unknown).
+"""
+    }
+}
