@@ -56,7 +56,7 @@ Status is about **usable capability**, not about a module existing with a simila
 | `DirectionalLight3D` / punctual lights | partial | cosmetic | Fixed sun/space lighting; `KHR_lights_punctual` is imported into `ImportedScene` but not consumed live | No authored lights yet |
 | `StandardMaterial3D` PBR | partial | pain | `RenderEntity` has base colour, metallic, roughness, emissive | No transparency in the base PBR path; alpha is stored but the path is opaque |
 | `ShaderMaterial` / `VisualShader` / `ShaderGraph` | missing | pain | None. Effect work happens in the Rust renderer behind the contract | Not scheduled |
-| `Sprite2D` | missing | n/a (2D leftovers) | Compose `Canvas` + `SpriteSheet` in `ui-desktop`, or map to flat `RenderEntity` boxes | Sprite baking is backlog only ([TD-BACKLOG-SPRITE-BAKING.md](TD-BACKLOG-SPRITE-BAKING.md)); no renderer channel |
+| `Sprite2D` | missing | n/a (2D leftovers) | Compose `Canvas` + `SpriteSheet` in `ui-desktop`, or map to flat `RenderEntity` boxes | Sprite baking is backlog only (`TD-BACKLOG-SPRITE-BAKING.md`, private); no renderer channel |
 | `TileMap` / `TileMapLayer` | missing | n/a | Generate boxes procedurally, or draw in Compose | Not scheduled |
 | `AnimatedSprite2D` | missing | n/a | `SpriteSheet.frameAt(tick)` in Compose; frame index must derive from tick, not wall clock | Not scheduled |
 | `GPUParticles3D` / `CPUParticles3D` | partial | cosmetic | Opt-in GPU particles in the Rust client (fixed effect families) | No authored particle system |
@@ -136,7 +136,7 @@ Status is about **usable capability**, not about a module existing with a simila
 Compose `Canvas` with `SpriteSheet` (tick-derived frame index), or map sprites to flat
 `RenderEntity` quads-that-are-boxes. **Do not** add a sprite channel during a port.
 **Roadmap:** sprite baking is a backlog note only
-([TD-BACKLOG-SPRITE-BAKING.md](TD-BACKLOG-SPRITE-BAKING.md)); no sprite renderer is scheduled.
+(`TD-BACKLOG-SPRITE-BAKING.md`, private backlog note); no sprite renderer is scheduled.
 
 ### TileMap
 

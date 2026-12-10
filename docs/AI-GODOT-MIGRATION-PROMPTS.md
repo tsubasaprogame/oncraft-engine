@@ -8,7 +8,7 @@ These are copy-paste prompts, not marketing copy. Replace the `{{...}}` placehol
 the shared context block once per session, then run one task prompt at a time.
 
 Related: [GODOT-MIGRATION.md](GODOT-MIGRATION.md) (the plan), [GODOT-COMPATIBILITY.md](GODOT-COMPATIBILITY.md)
-(the gaps), [../AGENTS.md](../AGENTS.md) (the repo's own rules — the agent must follow them).
+(the gaps), [../README.md](../README.md) (the repo's working rules — the agent must follow them).
 
 ---
 

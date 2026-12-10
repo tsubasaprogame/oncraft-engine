@@ -11,8 +11,8 @@ Kotlin plus a Rust/wgpu renderer, with a large space-sim domain already implemen
 (galaxy, systems, ships, flight, combat, activities, dialogue, market, reputation,
 persistence). That domain is the reason a Space Rangers 2-like game is a good fit.
 
-Read [INDEX.md](INDEX.md) for the document map, [MODULES.md](MODULES.md) for the module
-list, and [../AGENTS.md](../AGENTS.md) for the non-negotiable engineering rules. The
+Read [INDEX.md](INDEX.md) for the document map, [../README.md](../README.md) for the module
+table, and the "Working rules" section there for the non-negotiable engineering rules. The
 feature-by-feature gap list lives in [GODOT-COMPATIBILITY.md](GODOT-COMPATIBILITY.md).
 Copy-paste prompts for an AI coding agent live in
 [AI-GODOT-MIGRATION-PROMPTS.md](AI-GODOT-MIGRATION-PROMPTS.md).
@@ -346,7 +346,7 @@ There is no scene-graph UI and no `.tscn` import.
 | Browser HUD | `ui-web/` React HUD over the same render bridge |
 
 Reference for visual decisions: `ui-web/prototypes/city-command-center-v8.html` is the
-single UI reference in this repository ([TD-B8-UI-REFERENCE.md](TD-B8-UI-REFERENCE.md)). Compose UI must read
+single UI reference in this repository (`TD-B8-UI-REFERENCE.md`, private design doc). Compose UI must read
 a read-only view model (like `FlightSession`), never mutate domain objects directly.
 
 For a quick first slice, port **one** screen (station market or dialogue) and keep the rest
