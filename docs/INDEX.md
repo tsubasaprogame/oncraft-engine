@@ -14,6 +14,7 @@
 |---|---|
 | [QUESTS.md](QUESTS.md) | Текущая Activity/Step/Choice/Condition/Action-схема |
 | [ENGINE-PLUGINS.md](ENGINE-PLUGINS.md) | EnginePlugin v2: descriptors, typed services, plugin groups, diagnostics и детерминизм |
+| [ECS-CORE.md](ECS-CORE.md) | `:ecs-core`: детерминированные сущности, компоненты, запросы, команды, системы и plugin-интеграция |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | GameSave v1, секции, version checks, replay-autosave |
 | [AI-CORE.md](AI-CORE.md) | `:ai-core`: provider-neutral AI runtime, tools, orchestration, offline fallback и adapter roadmap |

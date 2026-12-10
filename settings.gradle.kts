@@ -12,6 +12,10 @@ include(":engine-core")
 // weighted graphs and per-goal flow fields. Depends on :core only.
 include(":pathfinding")
 
+// Deterministic, genre-agnostic ECS foundation: entities, typed components,
+// stable queries, deferred structural commands and engine-plugin wiring.
+include(":ecs-core")
+
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.
