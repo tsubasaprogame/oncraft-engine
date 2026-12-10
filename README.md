@@ -96,6 +96,7 @@ OnCraft — детерминированное игровое ядро и игр
 ```powershell
 .\play-native.bat
 .\play-native.bat -SmokeTest
+.\play-native.bat -DebugUi
 ```
 
 `play-native.bat` запускает render bridge и release `oncraft-native.exe`. Подробности, флаги `-Backend`, `-Adapter`, `-Port`, `-BridgeOnly`, `-ClientOnly` — в [docs/RUNNING-NATIVE.md](docs/RUNNING-NATIVE.md).
@@ -230,6 +231,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) — сетевой режим и prediction foundation.
 - [docs/RENDER-HIGH-END-PLAN.md](docs/RENDER-HIGH-END-PLAN.md), [docs/RENDER-TERRAIN.md](docs/RENDER-TERRAIN.md), [docs/RENDER-MOTION.md](docs/RENDER-MOTION.md), [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md), [docs/RENDER-AUDIT-2026-12-10.md](docs/RENDER-AUDIT-2026-12-10.md) — рендер.
 - [docs/KTX2.md](docs/KTX2.md), [docs/ASSET-PACK.md](docs/ASSET-PACK.md) — текстуры и OCPK.
+- [docs/DEBUG-UI.md](docs/DEBUG-UI.md) — нативный egui-инспектор и hot reload.
 - [docs/QUESTS.md](docs/QUESTS.md), [docs/GALAXY.md](docs/GALAXY.md), [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — контент и сохранения.
 
 ## Текущие ограничения

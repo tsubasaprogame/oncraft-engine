@@ -219,7 +219,7 @@ GPU-пробы запускаются с `--ignored --nocapture` и требую
 Ручная приёмка:
 
 - UI — `./gradlew :ui-desktop:run`;
-- native wgpu — `play-native.bat` или `play-race.bat` / `play-net-render.bat`;
+- native wgpu — `play-native.bat`, `-DebugUi` для egui-инспектора, `play-race.bat` / `play-net-render.bat`;
 - LWJGL — `play.bat` (bridge + `:render-lwjgl:run`);
 - web HUD — `play-web.bat`.
 
