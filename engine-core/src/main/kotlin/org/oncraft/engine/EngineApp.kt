@@ -3,16 +3,73 @@ package org.oncraft.engine
 import java.util.PriorityQueue
 
 /**
- * An installed plugin set and its deterministic [Schedule].
+ * An installed plugin set, its deterministic [Schedule] and its services.
  *
  * Building installs every plugin exactly once in dependency order. The result
- * is immutable: systems cannot be added after [Builder.build] returns.
- * Execution itself is single-threaded; see [Schedule].
+ * is immutable: systems and services cannot be added after [Builder.build]
+ * returns. Execution itself is single-threaded; see [Schedule].
  */
 class EngineApp private constructor(
     val installedPlugins: List<EnginePlugin>,
+    private val pluginDescriptors: List<EnginePluginDescriptor>,
+    private val serviceMap: Map<ServiceKey<*>, Any>,
     val schedule: Schedule,
 ) {
+    /** Installed plugins in install order, with their captured metadata. */
+    val installedPluginDescriptors: List<EnginePluginDescriptor> get() = pluginDescriptors
+
+    /** Returns the service registered for [key] or throws when it is missing. */
+    fun <T : Any> service(key: ServiceKey<T>): T {
+        val service = serviceMap[key]
+            ?: throw EngineConfigurationException(
+                "Required service '$key' is not registered",
+            )
+        @Suppress("UNCHECKED_CAST")
+        return service as T
+    }
+
+    /** Reified convenience for [service]; keys are type-safe. */
+    inline fun <reified T : Any> service(): T = service(ServiceKey.of<T>())
+
+    /** Returns the service registered for [key], or `null` when absent. */
+    fun <T : Any> serviceOrNull(key: ServiceKey<T>): T? {
+        @Suppress("UNCHECKED_CAST")
+        return serviceMap[key] as T?
+    }
+
+    /** Reified convenience for [serviceOrNull]. */
+    inline fun <reified T : Any> serviceOrNull(): T? = serviceOrNull(ServiceKey.of<T>())
+
+    /**
+     * Read-only view of every service in provider order.
+     *
+     * The map is unmodifiable; the service objects themselves remain owned by
+     * their plugins.
+     */
+    fun services(): Map<ServiceKey<*>, Any> = serviceMap
+
+    /**
+     * Snapshot for bootstrap logs and tests: installed descriptors, systems per
+     * phase in execution order, and registered service keys.
+     */
+    fun diagnostics(): EngineDiagnostics {
+        val systemsByPhase = Phase.entries.associateWith { phase ->
+            schedule.systems(phase).map { system ->
+                EngineSystemInfo(
+                    id = system.id,
+                    phase = system.phase,
+                    order = system.order,
+                    suspending = system.isSuspending,
+                )
+            }
+        }
+        return EngineDiagnostics(
+            plugins = pluginDescriptors,
+            systemsByPhase = systemsByPhase,
+            services = serviceMap.keys.map { it.toString() },
+        )
+    }
+
     /** Runs [Phase.Startup] systems once, after the app is built. */
     fun start(frame: FrameContext) = schedule.runPhase(Phase.Startup, frame)
 
@@ -51,12 +108,29 @@ class EngineApp private constructor(
             return this
         }
 
+        /** Adds every member of [group] as a root plugin, in declaration order. */
+        fun addPlugins(group: PluginGroup): Builder {
+            for (plugin in group.plugins()) {
+                addPlugin(plugin)
+            }
+            return this
+        }
+
+        /** Adds [plugins] as root plugins, in argument order. */
+        fun addPlugins(vararg plugins: EnginePlugin): Builder {
+            for (plugin in plugins) {
+                addPlugin(plugin)
+            }
+            return this
+        }
+
         /**
          * Resolves plugin order and installs every registered plugin.
          *
-         * Plugins added from [EngineContext.addPlugin] extend the graph while
-         * the app is being built. Order is deterministic: Kahn's algorithm
-         * with plugin ids as the tie-breaker.
+         * Plugins added from [EngineContext.addPlugin] or
+         * [EngineContext.addPlugins] extend the graph while the app is being
+         * built. Order is deterministic: Kahn's algorithm with plugin ids as
+         * the tie-breaker.
          *
          * Dependencies must refer to a plugin that is already registered when
          * the graph is validated. A root plugin therefore cannot depend on a
@@ -71,6 +145,7 @@ class EngineApp private constructor(
             val installedIds = LinkedHashSet<String>()
             val systems = ArrayList<ScheduledSystem>()
             val systemIds = LinkedHashSet<String>()
+            val services = ServiceStore()
 
             while (true) {
                 val remaining = registry.ids().filter { it !in installedIds }
@@ -79,6 +154,7 @@ class EngineApp private constructor(
                 val nextId = Topology.next(registry, remaining, installedIds)
                 val plugin = registry.get(nextId)
                 val context = EngineContext(
+                    pluginId = plugin.id,
                     registerPlugin = registry::register,
                     registerSystem = { system ->
                         if (!systemIds.add(system.id)) {
@@ -88,6 +164,7 @@ class EngineApp private constructor(
                         }
                         systems += system
                     },
+                    services = services,
                 )
                 try {
                     plugin.install(context)
@@ -100,6 +177,8 @@ class EngineApp private constructor(
 
             return EngineApp(
                 installedPlugins = installed.toList(),
+                pluginDescriptors = installed.map { it.descriptor },
+                serviceMap = services.snapshot(),
                 schedule = Schedule(systems),
             )
         }
@@ -120,6 +199,12 @@ private class PluginRegistry {
         if (plugin.dependencies.any { it.isBlank() }) {
             throw EngineConfigurationException(
                 "Plugin '${plugin.id}' declares a blank dependency",
+            )
+        }
+        val blankFeature = plugin.features.firstOrNull { it.isBlank() }
+        if (blankFeature != null) {
+            throw EngineConfigurationException(
+                "Plugin '${plugin.id}' declares a blank feature tag",
             )
         }
         if (byId.containsKey(plugin.id)) {

@@ -13,6 +13,7 @@
 | Документ | Содержание |
 |---|---|
 | [QUESTS.md](QUESTS.md) | Текущая Activity/Step/Choice/Condition/Action-схема |
+| [ENGINE-PLUGINS.md](ENGINE-PLUGINS.md) | EnginePlugin v2: descriptors, typed services, plugin groups, diagnostics и детерминизм |
 | [GALAXY.md](GALAXY.md) | JSON галактики, систем, орбит, объектов и маршрутов |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | GameSave v1, секции, version checks, replay-autosave |
 | [PHYSICS-JOLT.md](PHYSICS-JOLT.md) | Opt-in 3D-бэкенд Jolt: API, загрузка нативной библиотеки, детерминизм, жизненный цикл и ограничения |
