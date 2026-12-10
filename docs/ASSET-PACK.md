@@ -326,8 +326,10 @@ match watcher.poll(&mut store)? {        // не более одного swap
 budget)` создаёт кэш; `acquire(&store, &handle)` проверяет handle по store и
 возвращает `Resident<GpuAsset>`; на miss payload загружается в GPU:
 
-- `TEXTURE` — RGBA8 PNG → `wgpu::Texture` (`Rgba8UnormSrgb`, mip 0); в бюджет
-  идут `width * height * 4` байт;
+- `TEXTURE` — RGBA8 PNG либо KTX2 (RGBA8/BC7/BC5/BC3/BC4/BC6H) → `wgpu::Texture`
+  с форматом, mip'ами, слоями и гранями из payload'а. PNG по-прежнему идёт в
+  `Rgba8UnormSrgb` mip 0; KTX2-путь описан в [KTX2.md](KTX2.md). В бюджет идут
+  фактические байты уровней;
 - `MODEL` — вершинный буфер (`VERTEX | COPY_DST`), `RAW`/`AUDIO` —
   storage-буфер (`STORAGE | COPY_DST`); размер выравнивается до
   `COPY_BUFFER_ALIGNMENT`.
@@ -416,8 +418,10 @@ residency-слой: texture и buffer, cache hit, release и retirement.
 
 ## 7. Ограничения и следующие шаги
 
-- Нет сжатия: BC7/KTX2/BC6H должны появиться отдельным importer'ом и, возможно,
-  новым значением kind/metadata, без изменения контейнера.
+- Нет сжатия на стороне cooker'а: готовые KTX2 (RGBA8/BC7/BC5/BC3/BC4/BC6H)
+  читаются runtime'ом как есть (`docs/KTX2.md`), но encoder'а, transcoder'а и
+  supercompression-декодера в репозитории нет. BasisLZ/Zstd/ZLIB KTX2
+  отклоняются.
 - Hot reload есть только на уровне байтов и поколений: `swap_file` заново
   открывает и валидирует весь пак, а diff считается по индексу. Байтового
   инкрементального обновления и mmap нет. При `SwapValidation::Hashes` новый

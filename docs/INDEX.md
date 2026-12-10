@@ -46,6 +46,7 @@
 | [PREFAB_FORMAT.md](PREFAB_FORMAT.md) | ScenePrefab v1 и deterministic instantiator |
 | [ASSET-PACK.md](ASSET-PACK.md) | OCPK v1: layout, Kotlin writer/reader, Rust reader/registry, handles, streaming |
 | [RENDER-STREAMING.md](RENDER-STREAMING.md) | Rust OCPK cells → GPU residency: cell id/payload v1, leases, rings, budgets, retries, CLI |
+| [KTX2.md](KTX2.md) | KTX2 parser: RGBA8/BC7/BC5/BC3/BC4/BC6H, limits, feature gating, upload |
 | [ANIMATION.md](ANIMATION.md) | Skeleton/clip conventions, FSM, units и JSON format |
 | [content/README.md](../content/README.md) | Каталоги контента, загрузка и валидация |
 

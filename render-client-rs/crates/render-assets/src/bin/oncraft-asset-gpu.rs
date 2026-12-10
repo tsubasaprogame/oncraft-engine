@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use oncraft_asset::{AssetId, AssetStore, PackWatcher, SwapReport};
+use oncraft_asset::{AssetId, AssetKind, AssetStore, PackWatcher, SwapReport};
 use oncraft_render_assets::{
-    GpuAssetCache, ResidencyPollOutcome, ResidencyStats, ResidencyWatchStats, ResidencyWatcher,
-    DEFAULT_RESIDENCY_BUDGET,
+    is_ktx2, parse_ktx2, GpuAssetCache, ResidencyPollOutcome, ResidencyStats, ResidencyWatchStats,
+    ResidencyWatcher, DEFAULT_RESIDENCY_BUDGET,
 };
 
 const USAGE: &str = "\
@@ -24,6 +24,7 @@ USAGE:
 
 OPTIONS:
     --load <id>...     Upload the given entries through GpuAssetCache and print stats
+    --textures         Inspect TEXTURE payloads: KTX2 format/mips/layers/faces or PNG
     --watch            Run one caller-driven PackWatcher poll after priming
     --poll <N>         Run exactly N caller-driven polls (implies --watch)
     --budget <BYTES>   GPU residency budget in bytes (default: 268435456)
@@ -43,6 +44,7 @@ const DEFAULT_INTERVAL_MS: u64 = 500;
 struct Options {
     path: PathBuf,
     load: Vec<String>,
+    textures: bool,
     watch: bool,
     polls: u64,
     budget: u64,
@@ -54,6 +56,7 @@ impl Default for Options {
         Self {
             path: PathBuf::new(),
             load: Vec::new(),
+            textures: false,
             watch: false,
             polls: 1,
             budget: DEFAULT_RESIDENCY_BUDGET,
@@ -81,6 +84,9 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut store = AssetStore::open_file_with_budget(&options.path, options.budget)
         .map_err(|error| format!("cannot open '{}': {error}", options.path.display()))?;
     print_entries(&options.path, &store);
+    if options.textures {
+        print_texture_summaries(&mut store);
+    }
 
     let needs_gpu = !options.load.is_empty() || options.watch;
     if !needs_gpu {
@@ -122,6 +128,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>,
                     collecting_load = true;
                 }
                 "watch" => options.watch = true,
+                "textures" => options.textures = true,
                 "poll" => {
                     let value = args
                         .next()
@@ -192,6 +199,57 @@ fn print_entries(path: &Path, store: &AssetStore) {
     }
 }
 
+/// Инспекция texture payload'ов по магии: KTX2 разбирается, PNG помечается
+/// без декодирования. Ошибки по одному ассету не прерывают обход.
+fn print_texture_summaries(store: &mut AssetStore) {
+    let ids: Vec<String> = store
+        .entries()
+        .iter()
+        .filter(|entry| entry.kind() == AssetKind::Texture)
+        .map(|entry| entry.id().to_owned())
+        .collect();
+    println!("textures: {} payload(s)", ids.len());
+    for text in ids {
+        let id = match AssetId::new(&text) {
+            Ok(id) => id,
+            Err(error) => {
+                eprintln!("texture {text}: invalid id: {error}");
+                continue;
+            }
+        };
+        let handle = match store.load(&id) {
+            Ok(handle) => handle,
+            Err(error) => {
+                eprintln!("texture {text}: {error}");
+                continue;
+            }
+        };
+        let summary = match store.get_bytes(handle.clone()) {
+            Ok(bytes) if is_ktx2(bytes) => match parse_ktx2(bytes) {
+                Ok(texture) => format!(
+                    "KTX2 format={} ({:?}) {}x{} mips={} layers={} faces={} compressed={}",
+                    texture.format.name(),
+                    texture.format.wgpu_format(),
+                    texture.width,
+                    texture.height,
+                    texture.mip_levels(),
+                    texture.layers,
+                    texture.faces,
+                    texture.is_compressed()
+                ),
+                Err(error) => format!("KTX2 invalid: {error}"),
+            },
+            Ok([0x89, b'P', b'N', b'G', ..]) => "PNG".to_string(),
+            Ok(_) => "unknown texture payload".to_string(),
+            Err(error) => format!("read error: {error}"),
+        };
+        println!("  {:<28} {summary}", text);
+        if let Err(error) = store.release(handle) {
+            eprintln!("texture {text}: release: {error}");
+        }
+    }
+}
+
 fn load_entries(
     cache: &mut GpuAssetCache,
     store: &mut AssetStore,
@@ -211,15 +269,26 @@ fn load_entries(
         };
         match cache.acquire(store, &handle) {
             Ok(resident) => {
+                let texture_detail = resident
+                    .resource()
+                    .as_texture()
+                    .map(|texture| {
+                        format!(
+                            " format={:?} mips={} layers={} faces={}",
+                            texture.format, texture.mip_levels, texture.layers, texture.faces
+                        )
+                    })
+                    .unwrap_or_default();
                 println!(
-                    "loaded {:<28} kind={:<8} generation={} bytes={}",
+                    "loaded {:<28} kind={:<8} generation={} bytes={}{}",
                     resident.id(),
                     match resident.kind() {
                         oncraft_render_assets::ResidencyKind::Texture => "TEXTURE",
                         oncraft_render_assets::ResidencyKind::Buffer => "BUFFER",
                     },
                     resident.generation(),
-                    resident.bytes()
+                    resident.bytes(),
+                    texture_detail
                 );
                 residents.push(resident);
             }
