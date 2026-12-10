@@ -59,6 +59,7 @@ RootSlices.bootstrap(args)
 - `:world-streaming` — координатор ячеек/LOD/бюджетов; реальный OCPK/terrain IO подключается через `CellSource` позже.
 - `:destruction-core` — чистая damage-модель; `:destruction-jolt` — fixed constraints и detached parts. Мешевой деформации нет.
 - `:ai-core` — provider-neutral runtime; `:ai-openai` — HTTP adapter. Модели/ключи не в репозитории, реальная сеть не в тестах.
+- `:lua-scripting` — sandbox на LuaJ: нет os/io/package/debug, deterministic RNG/tick, instruction budget; scripts только читают snapshot и submit-ят allowlisted команды.
 - В детерминированных путях запрещены wall clock, `Random.Default`/`kotlin.random`, hash-order и параллельные потоки.
 
 ### Сеть

@@ -28,6 +28,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `input-actions` — контексты ввода, приоритеты, dead zones, chords и tick-based buffering.
 - `world-streaming` — детерминированный координатор стриминга: ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` для будущего OCPK/terrain IO.
 - `world-db` — SQLite-хранилище pocket worlds: metadata, cells по `(x,z,lod)`, ECS snapshots и caller-owned command log; только persistence, не симуляция.
+- `lua-scripting` — sandboxed LuaJ: детерминированный RNG/tick, instruction budget, read-only snapshot и allowlisted команды; движок не мутируется напрямую.
 - `world-streaming-ocpk` — OCPK v1-адаптер: id `cell/<x>/<z>/lod<lod>`, канонический `CellPayload` v1, бюджетные чтения и детерминированный headless demo.
 - `destruction-core` + `destruction-jolt` — детерминированная модель повреждений (граф частей, critical/cosmetic, распределение урона, detach, deformation proxy) и Jolt-мост: fixed constraints, contact relative speed, отлёт деталей и reset.
 
@@ -170,6 +171,7 @@ OnCraft — детерминированное игровое ядро и игр
 .\gradlew.bat :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
 .\gradlew.bat :behavior-tree:test :steering:test :turn-scheduler:test :card-core:test
 .\gradlew.bat :input-actions:test :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test
+.\gradlew.bat :lua-scripting:test :world-db:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 
 # Сеть и race
@@ -192,6 +194,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Домен | `*-model`, `*-engine` (ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat, world) |
 | Slices | `slices-core`, `slices-content`, `slices-registry`, `slices-domain`, `slices-player`, `slices-session`, `slices-root` |
 | Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions`, `world-streaming`, `world-streaming-ocpk` |
+| Скриптинг | `lua-scripting` |
 | AI | `ai-core`, `ai-openai` |
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
@@ -222,6 +225,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/ECS-CORE.md](docs/ECS-CORE.md) — ECS.
 - [docs/ECS-SAVE.md](docs/ECS-SAVE.md) — versioned snapshot/restore для ECS.
 - [docs/WORLD-DB.md](docs/WORLD-DB.md) — SQLite pocket worlds, cells, ECS snapshots и command journal.
+- [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) — sandboxed Lua и host command boundary.
 - [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) — координатор стриминга мира.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) — OCPK cell id/payload, source, бюджет и CLI demo.
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) — damage core и Jolt breakable parts.

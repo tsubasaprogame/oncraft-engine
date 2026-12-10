@@ -205,6 +205,17 @@ Writer использует блокирующую очередь вместо �
 - constraints и тела принадлежат `JoltPhysicsWorld`; при уничтожении body constraint снимается автоматически;
 - это не soft-body mesh deformation: визуал — detached rigid parts плюс scale/offset proxy.
 
+### 4.8 Scripting
+
+`:lua-scripting` — sandboxed LuaJ:
+
+- нет `os`, `io`, `package`, `debug`, `loadfile`, `require`; `math.random` заменён deterministic stream от `(seed, tick)`;
+- instruction budget через LuaJ debug hook, bounded log/strings/result;
+- scripts читают `host.snapshot()` и submit-ят `ScriptCommand` только из allowlist; движок не мутируется напрямую;
+- caller применяет команды и версионирует script/config/seed/tick/args для replay.
+
+Lua не входит в deterministic tick сам по себе: вызовы должны быть сериализованы и зафиксированы caller-ом.
+
 ## 5. Сохранения и replay
 
 ### Обычный save

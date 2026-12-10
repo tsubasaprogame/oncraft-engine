@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 98 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 99 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
 
 ## Инфраструктура
 
@@ -33,6 +33,7 @@
 | `:turn-scheduler` | Turn/round scheduler: initiative, фазы, action points, timed effects, skip/delay/stun, event log |
 | `:card-core` | Карты, зоны, seeded shuffle/draw/reshuffle, visibility и события |
 | `:input-actions` | Device-agnostic controls, action map, контексты/приоритеты, dead zones, buffering и chords |
+| `:lua-scripting` | Sandboxed LuaJ: deterministic RNG/tick, instruction budget, typed host snapshot и allowlisted commands |
 | `:world-streaming` | Детерминированный координатор ячеек: LOD/hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` |
 | `:world-streaming-ocpk` | OCPK v1-адаптер `CellSource`: id `cell/<x>/<z>/lod<lod>`, `CellPayload` v1, бюджетные чтения и headless demo |
 | `:race-rules` | Чистые tick-правила гонки: countdown, круги, лучший круг, standings и waypoint AI |

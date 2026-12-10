@@ -35,6 +35,7 @@ OnCraft — детерминированное игровое ядро и оди
 | Жанровые фундаменты | `:ecs-*`, `:pathfinding`, `:procgen`, `:behavior-tree`, `:steering`, `:turn-scheduler`, `:card-core`, `:input-actions`, `:world-streaming` | [docs/INDEX.md](docs/INDEX.md) |
 | Destruction | `:destruction-core`, `:destruction-jolt`, `:physics-jolt` | [docs/DESTRUCTION.md](docs/DESTRUCTION.md) |
 | AI | `:ai-core`, `:ai-openai` | [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) |
+| Скриптинг | `:lua-scripting` | [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) |
 | Сохранения | `:save-model`, `:replay-model`, `:ecs-save` | [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md) |
 | Внешний рендер | `:render-api`, `:render-bridge`, `:render-lwjgl`, `render-client-rs` | [docs/RUNNING-NATIVE.md](docs/RUNNING-NATIVE.md), [docs/render-acceptance.md](docs/render-acceptance.md) |
 | Сеть | `:net-protocol`, `:net-mode`, `:net-render-demo` | [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md) |
