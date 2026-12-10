@@ -743,6 +743,53 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `skinned bar and capsule entities survive schema one json round trip`() {
+        val identity = List(16) { index -> if (index % 5 == 0) 1.0 else 0.0 }
+        val bar = RenderSkinnedEntity(
+            id = "bar-2",
+            mesh = RenderSkinnedMeshKind.BAR,
+            position = RenderVector3(1.0, 0.0, 2.0),
+            rotation = RenderVector3(0.0, 0.3, 0.0),
+            scale = RenderVector3(0.5, 1.5, 0.5),
+            baseColor = RenderColor(0.2f, 0.9f, 0.4f, 1f),
+            metallic = 0.1f,
+            roughness = 0.4f,
+            palette = identity + identity,
+        )
+        val capsule = RenderSkinnedEntity(
+            id = "capsule-2",
+            mesh = RenderSkinnedMeshKind.CAPSULE,
+            position = RenderVector3(-1.0, 0.0, 2.0),
+            rotation = RenderVector3(0.0, -0.2, 0.1),
+            scale = RenderVector3(0.8, 1.2, 0.8),
+            baseColor = RenderColor(0.1f, 0.4f, 0.95f, 1f),
+            metallic = 0.35f,
+            roughness = 0.25f,
+            palette = identity + identity,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 24,
+            tick = 0,
+            systemId = "race",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            skinnedEntities = listOf(bar, capsule),
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        val restored = RenderJson.decodeServerMessage(encoded)
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertTrue(encoded.contains("\"mesh\":\"CAPSULE\""))
+        assertEquals(
+            listOf(RenderSkinnedMeshKind.BAR, RenderSkinnedMeshKind.CAPSULE),
+            restored.skinnedEntities.map { it.mesh },
+        )
+    }
+
+    @Test
     fun `skinned entities are an additive schema one field`() {
         val plain = RenderSnapshot(
             sequence = 23,

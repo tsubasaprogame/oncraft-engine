@@ -2,8 +2,8 @@
 
 use oncraft_protocol::messages::{
     RenderCamera, RenderCameraMode, RenderColor, RenderCommandKind, RenderEntity, RenderMeshKind,
-    RenderMessageType, RenderOrigin, RenderServerMessage, RenderShipDelta, RenderSnapshot,
-    RenderSnapshotDelta, RenderVector3,
+    RenderMessageType, RenderOrigin, RenderServerMessage, RenderShipDelta, RenderSkinnedMeshKind,
+    RenderSnapshot, RenderSnapshotDelta, RenderVector3,
 };
 use oncraft_protocol::v2;
 use oncraft_protocol::{
@@ -287,6 +287,60 @@ fn delta_command_ack_error_and_hello_round_trip() {
         EnvelopePayload::Hello(hello),
         payload_from_envelope(&decoded).unwrap()
     );
+}
+
+#[test]
+fn skinned_bar_and_capsule_match_between_json_and_binary() {
+    let json_line = fixture_text("skinned-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(from_json) = decode_server_line(&json_line).unwrap() else {
+        panic!("skinned JSON fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(2, from_json.skinned_entities.len());
+    assert_eq!(
+        RenderSkinnedMeshKind::Bar,
+        from_json.skinned_entities[0].mesh
+    );
+    assert_eq!(
+        RenderSkinnedMeshKind::Capsule,
+        from_json.skinned_entities[1].mesh
+    );
+    assert_eq!(32, from_json.skinned_entities[0].palette.len());
+    assert_eq!(32, from_json.skinned_entities[1].palette.len());
+    assert_eq!(0.35, from_json.skinned_entities[1].metallic);
+    assert_eq!(0.25, from_json.skinned_entities[1].roughness);
+
+    // The same DTO round-trips through the v2 protobuf envelope.
+    let envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(from_json.clone())).unwrap();
+    let restored = snapshot_from(&envelope);
+    assert_eq!(from_json, restored);
+    assert_eq!(from_json.skinned_entities, restored.skinned_entities);
+
+    // The committed binary and canonical-JSON fixtures decode to the same
+    // skinned values as the v1 JSON fixture.
+    let bytes = std::fs::read(fixture("skinned-envelope-v2.bin")).unwrap();
+    let envelope = decode_frame(&bytes).unwrap();
+    let from_binary = snapshot_from(&envelope);
+    assert_eq!(from_json.skinned_entities, from_binary.skinned_entities);
+
+    let canonical_json = std::fs::read_to_string(fixture("skinned-envelope-v2.json")).unwrap();
+    let from_canonical: v2::RenderEnvelope = serde_json::from_str(&canonical_json).unwrap();
+    let from_canonical_snapshot = snapshot_from(&from_canonical);
+    assert_eq!(
+        from_json.skinned_entities,
+        from_canonical_snapshot.skinned_entities
+    );
+}
+
+#[test]
+fn old_v2_payload_without_skinned_field_reencodes_byte_identically() {
+    let bytes = std::fs::read(fixture("envelope-v2.bin")).unwrap();
+    let envelope = decode_frame(&bytes).unwrap();
+    let snapshot = snapshot_from(&envelope);
+    assert!(snapshot.skinned_entities.is_empty());
+
+    let reencoded = envelope_from_server_message(&RenderServerMessage::Snapshot(snapshot)).unwrap();
+    assert_eq!(bytes, encode_envelope_frame(&reencoded).unwrap());
 }
 
 #[test]

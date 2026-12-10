@@ -20,11 +20,12 @@ use oncraft_client_core::{
 };
 use oncraft_protocol::{
     RenderBodyKind, RenderCamera, RenderCameraMode, RenderEntity, RenderMeshKind,
-    RenderSkinnedEntity,
+    RenderSkinnedEntity, RenderSkinnedMeshKind,
 };
 use oncraft_wgpu_renderer::{
-    bar_mesh, DirectionalLight, Material, PbrDraw, PbrFrame, PbrMesh, SkinnedDraw, SkinnedFrame,
-    SkinnedMeshHandle, BAR_MESH_JOINTS, MAX_SKIN_JOINTS,
+    bar_mesh, capsule_mesh, DirectionalLight, Material, PbrDraw, PbrFrame, PbrMesh, SkinnedDraw,
+    SkinnedFrame, SkinnedMesh, SkinnedMeshHandle, BAR_MESH_JOINTS, CAPSULE_MESH_JOINTS,
+    MAX_SKIN_JOINTS,
 };
 
 /// Визуальные корабли из авторитетного состояния.
@@ -297,12 +298,25 @@ pub fn palette_from_flat_doubles(palette: &[f64]) -> Result<Vec<Mat4>, String> {
     Ok(matrices)
 }
 
+/// Built-in mesh and joint count for a protocol skinned mesh kind.
+fn skinned_mesh_for(kind: RenderSkinnedMeshKind) -> (SkinnedMesh, u32) {
+    match kind {
+        RenderSkinnedMeshKind::Bar => (bar_mesh(), BAR_MESH_JOINTS),
+        RenderSkinnedMeshKind::Capsule => (capsule_mesh(), CAPSULE_MESH_JOINTS),
+    }
+}
+
 /// Convert one protocol skinned entity into a renderer draw.
 ///
-/// `BAR` is the only supported mesh today, so its palette must contain exactly
-/// two joints. Returns the reason as a `String` when the entity cannot be
+/// All supported meshes are two-bone, so the palette must contain exactly two
+/// joints. Returns the reason as a `String` when the entity cannot be
 /// represented; the caller logs and skips that entity.
-fn skinned_draw(entity: &RenderSkinnedEntity, frame: &CameraFrame) -> Result<SkinnedDraw, String> {
+fn skinned_draw(
+    entity: &RenderSkinnedEntity,
+    frame: &CameraFrame,
+    mesh: SkinnedMeshHandle,
+    expected_joints: u32,
+) -> Result<SkinnedDraw, String> {
     if !entity.position.x.is_finite()
         || !entity.position.y.is_finite()
         || !entity.position.z.is_finite()
@@ -316,9 +330,10 @@ fn skinned_draw(entity: &RenderSkinnedEntity, frame: &CameraFrame) -> Result<Ski
         return Err("transform contains a non-finite value".to_string());
     }
     let palette = palette_from_flat_doubles(&entity.palette)?;
-    if palette.len() != BAR_MESH_JOINTS as usize {
+    if palette.len() != expected_joints as usize {
         return Err(format!(
-            "BAR needs {BAR_MESH_JOINTS} bones, palette has {}",
+            "{:?} needs {expected_joints} bones, palette has {}",
+            entity.mesh,
             palette.len()
         ));
     }
@@ -340,7 +355,7 @@ fn skinned_draw(entity: &RenderSkinnedEntity, frame: &CameraFrame) -> Result<Ski
     );
     let world_model = Mat4::from_scale_rotation_translation(scale, rotation, relative_translation);
     Ok(SkinnedDraw::new(
-        SkinnedMeshHandle::new(0),
+        mesh,
         frame.render_model(world_model),
         Material::from_srgb(
             [
@@ -360,17 +375,38 @@ fn skinned_draw(entity: &RenderSkinnedEntity, frame: &CameraFrame) -> Result<Ski
 /// Build the skinned frame for a snapshot, or `None` when it has no skinned
 /// entities or none of them can be converted.
 ///
-/// Invalid palettes are logged per entity and skipped, so a malformed entity
-/// never takes down the frame or panics.
+/// Meshes are uploaded lazily in first-use order, so a BAR-only frame keeps
+/// the single-mesh layout and only CAPSULE scenes gain a second handle. Invalid
+/// palettes are logged per entity and skipped, so a malformed entity never
+/// takes down the frame or panics.
 pub fn skinned_frame_for(state: &SnapshotState, view: &ViewDescription) -> Option<SkinnedFrame> {
     if state.snapshot.skinned_entities.is_empty() {
         return None;
     }
     let frame = camera_frame_for_view(view)?;
-    let mesh = bar_mesh();
+    let mut kinds: Vec<RenderSkinnedMeshKind> = Vec::new();
+    let mut meshes: Vec<SkinnedMesh> = Vec::new();
     let mut draws = Vec::new();
     for entity in &state.snapshot.skinned_entities {
-        match skinned_draw(entity, &frame) {
+        let handle = match kinds.iter().position(|kind| *kind == entity.mesh) {
+            Some(index) => index,
+            None => {
+                let (mesh, _) = skinned_mesh_for(entity.mesh);
+                meshes.push(mesh);
+                kinds.push(entity.mesh);
+                meshes.len() - 1
+            }
+        };
+        let expected_joints = match entity.mesh {
+            RenderSkinnedMeshKind::Bar => BAR_MESH_JOINTS,
+            RenderSkinnedMeshKind::Capsule => CAPSULE_MESH_JOINTS,
+        };
+        match skinned_draw(
+            entity,
+            &frame,
+            SkinnedMeshHandle::new(handle as u32),
+            expected_joints,
+        ) {
             Ok(draw) => draws.push(draw),
             Err(reason) => eprintln!("skinned entity '{}' skipped: {reason}", entity.id),
         }
@@ -380,7 +416,7 @@ pub fn skinned_frame_for(state: &SnapshotState, view: &ViewDescription) -> Optio
     }
     Some(SkinnedFrame::with_content(
         DirectionalLight::default(),
-        vec![mesh],
+        meshes,
         draws,
     ))
 }
@@ -425,11 +461,12 @@ pub fn frame_for(state: &SnapshotState, camera: &CameraView) -> PreparedFrame {
 mod tests {
     use super::*;
     use oncraft_protocol::{
-        decode_server_line, RenderColor, RenderJumpPoint, RenderMessageType, RenderPoint,
-        RenderServerMessage, RenderSnapshot, RenderVector3, RenderWorldPhase,
-        RENDER_SCHEMA_VERSION,
+        decode_frame, decode_server_line, payload_from_envelope, EnvelopePayload, RenderColor,
+        RenderJumpPoint, RenderMessageType, RenderPoint, RenderServerMessage, RenderSnapshot,
+        RenderVector3, RenderWorldPhase, RENDER_SCHEMA_VERSION,
     };
-    use oncraft_wgpu_renderer::PbrMesh;
+    use oncraft_wgpu_renderer::{capsule_mesh, PbrMesh, CAPSULE_MESH_JOINTS};
+    use std::path::PathBuf;
 
     fn fixture_state() -> SnapshotState {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -895,6 +932,85 @@ mod tests {
             ..skinned_entity("empty")
         }]);
         assert!(skinned_frame_for(&only_invalid, &view).is_none());
+    }
+
+    #[test]
+    fn capsule_entity_becomes_a_two_bone_capsule_draw() {
+        let capsule = RenderSkinnedEntity {
+            mesh: RenderSkinnedMeshKind::Capsule,
+            ..skinned_entity("capsule-1")
+        };
+        let state = skinned_snapshot(vec![capsule]);
+        let frame = chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).expect("chase");
+        let view = view_with(frame, 1280.0, 720.0);
+        let skinned = skinned_frame_for(&state, &view).expect("capsule frame");
+
+        assert_eq!(1, skinned.meshes.len());
+        assert_eq!(1, skinned.draws.len());
+        assert_eq!(CAPSULE_MESH_JOINTS as u32, skinned.meshes[0].joint_count);
+        assert!(skinned.meshes[0].triangle_count() >= 12);
+        assert_eq!(0, skinned.draws[0].mesh.index());
+        assert_eq!(2, skinned.draws[0].bone_palette.len());
+        assert!(skinned.draws[0].model.is_finite());
+
+        let expected = capsule_mesh();
+        assert_eq!(expected, skinned.meshes[0]);
+    }
+
+    #[test]
+    fn mixed_bar_and_capsule_upload_two_meshes_in_first_use_order() {
+        let bar = skinned_entity("bar-1");
+        let capsule = RenderSkinnedEntity {
+            mesh: RenderSkinnedMeshKind::Capsule,
+            ..skinned_entity("capsule-1")
+        };
+        let state = skinned_snapshot(vec![bar, capsule]);
+        let frame = chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).expect("chase");
+        let view = view_with(frame, 1280.0, 720.0);
+        let skinned = skinned_frame_for(&state, &view).expect("mixed frame");
+
+        assert_eq!(2, skinned.meshes.len());
+        assert_eq!(2, skinned.draws.len());
+        assert_eq!(0, skinned.draws[0].mesh.index());
+        assert_eq!(1, skinned.draws[1].mesh.index());
+        assert_eq!(bar_mesh(), skinned.meshes[0]);
+        assert_eq!(capsule_mesh(), skinned.meshes[1]);
+    }
+
+    #[test]
+    fn json_and_binary_skinned_fixtures_build_the_same_frame() {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let json_line = std::fs::read_to_string(fixtures.join("skinned-snapshot-v1.json"))
+            .expect("skinned JSON fixture");
+        let RenderServerMessage::Snapshot(from_json) =
+            decode_server_line(json_line.trim_end()).expect("JSON skinned fixture")
+        else {
+            panic!("skinned JSON fixture must be a snapshot");
+        };
+
+        let bytes = std::fs::read(fixtures.join("skinned-envelope-v2.bin"))
+            .expect("skinned binary fixture");
+        let envelope = decode_frame(&bytes).expect("skinned envelope frame");
+        let EnvelopePayload::Snapshot(from_bin) =
+            payload_from_envelope(&envelope).expect("skinned envelope payload")
+        else {
+            panic!("skinned binary fixture must be a snapshot");
+        };
+
+        assert_eq!(from_json.skinned_entities, from_bin.skinned_entities);
+        assert_eq!(2, from_json.skinned_entities.len());
+
+        let mut json_state = entity_snapshot(RenderCameraMode::Chase);
+        json_state.snapshot.skinned_entities = from_json.skinned_entities.clone();
+        let mut bin_state = entity_snapshot(RenderCameraMode::Chase);
+        bin_state.snapshot.skinned_entities = from_bin.skinned_entities;
+        let frame = chase_frame_for(&json_state, 1280.0, 720.0, RenderOrigin::ZERO).expect("chase");
+        let view = view_with(frame, 1280.0, 720.0);
+
+        let json_frame = skinned_frame_for(&json_state, &view);
+        let bin_frame = skinned_frame_for(&bin_state, &view);
+        assert_eq!(json_frame, bin_frame);
+        assert_eq!(2, json_frame.expect("skinned frame").meshes.len());
     }
 
     #[test]

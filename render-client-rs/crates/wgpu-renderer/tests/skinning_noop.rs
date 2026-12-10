@@ -7,10 +7,10 @@
 use glam::{Mat4, Vec3};
 use oncraft_wgpu_renderer::device::create_instance;
 use oncraft_wgpu_renderer::{
-    bone_palette_from_local, compose_bone_palette, compose_world_transforms, DirectionalLight,
-    Material, NativeBackend, SkinnedDraw, SkinnedFrame, SkinnedMesh, SkinnedMeshHandle,
-    SkinnedVertex, SkinningError, SkinningRenderer, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES,
-    SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES,
+    bone_palette_from_local, capsule_mesh, compose_bone_palette, compose_world_transforms,
+    DirectionalLight, Material, NativeBackend, SkinnedDraw, SkinnedFrame, SkinnedMesh,
+    SkinnedMeshHandle, SkinnedVertex, SkinningError, SkinningRenderer, CAPSULE_MESH_JOINTS,
+    MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES, SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES,
 };
 use wgpu::{
     DeviceDescriptor, ExperimentalFeatures, Features, Instance, Limits, MemoryHints,
@@ -78,6 +78,66 @@ fn vertex_and_instance_layouts_are_stable() {
     assert_eq!(64, SKINNED_VERTEX_BYTES);
     assert_eq!(176, SKINNED_INSTANCE_BYTES);
     assert_eq!(128, SKINNING_FRAME_UNIFORM_BYTES);
+}
+
+#[test]
+fn capsule_mesh_is_valid_two_bone_geometry_with_blended_weights() {
+    let mesh = capsule_mesh();
+    mesh.validate().expect("built-in capsule must validate");
+    assert_eq!(CAPSULE_MESH_JOINTS, mesh.joint_count);
+    assert!(
+        mesh.triangle_count() >= 12,
+        "capsule needs at least 12 triangles, got {}",
+        mesh.triangle_count()
+    );
+    for vertex in &mesh.vertices {
+        let sum: f32 = vertex.weights.iter().sum();
+        assert!((sum - 1.0).abs() < 1.0e-6, "weights sum to {sum}");
+        assert!(vertex.joint_indices.iter().all(|joint| *joint < 2));
+    }
+    assert!(
+        mesh.vertices
+            .iter()
+            .any(|vertex| vertex.weights[0] > 0.0 && vertex.weights[1] > 0.0),
+        "capsule must exercise a blended two-bone ring"
+    );
+    assert_eq!(
+        mesh,
+        capsule_mesh(),
+        "capsule geometry must be deterministic"
+    );
+}
+
+#[test]
+fn noop_prepare_accepts_a_capsule_frame() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![capsule_mesh()],
+        vec![SkinnedDraw::new(
+            SkinnedMeshHandle::new(0),
+            Mat4::IDENTITY,
+            Material::default(),
+            vec![Mat4::IDENTITY; CAPSULE_MESH_JOINTS as usize],
+        )],
+    );
+    renderer
+        .prepare(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &frame,
+        )
+        .expect("prepare capsule frame");
+    assert_eq!(1, renderer.draw_count());
+    assert_eq!(CAPSULE_MESH_JOINTS, renderer.palette_joint_count());
+    assert_eq!(1, renderer.mesh_count());
 }
 
 #[test]

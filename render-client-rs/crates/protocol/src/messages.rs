@@ -185,13 +185,14 @@ fn default_roughness() -> f32 {
     0.5
 }
 
-/// Primitive used by the client to draw a skinned entity. `BAR` is the
-/// built-in deterministic two-bone mesh.
+/// Primitive used by the client to draw a skinned entity. `BAR` and `CAPSULE`
+/// are both deterministic two-bone meshes built into the renderer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum RenderSkinnedMeshKind {
     #[default]
     Bar,
+    Capsule,
 }
 
 /// GPU-skinned entity decoded from the additive `skinnedEntities` channel.
@@ -598,7 +599,7 @@ pub struct RenderSnapshot {
     pub camera: Option<RenderCamera>,
     /// GPU-skinned entities. Additive schema-v1 field: absent decodes as an
     /// empty list and an empty list serializes without the key. Binary schema
-    /// v2 (protobuf) does not know this channel yet.
+    /// v2 carries the same entities through `RenderSkinnedEntity`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skinned_entities: Vec<RenderSkinnedEntity>,
 }

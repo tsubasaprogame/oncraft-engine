@@ -539,6 +539,113 @@ public object RenderSnapshotKt {
     public fun hasSpaceUnit(): kotlin.Boolean {
       return _builder.hasSpaceUnit()
     }
+
+    /**
+     * An uninstantiable, behaviorless type to represent the field in
+     * generics.
+     */
+    @kotlin.OptIn(com.google.protobuf.kotlin.OnlyForUseByGeneratedProtoCode::class)
+    public class SkinnedEntitiesProxy private constructor() : com.google.protobuf.kotlin.DslProxy()
+    /**
+     * ```
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;`
+     */
+     public val skinnedEntities: com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderSkinnedEntity, SkinnedEntitiesProxy>
+      @kotlin.jvm.JvmSynthetic
+      get() = com.google.protobuf.kotlin.DslList(
+        _builder.getSkinnedEntitiesList()
+      )
+    /**
+     * ```
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;`
+     * @param value The skinnedEntities to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("addSkinnedEntities")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderSkinnedEntity, SkinnedEntitiesProxy>.add(value: org.oncraft.render.schema.v2.RenderSkinnedEntity) {
+      _builder.addSkinnedEntities(value)
+    }
+    /**
+     * ```
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;`
+     * @param value The skinnedEntities to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("plusAssignSkinnedEntities")
+    @Suppress("NOTHING_TO_INLINE")
+    public inline operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderSkinnedEntity, SkinnedEntitiesProxy>.plusAssign(value: org.oncraft.render.schema.v2.RenderSkinnedEntity) {
+      add(value)
+    }
+    /**
+     * ```
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;`
+     * @param values The skinnedEntities to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("addAllSkinnedEntities")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderSkinnedEntity, SkinnedEntitiesProxy>.addAll(values: kotlin.collections.Iterable<org.oncraft.render.schema.v2.RenderSkinnedEntity>) {
+      _builder.addAllSkinnedEntities(values)
+    }
+    /**
+     * ```
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;`
+     * @param values The skinnedEntities to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("plusAssignAllSkinnedEntities")
+    @Suppress("NOTHING_TO_INLINE")
+    public inline operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderSkinnedEntity, SkinnedEntitiesProxy>.plusAssign(values: kotlin.collections.Iterable<org.oncraft.render.schema.v2.RenderSkinnedEntity>) {
+      addAll(values)
+    }
+    /**
+     * ```
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;`
+     * @param index The index to set the value at.
+     * @param value The skinnedEntities to set.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("setSkinnedEntities")
+    public operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderSkinnedEntity, SkinnedEntitiesProxy>.set(index: kotlin.Int, value: org.oncraft.render.schema.v2.RenderSkinnedEntity) {
+      _builder.setSkinnedEntities(index, value)
+    }
+    /**
+     * ```
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;`
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("clearSkinnedEntities")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderSkinnedEntity, SkinnedEntitiesProxy>.clear() {
+      _builder.clearSkinnedEntities()
+    }
+
   }
 }
 @kotlin.jvm.JvmSynthetic

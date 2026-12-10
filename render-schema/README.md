@@ -116,6 +116,8 @@ The schema covers every v1 wire type:
 | `CommandAck` | `CommandAck` |
 | `RenderProtocolError` | `RenderProtocolError` |
 | `RenderSnapshotDelta`, `RenderShipDelta` | same names |
+| `RenderVector3`, `RenderColor` | same names |
+| `RenderSkinnedEntity` / `RenderSkinnedMeshKind` | same names (`BAR`, `CAPSULE`) |
 | `RenderServerMessage` (Kotlin sealed interface) | no wire type; the `type` discriminator plus the per-message types |
 
 `RenderMessageType` keeps `SNAPSHOT = 0`, `COMMAND = 1`, `COMMAND_ACK = 2`,
@@ -145,6 +147,12 @@ The schema covers every v1 wire type:
 * **`schemaVersion`.** Plain `int32`; proto3 cannot default it to 2. Writers
   MUST set 2. `schema_version_or_default(0) == 2` in the Rust helper; the
   Kotlin compatibility layer should do the same when it is wired.
+* **Skinned entities.** `RenderSnapshot.skinned_entities` is field `102` in
+  the v2 additive range. It mirrors the v1 JSON channel one-to-one
+  (`id`, `mesh`, `position`, `rotation`, `scale`, `baseColor`, `metallic`,
+  `roughness`, 16 `Double` palette values per bone). `BAR` is value 0 and
+  `CAPSULE` is value 1. An empty list is not encoded, so existing v2 payloads
+  re-encode byte-identically.
 * **Maps are deterministic in Rust.** `RenderPlayer.reputation` and
   `RenderReward.reputation` are generated as `BTreeMap` (prost/pbjson config).
   Kotlin must build/sort maps before serialising a snapshot if byte-stable
@@ -214,6 +222,11 @@ payload := protobuf RenderEnvelope (schema_version = 2)
 * The cross-language fixture is `render-client-rs/fixtures/envelope-v2.bin`
   (Kotlin-produced frame) with its canonical JSON source
   `envelope-v2.json`; both Kotlin and Rust tests decode it.
+* The skinned channel has its own pair:
+  `skinned-envelope-v2.bin` / `skinned-envelope-v2.json`, generated from
+  `skinned-snapshot-v1.json` (one `BAR` and one `CAPSULE` entity). Kotlin and
+  Rust assert that the JSON and binary forms decode to the same values and
+  that both native render paths produce the same skinned frame.
 
 ### What this slice does not do
 
@@ -223,6 +236,9 @@ payload := protobuf RenderEnvelope (schema_version = 2)
 * `RenderSnapshot.renderOrigin` / `spaceUnit` are carried in the v2 additive
   range (`render_origin = 100`, optional `space_unit = 101`) so binary
   transport preserves absent-vs-zero semantics.
+* `RenderSnapshot.skinnedEntities` is carried as field `102`. Generic
+  `entities` and `camera` remain JSON schema-v1 only, so entity/camera scenes
+  still need JSON Lines.
 * The nested message `schemaVersion` stays at the v1 DTO value (1); only the
   envelope writer sets 2. A missing nested value decodes as 2.
 * No performance measurement of protobuf encoding versus the JSON Lines path

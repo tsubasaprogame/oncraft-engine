@@ -3,6 +3,7 @@ package org.oncraft.render.protocol.v2
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.google.protobuf.Descriptors
 import com.google.protobuf.InvalidProtocolBufferException
 import com.google.protobuf.Message
 import com.google.protobuf.util.JsonFormat
@@ -12,6 +13,7 @@ import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderServerMessage
 import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.render.api.RenderSnapshotDelta
+import org.oncraft.render.schema.v2.RenderContractV2Proto
 import org.oncraft.render.schema.v2.RenderEnvelope
 
 /** Schema version emitted by v2 binary writers. */
@@ -56,7 +58,14 @@ object RenderBinaryCodec {
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
     private val parser: JsonFormat.Parser = JsonFormat.parser().ignoringUnknownFields()
-    private val printer: JsonFormat.Printer = JsonFormat.printer().includingDefaultValueFields()
+
+    // `includingDefaultValueFields()` would now append an empty
+    // `"skinnedEntities": []` to every old payload's canonical JSON. Keep the
+    // additive repeated field out of the default-printing set so an absent
+    // channel re-encodes exactly like the pre-slice payload; a non-empty list
+    // is still printed normally.
+    private val printer: JsonFormat.Printer =
+        JsonFormat.printer().includingDefaultValueFields(defaultFieldsExceptEmptySkinnedChannel())
 
     // ---- Envelope construction -------------------------------------------------
 
@@ -184,6 +193,20 @@ object RenderBinaryCodec {
     fun canonicalEnvelopeJson(envelope: RenderEnvelope): String = printer.print(envelope)
 
     // ---- JSON bridge -----------------------------------------------------------
+
+    private fun defaultFieldsExceptEmptySkinnedChannel(): Set<Descriptors.FieldDescriptor> {
+        val fields = LinkedHashSet<Descriptors.FieldDescriptor>()
+        fun collect(descriptor: Descriptors.Descriptor) {
+            for (field in descriptor.fields) {
+                if (field.fullName != "oncraft.render.v2.RenderSnapshot.skinned_entities") {
+                    fields += field
+                }
+            }
+            descriptor.nestedTypes.forEach(::collect)
+        }
+        RenderContractV2Proto.getDescriptor().messageTypes.forEach(::collect)
+        return fields
+    }
 
     private fun <B : Message.Builder> merge(value: Any, builder: B): B {
         val json = mapper.writeValueAsString(value)
