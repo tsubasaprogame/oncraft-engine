@@ -5,9 +5,10 @@
 //! one instanced draw call for the whole frame. Vegetation also casts an
 //! alpha-tested silhouette into the existing terrain CSM layers and samples
 //! that same map at group 1; there are no second shadow maps or lights. There
-//! are no normal-map textures, IBL samples, GPU culling or indirect draw; the
-//! deterministic frustum cull and the distance LOD run on the CPU, and leaf
-//! lighting detail is a cheap shader-side normal tilt.
+//! are no normal-map textures and no IBL samples. The deterministic frustum
+//! cull and the distance LOD run on the CPU by default; an opt-in compute path
+//! can move the colour-pass cull to the GPU, and leaf lighting detail is a cheap
+//! shader-side normal tilt.
 //!
 //! ## Placement
 //!
@@ -39,7 +40,33 @@
 //! Distance LOD has three bands ([`VegetationLodBand`]): near cards keep full
 //! size and density, mid cards shrink toward `far_scale` and are thinned by
 //! `mid_density_scale`, and far cards beyond `max_distance` are skipped. This
-//! runs on the CPU and needs no GPU culling or indirect draw.
+//! runs on the CPU by default.
+//!
+//! ## GPU culling (opt-in)
+//!
+//! [`VegetationSettings::gpu_culling`] (default `false`) uploads the full
+//! nearest-first candidate list, including tufts the CPU frustum would reject,
+//! and runs `vegetation_culling.wgsl` before the colour pass:
+//!
+//! 1. `prepare_candidates` tests each candidate against the same padded card
+//!    sphere, the six camera planes and the distance range, then stores one
+//!    visible count per 256-candidate workgroup.
+//! 2. `scan_chunks` turns those counts into ordered offsets and writes the
+//!    indexed-indirect arguments; the visible total is clamped to
+//!    `max_instances`, so the compact list is the CPU's nearest-first prefix.
+//! 3. `compact_instances` scatters survivors in ascending input order.
+//!
+//! The scan and the per-workgroup ordering avoid global atomics, so the
+//! compact list is deterministic and byte-identical to the CPU placement list.
+//! The colour pass binds the compact buffer as the instance stream and calls
+//! `draw_indexed_indirect`; there is no readback and no extra full-screen
+//! target. A tuft inside `shadow_caster_distance` is retained even when the
+//! colour frustum rejects it, matching the CPU rule. The CPU reference list is
+//! still built and uploaded: shadow casters keep the existing per-cascade CPU
+//! selection (`prepare_shared_casters`), so the default per-cascade semantics
+//! are untouched. If the adapter lacks compute shaders or indirect draws the
+//! CPU path is used for the whole session and
+//! [`VegetationGpuCullingStats::fallback_reason`] records why.
 //!
 //! Since frustum culling runs before the instance budget, off-screen tufts
 //! never consume slots, with one deliberate exception: tufts within
@@ -285,6 +312,16 @@ pub struct VegetationSettings {
     /// for A/B probes; a frame built with
     /// [`TerrainFrame::without_frustum`] also disables culling.
     pub frustum_culling: bool,
+    /// Opt-in GPU-driven culling. `false` (the default) keeps the CPU
+    /// frustum/budget path byte-for-byte. When `true` the full nearest-first
+    /// candidate list is uploaded, a compute pass tests the same card spheres
+    /// and writes a compact instance buffer plus indexed-indirect arguments,
+    /// and the colour pass draws that buffer. If the adapter lacks compute
+    /// shaders or indirect draws the CPU path is used and the reason is
+    /// reported through
+    /// [`crate::renderer::WgpuRenderer::terrain_vegetation_gpu_culling_stats`].
+    /// Shadows always keep the per-cascade CPU selection.
+    pub gpu_culling: bool,
     /// Wind sway amplitude multiplier. `0` disables motion.
     pub wind_strength: f32,
     /// Per-instance colour variation in `0..=1`.
@@ -384,6 +421,7 @@ impl VegetationSettings {
             ),
             alpha_cutoff: sanitize_scalar(self.alpha_cutoff, default.alpha_cutoff, 0.0, 1.0),
             frustum_culling: self.frustum_culling,
+            gpu_culling: self.gpu_culling,
             wind_strength: sanitize_scalar(
                 self.wind_strength,
                 default.wind_strength,
@@ -452,6 +490,7 @@ impl Default for VegetationSettings {
             shadow_caster_distance: DEFAULT_VEGETATION_SHADOW_CASTER_DISTANCE,
             alpha_cutoff: DEFAULT_VEGETATION_ALPHA_CUTOFF,
             frustum_culling: true,
+            gpu_culling: false,
             wind_strength: 0.35,
             color_variation: 0.25,
             leaf_detail: 0.55,
@@ -1058,6 +1097,12 @@ pub struct VegetationPlacement {
     /// terrain CSM. The list is nearest-first, so this is a prefix of
     /// [`Self::instances`] and the caster pass can draw the same buffer.
     pub shadow_casters: usize,
+    /// Full nearest-first candidate list uploaded when
+    /// [`VegetationSettings::gpu_culling`] is on, including tufts the CPU
+    /// frustum would reject. Empty on the default CPU path. The compute pass
+    /// compacts this list into the same visible prefix as [`Self::instances`],
+    /// so the two representations stay comparable in tests.
+    pub gpu_candidates: Vec<VegetationInstance>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1661,13 +1706,26 @@ pub fn place_vegetation_with_cache_and_frustum(
         }
     }
 
+    // Sort the accepted candidates nearest-first once. The CPU cull preserves
+    // input order, so filtering this sorted list yields exactly the same
+    // visible order as the previous cull-then-sort sequence. The GPU path also
+    // uploads this full list so its compacted output can match the CPU prefix.
+    candidates.sort_unstable_by(|left, right| {
+        left.distance
+            .total_cmp(&right.distance)
+            .then_with(|| left.ordinal.cmp(&right.ordinal))
+    });
+    if settings.gpu_culling {
+        placement.gpu_candidates.reserve(candidates.len());
+        placement
+            .gpu_candidates
+            .extend(candidates.iter().map(|candidate| candidate.instance));
+    }
+
     // Cull before the budget so off-screen tufts do not consume instance
     // slots. Tufts inside the shadow-caster distance are retained even when the
     // colour frustum rejects them: they must still write into the shared CSM,
     // otherwise grass just outside the view would pop out of nearby shadows.
-    // `cull_instances_with_retention` keeps the surviving candidates in input
-    // order; the nearest-first sort below then restores the documented draw
-    // order and the caster prefix.
     let shadow_retention = settings.shadow_caster_distance > 0.0;
     let culled = cull_instances_with_retention(
         frustum,
@@ -1683,11 +1741,6 @@ pub fn place_vegetation_with_cache_and_frustum(
     placement.culling = culled.stats;
     let mut candidates = culled.instances;
 
-    candidates.sort_unstable_by(|left, right| {
-        left.distance
-            .total_cmp(&right.distance)
-            .then_with(|| left.ordinal.cmp(&right.ordinal))
-    });
     let accepted = candidates.len();
     if accepted > settings.max_instances {
         candidates.truncate(settings.max_instances);
@@ -1869,6 +1922,406 @@ fn color4(color: [f32; 3]) -> [f32; 4] {
 /// drawn into the terrain CSM without a second packing step.
 pub(crate) fn vegetation_vertex_buffers() -> [wgpu::VertexBufferLayout<'static>; 2] {
     [vegetation_vertex_layout(), vegetation_instance_layout()]
+}
+
+/// Candidates processed by one GPU-culling workgroup. The shader hard-codes the
+/// same `256`; keep the two in sync.
+pub const VEGETATION_CULLING_WORKGROUP_SIZE: u32 = 256;
+
+/// Size of the indexed-indirect arguments written by the compute pass.
+pub const VEGETATION_INDIRECT_ARGS_BYTES: usize = 20;
+
+/// Bytes in [`VegetationCullingUniform`].
+pub const VEGETATION_CULLING_UNIFORM_BYTES: usize = 128;
+
+/// What the adapter actually offers for the opt-in vegetation GPU path.
+///
+/// Both flags come from `AdapterChoice::capabilities` (compute shaders and
+/// indirect execution). They are captured once at renderer creation; a device
+/// that lacks either keeps the CPU path for the whole session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VegetationGpuSupport {
+    /// Compute shaders can be created.
+    pub compute: bool,
+    /// Indirect draw execution is available.
+    pub indirect: bool,
+}
+
+impl VegetationGpuSupport {
+    /// Both compute and indirect draws are required for the full path.
+    pub fn supported(self) -> bool {
+        self.compute && self.indirect
+    }
+
+    /// Stable diagnostic text for the CPU fallback, or `None` when supported.
+    pub fn fallback_reason(self) -> Option<&'static str> {
+        if !self.compute {
+            Some("adapter lacks compute shaders")
+        } else if !self.indirect {
+            Some("adapter lacks indirect draws")
+        } else {
+            None
+        }
+    }
+}
+
+/// Diagnostics for the opt-in GPU vegetation path.
+///
+/// `requested` mirrors [`VegetationSettings::gpu_culling`] for the last
+/// prepared frame. `active` is `true` only when the path was requested, the
+/// adapter supports it and non-empty candidates were uploaded, so tests can
+/// distinguish "not requested" from "fell back". The GPU writes the compact
+/// instance count into the indirect buffer; this struct deliberately reports
+/// CPU-side counts and dispatch status without a mandatory readback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VegetationGpuCullingStats {
+    /// [`VegetationSettings::gpu_culling`] for the last frame.
+    pub requested: bool,
+    /// Device supports compute shaders and indirect draws.
+    pub supported: bool,
+    /// Compute pass and indirect draw were encoded for the last frame.
+    pub active: bool,
+    /// Why the requested path is unavailable; `None` when supported or not
+    /// requested.
+    pub fallback_reason: Option<&'static str>,
+    /// Candidates uploaded for the GPU pass; `0` when inactive.
+    pub candidate_count: usize,
+    /// Workgroups dispatched by the cull/compact passes; `0` when inactive.
+    pub dispatch_workgroups: u32,
+    /// The colour pass used `draw_indexed_indirect`.
+    pub indirect_draw: bool,
+    /// Instance slots in the compact output buffer.
+    pub output_capacity: usize,
+    /// CPU reference visible count (also the uploaded caster source).
+    pub cpu_visible: usize,
+    /// CPU reference culled count.
+    pub cpu_culled: usize,
+}
+
+/// Uniform consumed by `vegetation_culling.wgsl`. Six normalised planes plus
+/// two `vec4`s keep the Rust and WGSL layouts 16-byte aligned (128 bytes).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct VegetationCullingUniform {
+    /// Normalised camera-relative frustum planes.
+    pub planes: [[f32; 4]; 6],
+    /// `x` min distance, `y` max distance, `z` shadow-caster distance,
+    /// `w` wind strength.
+    pub params: [f32; 4],
+    /// `x` candidate count, `y` instance budget, `z` frustum usable,
+    /// `w` reserved.
+    pub limits: [u32; 4],
+}
+
+impl VegetationCullingUniform {
+    fn new(
+        settings: &VegetationSettings,
+        frustum: Option<&Frustum>,
+        candidate_count: usize,
+    ) -> Self {
+        let usable = frustum.filter(|frustum| frustum.is_usable());
+        let mut planes = [[0.0f32; 4]; 6];
+        if let Some(frustum) = usable {
+            planes = *frustum.planes();
+        }
+        Self {
+            planes,
+            params: [
+                settings.min_distance,
+                settings.max_distance,
+                settings.shadow_caster_distance,
+                settings.wind_strength,
+            ],
+            limits: [
+                candidate_count.min(u32::MAX as usize) as u32,
+                settings.max_instances.min(u32::MAX as usize) as u32,
+                u32::from(usable.is_some()),
+                0,
+            ],
+        }
+    }
+}
+
+/// GPU resources for the opt-in vegetation cull.
+struct VegetationGpuCulling {
+    /// `prepare_candidates`, `scan_chunks`, `compact_instances`.
+    pipelines: [wgpu::ComputePipeline; 3],
+    bind_group_layout: wgpu::BindGroupLayout,
+    bind_group: Option<wgpu::BindGroup>,
+    uniform: wgpu::Buffer,
+    candidates: wgpu::Buffer,
+    candidate_capacity: usize,
+    visible: wgpu::Buffer,
+    output_capacity: usize,
+    chunk_counts: wgpu::Buffer,
+    chunk_offsets: wgpu::Buffer,
+    chunk_capacity: usize,
+    indirect: wgpu::Buffer,
+    active: bool,
+    candidate_count: usize,
+    dispatch_workgroups: u32,
+}
+
+impl VegetationGpuCulling {
+    fn new(device: &wgpu::Device) -> Self {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-vegetation-cull-uniform"),
+            size: VEGETATION_CULLING_UNIFORM_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let candidate_capacity = 256;
+        let candidates = create_culling_candidate_buffer(device, candidate_capacity);
+        let visible = create_culling_output_buffer(device, candidate_capacity);
+        let chunk_capacity = culling_chunk_capacity(candidate_capacity);
+        let (chunk_counts, chunk_offsets) = create_culling_chunk_buffers(device, chunk_capacity);
+        let indirect = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-vegetation-indirect"),
+            size: VEGETATION_INDIRECT_ARGS_BYTES as u64,
+            usage: wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-vegetation-cull-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            VEGETATION_CULLING_UNIFORM_BYTES as u64,
+                        ),
+                    },
+                    count: None,
+                },
+                storage_entry(1, true, VEGETATION_INSTANCE_BYTES as u64),
+                storage_entry(2, false, 4),
+                storage_entry(3, false, 4),
+                storage_entry(4, false, VEGETATION_INSTANCE_BYTES as u64),
+                storage_entry(5, false, VEGETATION_INDIRECT_ARGS_BYTES as u64),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-vegetation-cull-layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-vegetation-cull-shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("shaders/vegetation_culling.wgsl").into(),
+            ),
+        });
+        let pipelines = std::array::from_fn(|index| {
+            let entry = ["prepare_candidates", "scan_chunks", "compact_instances"][index];
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(match index {
+                    0 => "oncraft-vegetation-cull-prepare",
+                    1 => "oncraft-vegetation-cull-scan",
+                    _ => "oncraft-vegetation-cull-compact",
+                }),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        });
+        let mut gpu = Self {
+            pipelines,
+            bind_group_layout,
+            bind_group: None,
+            uniform,
+            candidates,
+            candidate_capacity,
+            visible,
+            output_capacity: candidate_capacity,
+            chunk_counts,
+            chunk_offsets,
+            chunk_capacity,
+            indirect,
+            active: false,
+            candidate_count: 0,
+            dispatch_workgroups: 0,
+        };
+        gpu.rebuild_bind_group(device);
+        gpu
+    }
+
+    fn rebuild_bind_group(&mut self, device: &wgpu::Device) {
+        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-vegetation-cull-bg"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.candidates.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.chunk_counts.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.chunk_offsets.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.visible.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: self.indirect.as_entire_binding(),
+                },
+            ],
+        }));
+    }
+
+    fn ensure_capacity(&mut self, device: &wgpu::Device, needed: usize) {
+        if needed <= self.candidate_capacity {
+            return;
+        }
+        let capacity = needed.next_power_of_two().max(256);
+        self.candidates = create_culling_candidate_buffer(device, capacity);
+        self.visible = create_culling_output_buffer(device, capacity);
+        self.candidate_capacity = capacity;
+        self.output_capacity = capacity;
+        let chunks = culling_chunk_capacity(capacity);
+        if chunks > self.chunk_capacity {
+            let (counts, offsets) = create_culling_chunk_buffers(device, chunks);
+            self.chunk_counts = counts;
+            self.chunk_offsets = offsets;
+            self.chunk_capacity = chunks;
+        }
+        // Bind groups reference whole buffers; reallocation invalidates them.
+        self.rebuild_bind_group(device);
+    }
+
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        settings: &VegetationSettings,
+        frustum: Option<&Frustum>,
+        candidates: &[VegetationInstance],
+    ) {
+        self.active = false;
+        self.candidate_count = 0;
+        self.dispatch_workgroups = 0;
+        if candidates.is_empty() {
+            return;
+        }
+        self.ensure_capacity(device, candidates.len());
+        queue.write_buffer(&self.candidates, 0, bytemuck::cast_slice(candidates));
+        queue.write_buffer(
+            &self.uniform,
+            0,
+            bytemuck::bytes_of(&VegetationCullingUniform::new(
+                settings,
+                frustum,
+                candidates.len(),
+            )),
+        );
+        self.candidate_count = candidates.len();
+        self.dispatch_workgroups =
+            (candidates.len() as u32).div_ceil(VEGETATION_CULLING_WORKGROUP_SIZE);
+        self.active = true;
+    }
+
+    fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        let Some(bind_group) = &self.bind_group else {
+            return;
+        };
+        // One dispatch per compute pass: wgpu inserts the storage-buffer
+        // barriers between passes, so the ordered scan and the compact scatter
+        // always observe the previous stage on every device. All three passes
+        // still share one command encoder and one submission.
+        for (index, workgroups) in [
+            (0usize, self.dispatch_workgroups),
+            (1, 1),
+            (2, self.dispatch_workgroups),
+        ] {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some(match index {
+                    0 => "oncraft-vegetation-cull-prepare",
+                    1 => "oncraft-vegetation-cull-scan",
+                    _ => "oncraft-vegetation-cull-compact",
+                }),
+                timestamp_writes: None,
+            });
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.set_pipeline(&self.pipelines[index]);
+            pass.dispatch_workgroups(workgroups, 1, 1);
+        }
+    }
+}
+
+fn storage_entry(binding: u32, read_only: bool, min_size: u64) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(min_size),
+        },
+        count: None,
+    }
+}
+
+fn culling_chunk_capacity(candidate_capacity: usize) -> usize {
+    candidate_capacity
+        .div_ceil(VEGETATION_CULLING_WORKGROUP_SIZE as usize)
+        .max(1)
+}
+
+fn create_culling_candidate_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-vegetation-cull-candidates"),
+        size: (capacity.max(1) * VEGETATION_INSTANCE_BYTES) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_culling_output_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-vegetation-cull-visible"),
+        size: (capacity.max(1) * VEGETATION_INSTANCE_BYTES) as u64,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::VERTEX
+            | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_culling_chunk_buffers(
+    device: &wgpu::Device,
+    capacity: usize,
+) -> (wgpu::Buffer, wgpu::Buffer) {
+    let size = (capacity.max(1) * std::mem::size_of::<u32>()) as u64;
+    let counts = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-vegetation-cull-counts"),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let offsets = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-vegetation-cull-offsets"),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    (counts, offsets)
 }
 
 fn create_pipeline(
@@ -2059,6 +2512,18 @@ pub(crate) struct VegetationRenderer {
     shadow_cascade_stats: [ShadowCasterCounts; CASCADE_COUNT],
     /// Resident near-field grid; reused across small camera moves.
     near_cache: VegetationCellCache,
+    /// Opt-in GPU culling resources; `None` when the adapter lacks compute or
+    /// indirect support. `gpu_fallback_reason` then explains the CPU fallback.
+    gpu: Option<VegetationGpuCulling>,
+    gpu_fallback_reason: Option<&'static str>,
+    /// Whether the last prepared frame encoded the GPU cull.
+    gpu_active: bool,
+    /// Full nearest-first candidate count uploaded for the GPU pass.
+    gpu_candidate_count: usize,
+    gpu_dispatch_workgroups: u32,
+    gpu_output_capacity: usize,
+    /// Emit the CPU-fallback reason at most once per renderer.
+    gpu_fallback_logged: bool,
     active: bool,
 }
 
@@ -2069,6 +2534,7 @@ impl VegetationRenderer {
         color_format: wgpu::TextureFormat,
         hdr_color_format: wgpu::TextureFormat,
         shadow_layout: &wgpu::BindGroupLayout,
+        gpu_support: VegetationGpuSupport,
     ) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-vegetation-uniform"),
@@ -2207,6 +2673,15 @@ impl VegetationRenderer {
             shadow_caster_counts: [0; CASCADE_COUNT],
             shadow_cascade_stats: [ShadowCasterCounts::default(); CASCADE_COUNT],
             near_cache: VegetationCellCache::default(),
+            gpu: gpu_support
+                .supported()
+                .then(|| VegetationGpuCulling::new(device)),
+            gpu_fallback_reason: gpu_support.fallback_reason(),
+            gpu_active: false,
+            gpu_candidate_count: 0,
+            gpu_dispatch_workgroups: 0,
+            gpu_output_capacity: 0,
+            gpu_fallback_logged: false,
             active: false,
         }
     }
@@ -2229,11 +2704,22 @@ impl VegetationRenderer {
         self.shadow_caster_instances.clear();
         self.shadow_caster_counts = [0; CASCADE_COUNT];
         self.shadow_cascade_stats = [ShadowCasterCounts::default(); CASCADE_COUNT];
+        self.gpu_active = false;
+        self.gpu_candidate_count = 0;
+        self.gpu_dispatch_workgroups = 0;
         let Some(settings) = frame.vegetation else {
             return;
         };
         let settings = settings.sanitized();
         self.settings = settings;
+        if settings.gpu_culling && self.gpu.is_none() && !self.gpu_fallback_logged {
+            eprintln!(
+                "vegetation GPU culling unavailable: {}; using the CPU path",
+                self.gpu_fallback_reason
+                    .unwrap_or("compute or indirect support missing")
+            );
+            self.gpu_fallback_logged = true;
+        }
         if !settings.is_effective() || plans.is_empty() {
             return;
         }
@@ -2257,20 +2743,51 @@ impl VegetationRenderer {
             frustum.as_ref(),
         );
         self.culling = placement.culling;
-        if placement.instances.is_empty() {
+
+        // Opt-in GPU path: upload the full nearest-first candidate list and let
+        // the compute pass compact it. The CPU reference list stays available
+        // for the per-cascade shadow selection and diagnostics.
+        if settings.gpu_culling && !placement.gpu_candidates.is_empty() {
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.prepare(
+                    device,
+                    queue,
+                    &settings,
+                    frustum.as_ref(),
+                    &placement.gpu_candidates,
+                );
+                if gpu.active {
+                    self.gpu_active = true;
+                    self.gpu_candidate_count = gpu.candidate_count;
+                    self.gpu_dispatch_workgroups = gpu.dispatch_workgroups;
+                    self.gpu_output_capacity = gpu.output_capacity;
+                }
+            }
+        }
+
+        if placement.instances.is_empty() && !self.gpu_active {
             return;
         }
-        ensure_instance_capacity(
-            device,
-            &mut self.instance_buffer,
-            &mut self.instance_capacity,
-            placement.instances.len(),
-        );
-        queue.write_buffer(
-            &self.instance_buffer,
-            0,
-            bytemuck::cast_slice(&placement.instances),
-        );
+        // The CPU-visible prefix remains uploaded even on the GPU path: the
+        // legacy depth-only caster pass and the shadow-caster source both draw
+        // this buffer, so per-cascade shadow selection is unchanged.
+        if !placement.instances.is_empty() {
+            ensure_instance_capacity(
+                device,
+                &mut self.instance_buffer,
+                &mut self.instance_capacity,
+                placement.instances.len(),
+            );
+            queue.write_buffer(
+                &self.instance_buffer,
+                0,
+                bytemuck::cast_slice(&placement.instances),
+            );
+            self.instance_count = placement.instances.len();
+            self.caster_count = placement.shadow_casters.min(self.instance_count);
+            self.shadow_caster_instances
+                .extend_from_slice(&placement.instances[..self.caster_count]);
+        }
         queue.write_buffer(
             &self.uniform,
             0,
@@ -2280,10 +2797,6 @@ impl VegetationRenderer {
                 view_proj_override,
             )),
         );
-        self.instance_count = placement.instances.len();
-        self.caster_count = placement.shadow_casters.min(self.instance_count);
-        self.shadow_caster_instances
-            .extend_from_slice(&placement.instances[..self.caster_count]);
         self.active = true;
     }
 
@@ -2295,6 +2808,9 @@ impl VegetationRenderer {
         self.shadow_caster_instances.clear();
         self.shadow_caster_counts = [0; CASCADE_COUNT];
         self.shadow_cascade_stats = [ShadowCasterCounts::default(); CASCADE_COUNT];
+        self.gpu_active = false;
+        self.gpu_candidate_count = 0;
+        self.gpu_dispatch_workgroups = 0;
     }
 
     /// Drop resident near-field cells after a heightmap/configuration change.
@@ -2380,6 +2896,64 @@ impl VegetationRenderer {
         self.culling
     }
 
+    /// Diagnostics for the opt-in GPU vegetation path.
+    pub(crate) fn gpu_culling_stats(&self) -> VegetationGpuCullingStats {
+        let requested = self.settings.gpu_culling;
+        let supported = self.gpu.is_some();
+        VegetationGpuCullingStats {
+            requested,
+            supported,
+            active: requested && self.gpu_active,
+            fallback_reason: if requested && !supported {
+                self.gpu_fallback_reason
+            } else {
+                None
+            },
+            candidate_count: self.gpu_candidate_count,
+            dispatch_workgroups: self.gpu_dispatch_workgroups,
+            indirect_draw: self.gpu_active,
+            output_capacity: self.gpu.as_ref().map_or(0, |gpu| gpu.output_capacity),
+            cpu_visible: self.instance_count,
+            cpu_culled: self.culling.culled,
+        }
+    }
+
+    /// Debug/acceptance readback of the GPU-written indirect arguments and the
+    /// compact visible prefix. Production frames never call this; the render
+    /// path itself does not depend on a readback.
+    pub(crate) fn read_gpu_visible(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<(Vec<VegetationInstance>, [u32; 5])> {
+        let gpu = self.gpu.as_ref()?;
+        if !self.gpu_active || gpu.candidate_count == 0 {
+            return None;
+        }
+        let args = read_buffer_bytes(
+            device,
+            queue,
+            &gpu.indirect,
+            0,
+            VEGETATION_INDIRECT_ARGS_BYTES as u64,
+        )?;
+        let args: [u32; 5] = bytemuck::pod_read_unaligned(&args);
+        let count = (args[1] as usize).min(gpu.output_capacity);
+        if count == 0 {
+            return Some((Vec::new(), args));
+        }
+        let bytes = read_buffer_bytes(
+            device,
+            queue,
+            &gpu.visible,
+            0,
+            (count * VEGETATION_INSTANCE_BYTES) as u64,
+        )?;
+        let visible: Vec<VegetationInstance> =
+            bytemuck::cast_slice::<u8, VegetationInstance>(&bytes).to_vec();
+        Some((visible, args))
+    }
+
     pub(crate) fn near_cache_rebuilds(&self) -> u64 {
         self.near_cache.rebuilds()
     }
@@ -2426,8 +3000,18 @@ impl VegetationRenderer {
         hdr: bool,
         shadow_bind_group: &wgpu::BindGroup,
     ) {
-        if !self.active || self.instance_count == 0 {
+        if !self.active || (self.instance_count == 0 && !self.gpu_active) {
             return;
+        }
+        // The compute passes must complete before the colour pass reads the
+        // compact buffer and indirect arguments. Same encoder, same queue
+        // submission; no readback and no extra full-screen target.
+        if self.gpu_active {
+            if let Some(gpu) = &self.gpu {
+                if gpu.active {
+                    gpu.encode(encoder);
+                }
+            }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("oncraft-terrain-vegetation"),
@@ -2458,8 +3042,15 @@ impl VegetationRenderer {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_bind_group(1, shadow_bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+        if self.gpu_active {
+            if let Some(gpu) = &self.gpu {
+                pass.set_vertex_buffer(1, gpu.visible.slice(..));
+                pass.draw_indexed_indirect(&gpu.indirect, 0);
+                return;
+            }
+        }
+        pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
         pass.draw_indexed(
             0..VEGETATION_INDEX_COUNT as u32,
             0,
@@ -2490,6 +3081,36 @@ fn ensure_instance_capacity(
     let new_capacity = needed.next_power_of_two().max(256);
     *buffer = create_instance_buffer(device, new_capacity);
     *capacity = new_capacity;
+}
+
+/// Debug-only synchronous buffer readback used by acceptance probes. The render
+/// path never calls this, so a normal frame performs no GPU readback.
+fn read_buffer_bytes(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    offset: u64,
+    size: u64,
+) -> Option<Vec<u8>> {
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-vegetation-cull-readback"),
+        size: size.max(4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-vegetation-cull-readback"),
+    });
+    encoder.copy_buffer_to_buffer(buffer, offset, &staging, 0, size);
+    queue.submit(Some(encoder.finish()));
+    let slice = staging.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+    let mapped = slice.get_mapped_range().ok()?;
+    let bytes = mapped[..size as usize].to_vec();
+    drop(mapped);
+    staging.unmap();
+    Some(bytes)
 }
 
 #[cfg(test)]
@@ -2829,6 +3450,7 @@ mod tests {
             base_color: [f32::NAN, -2.0, 1.0],
             tip_color: [100.0, 2.0, 3.0],
             frustum_culling: true,
+            gpu_culling: true,
         }
         .sanitized();
         assert_eq!(MAX_VEGETATION_TUFTS_PER_CHUNK, sanitized.tufts_per_chunk);
@@ -2946,6 +3568,17 @@ mod tests {
                 .map(|attribute| attribute.shader_location)
                 .collect::<Vec<_>>()
         );
+
+        // Compute uniform and indirect args must match the WGSL layouts.
+        assert_eq!(
+            VEGETATION_CULLING_UNIFORM_BYTES,
+            std::mem::size_of::<VegetationCullingUniform>()
+        );
+        assert_eq!(16, std::mem::align_of::<VegetationCullingUniform>());
+        assert_eq!(0, std::mem::offset_of!(VegetationCullingUniform, planes));
+        assert_eq!(96, std::mem::offset_of!(VegetationCullingUniform, params));
+        assert_eq!(112, std::mem::offset_of!(VegetationCullingUniform, limits));
+        assert_eq!(20, VEGETATION_INDIRECT_ARGS_BYTES);
     }
 
     #[test]
@@ -3726,6 +4359,188 @@ mod tests {
         );
         assert_eq!(0, retained.culling.invalid);
         assert!(retained.culling.culled < retained.culling.input);
+    }
+
+    #[test]
+    fn gpu_culling_candidates_keep_cpu_visible_prefix_and_order() {
+        let terrain = flat_terrain();
+        let plans = plans(&terrain);
+        let camera = [0.0, 50.0, 0.0];
+        let base = VegetationSettings {
+            max_instances: 2_048,
+            max_distance: 500.0,
+            shadow_caster_distance: 40.0,
+            ..enabled()
+        };
+        let frustum = ground_frustum(500.0);
+        let cpu = place_vegetation_with_cache_and_frustum(
+            &terrain,
+            &plans,
+            camera,
+            base,
+            &mut VegetationCellCache::default(),
+            Some(&frustum),
+        );
+        assert!(
+            cpu.gpu_candidates.is_empty(),
+            "the default path must not build the GPU candidate list"
+        );
+
+        let gpu = place_vegetation_with_cache_and_frustum(
+            &terrain,
+            &plans,
+            camera,
+            VegetationSettings {
+                gpu_culling: true,
+                ..base
+            },
+            &mut VegetationCellCache::default(),
+            Some(&frustum),
+        );
+        assert!(!gpu.gpu_candidates.is_empty());
+        assert!(gpu.gpu_candidates.len() >= gpu.instances.len());
+        assert_eq!(gpu.culling.input, gpu.gpu_candidates.len());
+        assert_eq!(gpu.instances, cpu.instances);
+        assert_eq!(gpu.culling, cpu.culling);
+        assert!(gpu.culling.culled > 0, "the probe camera must cull tufts");
+
+        let distance = |instance: &VegetationInstance| {
+            Vec3::new(
+                instance.position[0],
+                instance.position[1],
+                instance.position[2],
+            )
+            .length()
+        };
+        for pair in gpu.gpu_candidates.windows(2) {
+            assert!(
+                distance(&pair[0]) <= distance(&pair[1]),
+                "GPU candidates must be nearest-first"
+            );
+        }
+
+        // Mirror the compute shader on the CPU: frustum OR shadow retention,
+        // then the instance budget. The result must be the CPU visible list.
+        let expected: Vec<VegetationInstance> = gpu
+            .gpu_candidates
+            .iter()
+            .copied()
+            .filter(|instance| {
+                frustum
+                    .classify(vegetation_instance_bounds(instance, &base))
+                    .is_visible()
+                    || distance(instance) <= base.shadow_caster_distance
+            })
+            .take(base.max_instances)
+            .collect();
+        assert_eq!(expected, gpu.instances);
+    }
+
+    #[test]
+    fn gpu_support_reports_missing_features() {
+        let both = VegetationGpuSupport {
+            compute: true,
+            indirect: true,
+        };
+        assert!(both.supported());
+        assert_eq!(None, both.fallback_reason());
+
+        let no_compute = VegetationGpuSupport {
+            compute: false,
+            indirect: true,
+        };
+        assert!(!no_compute.supported());
+        assert_eq!(
+            Some("adapter lacks compute shaders"),
+            no_compute.fallback_reason()
+        );
+
+        let no_indirect = VegetationGpuSupport {
+            compute: true,
+            indirect: false,
+        };
+        assert!(!no_indirect.supported());
+        assert_eq!(
+            Some("adapter lacks indirect draws"),
+            no_indirect.fallback_reason()
+        );
+
+        assert!(!VegetationGpuSupport::default().supported());
+    }
+
+    #[test]
+    fn gpu_culling_renderer_falls_back_without_compute_support() {
+        let instance = crate::device::create_instance(crate::device::NativeBackend::Noop);
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .expect("NOOP adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("oncraft-vegetation-fallback-test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("NOOP device");
+        // Group 1 of `vegetation.wgsl`: light uniform, depth array, comparison
+        // sampler. Only the layout is validated here; no frame is encoded.
+        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-vegetation-fallback-shadow-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let mut renderer = VegetationRenderer::new(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::Rgba16Float,
+            &shadow_layout,
+            VegetationGpuSupport {
+                compute: false,
+                indirect: false,
+            },
+        );
+        assert!(renderer.gpu.is_none(), "no compute resources on fallback");
+        renderer.settings = VegetationSettings {
+            gpu_culling: true,
+            ..VegetationSettings::default()
+        };
+        let stats = renderer.gpu_culling_stats();
+        assert!(stats.requested);
+        assert!(!stats.supported);
+        assert!(!stats.active);
+        assert_eq!(Some("adapter lacks compute shaders"), stats.fallback_reason);
     }
 
     #[test]

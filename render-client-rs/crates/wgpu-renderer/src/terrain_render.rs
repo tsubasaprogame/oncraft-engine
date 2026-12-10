@@ -149,7 +149,8 @@ use crate::terrain_texture::{
     TerrainNormalMaps, TerrainTextures, TERRAIN_NORMAL_LAYERS, TERRAIN_TEXTURE_LAYERS,
 };
 use crate::vegetation::{
-    create_vegetation_shadow_pipeline, VegetationRenderer, VegetationSettings,
+    create_vegetation_shadow_pipeline, VegetationGpuCullingStats, VegetationGpuSupport,
+    VegetationInstance, VegetationRenderer, VegetationSettings,
 };
 use crate::water::{WaterFrame, WaterRenderer, WaterSceneColor, WaterSettings};
 
@@ -2286,6 +2287,7 @@ impl TerrainRenderer {
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
         hdr_color_format: wgpu::TextureFormat,
+        vegetation_gpu_support: VegetationGpuSupport,
     ) -> Self {
         let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-terrain-frame-uniform"),
@@ -2416,6 +2418,7 @@ impl TerrainRenderer {
             color_format,
             hdr_color_format,
             &terrain_shadow_bgl,
+            vegetation_gpu_support,
         );
         let water = WaterRenderer::new(device, queue, color_format, hdr_color_format);
 
@@ -2536,6 +2539,21 @@ impl TerrainRenderer {
     /// Frustum-culling and LOD counters for the last prepared vegetation list.
     pub(crate) fn vegetation_culling_stats(&self) -> crate::culling::CullingStats {
         self.vegetation.culling_stats()
+    }
+
+    /// Diagnostics for the opt-in GPU vegetation cull.
+    pub(crate) fn vegetation_gpu_culling_stats(&self) -> VegetationGpuCullingStats {
+        self.vegetation.gpu_culling_stats()
+    }
+
+    /// Debug/acceptance readback of the GPU-written indirect arguments and the
+    /// compact visible prefix. Never used by the render path.
+    pub(crate) fn read_vegetation_gpu_visible(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<(Vec<VegetationInstance>, [u32; 5])> {
+        self.vegetation.read_gpu_visible(device, queue)
     }
 
     /// Whether the last prepared frame will encode a water pass.

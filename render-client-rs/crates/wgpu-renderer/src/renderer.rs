@@ -56,6 +56,7 @@ use crate::taa::{camera_relative_view_proj as taa_relative_view_proj, TaaFrameIn
 use crate::terrain_render::{TerrainFrame, TerrainRenderer};
 use crate::text::{self, GlyphAtlas};
 use crate::tonemap::{TonemapRenderer, TonemapSettings};
+use crate::vegetation::{VegetationGpuCullingStats, VegetationGpuSupport, VegetationInstance};
 use crate::water::WaterSceneColor;
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -444,7 +445,17 @@ impl WgpuRenderer {
         let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
         let mut skinning = SkinningRenderer::new(&device, OFFSCREEN_FORMAT, HDR_FORMAT);
         skinning.set_shadow_resources(&shadow);
-        let terrain = TerrainRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
+        let vegetation_gpu_support = VegetationGpuSupport {
+            compute: adapter.capabilities.compute_culling,
+            indirect: adapter.capabilities.indirect_drawing,
+        };
+        let terrain = TerrainRenderer::new(
+            &device,
+            &queue,
+            OFFSCREEN_FORMAT,
+            HDR_FORMAT,
+            vegetation_gpu_support,
+        );
         let particles = ParticleRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, OFFSCREEN_FORMAT, hdr.view());
@@ -608,7 +619,12 @@ impl WgpuRenderer {
         let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
         let mut skinning = SkinningRenderer::new(&device, format, HDR_FORMAT);
         skinning.set_shadow_resources(&shadow);
-        let terrain = TerrainRenderer::new(&device, &queue, format, HDR_FORMAT);
+        let vegetation_gpu_support = VegetationGpuSupport {
+            compute: adapter_choice.capabilities.compute_culling,
+            indirect: adapter_choice.capabilities.indirect_drawing,
+        };
+        let terrain =
+            TerrainRenderer::new(&device, &queue, format, HDR_FORMAT, vegetation_gpu_support);
         let particles = ParticleRenderer::new(&device, &queue, format, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, format, HDR_FORMAT);
         let tonemap = TonemapRenderer::new(&device, format, hdr.view());
@@ -1516,6 +1532,28 @@ impl WgpuRenderer {
     /// no vegetation pass is prepared.
     pub fn terrain_vegetation_culling_stats(&self) -> CullingStats {
         self.terrain.vegetation_culling_stats()
+    }
+
+    /// Diagnostics for the opt-in GPU vegetation cull of the last frame.
+    ///
+    /// `requested` mirrors [`VegetationSettings::gpu_culling`], `supported` is
+    /// the adapter's compute + indirect capability, `active` means the compute
+    /// dispatch and indirect draw were actually encoded, and
+    /// `fallback_reason` explains a requested-but-unavailable path. Counts are
+    /// CPU-side; production never reads the GPU-written indirect arguments.
+    pub fn terrain_vegetation_gpu_culling_stats(&self) -> VegetationGpuCullingStats {
+        self.terrain.vegetation_gpu_culling_stats()
+    }
+
+    /// Debug/acceptance helper: read back the GPU-written indexed-indirect
+    /// arguments and the compact visible prefix of the last GPU-culled
+    /// vegetation frame. Returns `None` on the CPU path. Like
+    /// [`Self::read_offscreen_rgba`] this is not part of the render path.
+    pub fn read_terrain_vegetation_gpu_visible(
+        &self,
+    ) -> Option<(Vec<VegetationInstance>, [u32; 5])> {
+        self.terrain
+            .read_vegetation_gpu_visible(&self.device, &self.queue)
     }
 
     /// Frustum-culling counters for the last prepared PBR instance list.

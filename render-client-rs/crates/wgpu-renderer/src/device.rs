@@ -207,8 +207,14 @@ pub fn create_instance(backend: NativeBackend) -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = backend.wgpu_backends();
     if backend == NativeBackend::Noop {
-        descriptor.backend_options.noop = wgpu::NoopBackendOptions::enabled();
-        descriptor.backend_options.noop.features = Some(wgpu::Features::empty());
+        descriptor.backend_options.noop = wgpu::NoopBackendOptions {
+            // NOOP defaults to `Limits::unlimited()` (alignment 1), which
+            // trips wgpu-core's indirect-draw validation. Use the same default
+            // limits as a native device so indirect probes validate realistically.
+            limits: Some(wgpu::Limits::default()),
+            features: Some(wgpu::Features::empty()),
+            ..wgpu::NoopBackendOptions::enabled()
+        };
     }
     wgpu::Instance::new(descriptor)
 }

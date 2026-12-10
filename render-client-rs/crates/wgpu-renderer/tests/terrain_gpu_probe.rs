@@ -443,6 +443,7 @@ fn vegetation_settings() -> VegetationSettings {
         tip_color: [0.20, 0.38, 0.09],
         // The probe is a fixed appearance capture; keep its unculled list.
         frustum_culling: false,
+        gpu_culling: false,
     }
 }
 
@@ -1127,6 +1128,7 @@ fn tall_shadow_vegetation() -> VegetationSettings {
         tip_color: [0.20, 0.38, 0.09],
         // The probe is a fixed appearance capture; keep its unculled list.
         frustum_culling: false,
+        gpu_culling: false,
     }
 }
 
