@@ -228,6 +228,16 @@ Lua не входит в deterministic tick сам по себе: вызовы �
 - CLI создаёт мир, пишет snapshots/cells/commands, переоткрывает БД и печатает checksums;
 - это persistence-слой: тик, replay и command log остаются каноническими.
 
+### 4.10 Lua game bridge
+
+`:lua-game-bridge` замыкает sandbox на реальный tick:
+
+- `LuaWorldHost` отдаёт read-only snapshot `{tick, players[]}` и собирает команды;
+- allowlist строго `thrust`/`turn`/`brake` с finite numeric `amount`;
+- `LuaWorldRunner` применяет команды ровно один раз перед `NetworkWorld.step()`;
+- `LuaWorldVersions` и `LuaWorldCommandRecord` фиксируют версии/тик/эффективное значение для replay;
+- CLI `:lua-game-bridge:run --ticks N --smoke` печатает deterministic checksums.
+
 ## 5. Сохранения и replay
 
 ### Обычный save

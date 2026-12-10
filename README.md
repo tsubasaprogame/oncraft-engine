@@ -30,6 +30,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `world-db` — SQLite-хранилище pocket worlds: metadata, cells по `(x,z,lod)`, ECS snapshots и caller-owned command log; только persistence, не симуляция.
 - `pocket-worlds` — end-to-end репозиторий: `:world-db` + `:ecs-save`, exact ECS round-trip, cells, command journal, logical checksums и CLI demo.
 - `lua-scripting` — sandboxed LuaJ: детерминированный RNG/tick, instruction budget, read-only snapshot и allowlisted команды; движок не мутируется напрямую.
+- `lua-game-bridge` — Lua → `NetworkWorld`: read-only snapshot, allowlist `thrust`/`turn`/`brake`, exactly-once apply за тик, checksums/versioning и demo.
 - `render-import` (Rust) — детерминированный glTF/GLB import: meshes/materials/textures/skins/animations, PNG/JPEG/WebP, KTX2 passthrough, meshopt LOD, `oncraft-gltf-import` CLI; `--ocpk` cooks scene+textures в OCPK v1 через `render-pack`.
 - `world-streaming-ocpk` — OCPK v1-адаптер: id `cell/<x>/<z>/lod<lod>`, канонический `CellPayload` v1, бюджетные чтения и детерминированный headless demo.
 - `destruction-core` + `destruction-jolt` — детерминированная модель повреждений (граф частей, critical/cosmetic, распределение урона, detach, deformation proxy) и Jolt-мост: fixed constraints, contact relative speed, отлёт деталей и reset.
@@ -173,7 +174,7 @@ OnCraft — детерминированное игровое ядро и игр
 .\gradlew.bat :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
 .\gradlew.bat :behavior-tree:test :steering:test :turn-scheduler:test :card-core:test
 .\gradlew.bat :input-actions:test :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test
-.\gradlew.bat :lua-scripting:test :world-db:test :pocket-worlds:test
+.\gradlew.bat :lua-scripting:test :lua-game-bridge:test :world-db:test :pocket-worlds:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 
 # Сеть и race
@@ -199,7 +200,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Домен | `*-model`, `*-engine` (ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat, world) |
 | Slices | `slices-core`, `slices-content`, `slices-registry`, `slices-domain`, `slices-player`, `slices-session`, `slices-root` |
 | Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions`, `world-streaming`, `world-streaming-ocpk` |
-| Скриптинг | `lua-scripting` |
+| Скриптинг | `lua-scripting`, `lua-game-bridge` |
 | AI | `ai-core`, `ai-openai` |
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
@@ -232,6 +233,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/WORLD-DB.md](docs/WORLD-DB.md) — SQLite pocket worlds, cells, ECS snapshots и command journal.
 - [docs/POCKET-WORLDS.md](docs/POCKET-WORLDS.md) — end-to-end pocket-world repository, exact ECS restore и CLI.
 - [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) — sandboxed Lua и host command boundary.
+- [docs/LUA-GAME-BRIDGE.md](docs/LUA-GAME-BRIDGE.md) — Lua → NetworkWorld: allowlist, tick apply и checksums.
 - [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) — glTF/GLB import, meshopt LOD и CLI.
 - [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) — координатор стриминга мира.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) — OCPK cell id/payload, source, бюджет и CLI demo.

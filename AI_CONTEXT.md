@@ -60,6 +60,7 @@ RootSlices.bootstrap(args)
 - `:destruction-core` — чистая damage-модель; `:destruction-jolt` — fixed constraints и detached parts. Мешевой деформации нет.
 - `:ai-core` — provider-neutral runtime; `:ai-openai` — HTTP adapter. Модели/ключи не в репозитории, реальная сеть не в тестах.
 - `:lua-scripting` — sandbox на LuaJ: нет os/io/package/debug, deterministic RNG/tick, instruction budget; scripts только читают snapshot и submit-ят allowlisted команды.
+- `:lua-game-bridge` — применяет Lua-команды `thrust/turn/brake` к `NetworkWorld` ровно один раз за тик; caller-owned loop и checksums.
 - `:pocket-worlds` — SQLite + ECS-save: exact snapshots, cells, command journal; persistence only, не влияет на deterministic tick.
 - В детерминированных путях запрещены wall clock, `Random.Default`/`kotlin.random`, hash-order и параллельные потоки.
 

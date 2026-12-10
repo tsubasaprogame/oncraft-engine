@@ -77,6 +77,7 @@ AppConfig.fromArgs
 | `:world-db` | SQLite pocket-worlds: cells, ECS snapshots, command journal; ordered persistence |
 | `:pocket-worlds` | World-db + ecs-save repository: exact ECS restore, cells, commands, checksums |
 | `:lua-scripting` | Sandboxed LuaJ: deterministic RNG/tick, instruction budget, typed host snapshot и allowlisted commands |
+| `:lua-game-bridge` | Lua → NetworkWorld: allowlist thrust/turn/brake, exactly-once tick apply, checksums |
 | `:destruction-core` | Граф частей, урон/броня/criticality, detach, deformation proxy; без Jolt |
 | `:destruction-jolt` | Fixed constraints, contact relative speed, detachment и reset на Jolt |
 | `:ai-core` | Provider-neutral AI runtime, conversations, tool calling, offline fallback; без HTTP/модели |
@@ -193,6 +194,7 @@ UI использует контракт `FlightSession`: карта и сост
 ./gradlew :world-db:test
 ./gradlew :pocket-worlds:test
 ./gradlew :lua-scripting:test
+./gradlew :lua-game-bridge:test
 
 # Destruction и физика
 ./gradlew :destruction-core:test :destruction-jolt:test :physics-jolt:test
