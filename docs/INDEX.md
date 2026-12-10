@@ -11,6 +11,7 @@ private tooling are not part of this export.
 - [ECS snapshots](ECS-SAVE.md) - versioned JSON snapshot/restore and typed codecs.
 - [World streaming](WORLD-STREAMING.md) - cells, LOD/hysteresis, budgets, prediction and pinning.
 - [World streaming OCPK](WORLD-STREAMING-OCPK.md) - cell payload, pack writer and caller-driven source.
+- [World DB](WORLD-DB.md) - SQLite pocket worlds, cells, ECS snapshots and command journal.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
 - [KTX2](KTX2.md) - KTX2 container parsing and GPU upload for compressed textures.
 - [Destruction](DESTRUCTION.md) - damage graph, detach cascades and Jolt breakable parts.

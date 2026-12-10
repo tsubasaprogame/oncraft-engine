@@ -49,6 +49,11 @@ include(":world-streaming")
 // Depends on :world-streaming, :asset-pipeline and :core; no renderer/GPU dependency.
 include(":world-streaming-ocpk")
 
+// Persistent pocket-world storage over SQLite: worlds, streamed cells, ECS entity
+// snapshots and a caller-owned command log. Depends on :core and sqlite-jdbc only;
+// it is a persistence layer, not a replacement for GameSave v1 or the game clock.
+include(":world-db")
+
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.

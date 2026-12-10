@@ -324,6 +324,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `engine-core` | Plugins, typed services, phases and deterministic schedules |
 | `ecs-core` | Deterministic entities, typed components, stable queries and deferred commands |
 | `ecs-save` | Versioned JSON snapshot/restore for ECS worlds with typed codecs |
+| `world-db` | SQLite pocket worlds: cells, ECS snapshots and caller-owned command journal |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
@@ -578,6 +579,7 @@ Rust client remain separate processes.
 - [docs/DESTRUCTION-DEMO.md](docs/DESTRUCTION-DEMO.md) - visible breakable-assembly demo.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) - OCPK cell adapter and CLI.
 - [docs/RENDER-STREAMING.md](docs/RENDER-STREAMING.md) - Rust cell streaming and GPU leases.
+- [docs/WORLD-DB.md](docs/WORLD-DB.md) - SQLite pocket-world persistence.
 - [docs/KTX2.md](docs/KTX2.md) - KTX2 formats, upload and feature gating.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) - gameplay foundations.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
