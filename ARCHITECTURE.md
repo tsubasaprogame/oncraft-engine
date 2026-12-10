@@ -193,6 +193,15 @@ Writer использует блокирующую очередь вместо �
 - события и stats стабильно упорядочены, wall clock/RNG/потоки внутри координатора отсутствуют;
 - реальная интеграция с OCPK/terrain/GPU пока не входит в модуль.
 
+### 4.7 Destruction
+
+Разрушение разделено на чистую модель и Jolt-мост:
+
+- `:destruction-core` — граф частей, здоровье/броня, critical/cosmetic-множители, распределение урона, detach-каскады, bounded plastic deformation proxy и события;
+- `:destruction-jolt` — один dynamic body на часть, fixed constraints, преобразование contact relative speed в `Impact`, немедленное удаление constraint при detach и `reset` сборки;
+- constraints и тела принадлежат `JoltPhysicsWorld`; при уничтожении body constraint снимается автоматически;
+- это не soft-body mesh deformation: визуал — detached rigid parts плюс scale/offset proxy.
+
 ## 5. Сохранения и replay
 
 ### Обычный save

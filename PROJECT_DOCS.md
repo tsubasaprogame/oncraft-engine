@@ -33,6 +33,7 @@ OnCraft — детерминированное игровое ядро и оди
 | Корабль и бой | `:ship-model`, `:blueprint-*`, `:combat-*` | [docs/COMBAT-ROADMAP.md](docs/COMBAT-ROADMAP.md), [docs/INVENTORY-ROADMAP.md](docs/INVENTORY-ROADMAP.md) |
 | Мир и репутация | `:world-*`, `:reputation-*`, `:faction-model` | [docs/LIVING-WORLD-ROADMAP.md](docs/LIVING-WORLD-ROADMAP.md) |
 | Жанровые фундаменты | `:ecs-*`, `:pathfinding`, `:procgen`, `:behavior-tree`, `:steering`, `:turn-scheduler`, `:card-core`, `:input-actions`, `:world-streaming` | [docs/INDEX.md](docs/INDEX.md) |
+| Destruction | `:destruction-core`, `:destruction-jolt`, `:physics-jolt` | [docs/DESTRUCTION.md](docs/DESTRUCTION.md) |
 | AI | `:ai-core`, `:ai-openai` | [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) |
 | Сохранения | `:save-model`, `:replay-model`, `:ecs-save` | [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md), [docs/ECS-SAVE.md](docs/ECS-SAVE.md) |
 | Внешний рендер | `:render-api`, `:render-bridge`, `:render-lwjgl`, `render-client-rs` | [docs/RUNNING-NATIVE.md](docs/RUNNING-NATIVE.md), [docs/render-acceptance.md](docs/render-acceptance.md) |

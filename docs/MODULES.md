@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 92 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 94 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
 
 ## Инфраструктура
 
@@ -21,6 +21,8 @@
 |---|---|
 | `:physics` | Детерминированная 2D-физика на JVM: формы, контакты, CCD, broadphase и cross-machine determinism-тесты |
 | `:physics-jolt` | Opt-in 3D-бэкенд Jolt: тела, формы, слои, CCD, raycast, контакты, fixed-step accumulator и колёсные машины |
+| `:destruction-core` | Чистая модель повреждений: граф частей, здоровье/броня, critical/cosmetic, detach-каскады, deformation proxy и события |
+| `:destruction-jolt` | Jolt-мост: breakable fixed constraints, contact relative speed, отлёт деталей, reset и proxy-визуалы |
 | `:ecs-core` | Entity/component world с generation-checked `EntityId`, typed `ComponentKey`, стабильными запросами, deferred commands и ECS plugin |
 | `:ecs-save` | Versioned JSON v1 snapshot/restore ECS: typed component codecs, exact index/generation, free slots |
 | `:pathfinding` | Grid/hex/graph A* и Dijkstra, flow fields, supercover smoothing, search budgets |
