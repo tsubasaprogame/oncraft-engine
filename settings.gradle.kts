@@ -100,6 +100,10 @@ include(":minigame-model")
 // Engine wave C: content-hash asset import, cache and hot reload.
 include(":asset-pipeline")
 
+// Model-agnostic neural/AI runtime foundation: typed requests, tool calling,
+// deterministic offline fallback. No model, HTTP client or native inference here.
+include(":ai-core")
+
 // Transport-agnostic, versioned network protocol foundation (schema v1).
 // No sockets, threads, gameplay integration or render contract changes yet.
 include(":net-protocol")
