@@ -76,8 +76,10 @@ jobs:
     name: Kotlin engine
     needs: changes
     if: needs.changes.outputs.kotlin == 'true'
-    # Linux is 1x billed minutes; public export has no Compose desktop UI.
-    runs-on: ubuntu-latest
+    # PRs compile and run fast tests on Linux (1x minutes); the full native
+    # suite stays on Windows because audio-openal/render-lwjgl ship Windows
+    # LWJGL natives and their tests need them.
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'windows-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -100,9 +102,7 @@ jobs:
         # :render-lwjgl coverage needs a live OpenGL/GLFW context; the hosted
         # runner is headless, so its GL-only tests are skipped and the 80/75 gate
         # would fail for environmental reasons. Tests still run.
-        run: |
-          chmod +x gradlew
-          ./gradlew build -x :render-lwjgl:jacocoTestCoverageVerification --console=plain
+        run: .\gradlew.bat build -x :render-lwjgl:jacocoTestCoverageVerification --console=plain
 
   rust:
     name: Rust renderer
@@ -117,7 +117,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libudev-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev \
-            libxcursor-dev libxrandr-dev
+            libxcursor-dev libxrandr-dev libasound2-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: render-client-rs
