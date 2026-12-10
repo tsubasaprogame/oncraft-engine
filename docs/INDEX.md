@@ -18,6 +18,7 @@
 | [ECS-CORE.md](ECS-CORE.md) | Сущности, typed components, запросы, deferred commands, ECS plugin |
 | [ECS-SAVE.md](ECS-SAVE.md) | Versioned JSON v1 snapshot/restore ECS, codecs, exact id/generation |
 | [WORLD-STREAMING.md](WORLD-STREAMING.md) | Ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, adapter boundary |
+| [WORLD-STREAMING-OCPK.md](WORLD-STREAMING-OCPK.md) | OCPK v1 cell id/payload, pack writer, caller-driven source, бюджет и CLI demo |
 | [PATHFINDING.md](PATHFINDING.md) | Grid/hex/graph A*, Dijkstra, flow fields, smoothing, budgets |
 | [PROCGEN.md](PROCGEN.md) | SplitMix64 streams, seeded collections/tables, weighted rolls, dungeon generator |
 | [BEHAVIOR-TREE.md](BEHAVIOR-TREE.md) | Tick-based behavior trees, blackboard, running/reset/abort, trace |

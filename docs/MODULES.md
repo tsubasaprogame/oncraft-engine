@@ -33,6 +33,7 @@
 | `:card-core` | Карты, зоны, seeded shuffle/draw/reshuffle, visibility и события |
 | `:input-actions` | Device-agnostic controls, action map, контексты/приоритеты, dead zones, buffering и chords |
 | `:world-streaming` | Детерминированный координатор ячеек: LOD/hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` |
+| `:world-streaming-ocpk` | OCPK v1-адаптер `CellSource`: id `cell/<x>/<z>/lod<lod>`, `CellPayload` v1, бюджетные чтения и headless demo |
 | `:race-rules` | Чистые tick-правила гонки: countdown, круги, лучший круг, standings и waypoint AI |
 
 Все модули этой группы не используют wall clock, `Random.Default` или hash-order в детерминированных путях. Platform/UI/network-адаптеры подключаются отдельно.

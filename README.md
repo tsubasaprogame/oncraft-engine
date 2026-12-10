@@ -27,6 +27,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `card-core` — зоны карт, seeded shuffle/draw/reshuffle, visibility и инвариант «карта в одной зоне».
 - `input-actions` — контексты ввода, приоритеты, dead zones, chords и tick-based buffering.
 - `world-streaming` — детерминированный координатор стриминга: ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` для будущего OCPK/terrain IO.
+- `world-streaming-ocpk` — OCPK v1-адаптер: id `cell/<x>/<z>/lod<lod>`, канонический `CellPayload` v1, бюджетные чтения и детерминированный headless demo.
 - `destruction-core` + `destruction-jolt` — детерминированная модель повреждений (граф частей, critical/cosmetic, распределение урона, detach, deformation proxy) и Jolt-мост: fixed constraints, contact relative speed, отлёт деталей и reset.
 
 ### AI
@@ -57,6 +58,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `:ui-desktop` — Compose Desktop UI, sandbox/model editor и UI-тесты.
 - `:editor` и scene-preview — редактирование сцен и headless-превью.
 - `:asset-pipeline` — content manifest, PNG import, cache и OCPK writer/reader.
+- `:world-streaming-ocpk` — OCPK-адаптер стриминга ячеек и CLI demo (`:world-streaming-ocpk:run`).
 - `:audio-engine` / `:audio-openal` — фасад аудио и OpenAL backend с no-op fallback.
 - `:packaging` — переносимый Windows-архив race demo.
 - `:forza-telemetry` — Forza Data Out, запись сессий и офлайн-пресеты автомобиля.
@@ -160,7 +162,7 @@ OnCraft — детерминированное игровое ядро и игр
 # Новые жанровые фундаменты
 .\gradlew.bat :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
 .\gradlew.bat :behavior-tree:test :steering:test :turn-scheduler:test :card-core:test
-.\gradlew.bat :input-actions:test :world-streaming:test :ai-core:test :ai-openai:test
+.\gradlew.bat :input-actions:test :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 
 # Сеть и race
@@ -182,7 +184,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Ядро | `core`, `engine-core`, `i18n`, `event-model`/`event-engine`, `tick-model`, `formula` |
 | Домен | `*-model`, `*-engine` (ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat, world) |
 | Slices | `slices-core`, `slices-content`, `slices-registry`, `slices-domain`, `slices-player`, `slices-session`, `slices-root` |
-| Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions`, `world-streaming` |
+| Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions`, `world-streaming`, `world-streaming-ocpk` |
 | AI | `ai-core`, `ai-openai` |
 | Физика | `physics`, `physics-jolt`, `race-rules`, `destruction-core`, `destruction-jolt` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
@@ -212,6 +214,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/ECS-CORE.md](docs/ECS-CORE.md) — ECS.
 - [docs/ECS-SAVE.md](docs/ECS-SAVE.md) — versioned snapshot/restore для ECS.
 - [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) — координатор стриминга мира.
+- [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) — OCPK cell id/payload, source, бюджет и CLI demo.
 - [docs/DESTRUCTION.md](docs/DESTRUCTION.md) — damage core и Jolt breakable parts.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) — AI/navigation foundations.
 - [docs/TURN-SCHEDULER.md](docs/TURN-SCHEDULER.md), [docs/CARD-CORE.md](docs/CARD-CORE.md) — turn-based/card genres.
@@ -225,6 +228,6 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - Тонкая настройка Jolt (масса, CdA, руль, длинная трасса) отложена.
 - Сетевой режим — loopback, без prediction/reconciliation и auth.
 - AI-адаптеры не поставляют модель и не ходят в сеть из тестов.
-- `world-streaming` — детерминированный координатор; адаптер к OCPK/terrain и GPU-загрузке ещё впереди.
+- `world-streaming` — детерминированный координатор; `world-streaming-ocpk` читает OCPK-ячейки, но GPU-загрузка и renderer-интеграция ещё впереди.
 - Destruction — честный слой «детали отваливаются по урону» с deformation proxy; мешевой деформации/сварки пока нет.
 - GPU culling, skinning и motion vectors покрыты пробами, но кросс-адаптерные golden-гейты сознательно не используются.
