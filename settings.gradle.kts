@@ -54,6 +54,10 @@ include(":world-streaming-ocpk")
 // it is a persistence layer, not a replacement for GameSave v1 or the game clock.
 include(":world-db")
 
+// End-to-end pocket-world persistence: metadata, versioned ECS snapshots, cells and
+// a deterministic command journal over :world-db, plus a headless CLI demo.
+include(":pocket-worlds")
+
 // Deterministic 2D physics (float32, cross-machine stable).
 include(":physics")
 // Opt-in 3D physics backed by Jolt Physics (JNI). Additive; does not replace :physics.

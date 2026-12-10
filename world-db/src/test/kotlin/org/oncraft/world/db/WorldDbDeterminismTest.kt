@@ -8,6 +8,7 @@ class WorldDbDeterminismTest {
 
     private data class Snapshot(
         val worlds: List<PocketWorldMeta>,
+        val snapshots: List<WorldSnapshotRecord>,
         val cells: List<CellRecord>,
         val entities: List<EntityRecord>,
         val commands: List<CommandRecord>,
@@ -15,6 +16,7 @@ class WorldDbDeterminismTest {
 
     private fun snapshot(database: WorldDatabase): Snapshot = Snapshot(
         worlds = database.listWorlds(),
+        snapshots = database.listSnapshots("alpha"),
         cells = database.listCells("alpha"),
         entities = database.listEntities("alpha"),
         commands = database.listCommands("alpha"),
@@ -42,6 +44,11 @@ class WorldDbDeterminismTest {
                 CellRecord("alpha", 0L, 0L, 0, byteArrayOf(3), 12L),
                 CellRecord("alpha", 0L, 0L, 1, byteArrayOf(2), 13L),
             )
+            val snapshots = listOf(
+                WorldSnapshotRecord("alpha", 20L, "oncraft.ecs", """{"s":20}"""),
+                WorldSnapshotRecord("alpha", 0L, "oncraft.ecs", """{"s":0}"""),
+                WorldSnapshotRecord("alpha", 10L, "oncraft.ecs", """{"s":10}"""),
+            )
             val entities = listOf(
                 EntityRecord("alpha", 2, 0, """{"e":2}"""),
                 EntityRecord("alpha", 0, 4, """{"e":0}"""),
@@ -57,6 +64,8 @@ class WorldDbDeterminismTest {
             for (world in worlds.reversed()) second.createWorld(world)
             for (cell in cells) first.putCell(cell)
             for (cell in cells.reversed()) second.putCell(cell)
+            for (snapshot in snapshots) first.putSnapshot(snapshot)
+            for (snapshot in snapshots.reversed()) second.putSnapshot(snapshot)
             for (entity in entities) first.putEntity(entity)
             for (entity in entities.reversed()) second.putEntity(entity)
             for (command in commands) first.appendCommand(command)
@@ -75,6 +84,7 @@ class WorldDbDeterminismTest {
         val expected = run {
             WorldDatabase.open(path).use { database ->
                 database.createWorld(PocketWorldMeta("alpha", "Alpha", 1L, 0L))
+                database.putSnapshot(WorldSnapshotRecord("alpha", 1L, "oncraft.ecs", "{}"))
                 database.putCell(CellRecord("alpha", 1L, 2L, 0, byteArrayOf(1, 2), 3L))
                 database.putCell(CellRecord("alpha", -1L, 2L, 0, byteArrayOf(3, 4), 5L))
                 database.putEntity(EntityRecord("alpha", 1, 2, """{"v":1}"""))

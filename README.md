@@ -50,7 +50,7 @@ Targeted tests are preferred while developing:
 .\gradlew.bat :engine-core:test :ecs-core:test :ecs-save:test
 .\gradlew.bat :pathfinding:test :procgen:test :behavior-tree:test
 .\gradlew.bat :steering:test :turn-scheduler:test :card-core:test
-.\gradlew.bat :input-actions:test :lua-scripting:test :world-db:test
+.\gradlew.bat :input-actions:test :lua-scripting:test :world-db:test :pocket-worlds:test
 .\gradlew.bat :world-streaming:test :world-streaming-ocpk:test :ai-core:test :ai-openai:test
 .\gradlew.bat :destruction-core:test :destruction-jolt:test :physics-jolt:test
 .\gradlew.bat :destruction-demo:test :world-streaming-ocpk:test
@@ -122,6 +122,10 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   deterministic RNG/tick, per-call isolation, instruction budget, bounded logs
   and typed host snapshots. Scripts submit allowlisted commands; they never
   mutate engine state directly.
+- `world-db` / `pocket-worlds` - SQLite pocket-world persistence with versioned
+  schema, ordered cells/entities/commands and exact ECS snapshot restore through
+  `ecs-save`. Persistence only; simulation, replay and command log stay
+  authoritative.
 - `procgen` - deterministic SplitMix64 streams and stable string/fork seeding,
   Fisher-Yates shuffle/sampling, weighted tables with count ranges and a
   seeded dungeon generator (rectangle/round/L-shaped rooms, corridors, doors,
@@ -340,6 +344,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `ecs-core` | Deterministic entities, typed components, stable queries and deferred commands |
 | `ecs-save` | Versioned JSON snapshot/restore for ECS worlds with typed codecs |
 | `world-db` | SQLite pocket worlds: cells, ECS snapshots and caller-owned command journal |
+| `pocket-worlds` | World-db + ECS-save repository with exact restore and checksummed demo |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
 | `lua-scripting` | Sandboxed deterministic Lua, host snapshots and command allowlist |
@@ -598,6 +603,7 @@ Rust client remain separate processes.
 - [docs/WORLD-STREAMING-OCPK.md](docs/WORLD-STREAMING-OCPK.md) - OCPK cell adapter and CLI.
 - [docs/RENDER-STREAMING.md](docs/RENDER-STREAMING.md) - Rust cell streaming and GPU leases.
 - [docs/WORLD-DB.md](docs/WORLD-DB.md) - SQLite pocket-world persistence.
+- [docs/POCKET-WORLDS.md](docs/POCKET-WORLDS.md) - end-to-end pocket-world repository.
 - [docs/LUA-SCRIPTING.md](docs/LUA-SCRIPTING.md) - sandboxed Lua and command boundary.
 - [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) - glTF/GLB import and meshopt LOD.
 - [docs/KTX2.md](docs/KTX2.md) - KTX2 formats, upload and feature gating.

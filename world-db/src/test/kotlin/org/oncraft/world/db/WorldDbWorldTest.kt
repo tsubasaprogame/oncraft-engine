@@ -53,6 +53,22 @@ class WorldDbWorldTest {
         )
         assertEquals(
             WorldDbErrorCode.NOT_FOUND,
+            assertFailsWith<WorldDbException> { database.listSnapshots("missing") }.code,
+        )
+        assertEquals(
+            WorldDbErrorCode.NOT_FOUND,
+            assertFailsWith<WorldDbException> { database.latestSnapshot("missing") }.code,
+        )
+        assertEquals(
+            WorldDbErrorCode.NOT_FOUND,
+            assertFailsWith<WorldDbException> {
+                database.putSnapshot(
+                    WorldSnapshotRecord("missing", 0L, "oncraft.ecs", "{}"),
+                )
+            }.code,
+        )
+        assertEquals(
+            WorldDbErrorCode.NOT_FOUND,
             assertFailsWith<WorldDbException> { database.listEntities("missing") }.code,
         )
         assertEquals(
@@ -80,9 +96,10 @@ class WorldDbWorldTest {
     }
 
     @Test
-    fun `deleting a world cascades cells entities and commands`() = withDatabase("world-cascade") { database, _ ->
+    fun `deleting a world cascades snapshots cells entities and commands`() = withDatabase("world-cascade") { database, _ ->
         val world = PocketWorldMeta("alpha", "Alpha", 1L, 0L)
         database.createWorld(world)
+        database.putSnapshot(WorldSnapshotRecord("alpha", 0L, "oncraft.ecs", "{}"))
         database.putCell(CellRecord("alpha", 1L, 2L, 0, byteArrayOf(1, 2), 3L))
         database.putEntity(EntityRecord("alpha", 1, 2, "{}"))
         database.appendCommand(CommandRecord("alpha", 4L, 5L, byteArrayOf(6)))
@@ -93,6 +110,7 @@ class WorldDbWorldTest {
 
         // Recreating the same id shows that no child rows survived the cascade.
         database.createWorld(world)
+        assertEquals(emptyList(), database.listSnapshots("alpha"))
         assertEquals(emptyList(), database.listCells("alpha"))
         assertEquals(emptyList(), database.listEntities("alpha"))
         assertEquals(emptyList(), database.listCommands("alpha"))

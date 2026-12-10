@@ -22,6 +22,7 @@ import kotlin.concurrent.withLock
  * ### Ordering guarantees
  *
  * - [listWorlds] is ordered by world id.
+ * - [listSnapshots] is ordered by `tick`.
  * - [listCells] is ordered by `(cellX, cellZ, lod)`.
  * - [listEntities] is ordered by `(entityIndex, generation)`.
  * - [listCommands] is ordered by `(tick, sequence)`.
@@ -51,7 +52,7 @@ class WorldDatabase private constructor(
 
     companion object {
         /** Schema version written by this build. */
-        const val CURRENT_SCHEMA_VERSION: Int = 1
+        const val CURRENT_SCHEMA_VERSION: Int = 2
 
         private const val BUSY_TIMEOUT_MILLIS = 5_000
 
@@ -297,19 +298,7 @@ class WorldDatabase private constructor(
             if (worldExists(connection, world.id)) {
                 throw WorldDbException(WorldDbErrorCode.DUPLICATE, "World '${world.id}' already exists")
             }
-            connection.prepareStatement(
-                """
-                INSERT INTO pocket_worlds(id, name, seed, created_tick, metadata_json)
-                VALUES (?, ?, ?, ?, ?)
-                """.trimIndent(),
-            ).use { statement ->
-                statement.setString(1, world.id)
-                statement.setString(2, world.name)
-                statement.setLong(3, world.seed)
-                statement.setLong(4, world.createdTick)
-                statement.setString(5, world.metadataJson)
-                statement.executeUpdate()
-            }
+            insertWorld(connection, world)
             Unit
         }
     }
@@ -333,13 +322,147 @@ class WorldDatabase private constructor(
         }
     }
 
-    /** Deletes a world and cascades to its cells, entities and commands. Returns `false` if absent. */
+    /** Deletes a world and cascades to its snapshots, cells, entities and commands. Returns `false` if absent. */
     fun deleteWorld(id: String): Boolean {
         validateWorldId(id)
         return withOpen { connection ->
             connection.prepareStatement("DELETE FROM pocket_worlds WHERE id = ?").use { statement ->
                 statement.setString(1, id)
                 statement.executeUpdate() > 0
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Versioned world snapshots
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Inserts or replaces one versioned snapshot payload. The key is `(worldId, tick)`.
+     *
+     * A missing world fails with [WorldDbErrorCode.NOT_FOUND]. Re-saving the same tick replaces the
+     * previous `format` and `payload` atomically.
+     */
+    fun putSnapshot(snapshot: WorldSnapshotRecord) {
+        validateSnapshot(snapshot)
+        withOpen { connection ->
+            transaction(connection) {
+                requireWorld(connection, snapshot.worldId)
+                insertOrReplaceSnapshot(connection, snapshot)
+            }
+        }
+    }
+
+    /** Returns the snapshot at the exact `(worldId, tick)` key, or `null`. */
+    fun getSnapshot(worldId: String, tick: Long): WorldSnapshotRecord? {
+        validateWorldId(worldId)
+        validateTick(tick, "Snapshot tick")
+        return withOpen { connection -> selectSnapshot(connection, worldId, tick) }
+    }
+
+    /** All snapshots of [worldId], ordered by `tick` ascending. */
+    fun listSnapshots(worldId: String): List<WorldSnapshotRecord> {
+        validateWorldId(worldId)
+        return withOpen { connection ->
+            requireWorld(connection, worldId)
+            connection.prepareStatement(
+                """
+                SELECT world_id, tick, format, payload
+                FROM world_snapshots
+                WHERE world_id = ?
+                ORDER BY tick
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setString(1, worldId)
+                statement.executeQuery().use { rows ->
+                    buildList {
+                        while (rows.next()) add(readSnapshot(rows))
+                    }
+                }
+            }
+        }
+    }
+
+    /** The snapshot with the highest tick for [worldId], or `null` when none exists. */
+    fun latestSnapshot(worldId: String): WorldSnapshotRecord? {
+        validateWorldId(worldId)
+        return withOpen { connection ->
+            requireWorld(connection, worldId)
+            connection.prepareStatement(
+                """
+                SELECT world_id, tick, format, payload
+                FROM world_snapshots
+                WHERE world_id = ?
+                ORDER BY tick DESC
+                LIMIT 1
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setString(1, worldId)
+                statement.executeQuery().use { rows ->
+                    if (rows.next()) readSnapshot(rows) else null
+                }
+            }
+        }
+    }
+
+    /** Deletes one exact snapshot key. Returns `false` when the row is absent. */
+    fun deleteSnapshot(worldId: String, tick: Long): Boolean {
+        validateWorldId(worldId)
+        validateTick(tick, "Snapshot tick")
+        return withOpen { connection ->
+            requireWorld(connection, worldId)
+            connection.prepareStatement(
+                "DELETE FROM world_snapshots WHERE world_id = ? AND tick = ?",
+            ).use { statement ->
+                statement.setString(1, worldId)
+                statement.setLong(2, tick)
+                statement.executeUpdate() > 0
+            }
+        }
+    }
+
+    /**
+     * Creates a world and one snapshot in a single transaction.
+     *
+     * The snapshot must belong to [world]. A duplicate world, duplicate snapshot tick or any SQL
+     * failure rolls back the whole creation, so a failed call leaves no world row behind.
+     */
+    fun createWorldWithSnapshot(world: PocketWorldMeta, snapshot: WorldSnapshotRecord) {
+        createWorldWithSnapshots(world, listOf(snapshot))
+    }
+
+    /**
+     * Creates a world and several snapshots in a single transaction.
+     *
+     * Snapshots are applied in `tick` order. Every record must belong to [world] and ticks must be
+     * unique; duplicates surface as [WorldDbErrorCode.DUPLICATE] and roll back the world row too.
+     */
+    fun createWorldWithSnapshots(world: PocketWorldMeta, snapshots: List<WorldSnapshotRecord>) {
+        validateWorld(world)
+        for (snapshot in snapshots) {
+            validateSnapshot(snapshot)
+        }
+        withOpen { connection ->
+            transaction(connection) {
+                if (worldExists(connection, world.id)) {
+                    throw WorldDbException(
+                        WorldDbErrorCode.DUPLICATE,
+                        "World '${world.id}' already exists",
+                    )
+                }
+                for (snapshot in snapshots) {
+                    if (snapshot.worldId != world.id) {
+                        throw WorldDbException(
+                            WorldDbErrorCode.INVALID,
+                            "Snapshot ${snapshot.tick} belongs to world '${snapshot.worldId}', " +
+                                "not '${world.id}'",
+                        )
+                    }
+                }
+                insertWorld(connection, world)
+                for (snapshot in snapshots.sortedBy { it.tick }) {
+                    insertSnapshot(connection, snapshot)
+                }
             }
         }
     }
@@ -602,6 +725,75 @@ class WorldDatabase private constructor(
     // SQL helpers
     // ---------------------------------------------------------------------------------------------
 
+    private fun insertWorld(connection: Connection, world: PocketWorldMeta) {
+        connection.prepareStatement(
+            """
+            INSERT INTO pocket_worlds(id, name, seed, created_tick, metadata_json)
+            VALUES (?, ?, ?, ?, ?)
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setString(1, world.id)
+            statement.setString(2, world.name)
+            statement.setLong(3, world.seed)
+            statement.setLong(4, world.createdTick)
+            statement.setString(5, world.metadataJson)
+            statement.executeUpdate()
+        }
+    }
+
+    private fun insertOrReplaceSnapshot(connection: Connection, snapshot: WorldSnapshotRecord) {
+        connection.prepareStatement(
+            """
+            INSERT INTO world_snapshots(world_id, tick, format, payload)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(world_id, tick) DO UPDATE SET
+                format = excluded.format,
+                payload = excluded.payload
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setString(1, snapshot.worldId)
+            statement.setLong(2, snapshot.tick)
+            statement.setString(3, snapshot.format)
+            statement.setString(4, snapshot.payload)
+            statement.executeUpdate()
+        }
+    }
+
+    private fun insertSnapshot(connection: Connection, snapshot: WorldSnapshotRecord) {
+        connection.prepareStatement(
+            """
+            INSERT INTO world_snapshots(world_id, tick, format, payload)
+            VALUES (?, ?, ?, ?)
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setString(1, snapshot.worldId)
+            statement.setLong(2, snapshot.tick)
+            statement.setString(3, snapshot.format)
+            statement.setString(4, snapshot.payload)
+            statement.executeUpdate()
+        }
+    }
+
+    private fun selectSnapshot(
+        connection: Connection,
+        worldId: String,
+        tick: Long,
+    ): WorldSnapshotRecord? {
+        connection.prepareStatement(
+            """
+            SELECT world_id, tick, format, payload
+            FROM world_snapshots
+            WHERE world_id = ? AND tick = ?
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setString(1, worldId)
+            statement.setLong(2, tick)
+            statement.executeQuery().use { rows ->
+                return if (rows.next()) readSnapshot(rows) else null
+            }
+        }
+    }
+
     private fun insertOrReplaceCell(connection: Connection, cell: CellRecord) {
         connection.prepareStatement(
             """
@@ -724,6 +916,13 @@ class WorldDatabase private constructor(
         seed = rows.getLong("seed"),
         createdTick = rows.getLong("created_tick"),
         metadataJson = rows.getString("metadata_json"),
+    )
+
+    private fun readSnapshot(rows: ResultSet): WorldSnapshotRecord = WorldSnapshotRecord(
+        worldId = rows.getString("world_id"),
+        tick = rows.getLong("tick"),
+        format = rows.getString("format"),
+        payload = rows.getString("payload"),
     )
 
     private fun readCell(rows: ResultSet): CellRecord = CellRecord(
@@ -858,6 +1057,17 @@ class WorldDatabase private constructor(
         validateWorldId(command.worldId)
         if (command.tick < 0) invalid("Command tick must be non-negative: ${command.tick}")
         if (command.sequence < 0) invalid("Command sequence must be non-negative: ${command.sequence}")
+    }
+
+    private fun validateSnapshot(snapshot: WorldSnapshotRecord) {
+        validateWorldId(snapshot.worldId)
+        validateTick(snapshot.tick, "Snapshot tick")
+        if (snapshot.format.isBlank()) invalid("Snapshot format must not be blank")
+        if (snapshot.payload.isBlank()) invalid("Snapshot payload must not be blank")
+    }
+
+    private fun validateTick(tick: Long, label: String) {
+        if (tick < 0) invalid("$label must be non-negative: $tick")
     }
 
     private fun invalid(message: String): Nothing =
