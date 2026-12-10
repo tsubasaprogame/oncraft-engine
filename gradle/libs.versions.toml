@@ -11,6 +11,7 @@ lwjgl = "3.3.6"
 protobuf = "3.25.5"
 jolt = "8.0.0"
 snaploader = "1.2.0-stable"
+sqlite = "3.47.1.0"
 
 [libraries]
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
@@ -41,6 +42,7 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 jolt-jni = { module = "com.github.stephengold:jolt-jni-Windows64", version.ref = "jolt" }
 jolt-jni-native = { module = "com.github.stephengold:jolt-jni-Windows64", version.ref = "jolt" }
 snaploader = { module = "io.github.electrostat-lab:snaploader", version.ref = "snaploader" }
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
