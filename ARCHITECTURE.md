@@ -87,7 +87,7 @@ AppConfig.fromArgs
 4. повтор `commandId` не выполняет команду повторно;
 5. `SnapshotMapper` создаёт DTO текущего состояния;
 6. writer отправляет снапшоты клиентам;
-7. клиент интерполирует снапшоты, а OpenGL-вызовы выполняет только поток, владеющий GL-контекстом.
+7. клиенты интерполируют снапшоты; GL-вызовы выполняет только поток, владеющий GL-контекстом, а wgpu-вызовы — только поток, владеющий device/queue.
 
 Writer использует блокирующую очередь вместо периодического polling. Неожиданные transport errors логируются; корректное закрытие не выдаётся за сбой.
 
@@ -98,6 +98,7 @@ Writer использует блокирующую очередь вместо �
 | `:render-api` | `RenderSnapshot`, `RenderCommand`, `CommandAck`, `RenderProtocolError`, `RenderJson`, лимитированный reader |
 | `:render-bridge` | Headless-ядро, `GameLoop`, `CommandGate`, snapshot mapping и TCP server |
 | `:render-lwjgl` | Отдельный процесс: TCP client, interpolation, GLFW, OpenGL 3.3 и UI взаимодействия |
+| `render-client-rs` | Rust/wgpu-клиент `oncraft-native.exe`: окно, interpolation, PBR/CSM/terrain/skinning, GPU probes и render report |
 
 `RENDER_SCHEMA_VERSION = 1`. Несовместимая версия отклоняется с `INCOMPATIBLE_SCHEMA`. Закрытие соединения отображается клиентом как `DISCONNECTED`.
 
@@ -182,6 +183,16 @@ Writer использует блокирующую очередь вместо �
 
 Это не замена `GameSave`: доменные секции сохраняются через `:save-model`, а ECS-мир — отдельным контрактом.
 
+### 4.6 World streaming
+
+`:world-streaming` — детерминированный координатор загрузки мира:
+
+- `CellCoord` и `StreamingConfig` с load/retain rings, LOD bands, hysteresis и бюджетами;
+- prediction по скорости камеры, pin/unpin, retry и cancel stale-запросов;
+- `CellSource` — единственная граница с реальным IO/OCPK/terrain; поток загрузки принадлежит вызывающему коду;
+- события и stats стабильно упорядочены, wall clock/RNG/потоки внутри координатора отсутствуют;
+- реальная интеграция с OCPK/terrain/GPU пока не входит в модуль.
+
 ## 5. Сохранения и replay
 
 ### Обычный save
@@ -222,7 +233,8 @@ Autosave и обычный `GameSave` нельзя смешивать или в�
 ## 7. UI и тестируемость
 
 - `:ui-desktop` — Compose Desktop; доменные сессии доступны через контракты, а не через implementation casts.
-- `:render-lwjgl` — отдельный процесс и отдельный GL-контекст; Compose↔OpenGL interop не используется.
+- `:render-lwjgl` — отдельный процесс и отдельный GL-контекст; `render-client-rs` — отдельный wgpu-процесс. Compose↔GL/wgpu interop не используется.
+- `ui-web/` — браузерный HUD, который получает те же versioned render messages через loopback WebSocket/TCP relay.
 - `ui-desktop/src/test` содержит JVM, Compose/UI и навигационные тесты. Утверждение «UI не тестируется» устарело.
 - Для `render-api`, `render-bridge`, `render-lwjgl` включены JaCoCo gates: LINE ≥ 80%, BRANCH ≥ 75%.
 - GL-only `GlRenderer` и `LwjglMain` исключены из coverage, поэтому ручная визуальная приёмка остаётся необходимой.
@@ -235,5 +247,5 @@ Autosave и обычный `GameSave` нельзя смешивать или в�
 4. Не продвигать мир из render/UI-кадра; команды применяются на границе игрового цикла.
 5. Повторная доставка `commandId` не должна повторять эффект.
 6. Не использовать wall clock и глобальный `Random` там, где результат попадает в симуляцию или replay.
-7. Все GL-вызовы — только в GL-потоке, все AL-вызовы — только в audio-потоке.
+7. Все GL-вызовы — только в GL-потоке, все wgpu-вызовы — только в потоке, владеющем device/queue, все AL-вызовы — только в audio-потоке.
 8. После изменения сериализуемых data classes выполнить соответствующие тесты с `--rerun-tasks`.

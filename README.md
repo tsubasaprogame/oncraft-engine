@@ -26,6 +26,7 @@ OnCraft — детерминированное игровое ядро и игр
 - `turn-scheduler` — инициатива, раунды, фазы, action points, тайминги эффектов и event log.
 - `card-core` — зоны карт, seeded shuffle/draw/reshuffle, visibility и инвариант «карта в одной зоне».
 - `input-actions` — контексты ввода, приоритеты, dead zones, chords и tick-based buffering.
+- `world-streaming` — детерминированный координатор стриминга: ячейки/кольца, LOD и hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` для будущего OCPK/terrain IO.
 
 ### AI
 
@@ -147,7 +148,7 @@ OnCraft — детерминированное игровое ядро и игр
 # Новые жанровые фундаменты
 .\gradlew.bat :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
 .\gradlew.bat :behavior-tree:test :steering:test :turn-scheduler:test :card-core:test
-.\gradlew.bat :input-actions:test :ai-core:test :ai-openai:test
+.\gradlew.bat :input-actions:test :world-streaming:test :ai-core:test :ai-openai:test
 
 # Сеть и race
 .\gradlew.bat :net-mode:test :net-render-demo:test :race-rules:test :race-demo:test
@@ -168,7 +169,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 | Ядро | `core`, `engine-core`, `i18n`, `event-model`/`event-engine`, `tick-model`, `formula` |
 | Домен | `*-model`, `*-engine` (ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat, world) |
 | Slices | `slices-core`, `slices-content`, `slices-registry`, `slices-domain`, `slices-player`, `slices-session`, `slices-root` |
-| Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions` |
+| Жанровые фундаменты | `ecs-core`, `ecs-save`, `pathfinding`, `procgen`, `behavior-tree`, `steering`, `turn-scheduler`, `card-core`, `input-actions`, `world-streaming` |
 | AI | `ai-core`, `ai-openai` |
 | Физика | `physics`, `physics-jolt`, `race-rules` |
 | Рендер (JVM) | `render-api`, `render-protocol-v2`, `render-snapshot-client`, `render-bridge`, `render-lwjgl` |
@@ -197,6 +198,7 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - [docs/ENGINE-PLUGINS.md](docs/ENGINE-PLUGINS.md) — plugin v2 и typed services.
 - [docs/ECS-CORE.md](docs/ECS-CORE.md) — ECS.
 - [docs/ECS-SAVE.md](docs/ECS-SAVE.md) — versioned snapshot/restore для ECS.
+- [docs/WORLD-STREAMING.md](docs/WORLD-STREAMING.md) — координатор стриминга мира.
 - [docs/PATHFINDING.md](docs/PATHFINDING.md), [docs/PROCGEN.md](docs/PROCGEN.md), [docs/BEHAVIOR-TREE.md](docs/BEHAVIOR-TREE.md), [docs/STEERING.md](docs/STEERING.md) — AI/navigation foundations.
 - [docs/TURN-SCHEDULER.md](docs/TURN-SCHEDULER.md), [docs/CARD-CORE.md](docs/CARD-CORE.md) — turn-based/card genres.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) — AI runtime и адаптер.
@@ -209,5 +211,6 @@ GPU-пробы запускаются с `--ignored --nocapture`; они тре�
 - Тонкая настройка Jolt (масса, CdA, руль, длинная трасса) отложена.
 - Сетевой режим — loopback, без prediction/reconciliation и auth.
 - AI-адаптеры не поставляют модель и не ходят в сеть из тестов.
-- Destruction/deformation и world streaming находятся в разработке отдельными модулями; до их слияния движок не заявляет FlatOut/ATS-уровень.
+- `world-streaming` — детерминированный координатор; адаптер к OCPK/terrain и GPU-загрузке ещё впереди.
+- Destruction/deformation находится в разработке отдельным модулем; до его слияния движок не заявляет FlatOut/ATS-уровень.
 - GPU culling, skinning и motion vectors покрыты пробами, но кросс-адаптерные golden-гейты сознательно не используются.

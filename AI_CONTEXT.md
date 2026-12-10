@@ -55,7 +55,8 @@ RootSlices.bootstrap(args)
 
 - `:ecs-core` — generation-checked entities, typed components, stable queries, deferred commands, `EcsPlugin`.
 - `:ecs-save` — versioned JSON v1 snapshot/restore ECS с exact id/generation.
-- `:pathfinding`, `:procgen`, `:behavior-tree`, `:steering`, `:turn-scheduler`, `:card-core`, `:input-actions`, `:race-rules` — чистые детерминированные модули без UI/платформы.
+- `:pathfinding`, `:procgen`, `:behavior-tree`, `:steering`, `:turn-scheduler`, `:card-core`, `:input-actions`, `:world-streaming`, `:race-rules` — чистые детерминированные модули без UI/платформы.
+- `:world-streaming` — координатор ячеек/LOD/бюджетов; реальный OCPK/terrain IO подключается через `CellSource` позже.
 - `:ai-core` — provider-neutral runtime; `:ai-openai` — HTTP adapter. Модели/ключи не в репозитории, реальная сеть не в тестах.
 - В детерминированных путях запрещены wall clock, `Random.Default`/`kotlin.random`, hash-order и параллельные потоки.
 

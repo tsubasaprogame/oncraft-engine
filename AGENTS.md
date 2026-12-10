@@ -71,6 +71,7 @@ AppConfig.fromArgs
 | `:turn-scheduler` | Порядок ходов, раунды, фазы, action points, timed effects; без combat rules |
 | `:card-core` | Зоны карт, seeded shuffle/draw, visibility; без правил карт |
 | `:input-actions` | Абстрактный ввод, контексты, dead zones, buffering, chords; без платформенного polling |
+| `:world-streaming` | Ячейки/кольца, LOD/hysteresis, бюджеты, prediction, pinning, retry/cancel; без реального IO |
 | `:ai-core` | Provider-neutral AI runtime, conversations, tool calling, offline fallback; без HTTP/модели |
 | `:ai-openai` | OpenAI-compatible HTTP adapter; без ключей и реальной сети в тестах |
 | `:race-rules` | Countdown/laps/standings/waypoint AI; без Jolt и рендера |
@@ -179,7 +180,7 @@ UI использует контракт `FlightSession`: карта и сост
 # Жанровые фундаменты
 ./gradlew :ecs-core:test :ecs-save:test :pathfinding:test :procgen:test
 ./gradlew :behavior-tree:test :steering:test :turn-scheduler:test
-./gradlew :card-core:test :input-actions:test
+./gradlew :card-core:test :input-actions:test :world-streaming:test
 
 # AI
 ./gradlew :ai-core:test :ai-openai:test
