@@ -85,6 +85,45 @@ message RenderOrigin {
   double z = 3;
 }
 
+// World-space vector used by generic and skinned entities. The JSON shape is
+// the v1 `RenderVector3` object (`{"x":..,"y":..,"z":..}`).
+message RenderVector3 {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+// sRGB colour with channels in `0..1`, matching v1 `RenderColor`.
+message RenderColor {
+  float r = 1;
+  float g = 2;
+  float b = 3;
+  float a = 4;
+}
+
+// Primitive used by the GPU-skinning channel. BAR stays value 0 because it is
+// the historical default. The enum is nested in no scope because no other
+// message declares BAR/CAPSULE.
+enum RenderSkinnedMeshKind {
+  BAR = 0;
+  CAPSULE = 1;
+}
+
+// One GPU-skinned entity. `palette` is flat column-major 4x4 data: exactly 16
+// doubles per bone, 1..=128 bones. Positions are world metres and rotation is
+// Euler YXZ radians, identical to the v1 JSON contract.
+message RenderSkinnedEntity {
+  string id = 1;
+  RenderSkinnedMeshKind mesh = 2;
+  RenderVector3 position = 3;
+  RenderVector3 rotation = 4;
+  RenderVector3 scale = 5;
+  RenderColor base_color = 6;
+  float metallic = 7;
+  float roughness = 8;
+  repeated double palette = 9;
+}
+
 message RenderModuleState {
   int32 slot_index = 1;
   string module_id = 2;
@@ -327,8 +366,11 @@ message RenderSnapshot {
   // v1 value stays absent rather than becoming 0.0 on the wire.
   RenderOrigin render_origin = 100;
   optional double space_unit = 101;
+  // Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+  // absent channel re-encodes exactly like older v2 payloads.
+  repeated RenderSkinnedEntity skinned_entities = 102;
 
-  reserved 102 to 199; // v2 minor additions
+  reserved 103 to 199; // v2 minor additions
   reserved 200 to 299; // v3
 }
 

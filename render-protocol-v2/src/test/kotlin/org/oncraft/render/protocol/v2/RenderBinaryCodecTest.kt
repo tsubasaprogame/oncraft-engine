@@ -8,6 +8,7 @@ import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderJson
 import org.oncraft.render.api.RenderOrigin
 import org.oncraft.render.api.RenderProtocolError
+import org.oncraft.render.api.RenderSkinnedMeshKind
 import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.render.api.RenderSnapshotDelta
 import org.oncraft.render.api.RenderShipDelta
@@ -34,6 +35,9 @@ class RenderBinaryCodecTest {
 
     private fun snapshot(): RenderSnapshot =
         assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture("snapshot-v1.json")))
+
+    private fun skinnedSnapshot(): RenderSnapshot =
+        assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture("skinned-snapshot-v1.json")))
 
     private fun roundTrip(snapshot: RenderSnapshot): RenderSnapshot {
         val frame = RenderBinaryFrame.encode(RenderBinaryCodec.snapshotEnvelope(snapshot).toByteArray())
@@ -292,6 +296,85 @@ class RenderBinaryCodecTest {
         assertEquals(200, decoded.ships.single().maxHullHp)
         assertEquals(RenderOrigin(1024.0, -512.0, 0.125), decoded.renderOrigin)
         assertEquals(1000.0, decoded.spaceUnit)
+    }
+
+    @Test
+    fun `skinned bar and capsule entities round trip through binary v2`() {
+        val original = skinnedSnapshot()
+
+        val decoded = roundTrip(original)
+
+        assertEquals(original.skinnedEntities, decoded.skinnedEntities)
+        assertEquals(
+            listOf(RenderSkinnedMeshKind.BAR, RenderSkinnedMeshKind.CAPSULE),
+            decoded.skinnedEntities.map { it.mesh },
+        )
+        val capsule = decoded.skinnedEntities[1]
+        assertEquals("skinned-capsule", capsule.id)
+        assertEquals(32, capsule.palette.size)
+        assertEquals(2, capsule.palette.size / 16)
+        assertEquals(-0.4, capsule.rotation.y)
+        assertEquals(0.35f, capsule.metallic)
+        assertEquals(0.25f, capsule.roughness)
+        assertEquals(0.5, capsule.palette[29])
+    }
+
+    @Test
+    fun `empty skinned channel leaves the old v2 payload byte-identical`() {
+        // The committed golden frame predates the skinned channel, so encoding
+        // the same snapshot again must not gain any bytes.
+        val original = snapshot().copy(
+            renderOrigin = RenderOrigin(1024.0, -512.0, 0.125),
+            spaceUnit = 1000.0,
+        )
+        assertTrue(original.skinnedEntities.isEmpty(), "fixture must not carry skinned entities")
+        val frame = RenderBinaryFrame.encode(RenderBinaryCodec.snapshotEnvelope(original).toByteArray())
+
+        assertEquals(
+            Files.readAllBytes(fixtures.resolve("envelope-v2.bin")).toList(),
+            frame.toList(),
+        )
+
+        // An old binary payload without the field decodes as an empty channel.
+        val old = assertIs<RenderSnapshot>(
+            RenderBinaryCodec.decodeServerMessage(
+                RenderBinaryCodec.decodeEnvelopeFrame(
+                    Files.readAllBytes(fixtures.resolve("envelope-v2.bin")),
+                ),
+            ),
+        )
+        assertTrue(old.skinnedEntities.isEmpty())
+    }
+
+    @Test
+    fun `skinned cross-language fixture is deterministic`() {
+        val original = skinnedSnapshot()
+        val envelope = RenderBinaryCodec.snapshotEnvelope(original)
+        val frame = RenderBinaryFrame.encode(envelope.toByteArray())
+        val canonicalJson = RenderBinaryCodec.canonicalEnvelopeJson(envelope) + "\n"
+
+        val binPath = fixtures.resolve("skinned-envelope-v2.bin")
+        val jsonPath = fixtures.resolve("skinned-envelope-v2.json")
+        if (System.getProperty("oncraft.writeFixtures") == "true") {
+            Files.write(binPath, frame)
+            Files.writeString(jsonPath, canonicalJson)
+        }
+
+        assertTrue(Files.exists(binPath), "missing $binPath; run with -Doncraft.writeFixtures=true")
+        assertTrue(Files.exists(jsonPath), "missing $jsonPath; run with -Doncraft.writeFixtures=true")
+        assertEquals(frame.toList(), Files.readAllBytes(binPath).toList())
+        assertEquals(canonicalJson, Files.readString(jsonPath).replace("\r\n", "\n"))
+
+        val decoded = assertIs<RenderSnapshot>(
+            RenderBinaryCodec.decodeServerMessage(
+                RenderBinaryCodec.decodeEnvelopeFrame(Files.readAllBytes(binPath)),
+            ),
+        )
+        assertEquals(original.skinnedEntities, decoded.skinnedEntities)
+        assertEquals(
+            listOf(RenderSkinnedMeshKind.BAR, RenderSkinnedMeshKind.CAPSULE),
+            decoded.skinnedEntities.map { it.mesh },
+        )
     }
 
     @Test

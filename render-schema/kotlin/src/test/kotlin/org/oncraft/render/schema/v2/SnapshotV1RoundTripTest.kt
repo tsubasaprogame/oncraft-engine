@@ -17,14 +17,14 @@ import kotlin.test.assertTrue
  */
 class SnapshotV1RoundTripTest {
 
-    private fun fixture(): String {
+    private fun fixture(name: String = "snapshot-v1.json"): String {
         var dir: Path? = Path.of("").toAbsolutePath()
         while (dir != null) {
-            val candidate = dir.resolve("render-client-rs/fixtures/snapshot-v1.json")
+            val candidate = dir.resolve("render-client-rs/fixtures/$name")
             if (Files.exists(candidate)) return Files.readString(candidate)
             dir = dir.parent
         }
-        error("snapshot-v1.json not found; run from the repository")
+        error("$name not found; run from the repository")
     }
 
     @Test
@@ -120,6 +120,37 @@ class SnapshotV1RoundTripTest {
             reparsed.interaction.player.reputationMap,
         )
         assertEquals(RenderMessageType.SNAPSHOT, reparsed.type)
+    }
+
+    @Test
+    fun `skinned bar and capsule parse with generated types`() {
+        val snapshot = RenderSnapshot.newBuilder()
+            .also { JsonFormat.parser().ignoringUnknownFields().merge(fixture("skinned-snapshot-v1.json"), it) }
+            .build()
+
+        assertEquals(2, snapshot.skinnedEntitiesCount)
+        val bar = snapshot.getSkinnedEntities(0)
+        assertEquals("skinned-bar", bar.id)
+        assertEquals(RenderSkinnedMeshKind.BAR, bar.mesh)
+        assertEquals(32, bar.paletteCount)
+        assertEquals(0.25, bar.rotation.y)
+        assertEquals(0.15f, bar.metallic)
+
+        val capsule = snapshot.getSkinnedEntities(1)
+        assertEquals("skinned-capsule", capsule.id)
+        assertEquals(RenderSkinnedMeshKind.CAPSULE, capsule.mesh)
+        assertEquals(32, capsule.paletteCount)
+        assertEquals(0.5, capsule.paletteList[29])
+        assertEquals(0.35f, capsule.metallic)
+        assertEquals(0.25f, capsule.roughness)
+        assertEquals(0.15f, capsule.baseColor.r)
+        assertEquals(1.0f, capsule.baseColor.a)
+
+        val printed = JsonFormat.printer().print(snapshot)
+        val reparsed = RenderSnapshot.newBuilder()
+            .also { JsonFormat.parser().ignoringUnknownFields().merge(printed, it) }
+            .build()
+        assertEquals(snapshot.skinnedEntitiesList, reparsed.skinnedEntitiesList)
     }
 
     @Test

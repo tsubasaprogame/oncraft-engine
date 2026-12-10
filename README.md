@@ -49,7 +49,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Terrain | 16 km world, LOD chunks, splat textures, normal maps, self-shadowing, fog |
 | Vegetation | Alpha-card grass, 4 natural variants, density, cell cache, LOD, CSM |
 | Culling / LOD | Deterministic CPU frustum culling for vegetation, PBR instances and ships; distance LOD bands, per-pass stats, near shadow-caster retention |
-| Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, PBR direct light, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 channel with an animated two-bone `BAR` demo |
+| Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, PBR direct light, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 + binary v2 channel with two-bone `BAR`/`CAPSULE` meshes and an animated `BAR` demo |
 | Water | Depth-aware refraction/foam, SSR/reflection, graded LOD rings |
 | Sky | Atmosphere, aerial perspective/fog, star field, clouds |
 | Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR |
@@ -98,9 +98,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   canonical field/channel/key order, finite-number validation and round-trip
   fixtures. Jackson stays out of `animation-core`.
 - Pure Kotlin/JVM; no wall clock, RNG, GPU or native dependencies. The renderer
-  consumes an additive `RenderSkinnedEntity` JSON v1 channel (currently one
-  two-bone `BAR` mesh); binary v2 does not carry the field yet. Morph targets, IK
-  and blend trees are follow-up work.
+  consumes an additive `RenderSkinnedEntity` channel in JSON v1 and binary v2
+  (two-bone `BAR`/`CAPSULE` procedural meshes). Morph targets, IK and blend trees
+  are follow-up work.
 - See [`docs/ANIMATION.md`](docs/ANIMATION.md) for conventions and limits.
 
 ### Assets
@@ -136,8 +136,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - **Schema v2 (opt-in binary)** - protobuf `RenderEnvelope` in
   `"OC2\0" + u32 big-endian length` frames, 8 MiB limit. Supports snapshots,
   deltas, commands, acks, errors and a client hello; preserves `renderOrigin` and
-  `spaceUnit`. `skinnedEntities` is JSON v1 only and is not encoded by binary v2
-  yet.
+  `spaceUnit`. `skinnedEntities` is carried in both JSON v1 and binary v2.
 - Kotlin bridge modes: `json` (default), `binary`, `dual` (starts JSON, switches
   a connection after its first binary frame).
 - Rust client modes: `json`, `binary`, `auto`; JSON remains the default.
@@ -173,6 +172,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | `render-api`, `render-bridge`, `render-protocol-v2` | Versioned render contract, TCP bridge and opt-in binary transport |
 | `net-protocol` | Versioned transport-agnostic network envelopes and deterministic loopback session |
 | `render-client-rs` | Rust + wgpu render client, OCPK asset reader, scene preview and GPU probes |
+| `render-client-rs/crates/render-report` | Deterministic headless acceptance report and same-adapter golden frames |
 | `render-client-rs/crates/render-assets` | GPU residency, leases and pack-swap retirement over OCPK assets |
 | `audio-engine` | Audio facade and no-op fallback |
 
@@ -192,7 +192,7 @@ uses JSON Lines (entities, camera and skinned entities are not yet part of binar
 v2). It requires the Jolt native library, currently Windows x86-64.
 
 The opt-in GPU-skinning slice adds one animated two-bone `BAR` near the start,
-fed through the additive `RenderSkinnedEntity` JSON v1 channel:
+fed through the additive `RenderSkinnedEntity` channel (JSON v1 and binary v2):
 
 ```powershell
 .\play-skinned.bat
@@ -301,6 +301,24 @@ cargo test --manifest-path render-client-rs/Cargo.toml -p oncraft-wgpu-renderer 
 [`render-client-rs/ACCEPTANCE.md`](render-client-rs/ACCEPTANCE.md) for scene
 coverage and [`render-schema/README.md`](render-schema/README.md) for the wire
 contract.
+
+### Render report and golden frames
+
+`oncraft-render-report` renders the acceptance scenes headlessly and emits a
+deterministic JSON report with CPU submit and GPU p50/p95 timings, draw/instance
+counts and budget checks:
+
+```powershell
+cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-render-report -- `
+  --scene all --frames 120 --warmup 20 --width 1280 --height 720 --out report.json
+```
+
+Optional `--golden-dir` writes one PNG per scene plus a `golden.json` SHA-256
+manifest. `--check-golden` compares digests only on the same backend/adapter and
+otherwise reports `skipped`; cross-adapter pixel equality is intentionally not a
+CI gate. See
+[`render-client-rs/crates/render-report/README.md`](render-client-rs/crates/render-report/README.md)
+for the schema, exit codes and limitations.
 
 ### Public export
 

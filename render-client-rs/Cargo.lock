@@ -1536,6 +1536,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oncraft-render-report"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "oncraft-client-core",
+ "oncraft-wgpu-renderer",
+ "png",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oncraft-scene-preview"
 version = "0.1.0"
 dependencies = [

@@ -1242,6 +1242,160 @@ impl<'de> serde::Deserialize<'de> for RenderClientHello {
         deserializer.deserialize_struct("oncraft.render.v2.RenderClientHello", FIELDS, GeneratedVisitor)
     }
 }
+impl serde::Serialize for RenderColor {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if self.r != 0. {
+            len += 1;
+        }
+        if self.g != 0. {
+            len += 1;
+        }
+        if self.b != 0. {
+            len += 1;
+        }
+        if self.a != 0. {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderColor", len)?;
+        if self.r != 0. {
+            struct_ser.serialize_field("r", &self.r)?;
+        }
+        if self.g != 0. {
+            struct_ser.serialize_field("g", &self.g)?;
+        }
+        if self.b != 0. {
+            struct_ser.serialize_field("b", &self.b)?;
+        }
+        if self.a != 0. {
+            struct_ser.serialize_field("a", &self.a)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderColor {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "r",
+            "g",
+            "b",
+            "a",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            R,
+            G,
+            B,
+            A,
+            __SkipField__,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "r" => Ok(GeneratedField::R),
+                            "g" => Ok(GeneratedField::G),
+                            "b" => Ok(GeneratedField::B),
+                            "a" => Ok(GeneratedField::A),
+                            _ => Ok(GeneratedField::__SkipField__),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = RenderColor;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct oncraft.render.v2.RenderColor")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<RenderColor, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut r__ = None;
+                let mut g__ = None;
+                let mut b__ = None;
+                let mut a__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::R => {
+                            if r__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("r"));
+                            }
+                            r__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::G => {
+                            if g__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("g"));
+                            }
+                            g__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::B => {
+                            if b__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("b"));
+                            }
+                            b__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::A => {
+                            if a__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("a"));
+                            }
+                            a__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::__SkipField__ => {
+                            let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RenderColor {
+                    r: r__.unwrap_or_default(),
+                    g: g__.unwrap_or_default(),
+                    b: b__.unwrap_or_default(),
+                    a: a__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("oncraft.render.v2.RenderColor", FIELDS, GeneratedVisitor)
+    }
+}
 impl serde::Serialize for RenderCombat {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -5559,6 +5713,318 @@ impl<'de> serde::Deserialize<'de> for RenderShot {
         deserializer.deserialize_struct("oncraft.render.v2.RenderShot", FIELDS, GeneratedVisitor)
     }
 }
+impl serde::Serialize for RenderSkinnedEntity {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if !self.id.is_empty() {
+            len += 1;
+        }
+        if self.mesh != 0 {
+            len += 1;
+        }
+        if self.position.is_some() {
+            len += 1;
+        }
+        if self.rotation.is_some() {
+            len += 1;
+        }
+        if self.scale.is_some() {
+            len += 1;
+        }
+        if self.base_color.is_some() {
+            len += 1;
+        }
+        if self.metallic != 0. {
+            len += 1;
+        }
+        if self.roughness != 0. {
+            len += 1;
+        }
+        if !self.palette.is_empty() {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderSkinnedEntity", len)?;
+        if !self.id.is_empty() {
+            struct_ser.serialize_field("id", &self.id)?;
+        }
+        if self.mesh != 0 {
+            let v = RenderSkinnedMeshKind::try_from(self.mesh)
+                .map_err(|_| serde::ser::Error::custom(format!("Invalid variant {}", self.mesh)))?;
+            struct_ser.serialize_field("mesh", &v)?;
+        }
+        if let Some(v) = self.position.as_ref() {
+            struct_ser.serialize_field("position", v)?;
+        }
+        if let Some(v) = self.rotation.as_ref() {
+            struct_ser.serialize_field("rotation", v)?;
+        }
+        if let Some(v) = self.scale.as_ref() {
+            struct_ser.serialize_field("scale", v)?;
+        }
+        if let Some(v) = self.base_color.as_ref() {
+            struct_ser.serialize_field("baseColor", v)?;
+        }
+        if self.metallic != 0. {
+            struct_ser.serialize_field("metallic", &self.metallic)?;
+        }
+        if self.roughness != 0. {
+            struct_ser.serialize_field("roughness", &self.roughness)?;
+        }
+        if !self.palette.is_empty() {
+            struct_ser.serialize_field("palette", &self.palette)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderSkinnedEntity {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "id",
+            "mesh",
+            "position",
+            "rotation",
+            "scale",
+            "base_color",
+            "baseColor",
+            "metallic",
+            "roughness",
+            "palette",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            Id,
+            Mesh,
+            Position,
+            Rotation,
+            Scale,
+            BaseColor,
+            Metallic,
+            Roughness,
+            Palette,
+            __SkipField__,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "id" => Ok(GeneratedField::Id),
+                            "mesh" => Ok(GeneratedField::Mesh),
+                            "position" => Ok(GeneratedField::Position),
+                            "rotation" => Ok(GeneratedField::Rotation),
+                            "scale" => Ok(GeneratedField::Scale),
+                            "baseColor" | "base_color" => Ok(GeneratedField::BaseColor),
+                            "metallic" => Ok(GeneratedField::Metallic),
+                            "roughness" => Ok(GeneratedField::Roughness),
+                            "palette" => Ok(GeneratedField::Palette),
+                            _ => Ok(GeneratedField::__SkipField__),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = RenderSkinnedEntity;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct oncraft.render.v2.RenderSkinnedEntity")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<RenderSkinnedEntity, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut id__ = None;
+                let mut mesh__ = None;
+                let mut position__ = None;
+                let mut rotation__ = None;
+                let mut scale__ = None;
+                let mut base_color__ = None;
+                let mut metallic__ = None;
+                let mut roughness__ = None;
+                let mut palette__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::Id => {
+                            if id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("id"));
+                            }
+                            id__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::Mesh => {
+                            if mesh__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("mesh"));
+                            }
+                            mesh__ = Some(map_.next_value::<RenderSkinnedMeshKind>()? as i32);
+                        }
+                        GeneratedField::Position => {
+                            if position__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("position"));
+                            }
+                            position__ = map_.next_value()?;
+                        }
+                        GeneratedField::Rotation => {
+                            if rotation__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("rotation"));
+                            }
+                            rotation__ = map_.next_value()?;
+                        }
+                        GeneratedField::Scale => {
+                            if scale__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("scale"));
+                            }
+                            scale__ = map_.next_value()?;
+                        }
+                        GeneratedField::BaseColor => {
+                            if base_color__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("baseColor"));
+                            }
+                            base_color__ = map_.next_value()?;
+                        }
+                        GeneratedField::Metallic => {
+                            if metallic__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("metallic"));
+                            }
+                            metallic__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::Roughness => {
+                            if roughness__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("roughness"));
+                            }
+                            roughness__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::Palette => {
+                            if palette__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("palette"));
+                            }
+                            palette__ = 
+                                Some(map_.next_value::<Vec<::pbjson::private::NumberDeserialize<_>>>()?
+                                    .into_iter().map(|x| x.0).collect())
+                            ;
+                        }
+                        GeneratedField::__SkipField__ => {
+                            let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RenderSkinnedEntity {
+                    id: id__.unwrap_or_default(),
+                    mesh: mesh__.unwrap_or_default(),
+                    position: position__,
+                    rotation: rotation__,
+                    scale: scale__,
+                    base_color: base_color__,
+                    metallic: metallic__.unwrap_or_default(),
+                    roughness: roughness__.unwrap_or_default(),
+                    palette: palette__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("oncraft.render.v2.RenderSkinnedEntity", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for RenderSkinnedMeshKind {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let variant = match self {
+            Self::Bar => "BAR",
+            Self::Capsule => "CAPSULE",
+        };
+        serializer.serialize_str(variant)
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderSkinnedMeshKind {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "BAR",
+            "CAPSULE",
+        ];
+
+        struct GeneratedVisitor;
+
+        impl serde::de::Visitor<'_> for GeneratedVisitor {
+            type Value = RenderSkinnedMeshKind;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(formatter, "expected one of: {:?}", &FIELDS)
+            }
+
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                i32::try_from(v)
+                    .ok()
+                    .and_then(|x| x.try_into().ok())
+                    .ok_or_else(|| {
+                        serde::de::Error::invalid_value(serde::de::Unexpected::Signed(v), &self)
+                    })
+            }
+
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                i32::try_from(v)
+                    .ok()
+                    .and_then(|x| x.try_into().ok())
+                    .ok_or_else(|| {
+                        serde::de::Error::invalid_value(serde::de::Unexpected::Unsigned(v), &self)
+                    })
+            }
+
+            fn visit_str<E>(self, value: &str) -> std::result::Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                match value {
+                    "BAR" => Ok(RenderSkinnedMeshKind::Bar),
+                    "CAPSULE" => Ok(RenderSkinnedMeshKind::Capsule),
+                    _ => Err(serde::de::Error::unknown_variant(value, FIELDS)),
+                }
+            }
+        }
+        deserializer.deserialize_any(GeneratedVisitor)
+    }
+}
 impl serde::Serialize for RenderSnapshot {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -5610,6 +6076,9 @@ impl serde::Serialize for RenderSnapshot {
             len += 1;
         }
         if self.space_unit.is_some() {
+            len += 1;
+        }
+        if !self.skinned_entities.is_empty() {
             len += 1;
         }
         let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderSnapshot", len)?;
@@ -5666,6 +6135,9 @@ impl serde::Serialize for RenderSnapshot {
         if let Some(v) = self.space_unit.as_ref() {
             struct_ser.serialize_field("spaceUnit", v)?;
         }
+        if !self.skinned_entities.is_empty() {
+            struct_ser.serialize_field("skinnedEntities", &self.skinned_entities)?;
+        }
         struct_ser.end()
     }
 }
@@ -5697,6 +6169,8 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
             "renderOrigin",
             "space_unit",
             "spaceUnit",
+            "skinned_entities",
+            "skinnedEntities",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -5716,6 +6190,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
             Type,
             RenderOrigin,
             SpaceUnit,
+            SkinnedEntities,
             __SkipField__,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
@@ -5753,6 +6228,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                             "type" => Ok(GeneratedField::Type),
                             "renderOrigin" | "render_origin" => Ok(GeneratedField::RenderOrigin),
                             "spaceUnit" | "space_unit" => Ok(GeneratedField::SpaceUnit),
+                            "skinnedEntities" | "skinned_entities" => Ok(GeneratedField::SkinnedEntities),
                             _ => Ok(GeneratedField::__SkipField__),
                         }
                     }
@@ -5787,6 +6263,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                 let mut r#type__ = None;
                 let mut render_origin__ = None;
                 let mut space_unit__ = None;
+                let mut skinned_entities__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::SchemaVersion => {
@@ -5887,6 +6364,12 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                                 map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
                             ;
                         }
+                        GeneratedField::SkinnedEntities => {
+                            if skinned_entities__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("skinnedEntities"));
+                            }
+                            skinned_entities__ = Some(map_.next_value()?);
+                        }
                         GeneratedField::__SkipField__ => {
                             let _ = map_.next_value::<serde::de::IgnoredAny>()?;
                         }
@@ -5908,6 +6391,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                     r#type: r#type__,
                     render_origin: render_origin__,
                     space_unit: space_unit__,
+                    skinned_entities: skinned_entities__.unwrap_or_default(),
                 })
             }
         }
@@ -6365,6 +6849,141 @@ impl<'de> serde::Deserialize<'de> for RenderStar {
             }
         }
         deserializer.deserialize_struct("oncraft.render.v2.RenderStar", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for RenderVector3 {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if self.x != 0. {
+            len += 1;
+        }
+        if self.y != 0. {
+            len += 1;
+        }
+        if self.z != 0. {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderVector3", len)?;
+        if self.x != 0. {
+            struct_ser.serialize_field("x", &self.x)?;
+        }
+        if self.y != 0. {
+            struct_ser.serialize_field("y", &self.y)?;
+        }
+        if self.z != 0. {
+            struct_ser.serialize_field("z", &self.z)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderVector3 {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "x",
+            "y",
+            "z",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            X,
+            Y,
+            Z,
+            __SkipField__,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "x" => Ok(GeneratedField::X),
+                            "y" => Ok(GeneratedField::Y),
+                            "z" => Ok(GeneratedField::Z),
+                            _ => Ok(GeneratedField::__SkipField__),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = RenderVector3;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct oncraft.render.v2.RenderVector3")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<RenderVector3, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut x__ = None;
+                let mut y__ = None;
+                let mut z__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::X => {
+                            if x__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("x"));
+                            }
+                            x__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::Y => {
+                            if y__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("y"));
+                            }
+                            y__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::Z => {
+                            if z__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("z"));
+                            }
+                            z__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::__SkipField__ => {
+                            let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RenderVector3 {
+                    x: x__.unwrap_or_default(),
+                    y: y__.unwrap_or_default(),
+                    z: z__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("oncraft.render.v2.RenderVector3", FIELDS, GeneratedVisitor)
     }
 }
 impl serde::Serialize for RenderWeapon {

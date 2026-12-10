@@ -23,6 +23,7 @@ private static final long serialVersionUID = 0L;
     bodies_ = java.util.Collections.emptyList();
     jumpPoints_ = java.util.Collections.emptyList();
     type_ = 0;
+    skinnedEntities_ = java.util.Collections.emptyList();
   }
 
   @java.lang.Override
@@ -463,6 +464,72 @@ private static final long serialVersionUID = 0L;
     return spaceUnit_;
   }
 
+  public static final int SKINNED_ENTITIES_FIELD_NUMBER = 102;
+  @SuppressWarnings("serial")
+  private java.util.List<org.oncraft.render.schema.v2.RenderSkinnedEntity> skinnedEntities_;
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  @java.lang.Override
+  public java.util.List<org.oncraft.render.schema.v2.RenderSkinnedEntity> getSkinnedEntitiesList() {
+    return skinnedEntities_;
+  }
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  @java.lang.Override
+  public java.util.List<? extends org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder> 
+      getSkinnedEntitiesOrBuilderList() {
+    return skinnedEntities_;
+  }
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  @java.lang.Override
+  public int getSkinnedEntitiesCount() {
+    return skinnedEntities_.size();
+  }
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderSkinnedEntity getSkinnedEntities(int index) {
+    return skinnedEntities_.get(index);
+  }
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder getSkinnedEntitiesOrBuilder(
+      int index) {
+    return skinnedEntities_.get(index);
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -521,6 +588,9 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000040) != 0)) {
       output.writeDouble(101, spaceUnit_);
+    }
+    for (int i = 0; i < skinnedEntities_.size(); i++) {
+      output.writeMessage(102, skinnedEntities_.get(i));
     }
     getUnknownFields().writeTo(output);
   }
@@ -590,6 +660,10 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeDoubleSize(101, spaceUnit_);
     }
+    for (int i = 0; i < skinnedEntities_.size(); i++) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(102, skinnedEntities_.get(i));
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -655,6 +729,8 @@ private static final long serialVersionUID = 0L;
           != java.lang.Double.doubleToLongBits(
               other.getSpaceUnit())) return false;
     }
+    if (!getSkinnedEntitiesList()
+        .equals(other.getSkinnedEntitiesList())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -718,6 +794,10 @@ private static final long serialVersionUID = 0L;
       hash = (37 * hash) + SPACE_UNIT_FIELD_NUMBER;
       hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
           java.lang.Double.doubleToLongBits(getSpaceUnit()));
+    }
+    if (getSkinnedEntitiesCount() > 0) {
+      hash = (37 * hash) + SKINNED_ENTITIES_FIELD_NUMBER;
+      hash = (53 * hash) + getSkinnedEntitiesList().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -857,6 +937,7 @@ private static final long serialVersionUID = 0L;
         getJumpPointsFieldBuilder();
         getStarFieldBuilder();
         getRenderOriginFieldBuilder();
+        getSkinnedEntitiesFieldBuilder();
       }
     }
     @java.lang.Override
@@ -916,6 +997,13 @@ private static final long serialVersionUID = 0L;
         renderOriginBuilder_ = null;
       }
       spaceUnit_ = 0D;
+      if (skinnedEntitiesBuilder_ == null) {
+        skinnedEntities_ = java.util.Collections.emptyList();
+      } else {
+        skinnedEntities_ = null;
+        skinnedEntitiesBuilder_.clear();
+      }
+      bitField0_ = (bitField0_ & ~0x00008000);
       return this;
     }
 
@@ -975,6 +1063,15 @@ private static final long serialVersionUID = 0L;
         result.jumpPoints_ = jumpPoints_;
       } else {
         result.jumpPoints_ = jumpPointsBuilder_.build();
+      }
+      if (skinnedEntitiesBuilder_ == null) {
+        if (((bitField0_ & 0x00008000) != 0)) {
+          skinnedEntities_ = java.util.Collections.unmodifiableList(skinnedEntities_);
+          bitField0_ = (bitField0_ & ~0x00008000);
+        }
+        result.skinnedEntities_ = skinnedEntities_;
+      } else {
+        result.skinnedEntities_ = skinnedEntitiesBuilder_.build();
       }
     }
 
@@ -1197,6 +1294,32 @@ private static final long serialVersionUID = 0L;
       if (other.hasSpaceUnit()) {
         setSpaceUnit(other.getSpaceUnit());
       }
+      if (skinnedEntitiesBuilder_ == null) {
+        if (!other.skinnedEntities_.isEmpty()) {
+          if (skinnedEntities_.isEmpty()) {
+            skinnedEntities_ = other.skinnedEntities_;
+            bitField0_ = (bitField0_ & ~0x00008000);
+          } else {
+            ensureSkinnedEntitiesIsMutable();
+            skinnedEntities_.addAll(other.skinnedEntities_);
+          }
+          onChanged();
+        }
+      } else {
+        if (!other.skinnedEntities_.isEmpty()) {
+          if (skinnedEntitiesBuilder_.isEmpty()) {
+            skinnedEntitiesBuilder_.dispose();
+            skinnedEntitiesBuilder_ = null;
+            skinnedEntities_ = other.skinnedEntities_;
+            bitField0_ = (bitField0_ & ~0x00008000);
+            skinnedEntitiesBuilder_ = 
+              com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
+                 getSkinnedEntitiesFieldBuilder() : null;
+          } else {
+            skinnedEntitiesBuilder_.addAllMessages(other.skinnedEntities_);
+          }
+        }
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1332,6 +1455,19 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00004000;
               break;
             } // case 809
+            case 818: {
+              org.oncraft.render.schema.v2.RenderSkinnedEntity m =
+                  input.readMessage(
+                      org.oncraft.render.schema.v2.RenderSkinnedEntity.parser(),
+                      extensionRegistry);
+              if (skinnedEntitiesBuilder_ == null) {
+                ensureSkinnedEntitiesIsMutable();
+                skinnedEntities_.add(m);
+              } else {
+                skinnedEntitiesBuilder_.addMessage(m);
+              }
+              break;
+            } // case 818
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -3068,6 +3204,336 @@ private static final long serialVersionUID = 0L;
       spaceUnit_ = 0D;
       onChanged();
       return this;
+    }
+
+    private java.util.List<org.oncraft.render.schema.v2.RenderSkinnedEntity> skinnedEntities_ =
+      java.util.Collections.emptyList();
+    private void ensureSkinnedEntitiesIsMutable() {
+      if (!((bitField0_ & 0x00008000) != 0)) {
+        skinnedEntities_ = new java.util.ArrayList<org.oncraft.render.schema.v2.RenderSkinnedEntity>(skinnedEntities_);
+        bitField0_ |= 0x00008000;
+       }
+    }
+
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderSkinnedEntity, org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder, org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder> skinnedEntitiesBuilder_;
+
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public java.util.List<org.oncraft.render.schema.v2.RenderSkinnedEntity> getSkinnedEntitiesList() {
+      if (skinnedEntitiesBuilder_ == null) {
+        return java.util.Collections.unmodifiableList(skinnedEntities_);
+      } else {
+        return skinnedEntitiesBuilder_.getMessageList();
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public int getSkinnedEntitiesCount() {
+      if (skinnedEntitiesBuilder_ == null) {
+        return skinnedEntities_.size();
+      } else {
+        return skinnedEntitiesBuilder_.getCount();
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderSkinnedEntity getSkinnedEntities(int index) {
+      if (skinnedEntitiesBuilder_ == null) {
+        return skinnedEntities_.get(index);
+      } else {
+        return skinnedEntitiesBuilder_.getMessage(index);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder setSkinnedEntities(
+        int index, org.oncraft.render.schema.v2.RenderSkinnedEntity value) {
+      if (skinnedEntitiesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureSkinnedEntitiesIsMutable();
+        skinnedEntities_.set(index, value);
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.setMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder setSkinnedEntities(
+        int index, org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder builderForValue) {
+      if (skinnedEntitiesBuilder_ == null) {
+        ensureSkinnedEntitiesIsMutable();
+        skinnedEntities_.set(index, builderForValue.build());
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.setMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder addSkinnedEntities(org.oncraft.render.schema.v2.RenderSkinnedEntity value) {
+      if (skinnedEntitiesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureSkinnedEntitiesIsMutable();
+        skinnedEntities_.add(value);
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.addMessage(value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder addSkinnedEntities(
+        int index, org.oncraft.render.schema.v2.RenderSkinnedEntity value) {
+      if (skinnedEntitiesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureSkinnedEntitiesIsMutable();
+        skinnedEntities_.add(index, value);
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.addMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder addSkinnedEntities(
+        org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder builderForValue) {
+      if (skinnedEntitiesBuilder_ == null) {
+        ensureSkinnedEntitiesIsMutable();
+        skinnedEntities_.add(builderForValue.build());
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.addMessage(builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder addSkinnedEntities(
+        int index, org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder builderForValue) {
+      if (skinnedEntitiesBuilder_ == null) {
+        ensureSkinnedEntitiesIsMutable();
+        skinnedEntities_.add(index, builderForValue.build());
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.addMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder addAllSkinnedEntities(
+        java.lang.Iterable<? extends org.oncraft.render.schema.v2.RenderSkinnedEntity> values) {
+      if (skinnedEntitiesBuilder_ == null) {
+        ensureSkinnedEntitiesIsMutable();
+        com.google.protobuf.AbstractMessageLite.Builder.addAll(
+            values, skinnedEntities_);
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.addAllMessages(values);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder clearSkinnedEntities() {
+      if (skinnedEntitiesBuilder_ == null) {
+        skinnedEntities_ = java.util.Collections.emptyList();
+        bitField0_ = (bitField0_ & ~0x00008000);
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.clear();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public Builder removeSkinnedEntities(int index) {
+      if (skinnedEntitiesBuilder_ == null) {
+        ensureSkinnedEntitiesIsMutable();
+        skinnedEntities_.remove(index);
+        onChanged();
+      } else {
+        skinnedEntitiesBuilder_.remove(index);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder getSkinnedEntitiesBuilder(
+        int index) {
+      return getSkinnedEntitiesFieldBuilder().getBuilder(index);
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder getSkinnedEntitiesOrBuilder(
+        int index) {
+      if (skinnedEntitiesBuilder_ == null) {
+        return skinnedEntities_.get(index);  } else {
+        return skinnedEntitiesBuilder_.getMessageOrBuilder(index);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public java.util.List<? extends org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder> 
+         getSkinnedEntitiesOrBuilderList() {
+      if (skinnedEntitiesBuilder_ != null) {
+        return skinnedEntitiesBuilder_.getMessageOrBuilderList();
+      } else {
+        return java.util.Collections.unmodifiableList(skinnedEntities_);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder addSkinnedEntitiesBuilder() {
+      return getSkinnedEntitiesFieldBuilder().addBuilder(
+          org.oncraft.render.schema.v2.RenderSkinnedEntity.getDefaultInstance());
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder addSkinnedEntitiesBuilder(
+        int index) {
+      return getSkinnedEntitiesFieldBuilder().addBuilder(
+          index, org.oncraft.render.schema.v2.RenderSkinnedEntity.getDefaultInstance());
+    }
+    /**
+     * <pre>
+     * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+     */
+    public java.util.List<org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder> 
+         getSkinnedEntitiesBuilderList() {
+      return getSkinnedEntitiesFieldBuilder().getBuilderList();
+    }
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderSkinnedEntity, org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder, org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder> 
+        getSkinnedEntitiesFieldBuilder() {
+      if (skinnedEntitiesBuilder_ == null) {
+        skinnedEntitiesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
+            org.oncraft.render.schema.v2.RenderSkinnedEntity, org.oncraft.render.schema.v2.RenderSkinnedEntity.Builder, org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder>(
+                skinnedEntities_,
+                ((bitField0_ & 0x00008000) != 0),
+                getParentForChildren(),
+                isClean());
+        skinnedEntities_ = null;
+      }
+      return skinnedEntitiesBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

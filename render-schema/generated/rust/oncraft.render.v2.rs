@@ -18,6 +18,53 @@ pub struct RenderOrigin {
     #[prost(double, tag = "3")]
     pub z: f64,
 }
+/// World-space vector used by generic and skinned entities. The JSON shape is
+/// the v1 `RenderVector3` object (`{"x":..,"y":..,"z":..}`).
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct RenderVector3 {
+    #[prost(double, tag = "1")]
+    pub x: f64,
+    #[prost(double, tag = "2")]
+    pub y: f64,
+    #[prost(double, tag = "3")]
+    pub z: f64,
+}
+/// sRGB colour with channels in `0..1`, matching v1 `RenderColor`.
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct RenderColor {
+    #[prost(float, tag = "1")]
+    pub r: f32,
+    #[prost(float, tag = "2")]
+    pub g: f32,
+    #[prost(float, tag = "3")]
+    pub b: f32,
+    #[prost(float, tag = "4")]
+    pub a: f32,
+}
+/// One GPU-skinned entity. `palette` is flat column-major 4x4 data: exactly 16
+/// doubles per bone, 1..=128 bones. Positions are world metres and rotation is
+/// Euler YXZ radians, identical to the v1 JSON contract.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RenderSkinnedEntity {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(enumeration = "RenderSkinnedMeshKind", tag = "2")]
+    pub mesh: i32,
+    #[prost(message, optional, tag = "3")]
+    pub position: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "4")]
+    pub rotation: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "5")]
+    pub scale: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "6")]
+    pub base_color: ::core::option::Option<RenderColor>,
+    #[prost(float, tag = "7")]
+    pub metallic: f32,
+    #[prost(float, tag = "8")]
+    pub roughness: f32,
+    #[prost(double, repeated, tag = "9")]
+    pub palette: ::prost::alloc::vec::Vec<f64>,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderModuleState {
     #[prost(int32, tag = "1")]
@@ -483,6 +530,10 @@ pub struct RenderSnapshot {
     pub render_origin: ::core::option::Option<RenderOrigin>,
     #[prost(double, optional, tag = "101")]
     pub space_unit: ::core::option::Option<f64>,
+    /// Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+    /// absent channel re-encodes exactly like older v2 payloads.
+    #[prost(message, repeated, tag = "102")]
+    pub skinned_entities: ::prost::alloc::vec::Vec<RenderSkinnedEntity>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderCommand {
@@ -804,6 +855,35 @@ impl RenderCommandKind {
             "BUY_MARKET_ITEM" => Some(Self::BuyMarketItem),
             "SELL_MARKET_ITEM" => Some(Self::SellMarketItem),
             "REFUEL" => Some(Self::Refuel),
+            _ => None,
+        }
+    }
+}
+/// Primitive used by the GPU-skinning channel. BAR stays value 0 because it is
+/// the historical default. The enum is nested in no scope because no other
+/// message declares BAR/CAPSULE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum RenderSkinnedMeshKind {
+    Bar = 0,
+    Capsule = 1,
+}
+impl RenderSkinnedMeshKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Bar => "BAR",
+            Self::Capsule => "CAPSULE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "BAR" => Some(Self::Bar),
+            "CAPSULE" => Some(Self::Capsule),
             _ => None,
         }
     }

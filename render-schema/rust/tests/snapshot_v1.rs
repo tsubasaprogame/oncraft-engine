@@ -9,6 +9,35 @@ use oncraft_render_schema::oncraft::render::v2::*;
 use oncraft_render_schema::schema_version_or_default;
 
 const SNAPSHOT_V1: &str = include_str!("../../../render-client-rs/fixtures/snapshot-v1.json");
+const SKINNED_SNAPSHOT_V1: &str =
+    include_str!("../../../render-client-rs/fixtures/skinned-snapshot-v1.json");
+
+#[test]
+fn skinned_entities_parse_with_generated_types() {
+    let snapshot: RenderSnapshot =
+        serde_json::from_str(SKINNED_SNAPSHOT_V1).expect("skinned fixture parses");
+
+    assert_eq!(2, snapshot.skinned_entities.len());
+    let bar = &snapshot.skinned_entities[0];
+    assert_eq!("skinned-bar", bar.id);
+    assert_eq!(RenderSkinnedMeshKind::Bar as i32, bar.mesh);
+    assert_eq!(32, bar.palette.len());
+    assert_eq!(0.25, bar.rotation.as_ref().expect("rotation").y);
+    assert_eq!(0.15, bar.metallic);
+
+    let capsule = &snapshot.skinned_entities[1];
+    assert_eq!("skinned-capsule", capsule.id);
+    assert_eq!(RenderSkinnedMeshKind::Capsule as i32, capsule.mesh);
+    assert_eq!(32, capsule.palette.len());
+    assert_eq!(0.5, capsule.palette[29]);
+    assert_eq!(0.35, capsule.metallic);
+    assert_eq!(0.25, capsule.roughness);
+    assert_eq!(0.15, capsule.base_color.as_ref().expect("baseColor").r);
+
+    let json = serde_json::to_string(&snapshot).expect("skinned snapshot serializes");
+    let reparsed: RenderSnapshot = serde_json::from_str(&json).expect("skinned snapshot reparses");
+    assert_eq!(snapshot.skinned_entities, reparsed.skinned_entities);
+}
 
 #[test]
 fn snapshot_v1_parses_with_generated_types() {

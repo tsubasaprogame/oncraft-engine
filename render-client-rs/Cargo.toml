@@ -8,6 +8,7 @@ members = [
     "crates/oncraft-asset",
     "crates/render-assets",
     "crates/scene-preview",
+    "crates/render-report",
 ]
 
 # Зависимости фиксируются на уровне workspace (правило плана wgpu:

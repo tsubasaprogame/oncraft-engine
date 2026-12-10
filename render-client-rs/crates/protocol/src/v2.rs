@@ -5,13 +5,16 @@
 //! forked or edited here; upgrade prost/pbjson and the generated files
 //! together.
 //!
-//! ## Entities and camera are JSON schema-v1 only
+//! ## Entities, camera and skinned entities
 //!
 //! `RenderSnapshot.entities` and `RenderSnapshot.camera` are additive schema-v1
 //! JSON fields. The v2 protobuf message does not contain them yet, so binary
-//! transport silently drops the channel during DTO ↔ proto conversion. Entity
-//! scenes must use JSON Lines (the bridge default) until the v2 schema is
-//! extended in a separate change.
+//! transport silently drops those channels during DTO ↔ proto conversion.
+//! Entity scenes must use JSON Lines (the bridge default) until the v2 schema
+//! is extended in a separate change.
+//!
+//! `RenderSnapshot.skinned_entities` is carried by the v2 schema (field 102),
+//! so JSON Lines and binary transport expose the same native skinned frame.
 
 #[allow(clippy::all, warnings)]
 mod generated {

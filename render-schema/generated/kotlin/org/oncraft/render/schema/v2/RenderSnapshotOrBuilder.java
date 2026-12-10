@@ -252,4 +252,53 @@ public interface RenderSnapshotOrBuilder extends
    * @return The spaceUnit.
    */
   double getSpaceUnit();
+
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  java.util.List<org.oncraft.render.schema.v2.RenderSkinnedEntity> 
+      getSkinnedEntitiesList();
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  org.oncraft.render.schema.v2.RenderSkinnedEntity getSkinnedEntities(int index);
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  int getSkinnedEntitiesCount();
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  java.util.List<? extends org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder> 
+      getSkinnedEntitiesOrBuilderList();
+  /**
+   * <pre>
+   * Additive v1 GPU-skinning channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderSkinnedEntity skinned_entities = 102;</code>
+   */
+  org.oncraft.render.schema.v2.RenderSkinnedEntityOrBuilder getSkinnedEntitiesOrBuilder(
+      int index);
 }

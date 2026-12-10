@@ -94,8 +94,8 @@ data class RenderEntity(
     val layer: String? = null,
 )
 
-/** Примитив для GPU-скиннинга; пока поддерживается только двухкостный `BAR`. */
-enum class RenderSkinnedMeshKind { BAR }
+/** Примитив для GPU-скиннинга: двухкостный `BAR` или двухкостный `CAPSULE`. */
+enum class RenderSkinnedMeshKind { BAR, CAPSULE }
 
 /**
  * Скиннинг-сущность кадра.
@@ -412,7 +412,8 @@ data class RenderSnapshot(
     /**
      * GPU-скиннинг-сущности. Аддитивное поле schema v1: пустой список не
      * сериализуется, поэтому старые снапшоты остаются байт-в-байт прежними.
-     * Binary schema v2 (protobuf) пока не знает об этом поле.
+     * Binary schema v2 (protobuf) передаёт тот же канал через
+     * `RenderSkinnedEntity`.
      */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val skinnedEntities: List<RenderSkinnedEntity> = emptyList(),

@@ -251,6 +251,87 @@ pub fn bar_mesh() -> SkinnedMesh {
 /// Joint count of [`bar_mesh`].
 pub const BAR_MESH_JOINTS: u32 = 2;
 
+/// Built-in two-bone `CAPSULE` mesh.
+///
+/// A deterministic closed capsule along local `+Y`: a bottom pole, three
+/// eight-vertex rings (bottom equator, middle blend band, top equator) and a
+/// top pole. The bottom cap is rigidly bound to joint 0, the top cap to joint
+/// 1, and the middle ring blends both joints with normalised weights. The
+/// result is a pure function of these constants.
+pub fn capsule_mesh() -> SkinnedMesh {
+    const RADIUS: f32 = 0.1;
+    const SEGMENTS: usize = 8;
+    const BOTTOM_RING_Y: f32 = RADIUS;
+    const MIDDLE_RING_Y: f32 = 0.5;
+    const TOP_RING_Y: f32 = 1.0 - RADIUS;
+    const BOTTOM_POLE: usize = 0;
+    const BOTTOM_START: usize = 1;
+    const MIDDLE_START: usize = BOTTOM_START + SEGMENTS;
+    const TOP_START: usize = MIDDLE_START + SEGMENTS;
+    const TOP_POLE: usize = TOP_START + SEGMENTS;
+
+    let mut vertices = Vec::with_capacity(TOP_POLE + 1);
+    vertices.push(SkinnedVertex::single_joint(
+        [0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.5, 0.0],
+        0,
+    ));
+    for (ring_y, weights, joint_indices) in [
+        (BOTTOM_RING_Y, [1.0, 0.0, 0.0, 0.0], [0, 0, 0, 0]),
+        (MIDDLE_RING_Y, [0.5, 0.5, 0.0, 0.0], [0, 1, 0, 0]),
+        (TOP_RING_Y, [1.0, 0.0, 0.0, 0.0], [1, 0, 0, 0]),
+    ] {
+        for segment in 0..SEGMENTS {
+            let angle = std::f32::consts::TAU * segment as f32 / SEGMENTS as f32;
+            let (sin, cos) = angle.sin_cos();
+            vertices.push(SkinnedVertex::new(
+                [RADIUS * cos, ring_y, RADIUS * sin],
+                [cos, 0.0, sin],
+                [segment as f32 / SEGMENTS as f32, ring_y],
+                joint_indices,
+                weights,
+            ));
+        }
+    }
+    vertices.push(SkinnedVertex::single_joint(
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.5, 1.0],
+        1,
+    ));
+
+    let mut indices = Vec::with_capacity(SEGMENTS * 18);
+    // Bottom cap: pole -> ring, facing -Y.
+    for segment in 0..SEGMENTS {
+        let ring = BOTTOM_START + segment;
+        let next = BOTTOM_START + (segment + 1) % SEGMENTS;
+        indices.extend_from_slice(&[BOTTOM_POLE as u32, ring as u32, next as u32]);
+    }
+    // Side bands: bottom -> middle -> top, facing outward.
+    for (lower, upper) in [(BOTTOM_START, MIDDLE_START), (MIDDLE_START, TOP_START)] {
+        for segment in 0..SEGMENTS {
+            let next = (segment + 1) % SEGMENTS;
+            let (b0, b1) = (lower + segment, lower + next);
+            let (t0, t1) = (upper + segment, upper + next);
+            indices.extend_from_slice(&[
+                b0 as u32, t0 as u32, t1 as u32, b0 as u32, t1 as u32, b1 as u32,
+            ]);
+        }
+    }
+    // Top cap: ring -> pole, facing +Y.
+    for segment in 0..SEGMENTS {
+        let ring = TOP_START + segment;
+        let next = TOP_START + (segment + 1) % SEGMENTS;
+        indices.extend_from_slice(&[TOP_POLE as u32, next as u32, ring as u32]);
+    }
+
+    SkinnedMesh::new(vertices, indices, 2).expect("built-in CAPSULE mesh must be valid")
+}
+
+/// Joint count of [`capsule_mesh`].
+pub const CAPSULE_MESH_JOINTS: u32 = 2;
+
 /// Index into [`SkinnedFrame::meshes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SkinnedMeshHandle(u32);
