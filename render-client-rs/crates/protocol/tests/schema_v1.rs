@@ -346,6 +346,47 @@ fn render_origin_and_space_unit_round_trip_additively() {
 }
 
 #[test]
+fn skinned_entities_round_trip_and_stay_additive() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../render-api/src/test/resources/skinned-snapshot-v1.json");
+    let line = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+        .trim_end()
+        .to_string();
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(&line).unwrap() else {
+        panic!("skinned fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(1, snapshot.schema_version);
+    assert_eq!(1, snapshot.skinned_entities.len());
+    let entity = &snapshot.skinned_entities[0];
+    assert_eq!("skinned-bar", entity.id);
+    assert_eq!(entity.mesh, oncraft_protocol::RenderSkinnedMeshKind::Bar);
+    assert_eq!(32, entity.palette.len());
+    assert!(entity.palette.iter().all(|value| value.is_finite()));
+    assert_eq!(0.15, entity.metallic);
+    assert_eq!(0.4, entity.roughness);
+    assert_eq!(0.25, entity.rotation.y);
+
+    // Re-encoding keeps the wire name and survives another decode.
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""skinnedEntities""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded skinned fixture must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // An empty channel is omitted, so old snapshots stay byte-compatible.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.skinned_entities.is_empty());
+    let plain_json = serde_json::to_string(&plain).unwrap();
+    assert!(!plain_json.contains("skinnedEntities"), "{plain_json}");
+}
+
+#[test]
 fn malformed_json_is_rejected() {
     let error = decode_server_line("{ not json").unwrap_err();
     assert!(matches!(error, ProtocolError::MalformedJson(_)));

@@ -24,13 +24,14 @@ class RaceDemoSimulation(
     val track: RaceTrack = RaceDemoTrack.create(),
     vehicleConfig: JoltVehicleConfig = JoltVehicleConfig(),
     private val publishEveryTicks: Long = PUBLISH_EVERY_TICKS,
+    skinnedEnabled: Boolean = RaceScene.skinnedEnabledFromProperty(),
 ) : AutoCloseable {
     init {
         require(publishEveryTicks >= 1L) { "publishEveryTicks must be at least 1" }
     }
 
     private val simulation = RaceSimulation(track = track, vehicleConfig = vehicleConfig)
-    private val scene = RaceScene(track)
+    private val scene = RaceScene(track, skinnedEnabled)
     private val desiredInput = AtomicReference(JoltVehicleInput.IDLE)
     private val resetRequested = AtomicBoolean(false)
 

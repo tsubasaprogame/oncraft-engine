@@ -185,6 +185,42 @@ fn default_roughness() -> f32 {
     0.5
 }
 
+/// Primitive used by the client to draw a skinned entity. `BAR` is the
+/// built-in deterministic two-bone mesh.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderSkinnedMeshKind {
+    #[default]
+    Bar,
+}
+
+/// GPU-skinned entity decoded from the additive `skinnedEntities` channel.
+///
+/// `palette` is flat column-major 4x4 data: 16 `f64` per bone, 1..=128 bones.
+/// Model fields use the same world-metre / Euler-YXZ convention as
+/// [`RenderEntity`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderSkinnedEntity {
+    pub id: String,
+    #[serde(default)]
+    pub mesh: RenderSkinnedMeshKind,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default = "default_entity_scale")]
+    pub scale: RenderVector3,
+    #[serde(default)]
+    pub base_color: RenderColor,
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
+    #[serde(default)]
+    pub palette: Vec<f64>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum RenderCameraMode {
@@ -560,6 +596,11 @@ pub struct RenderSnapshot {
     /// Optional per-frame camera. `None` is the existing ORBIT space camera.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<RenderCamera>,
+    /// GPU-skinned entities. Additive schema-v1 field: absent decodes as an
+    /// empty list and an empty list serializes without the key. Binary schema
+    /// v2 (protobuf) does not know this channel yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skinned_entities: Vec<RenderSkinnedEntity>,
 }
 
 fn default_schema_version() -> u32 {

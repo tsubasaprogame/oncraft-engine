@@ -46,6 +46,7 @@ use crate::render_graph::{
 };
 use crate::scene::{self, SceneUniform};
 use crate::shadow::{CsmFrame, CsmSettings, ShadowRenderer};
+use crate::skinning::{SkinnedFrame, SkinningRenderer};
 use crate::sky::{self, SkyUniform};
 use crate::ssao::SsaoRenderer;
 use crate::taa::{camera_relative_view_proj as taa_relative_view_proj, TaaFrameInput, TaaRenderer};
@@ -320,6 +321,9 @@ pub struct WgpuRenderer {
     /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
     /// Draws nothing unless the caller supplies a non-empty [`PbrFrame`].
     pbr: PbrRenderer,
+    /// GPU skeletal skinning. Draws nothing unless the caller supplies a
+    /// non-empty [`SkinnedFrame`] through an opt-in method.
+    skinning: SkinningRenderer,
     /// Cascaded shadow maps shared by the sRGB and HDR PBR paths.
     shadow: ShadowRenderer,
     /// GPU terrain chunks. Draws nothing unless the caller supplies a
@@ -349,9 +353,11 @@ pub struct WgpuRenderer {
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     ///
     /// Индекс: бит 0 — HDR-вариант, бит 1 — terrain-узел, бит 2 — `fxaa`,
-    /// бит 3 — `particles`, бит 4 — `taa`. Дефолтные методы выбирают вариант
-    /// без FXAA, частиц и TAA, поэтому их план прежний.
-    frame_graphs: [RenderGraphPlan; 128],
+    /// бит 3 — `particles`, бит 4 — `taa`, бит 5 — depth prepass,
+    /// бит 6 — motion vectors, бит 7 — skinned-узел. Дефолтные методы
+    /// выбирают вариант без FXAA, частиц, TAA и скиннинга, поэтому их план
+    /// прежний.
+    frame_graphs: [RenderGraphPlan; 256],
     /// Optional encoder-level timestamp ring. `None` when the adapter or device
     /// does not expose the required features; the frame path then stays
     /// byte-for-byte the same and `FrameTimings::gpu_total_ms` stays `None`.
@@ -429,6 +435,7 @@ impl WgpuRenderer {
         let background = CityBackground::new(&device, &queue, OFFSCREEN_FORMAT)?;
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
+        let skinning = SkinningRenderer::new(&device, OFFSCREEN_FORMAT, HDR_FORMAT);
         let terrain = TerrainRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let particles = ParticleRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
@@ -447,6 +454,7 @@ impl WgpuRenderer {
                 index & 16 != 0,
                 index & 32 != 0,
                 index & 64 != 0,
+                index & 128 != 0,
             )
         });
 
@@ -476,6 +484,7 @@ impl WgpuRenderer {
             overlay,
             background,
             pbr,
+            skinning,
             shadow,
             terrain,
             particles,
@@ -587,6 +596,7 @@ impl WgpuRenderer {
         let background = CityBackground::new(&device, &queue, format)?;
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
+        let skinning = SkinningRenderer::new(&device, format, HDR_FORMAT);
         let terrain = TerrainRenderer::new(&device, &queue, format, HDR_FORMAT);
         let particles = ParticleRenderer::new(&device, &queue, format, HDR_FORMAT);
         let atmosphere = AtmosphereRenderer::new(&device, &queue, format, HDR_FORMAT);
@@ -605,6 +615,7 @@ impl WgpuRenderer {
                 index & 16 != 0,
                 index & 32 != 0,
                 index & 64 != 0,
+                index & 128 != 0,
             )
         });
 
@@ -634,6 +645,7 @@ impl WgpuRenderer {
             overlay,
             background,
             pbr,
+            skinning,
             shadow,
             terrain,
             particles,
@@ -871,15 +883,88 @@ impl WgpuRenderer {
         terrain: &TerrainFrame<'_>,
         post: HdrPostSettings,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(
+        self.render_with_pbr_and_terrain_hdr_and_skinned(frame, view, pbr, terrain, post, None)
+    }
+
+    /// Mixed PBR + terrain HDR frame with optional GPU-skinned draws.
+    ///
+    /// Skinned draws share the same colour and depth attachments as the PBR
+    /// and terrain passes and are ordered after PBR, before the HDR post
+    /// chain. Passing `None` is exactly [`Self::render_with_pbr_and_terrain_hdr`].
+    pub fn render_with_pbr_and_terrain_hdr_and_skinned(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        terrain: &TerrainFrame<'_>,
+        post: HdrPostSettings,
+        skinned: Option<&SkinnedFrame>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
             frame,
             view,
             None,
             Some(pbr),
             Some(terrain),
+            None,
             Some(post),
             FrameOptions::default(),
+            skinned,
         )
+    }
+
+    /// PBR frame with optional GPU-skinned draws on the default sRGB target.
+    ///
+    /// This is the small opt-in used by clients that do not need terrain or
+    /// HDR. `None` keeps the existing PBR-only path untouched.
+    pub fn render_with_pbr_and_skinned(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        skinned: Option<&SkinnedFrame>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            None,
+            Some(pbr),
+            None,
+            None,
+            None,
+            FrameOptions::default(),
+            skinned,
+        )
+    }
+
+    /// Full sRGB path: optional HUD model, PBR scene and GPU-skinned draws.
+    ///
+    /// This is the live-client entry point. With `skinned == None` it returns
+    /// exactly the previous presentation + PBR frame.
+    pub fn render_with_presentation_and_pbr_and_skinned(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        skinned: Option<&SkinnedFrame>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            presentation,
+            pbr,
+            None,
+            None,
+            None,
+            FrameOptions::default(),
+            skinned,
+        )
+    }
+
+    /// Draws prepared by the last skinned frame, for diagnostics and probes.
+    pub fn skinned_draw_count(&self) -> u32 {
+        self.skinning.draw_count()
     }
 
     /// Mixed PBR + terrain HDR frame with explicit post and per-frame options.
@@ -1600,6 +1685,34 @@ impl WgpuRenderer {
         hdr: Option<HdrPostSettings>,
         options: FrameOptions,
     ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            presentation,
+            pbr,
+            terrain,
+            particles,
+            hdr,
+            options,
+            None,
+        )
+    }
+
+    /// Общий путь исполнения кадра с opt-in скиннингом. `skinned = None`
+    /// сохраняет прежний план и картинку.
+    #[allow(clippy::too_many_arguments)]
+    fn render_frame_with_particles_and_skinned(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        terrain: Option<&TerrainFrame<'_>>,
+        particles: Option<&ParticleFrame>,
+        hdr: Option<HdrPostSettings>,
+        options: FrameOptions,
+        skinned: Option<&SkinnedFrame>,
+    ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
         self.fxaa_pixels = 0;
         self.particles_drawn = 0;
@@ -2233,6 +2346,32 @@ impl WgpuRenderer {
             self.pbr.clear();
         }
 
+        // GPU skinning is fully additive: with no frame (or an empty one) the
+        // prepared list is cleared and no pass is opened. The graph node is
+        // only inserted when draws are actually present.
+        let skinned_active = skinned.is_some_and(|frame| !frame.is_empty());
+        if let Some(skinned_frame) = skinned {
+            self.skinning
+                .prepare(
+                    &self.device,
+                    &self.queue,
+                    render_view_proj,
+                    camera_eye,
+                    skinned_frame,
+                )
+                .map_err(|error| RenderError::Validation(error.to_string()))?;
+        } else {
+            self.skinning
+                .prepare(
+                    &self.device,
+                    &self.queue,
+                    render_view_proj,
+                    camera_eye,
+                    &SkinnedFrame::default(),
+                )
+                .map_err(|error| RenderError::Validation(error.to_string()))?;
+        }
+
         // Terrain is prepared from the caller's camera-relative frame. An
         // empty frame clears its draw list and opens no pass; an absent frame
         // selects the unchanged default graph below.
@@ -2310,16 +2449,17 @@ impl WgpuRenderer {
         // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
         // Его задаёт граф кадра, а не последовательность вызовов ниже.
         // Bit 0 — HDR, bit 1 — terrain, bit 2 — FXAA, bit 3 — particles,
-        // bit 4 — TAA, bit 5 — depth prepass, bit 6 — motion vectors.
-        // Default calls set none of them, so they select the exact previous
-        // plans.
+        // bit 4 — TAA, bit 5 — depth prepass, bit 6 — motion vectors,
+        // bit 7 — skinned. Default calls set none of them, so they select the
+        // exact previous plans.
         let graph_index = usize::from(hdr_settings.is_some())
             | (usize::from(terrain.is_some()) << 1)
             | (usize::from(fxaa_active) << 2)
             | (usize::from(particles_active) << 3)
             | (usize::from(taa_active) << 4)
             | (usize::from(options.depth_prepass) << 5)
-            | (usize::from(options.motion_vectors) << 6);
+            | (usize::from(options.motion_vectors) << 6)
+            | (usize::from(skinned_active) << 7);
         let frame_graph = &self.frame_graphs[graph_index];
         let pipelines = if hdr_settings.is_some() {
             &self.hdr_pipelines
@@ -2444,6 +2584,12 @@ impl WgpuRenderer {
                     &self.depth.view,
                     hdr_settings.is_some(),
                     options.depth_prepass,
+                ),
+                FRAME_PASS_SKINNED => self.skinning.encode(
+                    &mut encoder,
+                    scene_color_view,
+                    &self.depth.view,
+                    hdr_settings.is_some(),
                 ),
                 FRAME_PASS_VELOCITY => {
                     self.pbr
@@ -3105,6 +3251,7 @@ const FRAME_PASS_PARTICLES: usize = 13;
 const FRAME_PASS_TAA: usize = 14;
 const FRAME_PASS_DEPTH_PREPASS: usize = 15;
 const FRAME_PASS_VELOCITY: usize = 16;
+const FRAME_PASS_SKINNED: usize = 17;
 
 /// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
 #[cfg(test)]
@@ -3113,6 +3260,7 @@ fn build_frame_graph(color_format: wgpu::TextureFormat, shadow_resolution: u32) 
         color_format,
         false,
         shadow_resolution,
+        false,
         false,
         false,
         false,
@@ -3138,6 +3286,7 @@ fn build_terrain_frame_graph(
         false,
         false,
         false,
+        false,
     )
 }
 
@@ -3158,6 +3307,7 @@ fn build_hdr_frame_graph(
         false,
         false,
         false,
+        false,
     )
 }
 
@@ -3172,6 +3322,7 @@ fn build_terrain_hdr_frame_graph(
         true,
         shadow_resolution,
         true,
+        false,
         false,
         false,
         false,
@@ -3211,6 +3362,11 @@ fn build_terrain_hdr_frame_graph(
 /// before the HDR post chain/FXAA. It reads colour and depth and writes colour;
 /// the dispatch encodes no pass when the supplied frame is empty.
 ///
+/// `skinned = true` inserts the opt-in `skinned` node immediately after `pbr`
+/// (before particles/post). It shares the scene colour and depth attachments,
+/// and the dispatch encodes no pass when the supplied skinned frame is empty.
+/// Callers that never pass a skinned frame keep the exact previous plan.
+///
 /// Transient-текстуры/буферы здесь не создаются: shadow map, HDR-цель,
 /// LDR/FXAA-цель, SSAO-таргеты и bloom-мипы — external-ресурсы рендерера (они
 /// живут между кадрами и пересоздаются при resize).
@@ -3225,6 +3381,7 @@ fn build_graph(
     taa: bool,
     depth_prepass: bool,
     motion_vectors: bool,
+    skinned: bool,
 ) -> RenderGraphPlan {
     let mut builder = RenderGraphBuilder::new();
     let frame_color = builder
@@ -3393,6 +3550,20 @@ fn build_graph(
         pbr_node = pbr_node.write(depth);
     }
     builder.add_node(pbr_node).expect("frame graph: pbr node");
+    // Opt-in GPU skinning shares the PBR colour and depth buffers and runs
+    // immediately after PBR so the depth test sees the opaque scene. No node
+    // when the caller never supplies skinned draws.
+    if skinned {
+        builder
+            .add_node(
+                RenderNode::new("skinned", FRAME_PASS_SKINNED)
+                    .read(scene_color)
+                    .read(depth)
+                    .write(scene_color)
+                    .write(depth),
+            )
+            .expect("frame graph: skinned node");
+    }
     // Opt-in per-object velocity pass, after the PBR colour pass wrote the
     // depth it tests against and before TAA consumes it. No node when disabled.
     if motion_vectors {
@@ -5132,6 +5303,7 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
             );
             assert_eq!(Ok(()), plan.validate());
             let names: Vec<&str> = plan.ordered_names().collect();
@@ -5180,6 +5352,7 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
             );
             assert!(default.node_by_name("fxaa").is_none());
             assert!(default.resource_id("ldr-color").is_none());
@@ -5204,6 +5377,7 @@ mod tests {
                 fxaa,
                 false,
                 true,
+                false,
                 false,
                 false,
             );
@@ -5253,6 +5427,7 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
             );
             assert!(default.node_by_name("taa").is_none());
             assert!(default.resource_id("taa-color").is_none());
@@ -5276,6 +5451,7 @@ mod tests {
                 terrain,
                 fxaa,
                 true,
+                false,
                 false,
                 false,
                 false,
@@ -5330,8 +5506,67 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
             );
             assert!(default.node_by_name("particles").is_none());
+        }
+    }
+
+    #[test]
+    fn skinned_graph_runs_after_pbr_before_particles_and_post() {
+        for (hdr, terrain) in [(false, false), (false, true), (true, false), (true, true)] {
+            let plan = build_graph(
+                OFFSCREEN_FORMAT,
+                hdr,
+                DEFAULT_SHADOW_RESOLUTION,
+                terrain,
+                false,
+                true,
+                false,
+                false,
+                false,
+                true,
+            );
+            assert_eq!(Ok(()), plan.validate());
+            let names: Vec<&str> = plan.ordered_names().collect();
+            let position = |name: &str| {
+                names
+                    .iter()
+                    .position(|candidate| *candidate == name)
+                    .unwrap_or_else(|| panic!("{name} missing from {names:?}"))
+            };
+            let skinned = plan.node_by_name("skinned").expect("skinned node");
+            let color = if hdr {
+                plan.resource_id("hdr-color").expect("hdr-color")
+            } else {
+                plan.resource_id("frame-color").expect("frame-color")
+            };
+            let depth = plan.resource_id("depth").expect("depth");
+            assert!(skinned.reads().contains(&color));
+            assert!(skinned.reads().contains(&depth));
+            assert!(skinned.writes().contains(&color));
+            assert!(skinned.writes().contains(&depth));
+            assert!(position("pbr") < position("skinned"));
+            assert!(position("skinned") < position("particles"));
+            if hdr {
+                assert!(position("skinned") < position("ssao"));
+                assert!(position("skinned") < position("tonemap"));
+            }
+            assert!(position("skinned") < position("overlay"));
+
+            let default = build_graph(
+                OFFSCREEN_FORMAT,
+                hdr,
+                DEFAULT_SHADOW_RESOLUTION,
+                terrain,
+                false,
+                true,
+                false,
+                false,
+                false,
+                false,
+            );
+            assert!(default.node_by_name("skinned").is_none());
         }
     }
 

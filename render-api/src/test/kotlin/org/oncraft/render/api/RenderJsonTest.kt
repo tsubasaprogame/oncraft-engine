@@ -720,4 +720,63 @@ class RenderJsonTest {
 
         assertEquals(delta, assertIs<RenderSnapshotDelta>(decoded))
     }
+
+    @Test
+    fun `skinned entities round trip through the shared wire fixture`() {
+        val fixture = javaClass.getResource("/skinned-snapshot-v1.json")!!.readText().trim()
+        val decoded = RenderJson.decodeServerMessage(fixture)
+        assertIs<RenderSnapshot>(decoded)
+        assertEquals("race-demo", decoded.systemId)
+        val entity = decoded.skinnedEntities.single()
+        assertEquals("skinned-bar", entity.id)
+        assertEquals(RenderSkinnedMeshKind.BAR, entity.mesh)
+        assertEquals(32, entity.palette.size)
+        assertEquals(0, entity.palette.size % 16)
+        assertTrue(entity.palette.all { it.isFinite() })
+        assertEquals(2, entity.palette.size / 16)
+        assertEquals(0.25, entity.rotation.y)
+        assertEquals(0.15f, entity.metallic)
+        assertEquals(0.4f, entity.roughness)
+
+        val restored = RenderJson.decodeServerMessage(RenderJson.encode(decoded))
+        assertEquals(decoded, restored)
+    }
+
+    @Test
+    fun `skinned entities are an additive schema one field`() {
+        val plain = RenderSnapshot(
+            sequence = 23,
+            tick = 0,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+        )
+        val encoded = RenderJson.encode(plain)
+        assertTrue(!encoded.contains("\"skinnedEntities\""))
+
+        // Old snapshots keep decoding to an empty channel.
+        val legacy = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+                 "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[]}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(emptyList(), legacy.skinnedEntities)
+
+        // A minimal skinned entity relies on the documented defaults.
+        val minimal = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":2,"tick":0,
+                 "systemId":"race","worldPhase":"PLANNING","ships":[],"bodies":[],
+                 "skinnedEntities":[{"id":"bar"}]}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(minimal)
+        assertEquals(RenderSkinnedMeshKind.BAR, minimal.skinnedEntities.single().mesh)
+        assertEquals(RenderVector3(1.0, 1.0, 1.0), minimal.skinnedEntities.single().scale)
+        assertEquals(0.5f, minimal.skinnedEntities.single().roughness)
+        assertEquals(emptyList(), minimal.skinnedEntities.single().palette)
+    }
 }

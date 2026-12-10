@@ -168,6 +168,30 @@ class RaceDemoSimulationTest {
     }
 
     @Test
+    fun `skinned mode adds exactly one valid bar and normal mode adds none`() {
+        assumeJolt()
+        RaceDemoSimulation(skinnedEnabled = false).use { simulation ->
+            assertTrue(simulation.initialSnapshot().skinnedEntities.isEmpty())
+        }
+        RaceDemoSimulation(skinnedEnabled = true).use { simulation ->
+            val snapshot = simulation.initialSnapshot()
+            val entity = snapshot.skinnedEntities.single()
+            assertEquals(RaceScene.SKINNED_ID, entity.id)
+            assertEquals(org.oncraft.render.api.RenderSkinnedMeshKind.BAR, entity.mesh)
+            assertEquals(32, entity.palette.size)
+            assertEquals(0, entity.palette.size % 16)
+            assertTrue(entity.palette.all { it.isFinite() })
+            assertTrue(entity.position.x.isFinite() && entity.position.z.isFinite())
+            // The bar sits near the track start, not at the world origin.
+            assertEquals((simulation.track.startPose.position.x + 3f).toDouble(), entity.position.x, 1e-6)
+            assertEquals((simulation.track.startPose.position.z + 2.5f).toDouble(), entity.position.z, 1e-6)
+            // Sampling the same physics tick is deterministic.
+            val again = simulation.initialSnapshot()
+            assertEquals(entity.palette, again.skinnedEntities.single().palette)
+        }
+    }
+
+    @Test
     fun `quaternion conversion matches the render YXZ Euler order`() {
         val cases = listOf(
             Triple(0.4, 0.2, -0.3),

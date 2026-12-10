@@ -51,7 +51,9 @@ use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click,
     InputState, Key, PointerButton, RaceInput, RaceKeyState,
 };
-use crate::render_loop::{chase_eye_world, chase_frame_for, frame_for, pbr_frame_for};
+use crate::render_loop::{
+    chase_eye_world, chase_frame_for, frame_for, pbr_frame_for, skinned_frame_for,
+};
 
 /// Пауза перед повторным подключением.
 const RECONNECT_DELAY: Duration = Duration::from_millis(500);
@@ -1019,6 +1021,9 @@ impl WindowApp {
             view = view.with_camera_frame(frame);
         }
         let pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
+        let skinned = state
+            .as_ref()
+            .and_then(|state| skinned_frame_for(state, &view));
         let counts = FrameCounts {
             submitted: frame.input_count() as u64,
             visible: (frame.visible.len() + frame.bodies.len()) as u64,
@@ -1029,15 +1034,25 @@ impl WindowApp {
             let Some(renderer) = self.renderer.as_mut() else {
                 return;
             };
-            match pbr.as_ref() {
-                // An empty entity channel keeps the original call and image.
-                Some(pbr) => renderer.render_with_presentation_and_pbr(
+            if skinned.is_some() {
+                renderer.render_with_presentation_and_pbr_and_skinned(
                     &frame,
                     &view,
                     presentation.as_ref(),
-                    Some(pbr),
-                ),
-                None => renderer.render_with_presentation(&frame, &view, presentation.as_ref()),
+                    pbr.as_ref(),
+                    skinned.as_ref(),
+                )
+            } else {
+                match pbr.as_ref() {
+                    // An empty entity channel keeps the original call and image.
+                    Some(pbr) => renderer.render_with_presentation_and_pbr(
+                        &frame,
+                        &view,
+                        presentation.as_ref(),
+                        Some(pbr),
+                    ),
+                    None => renderer.render_with_presentation(&frame, &view, presentation.as_ref()),
+                }
             }
         };
         match render_result {

@@ -1506,6 +1506,7 @@ dependencies = [
 name = "oncraft-native"
 version = "0.1.0"
 dependencies = [
+ "glam",
  "oncraft-client-core",
  "oncraft-protocol",
  "oncraft-wgpu-renderer",

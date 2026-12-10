@@ -67,6 +67,7 @@ fn snapshot(sequence: i64, ships: Vec<RenderShip>) -> RenderSnapshot {
         space_unit: None,
         entities: Vec::new(),
         camera: None,
+        skinned_entities: Vec::new(),
     }
 }
 

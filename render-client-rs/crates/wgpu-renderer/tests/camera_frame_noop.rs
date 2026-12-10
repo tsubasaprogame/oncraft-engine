@@ -131,6 +131,57 @@ fn noop_custom_frame_rejects_a_mismatched_terrain_matrix() {
 }
 
 #[test]
+fn noop_skinned_draws_share_the_pbr_terrain_color_and_depth_pass() {
+    use oncraft_wgpu_renderer::{bar_mesh, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle};
+
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with skinned draws");
+
+    let terrain = terrain();
+    let frame = camera_frame();
+    let view = custom_view(frame);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame).with_max_chunks(16);
+    let pbr_frame = pbr(&frame);
+    let prepared = PreparedFrame::default();
+    let skinned = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![bar_mesh()],
+        vec![SkinnedDraw::new(
+            SkinnedMeshHandle::new(0),
+            frame.render_model(Mat4::from_translation(Vec3::new(256.0, 90.0, 8.0))),
+            Material::new([0.2, 0.9, 0.4, 1.0], 0.1, 0.4, [0.0; 3]),
+            vec![Mat4::IDENTITY, Mat4::IDENTITY],
+        )],
+    );
+
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned(
+            &prepared,
+            &view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&skinned),
+        )
+        .expect("custom-frame HDR PBR + terrain + skinned frame");
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert!(renderer.terrain_draw_count() > 0);
+
+    // The same call without skinned data must restore the old path exactly.
+    renderer
+        .render_with_pbr_and_terrain_hdr(
+            &prepared,
+            &view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+        )
+        .expect("existing HDR PBR + terrain frame stays valid");
+    assert_eq!(0, renderer.skinned_draw_count());
+}
+
+#[test]
 fn noop_custom_frame_validation_error_is_reported_before_encoding() {
     let mut renderer =
         WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)

@@ -94,6 +94,29 @@ data class RenderEntity(
     val layer: String? = null,
 )
 
+/** Примитив для GPU-скиннинга; пока поддерживается только двухкостный `BAR`. */
+enum class RenderSkinnedMeshKind { BAR }
+
+/**
+ * Скиннинг-сущность кадра.
+ *
+ * [palette] — плоский column-major массив 4x4 матриц по 16 `Double` на кость,
+ * от 1 до 128 костей. Позиция и поворот заданы в мировых метрах/радианах,
+ * поворот — углы Эйлера YXZ, как у [RenderEntity].
+ */
+data class RenderSkinnedEntity(
+    val id: String,
+    val mesh: RenderSkinnedMeshKind = RenderSkinnedMeshKind.BAR,
+    val position: RenderVector3 = RenderVector3(),
+    val rotation: RenderVector3 = RenderVector3(),
+    val scale: RenderVector3 = RenderVector3(1.0, 1.0, 1.0),
+    val baseColor: RenderColor = RenderColor(),
+    val metallic: Float = 0f,
+    val roughness: Float = 0.5f,
+    /** Плоские column-major 4x4 матрицы, 16 `Double` на кость, 1..128 костей. */
+    val palette: List<Double> = emptyList(),
+)
+
 /** Режим камеры для не space-сцен. */
 enum class RenderCameraMode { ORBIT, CHASE }
 
@@ -386,6 +409,13 @@ data class RenderSnapshot(
      */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val camera: RenderCamera? = null,
+    /**
+     * GPU-скиннинг-сущности. Аддитивное поле schema v1: пустой список не
+     * сериализуется, поэтому старые снапшоты остаются байт-в-байт прежними.
+     * Binary schema v2 (protobuf) пока не знает об этом поле.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val skinnedEntities: List<RenderSkinnedEntity> = emptyList(),
 ) : RenderServerMessage
 
 data class RenderCommand(

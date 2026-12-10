@@ -4,6 +4,7 @@ param(
     [switch]$BridgeOnly,
     [switch]$ClientOnly,
     [switch]$Race,
+    [switch]$Skinned,
     [string]$Preset = '',
     [int]$Port = 4747,
     [ValidateSet('auto', 'dx12', 'vulkan', 'gl')]
@@ -30,6 +31,12 @@ $gradle = Join-Path $root 'gradlew.bat'
 $manifest = Join-Path $root 'render-client-rs\Cargo.toml'
 $exe = Join-Path $root 'render-client-rs\target\release\oncraft-native.exe'
 $audioDir = Join-Path $root 'content\assets\audio'
+
+# -Skinned is a race-demo mode; make it imply -Race so the property always has
+# a host that publishes skinned entities.
+if ($Skinned) {
+    $Race = $true
+}
 
 # Race mode swaps the host application but uses the same native client, transport and logs.
 $hostProject = if ($Race) { ':race-demo:run' } else { ':render-bridge:run' }
@@ -410,6 +417,9 @@ try {
     if ($Race -and -not [string]::IsNullOrWhiteSpace($Preset)) {
         $bridgeExtra = "$bridgeExtra -Doncraft.race.preset=$Preset"
     }
+    if ($Skinned) {
+        $bridgeExtra = "$bridgeExtra -Doncraft.race.skinned=true"
+    }
     if ($SmokeTest -and -not $Race) {
         $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
     }
@@ -474,6 +484,9 @@ try {
             }
             if ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
                 throw "SMOKE FAIL: the race snapshot has no entities. See $smokeOut"
+            }
+            if ($Skinned -and $smokeText -notmatch '(?m)^(state|final):.*\bskinnedEntities=[1-9]\d*') {
+                throw "SMOKE FAIL: the race snapshot has no skinned entities. See $smokeOut"
             }
             Write-Host "SMOKE PASS: race snapshot for system=race-demo with entities received. Logs: $logDir"
         }
