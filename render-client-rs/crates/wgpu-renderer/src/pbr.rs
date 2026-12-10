@@ -52,6 +52,7 @@ use glam::{Mat3, Mat4, Vec3};
 use crate::culling::{
     cull_instances, CullingStats, Frustum, InstanceBounds, InstanceCull, InstancedLod,
 };
+use crate::hiz::{sanitize_depth_bias, DEFAULT_HIZ_DEPTH_BIAS};
 use crate::ibl::{
     create_ibl_bind_group_layout, create_ibl_sampler, sync_ibl_gpu, Ibl, IblGpu, IblSettings,
 };
@@ -410,6 +411,18 @@ pub struct PbrFrame {
     /// Motion vectors keep the CPU path because the velocity buffer is not
     /// compacted. See [`crate::renderer::WgpuRenderer::pbr_gpu_culling_stats`].
     pub gpu_culling: bool,
+    /// Opt-in Hi-Z occlusion culling inside the PBR GPU cull. `false` (the
+    /// default) keeps the exact frustum-only compact path. Only takes effect
+    /// together with [`Self::gpu_culling`]; it shares the vegetation pyramid
+    /// and is skipped when the GPU path is unavailable.
+    pub occlusion_culling: bool,
+    /// Normalized-depth safety margin for the PBR Hi-Z test. Sanitized to
+    /// `0..=0.25`; non-finite values use [`DEFAULT_HIZ_DEPTH_BIAS`].
+    pub occlusion_depth_bias: f32,
+    /// Allow the PBR Hi-Z test to reproject the previous depth into the current
+    /// view when the camera moved. `false` keeps the stale-camera fallback to
+    /// the exact frustum-only GPU path.
+    pub occlusion_reprojection: bool,
 }
 
 impl Default for PbrFrame {
@@ -421,6 +434,9 @@ impl Default for PbrFrame {
             ibl: None,
             frustum_culling: false,
             gpu_culling: false,
+            occlusion_culling: false,
+            occlusion_depth_bias: DEFAULT_HIZ_DEPTH_BIAS,
+            occlusion_reprojection: false,
         }
     }
 }
@@ -434,6 +450,9 @@ impl PbrFrame {
             ibl: None,
             frustum_culling: false,
             gpu_culling: false,
+            occlusion_culling: false,
+            occlusion_depth_bias: DEFAULT_HIZ_DEPTH_BIAS,
+            occlusion_reprojection: false,
         }
     }
 
@@ -445,6 +464,9 @@ impl PbrFrame {
             ibl: None,
             frustum_culling: false,
             gpu_culling: false,
+            occlusion_culling: false,
+            occlusion_depth_bias: DEFAULT_HIZ_DEPTH_BIAS,
+            occlusion_reprojection: false,
         }
     }
 
@@ -505,6 +527,29 @@ impl PbrFrame {
     /// that decides whether the compute pass culls anything.
     pub fn with_gpu_culling(mut self, enabled: bool) -> Self {
         self.gpu_culling = enabled;
+        self
+    }
+
+    /// Opt into Hi-Z occlusion culling inside the PBR GPU cull.
+    ///
+    /// Requires [`Self::gpu_culling`]. The pyramid comes from the previous
+    /// depth frame shared with the vegetation cull; a camera change falls back
+    /// to the frustum-only GPU list unless [`Self::with_occlusion_reprojection`]
+    /// is also enabled.
+    pub fn with_occlusion_culling(mut self, enabled: bool) -> Self {
+        self.occlusion_culling = enabled;
+        self
+    }
+
+    /// Override the normalized-depth safety margin of the PBR Hi-Z test.
+    pub fn with_occlusion_depth_bias(mut self, bias: f32) -> Self {
+        self.occlusion_depth_bias = sanitize_depth_bias(bias);
+        self
+    }
+
+    /// Allow camera reprojection of the previous depth for the PBR Hi-Z test.
+    pub fn with_occlusion_reprojection(mut self, enabled: bool) -> Self {
+        self.occlusion_reprojection = enabled;
         self
     }
 }
@@ -622,6 +667,19 @@ pub struct PbrGpuCullingStats {
     pub cpu_visible: usize,
     /// CPU reference culled count.
     pub cpu_culled: usize,
+    /// [`PbrFrame::occlusion_culling`] was requested together with the GPU path.
+    pub occlusion_requested: bool,
+    /// The shared Hi-Z pyramid was built and tested by the PBR cull shader.
+    pub occlusion_active: bool,
+    /// Why a requested PBR Hi-Z path is unavailable for this frame.
+    pub occlusion_fallback_reason: Option<&'static str>,
+    /// Frustum-visible PBR candidates that reached the Hi-Z test (last readback).
+    pub occlusion_tested: usize,
+    /// Additional candidates the Hi-Z test rejected (last readback), separate
+    /// from [`Self::cpu_culled`].
+    pub occlusion_culled: usize,
+    /// The active PBR Hi-Z frame used camera reprojection.
+    pub occlusion_reprojection: bool,
 }
 
 /// Debug-only readback of the compact PBR GPU lists. Each argument array is the
@@ -1121,6 +1179,10 @@ struct PbrGpuBatch {
     active: bool,
     candidate_count: usize,
     dispatch_workgroups: u32,
+    /// Group 1: shared Hi-Z uniform/pyramid/statistics. Always bound when the
+    /// GPU path is active so the shader layout is static; the disabled uniform
+    /// keeps the exact frustum-only arithmetic.
+    hiz_bind_group: Option<wgpu::BindGroup>,
 }
 
 impl PbrGpuBatch {
@@ -1184,6 +1246,7 @@ impl PbrGpuBatch {
             active: false,
             candidate_count: 0,
             dispatch_workgroups: 0,
+            hiz_bind_group: None,
         }
     }
 
@@ -1221,6 +1284,7 @@ impl PbrGpuBatch {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -1229,11 +1293,13 @@ impl PbrGpuBatch {
         frustum: Option<&Frustum>,
         eye: Vec3,
         instances: &[PbrInstance],
+        hiz_bind_group: Option<&wgpu::BindGroup>,
     ) {
         self.active = false;
         self.candidate_count = 0;
         self.dispatch_workgroups = 0;
-        if instances.is_empty() {
+        self.hiz_bind_group = hiz_bind_group.cloned();
+        if instances.is_empty() || self.hiz_bind_group.is_none() {
             return;
         }
         self.ensure_capacity(device, layout, instances.len());
@@ -1302,7 +1368,12 @@ struct PbrGpuCulling {
 }
 
 impl PbrGpuCulling {
-    fn new(device: &wgpu::Device, cube_index_count: u32, sphere_index_count: u32) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        cube_index_count: u32,
+        sphere_index_count: u32,
+        hiz_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("oncraft-pbr-cull-bgl"),
             entries: &[
@@ -1325,7 +1396,7 @@ impl PbrGpuCulling {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-pbr-cull-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout), Some(hiz_layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1374,6 +1445,7 @@ impl PbrGpuCulling {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -1382,11 +1454,26 @@ impl PbrGpuCulling {
         eye: Vec3,
         cube: &[PbrInstance],
         sphere: &[PbrInstance],
+        hiz_bind_group: Option<&wgpu::BindGroup>,
     ) {
-        self.cube
-            .prepare(device, queue, &self.bind_group_layout, frustum, eye, cube);
-        self.sphere
-            .prepare(device, queue, &self.bind_group_layout, frustum, eye, sphere);
+        self.cube.prepare(
+            device,
+            queue,
+            &self.bind_group_layout,
+            frustum,
+            eye,
+            cube,
+            hiz_bind_group,
+        );
+        self.sphere.prepare(
+            device,
+            queue,
+            &self.bind_group_layout,
+            frustum,
+            eye,
+            sphere,
+            hiz_bind_group,
+        );
         self.cube_candidates = self.cube.candidate_count;
         self.sphere_candidates = self.sphere.candidate_count;
         self.candidate_count = self.cube_candidates + self.sphere_candidates;
@@ -1399,6 +1486,9 @@ impl PbrGpuCulling {
             if !batch.active {
                 continue;
             }
+            let Some(hiz_bind_group) = batch.hiz_bind_group.as_ref() else {
+                continue;
+            };
             // One dispatch per compute pass: wgpu inserts the storage-buffer
             // barriers between passes, so the ordered scan and the compact
             // scatter always observe the previous stage on every device.
@@ -1416,6 +1506,7 @@ impl PbrGpuCulling {
                     timestamp_writes: None,
                 });
                 pass.set_bind_group(0, &batch.bind_group, &[]);
+                pass.set_bind_group(1, hiz_bind_group, &[]);
                 pass.set_pipeline(&self.pipelines[index]);
                 pass.dispatch_workgroups(workgroups, 1, 1);
             }
@@ -1606,6 +1697,12 @@ pub(crate) struct PbrRenderer {
     /// Frame-level reason why a requested GPU path stayed on the CPU (for
     /// example motion vectors), or `None`.
     gpu_frame_fallback: Option<&'static str>,
+    /// [`PbrFrame::occlusion_culling`] was requested for the last frame.
+    occlusion_requested: bool,
+    /// The frame opted into camera reprojection for the Hi-Z test.
+    occlusion_reprojection: bool,
+    /// Frame-level reason the requested Hi-Z test stayed frustum-only.
+    occlusion_frame_fallback: Option<&'static str>,
     gpu_candidate_count: usize,
     gpu_cube_candidates: usize,
     gpu_sphere_candidates: usize,
@@ -1632,6 +1729,7 @@ impl PbrRenderer {
         hdr_color_format: wgpu::TextureFormat,
         shadow: &ShadowRenderer,
         gpu_support: PbrGpuSupport,
+        hiz_layout: Option<&wgpu::BindGroupLayout>,
     ) -> Self {
         let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-pbr-frame-uniform"),
@@ -1830,9 +1928,11 @@ impl PbrRenderer {
             &sphere_vertices,
             &sphere_indices,
         );
-        let gpu = gpu_support
-            .supported()
-            .then(|| PbrGpuCulling::new(device, cube.index_count, sphere.index_count));
+        let gpu = hiz_layout
+            .filter(|_| gpu_support.supported())
+            .map(|hiz_layout| {
+                PbrGpuCulling::new(device, cube.index_count, sphere.index_count, hiz_layout)
+            });
         Self {
             frame_uniform,
             frame_bind_group,
@@ -1876,11 +1976,20 @@ impl PbrRenderer {
             velocity_prepared: false,
             culling: CullingStats::default(),
             gpu,
-            gpu_fallback_reason: gpu_support.fallback_reason(),
+            gpu_fallback_reason: gpu_support.fallback_reason().or(
+                if gpu_support.supported() && hiz_layout.is_none() {
+                    Some("hi-z cull layout unavailable")
+                } else {
+                    None
+                },
+            ),
             gpu_fallback_logged: false,
             gpu_requested: false,
             gpu_active: false,
             gpu_frame_fallback: None,
+            occlusion_requested: false,
+            occlusion_reprojection: false,
+            occlusion_frame_fallback: None,
             gpu_candidate_count: 0,
             gpu_cube_candidates: 0,
             gpu_sphere_candidates: 0,
@@ -1917,6 +2026,9 @@ impl PbrRenderer {
         self.gpu_requested = false;
         self.gpu_active = false;
         self.gpu_frame_fallback = None;
+        self.occlusion_requested = false;
+        self.occlusion_reprojection = false;
+        self.occlusion_frame_fallback = None;
         self.gpu_candidate_count = 0;
         self.gpu_cube_candidates = 0;
         self.gpu_sphere_candidates = 0;
@@ -1937,6 +2049,11 @@ impl PbrRenderer {
     /// Frustum-culling counters for the last prepared PBR list.
     pub(crate) fn culling_stats(&self) -> CullingStats {
         self.culling
+    }
+
+    /// Whether the adapter created the opt-in PBR GPU cull resources.
+    pub(crate) fn gpu_supported(&self) -> bool {
+        self.gpu.is_some()
     }
 
     /// Diagnostics for the opt-in GPU-driven PBR path.
@@ -1962,6 +2079,12 @@ impl PbrRenderer {
             output_capacity: self.gpu.as_ref().map_or(0, |gpu| gpu.output_capacity()),
             cpu_visible: self.culling.visible,
             cpu_culled: self.culling.culled,
+            occlusion_requested: self.occlusion_requested,
+            occlusion_active: false,
+            occlusion_fallback_reason: self.occlusion_frame_fallback,
+            occlusion_tested: 0,
+            occlusion_culled: 0,
+            occlusion_reprojection: self.occlusion_reprojection,
         }
     }
 
@@ -2099,11 +2222,16 @@ impl PbrRenderer {
         csm: Option<&CsmFrame>,
         space: Option<&oncraft_client_core::SpaceScene>,
         motion_vectors: bool,
+        hiz_bind_group: Option<&wgpu::BindGroup>,
     ) {
         let requested = frame.gpu_culling;
+        let occlusion_requested = requested && frame.occlusion_culling;
         if frame.draws.is_empty() {
             self.clear();
             self.gpu_requested = requested;
+            self.occlusion_requested = occlusion_requested;
+            self.occlusion_reprojection = occlusion_requested && frame.occlusion_reprojection;
+            self.occlusion_frame_fallback = occlusion_requested.then_some("empty PBR frame");
             if requested && self.gpu.is_none() {
                 self.log_gpu_fallback_once();
                 self.gpu_frame_fallback = self.gpu_fallback_reason;
@@ -2111,6 +2239,9 @@ impl PbrRenderer {
             return;
         }
         self.gpu_requested = requested;
+        self.occlusion_requested = occlusion_requested;
+        self.occlusion_reprojection = occlusion_requested && frame.occlusion_reprojection;
+        self.occlusion_frame_fallback = None;
         self.gpu_active = false;
         self.gpu_frame_fallback = None;
         self.gpu_candidate_count = 0;
@@ -2266,7 +2397,15 @@ impl PbrRenderer {
         // buffers above remain the shadow-caster source and the fallback.
         if use_gpu {
             if let Some(gpu) = self.gpu.as_mut() {
-                gpu.prepare(device, queue, frustum.as_ref(), eye, &cube, &sphere);
+                gpu.prepare(
+                    device,
+                    queue,
+                    frustum.as_ref(),
+                    eye,
+                    &cube,
+                    &sphere,
+                    hiz_bind_group,
+                );
                 if gpu.active {
                     self.gpu_active = true;
                     self.gpu_candidate_count = gpu.candidate_count;
@@ -2274,6 +2413,19 @@ impl PbrRenderer {
                     self.gpu_sphere_candidates = gpu.sphere_candidates;
                     self.gpu_dispatch_workgroups = gpu.dispatch_workgroups;
                 }
+            }
+        }
+        if occlusion_requested {
+            if !use_gpu {
+                self.occlusion_frame_fallback = Some(if requested {
+                    "PBR GPU culling unavailable"
+                } else {
+                    "PBR GPU culling not requested"
+                });
+            } else if hiz_bind_group.is_none() {
+                self.occlusion_frame_fallback = Some("hi-z cull layout unavailable");
+            } else if !self.gpu_active {
+                self.occlusion_frame_fallback = Some("no PBR candidates");
             }
         }
 
@@ -2752,6 +2904,23 @@ mod tests {
         assert!(!PbrFrame::new(DirectionalLight::default()).gpu_culling);
         assert!(!PbrFrame::with_draws(DirectionalLight::default(), Vec::new()).gpu_culling);
         assert!(PbrFrame::default().with_gpu_culling(true).gpu_culling);
+    }
+
+    #[test]
+    fn occlusion_culling_is_opt_in_and_sanitizes_the_bias() {
+        let default = PbrFrame::default();
+        assert!(!default.occlusion_culling);
+        assert!(!default.occlusion_reprojection);
+        assert_eq!(DEFAULT_HIZ_DEPTH_BIAS, default.occlusion_depth_bias);
+        let frame = PbrFrame::default()
+            .with_occlusion_culling(true)
+            .with_occlusion_reprojection(true)
+            .with_occlusion_depth_bias(1.0);
+        assert!(frame.occlusion_culling);
+        assert!(frame.occlusion_reprojection);
+        assert_eq!(crate::hiz::MAX_HIZ_DEPTH_BIAS, frame.occlusion_depth_bias);
+        let sanitized = PbrFrame::default().with_occlusion_depth_bias(f32::NAN);
+        assert_eq!(DEFAULT_HIZ_DEPTH_BIAS, sanitized.occlusion_depth_bias);
     }
 
     #[test]

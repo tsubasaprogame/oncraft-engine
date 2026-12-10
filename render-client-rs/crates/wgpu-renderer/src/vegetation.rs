@@ -336,15 +336,22 @@ pub struct VegetationSettings {
     /// enabled together with [`Self::gpu_culling`], the renderer builds a
     /// conservative max-depth pyramid from the previous frame's depth and the
     /// cull shader rejects frustum-visible cards whose padded card box lies
-    /// behind the pyramid. The pyramid is only used while the un-jittered
-    /// camera view-projection is unchanged, so a moving camera falls back to
-    /// frustum-only for that frame. See [`crate::hiz`].
+    /// behind the pyramid. By default the pyramid is only used while the
+    /// un-jittered camera view-projection is unchanged, so a moving camera
+    /// falls back to frustum-only for that frame; set
+    /// [`Self::occlusion_reprojection`] to allow reprojection instead. See
+    /// [`crate::hiz`].
     pub occlusion_culling: bool,
     /// Normalized-depth bias subtracted from the candidate's nearest depth
     /// before comparing with the pyramid maximum. Larger values under-cull more
     /// (safer near contact). Defaults to
     /// [`crate::hiz::DEFAULT_HIZ_DEPTH_BIAS`].
     pub occlusion_depth_bias: f32,
+    /// Opt-in camera reprojection for the vegetation Hi-Z test. When the
+    /// camera moved, the previous depth is reprojected into the current view;
+    /// only a candidate confidently behind the reprojected occluder depth is
+    /// culled. `false` keeps the exact stale-camera fallback.
+    pub occlusion_reprojection: bool,
     /// Wind sway amplitude multiplier. `0` disables motion.
     pub wind_strength: f32,
     /// Per-instance colour variation in `0..=1`.
@@ -452,6 +459,7 @@ impl VegetationSettings {
                 0.0,
                 MAX_HIZ_DEPTH_BIAS,
             ),
+            occlusion_reprojection: self.occlusion_reprojection,
             wind_strength: sanitize_scalar(
                 self.wind_strength,
                 default.wind_strength,
@@ -523,6 +531,7 @@ impl Default for VegetationSettings {
             gpu_culling: false,
             occlusion_culling: false,
             occlusion_depth_bias: DEFAULT_HIZ_DEPTH_BIAS,
+            occlusion_reprojection: false,
             wind_strength: 0.35,
             color_variation: 0.25,
             leaf_detail: 0.55,
@@ -3533,6 +3542,7 @@ mod tests {
             gpu_culling: true,
             occlusion_culling: true,
             occlusion_depth_bias: f32::NAN,
+            occlusion_reprojection: true,
         }
         .sanitized();
         assert_eq!(MAX_VEGETATION_TUFTS_PER_CHUNK, sanitized.tufts_per_chunk);

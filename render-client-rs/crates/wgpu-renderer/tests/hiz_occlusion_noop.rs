@@ -224,6 +224,55 @@ fn camera_change_falls_back_to_frustum_only_and_recovers() {
 }
 
 #[test]
+fn camera_change_uses_reprojection_when_enabled() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer");
+    let terrain = terrain();
+    let camera = ground_camera();
+    let reprojected = VegetationSettings {
+        occlusion_reprojection: true,
+        ..settings(true, true)
+    };
+    let frame = terrain_frame(&terrain, &camera, reprojected);
+    renderer
+        .render_with_terrain(&PreparedFrame::default(), &view(camera.clone()), &frame)
+        .expect("seed depth frame");
+    renderer
+        .render_with_terrain(&PreparedFrame::default(), &view(camera.clone()), &frame)
+        .expect("stable Hi-Z frame");
+    assert!(renderer.hiz_occlusion_stats().active);
+
+    let moved = CameraFrame::from_look_at(
+        Vec3::new(0.3, 50.1, -0.8),
+        Vec3::new(0.0, 50.0, -10.0),
+        CAMERA_FOV_Y,
+        CAMERA_NEAR,
+        CAMERA_FAR,
+        WIDTH as f32,
+        HEIGHT as f32,
+    )
+    .expect("valid moved camera");
+    let moved_frame = terrain_frame(&terrain, &moved, reprojected);
+    renderer
+        .render_with_terrain(
+            &PreparedFrame::default(),
+            &view(moved.clone()),
+            &moved_frame,
+        )
+        .expect("reprojected Hi-Z frame");
+    let stats = renderer.hiz_occlusion_stats();
+    println!("reprojected vegetation Hi-Z frame: {stats:?}");
+    assert!(stats.requested);
+    assert!(stats.camera_moved);
+    assert!(stats.reprojection_requested);
+    assert!(stats.reprojection_active);
+    assert!(stats.active, "reprojection keeps the pyramid usable");
+    assert_eq!(None, stats.fallback_reason);
+    assert!(stats.build_workgroups > 0);
+}
+
+#[test]
 fn empty_candidates_keep_the_culling_dispatch_off() {
     let mut renderer =
         WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)

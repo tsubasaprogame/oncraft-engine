@@ -35,7 +35,9 @@ use crate::error::RenderError;
 use crate::fxaa::{FrameOptions, FxaaRenderer, FxaaTarget};
 use crate::gpu_timing::{timestamp_feature_request, GpuTimers};
 use crate::hdr::{HdrTarget, HDR_FORMAT};
-use crate::hiz::{HiZOcclusionStats, HiZRenderer, HiZSupport};
+use crate::hiz::{
+    HiZFamily, HiZFrameRequest, HiZOcclusionStats, HiZRenderer, HiZSupport, DEFAULT_HIZ_DEPTH_BIAS,
+};
 use crate::instance_batch;
 use crate::model_asset;
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
@@ -450,14 +452,6 @@ impl WgpuRenderer {
             compute: adapter.capabilities.compute_culling,
             indirect: adapter.capabilities.indirect_drawing,
         };
-        let pbr = PbrRenderer::new(
-            &device,
-            &queue,
-            OFFSCREEN_FORMAT,
-            HDR_FORMAT,
-            &shadow,
-            pbr_gpu_support,
-        );
         let mut skinning = SkinningRenderer::new(&device, OFFSCREEN_FORMAT, HDR_FORMAT);
         skinning.set_shadow_resources(&shadow);
         let vegetation_gpu_support = VegetationGpuSupport {
@@ -472,6 +466,15 @@ impl WgpuRenderer {
             },
             &depth.view,
             [width, height],
+        );
+        let pbr = PbrRenderer::new(
+            &device,
+            &queue,
+            OFFSCREEN_FORMAT,
+            HDR_FORMAT,
+            &shadow,
+            pbr_gpu_support,
+            hiz.bind_group_layout(),
         );
         let terrain = TerrainRenderer::new(
             &device,
@@ -646,14 +649,6 @@ impl WgpuRenderer {
             compute: adapter_choice.capabilities.compute_culling,
             indirect: adapter_choice.capabilities.indirect_drawing,
         };
-        let pbr = PbrRenderer::new(
-            &device,
-            &queue,
-            format,
-            HDR_FORMAT,
-            &shadow,
-            pbr_gpu_support,
-        );
         let mut skinning = SkinningRenderer::new(&device, format, HDR_FORMAT);
         skinning.set_shadow_resources(&shadow);
         let vegetation_gpu_support = VegetationGpuSupport {
@@ -668,6 +663,15 @@ impl WgpuRenderer {
             },
             &depth.view,
             [width, height],
+        );
+        let pbr = PbrRenderer::new(
+            &device,
+            &queue,
+            format,
+            HDR_FORMAT,
+            &shadow,
+            pbr_gpu_support,
+            hiz.bind_group_layout(),
         );
         let terrain = TerrainRenderer::new(
             &device,
@@ -1597,10 +1601,10 @@ impl WgpuRenderer {
     pub fn terrain_vegetation_gpu_culling_stats(&self) -> VegetationGpuCullingStats {
         let mut stats = self.terrain.vegetation_gpu_culling_stats();
         let hiz = self.hiz.stats();
-        stats.occlusion_requested = stats.occlusion_requested || hiz.requested;
-        stats.occlusion_active = hiz.active;
-        stats.occlusion_tested = hiz.tested as usize;
-        stats.occlusion_culled = hiz.culled as usize;
+        stats.occlusion_requested = stats.occlusion_requested || hiz.vegetation_requested;
+        stats.occlusion_active = hiz.vegetation_active;
+        stats.occlusion_tested = hiz.vegetation_tested as usize;
+        stats.occlusion_culled = hiz.vegetation_culled as usize;
         stats
     }
 
@@ -1651,7 +1655,18 @@ impl WgpuRenderer {
     /// the motion-vector CPU fallback). Counts are CPU-side; production never
     /// reads the GPU-written indirect arguments.
     pub fn pbr_gpu_culling_stats(&self) -> PbrGpuCullingStats {
-        self.pbr.gpu_culling_stats()
+        let mut stats = self.pbr.gpu_culling_stats();
+        let hiz = self.hiz.stats();
+        stats.occlusion_active = hiz.pbr_active;
+        stats.occlusion_fallback_reason = if hiz.pbr_requested && !hiz.pbr_active {
+            hiz.pbr_fallback_reason.or(stats.occlusion_fallback_reason)
+        } else {
+            None
+        };
+        stats.occlusion_tested = hiz.pbr_tested as usize;
+        stats.occlusion_culled = hiz.pbr_culled as usize;
+        stats.occlusion_reprojection = hiz.pbr_active && hiz.reprojection_active;
+        stats
     }
 
     /// Debug/acceptance helper: read back the GPU-written per-batch
@@ -2565,6 +2580,61 @@ impl WgpuRenderer {
                 ));
             }
         }
+        // The Hi-Z pyramid is prepared before the PBR and vegetation culls: it
+        // needs the depth view and the camera that produced the previous
+        // frame's depth. The build dispatch is encoded at the very start of
+        // the command buffer, before any pass clears the depth target. Both
+        // GPU culls share the pyramid but keep independent opt-in flags and
+        // counters; the CPU paths never ask for a pyramid.
+        let vegetation_hiz = terrain
+            .and_then(|frame| frame.vegetation)
+            .map(|s| s.sanitized());
+        let vegetation_hiz_requested = vegetation_hiz.is_some_and(|settings| {
+            settings.enabled
+                && settings.gpu_culling
+                && settings.occlusion_culling
+                && self.adapter.capabilities.indirect_drawing
+        });
+        // The depth target belongs to the terrain frame's camera (or to the
+        // shared render camera when no terrain was supplied). TAA jitter is
+        // part of the render matrix but not of the stability gate.
+        let hiz_view_proj = terrain.map_or(view_proj, |frame| frame.view_proj);
+        let hiz_render_view_proj = if taa_active {
+            render_view_proj
+        } else {
+            hiz_view_proj
+        };
+        let pbr_hiz_requested = pbr
+            .is_some_and(|frame| frame.gpu_culling && frame.occlusion_culling)
+            && self.pbr.gpu_supported()
+            && !options.motion_vectors;
+        let pbr_family = match (pbr_hiz_requested, pbr) {
+            (true, Some(frame)) => HiZFamily {
+                requested: true,
+                depth_bias: frame.occlusion_depth_bias,
+                reproject: frame.occlusion_reprojection,
+            },
+            _ => HiZFamily::disabled(),
+        };
+        self.hiz.prepare(
+            &self.device,
+            &self.queue,
+            &self.depth.view,
+            self.lifecycle.size(),
+            &HiZFrameRequest {
+                vegetation: HiZFamily {
+                    requested: vegetation_hiz_requested,
+                    depth_bias: vegetation_hiz.map_or(DEFAULT_HIZ_DEPTH_BIAS, |settings| {
+                        settings.occlusion_depth_bias
+                    }),
+                    reproject: vegetation_hiz
+                        .is_some_and(|settings| settings.occlusion_reprojection),
+                },
+                pbr: pbr_family,
+                view_proj: hiz_view_proj,
+                render_view_proj: hiz_render_view_proj,
+            },
+        );
         if let Some(pbr_frame) = pbr {
             let pbr_csm = shared_csm.as_ref().or(csm_frame.as_ref());
             self.pbr.prepare(
@@ -2577,6 +2647,7 @@ impl WgpuRenderer {
                 pbr_csm,
                 space_scene.as_ref(),
                 options.motion_vectors,
+                self.hiz.pbr_bind_group(),
             );
         } else {
             self.pbr.clear();
@@ -2640,43 +2711,6 @@ impl WgpuRenderer {
         // Terrain is prepared from the caller's camera-relative frame. An
         // empty frame clears its draw list and opens no pass; an absent frame
         // selects the unchanged default graph below.
-        //
-        // The Hi-Z pyramid is prepared first: it needs the depth view and the
-        // camera that produced the previous frame's depth. The build dispatch
-        // is encoded at the very start of the command buffer, before any pass
-        // clears the depth target. `occlusion_culling` only takes effect with
-        // the GPU vegetation cull; the CPU path never asks for a pyramid.
-        let hiz_settings = terrain
-            .and_then(|frame| frame.vegetation)
-            .map(|s| s.sanitized());
-        let hiz_requested = hiz_settings.is_some_and(|settings| {
-            settings.enabled
-                && settings.gpu_culling
-                && settings.occlusion_culling
-                && self.adapter.capabilities.indirect_drawing
-        });
-        let hiz_bias = hiz_settings.map_or(crate::hiz::DEFAULT_HIZ_DEPTH_BIAS, |settings| {
-            settings.occlusion_depth_bias
-        });
-        // The depth target belongs to the terrain frame's camera (or to the
-        // shared render camera when no terrain was supplied). TAA jitter is
-        // part of the render matrix but not of the stability gate.
-        let hiz_view_proj = terrain.map_or(view_proj, |frame| frame.view_proj);
-        let hiz_render_view_proj = if taa_active {
-            render_view_proj
-        } else {
-            hiz_view_proj
-        };
-        self.hiz.prepare(
-            &self.device,
-            &self.queue,
-            &self.depth.view,
-            self.lifecycle.size(),
-            hiz_view_proj,
-            hiz_render_view_proj,
-            hiz_requested,
-            hiz_bias,
-        );
         if let Some(terrain_frame) = terrain {
             self.terrain
                 .prepare(
@@ -2688,7 +2722,7 @@ impl WgpuRenderer {
                     scene_color_source,
                     shared_shadows,
                     taa_active.then_some(render_view_proj),
-                    self.hiz.culling_bind_group(),
+                    self.hiz.vegetation_bind_group(),
                 )
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
             if let Some(csm) = shared_csm.as_ref() {
@@ -3013,8 +3047,9 @@ impl WgpuRenderer {
         };
         self.queue.submit(Some(encoder.finish()));
         // The depth target now belongs to this frame. The next frame may build
-        // its pyramid from it when the un-jittered camera is unchanged.
-        self.hiz.finish_frame(hiz_view_proj);
+        // its pyramid from it when the un-jittered camera is unchanged, or
+        // reproject it when the family opted in.
+        self.hiz.finish_frame(hiz_view_proj, hiz_render_view_proj);
         if let Some(taa) = self.taa.as_mut() {
             taa.commit();
         }

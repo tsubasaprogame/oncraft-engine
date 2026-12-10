@@ -166,7 +166,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | HDR | `Rgba16Float`, ACES tonemap, bloom, SSAO + blur/composite |
 | Terrain | 16 km world, LOD chunks, splat textures, normal maps, self-shadowing, fog |
 | Vegetation | Alpha-card grass, 4 natural variants, density, cell cache, LOD, CSM, opt-in GPU culling |
-| Culling / LOD | Deterministic CPU frustum culling for vegetation, PBR instances and ships; distance LOD bands, per-pass stats, near shadow-caster retention; opt-in GPU culling for vegetation and PBR instanced batches with compact instance buffers and indexed-indirect draws; opt-in Hi-Z occlusion for vegetation using a previous-frame depth pyramid |
+| Culling / LOD | Deterministic CPU frustum culling for vegetation, PBR instances and ships; distance LOD bands, per-pass stats, near shadow-caster retention; opt-in GPU culling for vegetation and PBR instanced batches with compact instance buffers and indexed-indirect draws; opt-in Hi-Z occlusion for vegetation and PBR with a previous-frame depth pyramid and optional camera reprojection |
 | Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, PBR direct light, shared CSM casting/sampling, flow-keyed depth prepass and motion vectors, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 + binary v2 channel with two-bone `BAR`/`CAPSULE` meshes and an animated `BAR` demo |
 | Water | Depth-aware refraction/foam, SSR/reflection, graded LOD rings |
 | Sky | Atmosphere, aerial perspective/fog, star field, clouds |
@@ -579,6 +579,7 @@ Rust client remain separate processes.
 - [docs/AI-CORE.md](docs/AI-CORE.md), [docs/AI-OPENAI.md](docs/AI-OPENAI.md) - AI runtime and adapter.
 - [docs/NETWORK-MODE.md](docs/NETWORK-MODE.md), [docs/NET-RENDER.md](docs/NET-RENDER.md), [docs/NET-PREDICTION.md](docs/NET-PREDICTION.md) - networking and prediction.
 - [docs/ANIMATION.md](docs/ANIMATION.md), [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) - animation and scene tooling.
+- [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md) - Hi-Z occlusion and reprojection.
 - [docs/AUDIT-2026-12-10-FOUNDATIONS.md](docs/AUDIT-2026-12-10-FOUNDATIONS.md) - foundations audit, fixes and deferred items.
 
 ## Status

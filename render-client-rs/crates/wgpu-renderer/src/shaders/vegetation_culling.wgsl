@@ -37,16 +37,23 @@ struct CullingUniform {
 
 // Group 1: conservative previous-frame Hi-Z pyramid. `params.w = 0` keeps the
 // exact frustum-only path, and the disabled uniform binds a 1x1 zero pyramid.
+// The pyramid always belongs to `depth_view_proj`; `current_view_proj` is the
+// matrix of the frame that samples it. When the camera moved and `params.y`
+// is set, previous depth is reprojected into the current view.
 struct OcclusionUniform {
     // Per level: x width, y height, z packed texel offset, w unused.
     levels: array<vec4<u32>, MAX_HIZ_LEVELS>,
-    view_proj: mat4x4<f32>,
-    // x depth bias, y/z reserved, w enabled (0/1).
+    depth_view_proj: mat4x4<f32>,
+    current_view_proj: mat4x4<f32>,
+    depth_inv_view_proj: mat4x4<f32>,
+    // x depth bias, y reproject enabled, z camera moved, w enabled (0/1).
     params: vec4<f32>,
     // x depth width, y depth height, z level count, w unused.
     screen: vec4<f32>,
-    // Unit camera forward in the instance space.
+    // Unit camera forward of the depth camera.
     forward: vec4<f32>,
+    // Unit camera forward of the current camera.
+    current_forward: vec4<f32>,
 };
 
 struct VegetationInstance {
@@ -132,22 +139,20 @@ fn card_extents(instance: VegetationInstance) -> vec3<f32> {
     return vec3<f32>(lateral, 0.5 * height, lateral);
 }
 
-// Conservative Hi-Z test. Returns true only when the projected box's nearest
-// depth is farther than the maximum depth (plus bias) of its padded screen-space
-// footprint at the coarsest safe mip. Anything uncertain (behind the camera,
-// off-screen, invalid depth, zero pyramid) stays visible.
-fn hiz_occluded(center: vec3<f32>, extents: vec3<f32>) -> bool {
-    if (!occlusion_enabled()) {
-        return false;
-    }
-    // Slightly inflate the card box: the lean/wind terms are bounds, but the
-    // rasteriser and the previous frame's sampling deserve a small margin.
-    // False negatives only under-cull.
-    let half_extent = extents * 1.02 + vec3<f32>(0.01);
-    // Conservative screen rect: project the 8 corners of the box. A projective
-    // transform maps line segments to line segments, so the box image is inside
-    // the convex hull of these projected corners and a rect around all eight is
-    // a true bound (a projected-centre radius is not, for off-axis objects).
+struct ScreenRect {
+    min_px: vec2<f32>,
+    max_px: vec2<f32>,
+    valid: bool,
+};
+
+// Conservative screen rect of a world-space box. Projecting all eight corners
+// bounds the box image because a projective transform maps line segments to
+// line segments. A 2-pixel pad absorbs rasterisation and rounding.
+fn project_box_rect(
+    center: vec3<f32>,
+    half_extent: vec3<f32>,
+    view_proj: mat4x4<f32>,
+) -> ScreenRect {
     let depth_size = vec2<f32>(occlusion.screen.x, occlusion.screen.y);
     var min_px = vec2<f32>(1.0e30);
     var max_px = vec2<f32>(-1.0e30);
@@ -156,14 +161,13 @@ fn hiz_occluded(center: vec3<f32>, extents: vec3<f32>) -> bool {
         let sy = select(-1.0, 1.0, (corner & 2u) != 0u);
         let sz = select(-1.0, 1.0, (corner & 4u) != 0u);
         let position = center + vec3<f32>(sx, sy, sz) * half_extent;
-        let clip = occlusion.view_proj * vec4<f32>(position, 1.0);
+        let clip = view_proj * vec4<f32>(position, 1.0);
         if (!(clip.w > 0.0)) {
             // The bounding box crosses the camera plane: stay visible.
-            return false;
+            return ScreenRect(min_px, max_px, false);
         }
         let ndc = clip.xyz / clip.w;
-        // Texture row 0 is the top of the framebuffer; NDC y is up. Flip y so
-        // the footprint addresses the same texels the depth pass wrote.
+        // Texture row 0 is the top of the framebuffer; NDC y is up.
         let pixel = vec2<f32>(
             (ndc.x * 0.5 + 0.5) * depth_size.x,
             (0.5 - ndc.y * 0.5) * depth_size.y,
@@ -171,28 +175,44 @@ fn hiz_occluded(center: vec3<f32>, extents: vec3<f32>) -> bool {
         min_px = min(min_px, pixel);
         max_px = max(max_px, pixel);
     }
-    // Two pixels for rasterisation/rounding differences at the silhouette.
     min_px = min_px - vec2<f32>(2.0);
     max_px = max_px + vec2<f32>(2.0);
     if (!(min_px.x >= 0.0 && min_px.y >= 0.0 && max_px.x <= depth_size.x && max_px.y <= depth_size.y)) {
-        return false;
+        return ScreenRect(min_px, max_px, false);
     }
-    // Nearest depth: support of the box along the camera forward direction.
-    let forward = occlusion.forward.xyz;
+    return ScreenRect(min_px, max_px, true);
+}
+
+// Nearest normalized depth of the box: support along the camera forward.
+// A non-positive or out-of-range result means "do not cull".
+fn box_nearest_depth(
+    center: vec3<f32>,
+    half_extent: vec3<f32>,
+    forward: vec3<f32>,
+    view_proj: mat4x4<f32>,
+) -> f32 {
     let support = abs(forward.x) * half_extent.x
         + abs(forward.y) * half_extent.y
         + abs(forward.z) * half_extent.z;
     let front = center - forward * support;
-    let front_clip = occlusion.view_proj * vec4<f32>(front, 1.0);
+    let front_clip = view_proj * vec4<f32>(front, 1.0);
     if (!(front_clip.w > 0.0)) {
-        return false;
+        return -1.0;
     }
-    let nearest_depth = clamp(front_clip.z / front_clip.w, 0.0, 1.0) - occlusion.params.x;
-    if (!(nearest_depth > 0.0)) {
-        return false;
+    let depth = front_clip.z / front_clip.w;
+    if (!(depth > 0.0 && depth <= 1.0)) {
+        return -1.0;
     }
+    return depth;
+}
 
+// Maximum depth over the padded footprint at the coarsest safe mip.
+// `0` means no valid depth history (or an empty level): never cull on it.
+fn footprint_max(min_px: vec2<f32>, max_px: vec2<f32>) -> f32 {
     let levels = u32(occlusion.screen.z);
+    if (levels == 0u) {
+        return 0.0;
+    }
     let span = max(max_px.x - min_px.x, max_px.y - min_px.y);
     var level = 0u;
     loop {
@@ -206,7 +226,7 @@ fn hiz_occluded(center: vec3<f32>, extents: vec3<f32>) -> bool {
     }
     let mip = occlusion.levels[level];
     if (mip.x == 0u || mip.y == 0u) {
-        return false;
+        return 0.0;
     }
     let scale = exp2(f32(level + 1u));
     let x0 = u32(floor(min_px.x / scale));
@@ -223,11 +243,128 @@ fn hiz_occluded(center: vec3<f32>, extents: vec3<f32>) -> bool {
             }
         }
     }
-    // Zero/invalid history must never cull.
-    if (!(maximum > 0.0)) {
+    return maximum;
+}
+
+// Reproject previous depth into the current view. Samples the padded previous
+// footprint at its corners and centre at `previous_depth`, reconstructs each
+// world point through the previous inverse view-projection and returns the
+// farthest current-view depth. `-1` means any sample was invalid, behind the
+// current camera or out of range: the candidate must stay visible.
+fn reprojected_occluder_depth(
+    min_px: vec2<f32>,
+    max_px: vec2<f32>,
+    previous_depth: f32,
+) -> f32 {
+    let depth_size = vec2<f32>(occlusion.screen.x, occlusion.screen.y);
+    var farthest = 0.0;
+    for (var sample = 0u; sample < 5u; sample = sample + 1u) {
+        var pixel = (min_px + max_px) * 0.5;
+        if (sample == 0u) {
+            pixel = min_px;
+        } else if (sample == 1u) {
+            pixel = vec2<f32>(max_px.x, min_px.y);
+        } else if (sample == 2u) {
+            pixel = max_px;
+        } else if (sample == 3u) {
+            pixel = vec2<f32>(min_px.x, max_px.y);
+        }
+        let ndc = vec3<f32>(
+            (pixel.x / depth_size.x) * 2.0 - 1.0,
+            1.0 - (pixel.y / depth_size.y) * 2.0,
+            previous_depth,
+        );
+        let previous_clip = occlusion.depth_inv_view_proj * vec4<f32>(ndc, 1.0);
+        if (!(abs(previous_clip.w) > 1.0e-6)) {
+            return -1.0;
+        }
+        let world = previous_clip.xyz / previous_clip.w;
+        let current_clip = occlusion.current_view_proj * vec4<f32>(world, 1.0);
+        if (!(current_clip.w > 0.0)) {
+            return -1.0;
+        }
+        let current_depth = current_clip.z / current_clip.w;
+        if (!(current_depth > 0.0 && current_depth <= 1.0)) {
+            return -1.0;
+        }
+        farthest = max(farthest, current_depth);
+    }
+    return farthest;
+}
+
+// Conservative Hi-Z test. Returns true only when the box's nearest depth is
+// confidently behind the (possibly reprojected) previous depth. Anything
+// uncertain stays visible.
+fn hiz_occluded(center: vec3<f32>, extents: vec3<f32>) -> bool {
+    if (!occlusion_enabled()) {
         return false;
     }
-    return nearest_depth > maximum + occlusion.params.x;
+    let half_extent = extents * 1.02 + vec3<f32>(0.01);
+    let bias = occlusion.params.x;
+    if (occlusion.params.z < 0.5) {
+        // Static camera: the pyramid screen space and the current view match.
+        let rect = project_box_rect(center, half_extent, occlusion.current_view_proj);
+        if (!rect.valid) {
+            return false;
+        }
+        let nearest = box_nearest_depth(
+            center,
+            half_extent,
+            occlusion.current_forward.xyz,
+            occlusion.current_view_proj,
+        );
+        if (!(nearest > 0.0)) {
+            return false;
+        }
+        let maximum = footprint_max(rect.min_px, rect.max_px);
+        if (!(maximum > 0.0)) {
+            return false;
+        }
+        return nearest > maximum + bias;
+    }
+    if (occlusion.params.y < 0.5) {
+        return false;
+    }
+    // The camera moved: test the box in the previous view whose depth the
+    // pyramid holds, then reproject the occluder depth into the current view.
+    let previous_rect = project_box_rect(center, half_extent, occlusion.depth_view_proj);
+    if (!previous_rect.valid) {
+        return false;
+    }
+    let previous_nearest = box_nearest_depth(
+        center,
+        half_extent,
+        occlusion.forward.xyz,
+        occlusion.depth_view_proj,
+    );
+    if (!(previous_nearest > 0.0)) {
+        return false;
+    }
+    let previous_max = footprint_max(previous_rect.min_px, previous_rect.max_px);
+    if (!(previous_max > 0.0)) {
+        return false;
+    }
+    if (!(previous_nearest > previous_max + bias)) {
+        return false;
+    }
+    let occluder_current = reprojected_occluder_depth(
+        previous_rect.min_px,
+        previous_rect.max_px,
+        previous_max,
+    );
+    if (!(occluder_current > 0.0)) {
+        return false;
+    }
+    let current_nearest = box_nearest_depth(
+        center,
+        half_extent,
+        occlusion.current_forward.xyz,
+        occlusion.current_view_proj,
+    );
+    if (!(current_nearest > 0.0)) {
+        return false;
+    }
+    return current_nearest > occluder_current + bias;
 }
 
 /// `1` when the candidate contributes to the colour list, `0` otherwise.
