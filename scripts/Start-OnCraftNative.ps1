@@ -6,6 +6,7 @@ param(
     [switch]$Race,
     [switch]$Skinned,
     [switch]$NetRender,
+    [switch]$Destruction,
     [string]$Preset = '',
     [int]$Port = 4747,
     [ValidateSet('auto', 'dx12', 'vulkan', 'gl')]
@@ -45,12 +46,22 @@ if ($NetRender) {
     $Skinned = $false
 }
 
+# -Destruction owns its own static assembly host; it has no input mode.
+if ($Destruction) {
+    $Race = $false
+    $Skinned = $false
+    $NetRender = $false
+}
+
 # Each host mode swaps only the host application; the native client, transport and logs stay shared.
 $hostProject = if ($NetRender) {
     ':net-render-demo:runSolo'
 }
 elseif ($Race) {
     ':race-demo:run'
+}
+elseif ($Destruction) {
+    ':destruction-demo:run'
 }
 else {
     ':render-bridge:run'
@@ -61,10 +72,13 @@ $hostBuildProject = if ($NetRender) {
 elseif ($Race) {
     ':race-demo:classes'
 }
+elseif ($Destruction) {
+    ':destruction-demo:classes'
+}
 else {
     ':render-bridge:classes'
 }
-$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } else { 'Render bridge' }
+$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } else { 'Render bridge' }
 
 $bridge = $null
 $client = $null
@@ -456,7 +470,7 @@ try {
         if ($Skinned) {
             $bridgeExtra = "$bridgeExtra -Doncraft.race.skinned=true"
         }
-        if ($SmokeTest -and -not $Race) {
+        if ($SmokeTest -and -not $Race -and -not $Destruction) {
             $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
         }
     }
@@ -541,6 +555,15 @@ try {
                 throw "SMOKE FAIL: the race snapshot has no skinned entities. See $smokeOut"
             }
             Write-Host "SMOKE PASS: race snapshot for system=race-demo with entities received. Logs: $logDir"
+        }
+        elseif ($Destruction) {
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=destruction-demo\b') {
+                throw "SMOKE FAIL: no destruction snapshot for system=destruction-demo was received. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
+                throw "SMOKE FAIL: the destruction snapshot has no entities. See $smokeOut"
+            }
+            Write-Host "SMOKE PASS: destruction snapshot for system=destruction-demo with entities received. Logs: $logDir"
         }
         else {
             if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=sol\b') {

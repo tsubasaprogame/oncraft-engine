@@ -53,6 +53,7 @@
 |---|---|
 | [PHYSICS-JOLT.md](PHYSICS-JOLT.md) | Jolt backend: API, native library, determinism, lifecycle |
 | [DESTRUCTION.md](DESTRUCTION.md) | `:destruction-core` и `:destruction-jolt`: повреждения, detach, deformation proxy, fixed constraints |
+| [DESTRUCTION-DEMO.md](DESTRUCTION-DEMO.md) | `play-destruction.bat`, автоматический impact-скрипт, entity mapping, smoke и ограничения |
 | [RACE-PHYSICS.md](RACE-PHYSICS.md) | Машина, трасса, wheel controller и fixed-step race simulation |
 | [RACE-RULES.md](RACE-RULES.md) | Countdown, laps, best lap, standings, waypoint AI |
 | [RUNNING-RACE.md](RUNNING-RACE.md) | `play-race.bat`, `play-skinned.bat`, `play-forza.bat`, smoke и ограничения |

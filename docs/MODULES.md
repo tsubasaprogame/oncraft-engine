@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 94 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 95 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; группа не означает, что каждый модуль зависит от всех остальных в ней.
 
 ## Инфраструктура
 
@@ -148,6 +148,7 @@ Rust-часть OCPK reader/registry и GPU residency живёт в `render-clie
 | `:render-bridge` | Headless GameLoop, command gate, snapshot mapper и loopback TCP server |
 | `:render-lwjgl` | Отдельный GLFW/OpenGL-клиент, interpolation, камера и benchmark |
 | `:race-demo` | Запускаемая Jolt-симуляция гонки и публикация render snapshot |
+| `:destruction-demo` | Запускаемая Jolt-сцена разрушения: breakable assembly → render entities → native window |
 | `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
 | `:packaging` | Детерминированный переносимый Windows-архив race demo |
 

@@ -126,6 +126,17 @@ OnCraft — детерминированное игровое ядро и игр
 - `play-forza.bat` — пресет из Forza telemetry.
 - Документация: [docs/RUNNING-RACE.md](docs/RUNNING-RACE.md), [docs/RACE-PHYSICS.md](docs/RACE-PHYSICS.md), [docs/RACE-RULES.md](docs/RACE-RULES.md).
 
+### Разрушения
+
+```powershell
+.\play-destruction.bat
+.\play-destruction.bat -SmokeTest
+```
+
+`play-destruction.bat` — детерминированная Jolt-сборка из 10 частей: автоматические удары по
+фиксированному скрипту, отрыв деталей в стабильном порядке, сброс цикла и native-окно.
+Документация: [docs/DESTRUCTION-DEMO.md](docs/DESTRUCTION-DEMO.md).
+
 ### Сетевой режим
 
 ```powershell

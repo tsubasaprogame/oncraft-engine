@@ -128,6 +128,7 @@ UI использует контракт `FlightSession`: карта и сост
 - `ModuleWeaponResolver` собирает оружие из слотов через ModuleRegistry; выключенные, обесточенные и сломанные модули не дают рабочего оружия.
 - Корпус — источник базового hull HP и занимает центральный `HULL`-слот; реактор — отдельный модуль.
 - `GridNavigator` отвечает за навигацию внутри системы; `GalaxyEngine` — за маршруты и прыжки между системами.
+- `:destruction-demo` — исполняемая сцена разрушения: Jolt breakable assembly → `RenderSnapshot` entities → native window; не входит в bootstrap slices и не меняет render contract.
 
 ## 3. Сохранения и детерминизм
 
