@@ -31,7 +31,8 @@ use oncraft_client_core::{
 };
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
-    GlyphAtlas, NativeBackend, OverlayAction, RenderError, RendererOptions, WgpuRenderer,
+    GlyphAtlas, NativeBackend, OverlayAction, OverlayTarget, RenderError, RendererOptions,
+    WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -1098,11 +1099,40 @@ impl WindowApp {
             culled: frame.culled as u64,
         };
 
+        // Run the egui UI before the renderer is borrowed, then let the
+        // renderer hook paint it into the final target. When the UI is hidden
+        // or disabled this reports `false` and the old call is used unchanged.
+        let inline_ready = match (&self.window, &self.renderer) {
+            (Some(window), Some(renderer)) => {
+                let format = renderer.target_format();
+                let size = renderer.size();
+                self.debug.prepare_inline(window.as_ref(), size, format)
+            }
+            _ => false,
+        };
+
         let render_result = {
             let Some(renderer) = self.renderer.as_mut() else {
                 return;
             };
-            if skinned.is_some() {
+            let overlay = if inline_ready {
+                self.debug.inline_mut()
+            } else {
+                None
+            };
+            if let Some(overlay) = overlay {
+                let mut paint = |target: OverlayTarget<'_>| {
+                    overlay.paint(target);
+                };
+                renderer.render_with_presentation_and_pbr_and_skinned_and_overlay(
+                    &frame,
+                    &view,
+                    presentation.as_ref(),
+                    pbr.as_ref(),
+                    skinned.as_ref(),
+                    Some(&mut paint),
+                )
+            } else if skinned.is_some() {
                 renderer.render_with_presentation_and_pbr_and_skinned(
                     &frame,
                     &view,
@@ -1159,6 +1189,10 @@ impl WindowApp {
                     if let Err(reconfigure) = renderer.reconfigure_surface() {
                         self.startup_error = Some(reconfigure.into());
                         event_loop.exit();
+                    } else {
+                        // The egui painter may hold pipelines for the old
+                        // attachment/extent; rebuild it on the next frame.
+                        self.debug.reset_inline_gpu();
                     }
                 }
             }
@@ -1295,7 +1329,14 @@ impl ApplicationHandler for WindowApp {
         self.renderer = Some(renderer);
         self.window = Some(window.clone());
         if self.debug.enabled() {
-            println!("debug-ui: enabled ({DEBUG_TOGGLE_KEY} toggles the inspector)");
+            println!(
+                "debug-ui: enabled ({} inspector, {DEBUG_TOGGLE_KEY} toggles; Esc hides)",
+                if self.debug.uses_inline() {
+                    "inline"
+                } else {
+                    "windowed"
+                }
+            );
             self.debug.ensure_window(event_loop);
         }
         window.request_redraw();
@@ -1323,6 +1364,16 @@ impl ApplicationHandler for WindowApp {
         if self.debug.enabled() && is_toggle_event(&event) {
             self.debug.toggle(event_loop);
             return;
+        }
+        // Inline overlay: egui sees every main-window event first and keeps
+        // only the ones it consumed (pointer inside a panel, text focus).
+        // Unconsumed keys still drive the vehicle/HUD exactly as before.
+        if self.debug.uses_inline() {
+            if let Some(window) = self.window.clone() {
+                if self.debug.handle_inline_event(window.as_ref(), &event) {
+                    return;
+                }
+            }
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
