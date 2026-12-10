@@ -108,8 +108,10 @@ pub use render_graph::{
 pub use renderer::{RenderLifecycle, WgpuRenderer};
 pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
 pub use shadow::{
-    practical_splits, CsmFrame, CsmSettings, CASCADE_COUNT, DEFAULT_DEPTH_BIAS,
-    DEFAULT_SHADOW_RESOLUTION, DEFAULT_SHADOW_STRENGTH, DEFAULT_SPLIT_LAMBDA, SHARED_CASTER_ORDER,
+    cull_casters_by, cull_casters_in_cascade, practical_splits, CascadeCasterStats,
+    CasterSelection, CsmFrame, CsmSettings, ShadowCasterCounts, SharedCasterFamily,
+    SharedShadowCullingStats, CASCADE_COUNT, DEFAULT_DEPTH_BIAS, DEFAULT_SHADOW_RESOLUTION,
+    DEFAULT_SHADOW_STRENGTH, DEFAULT_SPLIT_LAMBDA, SHARED_CASTER_FAMILY_COUNT, SHARED_CASTER_ORDER,
 };
 pub use skinning::{
     bar_mesh, bone_palette_from_local, capsule_mesh, compose_bone_palette,

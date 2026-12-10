@@ -118,6 +118,7 @@ use crate::culling::{
 };
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
+use crate::shadow::{cull_casters_by, CsmFrame, ShadowCasterCounts, CASCADE_COUNT};
 use crate::terrain_render::{camera_relative_position, TerrainDrawPlan, TerrainFrame};
 
 /// Bytes per packed procedural vegetation vertex.
@@ -2045,6 +2046,17 @@ pub(crate) struct VegetationRenderer {
     caster_count: usize,
     /// Frustum-culling and LOD counters for `instance_count`.
     culling: CullingStats,
+    /// Settings used by the last placement; needed to rebuild the animated
+    /// card-sphere bounds when the shared CSM is prepared.
+    settings: VegetationSettings,
+    /// Nearest-first caster prefix kept on the CPU for per-cascade selection.
+    shadow_caster_instances: Vec<VegetationInstance>,
+    /// Per-cascade caster subsets uploaded for the shared CSM. The colour pass
+    /// keeps using the one nearest-first `instance_buffer`.
+    shadow_caster_buffers: [wgpu::Buffer; CASCADE_COUNT],
+    shadow_caster_capacities: [usize; CASCADE_COUNT],
+    shadow_caster_counts: [usize; CASCADE_COUNT],
+    shadow_cascade_stats: [ShadowCasterCounts; CASCADE_COUNT],
     /// Resident near-field grid; reused across small camera moves.
     near_cache: VegetationCellCache,
     active: bool,
@@ -2188,6 +2200,12 @@ impl VegetationRenderer {
             instance_count: 0,
             caster_count: 0,
             culling: CullingStats::default(),
+            settings: VegetationSettings::default(),
+            shadow_caster_instances: Vec::new(),
+            shadow_caster_buffers: std::array::from_fn(|_| create_instance_buffer(device, 256)),
+            shadow_caster_capacities: [256; CASCADE_COUNT],
+            shadow_caster_counts: [0; CASCADE_COUNT],
+            shadow_cascade_stats: [ShadowCasterCounts::default(); CASCADE_COUNT],
             near_cache: VegetationCellCache::default(),
             active: false,
         }
@@ -2208,10 +2226,14 @@ impl VegetationRenderer {
         self.instance_count = 0;
         self.caster_count = 0;
         self.culling = CullingStats::default();
+        self.shadow_caster_instances.clear();
+        self.shadow_caster_counts = [0; CASCADE_COUNT];
+        self.shadow_cascade_stats = [ShadowCasterCounts::default(); CASCADE_COUNT];
         let Some(settings) = frame.vegetation else {
             return;
         };
         let settings = settings.sanitized();
+        self.settings = settings;
         if !settings.is_effective() || plans.is_empty() {
             return;
         }
@@ -2260,6 +2282,8 @@ impl VegetationRenderer {
         );
         self.instance_count = placement.instances.len();
         self.caster_count = placement.shadow_casters.min(self.instance_count);
+        self.shadow_caster_instances
+            .extend_from_slice(&placement.instances[..self.caster_count]);
         self.active = true;
     }
 
@@ -2268,6 +2292,9 @@ impl VegetationRenderer {
         self.instance_count = 0;
         self.caster_count = 0;
         self.culling = CullingStats::default();
+        self.shadow_caster_instances.clear();
+        self.shadow_caster_counts = [0; CASCADE_COUNT];
+        self.shadow_cascade_stats = [ShadowCasterCounts::default(); CASCADE_COUNT];
     }
 
     /// Drop resident near-field cells after a heightmap/configuration change.
@@ -2281,6 +2308,71 @@ impl VegetationRenderer {
 
     pub(crate) fn caster_count(&self) -> usize {
         self.caster_count
+    }
+
+    /// Per-cascade caster counters from the last
+    /// [`Self::prepare_shared_casters`] call.
+    pub(crate) fn shadow_cascade_stats(&self) -> [ShadowCasterCounts; CASCADE_COUNT] {
+        self.shadow_cascade_stats
+    }
+
+    /// Per-cascade caster instance buffer and count for the shared shadow pass.
+    /// `None` only for a cascade index outside [`CASCADE_COUNT`].
+    pub(crate) fn shadow_caster_instance_buffer(
+        &self,
+        cascade: usize,
+    ) -> Option<(&wgpu::Buffer, usize)> {
+        let buffer = self.shadow_caster_buffers.get(cascade)?;
+        let count = self.shadow_caster_counts.get(cascade).copied().unwrap_or(0);
+        Some((buffer, count))
+    }
+
+    /// Select the vegetation casters that intersect each active cascade's
+    /// light frustum and upload one nearest-first subset per cascade.
+    ///
+    /// The caster prefix, card-sphere bounds (lean + wind padding) and input
+    /// order come from the colour placement, so an in-frustum tuft keeps its
+    /// exact position, size, wind phase and relative order. Tufts clearly
+    /// outside a cascade are omitted only from that cascade's subset.
+    pub(crate) fn prepare_shared_casters(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        csm: &CsmFrame,
+    ) {
+        self.shadow_caster_counts = [0; CASCADE_COUNT];
+        self.shadow_cascade_stats = [ShadowCasterCounts::default(); CASCADE_COUNT];
+        let active = (csm.cascade_count as usize).min(CASCADE_COUNT);
+        let settings = self.settings;
+        for cascade in 0..active {
+            let Some(frustum) = csm.cascade_frustum(cascade) else {
+                continue;
+            };
+            let selection =
+                cull_casters_by(&frustum, self.shadow_caster_instances.len(), |index| {
+                    vegetation_instance_bounds(&self.shadow_caster_instances[index], &settings)
+                });
+            self.shadow_cascade_stats[cascade] = selection.counts;
+            self.shadow_caster_counts[cascade] = selection.indices.len();
+            if selection.indices.is_empty() {
+                continue;
+            }
+            let mut selected = Vec::with_capacity(selection.indices.len());
+            for &index in &selection.indices {
+                selected.push(self.shadow_caster_instances[index]);
+            }
+            ensure_instance_capacity(
+                device,
+                &mut self.shadow_caster_buffers[cascade],
+                &mut self.shadow_caster_capacities[cascade],
+                selected.len(),
+            );
+            queue.write_buffer(
+                &self.shadow_caster_buffers[cascade],
+                0,
+                bytemuck::cast_slice(&selected),
+            );
+        }
     }
 
     /// Frustum-culling and LOD counters for the last prepared frame.

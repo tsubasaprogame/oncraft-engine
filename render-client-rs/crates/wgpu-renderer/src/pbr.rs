@@ -43,7 +43,7 @@ use crate::ibl::{
 };
 use crate::renderer::DEPTH_FORMAT;
 use crate::scene::{self, Vertex, VERTEX_BYTES};
-use crate::shadow::{CsmFrame, ShadowRenderer, CASCADE_COUNT};
+use crate::shadow::{cull_casters_by, CsmFrame, ShadowCasterCounts, ShadowRenderer, CASCADE_COUNT};
 
 /// One directional light for the PBR baseline.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -902,6 +902,15 @@ impl InstanceBuffer {
     }
 }
 
+/// One PBR caster retained for per-cascade shadow selection. The packed
+/// instance is the same block the colour pass uploads, so a cascade subset is
+/// a straight copy with no re-packing.
+#[derive(Clone, Copy)]
+struct ShadowCasterInstance {
+    bounds: InstanceBounds,
+    instance: PbrInstance,
+}
+
 /// GPU part of the PBR baseline. It owns the frame uniform, the pipeline and
 /// the two built-in meshes; the renderer only calls [`Self::prepare`] and
 /// [`Self::encode`].
@@ -938,6 +947,18 @@ pub(crate) struct PbrRenderer {
     velocity_prepared: bool,
     /// Frustum-culling counters for the last prepared PBR list.
     culling: CullingStats,
+    /// Visible PBR casters split by mesh, in the same order the shadow pass
+    /// draws them (all cubes, then all spheres).
+    shadow_cube_casters: Vec<ShadowCasterInstance>,
+    shadow_sphere_casters: Vec<ShadowCasterInstance>,
+    /// Per-cascade instance subsets, uploaded when the shared CSM is prepared.
+    /// The default PBR-only shadow path keeps using the full colour batches.
+    shadow_cube_instances: [InstanceBuffer; CASCADE_COUNT],
+    shadow_sphere_instances: [InstanceBuffer; CASCADE_COUNT],
+    shadow_cube_counts: [u32; CASCADE_COUNT],
+    shadow_sphere_counts: [u32; CASCADE_COUNT],
+    /// Culling counters per cascade for diagnostics.
+    shadow_cascade_stats: [ShadowCasterCounts; CASCADE_COUNT],
 }
 
 impl PbrRenderer {
@@ -1187,6 +1208,25 @@ impl PbrRenderer {
             ),
             velocity_prepared: false,
             culling: CullingStats::default(),
+            shadow_cube_casters: Vec::new(),
+            shadow_sphere_casters: Vec::new(),
+            shadow_cube_instances: std::array::from_fn(|_| {
+                InstanceBuffer::new(
+                    device,
+                    "oncraft-pbr-shadow-cube-instances",
+                    PBR_INSTANCE_BYTES,
+                )
+            }),
+            shadow_sphere_instances: std::array::from_fn(|_| {
+                InstanceBuffer::new(
+                    device,
+                    "oncraft-pbr-shadow-sphere-instances",
+                    PBR_INSTANCE_BYTES,
+                )
+            }),
+            shadow_cube_counts: [0; CASCADE_COUNT],
+            shadow_sphere_counts: [0; CASCADE_COUNT],
+            shadow_cascade_stats: [ShadowCasterCounts::default(); CASCADE_COUNT],
         }
     }
 
@@ -1197,6 +1237,11 @@ impl PbrRenderer {
         self.prev_sphere_models.clear();
         self.velocity_prepared = false;
         self.culling = CullingStats::default();
+        self.shadow_cube_casters.clear();
+        self.shadow_sphere_casters.clear();
+        self.shadow_cube_counts = [0; CASCADE_COUNT];
+        self.shadow_sphere_counts = [0; CASCADE_COUNT];
+        self.shadow_cascade_stats = [ShadowCasterCounts::default(); CASCADE_COUNT];
     }
 
     /// Number of instances the last prepare uploaded for both meshes. Used by
@@ -1208,6 +1253,84 @@ impl PbrRenderer {
     /// Frustum-culling counters for the last prepared PBR list.
     pub(crate) fn culling_stats(&self) -> CullingStats {
         self.culling
+    }
+
+    /// Per-cascade caster counters from the last
+    /// [`Self::prepare_cascade_casters`] call.
+    pub(crate) fn shadow_cascade_stats(&self) -> [ShadowCasterCounts; CASCADE_COUNT] {
+        self.shadow_cascade_stats
+    }
+
+    /// Select the visible PBR casters for every active cascade and upload the
+    /// per-cascade instance subsets.
+    ///
+    /// Called only for a shared PBR/terrain/vegetation CSM. The default PBR-only
+    /// shadow path keeps drawing the full colour batches, so this method is the
+    /// single behavioural difference between the modes. Casters are tested
+    /// against the same light matrix the cascade pass uses; invalid bounds stay
+    /// visible, and the input order (cubes, then spheres) is preserved.
+    pub(crate) fn prepare_cascade_casters(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        csm: &CsmFrame,
+    ) {
+        self.shadow_cascade_stats = [ShadowCasterCounts::default(); CASCADE_COUNT];
+        self.shadow_cube_counts = [0; CASCADE_COUNT];
+        self.shadow_sphere_counts = [0; CASCADE_COUNT];
+        let active = (csm.cascade_count as usize).min(CASCADE_COUNT);
+        for cascade in 0..active {
+            let Some(frustum) = csm.cascade_frustum(cascade) else {
+                continue;
+            };
+            let cube_selection =
+                cull_casters_by(&frustum, self.shadow_cube_casters.len(), |index| {
+                    self.shadow_cube_casters[index].bounds
+                });
+            let sphere_selection =
+                cull_casters_by(&frustum, self.shadow_sphere_casters.len(), |index| {
+                    self.shadow_sphere_casters[index].bounds
+                });
+            let cube_count = cube_selection.indices.len();
+            let sphere_count = sphere_selection.indices.len();
+            if cube_count > 0 {
+                let mut selected = Vec::with_capacity(cube_count);
+                for &index in &cube_selection.indices {
+                    selected.push(self.shadow_cube_casters[index].instance);
+                }
+                self.shadow_cube_instances[cascade].ensure(
+                    device,
+                    "oncraft-pbr-shadow-cube-instances",
+                    cube_count,
+                );
+                queue.write_buffer(
+                    &self.shadow_cube_instances[cascade].buffer,
+                    0,
+                    bytemuck::cast_slice(&selected),
+                );
+            }
+            if sphere_count > 0 {
+                let mut selected = Vec::with_capacity(sphere_count);
+                for &index in &sphere_selection.indices {
+                    selected.push(self.shadow_sphere_casters[index].instance);
+                }
+                self.shadow_sphere_instances[cascade].ensure(
+                    device,
+                    "oncraft-pbr-shadow-sphere-instances",
+                    sphere_count,
+                );
+                queue.write_buffer(
+                    &self.shadow_sphere_instances[cascade].buffer,
+                    0,
+                    bytemuck::cast_slice(&selected),
+                );
+            }
+            let mut counts = cube_selection.counts;
+            counts.add(sphere_selection.counts);
+            self.shadow_cube_counts[cascade] = cube_count as u32;
+            self.shadow_sphere_counts[cascade] = sphere_count as u32;
+            self.shadow_cascade_stats[cascade] = counts;
+        }
     }
 
     /// Upload the frame uniform and instances. Called before the command
@@ -1288,9 +1411,15 @@ impl PbrRenderer {
         let mut sphere_models = Vec::new();
         let mut velocity_cube = Vec::new();
         let mut velocity_sphere = Vec::new();
+        let mut shadow_cube = Vec::new();
+        let mut shadow_sphere = Vec::new();
         for draw in visible {
             let draw = *draw;
             let instance = PbrInstance::from_draw(&draw);
+            let caster = ShadowCasterInstance {
+                bounds: pbr_cull_item(&draw).bounds,
+                instance,
+            };
             let material = draw.material.uniform();
             let velocity = VelocityInstance {
                 model: draw.model.to_cols_array_2d(),
@@ -1310,6 +1439,7 @@ impl PbrRenderer {
                     velocity_cube.push(velocity);
                     cube_models.push(draw.model);
                     cube.push(instance);
+                    shadow_cube.push(caster);
                 }
                 PbrMesh::Sphere => {
                     let previous = self
@@ -1322,6 +1452,7 @@ impl PbrRenderer {
                     velocity_sphere.push(velocity);
                     sphere_models.push(draw.model);
                     sphere.push(instance);
+                    shadow_sphere.push(caster);
                 }
             }
         }
@@ -1378,6 +1509,13 @@ impl PbrRenderer {
         }
         self.prev_cube_models = cube_models;
         self.prev_sphere_models = sphere_models;
+        self.shadow_cube_casters = shadow_cube;
+        self.shadow_sphere_casters = shadow_sphere;
+        // The shared path recomputes these in `prepare_cascade_casters`; a
+        // default PBR-only frame must not expose a previous frame's counters.
+        self.shadow_cube_counts = [0; CASCADE_COUNT];
+        self.shadow_sphere_counts = [0; CASCADE_COUNT];
+        self.shadow_cascade_stats = [ShadowCasterCounts::default(); CASCADE_COUNT];
     }
 
     /// Upload IBL resources only when the caller's bake differs from the one
@@ -1593,6 +1731,35 @@ impl PbrRenderer {
             pass.set_vertex_buffer(1, self.sphere_instances.buffer.slice(..));
             pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.sphere.index_count, 0, 0..self.sphere_count);
+        }
+    }
+
+    /// Draw the per-cascade PBR subset into an already-open shared CSM pass.
+    ///
+    /// [`Self::prepare_cascade_casters`] uploaded the visible cube/sphere
+    /// instances for this cascade. Cube order still precedes sphere order, so
+    /// the documented family/order guarantees are unchanged; only casters
+    /// clearly outside the cascade were omitted.
+    pub(crate) fn encode_shadow_cascade_into(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+        cascade: usize,
+    ) {
+        pass.set_pipeline(pipeline);
+        let cube_count = self.shadow_cube_counts.get(cascade).copied().unwrap_or(0);
+        if cube_count > 0 {
+            pass.set_vertex_buffer(0, self.cube.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.shadow_cube_instances[cascade].buffer.slice(..));
+            pass.set_index_buffer(self.cube.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.cube.index_count, 0, 0..cube_count);
+        }
+        let sphere_count = self.shadow_sphere_counts.get(cascade).copied().unwrap_or(0);
+        if sphere_count > 0 {
+            pass.set_vertex_buffer(0, self.sphere.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.shadow_sphere_instances[cascade].buffer.slice(..));
+            pass.set_index_buffer(self.sphere.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.sphere.index_count, 0, 0..sphere_count);
         }
     }
 }

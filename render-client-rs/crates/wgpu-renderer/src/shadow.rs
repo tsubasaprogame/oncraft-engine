@@ -46,12 +46,26 @@
 //! reuse [`ShadowRenderer::pass_bind_group_layout`], so the same cascade bind
 //! groups work for every caster. The default space path still draws only PBR
 //! meshes into this map.
+//!
+//! ## Per-cascade caster culling
+//!
+//! PBR draws and vegetation cards are culled per cascade against that
+//! cascade's light view-projection ([`CsmFrame::cascade_frustum`] over
+//! [`crate::culling::Frustum`]) before the pass is encoded. A caster is kept
+//! when its conservative bounds are inside or intersecting the light frustum
+//! and dropped only when the whole bound is outside. Bounds that are not finite
+//! are kept, because a bad bound cannot prove a caster is outside. Terrain
+//! chunks were already selected by the terrain LOD path and stay unculled;
+//! GPU-skinned draws are also left unculled because their palette deformation
+//! has no conservative per-draw bound here. The resulting per-cascade counters
+//! are exposed by [`SharedShadowCullingStats`].
 
 use bytemuck::{Pod, Zeroable};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat3, Mat4, Vec3};
 use oncraft_client_core::CAMERA_FOV_Y;
 
+use crate::culling::{Frustum, InstanceBounds};
 use crate::pbr::{pbr_instance_layout, pbr_vertex_layout};
 use crate::renderer::DEPTH_FORMAT;
 
@@ -78,6 +92,202 @@ const LIGHT_EYE_MARGIN: f32 = 1.0;
 /// its unit tests cannot drift apart; the depth test itself is order
 /// independent, so this is a determinism guarantee, not a visual one.
 pub const SHARED_CASTER_ORDER: [&str; 3] = ["pbr", "terrain", "vegetation"];
+
+/// Number of caster families tracked by the shared-CSM statistics. The first
+/// three mirror [`SHARED_CASTER_ORDER`]; skinned draws follow them in the pass.
+pub const SHARED_CASTER_FAMILY_COUNT: usize = 4;
+
+/// Caster family in shared-CSM draw order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharedCasterFamily {
+    /// Closed PBR cube/sphere meshes.
+    Pbr,
+    /// Terrain chunks selected by the terrain LOD path.
+    Terrain,
+    /// Alpha-tested vegetation cards.
+    Vegetation,
+    /// GPU-skinned draws appended after the three base families.
+    Skinned,
+}
+
+impl SharedCasterFamily {
+    /// All families in draw order.
+    pub const ALL: [Self; SHARED_CASTER_FAMILY_COUNT] =
+        [Self::Pbr, Self::Terrain, Self::Vegetation, Self::Skinned];
+
+    /// Stable index used by [`CascadeCasterStats::counts`].
+    pub fn index(self) -> usize {
+        match self {
+            Self::Pbr => 0,
+            Self::Terrain => 1,
+            Self::Vegetation => 2,
+            Self::Skinned => 3,
+        }
+    }
+
+    /// Stable diagnostic label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pbr => "pbr",
+            Self::Terrain => "terrain",
+            Self::Vegetation => "vegetation",
+            Self::Skinned => "skinned",
+        }
+    }
+}
+
+/// Input/visible/culled counts for one caster family in one cascade.
+///
+/// `visible + culled == input` always holds. `input` is the number of casters
+/// that would be encoded without culling, so totals across cascades count the
+/// same caster once per cascade it was tested against.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShadowCasterCounts {
+    /// Casters tested against the cascade.
+    pub input: usize,
+    /// Casters kept for the cascade draw.
+    pub visible: usize,
+    /// Casters rejected as clearly outside the cascade.
+    pub culled: usize,
+}
+
+impl ShadowCasterCounts {
+    /// Counts for a family that is always encoded into every cascade.
+    pub fn unculled(count: usize) -> Self {
+        Self {
+            input: count,
+            visible: count,
+            culled: 0,
+        }
+    }
+
+    /// Sum another count set into this one.
+    pub fn add(&mut self, other: Self) {
+        self.input = self.input.saturating_add(other.input);
+        self.visible = self.visible.saturating_add(other.visible);
+        self.culled = self.culled.saturating_add(other.culled);
+    }
+}
+
+/// Per-cascade caster counters in [`SharedCasterFamily::ALL`] order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CascadeCasterStats {
+    pub pbr: ShadowCasterCounts,
+    pub terrain: ShadowCasterCounts,
+    pub vegetation: ShadowCasterCounts,
+    pub skinned: ShadowCasterCounts,
+}
+
+impl CascadeCasterStats {
+    /// Counts for one family.
+    pub fn counts(&self, family: SharedCasterFamily) -> ShadowCasterCounts {
+        match family {
+            SharedCasterFamily::Pbr => self.pbr,
+            SharedCasterFamily::Terrain => self.terrain,
+            SharedCasterFamily::Vegetation => self.vegetation,
+            SharedCasterFamily::Skinned => self.skinned,
+        }
+    }
+
+    /// Sum every family of this cascade.
+    pub fn total(&self) -> ShadowCasterCounts {
+        let mut total = ShadowCasterCounts::default();
+        for family in SharedCasterFamily::ALL {
+            total.add(self.counts(family));
+        }
+        total
+    }
+
+    /// Add every family of `other` into this cascade.
+    pub fn add(&mut self, other: Self) {
+        self.pbr.add(other.pbr);
+        self.terrain.add(other.terrain);
+        self.vegetation.add(other.vegetation);
+        self.skinned.add(other.skinned);
+    }
+}
+
+/// Deterministic shared-CSM caster counters for the last prepared frame.
+///
+/// Only the first [`Self::active_cascades`] entries of [`Self::cascades`] are
+/// meaningful; the rest are zero. [`Self::totals`] sums the active cascades, so
+/// a family encoded into every cascade reports `input = cascades * casters`.
+/// The renderer returns a zeroed value when no shared CSM is active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SharedShadowCullingStats {
+    /// Active cascades in the shared map for the frame.
+    pub active_cascades: u32,
+    /// Per-cascade counters indexed by cascade.
+    pub cascades: [CascadeCasterStats; CASCADE_COUNT],
+    /// Sum of the active cascade entries.
+    pub totals: CascadeCasterStats,
+}
+
+impl SharedShadowCullingStats {
+    /// `true` when at least one shared cascade was prepared.
+    pub fn is_active(&self) -> bool {
+        self.active_cascades > 0
+    }
+
+    /// Counters for an active cascade, or `None` for an unused slot.
+    pub fn cascade(&self, cascade: usize) -> Option<&CascadeCasterStats> {
+        if cascade < self.active_cascades as usize {
+            self.cascades.get(cascade)
+        } else {
+            None
+        }
+    }
+
+    /// Sum of every family across the active cascades.
+    pub fn total_counts(&self) -> ShadowCasterCounts {
+        self.totals.total()
+    }
+}
+
+/// Casters kept for one cascade, in input order, plus their counters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CasterSelection {
+    /// Indices of casters to encode, ascending.
+    pub indices: Vec<usize>,
+    /// Input/visible/culled counts for this selection.
+    pub counts: ShadowCasterCounts,
+}
+
+/// Cull a list of conservative bounds against one cascade light frustum.
+///
+/// Order is preserved. Only bounds fully outside a plane are rejected;
+/// intersecting bounds stay visible. Non-finite bounds cannot prove the caster
+/// is outside and are kept, so a bad model matrix never removes a shadow.
+pub fn cull_casters_in_cascade(frustum: &Frustum, bounds: &[InstanceBounds]) -> CasterSelection {
+    cull_casters_by(frustum, bounds.len(), |index| bounds[index])
+}
+
+/// Cull `count` casters whose bounds come from `bounds` against one cascade.
+///
+/// Same rule and ordering as [`cull_casters_in_cascade`], but avoids building a
+/// temporary bounds slice when the caller already stores bounds next to packed
+/// GPU instances.
+pub fn cull_casters_by<F>(frustum: &Frustum, count: usize, bounds: F) -> CasterSelection
+where
+    F: Fn(usize) -> InstanceBounds,
+{
+    let mut selection = CasterSelection {
+        indices: Vec::with_capacity(count),
+        counts: ShadowCasterCounts {
+            input: count,
+            ..ShadowCasterCounts::default()
+        },
+    };
+    for index in 0..count {
+        let bound = bounds(index);
+        if !bound.is_finite() || bound.classify(frustum).is_visible() {
+            selection.indices.push(index);
+        }
+    }
+    selection.counts.visible = selection.indices.len();
+    selection.counts.culled = count.saturating_sub(selection.counts.visible);
+    selection
+}
 
 /// CPU-side CSM configuration. Values are sanitized in
 /// [`CsmSettings::sanitized`] before they reach GPU resources.
@@ -272,6 +482,17 @@ impl CsmFrame {
     /// True when the frame carries at least one usable cascade.
     pub fn is_enabled(&self) -> bool {
         self.cascade_count > 0
+    }
+
+    /// Light-frustum culling volume for one active cascade.
+    ///
+    /// Returns `None` for an unused slot. The matrix is the same one uploaded
+    /// to the shadow pass, so culling and rasterization share a frustum.
+    pub fn cascade_frustum(&self, cascade: usize) -> Option<Frustum> {
+        if cascade >= self.cascade_count as usize {
+            return None;
+        }
+        Some(Frustum::from_view_proj(*self.light_view_proj.get(cascade)?))
     }
 }
 
@@ -594,6 +815,7 @@ fn create_shadow_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::culling::{FrustumClassification, FRUSTUM_PLANE_COUNT};
     use oncraft_client_core::{CameraFrame, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR};
 
     fn camera() -> (Vec3, Vec3, f32) {
@@ -827,6 +1049,176 @@ mod tests {
         assert_eq!(0.6, settings.lambda);
         assert_eq!(0.0015, settings.depth_bias);
         assert_eq!(DEFAULT_SHADOW_STRENGTH, settings.shadow_strength);
+    }
+
+    #[test]
+    fn cascade_frustums_are_extracted_from_the_uploaded_light_matrices() {
+        let (eye, forward, aspect) = camera();
+        let frame = CsmFrame::compute(
+            eye,
+            forward,
+            light(),
+            aspect,
+            CAMERA_NEAR,
+            CAMERA_FAR,
+            CsmSettings::default(),
+        );
+        assert_eq!(CASCADE_COUNT as u32, frame.cascade_count);
+        for cascade in 0..CASCADE_COUNT {
+            let frustum = frame
+                .cascade_frustum(cascade)
+                .expect("active cascade has a frustum");
+            assert!(
+                frustum.is_usable(),
+                "cascade {cascade} light matrix must yield six usable planes"
+            );
+            assert_eq!(FRUSTUM_PLANE_COUNT, frustum.planes().len());
+            for plane in frustum.planes() {
+                let length =
+                    (plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]).sqrt();
+                assert!((length - 1.0).abs() < 1e-4);
+            }
+        }
+        assert!(frame.cascade_frustum(CASCADE_COUNT).is_none());
+        assert!(!CsmFrame::default().is_enabled());
+        assert!(CsmFrame::default().cascade_frustum(0).is_none());
+    }
+
+    #[test]
+    fn cascade_frustum_contains_its_slice_centre_and_rejects_a_distant_point() {
+        let (eye, forward, aspect) = camera();
+        let frame = CsmFrame::compute(
+            eye,
+            forward,
+            light(),
+            aspect,
+            CAMERA_NEAR,
+            CAMERA_FAR,
+            CsmSettings::default(),
+        );
+        let slice_far = frame.splits[0];
+        let center = eye + forward * (0.5 * (CAMERA_NEAR + slice_far));
+        let radius = cascade_radius(CAMERA_NEAR, slice_far, aspect);
+        let frustum = frame.cascade_frustum(0).expect("cascade 0");
+        assert_eq!(
+            FrustumClassification::Inside,
+            frustum.classify_sphere(center, 0.5),
+            "the cascade bounding-sphere centre must be inside its own light box"
+        );
+        assert_eq!(
+            FrustumClassification::Outside,
+            frustum.classify_sphere(center + Vec3::X * (radius * 4.0 + 1_000.0), 1.0),
+            "a caster far to the side of the light box must be rejected"
+        );
+    }
+
+    #[test]
+    fn caster_culling_covers_inside_intersecting_outside_and_empty() {
+        let frustum = Frustum::from_view_proj(Mat4::IDENTITY);
+        let bounds = [
+            InstanceBounds::sphere(Vec3::new(0.0, 0.0, 0.5), 0.1),
+            InstanceBounds::sphere(Vec3::new(1.1, 0.0, 0.5), 0.2),
+            InstanceBounds::sphere(Vec3::new(5.0, 0.0, 0.5), 0.1),
+        ];
+        let selection = cull_casters_in_cascade(&frustum, &bounds);
+        assert_eq!(vec![0, 1], selection.indices);
+        assert_eq!(
+            ShadowCasterCounts {
+                input: 3,
+                visible: 2,
+                culled: 1,
+            },
+            selection.counts
+        );
+        assert_eq!(
+            CasterSelection::default(),
+            cull_casters_in_cascade(&frustum, &[])
+        );
+    }
+
+    #[test]
+    fn invalid_caster_bounds_are_kept_because_they_cannot_prove_outside() {
+        let frustum = Frustum::from_view_proj(Mat4::IDENTITY);
+        let bounds = [
+            InstanceBounds::aabb(Vec3::NAN, Vec3::ONE),
+            InstanceBounds::sphere(Vec3::ZERO, f32::INFINITY),
+        ];
+        let selection = cull_casters_in_cascade(&frustum, &bounds);
+        assert_eq!(vec![0, 1], selection.indices);
+        assert_eq!(2, selection.counts.visible);
+        assert_eq!(0, selection.counts.culled);
+    }
+
+    #[test]
+    fn unusable_frustum_keeps_every_caster_in_input_order() {
+        let frustum = Frustum::from_view_proj(Mat4::ZERO);
+        assert!(!frustum.is_usable());
+        let bounds: Vec<InstanceBounds> = (0..8)
+            .map(|index| InstanceBounds::sphere(Vec3::splat(index as f32 * 100.0), 1.0))
+            .collect();
+        let selection = cull_casters_in_cascade(&frustum, &bounds);
+        assert_eq!((0..8).collect::<Vec<_>>(), selection.indices);
+        assert_eq!(0, selection.counts.culled);
+    }
+
+    #[test]
+    fn caster_culling_is_deterministic_and_preserves_order() {
+        let frustum = Frustum::from_view_proj(Mat4::IDENTITY);
+        // Alternating outside/inside bounds: the kept list must keep the input
+        // order rather than grouping or sorting.
+        let bounds: Vec<InstanceBounds> = (0..10)
+            .map(|index| {
+                let x = if index % 2 == 0 { 0.0 } else { 5.0 };
+                InstanceBounds::sphere(Vec3::new(x, 0.0, 0.5), 0.05)
+            })
+            .collect();
+        let first = cull_casters_in_cascade(&frustum, &bounds);
+        let second = cull_casters_in_cascade(&frustum, &bounds);
+        assert_eq!(first, second);
+        assert_eq!(vec![0, 2, 4, 6, 8], first.indices);
+        assert_eq!(5, first.counts.visible);
+        assert_eq!(5, first.counts.culled);
+        assert_eq!(
+            first.counts.input,
+            first.counts.visible + first.counts.culled
+        );
+    }
+
+    #[test]
+    fn stats_total_family_counts_and_family_order() {
+        let mut stats = SharedShadowCullingStats::default();
+        assert!(!stats.is_active());
+        assert_eq!(0, stats.active_cascades);
+        stats.active_cascades = 2;
+        let mut cascade = CascadeCasterStats::default();
+        for (index, family) in SharedCasterFamily::ALL.iter().enumerate() {
+            let counts = ShadowCasterCounts {
+                input: index + 1,
+                visible: index,
+                culled: 1,
+            };
+            match family {
+                SharedCasterFamily::Pbr => cascade.pbr = counts,
+                SharedCasterFamily::Terrain => cascade.terrain = counts,
+                SharedCasterFamily::Vegetation => cascade.vegetation = counts,
+                SharedCasterFamily::Skinned => cascade.skinned = counts,
+            }
+            assert_eq!(index, family.index());
+        }
+        for slot in stats.cascades.iter_mut().take(2) {
+            *slot = cascade;
+            stats.totals.add(cascade);
+        }
+        assert!(stats.is_active());
+        assert_eq!(Some(&cascade), stats.cascade(0));
+        assert!(stats.cascade(2).is_none());
+        assert_eq!(2, stats.totals.pbr.input);
+        assert_eq!(4, stats.totals.vegetation.visible);
+        assert_eq!(
+            ["pbr", "terrain", "vegetation", "skinned"],
+            SharedCasterFamily::ALL.map(SharedCasterFamily::label)
+        );
+        assert_eq!(20, stats.total_counts().input);
     }
 
     #[test]

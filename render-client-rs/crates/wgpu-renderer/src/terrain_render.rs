@@ -2516,6 +2516,13 @@ impl TerrainRenderer {
         self.vegetation.caster_count()
     }
 
+    /// Per-cascade vegetation caster counters for the shared CSM.
+    pub(crate) fn vegetation_shadow_cascade_stats(
+        &self,
+    ) -> [crate::shadow::ShadowCasterCounts; crate::shadow::CASCADE_COUNT] {
+        self.vegetation.shadow_cascade_stats()
+    }
+
     /// Number of resident near-field grid rebuilds since renderer creation.
     pub(crate) fn vegetation_cache_rebuilds(&self) -> u64 {
         self.vegetation.near_cache_rebuilds()
@@ -2952,6 +2959,9 @@ impl TerrainRenderer {
                 bytemuck::bytes_of(&TerrainShadowUniform::from_forward(forward, csm)),
             );
         }
+        // Per-cascade vegetation caster selection. Terrain chunks stay on the
+        // selected LOD list and are intentionally not re-culled.
+        self.vegetation.prepare_shared_casters(device, queue, csm);
         self.shadow_csm = *csm;
         self.shared_shadow_active = true;
     }
@@ -3003,21 +3013,26 @@ impl TerrainRenderer {
             }
         }
         if self.vegetation.active() && self.vegetation.caster_count() > 0 {
-            if let Some(bind_group) = shadow.cascade_bind_group(cascade) {
-                pass.set_pipeline(&casters.vegetation_pipeline);
-                pass.set_bind_group(0, self.vegetation.bind_group(), &[]);
-                pass.set_bind_group(1, bind_group, &[]);
-                pass.set_vertex_buffer(0, self.vegetation.vertex_buffer().slice(..));
-                pass.set_vertex_buffer(1, self.vegetation.instance_buffer().slice(..));
-                pass.set_index_buffer(
-                    self.vegetation.index_buffer().slice(..),
-                    wgpu::IndexFormat::Uint16,
-                );
-                pass.draw_indexed(
-                    0..crate::vegetation::VEGETATION_INDEX_COUNT as u32,
-                    0,
-                    0..self.vegetation.caster_count() as u32,
-                );
+            if let (Some(bind_group), Some((instances, count))) = (
+                shadow.cascade_bind_group(cascade),
+                self.vegetation.shadow_caster_instance_buffer(cascade),
+            ) {
+                if count > 0 {
+                    pass.set_pipeline(&casters.vegetation_pipeline);
+                    pass.set_bind_group(0, self.vegetation.bind_group(), &[]);
+                    pass.set_bind_group(1, bind_group, &[]);
+                    pass.set_vertex_buffer(0, self.vegetation.vertex_buffer().slice(..));
+                    pass.set_vertex_buffer(1, instances.slice(..));
+                    pass.set_index_buffer(
+                        self.vegetation.index_buffer().slice(..),
+                        wgpu::IndexFormat::Uint16,
+                    );
+                    pass.draw_indexed(
+                        0..crate::vegetation::VEGETATION_INDEX_COUNT as u32,
+                        0,
+                        0..count as u32,
+                    );
+                }
             }
         }
     }

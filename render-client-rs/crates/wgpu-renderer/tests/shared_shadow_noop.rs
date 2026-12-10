@@ -85,6 +85,23 @@ fn grass() -> VegetationSettings {
     }
 }
 
+/// Sparse near field plus a larger budget so the caster list covers the whole
+/// selected terrain instead of only the few nearest tufts.
+fn wide_grass() -> VegetationSettings {
+    VegetationSettings {
+        enabled: true,
+        tufts_per_chunk: 64,
+        max_instances: 8_192,
+        max_distance: 4_096.0,
+        near_radius: 256.0,
+        near_density: 0.005,
+        far_density: 0.5,
+        density_falloff: 0.0,
+        shadow_caster_distance: 4_096.0,
+        ..VegetationSettings::default()
+    }
+}
+
 #[test]
 fn noop_shared_csm_uses_one_map_and_ordered_casters() {
     let mut renderer =
@@ -140,6 +157,120 @@ fn noop_shared_csm_uses_one_map_and_ordered_casters() {
     assert_eq!(0, renderer.terrain_shadow_map_allocations());
 }
 
+#[test]
+fn noop_shared_csm_caster_culling_is_per_cascade_and_deterministic() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with shared CSM");
+    let terrain = terrain();
+    let frame = camera();
+    let view = custom_view(frame);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(16)
+        .with_shadows(CsmSettings::default())
+        .with_vegetation(wide_grass());
+    let pbr_frame = pbr(&frame);
+    let prepared = PreparedFrame::default();
+
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &view, &pbr_frame, &terrain_frame)
+        .expect("shared CSM culling frame");
+    let first = renderer.shared_shadow_culling_stats();
+    assert!(first.is_active());
+    assert_eq!(4, first.active_cascades);
+    assert_eq!(1, renderer.shared_shadow_pbr_casters());
+    assert_eq!(4, first.totals.pbr.input);
+    assert_eq!(
+        first.totals.pbr.input,
+        first.totals.pbr.visible + first.totals.pbr.culled
+    );
+    assert!(
+        first.totals.pbr.culled > 0,
+        "the cube is behind the first cascades and must be culled there"
+    );
+    assert!(first.totals.vegetation.input > 0);
+    assert_eq!(
+        first.totals.vegetation.input,
+        first.totals.vegetation.visible + first.totals.vegetation.culled
+    );
+    assert!(first.totals.vegetation.culled > 0);
+    for cascade in 0..first.active_cascades as usize {
+        let stats = first.cascade(cascade).expect("active cascade stats");
+        assert_eq!(1, stats.pbr.input);
+        assert_eq!(
+            stats.pbr.input,
+            stats.pbr.visible + stats.pbr.culled,
+            "cascade {cascade} PBR invariants"
+        );
+        assert_eq!(
+            renderer.shared_shadow_terrain_casters(),
+            stats.terrain.input
+        );
+        assert_eq!(0, stats.terrain.culled);
+        assert_eq!(
+            renderer.shared_shadow_vegetation_casters(),
+            stats.vegetation.input
+        );
+        assert_eq!(
+            stats.vegetation.input,
+            stats.vegetation.visible + stats.vegetation.culled
+        );
+        assert_eq!(0, stats.skinned.culled);
+    }
+    let total = first.total_counts();
+    assert_eq!(total.input, total.visible + total.culled);
+
+    // Repeating the same frame reproduces the exact same counters.
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &view, &pbr_frame, &terrain_frame)
+        .expect("repeated shared CSM culling frame");
+    assert_eq!(first, renderer.shared_shadow_culling_stats());
+
+    // A caster 1,000 km away is still an input (PBR colour culling is off) but
+    // is outside every cascade light frustum, so it is culled from all four.
+    let mut with_far = pbr_frame.clone();
+    with_far.push(PbrDraw::cube(
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(8.0),
+            glam::Quat::from_rotation_y(0.4),
+            Vec3::new(1_000_000.0, 0.0, 0.0),
+        ),
+        Material::new([0.8, 0.5, 0.2, 1.0], 0.0, 0.5, [0.0; 3]),
+    ));
+    renderer
+        .render_with_pbr_and_terrain(&prepared, &view, &with_far, &terrain_frame)
+        .expect("shared CSM frame with a far caster");
+    let second = renderer.shared_shadow_culling_stats();
+    assert_eq!(first.totals.pbr.input + 4, second.totals.pbr.input);
+    assert_eq!(first.totals.pbr.visible, second.totals.pbr.visible);
+    assert_eq!(first.totals.pbr.culled + 4, second.totals.pbr.culled);
+    assert_eq!(
+        first.totals.vegetation, second.totals.vegetation,
+        "an unchanged vegetation list must produce identical caster counters"
+    );
+    // The pre-selection diagnostic still counts every PBR caster.
+    assert_eq!(2, renderer.shared_shadow_pbr_casters());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    // Returning to the default path clears the shared counters.
+    let space_view = ViewDescription::new(
+        CameraView {
+            view_width: WIDTH as f32,
+            view_height: HEIGHT as f32,
+            ..CameraView::default()
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    renderer
+        .render(&prepared, &space_view)
+        .expect("default frame after culling");
+    assert_eq!(
+        oncraft_wgpu_renderer::SharedShadowCullingStats::default(),
+        renderer.shared_shadow_culling_stats()
+    );
+}
+
 fn skinned_bar() -> SkinnedFrame {
     SkinnedFrame::with_content(
         DirectionalLight::default(),
@@ -189,6 +320,13 @@ fn noop_shared_csm_skinned_caster_is_opt_in() {
     assert_eq!(1, renderer.skinned_draw_count());
     assert_eq!(1, renderer.shared_shadow_skinned_casters());
     assert_eq!(1, renderer.shared_shadow_map_allocations());
+    let stats = renderer.shared_shadow_culling_stats();
+    assert_eq!(4, stats.totals.skinned.input);
+    assert_eq!(4, stats.totals.skinned.visible);
+    assert_eq!(
+        0, stats.totals.skinned.culled,
+        "skinned casters stay unculled"
+    );
     assert_eq!(
         [
             renderer.shared_shadow_pbr_casters(),
@@ -216,6 +354,10 @@ fn noop_shared_csm_skinned_caster_is_opt_in() {
     assert_eq!(1, renderer.skinned_draw_count());
     assert_eq!(0, renderer.shared_shadow_skinned_casters());
     assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert_eq!(
+        0,
+        renderer.shared_shadow_culling_stats().totals.skinned.input
+    );
 
     // No skinned content: no skinned caster and an unchanged shared map.
     renderer
