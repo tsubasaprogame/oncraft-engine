@@ -140,8 +140,10 @@ Build and audit tooling (not linked into the product):
    are separate files, used unmodified, and their source is available from
    crates.io. `deny.toml` allows MPL-2.0 **only** for these ten crates, not
    globally. Any modification must stay under MPL-2.0 and the source must remain
-   available. No permissive decoder with equivalent FLAC/Vorbis/MP3 coverage is
-   currently available in the graph.
+   available; modified files must not be presented as Apache-2.0. The native
+   renderer still uses this stack through rodio; the JVM audio path now has
+   permissive claxon/minimp3 alternatives, but they are not wired into rodio.
+   Revisit before a standalone SDK release.
 3. **jlayer 1.0.1 and jflac-codec 1.5.2 — LGPL-2.1.** Confined to the
    optional `:audio-codecs-lgpl` module. They are unmodified, dynamically
    linked JARs; their source is published by the upstream projects and Maven
