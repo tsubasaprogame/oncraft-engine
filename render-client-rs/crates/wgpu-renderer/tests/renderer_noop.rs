@@ -12,8 +12,8 @@ use oncraft_client_core::{
 };
 use oncraft_protocol::{decode_server_line, RenderServerMessage};
 use oncraft_wgpu_renderer::{
-    DirectionalLight, IblSettings, Material, PbrDraw, PbrFrame, RenderError, RendererOptions,
-    WgpuRenderer, HDR_FORMAT,
+    DirectionalLight, IblSettings, Material, OverlayFrame, OverlayImage, OverlayImageQuad,
+    OverlayVertex, PbrDraw, PbrFrame, RenderError, RendererOptions, WgpuRenderer, HDR_FORMAT,
 };
 
 fn ship(id: &str, x: f32, y: f32, player: bool) -> PreparedShip {
@@ -548,6 +548,69 @@ fn noop_renderer_survives_resize_and_growth() {
 
     renderer.resize(1024, 768).expect("explicit resize");
     assert_eq!([1024, 768], renderer.size());
+}
+
+#[test]
+fn ui_image_quads_upload_and_draw_through_the_noop_backend() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 100, 100)
+        .expect("noop renderer");
+    renderer.set_ui_images(&[
+        OverlayImage {
+            key: "icons/checker.png".to_string(),
+            width: 2,
+            height: 2,
+            rgba: vec![
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+            ],
+        },
+        // Malformed payloads are skipped instead of reaching wgpu validation.
+        OverlayImage {
+            key: "icons/broken.png".to_string(),
+            width: 2,
+            height: 2,
+            rgba: vec![0, 0, 0, 255],
+        },
+    ]);
+    let positions = [
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [20.0, 20.0],
+        [0.0, 0.0],
+        [20.0, 20.0],
+        [0.0, 20.0],
+    ];
+    let uvs = [
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+    ];
+    let quad: [OverlayVertex; 6] = positions
+        .into_iter()
+        .zip(uvs)
+        .map(|(position, uv)| OverlayVertex {
+            position,
+            uv,
+            color: [1.0, 1.0, 1.0, 1.0],
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("six vertices");
+    let mut ui_frame = OverlayFrame::default();
+    ui_frame.images.push(OverlayImageQuad {
+        texture: "icons/checker.png".to_string(),
+        vertices: quad,
+    });
+    ui_frame.images.push(OverlayImageQuad {
+        texture: "icons/broken.png".to_string(),
+        vertices: quad,
+    });
+    renderer.set_extra_overlay(Some(ui_frame));
+    renderer
+        .render(&frame(vec![]), &view(100, 100))
+        .expect("frame with UI image quads");
 }
 
 #[test]

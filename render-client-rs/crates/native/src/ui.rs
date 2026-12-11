@@ -9,8 +9,7 @@
 //!
 //! - anchored, auto-height windows with a title bar;
 //! - nested panels, labels, lists, separators, spacers and buttons;
-//! - image widgets drawn as clickable placeholder frames (bitmap upload is a
-//!   separate renderer feature);
+//! - image widgets drawn from PNG files loaded relative to the document;
 //! - `{{key}}` data bindings, including action payloads;
 //! - hover tooltips and generic `ui-action` hit regions.
 //!
@@ -21,8 +20,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use oncraft_wgpu_renderer::overlay::{HitRegion, OverlayAction, OverlayFrame};
-use oncraft_wgpu_renderer::ui_kit::{draw_text_at, push_panel, push_rect};
+use oncraft_wgpu_renderer::overlay::{
+    HitRegion, OverlayAction, OverlayFrame, OverlayImage, OverlayImageQuad,
+};
+use oncraft_wgpu_renderer::text::TextQuad;
+use oncraft_wgpu_renderer::ui_kit::{draw_text_at, push_panel, push_quad, push_rect};
 use oncraft_wgpu_renderer::GlyphAtlas;
 use serde::Deserialize;
 
@@ -189,6 +191,117 @@ impl UiData {
     }
 }
 
+/// RGBA8 payloads for every distinct `image.source` in a document.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UiAssets {
+    pub images: Vec<OverlayImage>,
+}
+
+impl UiAssets {
+    /// Resolve image sources relative to the document and decode PNG files.
+    /// Missing, oversized or malformed images are startup errors, not silent
+    /// placeholders. The document is revalidated so this entry point is safe
+    /// even when a caller deserialized it without `UiDocument::load`.
+    pub fn load(document: &UiDocument, base: &Path) -> Result<Self, UiDocumentError> {
+        document.validate()?;
+        let mut sources = std::collections::BTreeSet::new();
+        for screen in &document.screens {
+            for window in &screen.windows {
+                collect_image_sources(&window.rows, &mut sources);
+            }
+        }
+        let mut images = Vec::with_capacity(sources.len());
+        for source in sources {
+            let path = base.join(source);
+            let image = load_png(source, &path)?;
+            images.push(image);
+        }
+        Ok(Self { images })
+    }
+}
+
+fn collect_image_sources<'a>(
+    rows: &'a [UiWidget],
+    sources: &mut std::collections::BTreeSet<&'a str>,
+) {
+    for row in rows {
+        match row {
+            UiWidget::Image { source, .. } => {
+                sources.insert(source);
+            }
+            UiWidget::Panel { rows, .. } => collect_image_sources(rows, sources),
+            _ => {}
+        }
+    }
+}
+
+fn load_png(key: &str, path: &Path) -> Result<OverlayImage, UiDocumentError> {
+    let file = std::fs::File::open(path).map_err(|error| {
+        UiDocumentError::Asset(format!("image '{key}' at {}: {error}", path.display()))
+    })?;
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|error| UiDocumentError::Asset(format!("{}: {error}", path.display())))?;
+    let mut buffer = vec![0u8; reader.output_buffer_size()];
+    let info = reader
+        .next_frame(&mut buffer)
+        .map_err(|error| UiDocumentError::Asset(format!("{}: {error}", path.display())))?;
+    if info.width == 0 || info.height == 0 || info.width > 2048 || info.height > 2048 {
+        return Err(UiDocumentError::Asset(format!(
+            "image '{key}' dimensions {}x{} are outside 1..=2048",
+            info.width, info.height
+        )));
+    }
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => buffer,
+        png::ColorType::Rgb => rgb_to_rgba(&buffer),
+        png::ColorType::Grayscale => gray_to_rgba(&buffer, false),
+        png::ColorType::GrayscaleAlpha => gray_to_rgba(&buffer, true),
+        png::ColorType::Indexed => {
+            return Err(UiDocumentError::Asset(format!(
+                "image '{key}' is still indexed after PNG expansion"
+            )));
+        }
+    };
+    let expected = u64::from(info.width) * u64::from(info.height) * 4;
+    if rgba.len() as u64 != expected {
+        return Err(UiDocumentError::Asset(format!(
+            "image '{key}' decoded to {} bytes, expected {expected}",
+            rgba.len()
+        )));
+    }
+    Ok(OverlayImage {
+        key: key.to_string(),
+        width: info.width,
+        height: info.height,
+        rgba,
+    })
+}
+
+fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(rgb.len() / 3 * 4);
+    for pixel in rgb.chunks(3) {
+        let [r, g, b] = pixel else {
+            break;
+        };
+        rgba.extend_from_slice(&[*r, *g, *b, 255]);
+    }
+    rgba
+}
+
+fn gray_to_rgba(gray: &[u8], alpha: bool) -> Vec<u8> {
+    let stride = if alpha { 2 } else { 1 };
+    let mut rgba = Vec::with_capacity(gray.len() / stride * 4);
+    for pixel in gray.chunks(stride) {
+        let value = pixel[0];
+        let a = if alpha { pixel[1] } else { 255 };
+        rgba.extend_from_slice(&[value, value, value, a]);
+    }
+    rgba
+}
+
 /// What one build needs from the caller.
 pub struct UiFrameOptions<'a> {
     pub screen: &'a str,
@@ -205,6 +318,7 @@ pub enum UiDocumentError {
     Json(String),
     Unsupported(String),
     Invalid(String),
+    Asset(String),
 }
 
 impl std::fmt::Display for UiDocumentError {
@@ -214,6 +328,7 @@ impl std::fmt::Display for UiDocumentError {
             Self::Json(detail) => write!(formatter, "ui document JSON: {detail}"),
             Self::Unsupported(detail) => write!(formatter, "unsupported ui document: {detail}"),
             Self::Invalid(detail) => write!(formatter, "invalid ui document: {detail}"),
+            Self::Asset(detail) => write!(formatter, "ui asset: {detail}"),
         }
     }
 }
@@ -401,7 +516,7 @@ fn validate_widget(
                     "image source must not be empty".to_string(),
                 ));
             }
-            validate_text("image source", source)?;
+            validate_image_source(source)?;
             validate_text("image caption", caption)?;
             if !height.is_finite() || *height < 16.0 || *height > 512.0 {
                 return Err(UiDocumentError::Invalid(
@@ -473,6 +588,48 @@ fn validate_text(context: &str, text: &str) -> Result<(), UiDocumentError> {
         return Err(UiDocumentError::Invalid(format!(
             "{context} is longer than {MAX_TEXT} bytes"
         )));
+    }
+    Ok(())
+}
+
+/// Image sources are static asset keys resolved against the document folder.
+/// Data bindings and paths escaping that folder are rejected so the startup
+/// asset pass and the rendered texture key can never disagree.
+fn validate_image_source(source: &str) -> Result<(), UiDocumentError> {
+    validate_text("image source", source)?;
+    if source.contains("{{") {
+        return Err(UiDocumentError::Invalid(
+            "image source is static and cannot contain data bindings".to_string(),
+        ));
+    }
+    // Asset paths are cross-platform document keys, not host paths: require
+    // forward slashes and reject drive prefixes / alternate data streams.
+    if source.contains('\\') || source.contains(':') {
+        return Err(UiDocumentError::Invalid(format!(
+            "image source '{source}' must use forward-slash relative paths"
+        )));
+    }
+    let path = std::path::Path::new(source);
+    let mut components = path.components();
+    let Some(first) = components.next() else {
+        return Err(UiDocumentError::Invalid(
+            "image source must not be empty".to_string(),
+        ));
+    };
+    if !matches!(first, std::path::Component::Normal(_)) {
+        return Err(UiDocumentError::Invalid(format!(
+            "image source '{source}' must be relative to the document"
+        )));
+    }
+    for component in components {
+        if !matches!(
+            component,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        ) {
+            return Err(UiDocumentError::Invalid(format!(
+                "image source '{source}' must not escape the document folder"
+            )));
+        }
     }
     Ok(())
 }
@@ -863,38 +1020,41 @@ impl RowLayout<'_> {
                     IMAGE_BG,
                     IMAGE_LINE,
                 );
-                // Placeholder frame: four corner accents keep the clickable
-                // region visible until the bitmap atlas is wired.
-                let accent = 10.0f32.min(width * 0.25).min(*height * 0.25);
-                for accent_rect in [
-                    [rect[0], rect[1], rect[0] + accent, rect[1] + 2.0],
-                    [rect[0], rect[1], rect[0] + 2.0, rect[1] + accent],
-                    [rect[2] - accent, rect[1], rect[2], rect[1] + 2.0],
-                    [rect[2] - 2.0, rect[1], rect[2], rect[1] + accent],
-                    [rect[0], rect[3] - 2.0, rect[0] + accent, rect[3]],
-                    [rect[0], rect[3] - accent, rect[0] + 2.0, rect[3]],
-                    [rect[2] - accent, rect[3] - 2.0, rect[2], rect[3]],
-                    [rect[2] - 2.0, rect[3] - accent, rect[2], rect[3]],
-                ] {
-                    push_rect(
-                        self.frame,
-                        self.width_screen,
-                        self.height_screen,
-                        accent_rect,
-                        IMAGE_LINE,
-                    );
-                }
-                let source_label = bind(source, self.data);
+                // The 1 px panel border stays visible around the bitmap.
+                let source_label = source.as_str();
                 let caption = bind(caption, self.data);
                 let label = if caption.is_empty() {
                     source_label
                 } else {
-                    caption
+                    caption.as_str()
                 };
+                let mut vertices = Vec::with_capacity(6);
+                push_quad(
+                    &mut vertices,
+                    TextQuad {
+                        x: x + 1.0,
+                        y: y + 1.0,
+                        width: (width - 2.0).max(1.0),
+                        height: (*height - 2.0).max(1.0),
+                        u0: 0.0,
+                        v0: 0.0,
+                        u1: 1.0,
+                        v1: 1.0,
+                    },
+                    [1.0, 1.0, 1.0, 1.0],
+                    self.width_screen,
+                    self.height_screen,
+                );
+                self.frame.images.push(OverlayImageQuad {
+                    texture: source.clone(),
+                    vertices: vertices
+                        .try_into()
+                        .expect("push_quad always emits exactly six vertices"),
+                });
                 draw_text_at(
                     self.frame,
                     self.atlas,
-                    &fit_text(self.atlas, &label, width - 16.0, 0.6),
+                    &fit_text(self.atlas, label, width - 16.0, 0.6),
                     x + 8.0,
                     y + height * 0.5 - 8.0,
                     0.6,
@@ -1206,10 +1366,42 @@ mod tests {
         )
         .expect("frame");
         assert!(frame.lines.iter().any(|line| line == "Ship"));
+        assert_eq!(1, frame.images.len());
+        assert_eq!("icons/ship.png", frame.images[0].texture);
         assert!(frame
             .regions
             .iter()
             .any(|region| matches!(&region.action, OverlayAction::UiAction { id, payload } if id == "inspect" && payload.as_deref() == Some("ship"))));
+    }
+
+    #[test]
+    fn png_assets_load_relative_to_the_document() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
+        let path = base.join("selection-panel.json");
+        let document = UiDocument::load(&path).expect("document");
+        let assets = UiAssets::load(&document, &base).expect("assets");
+        assert_eq!(1, assets.images.len());
+        let image = &assets.images[0];
+        assert_eq!("icons/checker.png", image.key);
+        assert!(image.width > 0 && image.height > 0);
+        assert_eq!(image.expected_len(), image.rgba.len() as u64);
+    }
+
+    #[test]
+    fn missing_image_is_a_startup_error() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
+        let document: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":1,
+              "screens":[{"id":"demo","windows":[{
+                "id":"panel","title":"Demo",
+                "rows":[{"type":"image","source":"icons/missing.png"}]
+              }]}]
+            }"#,
+        )
+        .expect("document");
+        let error = UiAssets::load(&document, &base).expect_err("missing image");
+        assert!(error.to_string().contains("missing.png"), "{error}");
     }
 
     #[test]
@@ -1252,6 +1444,36 @@ mod tests {
         let mut document = UiDocument::selection();
         document.screens[0].windows[0].rows.push(UiWidget::Image {
             source: " ".to_string(),
+            caption: String::new(),
+            height: 64.0,
+            action: None,
+            tooltip: None,
+        });
+        assert!(document.validate().is_err());
+    }
+
+    #[test]
+    fn image_sources_are_static_relative_paths() {
+        for source in [
+            "{{icon}}",
+            "../secret.png",
+            "C:/icons/a.png",
+            "/icons/a.png",
+        ] {
+            let mut document = UiDocument::selection();
+            document.screens[0].windows[0].rows.push(UiWidget::Image {
+                source: source.to_string(),
+                caption: String::new(),
+                height: 64.0,
+                action: None,
+                tooltip: None,
+            });
+            let error = document.validate().expect_err(source);
+            assert!(error.to_string().contains("image source"), "{error}");
+        }
+        let mut document = UiDocument::selection();
+        document.screens[0].windows[0].rows.push(UiWidget::Image {
+            source: "icons/../icons/ship.png".to_string(),
             caption: String::new(),
             height: 64.0,
             action: None,

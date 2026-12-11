@@ -77,20 +77,24 @@ renderer is implemented first.
 | `list` | `items`, `empty`, `maxRows` | Bulleted rows; empty items are skipped; `empty` is shown when nothing remains |
 | `separator` | — | One-pixel divider |
 | `spacer` | `height` | Fixed vertical gap, `0..=512` |
-| `image` | `source`, `caption`, `height`, `action`, `tooltip` | Clickable framed region with a caption; `source` is preserved for the future bitmap atlas |
+| `image` | `source`, `caption`, `height`, `action`, `tooltip` | PNG loaded relative to the document, drawn inside a clickable region |
 | `panel` | `title`, `rows`, `height` | Nested panel with its own row stack |
 
 Rows are laid out top-to-bottom. A `panel` can contain the same widgets,
 including another panel, up to four levels. Lists and windows are capped so a
 malformed document cannot create unbounded overlay geometry.
 
-### Image widgets today
+### Image widgets
 
-Image widgets are **layout- and interaction-complete, texture-incomplete**. The
-runtime draws a framed placeholder with the source/caption and publishes the
-click action. Uploading real RGBA textures into the overlay needs a second
-sampled texture path in the renderer; that is tracked separately and is not
-pretended to work here.
+Image widgets load PNG files relative to the document, upload them as RGBA8
+sRGB textures and draw them inside a clickable region. `source`, `caption`,
+`height`, `action` and `tooltip` are supported. `source` is a static asset key:
+it uses forward slashes, cannot contain `{{…}}` bindings, and may not escape the
+document folder. Images larger than 2048×2048 or non-PNG files are rejected at
+startup. The texture is stretched to the widget rectangle, minus the 1 px
+border; aspect ratio is not preserved yet. The overlay uses a linear clamp
+sampler and multiplies the texture by the vertex colour; the caption is drawn
+on top.
 
 ## 3. Data bindings
 
@@ -145,7 +149,8 @@ oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\
 ## 6. Limits
 
 - Vertical row layout only; no flex/grid, scrolling or drag-and-drop yet.
-- No bitmap textures in the overlay; image widgets are placeholders.
+- UI image textures have no mip chain; a large PNG shown in a much smaller
+  widget can alias. Aspect ratio is not preserved.
 - No editor or live reload yet; edit JSON and restart.
 - No localization/resource lookup; bindings provide strings.
 - The web HUD does not consume this schema yet. It remains a separate React

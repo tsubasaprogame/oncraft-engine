@@ -45,7 +45,8 @@ use crate::model_scene::{
     ModelSceneStats,
 };
 use crate::overlay::{
-    self, OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
+    self, OverlayFrame, OverlayImage, OverlayImageQuad, OverlayVertex, SolidVertex,
+    OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
 };
 use crate::particles::{ParticleFrame, ParticleRenderer};
 use crate::pbr::{PbrFrame, PbrGpuCullingStats, PbrGpuSupport, PbrGpuVisible, PbrRenderer};
@@ -947,6 +948,12 @@ impl WgpuRenderer {
     /// same glyph atlas the space HUD uses.
     pub fn set_extra_overlay(&mut self, overlay: Option<OverlayFrame>) {
         self.extra_overlay = overlay;
+    }
+
+    /// Upload UI-document images. Keys must match `OverlayImageQuad::texture`.
+    /// Replaces the previous UI image set; malformed payloads are skipped.
+    pub fn set_ui_images(&mut self, images: &[OverlayImage]) {
+        self.overlay.set_images(&self.device, &self.queue, images);
     }
 
     /// Counters for the loaded static scene; all zero when no scene is set.
@@ -2685,7 +2692,9 @@ impl WgpuRenderer {
             self.lifecycle.size(),
             presentation.is_some_and(|model| model.screen == oncraft_client_core::Screen::Facility),
         );
-        let overlay_empty = overlay_frame.vertices.is_empty() && overlay_frame.solid.is_empty();
+        let overlay_empty = overlay_frame.vertices.is_empty()
+            && overlay_frame.solid.is_empty()
+            && overlay_frame.images.is_empty();
         if overlay_empty {
             self.overlay.clear();
         } else {
@@ -2694,6 +2703,7 @@ impl WgpuRenderer {
                 &self.queue,
                 &overlay_frame.vertices,
                 &overlay_frame.solid,
+                &overlay_frame.images,
             );
         }
 
@@ -4342,6 +4352,23 @@ struct OverlayGpu {
     solid_vertices: wgpu::Buffer,
     solid_capacity: usize,
     solid_count: u32,
+    image_pipeline: wgpu::RenderPipeline,
+    image_bind_group_layout: wgpu::BindGroupLayout,
+    image_sampler: wgpu::Sampler,
+    images: BTreeMap<String, GpuOverlayImage>,
+    image_batches: Vec<OverlayImageBatch>,
+}
+
+struct GpuOverlayImage {
+    _texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+}
+
+struct OverlayImageBatch {
+    key: String,
+    buffer: wgpu::Buffer,
+    capacity: usize,
+    count: u32,
 }
 
 impl OverlayGpu {
@@ -4516,6 +4543,75 @@ impl OverlayGpu {
             cache: None,
         });
 
+        let image_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-overlay-image-bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-overlay-image-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let image_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-overlay-image-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay_image.wgsl").into()),
+        });
+        let image_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-overlay-image-layout"),
+            bind_group_layouts: &[Some(&image_bind_group_layout)],
+            immediate_size: 0,
+        });
+        let image_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oncraft-overlay-image-pipeline"),
+            layout: Some(&image_layout),
+            vertex: wgpu::VertexState {
+                module: &image_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: OVERLAY_VERTEX_BYTES as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &OVERLAY_ATTRIBUTES,
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &image_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let vertices = create_overlay_buffer(device, INITIAL_OVERLAY_VERTICES);
         let solid_vertices = create_solid_buffer(device, INITIAL_OVERLAY_VERTICES);
         Ok(Self {
@@ -4530,6 +4626,11 @@ impl OverlayGpu {
             solid_vertices,
             solid_capacity: INITIAL_OVERLAY_VERTICES,
             solid_count: 0,
+            image_pipeline,
+            image_bind_group_layout,
+            image_sampler,
+            images: BTreeMap::new(),
+            image_batches: Vec::new(),
         })
     }
 
@@ -4538,12 +4639,80 @@ impl OverlayGpu {
     }
 
     fn has_vertices(&self) -> bool {
-        self.count > 0 || self.solid_count > 0
+        self.count > 0
+            || self.solid_count > 0
+            || self.image_batches.iter().any(|batch| batch.count > 0)
     }
 
     fn clear(&mut self) {
         self.count = 0;
         self.solid_count = 0;
+        for batch in &mut self.image_batches {
+            batch.count = 0;
+        }
+    }
+
+    /// Replace the UI image textures. Keys are the `source` strings from the
+    /// document; empty or malformed payloads are skipped.
+    fn set_images(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, images: &[OverlayImage]) {
+        self.images.clear();
+        for image in images {
+            if image.width == 0
+                || image.height == 0
+                || image.rgba.len() as u64 != image.expected_len()
+            {
+                continue;
+            }
+            let texture = create_texture(
+                device,
+                "oncraft-overlay-image",
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                image.width,
+                image.height,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            );
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &image.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(image.width * 4),
+                    rows_per_image: Some(image.height),
+                },
+                wgpu::Extent3d {
+                    width: image.width,
+                    height: image.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("oncraft-overlay-image-bg"),
+                layout: &self.image_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.image_sampler),
+                    },
+                ],
+            });
+            self.images.insert(
+                image.key.clone(),
+                GpuOverlayImage {
+                    _texture: texture,
+                    bind_group,
+                },
+            );
+        }
     }
 
     fn prepare(
@@ -4552,6 +4721,7 @@ impl OverlayGpu {
         queue: &wgpu::Queue,
         vertices: &[OverlayVertex],
         solid: &[SolidVertex],
+        images: &[OverlayImageQuad],
     ) {
         if vertices.len() > self.capacity {
             self.capacity = vertices
@@ -4576,6 +4746,42 @@ impl OverlayGpu {
             queue.write_buffer(&self.solid_vertices, 0, bytemuck::cast_slice(solid));
         }
         self.solid_count = solid.len() as u32;
+
+        for batch in &mut self.image_batches {
+            batch.count = 0;
+        }
+        for quad in images {
+            if !self.images.contains_key(&quad.texture) {
+                continue;
+            }
+            let index = if let Some(index) = self
+                .image_batches
+                .iter()
+                .position(|batch| batch.key == quad.texture)
+            {
+                index
+            } else {
+                self.image_batches.push(OverlayImageBatch {
+                    key: quad.texture.clone(),
+                    buffer: create_overlay_buffer(device, 6),
+                    capacity: 6,
+                    count: 0,
+                });
+                self.image_batches.len() - 1
+            };
+            let batch = &mut self.image_batches[index];
+            let needed = batch.count as usize + quad.vertices.len();
+            if needed > batch.capacity {
+                batch.capacity = needed.next_power_of_two().max(6);
+                batch.buffer = create_overlay_buffer(device, batch.capacity);
+            }
+            queue.write_buffer(
+                &batch.buffer,
+                batch.count as u64 * OVERLAY_VERTEX_BYTES as u64,
+                bytemuck::cast_slice(&quad.vertices),
+            );
+            batch.count += quad.vertices.len() as u32;
+        }
     }
 
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -4583,6 +4789,18 @@ impl OverlayGpu {
             pass.set_pipeline(&self.solid_pipeline);
             pass.set_vertex_buffer(0, self.solid_vertices.slice(..));
             pass.draw(0..self.solid_count, 0..1);
+        }
+        for batch in &self.image_batches {
+            if batch.count == 0 {
+                continue;
+            }
+            let Some(image) = self.images.get(&batch.key) else {
+                continue;
+            };
+            pass.set_pipeline(&self.image_pipeline);
+            pass.set_bind_group(0, &image.bind_group, &[]);
+            pass.set_vertex_buffer(0, batch.buffer.slice(..));
+            pass.draw(0..batch.count, 0..1);
         }
         if self.count == 0 {
             return;

@@ -18,11 +18,11 @@
             },
             {
               "type": "image",
-              "source": "icons/selection.png",
+              "source": "icons/checker.png",
               "caption": "{{title}}",
               "height": 72,
               "action": { "id": "inspect", "payload": "{{title}}" },
-              "tooltip": "Image widget placeholder; the click action is live"
+              "tooltip": "Clickable bitmap image widget"
             },
             {
               "type": "separator"

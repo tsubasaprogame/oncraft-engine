@@ -46,12 +46,37 @@ pub struct SolidVertex {
 /// Размер вершины панели: 6 float = 24 байта.
 pub const SOLID_VERTEX_BYTES: usize = std::mem::size_of::<SolidVertex>();
 
+/// One textured UI quad. `texture` is the key supplied in [`OverlayImage`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlayImageQuad {
+    pub texture: String,
+    pub vertices: [OverlayVertex; 6],
+}
+
+/// RGBA8 image uploaded for UI-document image widgets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverlayImage {
+    pub key: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl OverlayImage {
+    /// Byte length expected by the GPU upload.
+    pub fn expected_len(&self) -> u64 {
+        u64::from(self.width) * u64::from(self.height) * 4
+    }
+}
+
 /// Готовый кадр оверлея.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverlayFrame {
     pub vertices: Vec<OverlayVertex>,
     /// Панели и полосы: рисуются до текста.
     pub solid: Vec<SolidVertex>,
+    /// Textured image quads, grouped by image key during preparation.
+    pub images: Vec<OverlayImageQuad>,
     /// Строки в порядке отрисовки — для тестов и диагностики.
     pub lines: Vec<String>,
     /// Символы, для которых в атласе не нашлось глифа.
@@ -140,6 +165,7 @@ impl OverlayFrame {
     pub fn append(&mut self, mut later: OverlayFrame) {
         self.vertices.append(&mut later.vertices);
         self.solid.append(&mut later.solid);
+        self.images.append(&mut later.images);
         self.lines.append(&mut later.lines);
         for glyph in later.missing_glyphs {
             if !self.missing_glyphs.contains(&glyph) {

@@ -33,8 +33,8 @@ use oncraft_client_core::{
 };
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
-    GlyphAtlas, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayFrame, OverlayTarget,
-    RenderError, RendererOptions, WgpuRenderer,
+    GlyphAtlas, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayFrame, OverlayImage,
+    OverlayTarget, RenderError, RendererOptions, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -72,7 +72,8 @@ use crate::render_loop::{
     pbr_frame_for, scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
 };
 use crate::ui::{
-    build_overlay as build_ui_overlay, UiData, UiDocument, UiFrameOptions, SELECTION_SCREEN,
+    build_overlay as build_ui_overlay, UiAssets, UiData, UiDocument, UiFrameOptions,
+    SELECTION_SCREEN,
 };
 
 /// Пауза перед повторным подключением.
@@ -112,6 +113,8 @@ pub struct WindowOptions {
     pub ui_document: Option<UiDocument>,
     /// Screen id inside `ui_document`; validated against the document.
     pub ui_screen: Option<String>,
+    /// RGBA8 images referenced by the UI document.
+    pub ui_images: Vec<OverlayImage>,
     /// Framing preset for `model_scene`.
     pub model_camera: ModelCameraMode,
     /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
@@ -152,6 +155,7 @@ impl Default for WindowOptions {
             attachments: Vec::new(),
             ui_document: None,
             ui_screen: None,
+            ui_images: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
             race: false,
             net_input: false,
@@ -360,6 +364,15 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
                 .unwrap_or_else(|| "<none>".to_string())
         );
     }
+    let ui_images = match (&ui_document, &args.ui_document) {
+        (Some(document), Some(path)) => {
+            let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+            UiAssets::load(document, base)
+                .map_err(|error| WindowError::UiDocument(error.to_string()))?
+                .images
+        }
+        _ => Vec::new(),
+    };
     let attachments = crate::model_scene::load_bone_attachments(
         &args.attachments,
         model_scene
@@ -448,6 +461,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         attachments,
         ui_document,
         ui_screen: args.ui_screen.clone(),
+        ui_images,
         model_camera: args.model_camera,
         race: args.race,
         net_input: args.net_input,
@@ -2310,6 +2324,18 @@ impl ApplicationHandler for WindowApp {
                 return;
             }
         };
+        renderer.set_ui_images(&self.options.ui_images);
+        if !self.options.ui_images.is_empty() {
+            println!(
+                "ui-images: count={} bytes={}",
+                self.options.ui_images.len(),
+                self.options
+                    .ui_images
+                    .iter()
+                    .map(OverlayImage::expected_len)
+                    .sum::<u64>()
+            );
+        }
         if let Some(loaded) = &self.options.model_scene {
             let playback_scene = loaded.playback_scene();
             match renderer.set_model_scene(Some(&playback_scene)) {
