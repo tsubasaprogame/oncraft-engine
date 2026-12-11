@@ -69,13 +69,21 @@ oncraft-native.exe --window --scene snapshot.json ^
 ```
 
 Одна GPU-загрузка на `modelId`, инстансы группируются по модели; неизвестный id
-пропускается с диагностикой. Пока только статические меши: без imported skinning,
-animation, LOD и CSM-теней.
+пропускается с диагностикой. Модель со скином и клипами анимируется через GPU
+skinning; `[`/`]` переключают клип у всех именованных моделей. Пока нет LOD,
+CSM-теней и разного клипа на инстанс.
 
-Если своих моделей ещё нет, сначала проверьте пайплайн на встроенной фикстуре:
+Если своих моделей ещё нет, сначала проверьте пайплайн на встроенных фикстурах:
 
 ```bat
 play-model.bat render-client-rs\fixtures\model-scene\scene.json
+
+rem Реальный GLB со скином и клипом `wave`.
+play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb -Clip wave
+
+rem Оборудование на кости `hand`.
+play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb ^
+  -Clip wave -Attach hand=render-client-rs\fixtures\model-scene\scene.json
 ```
 
 `play-model.bat` собирает native-клиент и не поднимает Kotlin render bridge.
@@ -119,8 +127,9 @@ play-model.bat render-client-rs\fixtures\model-scene\scene.json
 ## 5. Что пока отсутствует или ограничено
 
 - dynamic instances уже работают через `RenderSnapshot.modelInstances` и
-  `--model id=path`; статическая `--model-scene` сцена — тоже;
-- imported skinning/animation sampling в рендерере — нет, только procedural BAR/CAPSULE;
+  `--model id=path`; `--model-scene` принимает JSON, OCPK и raw `.glb`/`.gltf`;
+- imported skinning/clips работают через GPU skinning (`--model-clip`,
+  `--attach`), но нет blending/state machine и разного клипа на инстанс;
 - полный PBR material graph, normal/metallic/roughness-текстуры в model-scene — нет;
 - `Sprite2D`/`TileMap` — нет render-канала, использовать Compose Canvas или
   отложить;

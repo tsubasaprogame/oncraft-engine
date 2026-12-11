@@ -50,7 +50,7 @@ AppConfig.fromArgs
 - `:render-lwjgl` рисует через OpenGL 3.3; `render-client-rs` — через wgpu с PBR, CSM, HDR, terrain, vegetation, water, particles, TAA, GPU skinning и motion vectors.
 - `RenderSnapshot` и команды версионируются схемой `1`; binary-транспорт — отдельная opt-in схема `2`. Доменные типы не проходят через render API.
 - Skinned-сущности передаются additive-каналом `RenderSkinnedEntity` в JSON v1 и binary v2; skinned depth prepass и velocity используют общий depth/velocity target.
-- Imported-модели: статическая `--model-scene` сцена и additive `RenderSnapshot.modelInstances` в JSON v1 и binary v2; native `--model id=path` кэширует модель на GPU, инстансы группируются по `modelId`. Без skinning/animation/LOD.
+- Imported-модели: `--model-scene` принимает raw `.glb`/`.gltf`, cooked JSON и OCPK; additive `RenderSnapshot.modelInstances` в JSON v1 и binary v2; native `--model id=path` кэширует модель на GPU, инстансы группируются по `modelId`; glTF skins/clips идут через GPU skinning, `--model-clip` выбирает стартовый клип, `--attach <bone>=<file>` крепит модель к кости. LOD не поддерживается.
 - GPU culling vegetation — opt-in; CPU-путь остаётся default и байт-совместимым.
 - Сетевые команды применяются на границе прохода игрового цикла через `CommandGate`. Повтор `commandId` не должен применять команду повторно.
 - Server pending queue ограничена 1024 командами. Переполнение сервера — `COMMAND_QUEUE_FULL`, eviction на клиенте — `COMMAND_QUEUE_OVERFLOW`; также используются `DISCONNECTED` и `INCOMPATIBLE_SCHEMA`.

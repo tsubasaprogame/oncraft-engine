@@ -76,12 +76,15 @@ impl Default for AnimationPlayback {
 }
 
 impl AnimationPlayback {
-    /// Select the first clip (or none) at time zero.
+    /// Select a startup clip. `None` chooses the first clip; `none` or
+    /// `bind-pose` starts on the bind pose. A selector may be a clip name or a
+    /// 0-based index.
     pub fn new(animation: &ModelAnimation, clip_name: Option<&str>) -> Result<Self, String> {
         let clip = match clip_name {
+            Some("none") | Some("bind-pose") => None,
             Some(name) => Some(
                 animation
-                    .clip_index(name)
+                    .resolve_clip(name)
                     .ok_or_else(|| format!("animation clip '{name}' is not present"))?,
             ),
             None if animation.clips.is_empty() => None,
@@ -148,6 +151,30 @@ impl AnimationPlayback {
 
     pub fn toggle_pause(&mut self) {
         self.paused = !self.paused;
+    }
+}
+
+/// One animated instance of a skinned model in a frame.
+///
+/// Snapshot `modelInstances` give every instance its own world transform and
+/// tint; the palette is shared because all instances play the same clip at the
+/// same time. `model` is already in the frame's render space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnimationInstance {
+    pub model: Mat4,
+    /// Linear RGBA multiplier applied to every draw's base colour.
+    pub tint: [f32; 4],
+    /// Linear RGB added to every draw's emissive.
+    pub emissive: [f32; 3],
+}
+
+impl AnimationInstance {
+    pub fn new(model: Mat4) -> Self {
+        Self {
+            model,
+            tint: [1.0; 4],
+            emissive: [0.0; 3],
+        }
     }
 }
 
@@ -490,6 +517,19 @@ impl ModelAnimation {
         self.clips.iter().position(|clip| clip.name == name)
     }
 
+    /// Resolve a CLI clip selector: an exact name wins, otherwise an all-digit
+    /// value is a 0-based index. `none`/`bind-pose` are handled by
+    /// [`AnimationPlayback::new`].
+    pub fn resolve_clip(&self, selector: &str) -> Option<usize> {
+        if let Some(index) = self.clip_index(selector) {
+            return Some(index);
+        }
+        selector
+            .parse::<usize>()
+            .ok()
+            .filter(|index| *index < self.clips.len())
+    }
+
     pub fn has_skins(&self) -> bool {
         !self.draws.is_empty()
     }
@@ -538,29 +578,62 @@ impl ModelAnimation {
         looping: bool,
         model: Mat4,
     ) -> SkinnedFrame {
+        self.frame_for_instances(clip, time, looping, &[AnimationInstance::new(model)])
+    }
+
+    /// Build one skinning frame for many instances of this model.
+    ///
+    /// Meshes are cloned once and shared by every instance; each instance gets
+    /// its own draw per source draw with a composed model matrix and tinted
+    /// material. Ids stay unique per instance for the motion-vector history.
+    pub fn frame_for_instances(
+        &self,
+        clip: Option<usize>,
+        time: f32,
+        looping: bool,
+        instances: &[AnimationInstance],
+    ) -> SkinnedFrame {
         let world = self.world_pose(clip, time, looping);
-        let mut draws = Vec::with_capacity(self.draws.len());
-        for draw in &self.draws {
-            let skin = &self.skins[draw.skin];
-            let palette: Vec<Mat4> = skin
-                .joints
-                .iter()
-                .zip(&skin.inverse_bind)
-                .map(|(joint, inverse_bind)| world[*joint] * *inverse_bind)
-                .collect();
-            draws.push(SkinnedDraw::new(
-                draw.id.clone(),
-                SkinnedMeshHandle::new(draw.mesh as u32),
-                model,
-                draw.material,
-                palette,
-            ));
+        let palettes: Vec<Vec<Mat4>> = self
+            .skins
+            .iter()
+            .map(|skin| {
+                skin.joints
+                    .iter()
+                    .zip(&skin.inverse_bind)
+                    .map(|(joint, inverse_bind)| world[*joint] * *inverse_bind)
+                    .collect()
+            })
+            .collect();
+        let mut draws = Vec::with_capacity(self.draws.len().saturating_mul(instances.len()));
+        for (instance_index, instance) in instances.iter().enumerate() {
+            for draw in &self.draws {
+                let mut material = draw.material;
+                material.base_color = [
+                    draw.material.base_color[0] * instance.tint[0],
+                    draw.material.base_color[1] * instance.tint[1],
+                    draw.material.base_color[2] * instance.tint[2],
+                    draw.material.base_color[3] * instance.tint[3],
+                ];
+                material.emissive = [
+                    draw.material.emissive[0].max(0.0) + instance.emissive[0].max(0.0),
+                    draw.material.emissive[1].max(0.0) + instance.emissive[1].max(0.0),
+                    draw.material.emissive[2].max(0.0) + instance.emissive[2].max(0.0),
+                ];
+                draws.push(SkinnedDraw::new(
+                    format!("{}#{instance_index}", draw.id),
+                    SkinnedMeshHandle::new(draw.mesh as u32),
+                    instance.model,
+                    material,
+                    palettes[draw.skin].clone(),
+                ));
+            }
         }
         SkinnedFrame::with_content(DirectionalLight::default(), self.meshes.clone(), draws)
     }
 
-    /// World matrix of a named node at a clip time. This is the attachment
-    /// point for equipment/effects; the name comes from the source glTF node.
+    /// World matrix of a named node at a clip time. This is the attachment point
+    /// for equipment/effects; the name comes from the source glTF node.
     pub fn node_world(
         &self,
         clip: Option<usize>,
@@ -568,11 +641,29 @@ impl ModelAnimation {
         looping: bool,
         name: &str,
     ) -> Option<Mat4> {
-        let slot = self
-            .nodes
-            .iter()
-            .position(|node| node.name.as_deref() == Some(name))?;
+        let slot = self.node_index(name)?;
         Some(self.world_pose(clip, time, looping)[slot])
+    }
+
+    /// Internal node slot for a source node name. Slots index the arrays
+    /// returned by [`Self::world_matrices`].
+    pub fn node_index(&self, name: &str) -> Option<usize> {
+        self.nodes
+            .iter()
+            .position(|node| node.name.as_deref() == Some(name))
+    }
+
+    /// Source names for every node slot, in slot order. Unnamed nodes appear
+    /// as `None`.
+    pub fn node_names(&self) -> impl Iterator<Item = Option<&str>> {
+        self.nodes.iter().map(|node| node.name.as_deref())
+    }
+
+    /// Parent-before-child world matrices for the requested clip. Index with
+    /// [`Self::node_index`]. Callers that place several attachments in one
+    /// frame should evaluate this once and reuse it.
+    pub fn world_matrices(&self, clip: Option<usize>, time: f32, looping: bool) -> Vec<Mat4> {
+        self.world_pose(clip, time, looping)
     }
 
     /// Conservative world-space bounds of the bind pose.
@@ -1218,6 +1309,50 @@ mod tests {
         playback.toggle_pause();
         playback.advance(1.0, &animation);
         assert!((playback.time - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn frame_for_instances_reuses_meshes_and_applies_tint() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let mut second = AnimationInstance::new(Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0)));
+        second.tint = [1.0, 0.5, 1.0, 1.0];
+        second.emissive = [0.25, 0.0, 0.0];
+        let frame = animation.frame_for_instances(
+            Some(0),
+            0.5,
+            false,
+            &[AnimationInstance::new(Mat4::IDENTITY), second],
+        );
+        assert_eq!(2, frame.draws.len(), "one draw per instance");
+        assert_eq!(1, frame.meshes.len(), "meshes are cloned once");
+        assert!(frame.draws[0].id.ends_with("#0"), "{}", frame.draws[0].id);
+        assert!(frame.draws[1].id.ends_with("#1"), "{}", frame.draws[1].id);
+        let base = frame.draws[0].material.base_color;
+        assert!((frame.draws[1].material.base_color[1] - base[1] * 0.5).abs() < 1e-6);
+        assert_eq!(base[0], frame.draws[1].material.base_color[0]);
+        assert_eq!(0.25, frame.draws[1].material.emissive[0]);
+        assert_eq!(0.0, frame.draws[0].material.emissive[0]);
+        assert!((frame.draws[1].model.w_axis.x - 2.0).abs() < 1e-6);
+        // Both instances share the same posed palette.
+        assert_eq!(
+            frame.draws[0].bone_palette[0].w_axis.x,
+            frame.draws[1].bone_palette[0].w_axis.x
+        );
+    }
+
+    #[test]
+    fn world_matrices_and_node_names_are_indexed_by_slot() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let names: Vec<Option<&str>> = animation.node_names().collect();
+        assert_eq!(vec![Some("root"), Some("joint"), Some("body")], names);
+        assert_eq!(Some(1), animation.node_index("joint"));
+        assert_eq!(None, animation.node_index("missing"));
+        let worlds = animation.world_matrices(Some(0), 0.5, false);
+        assert!((worlds[1].w_axis.x - 0.5).abs() < 1e-6);
     }
 
     #[test]

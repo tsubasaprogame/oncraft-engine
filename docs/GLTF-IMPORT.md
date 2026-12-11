@@ -316,22 +316,28 @@ Entry layout (the writer sorts globally by unsigned UTF-8 id bytes):
 
 ## 10. Runtime consumption
 
-The native wgpu client can load a cooked scene directly and draw its static
-geometry without the Kotlin bridge:
+The native wgpu client can load a cooked scene directly and draw it without the
+Kotlin bridge. It also accepts the raw `.glb`/`.gltf`, importing it in memory:
 
 ```bat
 render-client-rs\target\release\oncraft-native.exe --model-scene imported.json
 render-client-rs\target\release\oncraft-native.exe --window --model-scene assets.ocpk
+render-client-rs\target\release\oncraft-native.exe --window --model-scene hero.glb ^
+  --model-clip wave --no-audio
 ```
 
 The runtime resolves the node TRS hierarchy, uploads base geometry and RGBA8
-base-colour textures once, and reuses the main camera/depth pass. It does not
-yet implement skinning/animation, morph targets, LOD switching, normal/metallic
-textures or the full material graph; see
-[MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md) for the exact supported subset,
-errors and limits. KTX2 textures are currently outside that runtime subset;
-cook with `--texture-format rgba8` when a scene is meant for the native
-model-scene flag.
+base-colour textures once, and reuses the main camera/depth pass. glTF skins and
+clips become GPU `SkinnedFrame` draws; `--model-clip` selects a startup clip,
+`[`/`]` switch at runtime, and `--attach <bone>=<file>` places a model on a
+posed bone. The committed demo pair is
+`fixtures/model-scene/skinned-hero.glb` (raw GLB) and `skinned-hero.json`
+(cooked); both load into the same runtime scene. Morph targets, LOD switching,
+normal/metallic textures, the full material graph and per-instance clip time are
+not implemented yet; see [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md) for the
+exact supported subset, errors and limits. KTX2 textures are currently outside
+that runtime subset; cook with `--texture-format rgba8` when a scene is meant for
+the native model-scene flag.
 
 ## 11. Limitations and next steps
 

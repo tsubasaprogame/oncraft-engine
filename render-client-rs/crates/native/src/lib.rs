@@ -42,9 +42,13 @@ pub use input::{
 pub use material_overrides::{
     load_material_overrides, MaterialOverrideError, MaterialOverrides, OverrideReport,
 };
-pub use model_animation::{AnimationClip, AnimationLoadError, AnimationPlayback, ModelAnimation};
+pub use model_animation::{
+    AnimationClip, AnimationInstance, AnimationLoadError, AnimationPlayback, ModelAnimation,
+};
 pub use model_scene::{
-    load_model_scene, load_named_models, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
+    animated_instances_frame, attachment_frame, load_bone_attachments, load_model_scene,
+    load_named_models, merge_skinned_frames, without_skinned_instances, BoneAttachmentSpec,
+    LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
     ModelSceneLoadError, ModelSceneSummary, NamedModelSpec, SceneSource, MAX_MODEL_ID_LEN,
     SCENE_ENTRY_ID,
 };

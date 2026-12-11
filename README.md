@@ -51,7 +51,7 @@ OnCraft — детерминированное игровое ядро и игр
 - Opt-in Hi-Z occlusion для vegetation и PBR: previous-frame depth pyramid, консервативный box-тест, optional camera reprojection, fallback на frustum-only.
 - PBR поддерживает opt-in GPU culling для cube/sphere-батчей (compute compact + indexed-indirect, CPU fallback).
 - GPU skinning, shared CSM для skinned-моделей, skinned depth prepass и motion vectors.
-- Imported glTF/OCPK-модели: статическая `--model-scene` сцена и dynamic `RenderSnapshot.modelInstances` (`--model id=path`), GPU-кэш по id, группировка по модели, tint/emissive; без skinning/animation/LOD.
+- Imported glTF/GLB/OCPK-модели: `--model-scene` принимает cooked JSON, OCPK и сырой `.glb`/`.gltf`; dynamic `RenderSnapshot.modelInstances` (`--model id=path`), GPU-кэш по id, группировка по модели, tint/emissive; glTF alpha modes и `--material-overrides`; skins/clips через GPU skinning, `--model-clip` для стартового клипа и `--attach` для оборудования на костях; LOD не поддерживается.
 - Deterministic render report, same-adapter golden frames, scene preview CLI, GPU timings и acceptance scenes.
 - JSON Lines schema v1 и opt-in binary schema v2; additive `RenderSkinnedEntity` в обоих каналах.
 - OCPK asset pack, GPU residency/leases, hot reload и `oncraft-asset-gpu` CLI.
@@ -143,6 +143,22 @@ OnCraft — детерминированное игровое ядро и игр
 - `play-skinned.bat` — opt-in анимированный skinned `BAR`.
 - `play-forza.bat` — пресет из Forza telemetry.
 - Документация: [docs/RUNNING-RACE.md](docs/RUNNING-RACE.md), [docs/RACE-PHYSICS.md](docs/RACE-PHYSICS.md), [docs/RACE-RULES.md](docs/RACE-RULES.md).
+
+### Модели и анимация
+
+```powershell
+.\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb
+.\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb -Clip wave
+.\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb -Clip wave -Attach hand=render-client-rs\fixtures\model-scene\scene.json
+.\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb -SmokeTest
+```
+
+- `play-model.bat` — bridge-free просмотр импортированной сцены; принимает `.glb`,
+  `.gltf`, cooked JSON и OCPK.
+- `-Clip <name|N|none>` — стартовый клип; `[`/`]` переключают клипы, Space ставит
+  на паузу, R перезапускает (в режиме `--model-scene`).
+- `-Attach <bone>=<file>` — модель на именованной кости; можно повторять.
+- Подробности и ограничения — [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md).
 
 ### Шутер от первого лица
 

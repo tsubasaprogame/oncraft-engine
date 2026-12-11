@@ -1,0 +1,354 @@
+{
+  "format": "oncraft.gltf",
+  "version": 1,
+  "source": {
+    "container": "glb",
+    "generator": "oncraft-native-skinned-fixture",
+    "copyright": null,
+    "extensions_used": [],
+    "extensions_required": []
+  },
+  "nodes": [
+    {
+      "index": 0,
+      "name": "hero",
+      "parent": null,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "mesh": 0,
+      "skin": 0,
+      "camera": null,
+      "light": null
+    },
+    {
+      "index": 1,
+      "name": "root",
+      "parent": 0,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "mesh": null,
+      "skin": null,
+      "camera": null,
+      "light": null
+    },
+    {
+      "index": 2,
+      "name": "hand",
+      "parent": 1,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "mesh": null,
+      "skin": null,
+      "camera": null,
+      "light": null
+    }
+  ],
+  "meshes": [
+    {
+      "index": 0,
+      "name": "hero-mesh",
+      "primitives": [
+        {
+          "index": 0,
+          "source_mode": "triangles",
+          "material": 0,
+          "source_triangle_count": 1,
+          "geometry": {
+            "positions": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0
+              ]
+            ],
+            "normals": [
+              [
+                0.0,
+                0.0,
+                1.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "tangents": null,
+            "uv_sets": [
+              [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  1.0,
+                  0.0
+                ],
+                [
+                  0.0,
+                  1.0
+                ]
+              ]
+            ],
+            "color_sets": [],
+            "joints": [
+              [
+                0,
+                1,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ],
+              [
+                1,
+                0,
+                0,
+                0
+              ]
+            ],
+            "weights": [
+              [
+                0.5,
+                0.5,
+                0.0,
+                0.0
+              ],
+              [
+                0.5,
+                0.5,
+                0.0,
+                0.0
+              ],
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            ],
+            "indices": [
+              0,
+              1,
+              2
+            ],
+            "bounds": {
+              "min": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "max": [
+                1.0,
+                1.0,
+                0.0
+              ]
+            },
+            "vertex_count": 3,
+            "triangle_count": 1
+          },
+          "lods": []
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "index": 0,
+      "name": "skin-mat",
+      "base_color_factor": [
+        0.8,
+        0.6,
+        0.4,
+        1.0
+      ],
+      "metallic_factor": 0.1,
+      "roughness_factor": 0.6,
+      "emissive_factor": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "emissive_strength": null,
+      "alpha_mode": "opaque",
+      "alpha_cutoff": null,
+      "double_sided": true,
+      "base_color_texture": null,
+      "metallic_roughness_texture": null,
+      "normal_texture": null,
+      "occlusion_texture": null,
+      "emissive_texture": null
+    }
+  ],
+  "textures": [],
+  "skins": [
+    {
+      "index": 0,
+      "name": "rig",
+      "joints": [
+        1,
+        2
+      ],
+      "skeleton": 1,
+      "inverse_bind_matrices": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    }
+  ],
+  "animations": [
+    {
+      "index": 0,
+      "name": "wave",
+      "samplers": [
+        {
+          "index": 0,
+          "interpolation": "linear",
+          "input": [
+            0.0,
+            1.0
+          ],
+          "output": {
+            "kind": "translations",
+            "values": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.5,
+                0.0
+              ]
+            ]
+          }
+        }
+      ],
+      "channels": [
+        {
+          "index": 0,
+          "sampler": 0,
+          "target_node": 2,
+          "path": "translation"
+        }
+      ]
+    }
+  ],
+  "cameras": [],
+  "lights": [],
+  "stats": {
+    "node_count": 3,
+    "mesh_count": 1,
+    "primitive_count": 1,
+    "material_count": 1,
+    "texture_count": 0,
+    "skin_count": 1,
+    "animation_count": 1,
+    "camera_count": 0,
+    "light_count": 0,
+    "source_vertex_count": 3,
+    "source_index_count": 3,
+    "source_triangle_count": 1,
+    "optimized_vertex_count": 3,
+    "optimized_index_count": 3,
+    "optimized_triangle_count": 1,
+    "lod_triangle_count": 0,
+    "texture_bytes": 0
+  }
+}

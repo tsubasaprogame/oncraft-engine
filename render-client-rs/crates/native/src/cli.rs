@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use oncraft_wgpu_renderer::NativeBackend;
 
-use crate::model_scene::NamedModelSpec;
+use crate::model_scene::{BoneAttachmentSpec, NamedModelSpec};
 
 /// Что делать после разбора аргументов.
 ///
@@ -102,6 +102,43 @@ impl ModelCameraMode {
     }
 }
 
+/// Startup animation clip selection.
+///
+/// `--model-clip <CLIP>` targets `--model-scene`; `--model-clip <ID>=<CLIP>`
+/// targets a named `--model` asset. `CLIP` is a clip name, a 0-based index, or
+/// `none`/`bind-pose` to start on the bind pose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipSpec {
+    /// `None` selects a clip on `--model-scene`; `Some(id)` on `--model`.
+    pub target: Option<String>,
+    pub clip: String,
+}
+
+impl ClipSpec {
+    pub fn parse(value: &str) -> Result<Self, CliError> {
+        let (target, clip) = match value.split_once('=') {
+            Some((target, clip)) => (Some(target.trim()), clip.trim()),
+            None => (None, value.trim()),
+        };
+        if clip.is_empty() {
+            return Err(CliError::InvalidValue {
+                flag: "--model-clip".to_string(),
+                value: value.to_string(),
+            });
+        }
+        if target.is_some_and(|target| target.is_empty()) {
+            return Err(CliError::InvalidValue {
+                flag: "--model-clip".to_string(),
+                value: value.to_string(),
+            });
+        }
+        Ok(Self {
+            target: target.map(str::to_string),
+            clip: clip.to_string(),
+        })
+    }
+}
+
 fn protocol_from_env() -> Result<ProtocolMode, CliError> {
     match std::env::var("oncraft.render.protocol") {
         Ok(value) => ProtocolMode::parse(&value).ok_or_else(|| CliError::InvalidValue {
@@ -169,6 +206,10 @@ pub struct Args {
     pub model_scene: Option<PathBuf>,
     /// Optional v1 material override JSON applied to `model_scene`.
     pub material_overrides: Option<PathBuf>,
+    /// Startup clip override(s); see [`ClipSpec`].
+    pub clips: Vec<ClipSpec>,
+    /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
+    pub attachments: Vec<BoneAttachmentSpec>,
     /// Repeatable `--model <id>=<path>` assets used by snapshot
     /// `modelInstances`. Each model is uploaded once and cached by id.
     pub models: Vec<NamedModelSpec>,
@@ -220,6 +261,8 @@ impl Default for Args {
             screenshot: None,
             model_scene: None,
             material_overrides: None,
+            clips: Vec::new(),
+            attachments: Vec::new(),
             models: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
@@ -276,11 +319,16 @@ Window (winit + wgpu):
   --backend <NAME>         auto, dx12, vulkan or gl; default auto
   --adapter <NAME>         auto or warp; warp is the DX12 software adapter
   --demo                   render an embedded snapshot without a bridge
-  --model-scene <FILE>     render an imported glTF scene (JSON or OCPK) without a bridge;
-                           without --window, validate it and print mesh/draw counts
-  --model <ID>=<FILE>      register a named model (JSON or OCPK) for snapshot
-                           modelInstances; repeatable, ids must be unique
+  --model-scene <FILE>     render an imported glTF/GLB scene (JSON, OCPK or raw
+                           .gltf/.glb) without a bridge; without --window,
+                           validate it and print mesh/draw counts
+  --model <ID>=<FILE>      register a named model (JSON, OCPK or glTF/GLB) for
+                           snapshot modelInstances; repeatable, ids must be unique
   --model-camera <MODE>    orbit (default) or front framing for --model-scene
+  --model-clip <CLIP>      startup clip for --model-scene (name, 0-based index
+                           or none); repeatable as <ID>=<CLIP> for --model assets
+  --attach <BONE>=<FILE>   attach a model to a named skeleton node of
+                           --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
@@ -384,6 +432,21 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--material-overrides" => {
                 parsed.material_overrides = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--model-clip" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.clips.push(ClipSpec::parse(&value)?);
+            }
+            "--attach" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed
+                    .attachments
+                    .push(BoneAttachmentSpec::parse(&value).map_err(|error| {
+                        CliError::InvalidValue {
+                            flag: "--attach".to_string(),
+                            value: format!("{value} ({error})"),
+                        }
+                    })?);
             }
             "--model" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -511,6 +574,42 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         return Err(CliError::Conflict(
             "--material-overrides requires --model-scene".to_string(),
         ));
+    }
+    if !parsed.attachments.is_empty() && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--attach requires --model-scene".to_string(),
+        ));
+    }
+    let mut clip_targets = std::collections::BTreeSet::new();
+    for spec in &parsed.clips {
+        match &spec.target {
+            None if parsed.model_scene.is_none() => {
+                return Err(CliError::Conflict(
+                    "--model-clip <CLIP> requires --model-scene".to_string(),
+                ));
+            }
+            Some(id) if parsed.models.is_empty() => {
+                return Err(CliError::Conflict(
+                    "--model-clip <ID>=<CLIP> requires --model".to_string(),
+                ));
+            }
+            Some(id) if !parsed.models.iter().any(|model| &model.id == id) => {
+                return Err(CliError::InvalidValue {
+                    flag: "--model-clip".to_string(),
+                    value: format!("{id} is not a registered --model id"),
+                });
+            }
+            _ => {}
+        }
+        if !clip_targets.insert(spec.target.clone()) {
+            return Err(CliError::InvalidValue {
+                flag: "--model-clip".to_string(),
+                value: format!(
+                    "duplicate clip selection for {}",
+                    spec.target.as_deref().unwrap_or("--model-scene")
+                ),
+            });
+        }
     }
     if parsed.model_scene.is_some() {
         if !parsed.models.is_empty() {
@@ -1174,6 +1273,87 @@ mod tests {
             ModelCameraMode::parse("front").unwrap()
         );
         assert!(ModelCameraMode::parse("chase").is_none());
+    }
+
+    #[test]
+    fn animation_clip_and_attachment_flags_parse_and_validate() {
+        let args = run_args(&[
+            "--window",
+            "--model-scene",
+            "assets/hero.glb",
+            "--model-clip",
+            "walk",
+            "--attach",
+            "right-hand=assets/raygun.glb",
+            "--attach",
+            "head=assets/helmet.ocpk",
+        ]);
+        assert_eq!(
+            vec![ClipSpec {
+                target: None,
+                clip: "walk".to_string()
+            }],
+            args.clips
+        );
+        assert_eq!(2, args.attachments.len());
+        assert_eq!("right-hand", args.attachments[0].bone);
+        assert_eq!(PathBuf::from("assets/raygun.glb"), args.attachments[0].path);
+
+        let named = run_args(&[
+            "--window",
+            "--demo",
+            "--model",
+            "hero=assets/hero.glb",
+            "--model-clip",
+            "hero=0",
+        ]);
+        assert_eq!(
+            Some("hero".to_string()),
+            named.clips[0].target,
+            "named target parses"
+        );
+
+        for items in [
+            vec!["--model-clip", "walk"],
+            vec!["--window", "--demo", "--model-clip", "hero=walk"],
+            vec!["--attach", "hand=glove.glb"],
+            vec![
+                "--window",
+                "--demo",
+                "--model",
+                "hero=hero.glb",
+                "--model-clip",
+                "missing=walk",
+            ],
+            vec![
+                "--window",
+                "--model-scene",
+                "scene.glb",
+                "--model-clip",
+                "walk",
+                "--model-clip",
+                "run",
+            ],
+        ] {
+            assert!(
+                matches!(
+                    parse_args(&items),
+                    Err(CliError::Conflict(_)) | Err(CliError::InvalidValue { .. })
+                ),
+                "{items:?} must be rejected"
+            );
+        }
+        assert!(matches!(
+            parse_args(&["--model-scene", "scene.glb", "--attach", "hand"]),
+            Err(CliError::InvalidValue { .. })
+        ));
+        assert!(ClipSpec::parse("none").is_ok());
+        assert!(ClipSpec::parse("ship=0").is_ok());
+        for bad in ["", "ship=", "=walk", "  "] {
+            assert!(ClipSpec::parse(bad).is_err(), "{bad:?} must be rejected");
+        }
+        assert!(USAGE.contains("--attach"));
+        assert!(USAGE.contains("--model-clip"));
     }
 
     #[test]

@@ -27,11 +27,11 @@ use oncraft_render_import::schema::{
     SCENE_FORMAT, SCENE_VERSION,
 };
 use oncraft_wgpu_renderer::{
-    ModelAlphaMode, ModelDraw, ModelFilter, ModelMaterial, ModelMesh, ModelScene, ModelTexture,
-    ModelWrap, Vertex,
+    ModelAlphaMode, ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelMaterial,
+    ModelMesh, ModelScene, ModelTexture, ModelWrap, SkinnedFrame, SkinnedMeshHandle, Vertex,
 };
 
-use crate::model_animation::ModelAnimation;
+use crate::model_animation::{AnimationInstance, AnimationPlayback, ModelAnimation};
 
 /// Entry id of the cooked scene inside an OCPK pack.
 pub const SCENE_ENTRY_ID: &str = "scene/imported.json";
@@ -41,6 +41,9 @@ pub const SCENE_ENTRY_ID: &str = "scene/imported.json";
 pub enum SceneSource {
     Json,
     Ocpk,
+    /// Raw glTF/GLB imported in memory at load time. Convenient for previews;
+    /// cooked JSON/OCPK stays the fast path.
+    Glb,
 }
 
 impl SceneSource {
@@ -48,6 +51,7 @@ impl SceneSource {
         match self {
             Self::Json => "json",
             Self::Ocpk => "ocpk",
+            Self::Glb => "glb",
         }
     }
 }
@@ -58,6 +62,7 @@ pub enum ModelSceneLoadError {
     Io(String),
     Pack(String),
     Json(String),
+    Import(String),
     Unsupported(String),
     Invalid { what: &'static str, detail: String },
     Empty(String),
@@ -69,6 +74,7 @@ impl std::fmt::Display for ModelSceneLoadError {
             Self::Io(detail) => write!(formatter, "model scene I/O: {detail}"),
             Self::Pack(detail) => write!(formatter, "model scene pack: {detail}"),
             Self::Json(detail) => write!(formatter, "model scene JSON: {detail}"),
+            Self::Import(detail) => write!(formatter, "model scene glTF import: {detail}"),
             Self::Unsupported(detail) => write!(formatter, "unsupported model scene: {detail}"),
             Self::Invalid { what, detail } => {
                 write!(formatter, "invalid model scene {what}: {detail}")
@@ -247,6 +253,28 @@ impl NamedModelSpec {
     }
 }
 
+/// Drop instances that are drawn by the skinning path. Without this a skinned
+/// named model would appear twice: bind pose as a static instance and posed as
+/// a skinned frame.
+pub fn without_skinned_instances(
+    frame: Option<ModelInstanceFrame>,
+    models: &[LoadedNamedModel],
+) -> Option<ModelInstanceFrame> {
+    let animated: BTreeSet<&str> = models
+        .iter()
+        .filter(|model| model.loaded.animation.is_some())
+        .map(|model| model.id.as_str())
+        .collect();
+    if animated.is_empty() {
+        return frame;
+    }
+    let mut frame = frame?;
+    frame
+        .instances
+        .retain(|draw| !animated.contains(draw.model_id.as_str()));
+    (!frame.instances.is_empty()).then_some(frame)
+}
+
 /// A named model loaded from JSON or OCPK, ready for GPU registration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedNamedModel {
@@ -276,15 +304,261 @@ pub fn load_named_models(
     Ok(loaded)
 }
 
-/// Load a scene from JSON or an OCPK pack.
+/// `--attach <BONE>=<FILE>`: attach an imported model to a named skeleton
+/// node of the `--model-scene` asset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoneAttachmentSpec {
+    pub bone: String,
+    pub path: PathBuf,
+}
+
+impl BoneAttachmentSpec {
+    pub fn parse(value: &str) -> Result<Self, ModelSceneLoadError> {
+        let (bone, path) = value
+            .split_once('=')
+            .ok_or_else(|| ModelSceneLoadError::Invalid {
+                what: "attachment spec",
+                detail: format!("expected <bone>=<path>, got '{value}'"),
+            })?;
+        let bone = bone.trim();
+        let path = path.trim();
+        if bone.is_empty() {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "attachment spec",
+                detail: "bone name is empty".to_string(),
+            });
+        }
+        if path.is_empty() {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "attachment spec",
+                detail: format!("bone '{bone}' has an empty path"),
+            });
+        }
+        Ok(Self {
+            bone: bone.to_string(),
+            path: PathBuf::from(path),
+        })
+    }
+}
+
+/// A loaded `--attach` entry with its skeleton slot resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedBoneAttachment {
+    /// Source node name from the scene skeleton.
+    pub bone: String,
+    /// Node slot in [`ModelAnimation::world_matrices`].
+    pub node: usize,
+    /// The attached model, registered under a generated `attach:N` id.
+    pub model: LoadedNamedModel,
+}
+
+/// Load and validate every `--attach` entry against the scene skeleton.
+///
+/// Unknown bones and duplicate targets fail before GPU registration, with the
+/// available node names in the message. Attachments need a scene with skins
+/// (or at least named nodes), because otherwise there is no skeleton to attach
+/// to.
+pub fn load_bone_attachments(
+    specs: &[BoneAttachmentSpec],
+    animation: Option<&ModelAnimation>,
+) -> Result<Vec<LoadedBoneAttachment>, ModelSceneLoadError> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let animation = animation.ok_or_else(|| ModelSceneLoadError::Invalid {
+        what: "attachment",
+        detail: "--attach needs a --model-scene with skins or named nodes".to_string(),
+    })?;
+    let available: Vec<&str> = animation.node_names().flatten().collect();
+    let mut seen = BTreeSet::new();
+    let mut loaded = Vec::with_capacity(specs.len());
+    for (index, spec) in specs.iter().enumerate() {
+        if !seen.insert(spec.bone.clone()) {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "attachment",
+                detail: format!("duplicate attachment for bone '{}'", spec.bone),
+            });
+        }
+        let node =
+            animation
+                .node_index(&spec.bone)
+                .ok_or_else(|| ModelSceneLoadError::Invalid {
+                    what: "attachment",
+                    detail: format!(
+                        "bone '{}' is not present; available nodes: {}",
+                        spec.bone,
+                        if available.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            available.join(", ")
+                        }
+                    ),
+                })?;
+        let id = format!("attach:{index}");
+        loaded.push(LoadedBoneAttachment {
+            bone: spec.bone.clone(),
+            node,
+            model: LoadedNamedModel {
+                id,
+                loaded: load_model_scene(&spec.path)?,
+            },
+        });
+    }
+    Ok(loaded)
+}
+
+/// Per-frame attachment instances in the model-scene window.
+///
+/// `scene_to_view` is the same matrix the skinned playback uses, so attached
+/// equipment follows the bone through the floating-origin/custom-frame path.
+/// One attachment becomes one dynamic model instance; the renderer resolves
+/// the `attach:N` id against the assets registered at startup.
+pub fn attachment_frame(
+    animation: &ModelAnimation,
+    clip: Option<usize>,
+    time: f32,
+    looping: bool,
+    scene_to_view: glam::Mat4,
+    attachments: &[LoadedBoneAttachment],
+) -> Option<ModelInstanceFrame> {
+    if attachments.is_empty() {
+        return None;
+    }
+    let worlds = animation.world_matrices(clip, time, looping);
+    let mut instances = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let Some(world) = worlds.get(attachment.node) else {
+            continue;
+        };
+        instances.push(ModelInstanceDraw::new(
+            format!("{}:{}", attachment.model.id, attachment.bone),
+            attachment.model.id.clone(),
+            scene_to_view * *world,
+        ));
+    }
+    (!instances.is_empty()).then(|| ModelInstanceFrame::with_instances(instances))
+}
+
+/// Combine any number of skinning frames into one, rebasing mesh handles.
+///
+/// Mesh handles are frame-local, so every subsequent frame's handles shift by
+/// the number of meshes already in the accumulator. Input order is preserved,
+/// which keeps draw ids and the motion-vector history deterministic.
+pub fn merge_skinned_frames(
+    frames: impl IntoIterator<Item = Option<SkinnedFrame>>,
+) -> Option<SkinnedFrame> {
+    let mut merged: Option<SkinnedFrame> = None;
+    for mut frame in frames.into_iter().flatten() {
+        match &mut merged {
+            None => merged = Some(frame),
+            Some(base) => {
+                let offset = base.meshes.len() as u32;
+                for draw in &mut frame.draws {
+                    draw.mesh = SkinnedMeshHandle::new(draw.mesh.index() + offset);
+                }
+                base.meshes.append(&mut frame.meshes);
+                base.draws.append(&mut frame.draws);
+                base.shadows &= frame.shadows;
+            }
+        }
+    }
+    merged.filter(|frame| !frame.draws.is_empty())
+}
+
+/// Skinning frame for every snapshot instance of a registered model with
+/// clips.
+///
+/// Every instance shares the model's clip clock but keeps its own transform
+/// and tint. Models without skins stay on the static `modelInstances` path and
+/// produce no frame. Instances of models not in `models` are ignored.
+pub fn animated_instances_frame(
+    models: &[LoadedNamedModel],
+    playbacks: &BTreeMap<String, AnimationPlayback>,
+    instances: Option<&ModelInstanceFrame>,
+) -> Option<SkinnedFrame> {
+    let instances = instances?;
+    let mut frames = Vec::new();
+    for model in models {
+        let Some(animation) = model.loaded.animation.as_ref() else {
+            continue;
+        };
+        let Some(playback) = playbacks.get(&model.id) else {
+            continue;
+        };
+        let draws: Vec<AnimationInstance> = instances
+            .instances
+            .iter()
+            .filter(|draw| draw.model_id == model.id)
+            .map(|draw| AnimationInstance {
+                model: draw.model,
+                tint: draw.tint,
+                emissive: draw.emissive,
+            })
+            .collect();
+        if draws.is_empty() {
+            continue;
+        }
+        frames.push(Some(animation.frame_for_instances(
+            playback.clip,
+            playback.time,
+            playback.looping,
+            &draws,
+        )));
+    }
+    merge_skinned_frames(frames)
+}
+
+/// Load a scene from cooked JSON, an OCPK pack, or a raw `.gltf`/`.glb`.
+///
+/// Raw glTF is imported in memory with the same deterministic importer the cook
+/// CLI uses. It is the quick path for previewing a friend's asset; cooking to
+/// OCPK is still recommended for shipping.
 pub fn load_model_scene(path: &Path) -> Result<LoadedModelScene, ModelSceneLoadError> {
     let bytes = std::fs::read(path)
         .map_err(|error| ModelSceneLoadError::Io(format!("{}: {error}", path.display())))?;
-    if bytes.starts_with(b"OCPK") {
+    let is_gltf_extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gltf"));
+    if bytes.starts_with(b"glTF") || is_gltf_extension {
+        load_gltf(path, &bytes)
+    } else if bytes.starts_with(b"OCPK") {
         load_ocpk(path, &bytes)
     } else {
         load_json(path, &bytes)
     }
+}
+
+fn load_gltf(path: &Path, bytes: &[u8]) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    // No texture compression: the runtime uploads RGBA8 and rejects KTX2 with a
+    // clear message, so requesting the optional encoder here would only add a
+    // dependency and a failure mode.
+    let options = oncraft_render_import::ImportOptions::default();
+    let result = oncraft_render_import::import_bytes(bytes, Some(base), &options)
+        .map_err(|error| ModelSceneLoadError::Import(format!("{}: {error}", path.display())))?;
+    let imported = result.scene;
+    let used = used_texture_indices(&imported)?;
+    let mut textures = BTreeMap::new();
+    for index in used {
+        let texture = imported
+            .textures
+            .iter()
+            .find(|texture| texture.index == index)
+            .ok_or_else(|| ModelSceneLoadError::Invalid {
+                what: "material",
+                detail: format!("texture {index} is not present in the scene"),
+            })?;
+        let payload = texture.bytes();
+        if payload.is_empty() {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "texture",
+                detail: format!("texture {index} has no payload after import"),
+            });
+        }
+        textures.insert(index, payload.to_vec());
+    }
+    build_scene(path, imported, SceneSource::Glb, &textures)
 }
 
 fn load_ocpk(path: &Path, bytes: &[u8]) -> Result<LoadedModelScene, ModelSceneLoadError> {

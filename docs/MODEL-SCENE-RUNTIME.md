@@ -10,19 +10,21 @@ document covers the runtime half added on top of it.
 - Loader: `render-client-rs/crates/native/src/model_scene.rs`
 - Animation: `render-client-rs/crates/native/src/model_animation.rs`
 - Material overrides: `render-client-rs/crates/native/src/material_overrides.rs`
-- CLI: `oncraft-native --model-scene <JSON|OCPK>`
-- Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob
+- CLI: `oncraft-native --model-scene <JSON|OCPK|glTF|GLB>`
+- Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob; `skinned-hero.glb` + cooked `skinned-hero.json` (two-joint `wave` clip, committed demo asset)
 - Tests: `cargo test -p oncraft-native -p oncraft-wgpu-renderer`
 
 ## 1. Pipeline
 
 ```text
 glTF/GLB
+  ├─ (preview) imported in memory by the native loader
   └─ oncraft-gltf-import --out scene.json / --ocpk scene.ocpk
        └─ ImportedScene v1 (format=oncraft.gltf, version=1)
             └─ native loader: node TRS hierarchy → world matrices,
                base primitive 0 → ModelMesh, material factors → ModelMaterial,
-               base-colour RGBA8 blob → ModelTexture
+               base-colour RGBA8 blob → ModelTexture,
+               skins/clips → ModelAnimation (GPU skinning path)
                  └─ WgpuRenderer::set_model_scene(ModelScene)
                       ├─ validate on CPU (indices, finite values, size limits)
                       ├─ upload vertex/index buffers, RGBA8 + mip chain,
@@ -30,6 +32,20 @@ glTF/GLB
                       └─ draw every frame inside the existing PBR graph node,
                          sharing the main colour target and depth buffer
 ```
+
+`--model-scene` accepts cooked JSON, an OCPK pack, or a raw `.gltf`/`.glb`.
+Raw glTF is imported in memory with the same deterministic importer the cook CLI
+uses, so a friend's asset can be opened without a cook step:
+
+```bat
+oncraft-native.exe --window --model-scene export\hero.glb --no-audio
+oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\skinned-hero.glb ^
+  --model-clip wave --no-audio
+```
+
+Cooking to OCPK remains the recommended shipping path: in-memory import decodes
+all buffers and textures on every launch, and KTX2 textures are only supported
+by the cooked path.
 
 `set_model_scene` is a one-shot upload. Per frame only the camera/light uniform
 is refreshed; no vertex, index or texture upload happens per frame. Clearing the
@@ -84,17 +100,52 @@ oncraft-native.exe --window --demo ^
   --no-audio
 ```
 
-`--model <id>=<path>` accepts the same JSON and OCPK containers as
-`--model-scene`. Ids are 1–64 portable ASCII characters (`A-Z`, `a-z`, `0-9`,
-`_`, `-`, `.`, `:`), must be unique, and are the values snapshots put in
-`modelId`. Duplicate ids, an empty id/path and a malformed value are rejected
-before any GPU work.
+`--model <id>=<path>` accepts the same containers: cooked JSON, OCPK, or a raw
+`.gltf`/`.glb` imported in memory. Ids are 1–64 portable ASCII characters (`A-Z`,
+`a-z`, `0-9`, `_`, `-`, `.`, `:`), must be unique, and are the values snapshots
+put in `modelId`. Duplicate ids, an empty id/path and a malformed value are
+rejected before any GPU work.
 
 Loading, validation and GPU upload happen once per id when the surface renderer
 is created (`WgpuRenderer::register_model_asset`). Every instance reuses the
 cached meshes, textures and bind groups; the per-tick path rewrites only the
 instance buffer (`WgpuRenderer::set_model_instances`). Clearing the frame with
 `None` removes dynamic draws but keeps the registered assets.
+
+### Animated named models
+
+A registered model with skins and clips is animated in the game scene, not just
+in the `--model-scene` preview:
+
+- Skinned nodes are removed from the static asset registration; their geometry
+  is drawn through `SkinnedFrame` instead, so the bind pose never double-draws
+  behind the animation.
+- Every snapshot instance of that model gets its own model matrix and tint but
+  shares the model's clip clock. All instances of one model are one
+  `SkinnedFrame` with one mesh list, so a crowd does not clone mesh buffers per
+  instance.
+- `[` / `]` switch the clip for every animated named model at once. Space and R
+  stay bound to the live game scene; only `--model-scene` claims them for
+  pause/restart.
+- Non-skinned instances keep the original static `modelInstances` path; the two
+  families share the frame graph and depth buffer.
+- Per-instance clip time is not in the schema yet: all instances of a model play
+  the same clip at the same time.
+
+Startup clip selection uses the same selector in both modes (clip name, 0-based
+index, or `none` for the bind pose):
+
+```bat
+:: Preview one scene on frame 2 of `Walk`.
+oncraft-native.exe --window --model-scene export\hero.glb --model-clip Walk
+
+:: Start every `hero` instance on the bind pose for a T-pose comparison.
+oncraft-native.exe --window --demo --scene scene.json ^
+  --model hero=export\hero.glb --model-clip hero=none --no-audio
+```
+
+A bad target or clip name is a startup error with the available clip list; it
+never silently falls back to clip 0.
 
 The renderer groups instances by `modelId` (`BTreeMap` order) and then by the
 model's own draw order. All instances of one registered model draw are emitted
@@ -113,9 +164,10 @@ The GPU instance buffer is capped at 65,536 instances per frame.
 
 `--model` and `--model-scene` are mutually exclusive on the CLI: the static flag
 renders one bridge-free scene with its own framed camera, while `--model`
-registers assets for a snapshot-driven scene. The renderer methods are
-independent, but mixing world-space static draws and camera-relative dynamic
-draws in one frame is not a supported composition.
+registers assets for a snapshot-driven scene. `--attach` is the supported way to
+put dynamic models next to a bridge-free scene; attachments go through the same
+camera-relative/scene-to-view matrix as the skinned playback. Mixing an arbitrary
+snapshot scene with `--model-scene` remains unsupported.
 
 The committed fixture is
 `render-client-rs/fixtures/model-instances-snapshot-v1.json` (two `ship`
@@ -134,6 +186,8 @@ duplicate ids, unknown ids, non-finite transforms and the headless diagnostics;
 | Textures | Base-colour texture only, RGBA8 blobs, content-addressed; CPU box-filter mip chain |
 | Samplers | Wrap modes (repeat/clamp/mirror) and nearest/linear filters mapped to wgpu |
 | Faces | Back-face culling is disabled because imported assets disagree about winding |
+| Skins/clips | glTF skins become `SkinnedFrame`; the palette is evaluated on the CPU per frame, clips switch with `[`/`]` |
+| Bone attachments | `--attach <bone>=<file>` places a registered model at the posed node matrix, composed with the scene-to-view transform |
 | Depth | Shared frame depth buffer; opaque/mask draws write depth, blend draws depth-test without writing and are sorted far-to-near |
 | Camera | Main renderer camera (`view_proj`), including the floating-origin/custom-frame path |
 | Lighting | One directional light (same `DirectionalLight` as the PBR frame when present) with a simple metallic/roughness response |
@@ -163,7 +217,14 @@ model-scene: path=... source=json nodes=2 mesh_nodes=2 meshes=1 primitives=1
 
 The same flags exit `0` after validation and print mesh/node/draw counts; a
 missing file, bad JSON, missing texture blob, unsupported KTX2 texture or broken
-node graph exits `2` with a readable error.
+node graph exits `2` with a readable error. `--model-clip`, `--attach` and
+`--material-overrides` are validated in headless mode too, so CI can check a
+scene without a GPU:
+
+```bat
+oncraft-native.exe --model-scene export\hero.glb ^
+  --model-clip Walk --attach right-hand=export\raygun.glb --presentation
+```
 
 Window rendering (bridge-free, like `--demo`):
 
@@ -178,15 +239,16 @@ smoke. A hidden run renders one frame synchronously and exits; a visible run is
 an ordinary inspectable window. `--model-camera` accepts `orbit` (default,
 3/4 view) or `front`; `--camera-yaw` and `--camera-distance` still override the
 framing. `--model-scene` cannot be combined with `--demo`, `--race` or
-`--net-input`.
+`--net-input`; `--attach` and `--material-overrides` require `--model-scene`.
 
 The one-command launcher builds the client if needed and skips the Kotlin
 bridge entirely:
 
 ```bat
-play-model.bat render-client-rs\fixtures\model-scene\scene.json
-play-model.bat render-client-rs\fixtures\model-scene\scene.json -SmokeTest
-play-model.bat render-client-rs\fixtures\model-scene\scene.json -DebugUi
+play-model.bat export\hero.glb
+play-model.bat export\hero.glb -Clip Walk -Attach right-hand=export\raygun.glb
+play-model.bat export\hero.glb -SmokeTest
+play-model.bat export\hero.glb -DebugUi
 ```
 
 OCPK packs use the same flag; the loader selects the container by the `OCPK`
@@ -284,11 +346,11 @@ oncraft-native.exe --window --demo ^
 The game owns the mapping from Godot entity id to `modelId`; the renderer only
 resolves registered ids and never loads assets from the snapshot.
 
-## 5. Skeletal animation (`--model-scene`)
+## 5. Skeletal animation (`--model-scene` and `--model`)
 
-The cook-time importer already stores `nodes`, `skins` (joints and inverse bind
-matrices) and `animations` (samplers/channels) in `ImportedScene`. The native
-loader now consumes them instead of drawing a skinned node in bind pose:
+The importer stores `nodes`, `skins` (joints and inverse bind matrices) and
+`animations` (samplers/channels) in `ImportedScene`. The native runtime consumes
+them instead of drawing a skinned node in bind pose:
 
 - `render-client-rs/crates/native/src/model_animation.rs` converts skinned
   primitives to `SkinnedMesh`/`SkinnedDraw`, validates joint indices and
@@ -299,19 +361,23 @@ loader now consumes them instead of drawing a skinned node in bind pose:
   scene with skins but no clips still draws the bind pose.
 - `AnimationPlayback` owns clip selection, time, speed, pause and looping. The
   window advances it with frame delta time and rebuilds the palette each frame.
-- `ModelAnimation::node_world(...)` exposes a named bone's world matrix at the
-  current clip time. This is the future attachment point for equipment and
-  effects; no attachment runtime is wired into gameplay yet.
+- `ModelAnimation::node_world(...)` / `world_matrices(...)` expose named bone
+  matrices at the current clip time.
+- `frame_for_instances(...)` builds one `SkinnedFrame` with one mesh list and a
+  draw per snapshot instance, applying that instance's transform, tint and
+  emissive.
 - Camera framing uses the bind-pose bounds of static draws plus skinned
   geometry, so a fully skinned character is not framed at the origin.
 
-Runtime controls in the model-scene window:
+Startup clip selection (`--model-clip`) and runtime controls use the same
+selectors: an exact clip name wins, otherwise an all-digit value is a 0-based
+index, and `none`/`bind-pose` starts on the bind pose.
 
-| Key | Action |
-|---|---|
-| `[` / `]` | Previous / next clip |
-| `Space` | Pause/resume |
-| `R` | Restart the current clip |
+| Key | `--model-scene` | `--model` (named models) |
+|---|---|---|
+| `[` / `]` | Previous / next clip | Previous / next clip for every animated model |
+| `Space` | Pause/resume | Game action (not captured) |
+| `R` | Restart the current clip | Game action (not captured) |
 
 The native client prints the converted counts and clip list at startup:
 
@@ -319,12 +385,41 @@ The native client prints the converted counts and clip list at startup:
 model-scene: ... animated_draws=1 animated_vertices=1200 animated_triangles=2400 clips=2
   clip 0: name=Idle duration=2.000s
   clip 1: name=Walk duration=1.333s
-animation controls: [ / ] clip, Space pause, R restart
+model-asset: id=hero ... animated_draws=1 clips=2
+  clip 0: name=Idle duration=2.000s
+  clip 1: name=Walk duration=1.333s
+animation controls: [ / ] clip, Space pause, R restart (model-scene)
+animation controls: [ / ] clip (named models switch together)
 ```
 
 Clock-free sampling is deliberate: the caller passes clip time, and the same
 clip/time/scene produces bit-identical palettes. The runtime does not use
 `Instant`, `Random` or hash-order for pose evaluation.
+
+### Bone attachments
+
+`--attach <bone>=<file>` attaches an imported model to a named node of the
+`--model-scene` skeleton. The attached file accepts the same containers as
+`--model` (JSON, OCPK, raw glTF/GLB) and is uploaded once as `attach:N`:
+
+```bat
+oncraft-native.exe --window --model-scene export\hero.glb ^
+  --attach right-hand=export\raygun.glb ^
+  --attach head=export\helmet.ocpk ^
+  --model-clip Walk --no-audio
+```
+
+- The attached model's origin is the bone origin; the model's own node
+  hierarchy composes on top. Equip props that are authored at the grip point.
+- Attachment matrices are `scene_to_view * bone_world`, the same composition
+  the skinned palette uses, so floating-origin/custom-frame views keep props
+  glued to the skeleton.
+- Bone names are resolved at load time. An unknown bone or a duplicate target is
+  a startup error with the available node list.
+- Attachments work on the bind pose too (`--model-clip none`), so equipment can
+  be checked without playing a clip.
+- Attachments are static models in this version; an attached model's own clips
+  are not played. Emissive materials make them usable as simple glowing effects.
 
 Current skinned-path limits:
 
@@ -336,8 +431,8 @@ Current skinned-path limits:
   blending between clips.
 - At most 128 joints per skin and four vertex influences, matching the GPU
   skinning renderer.
-- Animation is available for `--model-scene`; snapshot `modelInstances` remain
-  static (see below).
+- All instances of one named model share a clip clock; per-instance clip/time
+  is not part of `modelInstances` yet.
 
 ## 6. Limits and remaining work
 
@@ -345,8 +440,7 @@ Supported today is deliberately bounded:
 
 - **Clip playback only.** Skinned nodes are converted through
   `ModelAnimation`; there is no blending between clips, no animation state
-  machine, and no per-instance animation for `modelInstances`. Morph-target
-  weights are skipped.
+  machine, and no per-instance clip or time. Morph-target weights are skipped.
 - **No morph targets, Draco or meshopt-compressed glTF.** The importer already
   rejects those at cook time.
 - **LOD 0 only.** `lods[].geometry` is ignored; the runtime always draws the
@@ -367,10 +461,10 @@ Supported today is deliberately bounded:
 - **Camera framing uses the client orbit camera.** It always targets `y = 0`
   and clamps distance to 10–250 world units; very tall or very large scenes need
   matching units or an explicit `--camera-distance`.
-- **Dynamic instances are static meshes too.** `modelInstances` positions the
-  whole imported model per tick, but each instance shares the registered node
-  graph. There is no per-instance animation, skinning, morph target, LOD
-  selection or scene-graph update.
+- **Dynamic instances share one node graph and one clip clock.** `modelInstances`
+  positions each instance independently and skinned models animate, but every
+  instance of a model plays the same clip at the same time. There is no
+  per-instance clip/time, morph target, LOD selection or scene-graph update.
 - **One material per primitive, no per-instance material overrides beyond tint
   and emissive.** Runtime `--material-overrides` patches the static imported
   scene at load time and is not applied per `modelInstances` entry. Normal/
@@ -404,7 +498,13 @@ The loader validates every cross-reference it uses and rejects:
   transforms/vertices/materials;
 - malformed material overrides: wrong format/version, unknown fields, empty
   patches, non-finite values, both `index` and `name`, duplicate targets, and
-  unknown or ambiguous material/object names.
+  unknown or ambiguous material/object names;
+- raw glTF/GLB import failures: unsupported extensions/compression, missing
+  external buffers/images, limit overflows;
+- bad animation selection: `--model-clip` targeting a scene/model without
+  skins, an unknown clip name, or an out-of-range index;
+- bad attachments: `--attach` without skins, duplicate bones, unknown bone
+  names, or a malformed `<bone>=<file>` value.
 
 The renderer independently re-validates the flattened `ModelScene` and checks
 device buffer/texture limits before creating any wgpu object. A bad scene returns

@@ -52,9 +52,16 @@ fn run_with(args: Args) -> i32 {
         return oncraft_native::window::run_cli(&args);
     }
     if let Some(path) = &args.model_scene {
+        let scene_clip = args
+            .clips
+            .iter()
+            .find(|spec| spec.target.is_none())
+            .map(|spec| spec.clip.as_str());
         return run_model_scene_headless(
             path,
             args.material_overrides.as_deref(),
+            scene_clip,
+            &args.attachments,
             args.presentation,
         );
     }
@@ -69,15 +76,29 @@ fn run_with(args: Args) -> i32 {
             };
             for model in &models {
                 println!(
-                    "model-asset: id={} path={} source={} draws={} meshes={} materials={} textures={}",
+                    "model-asset: id={} path={} source={} draws={} meshes={} materials={} textures={} animated_draws={} clips={}",
                     model.id,
                     model.loaded.path.display(),
                     model.loaded.source.as_str(),
                     model.loaded.summary.draws,
                     model.loaded.summary.primitives,
                     model.loaded.summary.materials,
-                    model.loaded.summary.textures
+                    model.loaded.summary.textures,
+                    model.loaded.summary.animated_draws,
+                    model.loaded.summary.animation_clips
                 );
+                if let Some(animation) = &model.loaded.animation {
+                    for (index, clip) in animation.clips().iter().enumerate() {
+                        println!(
+                            "  clip {index}: name={} duration={:.3}s",
+                            clip.name, clip.duration
+                        );
+                    }
+                }
+            }
+            if let Err(error) = print_named_clip_selection(&models, &args.clips) {
+                eprintln!("{error}");
+                return 2;
             }
         }
         return match oncraft_native::read_snapshot(path) {
@@ -212,6 +233,8 @@ fn finish(session: &NativeSession, args: &Args) -> i32 {
 fn run_model_scene_headless(
     path: &std::path::Path,
     overrides_path: Option<&std::path::Path>,
+    clip: Option<&str>,
+    attachments: &[oncraft_native::BoneAttachmentSpec],
     presentation: bool,
 ) -> i32 {
     let mut loaded = match oncraft_native::load_model_scene(path) {
@@ -242,6 +265,30 @@ fn run_model_scene_headless(
                 return 2;
             }
         }
+    }
+    if let Some(selector) = clip {
+        if let Err(error) = print_scene_clip_selection(&loaded, selector) {
+            eprintln!("{error}");
+            return 2;
+        }
+    }
+    let attachments =
+        match oncraft_native::load_bone_attachments(attachments, loaded.animation.as_ref()) {
+            Ok(attachments) => attachments,
+            Err(error) => {
+                eprintln!("{error}");
+                return 2;
+            }
+        };
+    for attachment in &attachments {
+        println!(
+            "attachment: bone={} model={} path={} draws={} meshes={}",
+            attachment.bone,
+            attachment.model.id,
+            attachment.model.loaded.path.display(),
+            attachment.model.loaded.summary.draws,
+            attachment.model.loaded.summary.primitives
+        );
     }
     print_model_scene_summary(&loaded);
     if presentation {
@@ -278,6 +325,92 @@ fn run_model_scene_headless(
 
 fn alpha_mode_name(mode: oncraft_wgpu_renderer::ModelAlphaMode) -> &'static str {
     mode.as_str()
+}
+
+fn print_scene_clip_selection(
+    loaded: &oncraft_native::LoadedModelScene,
+    selector: &str,
+) -> Result<(), String> {
+    let animation = loaded
+        .animation
+        .as_ref()
+        .ok_or_else(|| format!("--model-clip '{selector}': the scene has no skinned animation"))?;
+    let playback =
+        oncraft_native::AnimationPlayback::new(animation, Some(selector)).map_err(|error| {
+            let available: Vec<&str> = animation
+                .clips()
+                .iter()
+                .map(|clip| clip.name.as_str())
+                .collect();
+            format!(
+                "{}; available clips: {}",
+                error,
+                if available.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    available.join(", ")
+                }
+            )
+        })?;
+    match playback.clip.and_then(|index| animation.clips().get(index)) {
+        Some(clip) => println!(
+            "clip-selected: target=model-scene index={} name={} duration={:.3}s",
+            playback.clip.unwrap_or_default(),
+            clip.name,
+            clip.duration
+        ),
+        None => println!("clip-selected: target=model-scene none (bind pose)"),
+    }
+    Ok(())
+}
+
+fn print_named_clip_selection(
+    models: &[oncraft_native::LoadedNamedModel],
+    clips: &[oncraft_native::cli::ClipSpec],
+) -> Result<(), String> {
+    for spec in clips {
+        let Some(target) = spec.target.as_deref() else {
+            continue;
+        };
+        let model = models
+            .iter()
+            .find(|model| model.id == target)
+            .ok_or_else(|| format!("--model-clip: unknown model id '{target}'"))?;
+        let animation = model.loaded.animation.as_ref().ok_or_else(|| {
+            format!(
+                "--model-clip: model '{}' has no skinned animation",
+                model.id
+            )
+        })?;
+        let playback = oncraft_native::AnimationPlayback::new(animation, Some(&spec.clip))
+            .map_err(|error| {
+                let available: Vec<&str> = animation
+                    .clips()
+                    .iter()
+                    .map(|clip| clip.name.as_str())
+                    .collect();
+                format!(
+                    "{}; available clips: {}",
+                    error,
+                    if available.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        available.join(", ")
+                    }
+                )
+            })?;
+        match playback.clip.and_then(|index| animation.clips().get(index)) {
+            Some(clip) => println!(
+                "clip-selected: target={} index={} name={} duration={:.3}s",
+                model.id,
+                playback.clip.unwrap_or_default(),
+                clip.name,
+                clip.duration
+            ),
+            None => println!("clip-selected: target={} none (bind pose)", model.id),
+        }
+    }
+    Ok(())
 }
 
 fn print_model_scene_summary(loaded: &oncraft_native::LoadedModelScene) {

@@ -199,31 +199,40 @@ file. See [DEBUG-UI.md](DEBUG-UI.md) for the panels and event routing and
 
 ## Imported model scenes (`--model-scene`)
 
-A cooked glTF scene can replace the bridge entirely, like `--demo`:
+An imported glTF/GLB scene can replace the bridge entirely, like `--demo`:
 
 ```bat
 render-client-rs\target\release\oncraft-native.exe --window ^
   --model-scene render-client-rs\fixtures\model-scene\scene.json ^
   --model-camera orbit --no-audio
+
+render-client-rs\target\release\oncraft-native.exe --window ^
+  --model-scene render-client-rs\fixtures\model-scene\skinned-hero.glb ^
+  --model-clip wave --no-audio
 ```
 
 - `--model-scene <FILE>` accepts the `ImportedScene` JSON from
-  `oncraft-gltf-import --out` or an OCPK pack from `--ocpk`. Texture blobs
-  resolve next to the JSON or inside the pack.
+  `oncraft-gltf-import --out`, an OCPK pack from `--ocpk`, or a raw `.gltf`/`.glb`
+  imported in memory. Texture blobs resolve next to the JSON or inside the pack.
 - Without `--window` the same flag validates the scene headlessly and prints
-  node/mesh/draw/triangle/texture counts; add `--presentation` for per-draw
-  rows. This path never opens a GPU device.
+  node/mesh/draw/triangle/texture/animation counts; add `--presentation` for
+  per-draw and per-material rows. This path never opens a GPU device.
 - `--model-camera orbit` (default) or `front` selects the initial framing.
   `--camera-yaw` / `--camera-distance` still override it.
+- `--model-clip <name|N|none>` selects the startup clip. In the window `[`/`]`
+  switch clips, Space pauses and R restarts.
+- `--attach <bone>=<file>` attaches a model to a named skeleton node; repeatable.
+  `--material-overrides <file>` patches material factors and alpha modes.
 - `--hidden --connect-seconds <N>` renders one frame synchronously and exits;
   useful for automated GPU smoke runs. Hidden windows are not guaranteed to
   receive compositor redraws on every host, so the synchronous frame is
   deliberate.
 - `--model-scene` conflicts with `--demo`, `--race`, `--net-input` and `--fps`.
 
-The runtime currently draws static geometry, base-colour factors/textures and
-one directional light; skinning, animation, LOD switching and the full material
-graph remain future work. See [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md).
+The runtime draws static geometry, base-colour factors/textures, glTF alpha
+modes and GPU-skinned clips with one directional light. LOD switching and the
+full material graph remain future work. See
+[MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md).
 
 ## Logs
 
