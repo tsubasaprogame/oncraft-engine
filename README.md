@@ -51,7 +51,7 @@ OnCraft — детерминированное игровое ядро и игр
 - Opt-in Hi-Z occlusion для vegetation и PBR: previous-frame depth pyramid, консервативный box-тест, optional camera reprojection, fallback на frustum-only.
 - PBR поддерживает opt-in GPU culling для cube/sphere-батчей (compute compact + indexed-indirect, CPU fallback).
 - GPU skinning, shared CSM для skinned-моделей, skinned depth prepass и motion vectors.
-- Imported glTF/GLB/OCPK-модели: `--model-scene` принимает cooked JSON, OCPK и сырой `.glb`/`.gltf`; dynamic `RenderSnapshot.modelInstances` (`--model id=path`), GPU-кэш по id, группировка по модели, tint/emissive; glTF alpha modes и `--material-overrides`; skins/clips через GPU skinning, `--model-clip` для стартового клипа и `--attach` для оборудования на костях; LOD не поддерживается.
+- Imported glTF/GLB/OCPK-модели: `--model-scene` принимает cooked JSON, OCPK и сырой `.glb`/`.gltf`; dynamic `RenderSnapshot.modelInstances` (`--model id=path`), GPU-кэш по id, группировка по модели, tint/emissive; glTF alpha modes, `KHR_materials_transmission` как alpha-приближение и `--material-overrides`; skins/clips через GPU skinning, `--model-clip` для стартового клипа и `--attach` для оборудования на костях; камера model-scene кадрирует и миллиметровые CAD-детали, и крупные сцены; LOD не поддерживается.
 - Deterministic render report, same-adapter golden frames, scene preview CLI, GPU timings и acceptance scenes.
 - JSON Lines schema v1 и opt-in binary schema v2; additive `RenderSkinnedEntity` в обоих каналах.
 - OCPK asset pack, GPU residency/leases, hot reload и `oncraft-asset-gpu` CLI.

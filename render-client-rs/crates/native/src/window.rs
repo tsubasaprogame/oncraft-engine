@@ -27,9 +27,9 @@ use std::time::{Duration, Instant};
 
 use glam::{Mat4, Vec3};
 use oncraft_client_core::{
-    menu_items, AudioCommand, AudioScene, BackendCapabilities, ContextMenuView, FloatingOrigin,
-    HudMotionState, OrbitCamera, PresentationModel, SnapshotState, ViewDescription, WorldPosition,
-    MAP_TO_WORLD,
+    menu_items, AudioCommand, AudioScene, BackendCapabilities, CameraFrame, ContextMenuView,
+    FloatingOrigin, HudMotionState, OrbitCamera, PresentationModel, SnapshotState, ViewDescription,
+    WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
 };
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
@@ -64,7 +64,7 @@ use crate::input_map::{key_code_name, InputMapCommand, InputMapStore};
 use crate::model_animation::AnimationPlayback;
 use crate::model_scene::{
     animated_instances_frame, attachment_frame, merge_skinned_frames, without_skinned_instances,
-    LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel,
+    LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
 };
 use crate::render_loop::{
     fps_viewmodel_draws, frame_for, model_instance_frame_for, pbr_frame_for,
@@ -412,35 +412,67 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
 /// Встроенная сцена для `--demo`: Земля, станция, луна и корабль игрока.
 const DEMO_SCENE: &str = include_str!("../../../fixtures/demo-scene-v1.json");
 
-/// Frame the orbiting space camera on an imported scene's world bounds.
+/// Orbit camera for a bridge-free imported scene.
 ///
-/// The client camera always targets `y = 0` and clamps its distance to
-/// 10..=250 world units; that is documented as a model-scene limitation. The
-/// fit distance leaves ~35 % margin so the silhouette is not clipped by the
-/// viewport edges.
-fn frame_model_scene_camera(
-    camera: &mut OrbitCamera,
-    loaded: &LoadedModelScene,
-    mode: ModelCameraMode,
-    user_yaw: Option<f32>,
-    user_distance: Option<f32>,
-) {
-    use oncraft_client_core::{
-        BASE_CAMERA_DISTANCE, CAMERA_FOV_Y, MAP_TO_WORLD, MAX_CAMERA_DISTANCE, MIN_CAMERA_DISTANCE,
-    };
-    let center = loaded.bounds.center();
-    camera.focus_x = center[0] / MAP_TO_WORLD;
-    camera.focus_y = -center[2] / MAP_TO_WORLD;
-    let radius = loaded.bounds.radius().max(0.5);
-    let fit_distance = radius / (CAMERA_FOV_Y * 0.5).tan() * 1.35;
-    let distance = user_distance
-        .unwrap_or(fit_distance)
-        .clamp(MIN_CAMERA_DISTANCE, MAX_CAMERA_DISTANCE);
-    camera.set_zoom(BASE_CAMERA_DISTANCE / distance);
-    camera.yaw = user_yaw.unwrap_or(match mode {
-        ModelCameraMode::Orbit => 0.65,
-        ModelCameraMode::Front => 0.0,
-    });
+/// The live space camera clamps its distance to 10..=250 world units, which is
+/// right for ships but hides millimetre-scale CAD parts. This camera keeps an
+/// explicit distance and near/far derived from the scene bounds, and the window
+/// hands it to the renderer as a `CameraFrame`; the space clamp never applies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ModelSceneCamera {
+    target: Vec3,
+    distance: f32,
+    radius: f32,
+}
+
+impl ModelSceneCamera {
+    fn fit(bounds: ModelSceneBounds, user_distance: Option<f32>) -> Self {
+        let radius = bounds.radius().max(1.0e-4);
+        let fit = radius / (CAMERA_FOV_Y * 0.5).tan() * 1.35;
+        let min_distance = (radius * 0.02).max(1.0e-4);
+        let max_distance = (radius * 200.0).max(1.0);
+        let distance = user_distance
+            .filter(|distance| distance.is_finite() && *distance > 0.0)
+            .unwrap_or(fit)
+            .clamp(min_distance, max_distance);
+        Self {
+            target: Vec3::from_array(bounds.center()),
+            distance,
+            radius,
+        }
+    }
+
+    /// Camera-relative frame for the current yaw and window size.
+    fn frame(&self, yaw: f32, width: u32, height: u32) -> Option<CameraFrame> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let direction = Vec3::new(yaw.sin(), 0.7, yaw.cos()).normalize();
+        let eye = self.target + direction * self.distance;
+        let near = (self.radius * 0.01).clamp(1.0e-5, 1.0);
+        let far = (self.distance + self.radius * 8.0).max(near * 10.0);
+        CameraFrame::from_look_at(
+            eye,
+            self.target,
+            CAMERA_FOV_Y,
+            near,
+            far,
+            width as f32,
+            height as f32,
+        )
+        .ok()
+    }
+
+    /// Wheel zoom, clamped by scene size instead of the space camera range.
+    fn zoom(&mut self, lines: f32) {
+        if !lines.is_finite() || lines == 0.0 {
+            return;
+        }
+        let factor = (1.0 - lines * 0.1).clamp(0.1, 10.0);
+        let min_distance = (self.radius * 0.02).max(1.0e-4);
+        let max_distance = (self.radius * 200.0).max(1.0);
+        self.distance = (self.distance * factor).clamp(min_distance, max_distance);
+    }
 }
 
 /// Model matrix for imported scene geometry under the frame's camera.
@@ -618,6 +650,8 @@ struct WindowApp {
     model_playback: Option<AnimationPlayback>,
     /// Clip playback per named skinned model, keyed by `--model` id.
     model_playbacks: BTreeMap<String, AnimationPlayback>,
+    /// Explicit orbit camera for the bridge-free model scene.
+    model_orbit: Option<ModelSceneCamera>,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
     /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
@@ -698,15 +732,16 @@ impl WindowApp {
         if let Some(distance) = options.camera_distance {
             camera.set_zoom(oncraft_client_core::BASE_CAMERA_DISTANCE / distance);
         }
-        if let Some(loaded) = &options.model_scene {
-            frame_model_scene_camera(
-                &mut camera,
-                loaded,
-                options.model_camera,
-                options.camera_yaw,
-                options.camera_distance,
-            );
-        }
+        let model_orbit = options.model_scene.as_ref().map(|loaded| {
+            let orbit = ModelSceneCamera::fit(loaded.bounds, options.camera_distance);
+            camera.focus_x = orbit.target.x / MAP_TO_WORLD;
+            camera.focus_y = -orbit.target.z / MAP_TO_WORLD;
+            camera.yaw = options.camera_yaw.unwrap_or(match options.model_camera {
+                ModelCameraMode::Orbit => 0.65,
+                ModelCameraMode::Front => 0.0,
+            });
+            orbit
+        });
         let protocol = options.protocol;
         let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
             Ok(atlas) => Some(atlas),
@@ -754,6 +789,7 @@ impl WindowApp {
             camera,
             model_playback,
             model_playbacks,
+            model_orbit,
             input: {
                 let mut input = InputState::default();
                 // Диагностика и захваты: открыть экран корабля при старте.
@@ -1428,7 +1464,11 @@ impl WindowApp {
         if lines == 0.0 {
             return;
         }
-        self.camera.set_zoom(self.camera.zoom * (1.0 - lines * 0.1));
+        if let Some(orbit) = self.model_orbit.as_mut() {
+            orbit.zoom(lines);
+        } else {
+            self.camera.set_zoom(self.camera.zoom * (1.0 - lines * 0.1));
+        }
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -1542,6 +1582,11 @@ impl WindowApp {
         if let Some(frame) = chase {
             view = view.with_camera_frame(frame);
         }
+        if let Some(orbit) = &self.model_orbit {
+            if let Some(frame) = orbit.frame(self.camera.yaw, self.size[0], self.size[1]) {
+                view = view.with_camera_frame(frame);
+            }
+        }
         let mut pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
         if self.options.fps {
             if let (Some(pbr), Some(frame)) = (pbr.as_mut(), chase) {
@@ -1600,7 +1645,6 @@ impl WindowApp {
                     playback.clip,
                     playback.time,
                     playback.looping,
-                    scene_to_view,
                     &self.options.attachments,
                 )
             }
@@ -2412,5 +2456,91 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/command-v1.json");
         assert!(load_demo_state(Some(&command)).is_err());
         assert!(load_demo_state(Some(std::path::Path::new("missing-scene.json"))).is_err());
+    }
+
+    #[test]
+    fn model_scene_camera_frames_millimetre_parts() {
+        let bounds = ModelSceneBounds {
+            min: [-0.02, -0.002, -0.01],
+            max: [0.02, 0.002, 0.01],
+        };
+        let camera = ModelSceneCamera::fit(bounds, None);
+        assert!(
+            camera.distance > 0.0 && camera.distance < 0.1,
+            "distance {}",
+            camera.distance
+        );
+        let frame = camera.frame(0.65, 1280, 720).expect("frame");
+        assert!(
+            frame.near > 0.0 && frame.near < 1.0e-3,
+            "near {}",
+            frame.near
+        );
+        assert!(frame.far > frame.near);
+        assert!((frame.eye.distance(camera.target) - camera.distance).abs() < 1e-4);
+        let clip = frame.view_proj * frame.render_point(camera.target).extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        assert!(
+            ndc.x.abs() < 1e-4 && ndc.y.abs() < 1e-4,
+            "target should be centred: {ndc:?}"
+        );
+        // Skinned draws use the camera-relative scene matrix; the model-scene
+        // renderer applies the same `-eye` translation to world-space draws.
+        let view =
+            ViewDescription::new(OrbitCamera::default().view(), 1280, 720).with_camera_frame(frame);
+        let model = imported_scene_model_matrix(&view);
+        assert!(
+            (model.w_axis.truncate() + frame.eye).length() < 1e-4,
+            "scene translation must match -eye"
+        );
+    }
+
+    #[test]
+    fn model_scene_camera_accepts_large_scenes_and_explicit_distance() {
+        let large = ModelSceneBounds {
+            min: [-5000.0, -100.0, -5000.0],
+            max: [5000.0, 100.0, 5000.0],
+        };
+        let camera = ModelSceneCamera::fit(large, None);
+        assert!(camera.distance > 10_000.0);
+        let frame = camera.frame(0.0, 800, 600).expect("frame");
+        assert!(frame.far > camera.distance);
+
+        let bounds = ModelSceneBounds {
+            min: [0.0, 1.0, 0.0],
+            max: [2.0, 5.0, 2.0],
+        };
+        let camera = ModelSceneCamera::fit(bounds, Some(0.5));
+        assert!((camera.distance - 0.5).abs() < 1e-6);
+        assert!(
+            (camera.target.y - 3.0).abs() < 1e-6,
+            "target uses the bounds centre"
+        );
+    }
+
+    #[test]
+    fn model_scene_camera_zoom_uses_scene_relative_limits() {
+        let bounds = ModelSceneBounds {
+            min: [-1.0, -1.0, -1.0],
+            max: [1.0, 1.0, 1.0],
+        };
+        let mut camera = ModelSceneCamera::fit(bounds, None);
+        for _ in 0..20 {
+            camera.zoom(1000.0);
+        }
+        assert!(
+            (camera.distance - camera.radius * 0.02).abs() < 1e-6,
+            "min distance {}",
+            camera.distance
+        );
+        for _ in 0..20 {
+            camera.zoom(-1000.0);
+        }
+        assert!(
+            (camera.distance - camera.radius * 200.0).abs() < 1e-3,
+            "max distance {}",
+            camera.distance
+        );
+        assert!(camera.distance.is_finite() && camera.distance > 0.0);
     }
 }

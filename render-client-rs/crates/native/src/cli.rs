@@ -337,7 +337,8 @@ Window (winit + wgpu):
   --screenshot <FILE>      render one frame offscreen to PNG (no window); use
                            with --scene/--demo and optional camera flags
   --camera-yaw <RAD>       initial camera yaw in radians
-  --camera-distance <N>    initial camera distance (30 = zoom 1)
+  --camera-distance <N>    initial camera distance in world units (live space: 30 = zoom 1;
+                           model-scene fits the scene unless this is set)
   --hidden                 do not show the demo window
   --debug-ui               open the opt-in egui inspector (F1 toggles; needs --window)
   --input-map <FILE>       action/binding JSON; default config/input-map.json when present

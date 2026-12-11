@@ -35,7 +35,7 @@ contains no `unsafe` blocks.
 | `TEXCOORD_0..3` | Preserved; sets must be contiguous from 0 |
 | `COLOR_0..1` | Preserved as RGBA f32 |
 | `JOINTS_0` / `WEIGHTS_0` | Preserved as `[u16; 4]` / `[f32; 4]` |
-| Materials | Base color, metallic/roughness, emissive, alpha mode/cutoff, double-sided |
+| Materials | Base color, metallic/roughness, emissive, alpha mode/cutoff, double-sided, `KHR_materials_transmission` → alpha blend approximation |
 | PBR texture slots | Base color, metallic/roughness, normal, occlusion, emissive |
 | Samplers | Mag/min filter and wrap modes |
 | Skins | Joint node indices, skeleton root, inverse bind matrices |
@@ -266,7 +266,14 @@ Supported extension names:
 
 - `KHR_lights_punctual`
 - `KHR_materials_emissive_strength`
+- `KHR_materials_transmission`
 - `KHR_texture_basisu`
+
+`KHR_materials_transmission` is approximated with source-over alpha: a
+material that is already `BLEND` keeps its authored alpha, while an `OPAQUE`
+material with `transmissionFactor > 0` becomes `BLEND` with
+`alpha = 1 - transmissionFactor`. The transmission texture and refraction are
+not simulated; the renderer has no transmission pass.
 
 Any other extension in `extensionsUsed` or `extensionsRequired` is rejected.
 This includes `KHR_draco_mesh_compression` and `EXT_meshopt_compression`: the

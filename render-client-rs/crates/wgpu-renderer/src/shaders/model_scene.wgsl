@@ -9,6 +9,10 @@ struct Frame {
     light_direction: vec4<f32>,
     light_color: vec4<f32>,
     ambient: vec4<f32>,
+    // World-space translation applied to every imported draw. The renderer
+    // sets `-eye` for a camera-relative `CameraFrame`; the scene stays
+    // authored in world space.
+    scene_translation: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -51,11 +55,15 @@ fn vs_main(input: VsIn) -> VsOut {
         input.normal_2.xyz,
     );
     let world = model * vec4<f32>(input.position, 1.0);
+    let translated = vec4<f32>(
+        world.xyz + frame.scene_translation.xyz,
+        world.w,
+    );
     var out: VsOut;
-    out.clip = frame.view_proj * world;
+    out.clip = frame.view_proj * translated;
     out.normal = normal_matrix * input.normal;
     out.uv = input.uv;
-    out.world = world.xyz;
+    out.world = translated.xyz;
     out.base_color = input.base_color;
     out.emissive_flags = input.emissive_flags;
     out.params = input.params;

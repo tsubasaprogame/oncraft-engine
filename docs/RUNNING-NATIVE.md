@@ -218,11 +218,15 @@ render-client-rs\target\release\oncraft-native.exe --window ^
   node/mesh/draw/triangle/texture/animation counts; add `--presentation` for
   per-draw and per-material rows. This path never opens a GPU device.
 - `--model-camera orbit` (default) or `front` selects the initial framing.
-  `--camera-yaw` / `--camera-distance` still override it.
+  `--camera-yaw` / `--camera-distance` still override it. The model-scene camera
+  fits the scene bounds and is not limited by the live space camera's 10–250
+  distance range, so millimetre CAD parts and large scenes both frame correctly.
 - `--model-clip <name|N|none>` selects the startup clip. In the window `[`/`]`
   switch clips, Space pauses and R restarts.
 - `--attach <bone>=<file>` attaches a model to a named skeleton node; repeatable.
   `--material-overrides <file>` patches material factors and alpha modes.
+- glTF `OPAQUE`/`MASK`/`BLEND` are supported; `KHR_materials_transmission` is
+  approximated with alpha blending (no refraction pass).
 - `--hidden --connect-seconds <N>` renders one frame synchronously and exits;
   useful for automated GPU smoke runs. Hidden windows are not guaranteed to
   receive compositor redraws on every host, so the synchronous frame is

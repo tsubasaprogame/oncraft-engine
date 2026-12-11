@@ -130,6 +130,8 @@ play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb ^
   `--model id=path`; `--model-scene` принимает JSON, OCPK и raw `.glb`/`.gltf`;
 - imported skinning/clips работают через GPU skinning (`--model-clip`,
   `--attach`), но нет blending/state machine и разного клипа на инстанс;
+- glTF alpha modes, `KHR_materials_transmission` (alpha-приближение) и
+  `--material-overrides` работают; камера model-scene кадрирует mm CAD-детали;
 - полный PBR material graph, normal/metallic/roughness-текстуры в model-scene — нет;
 - `Sprite2D`/`TileMap` — нет render-канала, использовать Compose Canvas или
   отложить;

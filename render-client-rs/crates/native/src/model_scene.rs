@@ -409,16 +409,15 @@ pub fn load_bone_attachments(
 
 /// Per-frame attachment instances in the model-scene window.
 ///
-/// `scene_to_view` is the same matrix the skinned playback uses, so attached
-/// equipment follows the bone through the floating-origin/custom-frame path.
-/// One attachment becomes one dynamic model instance; the renderer resolves
-/// the `attach:N` id against the assets registered at startup.
+/// The returned matrices are world-space bone transforms. The model-scene
+/// renderer applies the active camera's scene translation itself, so the same
+/// instances work with both a world-space orbit view and a camera-relative
+/// custom frame.
 pub fn attachment_frame(
     animation: &ModelAnimation,
     clip: Option<usize>,
     time: f32,
     looping: bool,
-    scene_to_view: glam::Mat4,
     attachments: &[LoadedBoneAttachment],
 ) -> Option<ModelInstanceFrame> {
     if attachments.is_empty() {
@@ -433,7 +432,7 @@ pub fn attachment_frame(
         instances.push(ModelInstanceDraw::new(
             format!("{}:{}", attachment.model.id, attachment.bone),
             attachment.model.id.clone(),
-            scene_to_view * *world,
+            *world,
         ));
     }
     (!instances.is_empty()).then(|| ModelInstanceFrame::with_instances(instances))

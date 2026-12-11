@@ -22,6 +22,19 @@ fn pretty(scene: &ImportedScene) -> Vec<u8> {
 }
 
 #[test]
+fn transmission_material_becomes_alpha_blend() {
+    let scene = import(&support::transmission_glb(), &options());
+    assert_eq!(
+        vec!["KHR_materials_transmission".to_string()],
+        scene.source.extensions_used
+    );
+    let material = &scene.materials[0];
+    assert_eq!(material.name.as_deref(), Some("glass"));
+    assert_eq!(AlphaMode::Blend, material.alpha_mode);
+    assert!((material.base_color_factor[3] - 0.4).abs() < 1e-6);
+}
+
+#[test]
 fn imports_minimal_triangle_glb() {
     let scene = import(&support::minimal_glb(), &options());
     assert_eq!(scene.format, "oncraft.gltf");

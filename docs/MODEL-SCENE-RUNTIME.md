@@ -165,9 +165,9 @@ The GPU instance buffer is capped at 65,536 instances per frame.
 `--model` and `--model-scene` are mutually exclusive on the CLI: the static flag
 renders one bridge-free scene with its own framed camera, while `--model`
 registers assets for a snapshot-driven scene. `--attach` is the supported way to
-put dynamic models next to a bridge-free scene; attachments go through the same
-camera-relative/scene-to-view matrix as the skinned playback. Mixing an arbitrary
-snapshot scene with `--model-scene` remains unsupported.
+put dynamic models next to a bridge-free scene; the renderer applies the same
+scene translation to attachments and static imported geometry. Mixing an
+arbitrary snapshot scene with `--model-scene` remains unsupported.
 
 The committed fixture is
 `render-client-rs/fixtures/model-instances-snapshot-v1.json` (two `ship`
@@ -182,12 +182,12 @@ duplicate ids, unknown ids, non-finite transforms and the headless diagnostics;
 |---|---|
 | Node hierarchy | TRS (`translation`, `rotation` quaternion, `scale`) composed as `parent_world * local`; cycles and missing parents fail with a clear error |
 | Meshes/primitives | Base geometry only (`geometry`), one draw per `node × primitive`; shared meshes are uploaded once |
-| Materials | Base-colour factor, metallic/roughness factors, emissive factor × strength, glTF alpha mode (opaque/mask/blend) and mask cutoff |
+| Materials | Base-colour factor, metallic/roughness factors, emissive factor × strength, glTF alpha mode (opaque/mask/blend), mask cutoff and a `KHR_materials_transmission` alpha approximation |
 | Textures | Base-colour texture only, RGBA8 blobs, content-addressed; CPU box-filter mip chain |
 | Samplers | Wrap modes (repeat/clamp/mirror) and nearest/linear filters mapped to wgpu |
 | Faces | Back-face culling is disabled because imported assets disagree about winding |
 | Skins/clips | glTF skins become `SkinnedFrame`; the palette is evaluated on the CPU per frame, clips switch with `[`/`]` |
-| Bone attachments | `--attach <bone>=<file>` places a registered model at the posed node matrix, composed with the scene-to-view transform |
+| Bone attachments | `--attach <bone>=<file>` places a registered model at the posed node matrix; the renderer applies the camera's scene translation |
 | Depth | Shared frame depth buffer; opaque/mask draws write depth, blend draws depth-test without writing and are sorted far-to-near |
 | Camera | Main renderer camera (`view_proj`), including the floating-origin/custom-frame path |
 | Lighting | One directional light (same `DirectionalLight` as the PBR frame when present) with a simple metallic/roughness response |
@@ -238,8 +238,11 @@ Use `--connect-seconds <N>` for a bounded run, and `--hidden` for an automated
 smoke. A hidden run renders one frame synchronously and exits; a visible run is
 an ordinary inspectable window. `--model-camera` accepts `orbit` (default,
 3/4 view) or `front`; `--camera-yaw` and `--camera-distance` still override the
-framing. `--model-scene` cannot be combined with `--demo`, `--race` or
-`--net-input`; `--attach` and `--material-overrides` require `--model-scene`.
+framing. Unlike the live space camera, the model-scene camera fits the scene
+bounds and does not clamp its distance to 10–250 units, so a 4 cm CAD part and a
+kilometre-scale station both frame correctly. `--model-scene` cannot be combined
+with `--demo`, `--race` or `--net-input`; `--attach` and
+`--material-overrides` require `--model-scene`.
 
 The one-command launcher builds the client if needed and skips the Kotlin
 bridge entirely:
@@ -307,6 +310,12 @@ blending. Blend draws use a separate pipeline without depth writes and are
 ordered far-to-near against the current camera; opaque and masked draws keep
 writing depth. The opaque/mask fragment path writes alpha `1.0` so the colour
 target never inherits a stray source alpha.
+
+`KHR_materials_transmission` is accepted and approximated with the same alpha
+path: an already-`BLEND` material keeps its authored alpha, while an `OPAQUE`
+material with a positive transmission factor becomes `BLEND` with
+`alpha = 1 - transmissionFactor`. There is no refraction pass and the
+transmission texture is not sampled.
 
 ### Godot port example
 
@@ -411,9 +420,10 @@ oncraft-native.exe --window --model-scene export\hero.glb ^
 
 - The attached model's origin is the bone origin; the model's own node
   hierarchy composes on top. Equip props that are authored at the grip point.
-- Attachment matrices are `scene_to_view * bone_world`, the same composition
-  the skinned palette uses, so floating-origin/custom-frame views keep props
-  glued to the skeleton.
+- Attachment instances are emitted as world-space bone matrices. The
+  model-scene renderer applies the active camera's scene translation itself, so
+  props stay glued to the skeleton with both the world-space orbit camera and a
+  camera-relative custom frame.
 - Bone names are resolved at load time. An unknown bone or a duplicate target is
   a startup error with the available node list.
 - Attachments work on the bind pose too (`--model-clip none`), so equipment can
@@ -458,9 +468,12 @@ Supported today is deliberately bounded:
   sampler.
 - **No CSM shadows from imported meshes yet.** They receive the existing
   directional light but do not cast into the shared cascade map.
-- **Camera framing uses the client orbit camera.** It always targets `y = 0`
-  and clamps distance to 10–250 world units; very tall or very large scenes need
-  matching units or an explicit `--camera-distance`.
+- **Model-scene camera is bounds-derived.** The bridge-free viewer uses an
+  explicit camera frame: distance is fitted to the scene radius, near/far scale
+  with it, and the live space camera's 10–250 clamp does not apply. Millimetre
+  CAD parts and multi-kilometre scenes both frame correctly; `--camera-distance`
+  overrides the fit. The camera is still perspective and orbits around the
+  bounds centre (no orthographic mode).
 - **Dynamic instances share one node graph and one clip clock.** `modelInstances`
   positions each instance independently and skinned models animate, but every
   instance of a model plays the same clip at the same time. There is no

@@ -2824,11 +2824,22 @@ impl WgpuRenderer {
             self.pbr.clear();
         }
         // The static imported scene reuses the main camera, depth and one
-        // directional light. An empty scene is a no-op, so the legacy frame is
-        // untouched when no model was uploaded.
+        // directional light. A camera-relative custom frame needs the world
+        // authored scene translated by `-eye`; the model-scene uniform does
+        // that for both static and dynamic imported draws.
         let model_light = pbr.map(|frame| frame.light).unwrap_or_default();
-        self.model_scene
-            .prepare(&self.queue, render_view_proj, camera_eye, &model_light);
+        let scene_translation = if self.model_scene.is_active() {
+            custom_frame.map_or(Vec3::ZERO, |frame| -frame.eye)
+        } else {
+            Vec3::ZERO
+        };
+        self.model_scene.prepare(
+            &self.queue,
+            render_view_proj,
+            camera_eye,
+            &model_light,
+            scene_translation,
+        );
         // Per-cascade PBR caster selection is a shared-CSM-only step. The
         // default PBR shadow path keeps drawing its full batches, so nothing
         // changes when no shared CSM is active.

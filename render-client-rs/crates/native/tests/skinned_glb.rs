@@ -138,28 +138,14 @@ fn bone_attachment_follows_the_posed_node() {
     assert_eq!("attach:0", attachments[0].model.id);
     assert_eq!(node, attachments[0].node);
 
-    let start = attachment_frame(animation, Some(0), 0.0, false, Mat4::IDENTITY, &attachments)
-        .expect("instances");
-    let end = attachment_frame(animation, Some(0), 1.0, false, Mat4::IDENTITY, &attachments)
-        .expect("instances");
+    let start = attachment_frame(animation, Some(0), 0.0, false, &attachments).expect("instances");
+    let end = attachment_frame(animation, Some(0), 1.0, false, &attachments).expect("instances");
     assert_eq!(1, start.instances.len());
     assert_eq!("attach:0:hand", start.instances[0].id);
     assert!((start.instances[0].model.w_axis.y - 0.0).abs() < 1e-5);
     assert!((end.instances[0].model.w_axis.y - 0.5).abs() < 1e-5);
-
-    // Scene-to-view is composed, so a floating-origin/custom-frame view keeps
-    // the attachment glued to the bone.
-    let shifted = attachment_frame(
-        animation,
-        Some(0),
-        1.0,
-        false,
-        Mat4::from_translation(glam::Vec3::new(10.0, 0.0, 0.0)),
-        &attachments,
-    )
-    .expect("instances");
-    assert!((shifted.instances[0].model.w_axis.x - 10.0).abs() < 1e-5);
-    assert!((shifted.instances[0].model.w_axis.y - 0.5).abs() < 1e-5);
+    // Attachment instances stay world-space; the model-scene renderer applies
+    // the active camera's scene translation.
 
     let unknown = load_bone_attachments(
         &[BoneAttachmentSpec {
@@ -389,7 +375,7 @@ fn bind_pose_attachment_without_clips_is_supported() {
             loaded: loaded.clone(),
         },
     };
-    let frame = attachment_frame(animation, None, 0.0, false, Mat4::IDENTITY, &[attachment])
-        .expect("bind-pose attachment");
+    let frame =
+        attachment_frame(animation, None, 0.0, false, &[attachment]).expect("bind-pose attachment");
     assert!((frame.instances[0].model.w_axis.y - 0.0).abs() < 1e-5);
 }

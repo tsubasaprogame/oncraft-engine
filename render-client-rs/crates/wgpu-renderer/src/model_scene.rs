@@ -664,10 +664,14 @@ struct ModelFrameUniform {
     light_direction: [f32; 4],
     light_color: [f32; 4],
     ambient: [f32; 4],
+    /// World-space translation applied to every model-scene draw. The renderer
+    /// sets `-eye` when the view uses a camera-relative `CameraFrame`; the
+    /// imported scene itself stays authored in world space.
+    scene_translation: [f32; 4],
 }
 
 impl ModelFrameUniform {
-    fn new(view_proj: Mat4, eye: Vec3, light: &DirectionalLight) -> Self {
+    fn new(view_proj: Mat4, eye: Vec3, light: &DirectionalLight, scene_translation: Vec3) -> Self {
         let direction = light.unit_direction();
         let intensity = light.intensity.max(0.0);
         Self {
@@ -684,6 +688,12 @@ impl ModelFrameUniform {
                 light.ambient[0].max(0.0),
                 light.ambient[1].max(0.0),
                 light.ambient[2].max(0.0),
+                0.0,
+            ],
+            scene_translation: [
+                scene_translation.x,
+                scene_translation.y,
+                scene_translation.z,
                 0.0,
             ],
         }
@@ -852,6 +862,11 @@ pub(crate) struct ModelSceneRenderer {
     draw_count: u32,
     triangle_count: u64,
     stats: ModelSceneStats,
+    /// A `--model-scene` asset is loaded (even if fully skinned and it has no
+    /// static draws). Distinguishes the bridge-free scene path from snapshot
+    /// `modelInstances`, which share the same draw renderer but keep their
+    /// already camera-relative matrices.
+    scene_active: bool,
     registered: BTreeMap<String, RegisteredModel>,
     dynamic_instances: wgpu::Buffer,
     dynamic_capacity: usize,
@@ -1007,6 +1022,7 @@ impl ModelSceneRenderer {
             draw_count: 0,
             triangle_count: 0,
             stats: ModelSceneStats::default(),
+            scene_active: false,
             registered: BTreeMap::new(),
             dynamic_instances,
             dynamic_capacity: 1,
@@ -1047,10 +1063,17 @@ impl ModelSceneRenderer {
         self.draw_count = 0;
         self.triangle_count = 0;
         self.stats = ModelSceneStats::default();
+        self.scene_active = false;
         self.dynamic_draws.clear();
         self.dynamic_blend_order.clear();
         self.dynamic_instance_count = 0;
         self.dynamic_stats = ModelInstanceStats::default();
+    }
+
+    /// `true` once a `--model-scene` asset was accepted, including fully
+    /// skinned scenes with no static draws.
+    pub(crate) fn is_active(&self) -> bool {
+        self.scene_active
     }
 
     /// Drop every registered model and all dynamic instance state, leaving the
@@ -1285,6 +1308,7 @@ impl ModelSceneRenderer {
             return Ok(ModelSceneStats::default());
         };
         scene.validate()?;
+        self.scene_active = true;
         let stats = scene.stats();
         if stats.draws == 0 {
             return Ok(stats);
@@ -1461,11 +1485,12 @@ impl ModelSceneRenderer {
         view_proj: Mat4,
         eye: Vec3,
         light: &DirectionalLight,
+        scene_translation: Vec3,
     ) {
         if self.draws.is_empty() && self.dynamic_draws.is_empty() {
             return;
         }
-        let uniform = ModelFrameUniform::new(view_proj, eye, light);
+        let uniform = ModelFrameUniform::new(view_proj, eye, light, scene_translation);
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
 
         self.blend_order = sorted_blend_order(
@@ -1891,6 +1916,18 @@ mod tests {
                     [2]
             );
         }
+    }
+
+    #[test]
+    fn frame_uniform_carries_scene_translation() {
+        let uniform = ModelFrameUniform::new(
+            Mat4::IDENTITY,
+            Vec3::ZERO,
+            &DirectionalLight::default(),
+            Vec3::new(-1.0, -2.0, -3.0),
+        );
+        assert_eq!([-1.0, -2.0, -3.0, 0.0], uniform.scene_translation);
+        assert_eq!(0, std::mem::size_of::<ModelFrameUniform>() % 16);
     }
 
     #[test]
