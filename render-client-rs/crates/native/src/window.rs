@@ -32,9 +32,9 @@ use oncraft_client_core::{
     WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
 };
 use oncraft_wgpu_renderer::{
-    backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
-    GlyphAtlas, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayTarget, RenderError,
-    RendererOptions, WgpuRenderer,
+    backend_name, build_overlay, build_selection_overlay, hit_test, is_surface_recoverable,
+    AdapterChoice, BackendSelection, GlyphAtlas, ModelInstanceFrame, NativeBackend, OverlayAction,
+    OverlayTarget, RenderError, RendererOptions, SelectionView, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -66,9 +66,10 @@ use crate::model_scene::{
     animated_instances_frame, attachment_frame, merge_skinned_frames, without_skinned_instances,
     LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
 };
+use crate::pick::{closest, screen_ray, Aabb, Ray};
 use crate::render_loop::{
-    fps_viewmodel_draws, frame_for, model_instance_frame_for, pbr_frame_for,
-    scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
+    fps_viewmodel_draws, frame_for, model_instance_frame_for, model_instance_world_model,
+    pbr_frame_for, scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
 };
 
 /// Пауза перед повторным подключением.
@@ -475,6 +476,44 @@ impl ModelSceneCamera {
     }
 }
 
+/// One selected object. Scene draws are static and indexed by `scene.draws`;
+/// model instances are looked up again each frame because they can move.
+#[derive(Debug, Clone, PartialEq)]
+enum Selection {
+    SceneDraw { index: usize },
+    ModelInstance { id: String, model_id: String },
+}
+
+/// Pickable static draw with a world-space AABB.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScenePickDraw {
+    index: usize,
+    aabb: Aabb,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct ScenePickIndex {
+    draws: Vec<ScenePickDraw>,
+}
+
+impl ScenePickIndex {
+    fn from_loaded(loaded: &LoadedModelScene) -> Self {
+        let draws = loaded
+            .scene
+            .draws
+            .iter()
+            .enumerate()
+            .filter_map(|(index, draw)| {
+                let mesh = loaded.scene.meshes.get(draw.mesh)?;
+                let (min, max) = mesh.bounds();
+                let aabb = Aabb::from_bounds(min, max)?.transformed(draw.model);
+                Some(ScenePickDraw { index, aabb })
+            })
+            .collect();
+        Self { draws }
+    }
+}
+
 /// Model matrix for imported scene geometry under the frame's camera.
 ///
 /// Imported geometry is authored in scene/world space at the origin. A
@@ -652,6 +691,11 @@ struct WindowApp {
     model_playbacks: BTreeMap<String, AnimationPlayback>,
     /// Explicit orbit camera for the bridge-free model scene.
     model_orbit: Option<ModelSceneCamera>,
+    /// Last rendered view, reused by picking so a click and the image agree.
+    last_view: Option<ViewDescription>,
+    /// Current 3D selection and its static pick index.
+    selection: Option<Selection>,
+    scene_pick: Option<ScenePickIndex>,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
     /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
@@ -698,6 +742,219 @@ struct WindowApp {
     debug_frame_clock: Option<Instant>,
 }
 
+/// Camera matrix and eye used for screen-ray construction and marker projection.
+///
+/// `CameraFrame::view_proj` is camera-relative, so the eye is added back when
+/// the ray leaves the near plane. The legacy `CameraView` matrix is already
+/// world-space, so its eye offset is zero.
+fn pick_matrix(view: &ViewDescription) -> (Mat4, Vec3) {
+    match view.custom_frame {
+        Some(frame) => (frame.view_proj, frame.eye),
+        None => (view.current.view_projection(), Vec3::ZERO),
+    }
+}
+
+fn mouse_button_name(button: MouseButton) -> Option<&'static str> {
+    match button {
+        MouseButton::Left => Some("Left"),
+        MouseButton::Right => Some("Right"),
+        MouseButton::Middle => Some("Middle"),
+        MouseButton::Back => Some("Back"),
+        MouseButton::Forward => Some("Forward"),
+        MouseButton::Other(_) => None,
+    }
+}
+
+impl WindowApp {
+    fn request_redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    fn cursor_ray(&self) -> Option<Ray> {
+        let view = self.last_view.as_ref()?;
+        let (view_proj, eye) = pick_matrix(view);
+        screen_ray(
+            view_proj,
+            eye,
+            self.cursor.0,
+            self.cursor.1,
+            self.size[0] as f32,
+            self.size[1] as f32,
+        )
+    }
+
+    /// Build the selection panel and its projected marker for the current view.
+    fn selection_view(&self, view: &ViewDescription) -> Option<SelectionView> {
+        let selection = self.selection.as_ref()?;
+        let (view_proj, eye) = pick_matrix(view);
+        let width = self.size[0].max(1) as f32;
+        let height = self.size[1].max(1) as f32;
+        match selection {
+            Selection::SceneDraw { index } => {
+                let loaded = self.options.model_scene.as_ref()?;
+                let draw = loaded.scene.draws.get(*index)?;
+                let mesh = loaded.scene.meshes.get(draw.mesh)?;
+                let material = loaded.scene.materials.get(draw.material)?;
+                let (min, max) = mesh.bounds();
+                let aabb = Aabb::from_bounds(min, max)?.transformed(draw.model);
+                let name = loaded
+                    .draw_names
+                    .get(*index)
+                    .and_then(|name| name.as_deref())
+                    .unwrap_or("imported draw");
+                let material_name = loaded
+                    .material_names
+                    .get(draw.material)
+                    .and_then(|name| name.as_deref())
+                    .unwrap_or("default");
+                let mut lines = vec![
+                    format!("mesh {} · {} tris", draw.mesh, mesh.triangle_count()),
+                    format!(
+                        "material {} · {material_name} · alpha {}",
+                        draw.material,
+                        material.alpha_mode.as_str()
+                    ),
+                ];
+                if loaded.skinned_draws.contains(index) {
+                    lines.push("skinned · bind-pose bounds".to_string());
+                }
+                if let (Some(animation), Some(playback)) =
+                    (loaded.animation.as_ref(), self.model_playback.as_ref())
+                {
+                    let clip = playback
+                        .clip
+                        .and_then(|clip| animation.clips().get(clip))
+                        .map(|clip| clip.name.as_str())
+                        .unwrap_or("bind-pose");
+                    lines.push(format!("clip {clip} · {:.2}s", playback.time));
+                }
+                Some(SelectionView {
+                    title: name.to_string(),
+                    lines,
+                    marker: aabb.screen_rect(view_proj, eye, width, height),
+                })
+            }
+            Selection::ModelInstance { id, model_id } => {
+                let state = self.live_state()?;
+                let instance = state
+                    .snapshot
+                    .model_instances
+                    .iter()
+                    .find(|instance| &instance.id == id)?;
+                let model = self
+                    .options
+                    .models
+                    .iter()
+                    .find(|model| &model.id == model_id)?;
+                let world = model_instance_world_model(instance, view.render_origin)?;
+                let aabb = Aabb::from_bounds(model.loaded.bounds.min, model.loaded.bounds.max)?
+                    .transformed(world);
+                Some(SelectionView {
+                    title: id.clone(),
+                    lines: vec![
+                        format!("model {model_id}"),
+                        format!(
+                            "position ({:.2}, {:.2}, {:.2})",
+                            instance.position.x, instance.position.y, instance.position.z
+                        ),
+                        format!(
+                            "{} tris · {} clips",
+                            model.loaded.summary.triangles, model.loaded.summary.animation_clips
+                        ),
+                    ],
+                    marker: aabb.screen_rect(view_proj, eye, width, height),
+                })
+            }
+        }
+    }
+
+    fn selection_action_at_cursor(&self) -> Option<OverlayAction> {
+        let view = self.last_view.as_ref()?;
+        let selection = self.selection_view(view)?;
+        let atlas = self.hud_atlas.as_ref()?;
+        let frame = build_selection_overlay(&selection, self.size, atlas);
+        hit_test(&frame, self.cursor.0, self.cursor.1).cloned()
+    }
+
+    /// Consume a click that landed on the selection panel. Returns true when
+    /// the event must not reach 3D picking or space input.
+    fn handle_selection_ui_click(&mut self) -> bool {
+        match self.selection_action_at_cursor() {
+            Some(OverlayAction::CloseSelection) => {
+                self.selection = None;
+                self.request_redraw();
+                true
+            }
+            Some(OverlayAction::SelectionPanel) => true,
+            _ => false,
+        }
+    }
+
+    fn model_instance_hit(&self, ray: &Ray) -> Option<Selection> {
+        let state = self.live_state()?;
+        let view = self.last_view.as_ref()?;
+        let mut candidates = Vec::new();
+        for instance in &state.snapshot.model_instances {
+            let Some(model) = self
+                .options
+                .models
+                .iter()
+                .find(|model| model.id == instance.model_id)
+            else {
+                continue;
+            };
+            let Some(world) = model_instance_world_model(instance, view.render_origin) else {
+                continue;
+            };
+            let Some(local) = Aabb::from_bounds(model.loaded.bounds.min, model.loaded.bounds.max)
+            else {
+                continue;
+            };
+            candidates.push((
+                Selection::ModelInstance {
+                    id: instance.id.clone(),
+                    model_id: instance.model_id.clone(),
+                },
+                local.transformed(world),
+            ));
+        }
+        closest(ray, candidates).map(|(selection, _)| selection)
+    }
+
+    /// Pick a static imported draw or a named model instance.
+    ///
+    /// Returns true when the click was consumed. In the bridge-free
+    /// `--model-scene` view an empty click consumes the event (and clears the
+    /// selection); snapshot mode returns false so the existing space click can
+    /// still issue a move command.
+    fn handle_scene_pick(&mut self) -> bool {
+        let Some(ray) = self.cursor_ray() else {
+            return false;
+        };
+        if let Some(index) = &self.scene_pick {
+            if let Some((draw_index, _)) =
+                closest(&ray, index.draws.iter().map(|draw| (draw.index, draw.aabb)))
+            {
+                self.selection = Some(Selection::SceneDraw { index: draw_index });
+                self.request_redraw();
+                return true;
+            }
+        }
+        if let Some(selection) = self.model_instance_hit(&ray) {
+            self.selection = Some(selection);
+            self.request_redraw();
+            return true;
+        }
+        let had_selection = self.selection.take().is_some();
+        if had_selection {
+            self.request_redraw();
+        }
+        self.options.model_scene.is_some()
+    }
+}
+
 impl WindowApp {
     fn new(options: WindowOptions, host: String, port: u16) -> Self {
         let started = Instant::now();
@@ -742,6 +999,10 @@ impl WindowApp {
             });
             orbit
         });
+        let scene_pick = options
+            .model_scene
+            .as_ref()
+            .map(ScenePickIndex::from_loaded);
         let protocol = options.protocol;
         let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
             Ok(atlas) => Some(atlas),
@@ -790,6 +1051,9 @@ impl WindowApp {
             model_playback,
             model_playbacks,
             model_orbit,
+            last_view: None,
+            selection: None,
+            scene_pick,
             input: {
                 let mut input = InputState::default();
                 // Диагностика и захваты: открыть экран корабля при старте.
@@ -1036,6 +1300,11 @@ impl WindowApp {
     /// Named `--model` playback only claims `[`/`]`; Space and R stay available
     /// to the live game scene.
     fn handle_animation_key(&mut self, code: KeyCode) -> bool {
+        if code == KeyCode::Escape && self.selection.is_some() {
+            self.selection = None;
+            self.request_redraw();
+            return true;
+        }
         let mut consumed = false;
         if let (Some(loaded), Some(playback)) = (
             self.options.model_scene.as_ref(),
@@ -1312,7 +1581,9 @@ impl WindowApp {
             OverlayAction::Takeoff => Some(oncraft_client_core::Action::Takeoff),
             OverlayAction::SelectSlot { .. }
             | OverlayAction::SelectMarketRow { .. }
-            | OverlayAction::MarketQuantity { .. } => None,
+            | OverlayAction::MarketQuantity { .. }
+            | OverlayAction::SelectionPanel
+            | OverlayAction::CloseSelection => None,
         }
     }
 
@@ -1587,6 +1858,8 @@ impl WindowApp {
                 view = view.with_camera_frame(frame);
             }
         }
+        self.last_view = Some(view);
+        let selection_view = self.selection_view(&view);
         let mut pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
         if self.options.fps {
             if let (Some(pbr), Some(frame)) = (pbr.as_mut(), chase) {
@@ -1683,6 +1956,7 @@ impl WindowApp {
             let Some(renderer) = self.renderer.as_mut() else {
                 return;
             };
+            renderer.set_selection_view(selection_view);
             let instance_stats = renderer.set_model_instances(model_instances.as_ref());
             if self.frames == 0
                 && (instance_stats.instances > 0
@@ -2177,6 +2451,10 @@ impl ApplicationHandler for WindowApp {
                 self.zoom(lines);
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if let Some(name) = mouse_button_name(button) {
+                    self.input_map
+                        .on_mouse_button(name, state == ElementState::Pressed);
+                }
                 if self.options.fps {
                     if button == MouseButton::Left {
                         self.handle_fps_fire(state == ElementState::Pressed);
@@ -2193,6 +2471,17 @@ impl ApplicationHandler for WindowApp {
                         }
                     }
                     MouseButton::Left if state == ElementState::Pressed => {
+                        if self.handle_selection_ui_click() {
+                            return;
+                        }
+                        let select_pressed = self
+                            .input_map
+                            .resolver()
+                            .action("select")
+                            .is_some_and(|action| action.was_pressed);
+                        if select_pressed && self.handle_scene_pick() {
+                            return;
+                        }
                         self.handle_click(PointerButton::Left);
                     }
                     _ => {}
@@ -2448,6 +2737,47 @@ mod tests {
             .expect("demo has Earth");
         assert_eq!((740.0, 500.0), (earth.position.x, earth.position.y));
         assert_eq!(50.0, earth.radius);
+    }
+
+    #[test]
+    fn scene_pick_index_covers_imported_draws() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/model-scene/scene.json");
+        let loaded = crate::model_scene::load_model_scene(&path).expect("fixture loads");
+        let index = ScenePickIndex::from_loaded(&loaded);
+        assert_eq!(loaded.scene.draws.len(), index.draws.len());
+        assert!(index.draws.iter().all(|draw| {
+            draw.aabb.min.is_finite()
+                && draw.aabb.max.is_finite()
+                && draw.aabb.min.x <= draw.aabb.max.x
+                && draw.aabb.min.y <= draw.aabb.max.y
+                && draw.aabb.min.z <= draw.aabb.max.z
+        }));
+        // The child cube is translated to +2.4 on X, so its AABB centre is
+        // clearly to the right of the root cube.
+        let root = index.draws[0].aabb.center();
+        let child = index.draws[1].aabb.center();
+        assert!(child.x > root.x + 1.0);
+    }
+
+    #[test]
+    fn picking_the_child_cube_centre_returns_its_draw() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/model-scene/scene.json");
+        let loaded = crate::model_scene::load_model_scene(&path).expect("fixture loads");
+        let index = ScenePickIndex::from_loaded(&loaded);
+        let camera = ModelSceneCamera::fit(loaded.bounds, None);
+        let frame = camera.frame(0.65, 1280, 720).expect("frame");
+        let child = index.draws[1].aabb;
+        let rect = child
+            .screen_rect(frame.view_proj, frame.eye, 1280.0, 720.0)
+            .expect("child on screen");
+        let x = (rect[0] + rect[2]) * 0.5;
+        let y = (rect[1] + rect[3]) * 0.5;
+        let ray = screen_ray(frame.view_proj, frame.eye, x, y, 1280.0, 720.0).expect("ray");
+        let (hit, _) =
+            closest(&ray, index.draws.iter().map(|draw| (draw.index, draw.aabb))).expect("hit");
+        assert_eq!(1, hit, "the offset child cube wins at its centre");
     }
 
     #[test]

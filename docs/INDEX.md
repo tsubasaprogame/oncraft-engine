@@ -65,7 +65,7 @@
 | [RENDER-STREAMING.md](RENDER-STREAMING.md) | Rust OCPK cells → GPU residency: cell id/payload v1, leases, rings, budgets, retries, CLI |
 | [KTX2.md](KTX2.md) | KTX2 parser: RGBA8/BC7/BC5/BC3/BC4/BC6H, limits, feature gating, upload, cook-time BC7 encoder |
 | [GLTF-IMPORT.md](GLTF-IMPORT.md) | Deterministic glTF/GLB import v1: schema, ordering, limits, CLI, meshopt LODs, KTX2 pass-through and `--ktx2` BC7 cooking |
-| [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md) | Imported glTF/GLB scene runtime: `--model-scene` (JSON, OCPK, raw glTF/GLB), dynamic `--model` assets and `RenderSnapshot.modelInstances`, TRS hierarchy, GPU skinning/clips, `--model-clip`, `--attach`, alpha modes/material overrides, limits |
+| [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md) | Imported glTF/GLB scene runtime: `--model-scene` (JSON, OCPK, raw glTF/GLB), dynamic `--model` assets and `RenderSnapshot.modelInstances`, TRS hierarchy, GPU skinning/clips, `--model-clip`, `--attach`, alpha modes/material overrides, mouse picking/selection panel, limits |
 | [ANIMATION.md](ANIMATION.md) | Skeleton/clip conventions, FSM, units и JSON format |
 | [content/README.md](../content/README.md) | Каталоги контента, загрузка и валидация |
 

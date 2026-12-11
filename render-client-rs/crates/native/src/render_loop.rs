@@ -20,7 +20,7 @@ use oncraft_client_core::{
 };
 use oncraft_protocol::{
     RenderBodyKind, RenderCamera, RenderCameraMode, RenderEntity, RenderMeshKind,
-    RenderSkinnedEntity, RenderSkinnedMeshKind,
+    RenderModelInstance, RenderSkinnedEntity, RenderSkinnedMeshKind,
 };
 use oncraft_wgpu_renderer::{
     bar_mesh, capsule_mesh, srgb_to_linear_channel, DirectionalLight, Material, ModelInstanceDraw,
@@ -557,6 +557,50 @@ pub fn skinned_frame_for(state: &SnapshotState, view: &ViewDescription) -> Optio
 /// is additive linear RGB. Invalid transforms are logged per instance and
 /// skipped. Unknown model ids are left for the renderer, which logs once per
 /// id and skips those instances without failing the frame.
+/// World/render-space model matrix for one snapshot `modelInstance`.
+///
+/// The position is converted from f64 world metres after subtracting the
+/// floating origin; rotation uses the same YXZ Euler order as the renderer.
+/// Returns `None` for non-finite transforms.
+pub fn model_instance_world_model(
+    instance: &RenderModelInstance,
+    render_origin: RenderOrigin,
+) -> Option<Mat4> {
+    if !instance.position.x.is_finite()
+        || !instance.position.y.is_finite()
+        || !instance.position.z.is_finite()
+        || !instance.rotation.x.is_finite()
+        || !instance.rotation.y.is_finite()
+        || !instance.rotation.z.is_finite()
+        || !instance.scale.x.is_finite()
+        || !instance.scale.y.is_finite()
+        || !instance.scale.z.is_finite()
+    {
+        return None;
+    }
+    let rotation = Quat::from_euler(
+        EulerRot::YXZ,
+        instance.rotation.y as f32,
+        instance.rotation.x as f32,
+        instance.rotation.z as f32,
+    );
+    let scale = Vec3::new(
+        instance.scale.x as f32,
+        instance.scale.y as f32,
+        instance.scale.z as f32,
+    );
+    let translation = Vec3::new(
+        (instance.position.x - render_origin.x) as f32,
+        (instance.position.y - render_origin.y) as f32,
+        (instance.position.z - render_origin.z) as f32,
+    );
+    Some(Mat4::from_scale_rotation_translation(
+        scale,
+        rotation,
+        translation,
+    ))
+}
+
 pub fn model_instance_frame_for(
     state: &SnapshotState,
     view: &ViewDescription,
@@ -567,40 +611,13 @@ pub fn model_instance_frame_for(
     let frame = camera_frame_for_view(view)?;
     let mut instances = Vec::with_capacity(state.snapshot.model_instances.len());
     for instance in &state.snapshot.model_instances {
-        if !instance.position.x.is_finite()
-            || !instance.position.y.is_finite()
-            || !instance.position.z.is_finite()
-            || !instance.rotation.x.is_finite()
-            || !instance.rotation.y.is_finite()
-            || !instance.rotation.z.is_finite()
-            || !instance.scale.x.is_finite()
-            || !instance.scale.y.is_finite()
-            || !instance.scale.z.is_finite()
-        {
+        let Some(world_model) = model_instance_world_model(instance, frame.render_origin) else {
             eprintln!(
                 "model instance '{}' skipped: transform contains a non-finite value",
                 instance.id
             );
             continue;
-        }
-        let rotation = Quat::from_euler(
-            EulerRot::YXZ,
-            instance.rotation.y as f32,
-            instance.rotation.x as f32,
-            instance.rotation.z as f32,
-        );
-        let scale = Vec3::new(
-            instance.scale.x as f32,
-            instance.scale.y as f32,
-            instance.scale.z as f32,
-        );
-        let relative_translation = Vec3::new(
-            (instance.position.x - frame.render_origin.x) as f32,
-            (instance.position.y - frame.render_origin.y) as f32,
-            (instance.position.z - frame.render_origin.z) as f32,
-        );
-        let world_model =
-            Mat4::from_scale_rotation_translation(scale, rotation, relative_translation);
+        };
         let mut draw = ModelInstanceDraw::new(
             instance.id.clone(),
             instance.model_id.clone(),

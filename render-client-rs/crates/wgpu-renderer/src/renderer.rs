@@ -44,7 +44,9 @@ use crate::model_scene::{
     ModelInstanceFrame, ModelInstanceStats, ModelScene, ModelSceneError, ModelSceneRenderer,
     ModelSceneStats,
 };
-use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
+use crate::overlay::{
+    self, OverlayVertex, SelectionView, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
+};
 use crate::particles::{ParticleFrame, ParticleRenderer};
 use crate::pbr::{PbrFrame, PbrGpuCullingStats, PbrGpuSupport, PbrGpuVisible, PbrRenderer};
 use crate::post::HdrPostSettings;
@@ -360,6 +362,9 @@ pub struct WgpuRenderer {
     /// Threshold + mip-chain bloom. Only the HDR graph dispatches it.
     bloom: BloomRenderer,
     overlay: OverlayGpu,
+    /// Optional game/tool selection panel. It is independent of the space HUD
+    /// and is appended after `PresentationModel` layers when present.
+    selection: Option<SelectionView>,
     background: CityBackground,
     /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
     /// Draws nothing unless the caller supplies a non-empty [`PbrFrame`].
@@ -571,6 +576,7 @@ impl WgpuRenderer {
             ssao,
             bloom,
             overlay,
+            selection: None,
             background,
             pbr,
             skinning,
@@ -770,6 +776,7 @@ impl WgpuRenderer {
             ssao,
             bloom,
             overlay,
+            selection: None,
             background,
             pbr,
             skinning,
@@ -933,6 +940,15 @@ impl WgpuRenderer {
     /// Counters for the last dynamic instance frame; all zero when none was set.
     pub fn model_instance_stats(&self) -> ModelInstanceStats {
         self.model_scene.instance_stats()
+    }
+
+    /// Set the selection panel layer for the next frame. `None` removes it.
+    ///
+    /// This is independent of the space HUD: it works in bridge-free
+    /// `--model-scene` runs where no `PresentationModel` exists, and it never
+    /// touches simulation state.
+    pub fn set_selection_view(&mut self, selection: Option<SelectionView>) {
+        self.selection = selection;
     }
 
     /// Counters for the loaded static scene; all zero when no scene is set.
@@ -2659,6 +2675,13 @@ impl WgpuRenderer {
         if let Some(model) = presentation {
             overlay_frame.append(overlay::build_overlay(
                 model,
+                self.lifecycle.size(),
+                self.overlay.atlas(),
+            ));
+        }
+        if let Some(selection) = &self.selection {
+            overlay_frame.append(overlay::build_selection_overlay(
+                selection,
                 self.lifecycle.size(),
                 self.overlay.atlas(),
             ));

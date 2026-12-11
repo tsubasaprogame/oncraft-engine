@@ -36,6 +36,19 @@
       ]
     },
     {
+      "id" : "context_menu",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "mouseButton",
+          "name" : "Right",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
       "id" : "handbrake",
       "bindings" : [
         {
@@ -181,6 +194,19 @@
           "context" : "gameplay",
           "device" : "gamepadButton",
           "name" : "North",
+          "scale" : 1.0,
+          "deadZone" : 0.0,
+          "invert" : false
+        }
+      ]
+    },
+    {
+      "id" : "select",
+      "bindings" : [
+        {
+          "context" : "gameplay",
+          "device" : "mouseButton",
+          "name" : "Left",
           "scale" : 1.0,
           "deadZone" : 0.0,
           "invert" : false

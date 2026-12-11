@@ -101,8 +101,9 @@ pub use model_scene::{
     MAX_MODEL_VERTICES,
 };
 pub use overlay::{
-    build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,
-    OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
+    build_body_labels, build_overlay, build_selection_overlay, build_space_hud, hit_test,
+    HitRegion, OverlayAction, OverlayFrame, OverlayVertex, SelectionView, SolidVertex,
+    OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
 };
 pub use particles::{
     Particle, ParticleBlend, ParticleEmitter, ParticleFrame, ParticleInstance, ParticleTexture,

@@ -262,7 +262,35 @@ oncraft-gltf-import --in ship.glb --ocpk ship.ocpk
 render-client-rs\target\release\oncraft-native.exe --window --model-scene ship.ocpk
 ```
 
+### Selection and picking
+
+The model-scene window feeds mouse buttons into the shared input map and uses
+the default `select` action (left button) for 3D picking:
+
+- A left click ray-picks the nearest imported draw by its world AABB. Skinned
+  characters use their bind-pose AABB as a conservative approximation.
+- Snapshot `--model` runs also pick named model instances using the snapshot
+  transform and the registered model bounds.
+- The selected object gets a screen-space marker and a panel with mesh,
+  material, alpha mode, triangle count and the current clip. `Close` in the
+  panel or `Esc` clears the selection.
+- A click on the panel is consumed and never falls through to 3D picking.
+- Right-button drag remains camera orbit; the wheel remains raw zoom. Mouse
+  wheel actions are not part of input-map schema v1 yet.
+- `select` and `context_menu` can be rebound in `config/input-map.json`; rebind
+  capture is still keyboard-only, so edit the JSON for mouse bindings.
+  `context_menu` is reserved for a future UI menu; right-drag still orbits the
+  camera.
+
+Picking uses the last rendered camera (`CameraFrame` or `CameraView`), so the
+click and the image always agree. It is an AABB picker, not a per-triangle
+raycast; overlapping transparent surfaces select the nearest box.
+
 ### Material overrides and alpha modes
+
+`--material-overrides` requires `--model-scene`. Headless mode prints
+`material-overrides: path=... materials=N objects=N draw_materials=N`, which
+lets a build validate a file without a GPU.
 
 Cooking a GLB is often owned by another machine or pipeline, so a run can patch
 material factors without touching the source asset:

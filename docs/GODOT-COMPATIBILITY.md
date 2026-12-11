@@ -108,7 +108,8 @@ Status is about **usable capability**, not about a module existing with a simila
 | `Control` nodes, anchors, containers | redesign | blocker (volume) | Compose Desktop (`:ui-desktop`); one screen at a time | No `.tscn` import |
 | `Theme`, `StyleBox`, `Font` | redesign | pain | Compose theme, `SoundButton`, typography in `theme/` | Stable |
 | `CanvasLayer` / HUD | 1:1-ish | n/a | Compose overlay, or native client HUD, or `ui-web` | Stable |
-| `InputMap` actions | 1:1-ish | n/a | `config/input-map.json` + `:input-actions`; runtime remap + atomic profiles | Keyboard only in the native client today; mouse/gamepad parse but are ignored |
+| `InputMap` actions | 1:1-ish | n/a | `config/input-map.json` + `:input-actions`; runtime remap + atomic profiles; native `select`/`context_menu` mouse actions | Mouse wheel actions and modal context priorities still missing |
+| Mouse picking / selection | partial | **imported-scene demo** | Native ray/AABB picking for imported draws and named model instances; selection marker + panel; `select`/`context_menu` actions | No per-triangle picking, no transform gizmos, no generic UI document yet |
 | `Input.is_action_pressed` | 1:1-ish | n/a | Build an `InputFrame` per tick, `InputActions.update` → `ActionState` | Compose desktop has no adapter yet |
 | `InputEvent` / `_unhandled_input` | redesign | n/a | Adapter layer per client (winit, GLFW, Compose, browser) | By design |
 | Touch / VR / XR | missing | n/a | None | Not supported |

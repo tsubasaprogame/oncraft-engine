@@ -22,6 +22,7 @@ pub mod input_map;
 pub mod material_overrides;
 pub mod model_animation;
 pub mod model_scene;
+pub mod pick;
 pub mod render_loop;
 pub mod screenshot;
 pub mod window;
@@ -52,6 +53,7 @@ pub use model_scene::{
     ModelSceneLoadError, ModelSceneSummary, NamedModelSpec, SceneSource, MAX_MODEL_ID_LEN,
     SCENE_ENTRY_ID,
 };
+pub use pick::{closest, ray_aabb, screen_ray, Aabb, Ray};
 pub use render_loop::{
     camera_following_player, frame_for, model_instance_frame_for, visual_bodies, visual_entities,
     visual_ships,
