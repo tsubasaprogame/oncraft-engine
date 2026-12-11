@@ -24,6 +24,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use glam::{Mat4, Vec3};
 use oncraft_client_core::{
     menu_items, AudioCommand, AudioScene, BackendCapabilities, ContextMenuView, FloatingOrigin,
     HudMotionState, OrbitCamera, PresentationModel, SnapshotState, ViewDescription, WorldPosition,
@@ -32,7 +33,7 @@ use oncraft_client_core::{
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
     GlyphAtlas, NativeBackend, OverlayAction, OverlayTarget, RenderError, RendererOptions,
-    WgpuRenderer,
+    SkinnedFrame, SkinnedMeshHandle, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -59,6 +60,7 @@ use crate::input::{
     FpsKeyState, InputState, Key, PointerButton, RaceInput,
 };
 use crate::input_map::{key_code_name, InputMapCommand, InputMapStore};
+use crate::model_animation::AnimationPlayback;
 use crate::model_scene::{LoadedModelScene, LoadedNamedModel};
 use crate::render_loop::{
     fps_viewmodel_draws, frame_for, model_instance_frame_for, pbr_frame_for,
@@ -273,13 +275,27 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             state.snapshot.location.kind
         );
     }
-    let model_scene = match &args.model_scene {
+    let mut model_scene = match &args.model_scene {
         Some(path) => Some(
             crate::model_scene::load_model_scene(path)
                 .map_err(|error| WindowError::ModelScene(error.to_string()))?,
         ),
         None => None,
     };
+    if let (Some(loaded), Some(path)) = (model_scene.as_mut(), args.material_overrides.as_ref()) {
+        let overrides = crate::material_overrides::load_material_overrides(path)
+            .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+        let report = overrides
+            .apply(loaded)
+            .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+        println!(
+            "material-overrides: path={} materials={} objects={} draw_materials={}",
+            path.display(),
+            report.materials,
+            report.objects,
+            report.draw_materials
+        );
+    }
     let models = crate::model_scene::load_named_models(&args.models)
         .map_err(|error| WindowError::ModelScene(error.to_string()))?;
     for model in &models {
@@ -387,6 +403,53 @@ fn frame_model_scene_camera(
     });
 }
 
+/// Model matrix for imported scene geometry under the frame's camera.
+///
+/// Imported geometry is authored in scene/world space at the origin. A
+/// world-space view (the `--model-scene` orbit camera) needs identity; a
+/// camera-relative view from a custom frame needs the same pre-translation
+/// that snapshot-driven draws use.
+fn imported_scene_model_matrix(view: &ViewDescription) -> Mat4 {
+    let origin = view.render_origin;
+    let mut model = Mat4::IDENTITY;
+    if !origin.is_zero() {
+        model = Mat4::from_translation(-Vec3::new(
+            origin.x as f32,
+            origin.y as f32,
+            origin.z as f32,
+        ));
+    }
+    match view.custom_frame {
+        Some(frame) => frame.render_model(model),
+        None => model,
+    }
+}
+
+/// Combine snapshot skinned entities with imported-scene skinned draws.
+///
+/// Mesh handles are frame-local, so the second frame's handles are rebased
+/// after the first frame's mesh list. Both inputs are already validated by
+/// their producers; this only adjusts indices.
+fn merge_skinned_frames(
+    base: Option<SkinnedFrame>,
+    extra: Option<SkinnedFrame>,
+) -> Option<SkinnedFrame> {
+    match (base, extra) {
+        (None, extra) => extra,
+        (base, None) => base,
+        (Some(mut base), Some(mut extra)) => {
+            let offset = base.meshes.len() as u32;
+            for draw in &mut extra.draws {
+                draw.mesh = SkinnedMeshHandle::new(draw.mesh.index() + offset);
+            }
+            base.meshes.append(&mut extra.meshes);
+            base.draws.append(&mut extra.draws);
+            base.shadows &= extra.shadows;
+            Some(base)
+        }
+    }
+}
+
 pub(crate) fn load_demo_state(
     path: Option<&std::path::Path>,
 ) -> Result<SnapshotState, WindowError> {
@@ -469,6 +532,8 @@ struct WindowApp {
     demo: Option<SnapshotState>,
     camera: OrbitCamera,
     input: InputState,
+    /// Imported clip playback for `--model-scene`; `None` for snapshot mode.
+    model_playback: Option<AnimationPlayback>,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
     /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
@@ -570,6 +635,14 @@ impl WindowApp {
         let debug_ui_possible = !options.hidden;
         let input_map = InputMapStore::new(options.input_map.clone());
         let gamepad = GamepadAdapter::new();
+        // Start on the first imported clip, or the bind pose when the source
+        // has skins but no animation. A named clip from the CLI is not part of
+        // the v1 options; clip switching happens at runtime.
+        let model_playback = options
+            .model_scene
+            .as_ref()
+            .and_then(|loaded| loaded.animation.as_ref())
+            .and_then(|animation| AnimationPlayback::new(animation, None).ok());
         Self {
             size: [options.width.max(1), options.height.max(1)],
             right_dragging: false,
@@ -584,6 +657,7 @@ impl WindowApp {
             session: NativeSession::new(),
             client: None,
             camera,
+            model_playback,
             input: {
                 let mut input = InputState::default();
                 // Диагностика и захваты: открыть экран корабля при старте.
@@ -821,6 +895,43 @@ impl WindowApp {
             }
         }
         sent
+    }
+
+    /// Imported-scene animation controls. Returns `true` when the key was
+    /// consumed, so scene playback never falls through to space HUD bindings.
+    fn handle_model_scene_key(&mut self, code: KeyCode) -> bool {
+        let Some(loaded) = self.options.model_scene.as_ref() else {
+            return false;
+        };
+        let Some(animation) = loaded.animation.as_ref() else {
+            return false;
+        };
+        let Some(playback) = self.model_playback.as_mut() else {
+            return false;
+        };
+        match code {
+            KeyCode::BracketRight => playback.next_clip(animation),
+            KeyCode::BracketLeft => playback.previous_clip(animation),
+            KeyCode::Space => playback.toggle_pause(),
+            KeyCode::KeyR => {
+                playback.time = 0.0;
+                playback.paused = false;
+            }
+            _ => return false,
+        }
+        let clip = playback
+            .clip
+            .and_then(|index| animation.clips().get(index))
+            .map(|clip| clip.name.as_str())
+            .unwrap_or("bind-pose");
+        println!(
+            "animation: clip={clip} time={:.3} paused={} looping={}",
+            playback.time, playback.paused, playback.looping
+        );
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        true
     }
 
     fn handle_key(&mut self, code: KeyCode) {
@@ -1299,9 +1410,35 @@ impl WindowApp {
                 pbr.draws.extend(fps_viewmodel_draws(&frame));
             }
         }
-        let skinned = state
-            .as_ref()
-            .and_then(|state| skinned_frame_for(state, &view));
+        if let (Some(loaded), Some(playback)) = (
+            self.options.model_scene.as_ref(),
+            self.model_playback.as_mut(),
+        ) {
+            if let Some(animation) = loaded.animation.as_ref() {
+                playback.advance(dt_seconds, animation);
+            }
+        }
+        let imported_skinned = match (
+            self.options
+                .model_scene
+                .as_ref()
+                .and_then(|loaded| loaded.animation.as_ref()),
+            self.model_playback.as_ref(),
+        ) {
+            (Some(animation), Some(playback)) => Some(animation.frame_with_model(
+                playback.clip,
+                playback.time,
+                playback.looping,
+                imported_scene_model_matrix(&view),
+            )),
+            _ => None,
+        };
+        let skinned = merge_skinned_frames(
+            state
+                .as_ref()
+                .and_then(|state| skinned_frame_for(state, &view)),
+            imported_skinned,
+        );
         let model_instances = state
             .as_ref()
             .and_then(|state| model_instance_frame_for(state, &view));
@@ -1546,10 +1683,11 @@ impl ApplicationHandler for WindowApp {
             }
         };
         if let Some(loaded) = &self.options.model_scene {
-            match renderer.set_model_scene(Some(&loaded.scene)) {
+            let playback_scene = loaded.playback_scene();
+            match renderer.set_model_scene(Some(&playback_scene)) {
                 Ok(stats) => {
                     println!(
-                        "model-scene: source={} nodes={} draws={} meshes={} materials={} textures={} vertices={} triangles={} texture_bytes={}",
+                        "model-scene: source={} nodes={} draws={} meshes={} materials={} textures={} vertices={} triangles={} texture_bytes={} animated_draws={} animated_vertices={} animated_triangles={} clips={}",
                         loaded.source.as_str(),
                         loaded.summary.source_nodes,
                         stats.draws,
@@ -1558,8 +1696,42 @@ impl ApplicationHandler for WindowApp {
                         stats.textures,
                         stats.vertices,
                         stats.triangles,
-                        stats.texture_bytes
+                        stats.texture_bytes,
+                        loaded.summary.animated_draws,
+                        loaded.summary.animated_vertices,
+                        loaded.summary.animated_triangles,
+                        loaded.summary.animation_clips
                     );
+                    for (index, material) in loaded.scene.materials.iter().enumerate() {
+                        let name = loaded
+                            .material_names
+                            .get(index)
+                            .and_then(|name| name.as_deref())
+                            .unwrap_or("-");
+                        println!(
+                            "  material {index}: name={name} alpha={} cutoff={:.3} metallic={:.3} roughness={:.3}",
+                            material.alpha_mode.as_str(),
+                            material.alpha_cutoff,
+                            material.metallic,
+                            material.roughness
+                        );
+                    }
+                    if let Some(animation) = &loaded.animation {
+                        for (index, clip) in animation.clips().iter().enumerate() {
+                            println!(
+                                "  clip {index}: name={} duration={:.3}s",
+                                clip.name, clip.duration
+                            );
+                        }
+                        println!(
+                            "animation controls: [ / ] clip, Space pause, R restart{}",
+                            if animation.clips().is_empty() {
+                                " (no clips; bind pose)"
+                            } else {
+                                ""
+                            }
+                        );
+                    }
                 }
                 Err(error) => {
                     self.startup_error = Some(WindowError::ModelScene(error.to_string()));
@@ -1770,7 +1942,7 @@ impl ApplicationHandler for WindowApp {
                         self.handle_fps_key(code, pressed);
                     } else if self.vehicle_input_enabled() {
                         self.handle_vehicle_key(code, pressed);
-                    } else if pressed {
+                    } else if pressed && !self.handle_model_scene_key(code) {
                         self.handle_key(code);
                     }
                 }

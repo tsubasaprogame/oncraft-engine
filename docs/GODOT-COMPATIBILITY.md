@@ -47,9 +47,9 @@ Status is about **usable capability**, not about a module existing with a simila
 
 | Godot | Status | SR2 | Workaround | Roadmap |
 |---|---|---|---|---|
-| `MeshInstance3D` with an imported mesh | partial | **visual parity workable** | `RenderEntity` primitives `BOX`/`SPHERE`/`CAPSULE` for gameplay entities; static imported scenes via `--model-scene`; dynamic instances via `RenderSnapshot.modelInstances` + `--model <id>=<path>` | Static meshes only: no imported skinning/animation, LOD, CSM shadow casting or full material graph |
-| Imported skinned character mesh | missing | pain (crew/NPCs) | `RenderSkinnedEntity` supports `BAR`/`CAPSULE` with a 1..128 bone palette only | GPU skinning exists; imported skinned mesh path does not |
-| `Skeleton3D` / `BoneAttachment3D` | partial | pain | `:animation-core` skeleton (parent index, bind TRS), CPU evaluation | No attachment nodes |
+| `MeshInstance3D` with an imported mesh | partial | **visual parity workable** | `RenderEntity` primitives `BOX`/`SPHERE`/`CAPSULE` for gameplay entities; static imported scenes via `--model-scene`; dynamic instances via `RenderSnapshot.modelInstances` + `--model <id>=<path>`; glTF alpha modes and `--material-overrides` patch material factors without re-cooking | Static/dynamic instances are unskinned: no LOD, CSM shadow casting or full material graph |
+| Imported skinned character mesh | partial | **animated preview workable** | `--model-scene` converts glTF skins and clips into `SkinnedFrame` with up to 128 joints and four influences; `[`/`]`, Space and `R` switch clips | Skinned material is factors-only (no base-colour texture or alpha blending yet), no clip blending/state machine, and no per-instance animation for `modelInstances` |
+| `Skeleton3D` / `BoneAttachment3D` | partial | pain | `:animation-core` skeleton (parent index, bind TRS), CPU evaluation; native `ModelAnimation::node_world(name)` exposes a posed bone | No BoneAttachment scene node or gameplay equipment attachment yet |
 | `Camera3D` (perspective, first person, ortho) | partial | pain | `RenderCamera`: `ORBIT` (legacy space) or `CHASE` (`targetId`, `distance`, `height`, yaw/pitch offsets, `fov`). No first-person, no ortho, no free-fly | Adding a camera mode is a versioned contract change |
 | `Environment`, sky, fog | partial | cosmetic | Rust renderer sky/atmosphere profiles; `SceneReflectionRegistry` has `terrain`/`water`/`vegetation`/`lighting`/`sky` descriptors | Fixed profiles |
 | CSM / shadows | 1:1-ish | n/a | Cascaded shadow maps in the Rust client | Stable |

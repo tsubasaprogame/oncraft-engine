@@ -96,6 +96,27 @@ pub struct ModelTexture {
     pub min_filter: ModelFilter,
 }
 
+/// How imported geometry treats the base-colour alpha channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelAlphaMode {
+    /// Alpha is ignored and the surface is fully opaque.
+    Opaque,
+    /// Fragments below [`ModelMaterial::alpha_cutoff`] are discarded.
+    Mask,
+    /// Source-over blending; drawn after opaque geometry without depth writes.
+    Blend,
+}
+
+impl ModelAlphaMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Opaque => "opaque",
+            Self::Mask => "mask",
+            Self::Blend => "blend",
+        }
+    }
+}
+
 /// One CPU material. `base_color` is linear RGBA, as glTF stores it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModelMaterial {
@@ -105,8 +126,10 @@ pub struct ModelMaterial {
     pub emissive: [f32; 3],
     /// Index into [`ModelScene::textures`]; `None` uses the white fallback.
     pub base_color_texture: Option<usize>,
-    /// Alpha-test cutoff in `0..=1`; `0` disables the test.
+    /// Mask cutoff in `0..=1`. Only consulted when `alpha_mode` is
+    /// [`ModelAlphaMode::Mask`].
     pub alpha_cutoff: f32,
+    pub alpha_mode: ModelAlphaMode,
 }
 
 impl Default for ModelMaterial {
@@ -118,6 +141,7 @@ impl Default for ModelMaterial {
             emissive: [0.0; 3],
             base_color_texture: None,
             alpha_cutoff: 0.0,
+            alpha_mode: ModelAlphaMode::Opaque,
         }
     }
 }
@@ -562,7 +586,7 @@ struct ModelInstance {
     base_color: [f32; 4],
     /// Linear RGB emissive, `w` is `1.0` when the material samples a texture.
     emissive_flags: [f32; 4],
-    /// `x` metallic, `y` roughness, `z` alpha cutoff, `w` reserved.
+    /// `x` metallic, `y` roughness, `z` alpha cutoff, `w` `1.0` for blend.
     params: [f32; 4],
 }
 
@@ -614,8 +638,18 @@ impl ModelInstance {
             params: [
                 material.metallic.clamp(0.0, 1.0),
                 material.roughness.clamp(0.04, 1.0),
-                material.alpha_cutoff.clamp(0.0, 1.0),
-                0.0,
+                if material.alpha_mode == ModelAlphaMode::Mask {
+                    material.alpha_cutoff.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                // Opaque and masked surfaces must write alpha 1.0 so the
+                // colour target never inherits a stray source alpha.
+                if material.alpha_mode == ModelAlphaMode::Blend {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
         }
     }
@@ -759,6 +793,9 @@ struct GpuModelDraw {
     mesh: u32,
     bind_group: u32,
     instance: u32,
+    /// World-space centre used to sort transparent draws.
+    center: Vec3,
+    blend: bool,
 }
 
 struct FallbackTexture {
@@ -773,6 +810,8 @@ struct RegisteredModelDraw {
     model: Mat4,
     material: ModelMaterial,
     triangles: u32,
+    /// Local-space centre; instances transform it for transparent sorting.
+    center: Vec3,
 }
 
 /// One named model uploaded once and reused by every dynamic instance.
@@ -788,12 +827,17 @@ struct DynamicModelDraw {
     bind_group: u32,
     instance_start: u32,
     instance_end: u32,
+    /// Average world-space centre of this instance group.
+    center: Vec3,
+    blend: bool,
 }
 
 /// GPU state for one static imported scene plus a dynamic model registry.
 pub(crate) struct ModelSceneRenderer {
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
+    blend_pipeline: wgpu::RenderPipeline,
+    hdr_blend_pipeline: wgpu::RenderPipeline,
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     texture_bgl: wgpu::BindGroupLayout,
@@ -801,6 +845,8 @@ pub(crate) struct ModelSceneRenderer {
     meshes: Vec<GpuModelMesh>,
     textures: Vec<GpuModelTexture>,
     draws: Vec<GpuModelDraw>,
+    /// Static blend draws ordered far-to-near for the current camera.
+    blend_order: Vec<u32>,
     instances: wgpu::Buffer,
     instance_count: u32,
     draw_count: u32,
@@ -810,6 +856,8 @@ pub(crate) struct ModelSceneRenderer {
     dynamic_instances: wgpu::Buffer,
     dynamic_capacity: usize,
     dynamic_draws: Vec<DynamicModelDraw>,
+    /// Dynamic blend groups ordered far-to-near for the current camera.
+    dynamic_blend_order: Vec<u32>,
     dynamic_instance_count: u32,
     dynamic_stats: ModelInstanceStats,
     warned_unknown: BTreeSet<String>,
@@ -887,6 +935,7 @@ impl ModelSceneRenderer {
             &pipeline_layout,
             color_format,
             "oncraft-model-pipeline",
+            false,
         );
         let hdr_pipeline = create_model_pipeline(
             device,
@@ -894,6 +943,23 @@ impl ModelSceneRenderer {
             &pipeline_layout,
             hdr_color_format,
             "oncraft-model-hdr-pipeline",
+            false,
+        );
+        let blend_pipeline = create_model_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            color_format,
+            "oncraft-model-blend-pipeline",
+            true,
+        );
+        let hdr_blend_pipeline = create_model_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            hdr_color_format,
+            "oncraft-model-hdr-blend-pipeline",
+            true,
         );
         let (fallback_texture, fallback_view) = create_fallback_texture(device, queue);
         let fallback_sampler = create_sampler(
@@ -922,6 +988,8 @@ impl ModelSceneRenderer {
         Self {
             pipeline,
             hdr_pipeline,
+            blend_pipeline,
+            hdr_blend_pipeline,
             frame_uniform,
             frame_bind_group,
             texture_bgl,
@@ -933,6 +1001,7 @@ impl ModelSceneRenderer {
             meshes: Vec::new(),
             textures: Vec::new(),
             draws: Vec::new(),
+            blend_order: Vec::new(),
             instances,
             instance_count: 0,
             draw_count: 0,
@@ -942,6 +1011,7 @@ impl ModelSceneRenderer {
             dynamic_instances,
             dynamic_capacity: 1,
             dynamic_draws: Vec::new(),
+            dynamic_blend_order: Vec::new(),
             dynamic_instance_count: 0,
             dynamic_stats: ModelInstanceStats::default(),
             warned_unknown: BTreeSet::new(),
@@ -972,11 +1042,13 @@ impl ModelSceneRenderer {
         self.meshes.clear();
         self.textures.clear();
         self.draws.clear();
+        self.blend_order.clear();
         self.instance_count = 0;
         self.draw_count = 0;
         self.triangle_count = 0;
         self.stats = ModelSceneStats::default();
         self.dynamic_draws.clear();
+        self.dynamic_blend_order.clear();
         self.dynamic_instance_count = 0;
         self.dynamic_stats = ModelInstanceStats::default();
     }
@@ -986,6 +1058,7 @@ impl ModelSceneRenderer {
     pub(crate) fn clear_registered_models(&mut self) {
         self.registered.clear();
         self.dynamic_draws.clear();
+        self.dynamic_blend_order.clear();
         self.dynamic_instance_count = 0;
         self.dynamic_stats = ModelInstanceStats::default();
         self.warned_unknown.clear();
@@ -1044,6 +1117,7 @@ impl ModelSceneRenderer {
         let mut draws = Vec::with_capacity(scene.draws.len());
         for draw in &scene.draws {
             let material = scene.materials[draw.material];
+            let (min, max) = scene.meshes[draw.mesh].bounds();
             draws.push(RegisteredModelDraw {
                 mesh: u32::try_from(draw.mesh)
                     .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
@@ -1054,6 +1128,11 @@ impl ModelSceneRenderer {
                 model: draw.model,
                 material,
                 triangles: scene.meshes[draw.mesh].triangle_count(),
+                center: Vec3::new(
+                    (min[0] + max[0]) * 0.5,
+                    (min[1] + max[1]) * 0.5,
+                    (min[2] + max[2]) * 0.5,
+                ),
             });
         }
         self.registered.insert(
@@ -1129,12 +1208,16 @@ impl ModelSceneRenderer {
             stats.instances = stats.instances.saturating_add(instances.len() as u32);
             for draw in &asset.draws {
                 let start = gpu_instances.len() as u32;
+                let mut center_sum = Vec3::ZERO;
+                let mut center_count = 0u32;
                 for instance in &instances {
                     if gpu_instances.len() >= MAX_MODEL_INSTANCES {
                         stats.skipped_instances += 1;
                         continue;
                     }
                     let model = instance.model * draw.model;
+                    center_sum += model.transform_point3(draw.center);
+                    center_count += 1;
                     gpu_instances.push(ModelInstance::with_override(
                         model,
                         &draw.material,
@@ -1155,6 +1238,8 @@ impl ModelSceneRenderer {
                     bind_group: draw.bind_group,
                     instance_start: start,
                     instance_end: end,
+                    center: center_sum / center_count.max(1) as f32,
+                    blend: draw.material.alpha_mode == ModelAlphaMode::Blend,
                 });
             }
         }
@@ -1257,11 +1342,19 @@ impl ModelSceneRenderer {
                 Some(texture) => (texture + 1) as u32,
                 None => 0,
             };
+            let (min, max) = scene.meshes[draw.mesh].bounds();
+            let local_center = Vec3::new(
+                (min[0] + max[0]) * 0.5,
+                (min[1] + max[1]) * 0.5,
+                (min[2] + max[2]) * 0.5,
+            );
             draws.push(GpuModelDraw {
                 mesh: u32::try_from(draw.mesh)
                     .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
                 bind_group,
                 instance: index as u32,
+                center: draw.model.transform_point3(local_center),
+                blend: material.alpha_mode == ModelAlphaMode::Blend,
             });
         }
         self.instances = create_instance_buffer(device, scene.draws.len());
@@ -1361,6 +1454,7 @@ impl ModelSceneRenderer {
 
     /// Refresh the camera/light uniform. Runs once per frame; geometry,
     /// textures and instance data stay cached from [`Self::set_scene`].
+    /// Transparent draws are ordered far-to-near against the current eye.
     pub(crate) fn prepare(
         &mut self,
         queue: &wgpu::Queue,
@@ -1373,6 +1467,21 @@ impl ModelSceneRenderer {
         }
         let uniform = ModelFrameUniform::new(view_proj, eye, light);
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+
+        self.blend_order = sorted_blend_order(
+            self.draws
+                .iter()
+                .enumerate()
+                .filter_map(|(index, draw)| draw.blend.then_some((index, draw.center))),
+            eye,
+        );
+        self.dynamic_blend_order = sorted_blend_order(
+            self.dynamic_draws
+                .iter()
+                .enumerate()
+                .filter_map(|(index, draw)| draw.blend.then_some((index, draw.center))),
+            eye,
+        );
     }
 
     /// Encode the static draws into the already-open PBR colour/depth targets.
@@ -1416,49 +1525,94 @@ impl ModelSceneRenderer {
         if !self.draws.is_empty() {
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for draw in &self.draws {
-                let mesh = &self.meshes[draw.mesh as usize];
-                let bind_group = if draw.bind_group == 0 {
-                    &self.fallback.bind_group
-                } else {
-                    &self.textures[(draw.bind_group - 1) as usize].bind_group
-                };
-                pass.set_bind_group(1, bind_group, &[]);
-                let instance_start = draw.instance;
-                let instance_end = instance_start + 1;
-                if instance_end > self.instance_count {
-                    continue;
+                if !draw.blend {
+                    self.encode_static_draw(&mut pass, draw);
                 }
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, instance_start..instance_end);
             }
         }
         if !self.dynamic_draws.is_empty() {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for draw in &self.dynamic_draws {
-                let Some(asset) = self.registered.get(&draw.model_id) else {
-                    continue;
-                };
-                let mesh = &asset.meshes[draw.mesh as usize];
-                let bind_group = if draw.bind_group == 0 {
-                    &self.fallback.bind_group
-                } else {
-                    &asset.textures[(draw.bind_group - 1) as usize].bind_group
-                };
-                if draw.instance_end > self.dynamic_instance_count {
-                    continue;
+                if !draw.blend {
+                    self.encode_dynamic_draw(&mut pass, draw);
                 }
-                pass.set_bind_group(1, bind_group, &[]);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(
-                    0..mesh.index_count,
-                    0,
-                    draw.instance_start..draw.instance_end,
-                );
+            }
+        }
+        let blend_pipeline = if hdr {
+            &self.hdr_blend_pipeline
+        } else {
+            &self.blend_pipeline
+        };
+        if !self.blend_order.is_empty() {
+            pass.set_pipeline(blend_pipeline);
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            for index in &self.blend_order {
+                if let Some(draw) = self.draws.get(*index as usize) {
+                    self.encode_static_draw(&mut pass, draw);
+                }
+            }
+        }
+        if !self.dynamic_blend_order.is_empty() {
+            pass.set_pipeline(blend_pipeline);
+            pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
+            for index in &self.dynamic_blend_order {
+                if let Some(draw) = self.dynamic_draws.get(*index as usize) {
+                    self.encode_dynamic_draw(&mut pass, draw);
+                }
             }
         }
     }
+
+    fn encode_static_draw(&self, pass: &mut wgpu::RenderPass<'_>, draw: &GpuModelDraw) {
+        let mesh = &self.meshes[draw.mesh as usize];
+        let bind_group = if draw.bind_group == 0 {
+            &self.fallback.bind_group
+        } else {
+            &self.textures[(draw.bind_group - 1) as usize].bind_group
+        };
+        pass.set_bind_group(1, bind_group, &[]);
+        let instance_start = draw.instance;
+        let instance_end = instance_start + 1;
+        if instance_end > self.instance_count {
+            return;
+        }
+        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..mesh.index_count, 0, instance_start..instance_end);
+    }
+
+    fn encode_dynamic_draw(&self, pass: &mut wgpu::RenderPass<'_>, draw: &DynamicModelDraw) {
+        let Some(asset) = self.registered.get(&draw.model_id) else {
+            return;
+        };
+        let mesh = &asset.meshes[draw.mesh as usize];
+        let bind_group = if draw.bind_group == 0 {
+            &self.fallback.bind_group
+        } else {
+            &asset.textures[(draw.bind_group - 1) as usize].bind_group
+        };
+        if draw.instance_end > self.dynamic_instance_count {
+            return;
+        }
+        pass.set_bind_group(1, bind_group, &[]);
+        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(
+            0..mesh.index_count,
+            0,
+            draw.instance_start..draw.instance_end,
+        );
+    }
+}
+
+/// Far-to-near order for transparent draws, with the draw index as a stable
+/// tie-breaker. Distances are squared world-space distances from the camera.
+fn sorted_blend_order(draws: impl Iterator<Item = (usize, Vec3)>, eye: Vec3) -> Vec<u32> {
+    let mut order: Vec<(f32, u32)> = draws
+        .map(|(index, center)| ((center - eye).length_squared(), index as u32))
+        .collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    order.into_iter().map(|(_, index)| index).collect()
 }
 
 fn check_buffer_size(what: &'static str, size: u64, max: u64) -> Result<(), ModelSceneError> {
@@ -1467,7 +1621,6 @@ fn check_buffer_size(what: &'static str, size: u64, max: u64) -> Result<(), Mode
     }
     Ok(())
 }
-
 fn create_instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("oncraft-model-instances"),
@@ -1570,6 +1723,7 @@ fn create_model_pipeline(
     layout: &wgpu::PipelineLayout,
     color_format: wgpu::TextureFormat,
     label: &str,
+    alpha_blend: bool,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -1591,7 +1745,8 @@ fn create_model_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
+            // Transparent draws must not occlude each other or later geometry.
+            depth_write_enabled: Some(!alpha_blend),
             depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
@@ -1603,7 +1758,7 @@ fn create_model_pipeline(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: color_format,
-                blend: None,
+                blend: alpha_blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -1711,5 +1866,46 @@ mod tests {
             scene.validate(),
             Err(ModelSceneError::TextureSizeMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn mask_cutoff_is_ignored_outside_mask_mode() {
+        let mask = ModelMaterial {
+            alpha_cutoff: 0.4,
+            alpha_mode: ModelAlphaMode::Mask,
+            ..ModelMaterial::default()
+        };
+        assert_eq!(
+            0.4,
+            ModelInstance::with_override(Mat4::IDENTITY, &mask, [1.0; 4], [0.0; 3]).params[2]
+        );
+        for mode in [ModelAlphaMode::Opaque, ModelAlphaMode::Blend] {
+            let material = ModelMaterial {
+                alpha_cutoff: 0.4,
+                alpha_mode: mode,
+                ..ModelMaterial::default()
+            };
+            assert_eq!(
+                0.0,
+                ModelInstance::with_override(Mat4::IDENTITY, &material, [1.0; 4], [0.0; 3]).params
+                    [2]
+            );
+        }
+    }
+
+    #[test]
+    fn blend_order_is_far_to_near_and_ties_by_index() {
+        let eye = Vec3::ZERO;
+        let order = sorted_blend_order(
+            [
+                (0, Vec3::new(0.0, 0.0, -2.0)),
+                (1, Vec3::new(0.0, 0.0, -8.0)),
+                (2, Vec3::new(3.0, 0.0, 0.0)),
+                (3, Vec3::new(0.0, 0.0, 3.0)),
+            ]
+            .into_iter(),
+            eye,
+        );
+        assert_eq!(vec![1, 2, 3, 0], order);
     }
 }

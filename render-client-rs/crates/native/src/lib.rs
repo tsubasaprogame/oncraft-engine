@@ -19,6 +19,8 @@ pub mod debug_ui;
 pub mod gamepad;
 pub mod input;
 pub mod input_map;
+pub mod material_overrides;
+pub mod model_animation;
 pub mod model_scene;
 pub mod render_loop;
 pub mod screenshot;
@@ -37,6 +39,10 @@ pub use input::{
     actions_for_click, actions_for_key, nearest_landable, pending_assignments, pick_ship, Click,
     InputState, Key, PointerButton, PICK_RADIUS_PX,
 };
+pub use material_overrides::{
+    load_material_overrides, MaterialOverrideError, MaterialOverrides, OverrideReport,
+};
+pub use model_animation::{AnimationClip, AnimationLoadError, AnimationPlayback, ModelAnimation};
 pub use model_scene::{
     load_model_scene, load_named_models, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
     ModelSceneLoadError, ModelSceneSummary, NamedModelSpec, SceneSource, MAX_MODEL_ID_LEN,

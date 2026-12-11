@@ -52,7 +52,11 @@ fn run_with(args: Args) -> i32 {
         return oncraft_native::window::run_cli(&args);
     }
     if let Some(path) = &args.model_scene {
-        return run_model_scene_headless(path, args.presentation);
+        return run_model_scene_headless(
+            path,
+            args.material_overrides.as_deref(),
+            args.presentation,
+        );
     }
     if let Some(path) = &args.snapshot {
         if !args.models.is_empty() {
@@ -205,21 +209,52 @@ fn finish(session: &NativeSession, args: &Args) -> i32 {
 
 /// Headless `--model-scene`: read, validate and report without creating a GPU
 /// device or connecting to a bridge.
-fn run_model_scene_headless(path: &std::path::Path, presentation: bool) -> i32 {
-    let loaded = match oncraft_native::load_model_scene(path) {
+fn run_model_scene_headless(
+    path: &std::path::Path,
+    overrides_path: Option<&std::path::Path>,
+    presentation: bool,
+) -> i32 {
+    let mut loaded = match oncraft_native::load_model_scene(path) {
         Ok(loaded) => loaded,
         Err(error) => {
             eprintln!("{error}");
             return 2;
         }
     };
+    if let Some(overrides_path) = overrides_path {
+        let overrides = match oncraft_native::load_material_overrides(overrides_path) {
+            Ok(overrides) => overrides,
+            Err(error) => {
+                eprintln!("{error}");
+                return 2;
+            }
+        };
+        match overrides.apply(&mut loaded) {
+            Ok(report) => println!(
+                "material-overrides: path={} materials={} objects={} draw_materials={}",
+                overrides_path.display(),
+                report.materials,
+                report.objects,
+                report.draw_materials
+            ),
+            Err(error) => {
+                eprintln!("{error}");
+                return 2;
+            }
+        }
+    }
     print_model_scene_summary(&loaded);
     if presentation {
         for (index, draw) in loaded.scene.draws.iter().enumerate() {
             let mesh = &loaded.scene.meshes[draw.mesh];
             let material = &loaded.scene.materials[draw.material];
+            let name = loaded
+                .draw_names
+                .get(index)
+                .and_then(|name| name.as_deref())
+                .unwrap_or("-");
             println!(
-                "  draw {index}: mesh={} vertices={} triangles={} material={} base_color=({:.3}, {:.3}, {:.3}, {:.3}) metallic={:.3} roughness={:.3} texture={}",
+                "  draw {index}: name={name} mesh={} vertices={} triangles={} material={} base_color=({:.3}, {:.3}, {:.3}, {:.3}) metallic={:.3} roughness={:.3} alpha={} cutoff={:.3} texture={}",
                 draw.mesh,
                 mesh.vertices.len(),
                 mesh.triangle_count(),
@@ -230,6 +265,8 @@ fn run_model_scene_headless(path: &std::path::Path, presentation: bool) -> i32 {
                 material.base_color[3],
                 material.metallic,
                 material.roughness,
+                alpha_mode_name(material.alpha_mode),
+                material.alpha_cutoff,
                 material
                     .base_color_texture
                     .map_or_else(|| "none".to_string(), |texture| texture.to_string())
@@ -239,11 +276,15 @@ fn run_model_scene_headless(path: &std::path::Path, presentation: bool) -> i32 {
     0
 }
 
+fn alpha_mode_name(mode: oncraft_wgpu_renderer::ModelAlphaMode) -> &'static str {
+    mode.as_str()
+}
+
 fn print_model_scene_summary(loaded: &oncraft_native::LoadedModelScene) {
     let summary = loaded.summary;
     let bounds = loaded.bounds;
     println!(
-        "model-scene: path={} source={} nodes={} mesh_nodes={} meshes={} primitives={} materials={} textures={} draws={} vertices={} triangles={} texture_bytes={} skins={} animations={} skinned_nodes={}",
+        "model-scene: path={} source={} nodes={} mesh_nodes={} meshes={} primitives={} materials={} textures={} draws={} vertices={} triangles={} texture_bytes={} skins={} animations={} skinned_nodes={} animated_draws={} animated_vertices={} animated_triangles={} clips={}",
         loaded.path.display(),
         loaded.source.as_str(),
         summary.source_nodes,
@@ -258,7 +299,11 @@ fn print_model_scene_summary(loaded: &oncraft_native::LoadedModelScene) {
         summary.texture_bytes,
         summary.skins,
         summary.animations,
-        summary.skinned_nodes
+        summary.skinned_nodes,
+        summary.animated_draws,
+        summary.animated_vertices,
+        summary.animated_triangles,
+        summary.animation_clips
     );
     println!(
         "  bounds min=({:.2}, {:.2}, {:.2}) max=({:.2}, {:.2}, {:.2}) radius={:.2}",
@@ -270,6 +315,39 @@ fn print_model_scene_summary(loaded: &oncraft_native::LoadedModelScene) {
         bounds.max[2],
         bounds.radius()
     );
+    for (index, material) in loaded.scene.materials.iter().enumerate() {
+        let name = loaded
+            .material_names
+            .get(index)
+            .and_then(|name| name.as_deref())
+            .unwrap_or("-");
+        println!(
+            "  material {index}: name={name} alpha={} cutoff={:.3} metallic={:.3} roughness={:.3} base_color=({:.3}, {:.3}, {:.3}, {:.3})",
+            alpha_mode_name(material.alpha_mode),
+            material.alpha_cutoff,
+            material.metallic,
+            material.roughness,
+            material.base_color[0],
+            material.base_color[1],
+            material.base_color[2],
+            material.base_color[3]
+        );
+    }
+    if let Some(animation) = &loaded.animation {
+        for (index, clip) in animation.clips().iter().enumerate() {
+            println!(
+                "  clip {index}: name={} duration={:.3}s",
+                clip.name, clip.duration
+            );
+        }
+        println!(
+            "  playback draws={} meshes={} vertices={} triangles={}",
+            animation.draw_count(),
+            animation.mesh_count(),
+            animation.vertex_count(),
+            animation.triangle_count()
+        );
+    }
 }
 
 fn deadline_passed(deadline: Option<Instant>) -> bool {

@@ -167,6 +167,8 @@ pub struct Args {
     /// Imported glTF scene JSON or OCPK pack. In headless mode it is loaded,
     /// validated and reported; with `--window` it is rendered without a bridge.
     pub model_scene: Option<PathBuf>,
+    /// Optional v1 material override JSON applied to `model_scene`.
+    pub material_overrides: Option<PathBuf>,
     /// Repeatable `--model <id>=<path>` assets used by snapshot
     /// `modelInstances`. Each model is uploaded once and cached by id.
     pub models: Vec<NamedModelSpec>,
@@ -217,6 +219,7 @@ impl Default for Args {
             scene: None,
             screenshot: None,
             model_scene: None,
+            material_overrides: None,
             models: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
@@ -278,6 +281,7 @@ Window (winit + wgpu):
   --model <ID>=<FILE>      register a named model (JSON or OCPK) for snapshot
                            modelInstances; repeatable, ids must be unique
   --model-camera <MODE>    orbit (default) or front framing for --model-scene
+  --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
@@ -377,6 +381,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--model-scene" => {
                 parsed.model_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--material-overrides" => {
+                parsed.material_overrides = Some(PathBuf::from(take_value(&mut iter, &flag)?));
             }
             "--model" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -498,6 +505,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
     if parsed.model_camera != ModelCameraMode::Orbit && parsed.model_scene.is_none() {
         return Err(CliError::Conflict(
             "--model-camera requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.material_overrides.is_some() && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--material-overrides requires --model-scene".to_string(),
         ));
     }
     if parsed.model_scene.is_some() {
@@ -1122,11 +1134,17 @@ mod tests {
         let headless = run_args(&[
             "--model-scene",
             "fixtures/model-scene-v1.json",
+            "--material-overrides",
+            "fixtures/materials.json",
             "--presentation",
         ]);
         assert_eq!(
             Some(PathBuf::from("fixtures/model-scene-v1.json")),
             headless.model_scene
+        );
+        assert_eq!(
+            Some(PathBuf::from("fixtures/materials.json")),
+            headless.material_overrides
         );
         assert_eq!(ModelCameraMode::Orbit, headless.model_camera);
         assert!(headless.presentation);
@@ -1165,6 +1183,7 @@ mod tests {
             vec!["--model-scene", "scene.json", "--race"],
             vec!["--model-scene", "scene.json", "--net-input"],
             vec!["--model-camera", "front"],
+            vec!["--material-overrides", "materials.json"],
             vec!["--window", "--model-scene", "scene.json", "--demo"],
             vec!["--window", "--model-scene", "scene.json", "--race"],
             vec!["--window", "--model-scene", "scene.json", "--net-input"],
@@ -1184,6 +1203,7 @@ mod tests {
         ));
         assert!(USAGE.contains("--model-scene"));
         assert!(USAGE.contains("--model-camera"));
+        assert!(USAGE.contains("--material-overrides"));
     }
 
     #[test]

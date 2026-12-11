@@ -241,6 +241,97 @@ fn hidden_window_smoke_renders_model_instances() {
     );
 }
 
+fn write_overrides(name: &str, json: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("oncraft-{name}-{}.json", std::process::id()));
+    std::fs::write(&path, json).expect("override fixture writes");
+    path
+}
+
+#[test]
+fn material_overrides_apply_in_the_headless_binary() {
+    let path = write_overrides(
+        "materials",
+        r#"{
+          "format": "oncraft.model-material-overrides",
+          "version": 1,
+          "materials": [
+            {"name": "checker", "patch": {"roughness": 0.25, "metallic": 0.9}}
+          ],
+          "objects": [
+            {"name": "offset-cube", "patch": {
+              "alphaMode": "blend",
+              "baseColor": [0.3, 0.6, 1.0, 0.35]
+            }}
+          ]
+        }"#,
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--model-scene")
+        .arg(fixture_dir().join("scene.json"))
+        .arg("--material-overrides")
+        .arg(&path)
+        .arg("--presentation")
+        .output()
+        .expect("headless binary runs with overrides");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "exit={:?} stderr={stderr} stdout={stdout}",
+        output.status.code()
+    );
+    assert!(
+        stdout.contains("material-overrides: path=")
+            && stdout.contains("materials=1")
+            && stdout.contains("objects=1")
+            && stdout.contains("draw_materials=1"),
+        "override diagnostic missing: {stdout}"
+    );
+    let root = stdout
+        .lines()
+        .find(|line| line.contains("draw 0:"))
+        .expect("root draw row");
+    assert!(root.contains("name=root"), "{root}");
+    assert!(root.contains("alpha=opaque"), "{root}");
+    assert!(root.contains("roughness=0.250"), "{root}");
+    assert!(root.contains("metallic=0.900"), "{root}");
+    let child = stdout
+        .lines()
+        .find(|line| line.contains("draw 1:"))
+        .expect("child draw row");
+    assert!(child.contains("name=offset-cube"), "{child}");
+    assert!(child.contains("alpha=blend"), "{child}");
+    assert!(
+        child.contains("base_color=(0.300, 0.600, 1.000, 0.350)"),
+        "{child}"
+    );
+    // The material override edits the shared source material, so the child
+    // inherits metallic/roughness before its object patch is cloned.
+    assert!(child.contains("roughness=0.250"), "{child}");
+
+    let missing_path = write_overrides(
+        "materials-missing",
+        r#"{
+          "format": "oncraft.model-material-overrides",
+          "version": 1,
+          "objects": [{"name": "missing", "patch": {"roughness": 0.5}}]
+        }"#,
+    );
+    let missing = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--model-scene")
+        .arg(fixture_dir().join("scene.json"))
+        .arg("--material-overrides")
+        .arg(&missing_path)
+        .output()
+        .expect("headless binary runs");
+    assert_eq!(Some(2), missing.status.code());
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(stderr.contains("missing"), "{stderr}");
+    assert!(stderr.contains("root"), "available names missing: {stderr}");
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&missing_path);
+}
+
 #[test]
 fn headless_binary_reports_the_fixture_counts_and_exits_cleanly() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))

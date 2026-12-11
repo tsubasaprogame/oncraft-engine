@@ -90,5 +90,8 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     let ambient = frame.ambient.rgb * base.rgb;
     let emissive = input.emissive_flags.rgb;
     let color = ambient + direct * (diffuse + vec3<f32>(specular)) + emissive;
-    return vec4<f32>(color, base.a);
+    // `params.w` marks blend materials. Opaque and masked fragments write a
+    // fully opaque alpha so the colour target stays valid for compositing.
+    let alpha = select(1.0, clamp(base.a, 0.0, 1.0), input.params.w > 0.5);
+    return vec4<f32>(color, alpha);
 }
