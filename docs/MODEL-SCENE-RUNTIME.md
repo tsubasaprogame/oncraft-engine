@@ -237,10 +237,12 @@ render-client-rs\target\release\oncraft-native.exe ^
 Use `--connect-seconds <N>` for a bounded run, and `--hidden` for an automated
 smoke. A hidden run renders one frame synchronously and exits; a visible run is
 an ordinary inspectable window. `--model-camera` accepts `orbit` (default,
-3/4 view) or `front`; `--camera-yaw` and `--camera-distance` still override the
-framing. Unlike the live space camera, the model-scene camera fits the scene
-bounds and does not clamp its distance to 10–250 units, so a 4 cm CAD part and a
-kilometre-scale station both frame correctly. `--model-scene` cannot be combined
+3/4 view) or `front` (straight down -Z); `--camera-yaw` and `--camera-distance`
+still override the framing. Unlike the live space camera, the model-scene camera
+fits the scene bounds and does not clamp its distance to 10–250 units, so a
+4 cm CAD part and a kilometre-scale station both frame correctly. Right-drag
+orbits, middle-drag pans, the wheel zooms, `F` focuses the selected draw and
+`Home` restores the startup view. `--model-scene` cannot be combined
 with `--demo`, `--race` or `--net-input`; `--attach` and
 `--material-overrides` require `--model-scene`.
 
@@ -275,8 +277,10 @@ the default `select` action (left button) for 3D picking:
   material, alpha mode, triangle count and the current clip. `Close` in the
   panel or `Esc` clears the selection.
 - A click on the panel is consumed and never falls through to 3D picking.
-- Right-button drag remains camera orbit; the wheel remains raw zoom. Mouse
-  wheel actions are not part of input-map schema v1 yet.
+- Right-button drag orbits in yaw and pitch; middle-button drag pans; the wheel
+  remains raw zoom. Mouse wheel actions are not part of input-map schema v1 yet.
+- `F` frames the selected draw and `Home` restores the initial view. `front`
+  mode now really looks down the model's -Z axis; `orbit` keeps the 3/4 view.
 - `select` and `context_menu` can be rebound in `config/input-map.json`; rebind
   capture is still keyboard-only, so edit the JSON for mouse bindings.
   `context_menu` is reserved for a future UI menu; right-drag still orbits the

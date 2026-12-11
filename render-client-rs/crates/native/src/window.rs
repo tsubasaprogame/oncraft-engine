@@ -486,37 +486,103 @@ const DEMO_SCENE: &str = include_str!("../../../fixtures/demo-scene-v1.json");
 /// right for ships but hides millimetre-scale CAD parts. This camera keeps an
 /// explicit distance and near/far derived from the scene bounds, and the window
 /// hands it to the renderer as a `CameraFrame`; the space clamp never applies.
+/// Right-drag orbits in yaw and pitch, middle-drag pans, `F` focuses the
+/// selected draw and `Home` restores the initial framing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ModelSceneCamera {
     target: Vec3,
     distance: f32,
     radius: f32,
+    yaw: f32,
+    pitch: f32,
+    home: ModelSceneHome,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ModelSceneHome {
+    target: Vec3,
+    distance: f32,
+    radius: f32,
+    yaw: f32,
+    pitch: f32,
+}
+
+/// Default 3/4 elevation: the historical `(sin yaw, 0.7, cos yaw)` direction
+/// normalised, kept as an angle so vertical orbit and pan have a stable basis.
+const MODEL_ORBIT_PITCH: f32 = 0.610_726;
+/// Keep the camera away from the pole where the up vector becomes unstable.
+const MODEL_PITCH_LIMIT: f32 = 1.45;
+/// Radians of yaw/pitch per cursor pixel.
+const MODEL_ORBIT_SENSITIVITY: f32 = 0.01;
+
 impl ModelSceneCamera {
-    fn fit(bounds: ModelSceneBounds, user_distance: Option<f32>) -> Self {
+    fn fit(
+        bounds: ModelSceneBounds,
+        user_distance: Option<f32>,
+        mode: ModelCameraMode,
+        user_yaw: Option<f32>,
+    ) -> Self {
         let radius = bounds.radius().max(1.0e-4);
-        let fit = radius / (CAMERA_FOV_Y * 0.5).tan() * 1.35;
-        let min_distance = (radius * 0.02).max(1.0e-4);
-        let max_distance = (radius * 200.0).max(1.0);
-        let distance = user_distance
-            .filter(|distance| distance.is_finite() && *distance > 0.0)
-            .unwrap_or(fit)
-            .clamp(min_distance, max_distance);
+        let distance = Self::fit_distance(radius, user_distance);
+        let (default_yaw, pitch) = match mode {
+            ModelCameraMode::Orbit => (0.65, MODEL_ORBIT_PITCH),
+            ModelCameraMode::Front => (0.0, 0.0),
+        };
+        let yaw = user_yaw
+            .filter(|yaw| yaw.is_finite())
+            .unwrap_or(default_yaw);
+        let target = Vec3::from_array(bounds.center());
         Self {
-            target: Vec3::from_array(bounds.center()),
+            target,
             distance,
             radius,
+            yaw,
+            pitch,
+            home: ModelSceneHome {
+                target,
+                distance,
+                radius,
+                yaw,
+                pitch,
+            },
         }
     }
 
-    /// Camera-relative frame for the current yaw and window size.
-    fn frame(&self, yaw: f32, width: u32, height: u32) -> Option<CameraFrame> {
+    fn fit_distance(radius: f32, user_distance: Option<f32>) -> f32 {
+        let fit = radius / (CAMERA_FOV_Y * 0.5).tan() * 1.35;
+        let min_distance = (radius * 0.02).max(1.0e-4);
+        let max_distance = (radius * 200.0).max(1.0);
+        user_distance
+            .filter(|distance| distance.is_finite() && *distance > 0.0)
+            .unwrap_or(fit)
+            .clamp(min_distance, max_distance)
+    }
+
+    /// Unit vector from the target toward the eye.
+    fn eye_direction(&self) -> Vec3 {
+        let horizontal = self.pitch.cos();
+        Vec3::new(
+            self.yaw.sin() * horizontal,
+            self.pitch.sin(),
+            self.yaw.cos() * horizontal,
+        )
+    }
+
+    /// Camera-right and camera-up in world space, derived from the same
+    /// direction the frame uses.
+    fn basis(&self) -> (Vec3, Vec3) {
+        let forward = -self.eye_direction();
+        let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+        let up = right.cross(forward).try_normalize().unwrap_or(Vec3::Y);
+        (right, up)
+    }
+
+    /// Camera-relative frame for the current orbit and window size.
+    fn frame(&self, width: u32, height: u32) -> Option<CameraFrame> {
         if width == 0 || height == 0 {
             return None;
         }
-        let direction = Vec3::new(yaw.sin(), 0.7, yaw.cos()).normalize();
-        let eye = self.target + direction * self.distance;
+        let eye = self.target + self.eye_direction() * self.distance;
         let near = (self.radius * 0.01).clamp(1.0e-5, 1.0);
         let far = (self.distance + self.radius * 8.0).max(near * 10.0);
         CameraFrame::from_look_at(
@@ -540,6 +606,50 @@ impl ModelSceneCamera {
         let min_distance = (self.radius * 0.02).max(1.0e-4);
         let max_distance = (self.radius * 200.0).max(1.0);
         self.distance = (self.distance * factor).clamp(min_distance, max_distance);
+    }
+
+    /// Right-drag orbit. Pixel deltas keep the same feel as the space camera.
+    fn rotate(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        self.yaw = (self.yaw + dx * MODEL_ORBIT_SENSITIVITY).rem_euclid(std::f32::consts::TAU);
+        self.pitch = (self.pitch - dy * MODEL_ORBIT_SENSITIVITY)
+            .clamp(-MODEL_PITCH_LIMIT, MODEL_PITCH_LIMIT);
+    }
+
+    /// Middle-drag pan. The target moves opposite to the cursor so the content
+    /// follows the drag; the scale matches the projected size at the target.
+    fn pan(&mut self, dx: f32, dy: f32, width: u32, height: u32) {
+        if !dx.is_finite() || !dy.is_finite() || width == 0 || height == 0 {
+            return;
+        }
+        let (right, up) = self.basis();
+        let world_per_pixel = 2.0 * self.distance * (CAMERA_FOV_Y * 0.5).tan() / height as f32;
+        self.target -= right * dx * world_per_pixel;
+        self.target += up * dy * world_per_pixel;
+        if !self.target.is_finite() {
+            self.target = self.home.target;
+        }
+    }
+
+    /// Frame a selected draw and keep its radius for near/far and zoom limits.
+    fn focus(&mut self, center: Vec3, radius: f32) {
+        if !center.is_finite() || !radius.is_finite() || radius <= 0.0 {
+            return;
+        }
+        self.target = center;
+        self.radius = radius;
+        self.distance = Self::fit_distance(radius, None);
+    }
+
+    /// Restore the startup target, distance, radius and orientation.
+    fn reset(&mut self) {
+        self.target = self.home.target;
+        self.distance = self.home.distance;
+        self.radius = self.home.radius;
+        self.yaw = self.home.yaw;
+        self.pitch = self.home.pitch;
     }
 }
 
@@ -812,7 +922,10 @@ struct WindowApp {
     cursor: (f32, f32),
     /// Правая кнопка держит вращение камеры; отпускание прекращает drag.
     right_dragging: bool,
+    /// Средняя кнопка держит панораму камеры model-scene.
+    middle_dragging: bool,
     last_cursor_x: Option<f32>,
+    last_cursor_y: Option<f32>,
     /// Shift превращает покупку 1 в покупку 5; подсказка есть в HUD.
     shift: bool,
     started: Instant,
@@ -1125,13 +1238,15 @@ impl WindowApp {
             camera.set_zoom(oncraft_client_core::BASE_CAMERA_DISTANCE / distance);
         }
         let model_orbit = options.model_scene.as_ref().map(|loaded| {
-            let orbit = ModelSceneCamera::fit(loaded.bounds, options.camera_distance);
+            let orbit = ModelSceneCamera::fit(
+                loaded.bounds,
+                options.camera_distance,
+                options.model_camera,
+                options.camera_yaw,
+            );
             camera.focus_x = orbit.target.x / MAP_TO_WORLD;
             camera.focus_y = -orbit.target.z / MAP_TO_WORLD;
-            camera.yaw = options.camera_yaw.unwrap_or(match options.model_camera {
-                ModelCameraMode::Orbit => 0.65,
-                ModelCameraMode::Front => 0.0,
-            });
+            camera.yaw = orbit.yaw;
             orbit
         });
         let scene_pick = options
@@ -1182,7 +1297,9 @@ impl WindowApp {
         Self {
             size: [options.width.max(1), options.height.max(1)],
             right_dragging: false,
+            middle_dragging: false,
             last_cursor_x: None,
+            last_cursor_y: None,
             demo: options.demo.clone(),
             options,
             host,
@@ -1523,6 +1640,52 @@ impl WindowApp {
             }
         }
         consumed
+    }
+
+    /// Camera-only keys for the bridge-free model scene. `F` frames the
+    /// selected draw; `Home` restores the startup view. Both are consumed even
+    /// without a selection so they never fall through to game actions.
+    fn handle_camera_key(&mut self, code: KeyCode) -> bool {
+        if self.model_orbit.is_none() {
+            return false;
+        }
+        match code {
+            KeyCode::KeyF => {
+                if let Some((center, radius)) = self.selection_camera_target() {
+                    if let Some(orbit) = self.model_orbit.as_mut() {
+                        orbit.focus(center, radius);
+                    }
+                    println!(
+                        "camera: focus center=({:.3},{:.3},{:.3}) radius={radius:.3}",
+                        center.x, center.y, center.z
+                    );
+                }
+            }
+            KeyCode::Home => {
+                if let Some(orbit) = self.model_orbit.as_mut() {
+                    orbit.reset();
+                }
+                println!("camera: reset");
+            }
+            _ => return false,
+        }
+        self.request_redraw();
+        true
+    }
+
+    /// Render-space bounds of the selected static draw, used by `F`.
+    fn selection_camera_target(&self) -> Option<(Vec3, f32)> {
+        let Selection::SceneDraw { index } = self.selection.as_ref()? else {
+            return None;
+        };
+        let draw = self
+            .scene_pick
+            .as_ref()?
+            .draws
+            .iter()
+            .find(|draw| draw.index == *index)?;
+        let radius = ((draw.aabb.max - draw.aabb.min) * 0.5).length().max(1.0e-4);
+        Some((draw.aabb.center(), radius))
     }
 
     fn handle_key(&mut self, code: KeyCode) {
@@ -2003,7 +2166,7 @@ impl WindowApp {
             view = view.with_camera_frame(frame);
         }
         if let Some(orbit) = &self.model_orbit {
-            if let Some(frame) = orbit.frame(self.camera.yaw, self.size[0], self.size[1]) {
+            if let Some(frame) = orbit.frame(self.size[0], self.size[1]) {
                 view = view.with_camera_frame(frame);
             }
         }
@@ -2572,6 +2735,10 @@ impl ApplicationHandler for WindowApp {
             WindowEvent::Focused(false) => {
                 self.input_map.clear_held();
                 self.shift = false;
+                self.right_dragging = false;
+                self.middle_dragging = false;
+                self.last_cursor_x = None;
+                self.last_cursor_y = None;
                 self.send_race_input(true);
             }
             WindowEvent::Resized(size) => {
@@ -2593,13 +2760,28 @@ impl ApplicationHandler for WindowApp {
                     return;
                 }
                 let x = position.x as f32;
+                let y = position.y as f32;
+                let dx = self.last_cursor_x.map(|last| x - last);
+                let dy = self.last_cursor_y.map(|last| y - last);
                 if self.right_dragging {
-                    if let Some(last_x) = self.last_cursor_x {
-                        self.camera.rotate((x - last_x) * 0.01);
+                    if let (Some(dx), Some(dy)) = (dx, dy) {
+                        if let Some(orbit) = self.model_orbit.as_mut() {
+                            orbit.rotate(dx, dy);
+                        } else {
+                            self.camera.rotate(dx * 0.01);
+                        }
+                    }
+                }
+                if self.middle_dragging {
+                    if let (Some(dx), Some(dy)) = (dx, dy) {
+                        if let Some(orbit) = self.model_orbit.as_mut() {
+                            orbit.pan(dx, dy, self.size[0], self.size[1]);
+                        }
                     }
                 }
                 self.last_cursor_x = Some(x);
-                self.cursor = (x, position.y as f32);
+                self.last_cursor_y = Some(y);
+                self.cursor = (x, y);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if self.options.fps {
@@ -2628,7 +2810,17 @@ impl ApplicationHandler for WindowApp {
                         self.right_dragging = state == ElementState::Pressed;
                         if self.right_dragging {
                             self.last_cursor_x = Some(self.cursor.0);
+                            self.last_cursor_y = Some(self.cursor.1);
                             self.handle_click(PointerButton::Right);
+                        }
+                    }
+                    // Средняя кнопка — панорама model-scene; в остальных
+                    // режимах она не назначается и событие остаётся свободным.
+                    MouseButton::Middle if self.model_orbit.is_some() => {
+                        self.middle_dragging = state == ElementState::Pressed;
+                        if self.middle_dragging {
+                            self.last_cursor_x = Some(self.cursor.0);
+                            self.last_cursor_y = Some(self.cursor.1);
                         }
                     }
                     MouseButton::Left if state == ElementState::Pressed => {
@@ -2658,7 +2850,10 @@ impl ApplicationHandler for WindowApp {
                         self.handle_fps_key(code, pressed);
                     } else if self.vehicle_input_enabled() {
                         self.handle_vehicle_key(code, pressed);
-                    } else if pressed && !self.handle_animation_key(code) {
+                    } else if pressed
+                        && !self.handle_camera_key(code)
+                        && !self.handle_animation_key(code)
+                    {
                         self.handle_key(code);
                     }
                 }
@@ -2927,8 +3122,8 @@ mod tests {
             .join("../../fixtures/model-scene/scene.json");
         let loaded = crate::model_scene::load_model_scene(&path).expect("fixture loads");
         let index = ScenePickIndex::from_loaded(&loaded);
-        let camera = ModelSceneCamera::fit(loaded.bounds, None);
-        let frame = camera.frame(0.65, 1280, 720).expect("frame");
+        let camera = ModelSceneCamera::fit(loaded.bounds, None, ModelCameraMode::Orbit, None);
+        let frame = camera.frame(1280, 720).expect("frame");
         let child = index.draws[1].aabb;
         let rect = child
             .screen_rect(frame.view_proj, frame.eye, 1280.0, 720.0)
@@ -2955,13 +3150,13 @@ mod tests {
             min: [-0.02, -0.002, -0.01],
             max: [0.02, 0.002, 0.01],
         };
-        let camera = ModelSceneCamera::fit(bounds, None);
+        let camera = ModelSceneCamera::fit(bounds, None, ModelCameraMode::Orbit, None);
         assert!(
             camera.distance > 0.0 && camera.distance < 0.1,
             "distance {}",
             camera.distance
         );
-        let frame = camera.frame(0.65, 1280, 720).expect("frame");
+        let frame = camera.frame(1280, 720).expect("frame");
         assert!(
             frame.near > 0.0 && frame.near < 1.0e-3,
             "near {}",
@@ -2992,16 +3187,16 @@ mod tests {
             min: [-5000.0, -100.0, -5000.0],
             max: [5000.0, 100.0, 5000.0],
         };
-        let camera = ModelSceneCamera::fit(large, None);
+        let camera = ModelSceneCamera::fit(large, None, ModelCameraMode::Orbit, None);
         assert!(camera.distance > 10_000.0);
-        let frame = camera.frame(0.0, 800, 600).expect("frame");
+        let frame = camera.frame(800, 600).expect("frame");
         assert!(frame.far > camera.distance);
 
         let bounds = ModelSceneBounds {
             min: [0.0, 1.0, 0.0],
             max: [2.0, 5.0, 2.0],
         };
-        let camera = ModelSceneCamera::fit(bounds, Some(0.5));
+        let camera = ModelSceneCamera::fit(bounds, Some(0.5), ModelCameraMode::Orbit, None);
         assert!((camera.distance - 0.5).abs() < 1e-6);
         assert!(
             (camera.target.y - 3.0).abs() < 1e-6,
@@ -3015,7 +3210,7 @@ mod tests {
             min: [-1.0, -1.0, -1.0],
             max: [1.0, 1.0, 1.0],
         };
-        let mut camera = ModelSceneCamera::fit(bounds, None);
+        let mut camera = ModelSceneCamera::fit(bounds, None, ModelCameraMode::Orbit, None);
         for _ in 0..20 {
             camera.zoom(1000.0);
         }
@@ -3033,5 +3228,71 @@ mod tests {
             camera.distance
         );
         assert!(camera.distance.is_finite() && camera.distance > 0.0);
+    }
+
+    #[test]
+    fn model_scene_camera_front_mode_looks_down_negative_z() {
+        let bounds = ModelSceneBounds {
+            min: [-1.0, -1.0, -1.0],
+            max: [1.0, 1.0, 1.0],
+        };
+        let camera = ModelSceneCamera::fit(bounds, None, ModelCameraMode::Front, None);
+        let frame = camera.frame(800, 600).expect("frame");
+        let forward = (camera.target - frame.eye).normalize();
+        assert!(
+            (forward.z + 1.0).abs() < 1e-5,
+            "front mode should look down -Z: {forward:?}"
+        );
+        assert!(forward.y.abs() < 1e-5, "front mode has no elevation");
+    }
+
+    #[test]
+    fn model_scene_camera_orbit_clamps_pitch_and_pan_keeps_distance() {
+        let bounds = ModelSceneBounds {
+            min: [-1.0, -1.0, -1.0],
+            max: [1.0, 1.0, 1.0],
+        };
+        let mut camera = ModelSceneCamera::fit(bounds, Some(10.0), ModelCameraMode::Orbit, None);
+        let yaw = camera.yaw;
+        camera.rotate(100.0, 0.0);
+        assert!((camera.yaw - yaw - 1.0).abs() < 1e-4, "yaw follows dx");
+        camera.rotate(0.0, -100_000.0);
+        assert!((camera.pitch - MODEL_PITCH_LIMIT).abs() < 1e-5);
+        assert!(camera.frame(800, 600).is_some());
+
+        let target = camera.target;
+        let distance = camera.distance;
+        camera.pan(50.0, -25.0, 800, 600);
+        assert!(
+            (camera.distance - distance).abs() < 1e-6,
+            "pan does not zoom"
+        );
+        assert!((camera.target - target).length() > 0.0, "target moves");
+        assert!(camera.target.is_finite());
+        assert!(camera.frame(800, 600).is_some());
+    }
+
+    #[test]
+    fn model_scene_camera_focus_and_home_restore_the_scene() {
+        let bounds = ModelSceneBounds {
+            min: [-100.0, -100.0, -100.0],
+            max: [100.0, 100.0, 100.0],
+        };
+        let mut camera = ModelSceneCamera::fit(bounds, None, ModelCameraMode::Orbit, None);
+        let home = camera.home;
+        let center = Vec3::new(10.0, 20.0, 30.0);
+        camera.focus(center, 0.5);
+        assert_eq!(center, camera.target);
+        assert!((camera.radius - 0.5).abs() < 1e-6);
+        assert!(camera.distance < home.distance, "focus closes in");
+        let frame = camera.frame(800, 600).expect("frame");
+        assert!(frame.near <= 0.005, "near follows the focused radius");
+
+        camera.reset();
+        assert_eq!(home.target, camera.target);
+        assert!((home.distance - camera.distance).abs() < 1e-6);
+        assert!((home.radius - camera.radius).abs() < 1e-6);
+        assert!((home.yaw - camera.yaw).abs() < 1e-6);
+        assert!((home.pitch - camera.pitch).abs() < 1e-6);
     }
 }

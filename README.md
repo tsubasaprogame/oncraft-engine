@@ -159,8 +159,9 @@ OnCraft — детерминированное игровое ядро и игр
   на паузу, R перезапускает (в режиме `--model-scene`).
 - `-Attach <bone>=<file>` — модель на именованной кости; можно повторять.
 - ЛКМ выбирает импортированную деталь/инстанс в 3D, `Esc` или `Close` в панели
-  снимает выбор; ПКМ — орбита, колесо — зум. Привязки `select`/`context_menu`
-  лежат в `config/input-map.json`.
+  снимает выбор; ПКМ — орбита (yaw/pitch), СКМ — панорама, колесо — зум,
+  `F` — кадрировать выбор, `Home` — исходный вид. Привязки
+  `select`/`context_menu` лежат в `config/input-map.json`.
 - `-Ui <file> -Screen <id>` — версионированный `oncraft.ui-document` v1:
   окна, вложенные панели, списки, кнопки, tooltips, PNG-картинки,
   кликабельные image-регионы и data bindings. Схема — [docs/UI-DOCUMENT.md](docs/UI-DOCUMENT.md).

@@ -228,7 +228,9 @@ to the resolver. A press of `select` ray-picks the imported draw or named model
 instance under the cursor. The selected object gets a screen-space marker and a
 panel with mesh/material/clip information; `Close` in the panel or `Esc` clears
 it. A click on the panel is consumed and never falls through to 3D picking.
-Right-button drag remains camera orbit, and the wheel remains raw zoom.
+Right-button drag orbits (yaw and pitch); middle-button drag pans; the wheel
+remains raw zoom. `F` frames the selected draw and `Home` restores the initial
+model-scene view.
 
 The panel is a versioned `oncraft.ui-document` v1 screen; see
 [UI-DOCUMENT.md](UI-DOCUMENT.md) for the schema, `--ui-document` and the data
