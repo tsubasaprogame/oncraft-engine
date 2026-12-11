@@ -254,6 +254,7 @@ play-model.bat export\hero.glb
 play-model.bat export\hero.glb -Clip Walk -Attach right-hand=export\raygun.glb
 play-model.bat export\hero.glb -SmokeTest
 play-model.bat export\hero.glb -DebugUi
+play-model.bat export\hero.glb -Export export\hero.scene-edit.json
 ```
 
 OCPK packs use the same flag; the loader selects the container by the `OCPK`
@@ -323,9 +324,45 @@ camera moves.
 Edits are incremental. The renderer rewrites one instance block and refreshes
 the transparent-sort centre; meshes, textures and materials are not re-uploaded.
 The CPU scene, pick index, selection marker and focus target use the same new
-matrix. Changes are in-memory only: there is no save/export, undo/redo,
-rotation, scale or skinned-draw editing yet. Skinned draws keep their
-animation-runtime transform and reject static nudges with a diagnostic.
+matrix. Skinned draws keep their animation-runtime transform and reject static
+nudges with a diagnostic.
+
+### Saving scene edits
+
+`Ctrl+S` or the `Save scene` button writes a versioned
+`oncraft.scene-edit` v1 document. The save target is:
+
+1. `--export-scene <FILE>` when supplied;
+2. the opened `.scene-edit.json` itself when the window was started from an
+   edit document;
+3. otherwise `<source stem>.scene-edit.json` next to the base scene.
+
+The document references the base asset by a relative path and stores the world
+matrix of every draw:
+
+```json
+{
+  "format": "oncraft.scene-edit",
+  "version": 1,
+  "base": "scene.json",
+  "draws": [
+    { "draw": 0, "model": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] }
+  ]
+}
+```
+
+Opening the edit file through `--model-scene` loads the base scene normally
+(textures, materials, skins and animations are preserved), then applies the
+matrices and recomputes framing bounds. Writing all draws makes repeated saves
+idempotent. The editor refuses to overwrite the base scene. `Reset draw`
+restores the transform the scene was opened with, not necessarily the original
+asset transform.
+
+This is a save format for editor sessions, not a standalone shipping asset: it
+does not bake a new glTF/OCPK yet, and it does not save material overrides,
+camera state or selection. The document references draw indices, so changing the
+base scene can invalidate a saved edit; there is no base hash guard yet. A
+geometry bake/export is a separate step.
 
 ### Material overrides and alpha modes
 

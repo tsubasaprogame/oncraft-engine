@@ -1300,6 +1300,7 @@ const SELECTION_JSON: &str = r#"{
           "rows": [
             {"type": "label", "text": "{{kind}}", "style": "muted"},
             {"type": "label", "text": "pos {{position}} · step {{step}}", "style": "muted"},
+            {"type": "label", "text": "{{status}}", "style": "muted"},
             {"type": "separator"},
             {
               "type": "list",
@@ -1315,6 +1316,12 @@ const SELECTION_JSON: &str = r#"{
             {"type": "button", "text": "Z −", "action": {"id": "nudge", "payload": "z-"}},
             {"type": "button", "text": "Z +", "action": {"id": "nudge", "payload": "z+"}},
             {"type": "button", "text": "Reset draw", "action": {"id": "reset-draw"}},
+            {
+              "type": "button",
+              "text": "Save scene (Ctrl+S)",
+              "action": {"id": "save-scene"},
+              "tooltip": "Write {{export}}"
+            },
             {"type": "button", "text": "Focus (F)", "action": {"id": "focus-selection"}},
             {"type": "button", "text": "Close", "action": {"id": "close-selection"}}
           ]
@@ -1446,7 +1453,12 @@ mod tests {
                 "missing nudge payload {payload}"
             );
         }
-        for id in ["reset-draw", "focus-selection", "close-selection"] {
+        for id in [
+            "reset-draw",
+            "save-scene",
+            "focus-selection",
+            "close-selection",
+        ] {
             assert!(
                 frame.regions.iter().any(|region| matches!(
                     &region.action,
@@ -1523,6 +1535,10 @@ mod tests {
             &region.action,
             OverlayAction::UiAction { id, payload }
                 if id == "nudge" && payload.as_deref() == Some("x-")
+        )));
+        assert!(frame.regions.iter().any(|region| matches!(
+            &region.action,
+            OverlayAction::UiAction { id, .. } if id == "save-scene"
         )));
         assert!(frame
             .lines

@@ -11,10 +11,11 @@ rem   -Clip <name|N>    start on this animation clip (or `none` for bind pose)
 rem   -Attach <bone>=<file>  attach a model to a skeleton node; repeatable
 rem   -Ui <file>        v1 UI document rendered over the scene
 rem   -Screen <id>      screen inside the UI document
+rem   -Export <file>    save target for the scene editor (Ctrl+S in the window)
 rem
 rem In the window: LMB select, drag a colored axis to move the draw;
 rem arrows nudge X/Z, PageUp/PageDown nudge Y (Shift x10, Alt x0.1);
-rem F focuses, Home resets, RMB orbits, MMB pans, wheel zooms.
+rem F focuses, Home resets, Ctrl+S saves edits, RMB orbits, MMB pans, wheel zooms.
 rem A raw .glb/.gltf is imported in memory; cooked JSON/OCPK stays the fast path.
 rem The launcher builds the native client if needed.
 setlocal EnableExtensions EnableDelayedExpansion
@@ -27,6 +28,7 @@ set "CLIP="
 set "ATTACH="
 set "UI="
 set "SCREEN="
+set "EXPORT="
 set "SMOKE=0"
 set "DEBUG=0"
 
@@ -60,6 +62,11 @@ if /I "%~1"=="-Screen" (
     shift
     goto :next
 )
+if /I "%~1"=="-Export" (
+    set "EXPORT=%~2"
+    shift
+    goto :next
+)
 if not defined SCENE (
     set "SCENE=%~f1"
     goto :next
@@ -82,6 +89,7 @@ if defined CLIP set ARGS=!ARGS! --model-clip "!CLIP!"
 if defined ATTACH set ARGS=!ARGS! !ATTACH!
 if "%SMOKE%"=="0" if defined UI set ARGS=!ARGS! --ui-document "!UI!"
 if "%SMOKE%"=="0" if defined SCREEN set ARGS=!ARGS! --ui-screen "!SCREEN!"
+if "%SMOKE%"=="0" if defined EXPORT set ARGS=!ARGS! --export-scene "!EXPORT!"
 if "%DEBUG%"=="1" if "%SMOKE%"=="0" set ARGS=!ARGS! --debug-ui
 
 set "MANIFEST=%ROOT%render-client-rs\Cargo.toml"
@@ -105,6 +113,7 @@ echo   -Clip ^<name^|N^|none^>     startup animation clip
 echo   -Attach ^<bone^>=^<file^>     attach a model to a skeleton node; repeatable
 echo   -Ui ^<file^>               v1 UI document
 echo   -Screen ^<id^>             screen inside the UI document
+echo   -Export ^<file^>           save target for Ctrl+S scene edits
 exit /b 2
 
 :nocargo

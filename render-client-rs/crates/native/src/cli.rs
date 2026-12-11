@@ -206,6 +206,9 @@ pub struct Args {
     pub model_scene: Option<PathBuf>,
     /// Optional v1 material override JSON applied to `model_scene`.
     pub material_overrides: Option<PathBuf>,
+    /// Where the play-in-editor saves its scene-edit document. Defaults to
+    /// `<base>.scene-edit.json` next to the scene.
+    pub export_scene: Option<PathBuf>,
     /// Startup clip override(s); see [`ClipSpec`].
     pub clips: Vec<ClipSpec>,
     /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
@@ -265,6 +268,7 @@ impl Default for Args {
             screenshot: None,
             model_scene: None,
             material_overrides: None,
+            export_scene: None,
             clips: Vec::new(),
             attachments: Vec::new(),
             ui_document: None,
@@ -336,6 +340,7 @@ Window (winit + wgpu):
   --attach <BONE>=<FILE>   attach a model to a named skeleton node of
                            --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
+  --export-scene <FILE>    save target for the play-in-editor (window + model-scene)
   --ui-document <FILE>     v1 JSON UI document rendered by the native overlay
   --ui-screen <ID>         screen inside --ui-document (default: first)
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
@@ -441,6 +446,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--material-overrides" => {
                 parsed.material_overrides = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--export-scene" => {
+                parsed.export_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
             }
             "--model-clip" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -588,6 +596,16 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
     if parsed.material_overrides.is_some() && parsed.model_scene.is_none() {
         return Err(CliError::Conflict(
             "--material-overrides requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.export_scene.is_some() && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--export-scene requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.export_scene.is_some() && !parsed.window {
+        return Err(CliError::Conflict(
+            "--export-scene requires --window".to_string(),
         ));
     }
     if !parsed.attachments.is_empty() && parsed.model_scene.is_none() {
@@ -1106,6 +1124,34 @@ mod tests {
         assert!(matches!(
             parse_args(&["--window", "--camera-yaw", "nan"]),
             Err(CliError::InvalidValue { .. })
+        ));
+    }
+
+    #[test]
+    fn export_scene_requires_model_scene_and_window() {
+        let args = run_args(&[
+            "--window",
+            "--model-scene",
+            "scene.json",
+            "--export-scene",
+            "edited.scene-edit.json",
+        ]);
+        assert_eq!(
+            Some(PathBuf::from("edited.scene-edit.json")),
+            args.export_scene
+        );
+        assert!(matches!(
+            parse_args(&["--window", "--export-scene", "edited.json"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&[
+                "--model-scene",
+                "scene.json",
+                "--export-scene",
+                "edited.json"
+            ]),
+            Err(CliError::Conflict(_))
         ));
     }
 

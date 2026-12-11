@@ -121,7 +121,7 @@ Status is about **usable capability**, not about a module existing with a simila
 
 | Godot | Status | SR2 | Workaround | Roadmap |
 |---|---|---|---|---|
-| Editor with play-in-editor | partial | pain | `:editor` (Compose) + native egui inspector (`F1`, `--debug-ui`), native imported-scene translation editing (panel, keyboard nudge, axis gizmo), hot reload for some settings | Edits are in-memory; no save/export, undo/redo, rotation/scale or full play-in-editor parity |
+| Editor with play-in-editor | partial | pain | `:editor` (Compose) + native egui inspector (`F1`, `--debug-ui`), native imported-scene translation editing (panel, keyboard nudge, axis gizmo) and `oncraft.scene-edit` v1 save, hot reload for some settings | No standalone glTF/OCPK bake; no undo/redo, rotation/scale or full play-in-editor parity |
 | Remote debugger, profiler | partial | n/a | Native inspector panels, GPU timings, `docs/DEBUG-UI.md`, golden frames | No remote debugger |
 | Windows export | partial | n/a | Gradle + cargo + `.bat`; `:packaging` | Works |
 | Linux / macOS export | missing | pain | Unverified; Jolt native is Windows-only | Not scheduled |

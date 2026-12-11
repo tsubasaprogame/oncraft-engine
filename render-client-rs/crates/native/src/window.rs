@@ -22,6 +22,7 @@
 //! `--adapter warp`.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -72,6 +73,7 @@ use crate::render_loop::{
     fps_viewmodel_draws, frame_for, model_instance_frame_for, model_instance_world_model,
     pbr_frame_for, scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
 };
+use crate::scene_edit;
 use crate::ui::{
     build_overlay as build_ui_overlay, UiAssets, UiData, UiDocument, UiFrameOptions,
     SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
@@ -116,6 +118,9 @@ pub struct WindowOptions {
     pub ui_screen: Option<String>,
     /// RGBA8 images referenced by the UI document.
     pub ui_images: Vec<OverlayImage>,
+    /// Save target for the play-in-editor; `None` derives a path next to the
+    /// source scene.
+    pub scene_export: Option<std::path::PathBuf>,
     /// Framing preset for `model_scene`.
     pub model_camera: ModelCameraMode,
     /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
@@ -157,6 +162,7 @@ impl Default for WindowOptions {
             ui_document: None,
             ui_screen: None,
             ui_images: Vec::new(),
+            scene_export: None,
             model_camera: ModelCameraMode::Orbit,
             race: false,
             net_input: false,
@@ -463,6 +469,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         ui_document,
         ui_screen: args.ui_screen.clone(),
         ui_images,
+        scene_export: args.export_scene.clone(),
         model_camera: args.model_camera,
         race: args.race,
         net_input: args.net_input,
@@ -887,6 +894,10 @@ struct SelectionData {
     position: Option<Vec3>,
     /// One keyboard/panel nudge in scene units.
     nudge_step: Option<f32>,
+    /// Last scene-edit save result.
+    save_status: Option<String>,
+    /// Where `Save scene` writes.
+    export_path: Option<String>,
 }
 
 impl SelectionData {
@@ -905,6 +916,12 @@ impl SelectionData {
         }
         if let Some(step) = self.nudge_step {
             data.insert("step", format!("{step:.6}"));
+        }
+        if let Some(status) = &self.save_status {
+            data.insert("status", status.clone());
+        }
+        if let Some(export) = &self.export_path {
+            data.insert("export", export.clone());
         }
         data
     }
@@ -1133,6 +1150,10 @@ struct WindowApp {
     shift: bool,
     /// Alt включает точный шаг редактора (×0.1).
     alt: bool,
+    /// Ctrl включает Ctrl+S.
+    ctrl: bool,
+    /// Last scene-edit save result, shown by the transform panel.
+    save_status: Option<String>,
     started: Instant,
     deadline: Option<Instant>,
     last_connect_attempt: Option<Instant>,
@@ -1186,6 +1207,30 @@ fn editor_axis(payload: &str) -> Option<Vec3> {
         "z-" => Some(-Vec3::Z),
         "z+" => Some(Vec3::Z),
         _ => None,
+    }
+}
+
+/// Default save target next to a source scene.
+fn default_scene_edit_path(source: &Path) -> PathBuf {
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "scene".to_string());
+    source.with_file_name(format!("{stem}.scene-edit.json"))
+}
+
+/// Compare two paths after resolving them against the working directory.
+fn same_path(a: &Path, b: &Path) -> bool {
+    let absolute = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(windows)]
+    {
+        absolute(a)
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&absolute(b).to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        absolute(a) == absolute(b)
     }
 }
 
@@ -1261,6 +1306,10 @@ impl WindowApp {
                     marker: aabb.screen_rect(view_proj, eye, width, height),
                     position: Some(draw.model.w_axis.truncate()),
                     nudge_step: Some(self.nudge_step()),
+                    save_status: self.save_status.clone(),
+                    export_path: self
+                        .scene_save_path()
+                        .map(|path| path.display().to_string()),
                 })
             }
             Selection::ModelInstance { id, model_id } => {
@@ -1298,6 +1347,8 @@ impl WindowApp {
                         instance.position.z as f32,
                     )),
                     nudge_step: None,
+                    save_status: None,
+                    export_path: None,
                 })
             }
         }
@@ -1365,6 +1416,9 @@ impl WindowApp {
                     }
                     "focus-selection" => {
                         self.focus_selected_draw();
+                    }
+                    "save-scene" => {
+                        self.save_scene();
                     }
                     "ui-panel" => {}
                     other => println!(
@@ -1600,6 +1654,8 @@ impl WindowApp {
             cursor: (0.0, 0.0),
             shift: false,
             alt: false,
+            ctrl: false,
+            save_status: None,
             started,
             deadline,
             last_connect_attempt: None,
@@ -1942,12 +1998,16 @@ impl WindowApp {
     }
 
     /// Editor keys: arrows nudge X/Z, PageUp/PageDown nudge Y. Shift is ×10,
-    /// Alt is ×0.1. The keys are consumed only while an editable draw is
-    /// selected, so the rest of the key map keeps working.
+    /// Alt is ×0.1. Ctrl+S saves the scene-edit document. The keys are
+    /// consumed only while an editable draw is selected, except save.
     fn handle_editor_key(&mut self, code: KeyCode) -> bool {
-        let Some((_, _)) = self.selected_scene_draw() else {
+        if self.model_orbit.is_some() && self.ctrl && code == KeyCode::KeyS {
+            self.save_scene();
+            return true;
+        }
+        if self.selected_scene_draw().is_none() {
             return false;
-        };
+        }
         let axis = match code {
             KeyCode::ArrowLeft => -Vec3::X,
             KeyCode::ArrowRight => Vec3::X,
@@ -1965,6 +2025,61 @@ impl WindowApp {
             1.0
         };
         self.nudge_selected_draw(axis, factor);
+        true
+    }
+
+    /// Explicit `--export-scene` target, or the opened edit file, or a
+    /// `<stem>.scene-edit.json` next to the base scene.
+    fn scene_save_path(&self) -> Option<PathBuf> {
+        if let Some(path) = &self.options.scene_export {
+            return Some(path.clone());
+        }
+        let loaded = self.options.model_scene.as_ref()?;
+        if loaded.path != loaded.base_path {
+            Some(loaded.path.clone())
+        } else {
+            Some(default_scene_edit_path(&loaded.path))
+        }
+    }
+
+    fn save_scene(&mut self) -> bool {
+        let Some(path) = self.scene_save_path() else {
+            return false;
+        };
+        let Some(loaded) = self.options.model_scene.as_ref() else {
+            return false;
+        };
+        if same_path(&path, &loaded.base_path) {
+            let message = format!(
+                "save failed: refusing to overwrite the base scene {}",
+                loaded.base_path.display()
+            );
+            eprintln!("editor: {message}");
+            self.save_status = Some(message);
+            self.request_redraw();
+            return false;
+        }
+        let result = scene_edit::write(loaded, &path);
+        match result {
+            Ok(stats) => {
+                println!(
+                    "editor: saved scene={} bytes={} draws={}",
+                    path.display(),
+                    stats.bytes,
+                    stats.draws
+                );
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.save_status = Some(format!("saved {name} · {} bytes", stats.bytes));
+            }
+            Err(error) => {
+                eprintln!("editor: save failed: {error}");
+                self.save_status = Some(format!("save failed: {error}"));
+            }
+        }
+        self.request_redraw();
         true
     }
 
@@ -2059,6 +2174,7 @@ impl WindowApp {
                 return false;
             }
         }
+        self.save_status = None;
         let aabb = {
             let Some(loaded) = self.options.model_scene.as_mut() else {
                 return false;
@@ -3256,6 +3372,7 @@ impl ApplicationHandler for WindowApp {
                 self.input_map.clear_held();
                 self.shift = false;
                 self.alt = false;
+                self.ctrl = false;
                 self.right_dragging = false;
                 self.middle_dragging = false;
                 self.gizmo_drag = None;
@@ -3277,6 +3394,7 @@ impl ApplicationHandler for WindowApp {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.shift = modifiers.state().shift_key();
                 self.alt = modifiers.state().alt_key();
+                self.ctrl = modifiers.state().control_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if self.options.fps {
@@ -3808,6 +3926,26 @@ mod tests {
             rendered,
             "static render indices stay compact and ordered"
         );
+    }
+
+    #[test]
+    fn default_scene_edit_path_sits_next_to_the_source() {
+        assert_eq!(
+            PathBuf::from("models/hero.scene-edit.json"),
+            default_scene_edit_path(Path::new("models/hero.json"))
+        );
+        assert_eq!(
+            PathBuf::from("models/hero.scene-edit.json"),
+            default_scene_edit_path(Path::new("models/hero.glb"))
+        );
+        assert!(same_path(
+            Path::new("models/hero.json"),
+            Path::new("models/hero.json")
+        ));
+        assert!(!same_path(
+            Path::new("models/hero.json"),
+            Path::new("models/other.json")
+        ));
     }
 
     #[test]

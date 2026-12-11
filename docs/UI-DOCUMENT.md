@@ -113,6 +113,8 @@ The built-in selection screens receive:
 | `line6+` | reserved |
 | `position` | selected draw/instance origin, `x, y, z` |
 | `step` | one nudge step in scene units (12 screen pixels at the orbit target; static draws only) |
+| `status` | last save result, e.g. `saved scene.scene-edit.json · 12345 bytes` |
+| `export` | current save path shown in the Save button tooltip |
 
 An external document receives the same keys whenever something is selected.
 Without a selection the map is empty and the document still renders.
@@ -127,6 +129,7 @@ The native window routes:
 | `close-selection` | — | Clear the 3D selection |
 | `nudge` | `x-`, `x+`, `y-`, `y+`, `z-`, `z+` | Move the selected static draw by one `step` |
 | `reset-draw` | — | Restore the draw's startup transform |
+| `save-scene` | — | Write the versioned `oncraft.scene-edit` document |
 | `focus-selection` | — | Frame the selected draw with the orbit camera |
 | `ui-panel` | — | Consume a click on the window background |
 | anything else | — | Log `ui-action: id=... payload=...` and consume the click |
@@ -153,7 +156,8 @@ oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\
 ```
 
 `play-model.bat` can pass the same flags through `-Ui <file>` and
-`-Screen <id>` (see the script usage).
+`-Screen <id>` (see the script usage). `--export-scene <FILE>` (or `-Export`)
+sets the Ctrl+S target for built-in or external editor documents.
 
 ## 6. Limits
 
@@ -161,8 +165,10 @@ oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\
 - UI image textures have no mip chain; a large PNG shown in a much smaller
   widget can alias. Aspect ratio is not preserved.
 - No visual document editor or live reload yet; edit JSON and restart.
-- Transform editing is in-memory only: there is no save/export, undo/redo,
-  rotation or scale yet.
+- Transform editing saves an `oncraft.scene-edit` overlay, not a new
+  glTF/OCPK; there is no undo/redo, rotation or scale yet.
+- Material overrides, camera state and selection are not part of the saved
+  scene edit.
 - No localization/resource lookup; bindings provide strings.
 - The web HUD does not consume this schema yet. It remains a separate React
   implementation until a shared renderer lands.

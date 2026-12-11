@@ -233,7 +233,8 @@ remains raw zoom. `F` frames the selected draw and `Home` restores the initial
 model-scene view. With a static draw selected, `←`/`→` nudge X, `↓`/`↑` nudge
 Z and `PageDown`/`PageUp` nudge Y; `Shift` is ×10 and `Alt` is ×0.1. Dragging a
 gizmo axis with the left mouse button also moves the draw (the default `select`
-binding).
+binding). `Ctrl+S` writes the scene-edit document; `--export-scene` changes the
+target.
 
 The panel is a versioned `oncraft.ui-document` v1 screen; see
 [UI-DOCUMENT.md](UI-DOCUMENT.md) for the schema, `--ui-document` and the data

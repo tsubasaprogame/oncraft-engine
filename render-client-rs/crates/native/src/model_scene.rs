@@ -44,6 +44,8 @@ pub enum SceneSource {
     /// Raw glTF/GLB imported in memory at load time. Convenient for previews;
     /// cooked JSON/OCPK stays the fast path.
     Glb,
+    /// A versioned scene-edit document layered over a base asset.
+    Edit,
 }
 
 impl SceneSource {
@@ -52,6 +54,7 @@ impl SceneSource {
             Self::Json => "json",
             Self::Ocpk => "ocpk",
             Self::Glb => "glb",
+            Self::Edit => "edit",
         }
     }
 }
@@ -163,7 +166,11 @@ pub struct LoadedModelScene {
     pub summary: ModelSceneSummary,
     pub bounds: ModelSceneBounds,
     pub source: SceneSource,
+    /// The file that was opened: a source asset or a scene-edit document.
     pub path: PathBuf,
+    /// The actual geometry asset. Equal to `path` except when `path` is a
+    /// scene-edit document that references a base scene.
+    pub base_path: PathBuf,
 }
 
 impl LoadedModelScene {
@@ -179,6 +186,35 @@ impl LoadedModelScene {
             remove_draws(&mut scene, &self.skinned_draws);
         }
         scene
+    }
+
+    /// Recompute the framing bounds from the current draw transforms. Static
+    /// bind-pose copies of skinned draws are excluded; the skinned bind pose
+    /// contributes its own conservative box. Scene-edit documents call this
+    /// after applying saved transforms.
+    pub(crate) fn recompute_bounds(&mut self) {
+        let mut bounds = if self.skinned_draws.len() == self.scene.draws.len() {
+            ModelSceneBounds {
+                min: [f32::INFINITY; 3],
+                max: [f32::NEG_INFINITY; 3],
+            }
+        } else {
+            scene_bounds_without(&self.scene, &self.skinned_draws)
+        };
+        if let Some((min, max)) = self
+            .animation
+            .as_ref()
+            .and_then(ModelAnimation::bind_pose_bounds)
+        {
+            union_bounds(&mut bounds, min, max);
+        }
+        if !bounds.min.iter().all(|value| value.is_finite()) {
+            bounds = ModelSceneBounds {
+                min: [0.0; 3],
+                max: [0.0; 3],
+            };
+        }
+        self.bounds = bounds;
     }
 }
 
@@ -507,12 +543,28 @@ pub fn animated_instances_frame(
     merge_skinned_frames(frames)
 }
 
+/// Maximum number of nested `oncraft.scene-edit` documents.
+const MAX_SCENE_EDIT_DEPTH: u32 = 8;
+
 /// Load a scene from cooked JSON, an OCPK pack, or a raw `.gltf`/`.glb`.
 ///
 /// Raw glTF is imported in memory with the same deterministic importer the cook
 /// CLI uses. It is the quick path for previewing a friend's asset; cooking to
 /// OCPK is still recommended for shipping.
 pub fn load_model_scene(path: &Path) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    load_model_scene_depth(path, 0)
+}
+
+pub(crate) fn load_model_scene_depth(
+    path: &Path,
+    depth: u32,
+) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    if depth > MAX_SCENE_EDIT_DEPTH {
+        return Err(ModelSceneLoadError::Unsupported(format!(
+            "scene-edit chain is deeper than {MAX_SCENE_EDIT_DEPTH} documents at {}",
+            path.display()
+        )));
+    }
     let bytes = std::fs::read(path)
         .map_err(|error| ModelSceneLoadError::Io(format!("{}: {error}", path.display())))?;
     let is_gltf_extension = path
@@ -523,6 +575,9 @@ pub fn load_model_scene(path: &Path) -> Result<LoadedModelScene, ModelSceneLoadE
         load_gltf(path, &bytes)
     } else if bytes.starts_with(b"OCPK") {
         load_ocpk(path, &bytes)
+    } else if crate::scene_edit::looks_like_edit(&bytes) {
+        crate::scene_edit::load_with_depth(path, &bytes, depth)
+            .map_err(crate::scene_edit::SceneEditError::into_load_error)
     } else {
         load_json(path, &bytes)
     }
@@ -851,42 +906,26 @@ fn build_scene(
         .sum();
     summary.primitives = model_scene.meshes.len() as u32;
 
-    // Frame the camera on what the playback path actually draws. Static
-    // bind-pose copies of skinned nodes are excluded, and the skinned bind
-    // pose contributes its own conservative bounds.
-    let mut playback = model_scene.clone();
-    remove_draws(&mut playback, &skinned_draws);
-    let mut bounds = if playback.draws.is_empty() {
-        ModelSceneBounds {
-            min: [f32::INFINITY; 3],
-            max: [f32::NEG_INFINITY; 3],
-        }
-    } else {
-        scene_bounds(&playback)
-    };
-    if let Some((min, max)) = animation
-        .as_ref()
-        .and_then(ModelAnimation::bind_pose_bounds)
-    {
-        union_bounds(&mut bounds, min, max);
-    }
-    if !bounds.min.iter().all(|value| value.is_finite()) {
-        bounds = ModelSceneBounds {
-            min: [0.0; 3],
-            max: [0.0; 3],
-        };
-    }
-    Ok(LoadedModelScene {
+    let mut loaded = LoadedModelScene {
         scene: model_scene,
         material_names,
         draw_names,
         animation,
         skinned_draws,
         summary,
-        bounds,
+        bounds: ModelSceneBounds {
+            min: [0.0; 3],
+            max: [0.0; 3],
+        },
         source,
         path: path.to_path_buf(),
-    })
+        base_path: path.to_path_buf(),
+    };
+    // Frame the camera on what the playback path actually draws. Static
+    // bind-pose copies of skinned nodes are excluded, and the skinned bind
+    // pose contributes its own conservative bounds.
+    loaded.recompute_bounds();
+    Ok(loaded)
 }
 
 fn union_bounds(bounds: &mut ModelSceneBounds, min: [f32; 3], max: [f32; 3]) {
@@ -1220,10 +1259,13 @@ fn local_transform(node: &ImportedNode) -> Result<Mat4, ModelSceneLoadError> {
     ))
 }
 
-fn scene_bounds(scene: &ModelScene) -> ModelSceneBounds {
+fn scene_bounds_without(scene: &ModelScene, skip: &[usize]) -> ModelSceneBounds {
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
-    for draw in &scene.draws {
+    for (index, draw) in scene.draws.iter().enumerate() {
+        if skip.contains(&index) {
+            continue;
+        }
         let (mesh_min, mesh_max) = scene.meshes[draw.mesh].bounds();
         for corner in 0..8 {
             let point = Vec3::new(

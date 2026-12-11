@@ -24,6 +24,7 @@ pub mod model_animation;
 pub mod model_scene;
 pub mod pick;
 pub mod render_loop;
+pub mod scene_edit;
 pub mod screenshot;
 pub mod ui;
 pub mod window;
