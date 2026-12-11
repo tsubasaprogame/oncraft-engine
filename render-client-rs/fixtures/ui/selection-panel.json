@@ -17,6 +17,11 @@
               "style": "muted"
             },
             {
+              "type": "label",
+              "text": "pos {{position}} · step {{step}}",
+              "style": "muted"
+            },
+            {
               "type": "image",
               "source": "icons/checker.png",
               "caption": "{{title}}",
@@ -36,6 +41,26 @@
               "type": "panel",
               "title": "Actions",
               "rows": [
+                {
+                  "type": "button",
+                  "text": "X −",
+                  "action": { "id": "nudge", "payload": "x-" }
+                },
+                {
+                  "type": "button",
+                  "text": "X +",
+                  "action": { "id": "nudge", "payload": "x+" }
+                },
+                {
+                  "type": "button",
+                  "text": "Reset draw",
+                  "action": { "id": "reset-draw" }
+                },
+                {
+                  "type": "button",
+                  "text": "Focus (F)",
+                  "action": { "id": "focus-selection" }
+                },
                 {
                   "type": "button",
                   "text": "Log selection",

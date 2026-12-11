@@ -449,6 +449,10 @@ pub enum ModelSceneError {
     },
     NonFiniteMaterial(usize),
     NonFiniteDrawTransform(usize),
+    DrawOutOfRange {
+        draw: usize,
+        draws: usize,
+    },
     InvalidMaterialTexture {
         material: usize,
         texture: usize,
@@ -526,6 +530,10 @@ impl std::fmt::Display for ModelSceneError {
                 formatter,
                 "model draw {draw} has a non-finite world transform"
             ),
+            Self::DrawOutOfRange { draw, draws } => write!(
+                formatter,
+                "model draw {draw} is outside the {draws} uploaded static draws"
+            ),
             Self::InvalidMaterialTexture {
                 material,
                 texture,
@@ -592,9 +600,35 @@ struct ModelInstance {
 
 const MODEL_INSTANCE_BYTES: usize = std::mem::size_of::<ModelInstance>();
 
+/// Normal matrix rows used by the instance vertex layout. A singular model
+/// falls back to identity instead of producing NaNs.
+fn normal_rows(model: Mat4) -> [[f32; 4]; 3] {
+    let linear = Mat3::from_mat4(model);
+    let normal = if linear.determinant().abs() > 1e-8 {
+        linear.inverse().transpose()
+    } else {
+        Mat3::IDENTITY
+    };
+    let normal = normal.to_cols_array_2d();
+    [
+        [normal[0][0], normal[0][1], normal[0][2], 0.0],
+        [normal[1][0], normal[1][1], normal[1][2], 0.0],
+        [normal[2][0], normal[2][1], normal[2][2], 0.0],
+    ]
+}
+
 impl ModelInstance {
     fn new(draw: &ModelDraw, material: &ModelMaterial) -> Self {
         Self::with_override(draw.model, material, [1.0; 4], [0.0; 3])
+    }
+
+    /// Rebuild only the transform-dependent lanes, keeping material data.
+    fn with_model(&self, model: Mat4) -> Self {
+        Self {
+            model: model.to_cols_array_2d(),
+            normal: normal_rows(model),
+            ..*self
+        }
     }
 
     /// Build one instance block, applying a per-instance transform, tint and
@@ -605,20 +639,9 @@ impl ModelInstance {
         tint: [f32; 4],
         emissive: [f32; 3],
     ) -> Self {
-        let linear = Mat3::from_mat4(model);
-        let normal = if linear.determinant().abs() > 1e-8 {
-            linear.inverse().transpose()
-        } else {
-            Mat3::IDENTITY
-        };
-        let normal = normal.to_cols_array_2d();
         Self {
             model: model.to_cols_array_2d(),
-            normal: [
-                [normal[0][0], normal[0][1], normal[0][2], 0.0],
-                [normal[1][0], normal[1][1], normal[1][2], 0.0],
-                [normal[2][0], normal[2][1], normal[2][2], 0.0],
-            ],
+            normal: normal_rows(model),
             base_color: [
                 material.base_color[0] * tint[0],
                 material.base_color[1] * tint[1],
@@ -803,6 +826,8 @@ struct GpuModelDraw {
     mesh: u32,
     bind_group: u32,
     instance: u32,
+    /// Mesh-local centre, transformed by the current draw matrix for sorting.
+    local_center: Vec3,
     /// World-space centre used to sort transparent draws.
     center: Vec3,
     blend: bool,
@@ -858,6 +883,9 @@ pub(crate) struct ModelSceneRenderer {
     /// Static blend draws ordered far-to-near for the current camera.
     blend_order: Vec<u32>,
     instances: wgpu::Buffer,
+    /// CPU copy of the static instance blocks so one draw can be moved without
+    /// re-uploading meshes, textures and materials.
+    instance_data: Vec<ModelInstance>,
     instance_count: u32,
     draw_count: u32,
     triangle_count: u64,
@@ -1018,6 +1046,7 @@ impl ModelSceneRenderer {
             draws: Vec::new(),
             blend_order: Vec::new(),
             instances,
+            instance_data: Vec::new(),
             instance_count: 0,
             draw_count: 0,
             triangle_count: 0,
@@ -1059,6 +1088,7 @@ impl ModelSceneRenderer {
         self.textures.clear();
         self.draws.clear();
         self.blend_order.clear();
+        self.instance_data.clear();
         self.instance_count = 0;
         self.draw_count = 0;
         self.triangle_count = 0;
@@ -1068,6 +1098,38 @@ impl ModelSceneRenderer {
         self.dynamic_blend_order.clear();
         self.dynamic_instance_count = 0;
         self.dynamic_stats = ModelInstanceStats::default();
+    }
+
+    /// Move one uploaded static draw without touching meshes, textures or
+    /// material bind groups. The draw's transparent-sort centre is refreshed
+    /// from the same matrix, so blend order stays correct after an edit.
+    pub(crate) fn update_static_draw(
+        &mut self,
+        queue: &wgpu::Queue,
+        index: usize,
+        model: Mat4,
+    ) -> Result<(), ModelSceneError> {
+        if !model.is_finite() {
+            return Err(ModelSceneError::NonFiniteDrawTransform(index));
+        }
+        let draws = self.draws.len();
+        if index >= draws {
+            return Err(ModelSceneError::DrawOutOfRange { draw: index, draws });
+        }
+        let Some(instance) = self.instance_data.get_mut(index) else {
+            return Err(ModelSceneError::DrawOutOfRange { draw: index, draws });
+        };
+        let updated = instance.with_model(model);
+        *instance = updated;
+        queue.write_buffer(
+            &self.instances,
+            (index * MODEL_INSTANCE_BYTES) as u64,
+            bytemuck::bytes_of(&updated),
+        );
+        if let Some(draw) = self.draws.get_mut(index) {
+            draw.center = model.transform_point3(draw.local_center);
+        }
+        Ok(())
     }
 
     /// `true` once a `--model-scene` asset was accepted, including fully
@@ -1377,6 +1439,7 @@ impl ModelSceneRenderer {
                     .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
                 bind_group,
                 instance: index as u32,
+                local_center,
                 center: draw.model.transform_point3(local_center),
                 blend: material.alpha_mode == ModelAlphaMode::Blend,
             });
@@ -1384,6 +1447,7 @@ impl ModelSceneRenderer {
         self.instances = create_instance_buffer(device, scene.draws.len());
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
         self.instance_count = instances.len() as u32;
+        self.instance_data = instances;
         self.draws = draws;
         self.draw_count = scene.draws.len() as u32;
         // Per-draw triangles: one mesh may be instanced by several nodes.
@@ -1844,6 +1908,32 @@ mod tests {
         assert!((instance.emissive_flags[1] - 0.23).abs() < 1e-6);
         assert!((instance.emissive_flags[2] - 0.34).abs() < 1e-6);
         assert_eq!(0.0, instance.emissive_flags[3]);
+    }
+
+    #[test]
+    fn model_instance_update_keeps_material_and_rebuilds_normals() {
+        let material = ModelMaterial {
+            base_color: [0.8, 0.5, 0.25, 1.0],
+            emissive: [0.02, 0.03, 0.04],
+            base_color_texture: Some(0),
+            ..ModelMaterial::default()
+        };
+        let original = ModelInstance::new(
+            &ModelDraw {
+                mesh: 0,
+                material: 0,
+                model: Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0)),
+            },
+            &material,
+        );
+        let scaled = Mat4::from_translation(Vec3::new(-2.0, 0.5, 4.0))
+            * Mat4::from_scale(Vec3::new(2.0, 1.0, 0.5));
+        let updated = original.with_model(scaled);
+        assert_eq!(scaled.to_cols_array_2d(), updated.model);
+        assert_eq!(original.base_color, updated.base_color);
+        assert_eq!(original.emissive_flags, updated.emissive_flags);
+        assert_eq!(original.params, updated.params);
+        assert_eq!(normal_rows(scaled), updated.normal);
     }
 
     #[test]

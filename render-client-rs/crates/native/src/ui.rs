@@ -33,6 +33,8 @@ pub const VERSION: u32 = 1;
 /// Built-in selection screen. External documents can replace it with
 /// `--ui-document`; the same data keys remain available.
 pub const SELECTION_SCREEN: &str = "selection";
+/// Built-in transform editor screen for `--model-scene` runs.
+pub const SELECTION_EDIT_SCREEN: &str = "selection-edit";
 
 const MARGIN: f32 = 24.0;
 const WINDOW_GAP: f32 = 12.0;
@@ -1286,6 +1288,38 @@ const SELECTION_JSON: &str = r#"{
           ]
         }
       ]
+    },
+    {
+      "id": "selection-edit",
+      "windows": [
+        {
+          "id": "selection-edit",
+          "title": "{{title}}",
+          "anchor": "top-right",
+          "width": 360,
+          "rows": [
+            {"type": "label", "text": "{{kind}}", "style": "muted"},
+            {"type": "label", "text": "pos {{position}} · step {{step}}", "style": "muted"},
+            {"type": "separator"},
+            {
+              "type": "list",
+              "items": ["{{line0}}", "{{line1}}", "{{line2}}", "{{line3}}"],
+              "empty": "No selection"
+            },
+            {"type": "separator"},
+            {"type": "label", "text": "Nudge · Shift ×10 · Alt ×0.1", "style": "muted"},
+            {"type": "button", "text": "X −", "action": {"id": "nudge", "payload": "x-"}},
+            {"type": "button", "text": "X +", "action": {"id": "nudge", "payload": "x+"}},
+            {"type": "button", "text": "Y −", "action": {"id": "nudge", "payload": "y-"}},
+            {"type": "button", "text": "Y +", "action": {"id": "nudge", "payload": "y+"}},
+            {"type": "button", "text": "Z −", "action": {"id": "nudge", "payload": "z-"}},
+            {"type": "button", "text": "Z +", "action": {"id": "nudge", "payload": "z+"}},
+            {"type": "button", "text": "Reset draw", "action": {"id": "reset-draw"}},
+            {"type": "button", "text": "Focus (F)", "action": {"id": "focus-selection"}},
+            {"type": "button", "text": "Close", "action": {"id": "close-selection"}}
+          ]
+        }
+      ]
     }
   ]
 }"#;
@@ -1375,6 +1409,55 @@ mod tests {
     }
 
     #[test]
+    fn selection_edit_document_validates_and_publishes_editor_actions() {
+        let document = UiDocument::selection();
+        document.validate().expect("valid");
+        assert!(document.screen(SELECTION_EDIT_SCREEN).is_some());
+        let data = UiData::new()
+            .with("title", "hero")
+            .with("kind", "imported scene draw")
+            .with("position", "1.0000, 2.0000, 3.0000")
+            .with("step", "0.040000")
+            .with("line0", "mesh 0 · 12 tris")
+            .with("line1", "material 1 · Hull · alpha opaque");
+        let frame = build_overlay(
+            &document,
+            &UiFrameOptions {
+                screen: SELECTION_EDIT_SCREEN,
+                data: &data,
+                cursor: None,
+                marker: None,
+            },
+            [1280, 720],
+            &atlas(),
+        )
+        .expect("frame");
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line == "pos 1.0000, 2.0000, 3.0000 · step 0.040000"));
+        for payload in ["x-", "x+", "y-", "y+", "z-", "z+"] {
+            assert!(
+                frame.regions.iter().any(|region| matches!(
+                    &region.action,
+                    OverlayAction::UiAction { id, payload: bound }
+                        if id == "nudge" && bound.as_deref() == Some(payload)
+                )),
+                "missing nudge payload {payload}"
+            );
+        }
+        for id in ["reset-draw", "focus-selection", "close-selection"] {
+            assert!(
+                frame.regions.iter().any(|region| matches!(
+                    &region.action,
+                    OverlayAction::UiAction { id: bound, .. } if bound == id
+                )),
+                "missing action {id}"
+            );
+        }
+    }
+
+    #[test]
     fn png_assets_load_relative_to_the_document() {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
         let path = base.join("selection-panel.json");
@@ -1412,6 +1495,8 @@ mod tests {
         let data = UiData::new()
             .with("title", "hero")
             .with("kind", "imported scene draw")
+            .with("position", "1.0000, 2.0000, 3.0000")
+            .with("step", "0.040000")
             .with("line0", "mesh 0 · 12 tris")
             .with("line1", "material 1 · Hull · alpha opaque");
         let frame = build_overlay(
@@ -1434,6 +1519,15 @@ mod tests {
             OverlayAction::UiAction { id, payload }
                 if id == "inspect" && payload.as_deref() == Some("hero")
         )));
+        assert!(frame.regions.iter().any(|region| matches!(
+            &region.action,
+            OverlayAction::UiAction { id, payload }
+                if id == "nudge" && payload.as_deref() == Some("x-")
+        )));
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line == "pos 1.0000, 2.0000, 3.0000 · step 0.040000"));
     }
 
     #[test]

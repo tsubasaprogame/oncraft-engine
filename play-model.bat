@@ -12,6 +12,9 @@ rem   -Attach <bone>=<file>  attach a model to a skeleton node; repeatable
 rem   -Ui <file>        v1 UI document rendered over the scene
 rem   -Screen <id>      screen inside the UI document
 rem
+rem In the window: LMB select, drag a colored axis to move the draw;
+rem arrows nudge X/Z, PageUp/PageDown nudge Y (Shift x10, Alt x0.1);
+rem F focuses, Home resets, RMB orbits, MMB pans, wheel zooms.
 rem A raw .glb/.gltf is imported in memory; cooked JSON/OCPK stays the fast path.
 rem The launcher builds the native client if needed.
 setlocal EnableExtensions EnableDelayedExpansion

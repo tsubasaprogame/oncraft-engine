@@ -106,6 +106,35 @@ impl Aabb {
     }
 }
 
+/// Project one render-space point to screen pixels.
+///
+/// Returns `None` for a point behind the camera, a non-finite projection or an
+/// invalid viewport. Unlike [`Aabb::screen_rect`] the result is not clamped:
+/// gizmo axes may legitimately leave the viewport.
+pub fn project_point(
+    view_proj: Mat4,
+    eye: Vec3,
+    point: Vec3,
+    width: f32,
+    height: f32,
+) -> Option<Vec2> {
+    if !(width > 0.0 && height > 0.0) || !width.is_finite() || !height.is_finite() {
+        return None;
+    }
+    let clip = view_proj * (point - eye).extend(1.0);
+    if !clip.is_finite() || clip.w <= 1.0e-6 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    if !ndc.is_finite() {
+        return None;
+    }
+    Some(Vec2::new(
+        (ndc.x * 0.5 + 0.5) * width,
+        (0.5 - ndc.y * 0.5) * height,
+    ))
+}
+
 /// Build a world/render-space ray through one pixel.
 ///
 /// `view_proj` maps `world - eye` (camera-relative) or `world` when `eye` is
@@ -279,6 +308,23 @@ mod tests {
         let far = Aabb::from_bounds([-1.0, -1.0, -3.0], [1.0, 1.0, -2.0]).expect("box");
         let hit = closest(&ray, [("far", far), ("near", near)]).expect("hit");
         assert_eq!("near", hit.0);
+    }
+
+    #[test]
+    fn project_point_maps_ndc_to_pixels() {
+        let (view_proj, eye) = camera();
+        let centre = project_point(view_proj, eye, Vec3::ZERO, 800.0, 600.0).expect("centre");
+        assert!((centre.x - 400.0).abs() < 1.0e-3);
+        assert!((centre.y - 300.0).abs() < 1.0e-3);
+        let above = project_point(view_proj, eye, Vec3::Y, 800.0, 600.0).expect("above");
+        assert!(above.y < centre.y);
+        assert!(project_point(view_proj, eye, Vec3::ZERO, 0.0, 600.0).is_none());
+
+        use glam::camera::rh::{proj::directx, view::look_at_mat4};
+        let eye = Vec3::new(0.0, 0.0, 5.0);
+        let away = look_at_mat4(eye, eye + Vec3::Z, Vec3::Y);
+        let behind_view = directx::perspective(60.0f32.to_radians(), 1.0, 0.1, 100.0) * away;
+        assert!(project_point(behind_view, eye, Vec3::ZERO, 800.0, 600.0).is_none());
     }
 
     #[test]

@@ -295,6 +295,38 @@ Picking uses the last rendered camera (`CameraFrame` or `CameraView`), so the
 click and the image always agree. It is an AABB picker, not a per-triangle
 raycast; overlapping transparent surfaces select the nearest box.
 
+### Play-in-editor transform editing
+
+Selecting a static draw in `--model-scene` opens the built-in
+`selection-edit` UI document instead of the read-only panel. It shows the draw
+origin, the current nudge step, and X/Y/Z actions:
+
+- `X −`/`X +`, `Y −`/`Y +`, `Z −`/`Z +` move the draw along world axes by
+  `step`, which is 12 screen pixels at the orbit target and therefore adapts to
+  the current zoom;
+- `Reset draw` restores the transform loaded from the scene file;
+- `Focus (F)` frames the draw;
+- `Close`/`Esc` clears the selection.
+
+Keyboard nudging uses the same path: `←`/`→` move X, `↓`/`↑` move Z,
+`PageDown`/`PageUp` move Y. `Shift` is ×10 and `Alt` is ×0.1. The keys are
+claimed only while a draw is selected.
+
+The gizmo draws red X, green Y and blue Z axes from the selected draw's origin;
+the axis under the cursor turns yellow. Drag with the left mouse button (the
+default `select` binding) to move along that axis. Axis dragging uses a
+camera-facing plane through the origin, so the object follows the cursor without
+accumulating error. An axis that points straight at the camera has no stable
+plane; its line collapses to a handle and that axis cannot be dragged until the
+camera moves.
+
+Edits are incremental. The renderer rewrites one instance block and refreshes
+the transparent-sort centre; meshes, textures and materials are not re-uploaded.
+The CPU scene, pick index, selection marker and focus target use the same new
+matrix. Changes are in-memory only: there is no save/export, undo/redo,
+rotation, scale or skinned-draw editing yet. Skinned draws keep their
+animation-runtime transform and reject static nudges with a diagnostic.
+
 ### Material overrides and alpha modes
 
 `--material-overrides` requires `--model-scene`. Headless mode prints

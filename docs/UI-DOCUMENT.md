@@ -103,14 +103,16 @@ captions and action payloads. Missing keys become empty strings. This keeps
 documents reusable across a scene draw, a named model instance and future game
 screens.
 
-The built-in selection screen receives:
+The built-in selection screens receive:
 
 | Key | Value |
 |---|---|
 | `title` | draw/node/instance name |
 | `kind` | `imported scene draw`, `model instance · <id>`, … |
-| `line0`…`line5` | mesh/material/position/triangle/clip facts |
+| `line0`…`line5` | mesh/material/triangle/clip facts |
 | `line6+` | reserved |
+| `position` | selected draw/instance origin, `x, y, z` |
+| `step` | one nudge step in scene units (12 screen pixels at the orbit target; static draws only) |
 
 An external document receives the same keys whenever something is selected.
 Without a selection the map is empty and the document still renders.
@@ -120,22 +122,29 @@ Without a selection the map is empty and the document still renders.
 Every button and image action becomes `OverlayAction::UiAction { id, payload }`.
 The native window routes:
 
-| Id | Meaning |
-|---|---|
-| `close-selection` | Clear the 3D selection |
-| `ui-panel` | Consume a click on the window background |
-| anything else | Log `ui-action: id=... payload=...` and consume the click |
+| Id | Payload | Meaning |
+|---|---|---|
+| `close-selection` | — | Clear the 3D selection |
+| `nudge` | `x-`, `x+`, `y-`, `y+`, `z-`, `z+` | Move the selected static draw by one `step` |
+| `reset-draw` | — | Restore the draw's startup transform |
+| `focus-selection` | — | Frame the selected draw with the orbit camera |
+| `ui-panel` | — | Consume a click on the window background |
+| anything else | — | Log `ui-action: id=... payload=...` and consume the click |
 
-Unknown actions never fall through to 3D picking. A game can wire more ids in
-the native window later without changing the document format.
+Nudge/reset/focus only apply to static `--model-scene` draws. Skinned draws are
+animated by a separate runtime, so their transform actions log a diagnostic and
+do nothing. Unknown actions never fall through to 3D picking.
 
-Picking and UI obey one priority: UI action/window first, then imported draw or
-model-instance picking, then the existing space HUD/commands.
+Picking and UI obey one priority: UI action/window first, then the transform
+gizmo, then imported draw or model-instance picking, then the existing space
+HUD/commands.
 
 ## 5. Running
 
-The built-in selection screen is used automatically by `--model-scene` and
-snapshot `--model` windows. To replace it with the example document:
+`--model-scene` windows default to the built-in `selection-edit` screen with
+X/Y/Z nudge buttons, Reset, Focus and Close. Snapshot `--model` windows default
+to the read-only `selection` screen. To replace the editor with the example
+document:
 
 ```bat
 oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\scene.json ^
@@ -151,7 +160,9 @@ oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\
 - Vertical row layout only; no flex/grid, scrolling or drag-and-drop yet.
 - UI image textures have no mip chain; a large PNG shown in a much smaller
   widget can alias. Aspect ratio is not preserved.
-- No editor or live reload yet; edit JSON and restart.
+- No visual document editor or live reload yet; edit JSON and restart.
+- Transform editing is in-memory only: there is no save/export, undo/redo,
+  rotation or scale yet.
 - No localization/resource lookup; bindings provide strings.
 - The web HUD does not consume this schema yet. It remains a separate React
   implementation until a shared renderer lands.

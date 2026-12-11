@@ -109,7 +109,7 @@ Status is about **usable capability**, not about a module existing with a simila
 | `Theme`, `StyleBox`, `Font` | redesign | pain | Compose theme, `SoundButton`, typography in `theme/` | Stable |
 | `CanvasLayer` / HUD | 1:1-ish | n/a | Compose overlay, or native client HUD, or `ui-web` | Stable |
 | `InputMap` actions | 1:1-ish | n/a | `config/input-map.json` + `:input-actions`; runtime remap + atomic profiles; native `select`/`context_menu` mouse actions | Mouse wheel actions and modal context priorities still missing |
-| Mouse picking / selection | partial | **imported-scene demo** | Native ray/AABB picking for imported draws and named model instances; selection marker + panel; `select`/`context_menu` actions | No per-triangle picking, no transform gizmos, no generic UI document yet |
+| Mouse picking / selection | partial | **imported-scene demo** | Native ray/AABB picking for imported draws and named model instances; selection marker + versioned UI panels; `select`/`context_menu` actions; translation nudge panel and 3D axis gizmo for static draws | No per-triangle picking; no rotation/scale gizmos; skinned draws cannot be transformed |
 | `Input.is_action_pressed` | 1:1-ish | n/a | Build an `InputFrame` per tick, `InputActions.update` → `ActionState` | Compose desktop has no adapter yet |
 | `InputEvent` / `_unhandled_input` | redesign | n/a | Adapter layer per client (winit, GLFW, Compose, browser) | By design |
 | Touch / VR / XR | missing | n/a | None | Not supported |
@@ -121,7 +121,7 @@ Status is about **usable capability**, not about a module existing with a simila
 
 | Godot | Status | SR2 | Workaround | Roadmap |
 |---|---|---|---|---|
-| Editor with play-in-editor | partial | pain | `:editor` (Compose) + native egui inspector (`F1`, `--debug-ui`), hot reload for some settings | No scene viewport / play-in-editor parity |
+| Editor with play-in-editor | partial | pain | `:editor` (Compose) + native egui inspector (`F1`, `--debug-ui`), native imported-scene translation editing (panel, keyboard nudge, axis gizmo), hot reload for some settings | Edits are in-memory; no save/export, undo/redo, rotation/scale or full play-in-editor parity |
 | Remote debugger, profiler | partial | n/a | Native inspector panels, GPU timings, `docs/DEBUG-UI.md`, golden frames | No remote debugger |
 | Windows export | partial | n/a | Gradle + cargo + `.bat`; `:packaging` | Works |
 | Linux / macOS export | missing | pain | Unverified; Jolt native is Windows-only | Not scheduled |

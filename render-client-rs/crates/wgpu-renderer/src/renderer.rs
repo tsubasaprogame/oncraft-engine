@@ -904,6 +904,18 @@ impl WgpuRenderer {
         self.model_scene.set_scene(&self.device, &self.queue, scene)
     }
 
+    /// Move one already-uploaded static draw. Only its instance block and
+    /// transparent-sort centre are rewritten; meshes, textures and materials
+    /// stay on the GPU. Intended for editor nudges and gizmo drags.
+    pub fn update_model_scene_draw(
+        &mut self,
+        draw: usize,
+        model: glam::Mat4,
+    ) -> Result<(), ModelSceneError> {
+        self.model_scene
+            .update_static_draw(&self.queue, draw, model)
+    }
+
     /// Validate and upload one named model once. The id is used by snapshot
     /// `modelInstances`; a duplicate id is rejected. Geometry, textures and
     /// material bind groups are cached until [`Self::clear_model_assets`].

@@ -25,12 +25,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use oncraft_client_core::{
     menu_items, AudioCommand, AudioScene, BackendCapabilities, CameraFrame, ContextMenuView,
     FloatingOrigin, HudMotionState, OrbitCamera, PresentationModel, SnapshotState, ViewDescription,
     WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
 };
+use oncraft_wgpu_renderer::ui_kit::{push_line, push_rect};
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
     GlyphAtlas, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayFrame, OverlayImage,
@@ -66,14 +67,14 @@ use crate::model_scene::{
     animated_instances_frame, attachment_frame, merge_skinned_frames, without_skinned_instances,
     LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
 };
-use crate::pick::{closest, screen_ray, Aabb, Ray};
+use crate::pick::{closest, project_point, screen_ray, Aabb, Ray};
 use crate::render_loop::{
     fps_viewmodel_draws, frame_for, model_instance_frame_for, model_instance_world_model,
     pbr_frame_for, scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
 };
 use crate::ui::{
     build_overlay as build_ui_overlay, UiAssets, UiData, UiDocument, UiFrameOptions,
-    SELECTION_SCREEN,
+    SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
 };
 
 /// Пауза перед повторным подключением.
@@ -668,6 +669,190 @@ struct ScenePickDraw {
     aabb: Aabb,
 }
 
+/// Editable transforms for the bridge-free `--model-scene`.
+///
+/// `original` is aligned with the full scene draw list (selection indices).
+/// `render_index` mirrors the draw removal in
+/// [`LoadedModelScene::playback_scene`]: it maps a full draw to the compacted
+/// static draw uploaded to the renderer, or `None` when a skinned draw is owned
+/// by the animation runtime.
+#[derive(Debug, Clone, PartialEq)]
+struct SceneEditState {
+    original: Vec<Mat4>,
+    render_index: Vec<Option<usize>>,
+}
+
+impl SceneEditState {
+    fn from_loaded(loaded: &LoadedModelScene) -> Self {
+        let skinned = if loaded.animation.is_some() {
+            loaded
+                .skinned_draws
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+        } else {
+            std::collections::BTreeSet::new()
+        };
+        let mut next_render = 0usize;
+        let render_index = loaded
+            .scene
+            .draws
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                if skinned.contains(&index) {
+                    None
+                } else {
+                    let render = next_render;
+                    next_render += 1;
+                    Some(render)
+                }
+            })
+            .collect();
+        Self {
+            original: loaded.scene.draws.iter().map(|draw| draw.model).collect(),
+            render_index,
+        }
+    }
+}
+
+/// World axes and colours used by both the gizmo line and its hit test.
+const GIZMO_AXES: [(Vec3, [f32; 4]); 3] = [
+    (Vec3::X, [0.95, 0.25, 0.25, 0.95]),
+    (Vec3::Y, [0.30, 0.90, 0.35, 0.95]),
+    (Vec3::Z, [0.30, 0.55, 1.00, 0.95]),
+];
+const GIZMO_AXIS_HOT: [f32; 4] = [1.0, 0.92, 0.35, 1.0];
+const GIZMO_HIT_RADIUS: f32 = 9.0;
+const GIZMO_LINE_WIDTH: f32 = 3.0;
+
+/// One active axis drag. `start_along` is the ray/axis intersection at press;
+/// the world delta is `along - start_along`, so the object follows the cursor
+/// without accumulating rounding error.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct GizmoDrag {
+    full: usize,
+    render: usize,
+    axis: Vec3,
+    origin: Vec3,
+    start_model: Mat4,
+    start_along: f32,
+}
+
+/// Screen-space distance from a point to a segment.
+fn point_segment_distance(point: Vec2, from: Vec2, to: Vec2) -> f32 {
+    let segment = to - from;
+    let length_squared = segment.length_squared();
+    if length_squared <= 1.0e-8 {
+        return point.distance(from);
+    }
+    let t = ((point - from).dot(segment) / length_squared).clamp(0.0, 1.0);
+    point.distance(from + segment * t)
+}
+
+/// World units covered by twelve pixels at the orbit target. This keeps a
+/// keyboard nudge visible at every zoom level and tiny for millimetre parts.
+fn nudge_step_for(distance: f32, height: u32) -> f32 {
+    let height = height.max(1) as f32;
+    let per_pixel = 2.0 * distance * (CAMERA_FOV_Y * 0.5).tan() / height;
+    (per_pixel * 12.0).max(1.0e-6)
+}
+
+/// Intersect the cursor ray with a camera-facing plane through `origin` that
+/// contains the drag axis, then return the coordinate along that axis. When
+/// the axis points at the camera the plane is degenerate and the caller cannot
+/// start a drag.
+fn gizmo_axis_value(
+    frame: &CameraFrame,
+    origin: Vec3,
+    axis: Vec3,
+    cursor: (f32, f32),
+    size: [u32; 2],
+) -> Option<f32> {
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let ray = screen_ray(
+        frame.view_proj,
+        frame.eye,
+        cursor.0,
+        cursor.1,
+        width,
+        height,
+    )?;
+    let normal = frame.forward - axis * frame.forward.dot(axis);
+    if normal.length_squared() < 1.0e-6 {
+        return None;
+    }
+    let normal = normal.normalize();
+    let denominator = ray.direction.dot(normal);
+    if denominator.abs() < 1.0e-5 {
+        return None;
+    }
+    let distance = (origin - ray.origin).dot(normal) / denominator;
+    if !distance.is_finite() || distance <= 0.0 {
+        return None;
+    }
+    let hit = ray.origin + ray.direction * distance;
+    let along = (hit - origin).dot(axis);
+    along.is_finite().then_some(along)
+}
+
+/// Build the screen-space gizmo from already-projected camera data. Kept free
+/// of `WindowApp` so the line layout and hover colour are unit-testable.
+fn build_gizmo_overlay(
+    view_proj: Mat4,
+    eye: Vec3,
+    origin: Vec3,
+    length: f32,
+    hover: Option<usize>,
+    size: [u32; 2],
+) -> Option<OverlayFrame> {
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let origin_screen = project_point(view_proj, eye, origin, width, height)?;
+    let mut frame = OverlayFrame::default();
+    for (index, (axis, color)) in GIZMO_AXES.iter().enumerate() {
+        let Some(end) = project_point(view_proj, eye, origin + *axis * length, width, height)
+        else {
+            continue;
+        };
+        let color = if hover == Some(index) {
+            GIZMO_AXIS_HOT
+        } else {
+            *color
+        };
+        push_line(
+            &mut frame,
+            width,
+            height,
+            [origin_screen.x, origin_screen.y],
+            [end.x, end.y],
+            GIZMO_LINE_WIDTH,
+            color,
+        );
+        push_rect(
+            &mut frame,
+            width,
+            height,
+            [end.x - 4.0, end.y - 4.0, end.x + 4.0, end.y + 4.0],
+            color,
+        );
+    }
+    push_rect(
+        &mut frame,
+        width,
+        height,
+        [
+            origin_screen.x - 4.0,
+            origin_screen.y - 4.0,
+            origin_screen.x + 4.0,
+            origin_screen.y + 4.0,
+        ],
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    Some(frame)
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ScenePickIndex {
     draws: Vec<ScenePickDraw>,
@@ -698,6 +883,10 @@ struct SelectionData {
     kind: String,
     lines: Vec<String>,
     marker: Option<[f32; 4]>,
+    /// Full draw origin for the transform panel.
+    position: Option<Vec3>,
+    /// One keyboard/panel nudge in scene units.
+    nudge_step: Option<f32>,
 }
 
 impl SelectionData {
@@ -707,6 +896,15 @@ impl SelectionData {
             .with("kind", self.kind.clone());
         for (index, line) in self.lines.iter().enumerate().take(6) {
             data.insert(format!("line{index}"), line.clone());
+        }
+        if let Some(position) = self.position {
+            data.insert(
+                "position",
+                format!("{:.4}, {:.4}, {:.4}", position.x, position.y, position.z),
+            );
+        }
+        if let Some(step) = self.nudge_step {
+            data.insert("step", format!("{step:.6}"));
         }
         data
     }
@@ -894,6 +1092,11 @@ struct WindowApp {
     /// Current 3D selection and its static pick index.
     selection: Option<Selection>,
     scene_pick: Option<ScenePickIndex>,
+    /// In-memory transform editing for `--model-scene`; `None` when the run
+    /// has no editable static scene.
+    scene_edit: Option<SceneEditState>,
+    /// Active 3D axis-drag, if any.
+    gizmo_drag: Option<GizmoDrag>,
     /// UI document and resolved screen. External documents render even without
     /// a selection; the built-in selection screen only appears when selected.
     ui_document: UiDocument,
@@ -928,6 +1131,8 @@ struct WindowApp {
     last_cursor_y: Option<f32>,
     /// Shift превращает покупку 1 в покупку 5; подсказка есть в HUD.
     shift: bool,
+    /// Alt включает точный шаг редактора (×0.1).
+    alt: bool,
     started: Instant,
     deadline: Option<Instant>,
     last_connect_attempt: Option<Instant>,
@@ -968,6 +1173,19 @@ fn mouse_button_name(button: MouseButton) -> Option<&'static str> {
         MouseButton::Back => Some("Back"),
         MouseButton::Forward => Some("Forward"),
         MouseButton::Other(_) => None,
+    }
+}
+
+/// Axis encoded by a nudge button payload.
+fn editor_axis(payload: &str) -> Option<Vec3> {
+    match payload {
+        "x-" => Some(-Vec3::X),
+        "x+" => Some(Vec3::X),
+        "y-" => Some(-Vec3::Y),
+        "y+" => Some(Vec3::Y),
+        "z-" => Some(-Vec3::Z),
+        "z+" => Some(Vec3::Z),
+        _ => None,
     }
 }
 
@@ -1024,7 +1242,7 @@ impl WindowApp {
                     ),
                 ];
                 if loaded.skinned_draws.contains(index) {
-                    lines.push("skinned · bind-pose bounds".to_string());
+                    lines.push("skinned · transform edit unsupported".to_string());
                 }
                 if let (Some(animation), Some(playback)) =
                     (loaded.animation.as_ref(), self.model_playback.as_ref())
@@ -1041,6 +1259,8 @@ impl WindowApp {
                     kind: "imported scene draw".to_string(),
                     lines,
                     marker: aabb.screen_rect(view_proj, eye, width, height),
+                    position: Some(draw.model.w_axis.truncate()),
+                    nudge_step: Some(self.nudge_step()),
                 })
             }
             Selection::ModelInstance { id, model_id } => {
@@ -1072,6 +1292,12 @@ impl WindowApp {
                         ),
                     ],
                     marker: aabb.screen_rect(view_proj, eye, width, height),
+                    position: Some(Vec3::new(
+                        instance.position.x as f32,
+                        instance.position.y as f32,
+                        instance.position.z as f32,
+                    )),
+                    nudge_step: None,
                 })
             }
         }
@@ -1089,7 +1315,7 @@ impl WindowApp {
             None => (UiData::new(), None),
         };
         let atlas = self.hud_atlas.as_ref()?;
-        match build_ui_overlay(
+        let mut frame = match build_ui_overlay(
             &self.ui_document,
             &UiFrameOptions {
                 screen: &self.ui_screen,
@@ -1100,12 +1326,20 @@ impl WindowApp {
             self.size,
             atlas,
         ) {
-            Ok(frame) => Some(frame),
+            Ok(frame) => frame,
             Err(error) => {
                 eprintln!("ui-document: {error}");
-                None
+                return None;
             }
+        };
+        if let Some(gizmo) = self.gizmo_overlay(view) {
+            // Gizmo under the marker and panels, so clicks on the panel still
+            // win in `hit_test`.
+            let mut solid = gizmo.solid;
+            solid.append(&mut frame.solid);
+            frame.solid = solid;
         }
+        Some(frame)
     }
 
     fn ui_action_at_cursor(&self) -> Option<OverlayAction> {
@@ -1120,7 +1354,18 @@ impl WindowApp {
         match self.ui_action_at_cursor() {
             Some(OverlayAction::UiAction { id, payload }) => {
                 match id.as_str() {
-                    "close-selection" => self.selection = None,
+                    "close-selection" => self.clear_selection(),
+                    "nudge" => {
+                        if let Some(axis) = payload.as_deref().and_then(editor_axis) {
+                            self.nudge_selected_draw(axis, 1.0);
+                        }
+                    }
+                    "reset-draw" => {
+                        self.reset_selected_draw();
+                    }
+                    "focus-selection" => {
+                        self.focus_selected_draw();
+                    }
                     "ui-panel" => {}
                     other => println!(
                         "ui-action: id={other} payload={}",
@@ -1131,7 +1376,7 @@ impl WindowApp {
                 true
             }
             Some(OverlayAction::CloseSelection) => {
-                self.selection = None;
+                self.clear_selection();
                 self.request_redraw();
                 true
             }
@@ -1197,6 +1442,7 @@ impl WindowApp {
         }
         let had_selection = self.selection.take().is_some();
         if had_selection {
+            self.gizmo_drag = None;
             self.request_redraw();
         }
         self.options.model_scene.is_some()
@@ -1253,6 +1499,10 @@ impl WindowApp {
             .model_scene
             .as_ref()
             .map(ScenePickIndex::from_loaded);
+        let scene_edit = options
+            .model_scene
+            .as_ref()
+            .map(SceneEditState::from_loaded);
         let ui_external = options.ui_document.is_some();
         let ui_document = options
             .ui_document
@@ -1261,7 +1511,13 @@ impl WindowApp {
         let ui_screen = options
             .ui_screen
             .clone()
-            .or_else(|| ui_document.default_screen_id(None))
+            .or_else(|| {
+                if options.ui_document.is_none() && options.model_scene.is_some() {
+                    Some(SELECTION_EDIT_SCREEN.to_string())
+                } else {
+                    ui_document.default_screen_id(None)
+                }
+            })
             .unwrap_or_else(|| SELECTION_SCREEN.to_string());
         let protocol = options.protocol;
         let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
@@ -1316,6 +1572,8 @@ impl WindowApp {
             last_view: None,
             selection: None,
             scene_pick,
+            scene_edit,
+            gizmo_drag: None,
             ui_document,
             ui_screen,
             ui_external,
@@ -1341,6 +1599,7 @@ impl WindowApp {
             hud_clock: None,
             cursor: (0.0, 0.0),
             shift: false,
+            alt: false,
             started,
             deadline,
             last_connect_attempt: None,
@@ -1566,7 +1825,7 @@ impl WindowApp {
     /// to the live game scene.
     fn handle_animation_key(&mut self, code: KeyCode) -> bool {
         if code == KeyCode::Escape && self.selection.is_some() {
-            self.selection = None;
+            self.clear_selection();
             self.request_redraw();
             return true;
         }
@@ -1651,15 +1910,7 @@ impl WindowApp {
         }
         match code {
             KeyCode::KeyF => {
-                if let Some((center, radius)) = self.selection_camera_target() {
-                    if let Some(orbit) = self.model_orbit.as_mut() {
-                        orbit.focus(center, radius);
-                    }
-                    println!(
-                        "camera: focus center=({:.3},{:.3},{:.3}) radius={radius:.3}",
-                        center.x, center.y, center.z
-                    );
-                }
+                self.focus_selected_draw();
             }
             KeyCode::Home => {
                 if let Some(orbit) = self.model_orbit.as_mut() {
@@ -1671,6 +1922,275 @@ impl WindowApp {
         }
         self.request_redraw();
         true
+    }
+
+    /// Frame the selected draw. Shared by `F` and the UI action.
+    fn focus_selected_draw(&mut self) -> bool {
+        let Some((center, radius)) = self.selection_camera_target() else {
+            return false;
+        };
+        let Some(orbit) = self.model_orbit.as_mut() else {
+            return false;
+        };
+        orbit.focus(center, radius);
+        println!(
+            "camera: focus center=({:.3},{:.3},{:.3}) radius={radius:.3}",
+            center.x, center.y, center.z
+        );
+        self.request_redraw();
+        true
+    }
+
+    /// Editor keys: arrows nudge X/Z, PageUp/PageDown nudge Y. Shift is ×10,
+    /// Alt is ×0.1. The keys are consumed only while an editable draw is
+    /// selected, so the rest of the key map keeps working.
+    fn handle_editor_key(&mut self, code: KeyCode) -> bool {
+        let Some((_, _)) = self.selected_scene_draw() else {
+            return false;
+        };
+        let axis = match code {
+            KeyCode::ArrowLeft => -Vec3::X,
+            KeyCode::ArrowRight => Vec3::X,
+            KeyCode::ArrowDown => -Vec3::Z,
+            KeyCode::ArrowUp => Vec3::Z,
+            KeyCode::PageDown => -Vec3::Y,
+            KeyCode::PageUp => Vec3::Y,
+            _ => return false,
+        };
+        let factor = if self.shift {
+            10.0
+        } else if self.alt {
+            0.1
+        } else {
+            1.0
+        };
+        self.nudge_selected_draw(axis, factor);
+        true
+    }
+
+    /// Full draw index plus its compacted renderer index. `None` render index
+    /// means the draw is owned by the skinned animation runtime.
+    fn selected_scene_draw(&self) -> Option<(usize, Option<usize>)> {
+        let Selection::SceneDraw { index } = self.selection.as_ref()? else {
+            return None;
+        };
+        let edit = self.scene_edit.as_ref()?;
+        let render = *edit.render_index.get(*index)?;
+        Some((*index, render))
+    }
+
+    fn nudge_step(&self) -> f32 {
+        self.model_orbit
+            .as_ref()
+            .map_or(0.01, |orbit| nudge_step_for(orbit.distance, self.size[1]))
+    }
+
+    fn nudge_selected_draw(&mut self, axis: Vec3, factor: f32) -> bool {
+        if !axis.is_finite() || !factor.is_finite() {
+            return false;
+        }
+        let Some((full, render)) = self.selected_scene_draw() else {
+            return false;
+        };
+        let step = self.nudge_step();
+        let Some(model) = self
+            .options
+            .model_scene
+            .as_ref()
+            .and_then(|loaded| loaded.scene.draws.get(full))
+            .map(|draw| draw.model)
+        else {
+            return false;
+        };
+        let next = Mat4::from_translation(axis * step * factor) * model;
+        let moved = self.set_selected_draw_model(full, render, next);
+        if moved {
+            let origin = next.w_axis.truncate();
+            println!(
+                "editor: nudge draw={full} position=({:.3},{:.3},{:.3})",
+                origin.x, origin.y, origin.z
+            );
+        }
+        moved
+    }
+
+    fn reset_selected_draw(&mut self) -> bool {
+        let Some((full, render)) = self.selected_scene_draw() else {
+            return false;
+        };
+        let Some(original) = self
+            .scene_edit
+            .as_ref()
+            .and_then(|edit| edit.original.get(full))
+            .copied()
+        else {
+            return false;
+        };
+        let reset = self.set_selected_draw_model(full, render, original);
+        if reset {
+            println!("editor: reset draw={full}");
+        }
+        reset
+    }
+
+    /// Write one draw transform to the CPU scene, the pick index and the GPU.
+    /// Skinned draws are rejected: their rendered transform comes from the
+    /// animation runtime, so editing the bind-pose matrix would be a no-op.
+    fn set_selected_draw_model(&mut self, full: usize, render: Option<usize>, model: Mat4) -> bool {
+        if !model.is_finite() {
+            return false;
+        }
+        let Some(render_index) = render else {
+            println!("editor: draw {full} is skinned; transform edit is unsupported");
+            return false;
+        };
+        if self
+            .options
+            .model_scene
+            .as_ref()
+            .and_then(|loaded| loaded.scene.draws.get(full))
+            .is_none()
+        {
+            return false;
+        }
+        if let Some(renderer) = self.renderer.as_mut() {
+            if let Err(error) = renderer.update_model_scene_draw(render_index, model) {
+                eprintln!("editor: draw {full} update failed: {error}");
+                return false;
+            }
+        }
+        let aabb = {
+            let Some(loaded) = self.options.model_scene.as_mut() else {
+                return false;
+            };
+            let Some(draw) = loaded.scene.draws.get_mut(full) else {
+                return false;
+            };
+            let bounds = loaded.scene.meshes.get(draw.mesh).map(|mesh| mesh.bounds());
+            draw.model = model;
+            bounds
+                .and_then(|(min, max)| Aabb::from_bounds(min, max))
+                .map(|aabb| aabb.transformed(model))
+        };
+        if let (Some(pick), Some(aabb)) = (self.scene_pick.as_mut(), aabb) {
+            if let Some(entry) = pick.draws.iter_mut().find(|draw| draw.index == full) {
+                entry.aabb = aabb;
+            }
+        }
+        self.request_redraw();
+        true
+    }
+
+    /// Axis geometry for the selected static draw: full index, compacted
+    /// renderer index, world origin and a scene-relative axis length.
+    fn editable_gizmo(&self) -> Option<(usize, usize, Vec3, f32)> {
+        let (full, render) = self.selected_scene_draw()?;
+        let render = render?;
+        let loaded = self.options.model_scene.as_ref()?;
+        let draw = loaded.scene.draws.get(full)?;
+        let (_, radius) = self.selection_camera_target()?;
+        let scene_radius = loaded.bounds.radius().max(1.0e-4);
+        let length = (radius * 1.4).min(scene_radius * 0.25).max(1.0e-5);
+        Some((full, render, draw.model.w_axis.truncate(), length))
+    }
+
+    /// Nearest gizmo axis under the cursor, or the axis currently being
+    /// dragged. Shared by drawing, hit testing and the drag state.
+    fn gizmo_hover_axis(&self, view: &ViewDescription) -> Option<usize> {
+        if let Some(drag) = self.gizmo_drag {
+            return GIZMO_AXES.iter().position(|(axis, _)| *axis == drag.axis);
+        }
+        let (_, _, origin, length) = self.editable_gizmo()?;
+        let (view_proj, eye) = pick_matrix(view);
+        let width = self.size[0].max(1) as f32;
+        let height = self.size[1].max(1) as f32;
+        let origin_screen = project_point(view_proj, eye, origin, width, height)?;
+        let cursor = Vec2::new(self.cursor.0, self.cursor.1);
+        let mut best: Option<(f32, usize)> = None;
+        for (index, (axis, _)) in GIZMO_AXES.iter().enumerate() {
+            let Some(end) = project_point(view_proj, eye, origin + *axis * length, width, height)
+            else {
+                continue;
+            };
+            let distance = point_segment_distance(cursor, origin_screen, end);
+            if distance <= GIZMO_HIT_RADIUS && best.is_none_or(|(best, _)| distance < best) {
+                best = Some((distance, index));
+            }
+        }
+        best.map(|(_, index)| index)
+    }
+
+    /// Start an axis drag when the left press lands on a gizmo line. Runs after
+    /// the UI click and before scene picking, so panels always win.
+    fn handle_gizmo_press(&mut self) -> bool {
+        let press = (|| {
+            let view = self.last_view.as_ref()?;
+            let index = self.gizmo_hover_axis(view)?;
+            let (axis, _) = GIZMO_AXES.get(index)?;
+            let (full, render, origin, _) = self.editable_gizmo()?;
+            let frame = view.custom_frame.as_ref()?;
+            let start_along = gizmo_axis_value(frame, origin, *axis, self.cursor, self.size)?;
+            let start_model = self
+                .options
+                .model_scene
+                .as_ref()?
+                .scene
+                .draws
+                .get(full)?
+                .model;
+            Some((full, render, *axis, origin, start_model, start_along))
+        })();
+        let Some((full, render, axis, origin, start_model, start_along)) = press else {
+            return false;
+        };
+        self.gizmo_drag = Some(GizmoDrag {
+            full,
+            render,
+            axis,
+            origin,
+            start_model,
+            start_along,
+        });
+        self.request_redraw();
+        true
+    }
+
+    /// Continue the active gizmo drag from the current cursor position.
+    fn update_gizmo_drag(&mut self) -> bool {
+        let Some(drag) = self.gizmo_drag else {
+            return false;
+        };
+        let along = (|| {
+            let view = self.last_view.as_ref()?;
+            let frame = view.custom_frame.as_ref()?;
+            gizmo_axis_value(frame, drag.origin, drag.axis, self.cursor, self.size)
+        })();
+        let Some(along) = along else {
+            return false;
+        };
+        let model =
+            Mat4::from_translation(drag.axis * (along - drag.start_along)) * drag.start_model;
+        self.set_selected_draw_model(drag.full, Some(drag.render), model)
+    }
+
+    /// Gizmo lines and handles in screen space. The returned solids are drawn
+    /// before the UI windows, so a panel always covers the gizmo.
+    fn gizmo_overlay(&self, view: &ViewDescription) -> Option<OverlayFrame> {
+        let (_, _, origin, length) = self.editable_gizmo()?;
+        let (view_proj, eye) = pick_matrix(view);
+        build_gizmo_overlay(
+            view_proj,
+            eye,
+            origin,
+            length,
+            self.gizmo_hover_axis(view),
+            self.size,
+        )
+    }
+
+    fn clear_selection(&mut self) {
+        self.selection = None;
+        self.gizmo_drag = None;
     }
 
     /// Render-space bounds of the selected static draw, used by `F`.
@@ -2735,8 +3255,10 @@ impl ApplicationHandler for WindowApp {
             WindowEvent::Focused(false) => {
                 self.input_map.clear_held();
                 self.shift = false;
+                self.alt = false;
                 self.right_dragging = false;
                 self.middle_dragging = false;
+                self.gizmo_drag = None;
                 self.last_cursor_x = None;
                 self.last_cursor_y = None;
                 self.send_race_input(true);
@@ -2754,6 +3276,7 @@ impl ApplicationHandler for WindowApp {
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.shift = modifiers.state().shift_key();
+                self.alt = modifiers.state().alt_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if self.options.fps {
@@ -2761,8 +3284,12 @@ impl ApplicationHandler for WindowApp {
                 }
                 let x = position.x as f32;
                 let y = position.y as f32;
+                self.cursor = (x, y);
                 let dx = self.last_cursor_x.map(|last| x - last);
                 let dy = self.last_cursor_y.map(|last| y - last);
+                if self.gizmo_drag.is_some() {
+                    self.update_gizmo_drag();
+                }
                 if self.right_dragging {
                     if let (Some(dx), Some(dy)) = (dx, dy) {
                         if let Some(orbit) = self.model_orbit.as_mut() {
@@ -2781,7 +3308,6 @@ impl ApplicationHandler for WindowApp {
                 }
                 self.last_cursor_x = Some(x);
                 self.last_cursor_y = Some(y);
-                self.cursor = (x, y);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if self.options.fps {
@@ -2809,6 +3335,7 @@ impl ApplicationHandler for WindowApp {
                     MouseButton::Right => {
                         self.right_dragging = state == ElementState::Pressed;
                         if self.right_dragging {
+                            self.gizmo_drag = None;
                             self.last_cursor_x = Some(self.cursor.0);
                             self.last_cursor_y = Some(self.cursor.1);
                             self.handle_click(PointerButton::Right);
@@ -2819,6 +3346,7 @@ impl ApplicationHandler for WindowApp {
                     MouseButton::Middle if self.model_orbit.is_some() => {
                         self.middle_dragging = state == ElementState::Pressed;
                         if self.middle_dragging {
+                            self.gizmo_drag = None;
                             self.last_cursor_x = Some(self.cursor.0);
                             self.last_cursor_y = Some(self.cursor.1);
                         }
@@ -2832,10 +3360,30 @@ impl ApplicationHandler for WindowApp {
                             .resolver()
                             .action("select")
                             .is_some_and(|action| action.was_pressed);
+                        if select_pressed && self.handle_gizmo_press() {
+                            return;
+                        }
                         if select_pressed && self.handle_scene_pick() {
                             return;
                         }
                         self.handle_click(PointerButton::Left);
+                    }
+                    MouseButton::Left if state == ElementState::Released => {
+                        if let Some(drag) = self.gizmo_drag.take() {
+                            if let Some(origin) = self
+                                .options
+                                .model_scene
+                                .as_ref()
+                                .and_then(|loaded| loaded.scene.draws.get(drag.full))
+                                .map(|draw| draw.model.w_axis.truncate())
+                            {
+                                println!(
+                                    "editor: gizmo release draw={} position=({:.3},{:.3},{:.3})",
+                                    drag.full, origin.x, origin.y, origin.z
+                                );
+                            }
+                            self.request_redraw();
+                        }
                     }
                     _ => {}
                 }
@@ -2851,6 +3399,7 @@ impl ApplicationHandler for WindowApp {
                     } else if self.vehicle_input_enabled() {
                         self.handle_vehicle_key(code, pressed);
                     } else if pressed
+                        && !self.handle_editor_key(code)
                         && !self.handle_camera_key(code)
                         && !self.handle_animation_key(code)
                     {
@@ -3228,6 +3777,134 @@ mod tests {
             camera.distance
         );
         assert!(camera.distance.is_finite() && camera.distance > 0.0);
+    }
+
+    #[test]
+    fn scene_edit_state_maps_static_and_skinned_draws() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/model-scene/scene.json");
+        let loaded = crate::model_scene::load_model_scene(&path).expect("fixture loads");
+        let edit = SceneEditState::from_loaded(&loaded);
+        assert_eq!(loaded.scene.draws.len(), edit.original.len());
+        assert_eq!(
+            (0..loaded.scene.draws.len()).map(Some).collect::<Vec<_>>(),
+            edit.render_index
+        );
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/model-scene/skinned-hero.glb");
+        let loaded = crate::model_scene::load_model_scene(&path).expect("skinned fixture loads");
+        let edit = SceneEditState::from_loaded(&loaded);
+        assert_eq!(loaded.scene.draws.len(), edit.render_index.len());
+        for index in &loaded.skinned_draws {
+            assert!(
+                edit.render_index[*index].is_none(),
+                "skinned draw {index} must not be a static render target"
+            );
+        }
+        let rendered: Vec<usize> = edit.render_index.iter().flatten().copied().collect();
+        assert_eq!(
+            (0..rendered.len()).collect::<Vec<_>>(),
+            rendered,
+            "static render indices stay compact and ordered"
+        );
+    }
+
+    #[test]
+    fn editor_axis_payloads_are_strict() {
+        assert_eq!(Some(Vec3::X), editor_axis("x+"));
+        assert_eq!(Some(-Vec3::X), editor_axis("x-"));
+        assert_eq!(Some(Vec3::Y), editor_axis("y+"));
+        assert_eq!(Some(-Vec3::Z), editor_axis("z-"));
+        assert_eq!(None, editor_axis("x"));
+        assert_eq!(None, editor_axis("w+"));
+        assert_eq!(None, editor_axis(""));
+    }
+
+    #[test]
+    fn nudge_step_scales_with_the_camera_and_viewport() {
+        let near = nudge_step_for(0.05, 720);
+        let far = nudge_step_for(5_000.0, 720);
+        assert!(near > 0.0 && near < 0.01, "near {near}");
+        assert!(far > near, "far {far}");
+        let short = nudge_step_for(5.0, 360);
+        let tall = nudge_step_for(5.0, 720);
+        assert!((short - tall * 2.0).abs() < 1.0e-5, "{short} vs {tall}");
+        assert!(nudge_step_for(f32::MIN_POSITIVE, 1).is_finite());
+    }
+
+    #[test]
+    fn axis_drag_maps_the_cursor_back_to_world_units() {
+        let frame = CameraFrame::from_look_at(
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::ZERO,
+            CAMERA_FOV_Y,
+            0.1,
+            100.0,
+            800.0,
+            600.0,
+        )
+        .expect("camera");
+        let origin = Vec3::ZERO;
+        let end = Vec3::new(2.0, 0.0, 0.0);
+        let end_screen = project_point(frame.view_proj, frame.eye, end, 800.0, 600.0).expect("end");
+        let along = gizmo_axis_value(
+            &frame,
+            origin,
+            Vec3::X,
+            (end_screen.x, end_screen.y),
+            [800, 600],
+        )
+        .expect("axis hit");
+        assert!((along - 2.0).abs() < 1.0e-4, "along {along}");
+
+        // An axis pointing straight at the camera has no stable drag plane.
+        assert!(gizmo_axis_value(
+            &frame,
+            origin,
+            Vec3::Z,
+            (end_screen.x, end_screen.y),
+            [800, 600],
+        )
+        .is_none());
+
+        assert_eq!(0.0, point_segment_distance(Vec2::ZERO, Vec2::ZERO, Vec2::X));
+        assert!(
+            (point_segment_distance(Vec2::new(0.0, 1.0), Vec2::ZERO, Vec2::X) - 1.0).abs() < 1.0e-6
+        );
+    }
+
+    #[test]
+    fn gizmo_overlay_draws_three_axes_and_highlights_hover() {
+        let frame = CameraFrame::from_look_at(
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::ZERO,
+            CAMERA_FOV_Y,
+            0.1,
+            100.0,
+            800.0,
+            600.0,
+        )
+        .expect("camera");
+        let overlay = build_gizmo_overlay(
+            frame.view_proj,
+            frame.eye,
+            Vec3::ZERO,
+            2.0,
+            Some(1),
+            [800, 600],
+        )
+        .expect("gizmo");
+        // The Z axis points at this camera, so its line is degenerate but its
+        // endpoint handle still ships: three X/Y line+handle pairs, one Z
+        // handle and the origin square.
+        assert_eq!(36, overlay.solid.len());
+        assert_eq!(GIZMO_AXIS_HOT, overlay.solid[12].color);
+        assert_eq!([1.0, 1.0, 1.0, 1.0], overlay.solid[30].color);
+        assert!(overlay
+            .solid
+            .iter()
+            .all(|vertex| vertex.position[0].is_finite() && vertex.position[1].is_finite()));
     }
 
     #[test]
