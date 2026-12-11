@@ -210,6 +210,10 @@ pub struct Args {
     pub clips: Vec<ClipSpec>,
     /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
     pub attachments: Vec<BoneAttachmentSpec>,
+    /// Optional v1 UI document rendered by the native overlay.
+    pub ui_document: Option<PathBuf>,
+    /// Screen id inside `ui_document`; defaults to the first screen.
+    pub ui_screen: Option<String>,
     /// Repeatable `--model <id>=<path>` assets used by snapshot
     /// `modelInstances`. Each model is uploaded once and cached by id.
     pub models: Vec<NamedModelSpec>,
@@ -263,6 +267,8 @@ impl Default for Args {
             material_overrides: None,
             clips: Vec::new(),
             attachments: Vec::new(),
+            ui_document: None,
+            ui_screen: None,
             models: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
@@ -330,6 +336,8 @@ Window (winit + wgpu):
   --attach <BONE>=<FILE>   attach a model to a named skeleton node of
                            --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
+  --ui-document <FILE>     v1 JSON UI document rendered by the native overlay
+  --ui-screen <ID>         screen inside --ui-document (default: first)
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
@@ -448,6 +456,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                             value: format!("{value} ({error})"),
                         }
                     })?);
+            }
+            "--ui-document" => {
+                parsed.ui_document = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--ui-screen" => {
+                parsed.ui_screen = Some(take_value(&mut iter, &flag)?);
             }
             "--model" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -579,6 +593,16 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
     if !parsed.attachments.is_empty() && parsed.model_scene.is_none() {
         return Err(CliError::Conflict(
             "--attach requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.ui_document.is_some() && !parsed.window {
+        return Err(CliError::Conflict(
+            "--ui-document requires --window".to_string(),
+        ));
+    }
+    if parsed.ui_screen.is_some() && parsed.ui_document.is_none() {
+        return Err(CliError::Conflict(
+            "--ui-screen requires --ui-document".to_string(),
         ));
     }
     let mut clip_targets = std::collections::BTreeSet::new();
@@ -1355,6 +1379,35 @@ mod tests {
         }
         assert!(USAGE.contains("--attach"));
         assert!(USAGE.contains("--model-clip"));
+    }
+
+    #[test]
+    fn ui_document_flags_parse_and_require_a_window() {
+        let args = run_args(&[
+            "--window",
+            "--demo",
+            "--ui-document",
+            "fixtures/ui/selection-panel.json",
+            "--ui-screen",
+            "selection",
+        ]);
+        assert_eq!(
+            Some(PathBuf::from("fixtures/ui/selection-panel.json")),
+            args.ui_document
+        );
+        assert_eq!(Some("selection".to_string()), args.ui_screen);
+        assert!(USAGE.contains("--ui-document"));
+        assert!(USAGE.contains("--ui-screen"));
+        for items in [
+            vec!["--ui-document", "ui.json"],
+            vec!["--window", "--ui-screen", "selection"],
+            vec!["--ui-document", "ui.json", "--ui-screen", "selection"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must be a conflict"
+            );
+        }
     }
 
     #[test]

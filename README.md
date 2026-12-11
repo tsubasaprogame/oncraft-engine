@@ -161,6 +161,9 @@ OnCraft — детерминированное игровое ядро и игр
 - ЛКМ выбирает импортированную деталь/инстанс в 3D, `Esc` или `Close` в панели
   снимает выбор; ПКМ — орбита, колесо — зум. Привязки `select`/`context_menu`
   лежат в `config/input-map.json`.
+- `-Ui <file> -Screen <id>` — версионированный `oncraft.ui-document` v1:
+  окна, вложенные панели, списки, кнопки, tooltips, кликабельные image-регионы
+  и data bindings. Схема — [docs/UI-DOCUMENT.md](docs/UI-DOCUMENT.md).
 - Подробности и ограничения — [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md).
 
 ### Шутер от первого лица

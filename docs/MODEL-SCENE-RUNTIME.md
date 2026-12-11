@@ -281,6 +281,11 @@ the default `select` action (left button) for 3D picking:
   capture is still keyboard-only, so edit the JSON for mouse bindings.
   `context_menu` is reserved for a future UI menu; right-drag still orbits the
   camera.
+- The panel itself is a versioned `oncraft.ui-document` v1 screen. Supply
+  `--ui-document <FILE>` (and optionally `--ui-screen <ID>`) to replace the
+  built-in selection screen; data keys `title`, `kind` and `line0…line5` are
+  available. See [UI-DOCUMENT.md](UI-DOCUMENT.md). Image widgets are clickable
+  framed placeholders until the bitmap overlay atlas lands.
 
 Picking uses the last rendered camera (`CameraFrame` or `CameraView`), so the
 click and the image always agree. It is an AABB picker, not a per-triangle

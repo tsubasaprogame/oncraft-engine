@@ -25,6 +25,7 @@ pub mod model_scene;
 pub mod pick;
 pub mod render_loop;
 pub mod screenshot;
+pub mod ui;
 pub mod window;
 
 pub use benchmark::{
@@ -55,6 +56,11 @@ pub use model_scene::{
 };
 pub use pick::{closest, ray_aabb, screen_ray, Aabb, Ray};
 pub use render_loop::{
-    camera_following_player, frame_for, model_instance_frame_for, visual_bodies, visual_entities,
-    visual_ships,
+    camera_following_player, frame_for, model_instance_frame_for, model_instance_world_model,
+    pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities, visual_ships,
+};
+pub use ui::{
+    build_overlay as build_ui_overlay, UiAction, UiAnchor, UiData, UiDocument, UiDocumentError,
+    UiFrameOptions, UiScreen, UiStyle, UiWidget, UiWindow, FORMAT as UI_FORMAT,
+    SELECTION_SCREEN as UI_SELECTION_SCREEN, VERSION as UI_VERSION,
 };

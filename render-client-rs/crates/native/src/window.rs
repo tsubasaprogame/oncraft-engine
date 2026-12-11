@@ -32,9 +32,9 @@ use oncraft_client_core::{
     WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
 };
 use oncraft_wgpu_renderer::{
-    backend_name, build_overlay, build_selection_overlay, hit_test, is_surface_recoverable,
-    AdapterChoice, BackendSelection, GlyphAtlas, ModelInstanceFrame, NativeBackend, OverlayAction,
-    OverlayTarget, RenderError, RendererOptions, SelectionView, WgpuRenderer,
+    backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
+    GlyphAtlas, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayFrame, OverlayTarget,
+    RenderError, RendererOptions, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -71,6 +71,9 @@ use crate::render_loop::{
     fps_viewmodel_draws, frame_for, model_instance_frame_for, model_instance_world_model,
     pbr_frame_for, scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
 };
+use crate::ui::{
+    build_overlay as build_ui_overlay, UiData, UiDocument, UiFrameOptions, SELECTION_SCREEN,
+};
 
 /// Пауза перед повторным подключением.
 const RECONNECT_DELAY: Duration = Duration::from_millis(500);
@@ -104,6 +107,11 @@ pub struct WindowOptions {
     pub clips: Vec<ClipSpec>,
     /// `--attach` bone attachments for the model scene.
     pub attachments: Vec<LoadedBoneAttachment>,
+    /// Optional external UI document rendered by the native overlay. `None`
+    /// uses the built-in selection screen.
+    pub ui_document: Option<UiDocument>,
+    /// Screen id inside `ui_document`; validated against the document.
+    pub ui_screen: Option<String>,
     /// Framing preset for `model_scene`.
     pub model_camera: ModelCameraMode,
     /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
@@ -142,6 +150,8 @@ impl Default for WindowOptions {
             models: Vec::new(),
             clips: Vec::new(),
             attachments: Vec::new(),
+            ui_document: None,
+            ui_screen: None,
             model_camera: ModelCameraMode::Orbit,
             race: false,
             net_input: false,
@@ -180,6 +190,7 @@ pub enum WindowError {
     Render(RenderError),
     Demo(String),
     ModelScene(String),
+    UiDocument(String),
     Benchmark(String),
 }
 
@@ -191,6 +202,7 @@ impl std::fmt::Display for WindowError {
             Self::Render(error) => write!(f, "renderer failed: {error}"),
             Self::Demo(detail) => write!(f, "demo scene failed: {detail}"),
             Self::ModelScene(detail) => write!(f, "model scene failed: {detail}"),
+            Self::UiDocument(detail) => write!(f, "ui document failed: {detail}"),
             Self::Benchmark(detail) => write!(f, "benchmark failed: {detail}"),
         }
     }
@@ -309,6 +321,45 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
     }
     let models = crate::model_scene::load_named_models(&args.models)
         .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+    let ui_document = match &args.ui_document {
+        Some(path) => Some(
+            UiDocument::load(path).map_err(|error| WindowError::UiDocument(error.to_string()))?,
+        ),
+        None => None,
+    };
+    if let (Some(document), Some(screen)) = (&ui_document, &args.ui_screen) {
+        if document.screen(screen).is_none() {
+            return Err(WindowError::UiDocument(format!(
+                "screen '{screen}' is not present; available screens: {}",
+                document
+                    .screens
+                    .iter()
+                    .map(|screen| screen.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        println!(
+            "ui-document: path={} screens={} screen={screen}",
+            args.ui_document
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            document.screens.len()
+        );
+    } else if let Some(document) = &ui_document {
+        println!(
+            "ui-document: path={} screens={} screen={}",
+            args.ui_document
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            document.screens.len(),
+            document
+                .default_screen_id(None)
+                .unwrap_or_else(|| "<none>".to_string())
+        );
+    }
     let attachments = crate::model_scene::load_bone_attachments(
         &args.attachments,
         model_scene
@@ -395,6 +446,8 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         models,
         clips: args.clips.clone(),
         attachments,
+        ui_document,
+        ui_screen: args.ui_screen.clone(),
         model_camera: args.model_camera,
         race: args.race,
         net_input: args.net_input,
@@ -511,6 +564,27 @@ impl ScenePickIndex {
             })
             .collect();
         Self { draws }
+    }
+}
+
+/// Values exposed to the UI document under `title`, `kind`, `line0..line5`
+/// and `marker`-independent data keys.
+struct SelectionData {
+    title: String,
+    kind: String,
+    lines: Vec<String>,
+    marker: Option<[f32; 4]>,
+}
+
+impl SelectionData {
+    fn ui_data(&self) -> UiData {
+        let mut data = UiData::new()
+            .with("title", self.title.clone())
+            .with("kind", self.kind.clone());
+        for (index, line) in self.lines.iter().enumerate().take(6) {
+            data.insert(format!("line{index}"), line.clone());
+        }
+        data
     }
 }
 
@@ -696,6 +770,11 @@ struct WindowApp {
     /// Current 3D selection and its static pick index.
     selection: Option<Selection>,
     scene_pick: Option<ScenePickIndex>,
+    /// UI document and resolved screen. External documents render even without
+    /// a selection; the built-in selection screen only appears when selected.
+    ui_document: UiDocument,
+    ui_screen: String,
+    ui_external: bool,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
     /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
@@ -786,7 +865,7 @@ impl WindowApp {
     }
 
     /// Build the selection panel and its projected marker for the current view.
-    fn selection_view(&self, view: &ViewDescription) -> Option<SelectionView> {
+    fn selection_data(&self, view: &ViewDescription) -> Option<SelectionData> {
         let selection = self.selection.as_ref()?;
         let (view_proj, eye) = pick_matrix(view);
         let width = self.size[0].max(1) as f32;
@@ -830,8 +909,9 @@ impl WindowApp {
                         .unwrap_or("bind-pose");
                     lines.push(format!("clip {clip} · {:.2}s", playback.time));
                 }
-                Some(SelectionView {
+                Some(SelectionData {
                     title: name.to_string(),
+                    kind: "imported scene draw".to_string(),
                     lines,
                     marker: aabb.screen_rect(view_proj, eye, width, height),
                 })
@@ -851,10 +931,10 @@ impl WindowApp {
                 let world = model_instance_world_model(instance, view.render_origin)?;
                 let aabb = Aabb::from_bounds(model.loaded.bounds.min, model.loaded.bounds.max)?
                     .transformed(world);
-                Some(SelectionView {
+                Some(SelectionData {
                     title: id.clone(),
+                    kind: format!("model instance · {model_id}"),
                     lines: vec![
-                        format!("model {model_id}"),
                         format!(
                             "position ({:.2}, {:.2}, {:.2})",
                             instance.position.x, instance.position.y, instance.position.z
@@ -870,18 +950,59 @@ impl WindowApp {
         }
     }
 
-    fn selection_action_at_cursor(&self) -> Option<OverlayAction> {
-        let view = self.last_view.as_ref()?;
-        let selection = self.selection_view(view)?;
+    /// Build the active UI document, or `None` when the built-in selection
+    /// screen has nothing to show.
+    fn ui_frame(&self, view: &ViewDescription) -> Option<OverlayFrame> {
+        let selection = self.selection_data(view);
+        if selection.is_none() && !self.ui_external {
+            return None;
+        }
+        let (data, marker) = match &selection {
+            Some(selection) => (selection.ui_data(), selection.marker),
+            None => (UiData::new(), None),
+        };
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_selection_overlay(&selection, self.size, atlas);
+        match build_ui_overlay(
+            &self.ui_document,
+            &UiFrameOptions {
+                screen: &self.ui_screen,
+                data: &data,
+                cursor: Some(self.cursor),
+                marker,
+            },
+            self.size,
+            atlas,
+        ) {
+            Ok(frame) => Some(frame),
+            Err(error) => {
+                eprintln!("ui-document: {error}");
+                None
+            }
+        }
+    }
+
+    fn ui_action_at_cursor(&self) -> Option<OverlayAction> {
+        let view = self.last_view.as_ref()?;
+        let frame = self.ui_frame(view)?;
         hit_test(&frame, self.cursor.0, self.cursor.1).cloned()
     }
 
-    /// Consume a click that landed on the selection panel. Returns true when
+    /// Consume a click that landed on a UI window or action. Returns true when
     /// the event must not reach 3D picking or space input.
-    fn handle_selection_ui_click(&mut self) -> bool {
-        match self.selection_action_at_cursor() {
+    fn handle_ui_click(&mut self) -> bool {
+        match self.ui_action_at_cursor() {
+            Some(OverlayAction::UiAction { id, payload }) => {
+                match id.as_str() {
+                    "close-selection" => self.selection = None,
+                    "ui-panel" => {}
+                    other => println!(
+                        "ui-action: id={other} payload={}",
+                        payload.as_deref().unwrap_or("-")
+                    ),
+                }
+                self.request_redraw();
+                true
+            }
             Some(OverlayAction::CloseSelection) => {
                 self.selection = None;
                 self.request_redraw();
@@ -1003,6 +1124,16 @@ impl WindowApp {
             .model_scene
             .as_ref()
             .map(ScenePickIndex::from_loaded);
+        let ui_external = options.ui_document.is_some();
+        let ui_document = options
+            .ui_document
+            .clone()
+            .unwrap_or_else(UiDocument::selection);
+        let ui_screen = options
+            .ui_screen
+            .clone()
+            .or_else(|| ui_document.default_screen_id(None))
+            .unwrap_or_else(|| SELECTION_SCREEN.to_string());
         let protocol = options.protocol;
         let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
             Ok(atlas) => Some(atlas),
@@ -1054,6 +1185,9 @@ impl WindowApp {
             last_view: None,
             selection: None,
             scene_pick,
+            ui_document,
+            ui_screen,
+            ui_external,
             input: {
                 let mut input = InputState::default();
                 // Диагностика и захваты: открыть экран корабля при старте.
@@ -1583,7 +1717,8 @@ impl WindowApp {
             | OverlayAction::SelectMarketRow { .. }
             | OverlayAction::MarketQuantity { .. }
             | OverlayAction::SelectionPanel
-            | OverlayAction::CloseSelection => None,
+            | OverlayAction::CloseSelection
+            | OverlayAction::UiAction { .. } => None,
         }
     }
 
@@ -1859,7 +1994,7 @@ impl WindowApp {
             }
         }
         self.last_view = Some(view);
-        let selection_view = self.selection_view(&view);
+        let ui_frame = self.ui_frame(&view);
         let mut pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
         if self.options.fps {
             if let (Some(pbr), Some(frame)) = (pbr.as_mut(), chase) {
@@ -1956,7 +2091,7 @@ impl WindowApp {
             let Some(renderer) = self.renderer.as_mut() else {
                 return;
             };
-            renderer.set_selection_view(selection_view);
+            renderer.set_extra_overlay(ui_frame);
             let instance_stats = renderer.set_model_instances(model_instances.as_ref());
             if self.frames == 0
                 && (instance_stats.instances > 0
@@ -2471,7 +2606,7 @@ impl ApplicationHandler for WindowApp {
                         }
                     }
                     MouseButton::Left if state == ElementState::Pressed => {
-                        if self.handle_selection_ui_click() {
+                        if self.handle_ui_click() {
                             return;
                         }
                         let select_pressed = self

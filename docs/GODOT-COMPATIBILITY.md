@@ -105,7 +105,7 @@ Status is about **usable capability**, not about a module existing with a simila
 
 | Godot | Status | SR2 | Workaround | Roadmap |
 |---|---|---|---|---|
-| `Control` nodes, anchors, containers | redesign | blocker (volume) | Compose Desktop (`:ui-desktop`); one screen at a time | No `.tscn` import |
+| `Control` nodes, anchors, containers | redesign | blocker (volume) | Compose Desktop (`:ui-desktop`); native `oncraft.ui-document` v1 with anchored windows, nested panels, lists, buttons, tooltips and image placeholders | No `.tscn` import, no scrolling/grid, no bitmap UI atlas yet |
 | `Theme`, `StyleBox`, `Font` | redesign | pain | Compose theme, `SoundButton`, typography in `theme/` | Stable |
 | `CanvasLayer` / HUD | 1:1-ish | n/a | Compose overlay, or native client HUD, or `ui-web` | Stable |
 | `InputMap` actions | 1:1-ish | n/a | `config/input-map.json` + `:input-actions`; runtime remap + atomic profiles; native `select`/`context_menu` mouse actions | Mouse wheel actions and modal context priorities still missing |

@@ -9,6 +9,8 @@ rem   -SmokeTest        headless validate/report (no GPU window)
 rem   -DebugUi          open the egui inspector (window mode only)
 rem   -Clip <name|N>    start on this animation clip (or `none` for bind pose)
 rem   -Attach <bone>=<file>  attach a model to a skeleton node; repeatable
+rem   -Ui <file>        v1 UI document rendered over the scene
+rem   -Screen <id>      screen inside the UI document
 rem
 rem A raw .glb/.gltf is imported in memory; cooked JSON/OCPK stays the fast path.
 rem The launcher builds the native client if needed.
@@ -20,6 +22,8 @@ set "ROOT=%~dp0"
 set "SCENE="
 set "CLIP="
 set "ATTACH="
+set "UI="
+set "SCREEN="
 set "SMOKE=0"
 set "DEBUG=0"
 
@@ -43,6 +47,16 @@ if /I "%~1"=="-Attach" (
     shift
     goto :next
 )
+if /I "%~1"=="-Ui" (
+    set "UI=%~2"
+    shift
+    goto :next
+)
+if /I "%~1"=="-Screen" (
+    set "SCREEN=%~2"
+    shift
+    goto :next
+)
 if not defined SCENE (
     set "SCENE=%~f1"
     goto :next
@@ -63,6 +77,8 @@ if "%SMOKE%"=="1" (
 )
 if defined CLIP set ARGS=!ARGS! --model-clip "!CLIP!"
 if defined ATTACH set ARGS=!ARGS! !ATTACH!
+if "%SMOKE%"=="0" if defined UI set ARGS=!ARGS! --ui-document "!UI!"
+if "%SMOKE%"=="0" if defined SCREEN set ARGS=!ARGS! --ui-screen "!SCREEN!"
 if "%DEBUG%"=="1" if "%SMOKE%"=="0" set ARGS=!ARGS! --debug-ui
 
 set "MANIFEST=%ROOT%render-client-rs\Cargo.toml"
@@ -84,6 +100,8 @@ echo   -SmokeTest              headless validate/report
 echo   -DebugUi                egui inspector (window mode)
 echo   -Clip ^<name^|N^|none^>     startup animation clip
 echo   -Attach ^<bone^>=^<file^>     attach a model to a skeleton node; repeatable
+echo   -Ui ^<file^>               v1 UI document
+echo   -Screen ^<id^>             screen inside the UI document
 exit /b 2
 
 :nocargo

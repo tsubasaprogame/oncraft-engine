@@ -1,0 +1,154 @@
+# UI Document v1 (`oncraft.ui-document`)
+
+A small, versioned, data-bound UI format for the native overlay. It is the
+public alternative to hard-coding every panel in Rust: one JSON document
+describes anchored windows, rows, lists, buttons, tooltips, clickable image
+regions and actions. The same schema is intended for the web HUD; the native
+renderer is implemented first.
+
+- Loader/runtime: `render-client-rs/crates/native/src/ui.rs`
+- Overlay primitives: `render-client-rs/crates/wgpu-renderer/src/overlay.rs`
+- Example: `render-client-rs/fixtures/ui/selection-panel.json`
+- CLI: `oncraft-native --window --ui-document <FILE> [--ui-screen <ID>]`
+- Tests: `cargo test -p oncraft-native --lib ui::`
+
+## 1. Document
+
+```json
+{
+  "format": "oncraft.ui-document",
+  "version": 1,
+  "screens": [
+    {
+      "id": "selection",
+      "windows": [
+        {
+          "id": "inspector",
+          "title": "{{title}}",
+          "anchor": "top-right",
+          "width": 380,
+          "offset": [0, 0],
+          "rows": [
+            { "type": "label", "text": "{{kind}}", "style": "muted" },
+            { "type": "separator" },
+            {
+              "type": "list",
+              "items": ["{{line0}}", "{{line1}}", "{{line2}}"],
+              "empty": "No selection"
+            },
+            {
+              "type": "image",
+              "source": "icons/selection.png",
+              "caption": "{{title}}",
+              "height": 72,
+              "action": { "id": "inspect", "payload": "{{title}}" },
+              "tooltip": "Click to inspect"
+            },
+            {
+              "type": "button",
+              "text": "Close",
+              "action": { "id": "close-selection" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `format` must be `oncraft.ui-document`; `version` is `1`.
+- Screen and window ids are 1–64 portable ASCII characters
+  (`A-Z`, `a-z`, `0-9`, `_`, `-`, `.`, `:`); screen ids are unique.
+- A document needs at least one screen and at most 8 windows per screen.
+- Windows are auto-height. `anchor` is `top-left`, `top-right` (default),
+  `bottom-left`, `bottom-right` or `center`. Multiple windows on the same edge
+  stack with a small gap. `offset` shifts one window.
+- The window width is clamped to the viewport with 24 px margins. Text is
+  wrapped or truncated; lists report `+N more` and set `truncated` instead of
+  silently dropping rows.
+
+## 2. Widgets
+
+| Type | Fields | Behaviour |
+|---|---|---|
+| `label` | `text`, `style`, `tooltip` | Wrapped text; styles `normal`, `title`, `muted`, `accent`, `warning` |
+| `button` | `text`, `action`, `tooltip` | Hover highlight and a clickable `ui-action` region |
+| `list` | `items`, `empty`, `maxRows` | Bulleted rows; empty items are skipped; `empty` is shown when nothing remains |
+| `separator` | — | One-pixel divider |
+| `spacer` | `height` | Fixed vertical gap, `0..=512` |
+| `image` | `source`, `caption`, `height`, `action`, `tooltip` | Clickable framed region with a caption; `source` is preserved for the future bitmap atlas |
+| `panel` | `title`, `rows`, `height` | Nested panel with its own row stack |
+
+Rows are laid out top-to-bottom. A `panel` can contain the same widgets,
+including another panel, up to four levels. Lists and windows are capped so a
+malformed document cannot create unbounded overlay geometry.
+
+### Image widgets today
+
+Image widgets are **layout- and interaction-complete, texture-incomplete**. The
+runtime draws a framed placeholder with the source/caption and publishes the
+click action. Uploading real RGBA textures into the overlay needs a second
+sampled texture path in the renderer; that is tracked separately and is not
+pretended to work here.
+
+## 3. Data bindings
+
+`{{key}}` is replaced from the caller's `UiData` map in text, list items,
+captions and action payloads. Missing keys become empty strings. This keeps
+documents reusable across a scene draw, a named model instance and future game
+screens.
+
+The built-in selection screen receives:
+
+| Key | Value |
+|---|---|
+| `title` | draw/node/instance name |
+| `kind` | `imported scene draw`, `model instance · <id>`, … |
+| `line0`…`line5` | mesh/material/position/triangle/clip facts |
+| `line6+` | reserved |
+
+An external document receives the same keys whenever something is selected.
+Without a selection the map is empty and the document still renders.
+
+## 4. Actions
+
+Every button and image action becomes `OverlayAction::UiAction { id, payload }`.
+The native window routes:
+
+| Id | Meaning |
+|---|---|
+| `close-selection` | Clear the 3D selection |
+| `ui-panel` | Consume a click on the window background |
+| anything else | Log `ui-action: id=... payload=...` and consume the click |
+
+Unknown actions never fall through to 3D picking. A game can wire more ids in
+the native window later without changing the document format.
+
+Picking and UI obey one priority: UI action/window first, then imported draw or
+model-instance picking, then the existing space HUD/commands.
+
+## 5. Running
+
+The built-in selection screen is used automatically by `--model-scene` and
+snapshot `--model` windows. To replace it with the example document:
+
+```bat
+oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\scene.json ^
+  --ui-document render-client-rs\fixtures\ui\selection-panel.json ^
+  --ui-screen selection --no-audio
+```
+
+`play-model.bat` can pass the same flags through `-Ui <file>` and
+`-Screen <id>` (see the script usage).
+
+## 6. Limits
+
+- Vertical row layout only; no flex/grid, scrolling or drag-and-drop yet.
+- No bitmap textures in the overlay; image widgets are placeholders.
+- No editor or live reload yet; edit JSON and restart.
+- No localization/resource lookup; bindings provide strings.
+- The web HUD does not consume this schema yet. It remains a separate React
+  implementation until a shared renderer lands.
+- Context priority/modal focus is not part of the document; a future
+  `UiDocument` version can add `visibleWhen` and focus scopes.

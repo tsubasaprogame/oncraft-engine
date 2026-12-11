@@ -230,10 +230,12 @@ panel with mesh/material/clip information; `Close` in the panel or `Esc` clears
 it. A click on the panel is consumed and never falls through to 3D picking.
 Right-button drag remains camera orbit, and the wheel remains raw zoom.
 
-Picking uses the last rendered camera, so the click and the image always agree.
-Static draws are tested against their world AABBs; named instances use the
-snapshot transform and the registered model bounds. Skinned characters use the
-bind-pose AABB as a conservative approximation.
+The panel is a versioned `oncraft.ui-document` v1 screen; see
+[UI-DOCUMENT.md](UI-DOCUMENT.md) for the schema, `--ui-document` and the data
+keys. Picking uses the last rendered camera, so the click and the image always
+agree. Static draws are tested against their world AABBs; named instances use
+the snapshot transform and the registered model bounds. Skinned characters use
+the bind-pose AABB as a conservative approximation.
 
 ## Rebinding and saving
 

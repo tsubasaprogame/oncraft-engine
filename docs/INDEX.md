@@ -97,6 +97,7 @@
 |---|---|
 | [RUNNING-NATIVE.md](RUNNING-NATIVE.md) | `play-native.bat`, native wgpu client, backend/port/smoke |
 | [DEBUG-UI.md](DEBUG-UI.md) | Opt-in native egui inspector: panels, F1, hot reload, event routing |
+| [UI-DOCUMENT.md](UI-DOCUMENT.md) | Versioned `oncraft.ui-document` v1: anchored windows, nested panels, labels, lists, buttons, tooltips, clickable image placeholders, data bindings, actions, native runtime and limits |
 | [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и benchmark-результаты |
 | [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, vegetation, water, streaming, acceptance |
 | [RENDER-POST.md](RENDER-POST.md) | SSAO, bloom, HDR-проходы и ограничения post-цепочки |

@@ -102,6 +102,12 @@ pub enum OverlayAction {
     SelectionPanel,
     /// Close the current 3D selection.
     CloseSelection,
+    /// Generic UI-document action. The document owns the id/payload; the native
+    /// window routes known ids and logs the rest.
+    UiAction {
+        id: String,
+        payload: Option<String>,
+    },
 }
 
 /// Text and optional screen marker for the 3D selection panel.

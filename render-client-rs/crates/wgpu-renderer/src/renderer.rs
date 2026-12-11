@@ -45,7 +45,7 @@ use crate::model_scene::{
     ModelSceneStats,
 };
 use crate::overlay::{
-    self, OverlayVertex, SelectionView, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
+    self, OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
 };
 use crate::particles::{ParticleFrame, ParticleRenderer};
 use crate::pbr::{PbrFrame, PbrGpuCullingStats, PbrGpuSupport, PbrGpuVisible, PbrRenderer};
@@ -362,9 +362,9 @@ pub struct WgpuRenderer {
     /// Threshold + mip-chain bloom. Only the HDR graph dispatches it.
     bloom: BloomRenderer,
     overlay: OverlayGpu,
-    /// Optional game/tool selection panel. It is independent of the space HUD
-    /// and is appended after `PresentationModel` layers when present.
-    selection: Option<SelectionView>,
+    /// Optional UI-document frame built by the native client. It is independent
+    /// of the space HUD and is appended after `PresentationModel` layers.
+    extra_overlay: Option<OverlayFrame>,
     background: CityBackground,
     /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
     /// Draws nothing unless the caller supplies a non-empty [`PbrFrame`].
@@ -576,7 +576,7 @@ impl WgpuRenderer {
             ssao,
             bloom,
             overlay,
-            selection: None,
+            extra_overlay: None,
             background,
             pbr,
             skinning,
@@ -776,7 +776,7 @@ impl WgpuRenderer {
             ssao,
             bloom,
             overlay,
-            selection: None,
+            extra_overlay: None,
             background,
             pbr,
             skinning,
@@ -942,13 +942,11 @@ impl WgpuRenderer {
         self.model_scene.instance_stats()
     }
 
-    /// Set the selection panel layer for the next frame. `None` removes it.
-    ///
-    /// This is independent of the space HUD: it works in bridge-free
-    /// `--model-scene` runs where no `PresentationModel` exists, and it never
-    /// touches simulation state.
-    pub fn set_selection_view(&mut self, selection: Option<SelectionView>) {
-        self.selection = selection;
+    /// Set an optional UI-document overlay for the next frame. `None` removes
+    /// it. The native client builds it from the last rendered camera and the
+    /// same glyph atlas the space HUD uses.
+    pub fn set_extra_overlay(&mut self, overlay: Option<OverlayFrame>) {
+        self.extra_overlay = overlay;
     }
 
     /// Counters for the loaded static scene; all zero when no scene is set.
@@ -2679,12 +2677,8 @@ impl WgpuRenderer {
                 self.overlay.atlas(),
             ));
         }
-        if let Some(selection) = &self.selection {
-            overlay_frame.append(overlay::build_selection_overlay(
-                selection,
-                self.lifecycle.size(),
-                self.overlay.atlas(),
-            ));
+        if let Some(selection) = &self.extra_overlay {
+            overlay_frame.append(selection.clone());
         }
         self.background.prepare(
             &self.queue,

@@ -1,0 +1,57 @@
+{
+  "format": "oncraft.ui-document",
+  "version": 1,
+  "screens": [
+    {
+      "id": "selection",
+      "windows": [
+        {
+          "id": "inspector",
+          "title": "{{title}}",
+          "anchor": "top-right",
+          "width": 380,
+          "rows": [
+            {
+              "type": "label",
+              "text": "{{kind}}",
+              "style": "muted"
+            },
+            {
+              "type": "image",
+              "source": "icons/selection.png",
+              "caption": "{{title}}",
+              "height": 72,
+              "action": { "id": "inspect", "payload": "{{title}}" },
+              "tooltip": "Image widget placeholder; the click action is live"
+            },
+            {
+              "type": "separator"
+            },
+            {
+              "type": "list",
+              "items": ["{{line0}}", "{{line1}}", "{{line2}}", "{{line3}}"],
+              "empty": "No selection"
+            },
+            {
+              "type": "panel",
+              "title": "Actions",
+              "rows": [
+                {
+                  "type": "button",
+                  "text": "Log selection",
+                  "action": { "id": "inspect", "payload": "{{title}}" },
+                  "tooltip": "Writes the action to stdout"
+                },
+                {
+                  "type": "button",
+                  "text": "Close",
+                  "action": { "id": "close-selection" }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
