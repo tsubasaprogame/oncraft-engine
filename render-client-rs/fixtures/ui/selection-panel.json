@@ -18,7 +18,7 @@
             },
             {
               "type": "label",
-              "text": "pos {{position}} · step {{step}}",
+              "text": "{{mode}} · {{position}}",
               "style": "muted"
             },
             {
@@ -41,6 +41,11 @@
               "type": "panel",
               "title": "Actions",
               "rows": [
+                {
+                  "type": "button",
+                  "text": "Gizmo: {{mode}}",
+                  "action": { "id": "gizmo-mode", "payload": "cycle" }
+                },
                 {
                   "type": "button",
                   "text": "X −",

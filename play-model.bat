@@ -13,7 +13,8 @@ rem   -Ui <file>        v1 UI document rendered over the scene
 rem   -Screen <id>      screen inside the UI document
 rem   -Export <file>    save target for the scene editor (Ctrl+S in the window)
 rem
-rem In the window: LMB select, drag a colored axis to move the draw;
+rem In the window: LMB select; 1/2/3 switch translate/rotate/scale;
+rem drag a colored axis or ring to move/rotate/scale the draw;
 rem arrows nudge X/Z, PageUp/PageDown nudge Y (Shift x10, Alt x0.1);
 rem F focuses, Home resets, Ctrl+S saves edits, RMB orbits, MMB pans, wheel zooms.
 rem A raw .glb/.gltf is imported in memory; cooked JSON/OCPK stays the fast path.

@@ -732,18 +732,56 @@ const GIZMO_AXES: [(Vec3, [f32; 4]); 3] = [
 const GIZMO_AXIS_HOT: [f32; 4] = [1.0, 0.92, 0.35, 1.0];
 const GIZMO_HIT_RADIUS: f32 = 9.0;
 const GIZMO_LINE_WIDTH: f32 = 3.0;
+const GIZMO_RING_SEGMENTS: usize = 48;
 
-/// One active axis drag. `start_along` is the ray/axis intersection at press;
-/// the world delta is `along - start_along`, so the object follows the cursor
-/// without accumulating rounding error.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum GizmoMode {
+    #[default]
+    Translate,
+    Rotate,
+    Scale,
+}
+
+impl GizmoMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Translate => "translate",
+            Self::Rotate => "rotate",
+            Self::Scale => "scale",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "translate" | "move" => Some(Self::Translate),
+            "rotate" => Some(Self::Rotate),
+            "scale" => Some(Self::Scale),
+            _ => None,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Translate => Self::Rotate,
+            Self::Rotate => Self::Scale,
+            Self::Scale => Self::Translate,
+        }
+    }
+}
+
+/// One active gizmo drag. Translate/scale store the ray/axis coordinate at
+/// press; rotate stores the screen angle around the projected origin. Every
+/// update is applied to the press-time matrix, so no error accumulates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct GizmoDrag {
+    mode: GizmoMode,
     full: usize,
     render: usize,
     axis: Vec3,
     origin: Vec3,
     start_model: Mat4,
     start_along: f32,
+    start_angle: f32,
 }
 
 /// Screen-space distance from a point to a segment.
@@ -804,6 +842,58 @@ fn gizmo_axis_value(
     along.is_finite().then_some(along)
 }
 
+/// Rotate around a world axis through `origin`.
+fn rotate_about(origin: Vec3, axis: Vec3, angle: f32) -> Mat4 {
+    Mat4::from_translation(origin)
+        * Mat4::from_axis_angle(axis, angle)
+        * Mat4::from_translation(-origin)
+}
+
+/// Scale along one world axis around `origin`.
+fn scale_about(origin: Vec3, axis: Vec3, factor: f32) -> Mat4 {
+    let scale = Vec3::new(
+        if axis.x.abs() > 0.5 { factor } else { 1.0 },
+        if axis.y.abs() > 0.5 { factor } else { 1.0 },
+        if axis.z.abs() > 0.5 { factor } else { 1.0 },
+    );
+    Mat4::from_translation(origin) * Mat4::from_scale(scale) * Mat4::from_translation(-origin)
+}
+
+/// Wrap an angle to `[-pi, pi]` so a drag across the seam does not jump.
+fn wrap_angle(angle: f32) -> f32 {
+    (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+/// Screen angle increases clockwise, while a right-handed world rotation
+/// appears counter-clockwise when its axis points toward the viewer. Flip the
+/// sign for that case so the object follows the drag direction.
+fn rotation_delta(axis: Vec3, forward: Vec3, start: f32, current: f32) -> f32 {
+    let sign = if axis.dot(forward) <= 0.0 { -1.0 } else { 1.0 };
+    wrap_angle(sign * (current - start))
+}
+
+/// Two perpendicular vectors spanning the plane normal to `axis`.
+fn ring_basis(axis: Vec3) -> (Vec3, Vec3) {
+    if axis.x.abs() > 0.5 {
+        (Vec3::Y, Vec3::Z)
+    } else if axis.y.abs() > 0.5 {
+        (Vec3::Z, Vec3::X)
+    } else {
+        (Vec3::X, Vec3::Y)
+    }
+}
+
+/// Points of one rotation ring, including the closing point.
+fn ring_points(origin: Vec3, axis: Vec3, radius: f32) -> Vec<Vec3> {
+    let (u, v) = ring_basis(axis);
+    (0..=GIZMO_RING_SEGMENTS)
+        .map(|index| {
+            let angle = index as f32 / GIZMO_RING_SEGMENTS as f32 * std::f32::consts::TAU;
+            origin + (u * angle.cos() + v * angle.sin()) * radius
+        })
+        .collect()
+}
+
 /// Build the screen-space gizmo from already-projected camera data. Kept free
 /// of `WindowApp` so the line layout and hover colour are unit-testable.
 fn build_gizmo_overlay(
@@ -813,37 +903,73 @@ fn build_gizmo_overlay(
     length: f32,
     hover: Option<usize>,
     size: [u32; 2],
+    mode: GizmoMode,
 ) -> Option<OverlayFrame> {
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
     let origin_screen = project_point(view_proj, eye, origin, width, height)?;
     let mut frame = OverlayFrame::default();
-    for (index, (axis, color)) in GIZMO_AXES.iter().enumerate() {
-        let Some(end) = project_point(view_proj, eye, origin + *axis * length, width, height)
-        else {
-            continue;
-        };
-        let color = if hover == Some(index) {
-            GIZMO_AXIS_HOT
-        } else {
-            *color
-        };
-        push_line(
-            &mut frame,
-            width,
-            height,
-            [origin_screen.x, origin_screen.y],
-            [end.x, end.y],
-            GIZMO_LINE_WIDTH,
-            color,
-        );
-        push_rect(
-            &mut frame,
-            width,
-            height,
-            [end.x - 4.0, end.y - 4.0, end.x + 4.0, end.y + 4.0],
-            color,
-        );
+    if mode == GizmoMode::Rotate {
+        let radius = (length * 0.85).max(1.0e-5);
+        for (index, (axis, color)) in GIZMO_AXES.iter().enumerate() {
+            let color = if hover == Some(index) {
+                GIZMO_AXIS_HOT
+            } else {
+                *color
+            };
+            let points = ring_points(origin, *axis, radius);
+            for pair in points.windows(2) {
+                let (Some(from), Some(to)) = (
+                    project_point(view_proj, eye, pair[0], width, height),
+                    project_point(view_proj, eye, pair[1], width, height),
+                ) else {
+                    continue;
+                };
+                push_line(
+                    &mut frame,
+                    width,
+                    height,
+                    [from.x, from.y],
+                    [to.x, to.y],
+                    2.0,
+                    color,
+                );
+            }
+        }
+    } else {
+        let handle = if mode == GizmoMode::Scale { 6.0 } else { 4.0 };
+        for (index, (axis, color)) in GIZMO_AXES.iter().enumerate() {
+            let Some(end) = project_point(view_proj, eye, origin + *axis * length, width, height)
+            else {
+                continue;
+            };
+            let color = if hover == Some(index) {
+                GIZMO_AXIS_HOT
+            } else {
+                *color
+            };
+            push_line(
+                &mut frame,
+                width,
+                height,
+                [origin_screen.x, origin_screen.y],
+                [end.x, end.y],
+                GIZMO_LINE_WIDTH,
+                color,
+            );
+            push_rect(
+                &mut frame,
+                width,
+                height,
+                [
+                    end.x - handle,
+                    end.y - handle,
+                    end.x + handle,
+                    end.y + handle,
+                ],
+                color,
+            );
+        }
     }
     push_rect(
         &mut frame,
@@ -898,6 +1024,8 @@ struct SelectionData {
     save_status: Option<String>,
     /// Where `Save scene` writes.
     export_path: Option<String>,
+    /// Active gizmo mode (`translate`, `rotate`, `scale`).
+    gizmo_mode: Option<&'static str>,
 }
 
 impl SelectionData {
@@ -922,6 +1050,9 @@ impl SelectionData {
         }
         if let Some(export) = &self.export_path {
             data.insert("export", export.clone());
+        }
+        if let Some(mode) = self.gizmo_mode {
+            data.insert("mode", mode);
         }
         data
     }
@@ -1114,6 +1245,8 @@ struct WindowApp {
     scene_edit: Option<SceneEditState>,
     /// Active 3D axis-drag, if any.
     gizmo_drag: Option<GizmoDrag>,
+    /// Translate, rotate or scale gizmo.
+    gizmo_mode: GizmoMode,
     /// UI document and resolved screen. External documents render even without
     /// a selection; the built-in selection screen only appears when selected.
     ui_document: UiDocument,
@@ -1310,6 +1443,7 @@ impl WindowApp {
                     export_path: self
                         .scene_save_path()
                         .map(|path| path.display().to_string()),
+                    gizmo_mode: Some(self.gizmo_mode.as_str()),
                 })
             }
             Selection::ModelInstance { id, model_id } => {
@@ -1349,6 +1483,7 @@ impl WindowApp {
                     nudge_step: None,
                     save_status: None,
                     export_path: None,
+                    gizmo_mode: None,
                 })
             }
         }
@@ -1419,6 +1554,18 @@ impl WindowApp {
                     }
                     "save-scene" => {
                         self.save_scene();
+                    }
+                    "gizmo-mode" => {
+                        let mode = payload.as_deref().and_then(|payload| {
+                            if payload.eq_ignore_ascii_case("cycle") {
+                                Some(self.gizmo_mode.next())
+                            } else {
+                                GizmoMode::parse(payload)
+                            }
+                        });
+                        if let Some(mode) = mode {
+                            self.set_gizmo_mode(mode);
+                        }
                     }
                     "ui-panel" => {}
                     other => println!(
@@ -1628,6 +1775,7 @@ impl WindowApp {
             scene_pick,
             scene_edit,
             gizmo_drag: None,
+            gizmo_mode: GizmoMode::Translate,
             ui_document,
             ui_screen,
             ui_external,
@@ -2008,6 +2156,16 @@ impl WindowApp {
         if self.selected_scene_draw().is_none() {
             return false;
         }
+        let mode = match code {
+            KeyCode::Digit1 => Some(GizmoMode::Translate),
+            KeyCode::Digit2 => Some(GizmoMode::Rotate),
+            KeyCode::Digit3 => Some(GizmoMode::Scale),
+            _ => None,
+        };
+        if let Some(mode) = mode {
+            self.set_gizmo_mode(mode);
+            return true;
+        }
         let axis = match code {
             KeyCode::ArrowLeft => -Vec3::X,
             KeyCode::ArrowRight => Vec3::X,
@@ -2026,6 +2184,17 @@ impl WindowApp {
         };
         self.nudge_selected_draw(axis, factor);
         true
+    }
+
+    /// Switch the gizmo tool; the active drag is cancelled so mode changes
+    /// never reinterpret an in-flight gesture.
+    fn set_gizmo_mode(&mut self, mode: GizmoMode) {
+        if self.gizmo_mode == mode {
+            return;
+        }
+        self.gizmo_mode = mode;
+        self.gizmo_drag = None;
+        self.request_redraw();
     }
 
     /// Explicit `--export-scene` target, or the opened edit file, or a
@@ -2220,17 +2389,38 @@ impl WindowApp {
         let (view_proj, eye) = pick_matrix(view);
         let width = self.size[0].max(1) as f32;
         let height = self.size[1].max(1) as f32;
-        let origin_screen = project_point(view_proj, eye, origin, width, height)?;
         let cursor = Vec2::new(self.cursor.0, self.cursor.1);
         let mut best: Option<(f32, usize)> = None;
-        for (index, (axis, _)) in GIZMO_AXES.iter().enumerate() {
-            let Some(end) = project_point(view_proj, eye, origin + *axis * length, width, height)
-            else {
-                continue;
-            };
-            let distance = point_segment_distance(cursor, origin_screen, end);
-            if distance <= GIZMO_HIT_RADIUS && best.is_none_or(|(best, _)| distance < best) {
-                best = Some((distance, index));
+        if self.gizmo_mode == GizmoMode::Rotate {
+            let radius = (length * 0.85).max(1.0e-5);
+            for (index, (axis, _)) in GIZMO_AXES.iter().enumerate() {
+                let points = ring_points(origin, *axis, radius);
+                for pair in points.windows(2) {
+                    let (Some(from), Some(to)) = (
+                        project_point(view_proj, eye, pair[0], width, height),
+                        project_point(view_proj, eye, pair[1], width, height),
+                    ) else {
+                        continue;
+                    };
+                    let distance = point_segment_distance(cursor, from, to);
+                    if distance <= GIZMO_HIT_RADIUS && best.is_none_or(|(best, _)| distance < best)
+                    {
+                        best = Some((distance, index));
+                    }
+                }
+            }
+        } else {
+            let origin_screen = project_point(view_proj, eye, origin, width, height)?;
+            for (index, (axis, _)) in GIZMO_AXES.iter().enumerate() {
+                let Some(end) =
+                    project_point(view_proj, eye, origin + *axis * length, width, height)
+                else {
+                    continue;
+                };
+                let distance = point_segment_distance(cursor, origin_screen, end);
+                if distance <= GIZMO_HIT_RADIUS && best.is_none_or(|(best, _)| distance < best) {
+                    best = Some((distance, index));
+                }
             }
         }
         best.map(|(_, index)| index)
@@ -2239,13 +2429,29 @@ impl WindowApp {
     /// Start an axis drag when the left press lands on a gizmo line. Runs after
     /// the UI click and before scene picking, so panels always win.
     fn handle_gizmo_press(&mut self) -> bool {
+        let mode = self.gizmo_mode;
         let press = (|| {
             let view = self.last_view.as_ref()?;
             let index = self.gizmo_hover_axis(view)?;
             let (axis, _) = GIZMO_AXES.get(index)?;
             let (full, render, origin, _) = self.editable_gizmo()?;
             let frame = view.custom_frame.as_ref()?;
-            let start_along = gizmo_axis_value(frame, origin, *axis, self.cursor, self.size)?;
+            let (start_along, start_angle) = match mode {
+                GizmoMode::Translate | GizmoMode::Scale => (
+                    gizmo_axis_value(frame, origin, *axis, self.cursor, self.size)?,
+                    0.0,
+                ),
+                GizmoMode::Rotate => {
+                    let width = self.size[0].max(1) as f32;
+                    let height = self.size[1].max(1) as f32;
+                    let origin_screen =
+                        project_point(frame.view_proj, frame.eye, origin, width, height)?;
+                    (
+                        0.0,
+                        (self.cursor.1 - origin_screen.y).atan2(self.cursor.0 - origin_screen.x),
+                    )
+                }
+            };
             let start_model = self
                 .options
                 .model_scene
@@ -2254,18 +2460,29 @@ impl WindowApp {
                 .draws
                 .get(full)?
                 .model;
-            Some((full, render, *axis, origin, start_model, start_along))
+            Some((
+                full,
+                render,
+                *axis,
+                origin,
+                start_model,
+                start_along,
+                start_angle,
+            ))
         })();
-        let Some((full, render, axis, origin, start_model, start_along)) = press else {
+        let Some((full, render, axis, origin, start_model, start_along, start_angle)) = press
+        else {
             return false;
         };
         self.gizmo_drag = Some(GizmoDrag {
+            mode,
             full,
             render,
             axis,
             origin,
             start_model,
             start_along,
+            start_angle,
         });
         self.request_redraw();
         true
@@ -2276,17 +2493,52 @@ impl WindowApp {
         let Some(drag) = self.gizmo_drag else {
             return false;
         };
-        let along = (|| {
-            let view = self.last_view.as_ref()?;
-            let frame = view.custom_frame.as_ref()?;
-            gizmo_axis_value(frame, drag.origin, drag.axis, self.cursor, self.size)
-        })();
-        let Some(along) = along else {
-            return false;
+        let model = match drag.mode {
+            GizmoMode::Translate => {
+                let Some(along) = self.gizmo_along(&drag) else {
+                    return false;
+                };
+                Mat4::from_translation(drag.axis * (along - drag.start_along)) * drag.start_model
+            }
+            GizmoMode::Scale => {
+                let Some(along) = self.gizmo_along(&drag) else {
+                    return false;
+                };
+                if drag.start_along.abs() < 1.0e-4 {
+                    return false;
+                }
+                let factor = (along / drag.start_along).clamp(0.01, 100.0);
+                scale_about(drag.origin, drag.axis, factor) * drag.start_model
+            }
+            GizmoMode::Rotate => {
+                let angle = (|| {
+                    let view = self.last_view.as_ref()?;
+                    let frame = view.custom_frame.as_ref()?;
+                    let width = self.size[0].max(1) as f32;
+                    let height = self.size[1].max(1) as f32;
+                    let origin_screen =
+                        project_point(frame.view_proj, frame.eye, drag.origin, width, height)?;
+                    Some((self.cursor.1 - origin_screen.y).atan2(self.cursor.0 - origin_screen.x))
+                })();
+                let Some(angle) = angle else {
+                    return false;
+                };
+                let forward = self
+                    .last_view
+                    .as_ref()
+                    .and_then(|view| view.custom_frame.as_ref())
+                    .map_or(Vec3::NEG_Z, |frame| frame.forward);
+                let delta = rotation_delta(drag.axis, forward, drag.start_angle, angle);
+                rotate_about(drag.origin, drag.axis, delta) * drag.start_model
+            }
         };
-        let model =
-            Mat4::from_translation(drag.axis * (along - drag.start_along)) * drag.start_model;
         self.set_selected_draw_model(drag.full, Some(drag.render), model)
+    }
+
+    fn gizmo_along(&self, drag: &GizmoDrag) -> Option<f32> {
+        let view = self.last_view.as_ref()?;
+        let frame = view.custom_frame.as_ref()?;
+        gizmo_axis_value(frame, drag.origin, drag.axis, self.cursor, self.size)
     }
 
     /// Gizmo lines and handles in screen space. The returned solids are drawn
@@ -2301,6 +2553,7 @@ impl WindowApp {
             length,
             self.gizmo_hover_axis(view),
             self.size,
+            self.gizmo_mode,
         )
     }
 
@@ -4031,6 +4284,7 @@ mod tests {
             2.0,
             Some(1),
             [800, 600],
+            GizmoMode::Translate,
         )
         .expect("gizmo");
         // The Z axis points at this camera, so its line is degenerate but its
@@ -4043,6 +4297,69 @@ mod tests {
             .solid
             .iter()
             .all(|vertex| vertex.position[0].is_finite() && vertex.position[1].is_finite()));
+
+        let scale = build_gizmo_overlay(
+            frame.view_proj,
+            frame.eye,
+            Vec3::ZERO,
+            2.0,
+            None,
+            [800, 600],
+            GizmoMode::Scale,
+        )
+        .expect("scale gizmo");
+        assert_eq!(36, scale.solid.len());
+
+        let rotate = build_gizmo_overlay(
+            frame.view_proj,
+            frame.eye,
+            Vec3::ZERO,
+            2.0,
+            Some(1),
+            [800, 600],
+            GizmoMode::Rotate,
+        )
+        .expect("rotate gizmo");
+        assert_eq!(0, rotate.solid.len() % 6);
+        assert!(rotate.solid.len() >= 800, "{}", rotate.solid.len());
+        assert_eq!(GIZMO_AXIS_HOT, rotate.solid[GIZMO_RING_SEGMENTS * 6].color);
+        assert_eq!(
+            [1.0, 1.0, 1.0, 1.0],
+            rotate.solid[rotate.solid.len() - 6].color
+        );
+    }
+
+    #[test]
+    fn rotate_and_scale_helpers_work_around_the_draw_origin() {
+        let rotated = rotate_about(Vec3::ZERO, Vec3::Z, std::f32::consts::FRAC_PI_2);
+        let point = rotated.transform_point3(Vec3::X);
+        assert!(point.distance(Vec3::Y) < 1.0e-5, "{point:?}");
+
+        let scaled = scale_about(Vec3::ZERO, Vec3::X, 2.0);
+        let point = scaled.transform_point3(Vec3::new(1.0, 1.0, 1.0));
+        assert!((point - Vec3::new(2.0, 1.0, 1.0)).length() < 1.0e-5);
+
+        let origin = Vec3::new(2.0, 3.0, 4.0);
+        let moved = rotate_about(origin, Vec3::Y, 0.0);
+        assert!(moved.transform_point3(origin).distance(origin) < 1.0e-5);
+
+        assert!((wrap_angle(std::f32::consts::PI * 3.0) + std::f32::consts::PI).abs() < 1.0e-5);
+        assert!(
+            (rotation_delta(Vec3::Z, Vec3::NEG_Z, 0.0, std::f32::consts::FRAC_PI_2)
+                + std::f32::consts::FRAC_PI_2)
+                .abs()
+                < 1.0e-5
+        );
+        assert!(
+            (rotation_delta(Vec3::Z, Vec3::Z, 0.0, std::f32::consts::FRAC_PI_2)
+                - std::f32::consts::FRAC_PI_2)
+                .abs()
+                < 1.0e-5
+        );
+        assert!(GizmoMode::parse("rotate") == Some(GizmoMode::Rotate));
+        assert!(GizmoMode::parse("SCALE") == Some(GizmoMode::Scale));
+        assert_eq!(GizmoMode::Scale, GizmoMode::Rotate.next());
+        assert_eq!(GizmoMode::Translate, GizmoMode::Scale.next());
     }
 
     #[test]

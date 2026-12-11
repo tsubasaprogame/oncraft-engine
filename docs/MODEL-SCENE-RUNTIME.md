@@ -33,9 +33,10 @@ glTF/GLB
                          sharing the main colour target and depth buffer
 ```
 
-`--model-scene` accepts cooked JSON, an OCPK pack, or a raw `.gltf`/`.glb`.
-Raw glTF is imported in memory with the same deterministic importer the cook CLI
-uses, so a friend's asset can be opened without a cook step:
+`--model-scene` accepts cooked JSON, an OCPK pack, a raw `.gltf`/`.glb`, or a
+versioned `oncraft.scene-edit` JSON. Raw glTF is imported in memory with the
+same deterministic importer the cook CLI uses, so a friend's asset can be opened
+without a cook step:
 
 ```bat
 oncraft-native.exe --window --model-scene export\hero.glb --no-audio
@@ -300,11 +301,12 @@ raycast; overlapping transparent surfaces select the nearest box.
 
 Selecting a static draw in `--model-scene` opens the built-in
 `selection-edit` UI document instead of the read-only panel. It shows the draw
-origin, the current nudge step, and X/Y/Z actions:
+origin, the current nudge step and the active gizmo mode, with X/Y/Z actions:
 
 - `X −`/`X +`, `Y −`/`Y +`, `Z −`/`Z +` move the draw along world axes by
   `step`, which is 12 screen pixels at the orbit target and therefore adapts to
   the current zoom;
+- `Gizmo: …` or keys `1`/`2`/`3` switch between translate, rotate and scale;
 - `Reset draw` restores the transform loaded from the scene file;
 - `Focus (F)` frames the draw;
 - `Close`/`Esc` clears the selection.
@@ -313,13 +315,23 @@ Keyboard nudging uses the same path: `←`/`→` move X, `↓`/`↑` move Z,
 `PageDown`/`PageUp` move Y. `Shift` is ×10 and `Alt` is ×0.1. The keys are
 claimed only while a draw is selected.
 
-The gizmo draws red X, green Y and blue Z axes from the selected draw's origin;
-the axis under the cursor turns yellow. Drag with the left mouse button (the
-default `select` binding) to move along that axis. Axis dragging uses a
-camera-facing plane through the origin, so the object follows the cursor without
-accumulating error. An axis that points straight at the camera has no stable
-plane; its line collapses to a handle and that axis cannot be dragged until the
-camera moves.
+The gizmo uses red X, green Y and blue Z axes from the selected draw's origin;
+the axis or ring under the cursor turns yellow. Drag with the left mouse button
+(the default `select` binding):
+
+- **Translate** moves along the axis using a camera-facing plane through the
+  origin, so the object follows the cursor without accumulating error;
+- **Rotate** shows three rings in the planes normal to the axes and rotates
+  around the world axis using the screen angle around the projected origin;
+- **Scale** uses square handles and applies non-uniform world-axis scale around
+  the origin; the factor is clamped to `0.01..100`.
+
+An axis that points straight at the camera has no stable translate/scale plane;
+its line collapses to a handle and that axis cannot be dragged until the camera
+moves. Rotation remains available because it uses the screen angle.
+
+The undo stack is intentionally absent for this slice; each drag is applied to
+the press-time matrix, so there is no incremental drift.
 
 Edits are incremental. The renderer rewrites one instance block and refreshes
 the transparent-sort centre; meshes, textures and materials are not re-uploaded.

@@ -231,8 +231,9 @@ it. A click on the panel is consumed and never falls through to 3D picking.
 Right-button drag orbits (yaw and pitch); middle-button drag pans; the wheel
 remains raw zoom. `F` frames the selected draw and `Home` restores the initial
 model-scene view. With a static draw selected, `←`/`→` nudge X, `↓`/`↑` nudge
-Z and `PageDown`/`PageUp` nudge Y; `Shift` is ×10 and `Alt` is ×0.1. Dragging a
-gizmo axis with the left mouse button also moves the draw (the default `select`
+Z and `PageDown`/`PageUp` nudge Y; `Shift` is ×10 and `Alt` is ×0.1. Digits
+`1`/`2`/`3` switch translate/rotate/scale. Dragging a gizmo axis or ring with
+the left mouse button moves, rotates or scales the draw (the default `select`
 binding). `Ctrl+S` writes the scene-edit document; `--export-scene` changes the
 target.
 

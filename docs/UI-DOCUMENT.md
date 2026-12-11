@@ -113,6 +113,7 @@ The built-in selection screens receive:
 | `line6+` | reserved |
 | `position` | selected draw/instance origin, `x, y, z` |
 | `step` | one nudge step in scene units (12 screen pixels at the orbit target; static draws only) |
+| `mode` | active gizmo tool: `translate`, `rotate` or `scale` |
 | `status` | last save result, e.g. `saved scene.scene-edit.json · 12345 bytes` |
 | `export` | current save path shown in the Save button tooltip |
 
@@ -130,6 +131,7 @@ The native window routes:
 | `nudge` | `x-`, `x+`, `y-`, `y+`, `z-`, `z+` | Move the selected static draw by one `step` |
 | `reset-draw` | — | Restore the draw's startup transform |
 | `save-scene` | — | Write the versioned `oncraft.scene-edit` document |
+| `gizmo-mode` | `translate`, `rotate`, `scale` or `cycle` | Switch the transform tool |
 | `focus-selection` | — | Frame the selected draw with the orbit camera |
 | `ui-panel` | — | Consume a click on the window background |
 | anything else | — | Log `ui-action: id=... payload=...` and consume the click |
@@ -166,7 +168,7 @@ sets the Ctrl+S target for built-in or external editor documents.
   widget can alias. Aspect ratio is not preserved.
 - No visual document editor or live reload yet; edit JSON and restart.
 - Transform editing saves an `oncraft.scene-edit` overlay, not a new
-  glTF/OCPK; there is no undo/redo, rotation or scale yet.
+  glTF/OCPK; there is no undo/redo or numeric transform entry yet.
 - Material overrides, camera state and selection are not part of the saved
   scene edit.
 - No localization/resource lookup; bindings provide strings.

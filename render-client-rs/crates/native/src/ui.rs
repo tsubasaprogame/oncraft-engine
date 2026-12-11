@@ -1299,7 +1299,11 @@ const SELECTION_JSON: &str = r#"{
           "width": 360,
           "rows": [
             {"type": "label", "text": "{{kind}}", "style": "muted"},
-            {"type": "label", "text": "pos {{position}} · step {{step}}", "style": "muted"},
+            {
+              "type": "label",
+              "text": "{{mode}} · {{position}}",
+              "style": "muted"
+            },
             {"type": "label", "text": "{{status}}", "style": "muted"},
             {"type": "separator"},
             {
@@ -1308,7 +1312,16 @@ const SELECTION_JSON: &str = r#"{
               "empty": "No selection"
             },
             {"type": "separator"},
-            {"type": "label", "text": "Nudge · Shift ×10 · Alt ×0.1", "style": "muted"},
+            {
+              "type": "button",
+              "text": "Gizmo: {{mode}} (1/2/3)",
+              "action": {"id": "gizmo-mode", "payload": "cycle"}
+            },
+            {
+              "type": "label",
+              "text": "Nudge {{step}} · Shift ×10 · Alt ×0.1",
+              "style": "muted"
+            },
             {"type": "button", "text": "X −", "action": {"id": "nudge", "payload": "x-"}},
             {"type": "button", "text": "X +", "action": {"id": "nudge", "payload": "x+"}},
             {"type": "button", "text": "Y −", "action": {"id": "nudge", "payload": "y-"}},
@@ -1425,6 +1438,7 @@ mod tests {
             .with("kind", "imported scene draw")
             .with("position", "1.0000, 2.0000, 3.0000")
             .with("step", "0.040000")
+            .with("mode", "translate")
             .with("line0", "mesh 0 · 12 tris")
             .with("line1", "material 1 · Hull · alpha opaque");
         let frame = build_overlay(
@@ -1442,7 +1456,11 @@ mod tests {
         assert!(frame
             .lines
             .iter()
-            .any(|line| line == "pos 1.0000, 2.0000, 3.0000 · step 0.040000"));
+            .any(|line| line == "translate · 1.0000, 2.0000, 3.0000"));
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line == "Nudge 0.040000 · Shift ×10 · Alt ×0.1"));
         for payload in ["x-", "x+", "y-", "y+", "z-", "z+"] {
             assert!(
                 frame.regions.iter().any(|region| matches!(
@@ -1467,6 +1485,11 @@ mod tests {
                 "missing action {id}"
             );
         }
+        assert!(frame.regions.iter().any(|region| matches!(
+            &region.action,
+            OverlayAction::UiAction { id, payload }
+                if id == "gizmo-mode" && payload.as_deref() == Some("cycle")
+        )));
     }
 
     #[test]
@@ -1509,6 +1532,7 @@ mod tests {
             .with("kind", "imported scene draw")
             .with("position", "1.0000, 2.0000, 3.0000")
             .with("step", "0.040000")
+            .with("mode", "translate")
             .with("line0", "mesh 0 · 12 tris")
             .with("line1", "material 1 · Hull · alpha opaque");
         let frame = build_overlay(
@@ -1543,7 +1567,7 @@ mod tests {
         assert!(frame
             .lines
             .iter()
-            .any(|line| line == "pos 1.0000, 2.0000, 3.0000 · step 0.040000"));
+            .any(|line| line == "translate · 1.0000, 2.0000, 3.0000"));
     }
 
     #[test]

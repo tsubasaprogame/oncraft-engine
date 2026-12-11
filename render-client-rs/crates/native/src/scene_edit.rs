@@ -295,8 +295,11 @@ mod tests {
         let edit_path = directory.join("scene.scene-edit.json");
         let base = fixture();
         let mut loaded = load_model_scene(&base).expect("base scene");
-        let moved = Mat4::from_translation(Vec3::new(3.0, 4.0, 5.0));
-        loaded.scene.draws[1].model = moved * loaded.scene.draws[1].model;
+        let moved = Mat4::from_translation(Vec3::new(3.0, 4.0, 5.0))
+            * Mat4::from_rotation_y(0.35)
+            * Mat4::from_scale(Vec3::new(1.5, 0.5, 2.0));
+        let expected = moved * loaded.scene.draws[1].model;
+        loaded.scene.draws[1].model = expected;
         loaded.recompute_bounds();
 
         let stats = write(&loaded, &edit_path).expect("write edit");
@@ -308,7 +311,21 @@ mod tests {
         assert_eq!(edit_path, reloaded.path);
         assert!(reloaded.base_path.ends_with("scene.json"));
         let origin = reloaded.scene.draws[1].model.w_axis.truncate();
-        assert!((origin - Vec3::new(5.4, 4.0, 5.0)).length() < 1.0e-4);
+        assert!(
+            (origin - expected.w_axis.truncate()).length() < 1.0e-4,
+            "{origin:?} vs {:?}",
+            expected.w_axis
+        );
+        for (expected, actual) in expected
+            .to_cols_array()
+            .iter()
+            .zip(reloaded.scene.draws[1].model.to_cols_array())
+        {
+            assert!(
+                (expected - actual).abs() < 1.0e-5,
+                "matrix lane changed: {expected} vs {actual}"
+            );
+        }
         assert!(
             reloaded.bounds.max[0] >= 4.0,
             "bounds follow the moved draw: {:?}",
@@ -352,6 +369,21 @@ mod tests {
         std::fs::write(&path, text).expect("write self edit");
         let error = load_model_scene(&path).expect_err("self base");
         assert!(error.to_string().contains("itself"), "{error}");
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn cyclic_bases_stop_at_the_depth_limit() {
+        let directory = temp_dir("cycle");
+        for (name, base) in [("a.json", "b.json"), ("b.json", "a.json")] {
+            let text = format!(
+                r#"{{"format":"{FORMAT}","version":{VERSION},"base":"{base}","draws":[]}}"#
+            );
+            std::fs::write(directory.join(name), text).expect("write cycle");
+        }
+        let error =
+            load_model_scene(&directory.join("a.json")).expect_err("cyclic bases must not hang");
+        assert!(error.to_string().contains("deeper than"), "{error}");
         let _ = std::fs::remove_dir_all(directory);
     }
 
