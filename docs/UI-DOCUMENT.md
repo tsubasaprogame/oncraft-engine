@@ -1,0 +1,179 @@
+# UI Document v1 (`oncraft.ui-document`)
+
+A small, versioned, data-bound UI format for the native overlay. It is the
+public alternative to hard-coding every panel in Rust: one JSON document
+describes anchored windows, rows, lists, buttons, tooltips, clickable image
+regions and actions. The same schema is intended for the web HUD; the native
+renderer is implemented first.
+
+- Loader/runtime: `render-client-rs/crates/native/src/ui.rs`
+- Overlay primitives: `render-client-rs/crates/wgpu-renderer/src/overlay.rs`
+- Example: `render-client-rs/fixtures/ui/selection-panel.json`
+- CLI: `oncraft-native --window --ui-document <FILE> [--ui-screen <ID>]`
+- Tests: `cargo test -p oncraft-native --lib ui::`
+
+## 1. Document
+
+```json
+{
+  "format": "oncraft.ui-document",
+  "version": 1,
+  "screens": [
+    {
+      "id": "selection",
+      "windows": [
+        {
+          "id": "inspector",
+          "title": "{{title}}",
+          "anchor": "top-right",
+          "width": 380,
+          "offset": [0, 0],
+          "rows": [
+            { "type": "label", "text": "{{kind}}", "style": "muted" },
+            { "type": "separator" },
+            {
+              "type": "list",
+              "items": ["{{line0}}", "{{line1}}", "{{line2}}"],
+              "empty": "No selection"
+            },
+            {
+              "type": "image",
+              "source": "icons/selection.png",
+              "caption": "{{title}}",
+              "height": 72,
+              "action": { "id": "inspect", "payload": "{{title}}" },
+              "tooltip": "Click to inspect"
+            },
+            {
+              "type": "button",
+              "text": "Close",
+              "action": { "id": "close-selection" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `format` must be `oncraft.ui-document`; `version` is `1`.
+- Screen and window ids are 1–64 portable ASCII characters
+  (`A-Z`, `a-z`, `0-9`, `_`, `-`, `.`, `:`); screen ids are unique.
+- A document needs at least one screen and at most 8 windows per screen.
+- Windows are auto-height. `anchor` is `top-left`, `top-right` (default),
+  `bottom-left`, `bottom-right` or `center`. Multiple windows on the same edge
+  stack with a small gap. `offset` shifts one window.
+- The window width is clamped to the viewport with 24 px margins. Text is
+  wrapped or truncated; lists report `+N more` and set `truncated` instead of
+  silently dropping rows.
+
+## 2. Widgets
+
+| Type | Fields | Behaviour |
+|---|---|---|
+| `label` | `text`, `style`, `tooltip` | Wrapped text; styles `normal`, `title`, `muted`, `accent`, `warning` |
+| `button` | `text`, `action`, `tooltip` | Hover highlight and a clickable `ui-action` region |
+| `list` | `items`, `empty`, `maxRows` | Bulleted rows; empty items are skipped; `empty` is shown when nothing remains |
+| `separator` | — | One-pixel divider |
+| `spacer` | `height` | Fixed vertical gap, `0..=512` |
+| `image` | `source`, `caption`, `height`, `action`, `tooltip` | PNG loaded relative to the document, drawn inside a clickable region |
+| `panel` | `title`, `rows`, `height` | Nested panel with its own row stack |
+
+Rows are laid out top-to-bottom. A `panel` can contain the same widgets,
+including another panel, up to four levels. Lists and windows are capped so a
+malformed document cannot create unbounded overlay geometry.
+
+### Image widgets
+
+Image widgets load PNG files relative to the document, upload them as RGBA8
+sRGB textures and draw them inside a clickable region. `source`, `caption`,
+`height`, `action` and `tooltip` are supported. `source` is a static asset key:
+it uses forward slashes, cannot contain `{{…}}` bindings, and may not escape the
+document folder. Images larger than 2048×2048 or non-PNG files are rejected at
+startup. The texture is stretched to the widget rectangle, minus the 1 px
+border; aspect ratio is not preserved yet. The overlay uses a linear clamp
+sampler and multiplies the texture by the vertex colour; the caption is drawn
+on top.
+
+## 3. Data bindings
+
+`{{key}}` is replaced from the caller's `UiData` map in text, list items,
+captions and action payloads. Missing keys become empty strings. This keeps
+documents reusable across a scene draw, a named model instance and future game
+screens.
+
+The built-in selection screens receive:
+
+| Key | Value |
+|---|---|
+| `title` | draw/node/instance name |
+| `kind` | `imported scene draw`, `model instance · <id>`, … |
+| `line0`…`line5` | mesh/material/triangle/clip facts |
+| `line6+` | reserved |
+| `position` | selected draw/instance origin, `x, y, z` |
+| `step` | one nudge step in scene units (12 screen pixels at the orbit target; static draws only) |
+| `mode` | active gizmo tool: `translate`, `rotate` or `scale` |
+| `status` | last save result, e.g. `saved scene.scene-edit.json · 12345 bytes` |
+| `export` | current save path shown in the Save button tooltip |
+
+An external document receives the same keys whenever something is selected.
+Without a selection the map is empty and the document still renders.
+
+## 4. Actions
+
+Every button and image action becomes `OverlayAction::UiAction { id, payload }`.
+The native window routes:
+
+| Id | Payload | Meaning |
+|---|---|---|
+| `close-selection` | — | Clear the 3D selection |
+| `nudge` | `x-`, `x+`, `y-`, `y+`, `z-`, `z+` | Move the selected static draw by one `step` |
+| `reset-draw` | — | Restore the draw's startup transform |
+| `save-scene` | — | Write the versioned `oncraft.scene-edit` document |
+| `gizmo-mode` | `translate`, `rotate`, `scale` or `cycle` | Switch the transform tool |
+| `focus-selection` | — | Frame the selected draw with the orbit camera |
+| `ui-panel` | — | Consume a click on the window background |
+| anything else | — | Log `ui-action: id=... payload=...` and consume the click |
+
+Nudge/reset/focus only apply to static `--model-scene` draws. Skinned draws are
+animated by a separate runtime, so their transform actions log a diagnostic and
+do nothing. Unknown actions never fall through to 3D picking.
+
+Picking and UI obey one priority: UI action/window first, then the transform
+gizmo, then imported draw or model-instance picking, then the existing space
+HUD/commands.
+
+## 5. Running
+
+`--model-scene` windows default to the built-in `selection-edit` screen with
+X/Y/Z nudge buttons, Reset, Focus and Close. Snapshot `--model` windows default
+to the read-only `selection` screen. To replace the editor with the example
+document:
+
+```bat
+oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\scene.json ^
+  --ui-document render-client-rs\fixtures\ui\selection-panel.json ^
+  --ui-screen selection --no-audio
+```
+
+`play-model.bat` can pass the same flags through `-Ui <file>` and
+`-Screen <id>` (see the script usage). `--export-scene <FILE>` (or `-Export`)
+sets the Ctrl+S target for built-in or external editor documents.
+
+## 6. Limits
+
+- Vertical row layout only; no flex/grid, scrolling or drag-and-drop yet.
+- UI image textures have no mip chain; a large PNG shown in a much smaller
+  widget can alias. Aspect ratio is not preserved.
+- No visual document editor or live reload yet; edit JSON and restart.
+- Transform editing saves an `oncraft.scene-edit` overlay; produce a standalone
+  cooked JSON/OCPK with `--bake-scene`. There is no undo/redo or numeric
+  transform entry yet.
+- Material overrides, camera state and selection are not part of the saved
+  scene edit.
+- No localization/resource lookup; bindings provide strings.
+- The web HUD does not consume this schema yet. It remains a separate React
+  implementation until a shared renderer lands.
+- Context priority/modal focus is not part of the document; a future
+  `UiDocument` version can add `visibleWhen` and focus scopes.

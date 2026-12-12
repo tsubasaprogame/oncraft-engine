@@ -47,6 +47,42 @@ pub fn push_panel(
     push_rect(frame, width, height, [x + w - t, y, x + w, y + h], border);
 }
 
+/// Draw a screen-space line as one two-triangle quad. Used by transform
+/// gizmos; the thickness is in pixels and the ends are square.
+pub fn push_line(
+    frame: &mut OverlayFrame,
+    width: f32,
+    height: f32,
+    from: [f32; 2],
+    to: [f32; 2],
+    thickness: f32,
+    color: [f32; 4],
+) {
+    let dx = to[0] - from[0];
+    let dy = to[1] - from[1];
+    let length = dx.hypot(dy);
+    if !length.is_finite() || length < 1.0e-4 || !thickness.is_finite() || thickness <= 0.0 {
+        return;
+    }
+    let half = thickness * 0.5;
+    let nx = -dy / length * half;
+    let ny = dx / length * half;
+    let corners = [
+        [from[0] + nx, from[1] + ny],
+        [from[0] - nx, from[1] - ny],
+        [to[0] + nx, to[1] + ny],
+        [from[0] - nx, from[1] - ny],
+        [to[0] - nx, to[1] - ny],
+        [to[0] + nx, to[1] + ny],
+    ];
+    for [x, y] in corners {
+        frame.solid.push(SolidVertex {
+            position: [clip_x(x, width), clip_y(y, height)],
+            color,
+        });
+    }
+}
+
 /// Добавить квад глифа с переводом пикселей в клип.
 pub fn push_quad(
     vertices: &mut Vec<OverlayVertex>,
@@ -105,4 +141,52 @@ pub fn clip_x(pixels: f32, width: f32) -> f32 {
 
 pub fn clip_y(pixels: f32, height: f32) -> f32 {
     1.0 - pixels / height * 2.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_emits_one_quad_in_clip_space() {
+        let mut frame = OverlayFrame::default();
+        push_line(
+            &mut frame,
+            100.0,
+            50.0,
+            [10.0, 10.0],
+            [90.0, 40.0],
+            3.0,
+            [1.0, 0.0, 0.0, 1.0],
+        );
+        assert_eq!(6, frame.solid.len());
+        for vertex in &frame.solid {
+            assert!(vertex.position[0].abs() <= 1.0, "{:?}", vertex.position);
+            assert!(vertex.position[1].abs() <= 1.0, "{:?}", vertex.position);
+        }
+    }
+
+    #[test]
+    fn degenerate_or_zero_thickness_lines_are_skipped() {
+        let mut frame = OverlayFrame::default();
+        push_line(
+            &mut frame,
+            100.0,
+            50.0,
+            [10.0, 10.0],
+            [10.0, 10.0],
+            3.0,
+            [1.0; 4],
+        );
+        push_line(
+            &mut frame,
+            100.0,
+            50.0,
+            [0.0, 0.0],
+            [50.0, 50.0],
+            0.0,
+            [1.0; 4],
+        );
+        assert!(frame.solid.is_empty());
+    }
 }

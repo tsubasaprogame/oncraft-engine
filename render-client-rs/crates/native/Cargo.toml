@@ -16,6 +16,8 @@ oncraft-wgpu-renderer = { path = "../wgpu-renderer" }
 # optional cook-time texture encoder is disabled.
 oncraft-render-import = { path = "../render-import", default-features = false }
 oncraft-asset = { path = "../oncraft-asset" }
+# Cook-time OCPK writer used by the standalone scene bake.
+oncraft-render-pack = { path = "../render-pack" }
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

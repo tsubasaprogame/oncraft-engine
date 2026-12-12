@@ -153,6 +153,34 @@ pub fn minimal_glb_reversed() -> Vec<u8> {
     glb(&minimal_json(true), &minimal_bin())
 }
 
+/// Minimal triangle with an optional `KHR_materials_transmission` material.
+pub fn transmission_glb() -> Vec<u8> {
+    let json = r#"{
+      "asset":{"version":"2.0","generator":"fixture"},
+      "extensionsUsed":["KHR_materials_transmission"],
+      "buffers":[{"byteLength":42}],
+      "bufferViews":[
+        {"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},
+        {"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}
+      ],
+      "accessors":[
+        {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+        {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}
+      ],
+      "materials":[{
+        "name":"glass",
+        "pbrMetallicRoughness":{"baseColorFactor":[0.8,0.9,1.0,1.0],"metallicFactor":0.0,"roughnessFactor":0.1},
+        "alphaMode":"OPAQUE",
+        "extensions":{"KHR_materials_transmission":{"transmissionFactor":0.6}}
+      }],
+      "meshes":[{"name":"triangle","primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0,"mode":4}]}],
+      "nodes":[{"name":"node","mesh":0}],
+      "scenes":[{"nodes":[0]}],
+      "scene":0
+    }"#;
+    glb(json, &minimal_bin())
+}
+
 pub fn png_2x2() -> Vec<u8> {
     let pixels = vec![
         255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,

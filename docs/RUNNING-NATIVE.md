@@ -123,6 +123,36 @@ ship screen a click selects the slot under the cursor. In the market
 the Kotlin bridge on the next game-loop pass; the client never simulates game
 rules locally.
 
+## Vehicle input (`--race` / `--net-input`)
+
+Vehicle modes resolve keys through the action/binding JSON instead of the
+hardcoded space layout. Defaults:
+
+| Action | Keyboard | Intent |
+|---|---|---|
+| `move_forward` | `W`, `Up` | throttle `+1` |
+| `move_backward` | `S`, `Down` | throttle `-1` |
+| `steer_left` | `A`, `Left` | steer `-1` |
+| `steer_right` | `D`, `Right` | steer `+1` |
+| `handbrake` | `Space` | handbrake on |
+| `brake` | `Shift` | brake `1` |
+| `reset` | `R` | one-shot reset edge |
+| `interact` | `E` | parsed; not sent as vehicle input |
+| `ui_accept` | `Enter` | parsed; not sent as vehicle input |
+| `ui_cancel` | `Escape` | parsed; not sent as vehicle input |
+| `toggle_debug_ui` | `F1` | debug toggle; reserved |
+
+The client reads `config/input-map.json` when it exists, or an explicit
+`--input-map <FILE>`. Missing or invalid files fall back to the embedded map
+with one log line, so `--race`, `--net-input`, `--demo` and smoke runs do not
+require a file. Opposite actions cancel (`W` + `S` → throttle `0`), the values
+are clamped and finite, and only an explicit reset adds `reset: true` to
+`SET_VEHICLE_INPUT`.
+
+Rebind from the debug inspector (F1 → Input Map panel), or edit the JSON and
+press `Reload from disk`. The full schema, resolution rules and limitations are
+in [INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).
+
 ## FPS input (`--fps`)
 
 `--fps` is a window-only mode for the `:fps-demo` arena. It locks the cursor,
@@ -142,9 +172,9 @@ key/button change:
 
 `--fps` conflicts with `--race`, `--net-input`, `--demo` and `--snapshot`; it
 requires `--window`. The server owns movement, look sensitivity and the fixed
-60 Hz tick. The first-person camera comes from the snapshot (`FIRST_PERSON`,
-`eyePosition`, `yaw`, `pitch`); the viewmodel is a client-local PBR placeholder.
-See [FPS.md](FPS.md).
+60 Hz tick; the client only sends intent. The first-person camera comes from
+the snapshot (`FIRST_PERSON`, `eyePosition`, `yaw`, `pitch`), and the viewmodel
+is a client-local PBR placeholder. See [FPS.md](FPS.md).
 
 ## Debug inspector
 
@@ -154,14 +184,59 @@ directly against an already running bridge (or with the embedded demo):
 ```bat
 render-client-rs\target\release\oncraft-native.exe --window --debug-ui
 render-client-rs\target\release\oncraft-native.exe --window --demo --debug-ui
+render-client-rs\target\release\oncraft-native.exe --window --race --debug-ui --input-map config\my-input-map.json
 ```
 
 `--debug-ui` requires `--window`; it is rejected by the headless smoke path.
 The inspector opens in its own window, shows live frame/snapshot/connection
 values, opens a snapshot JSON with `rfd`, and hot-reloads it through `notify`.
-`F1` toggles it. It is presentation-only and never changes vehicle input,
-simulation state or the render contract. See [DEBUG-UI.md](DEBUG-UI.md) for the
-panels, event routing and the window-composition limitation.
+Its Input Map panel lists actions and bindings, captures a rebind from the next
+key press, saves the JSON atomically and reloads it from disk without losing
+the active map on a parse error. `F1` toggles it. It is presentation-only for
+the simulation and never changes vehicle input except through the input-map
+file. See [DEBUG-UI.md](DEBUG-UI.md) for the panels and event routing and
+[INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md) for the schema.
+
+## Imported model scenes (`--model-scene`)
+
+An imported glTF/GLB scene can replace the bridge entirely, like `--demo`:
+
+```bat
+render-client-rs\target\release\oncraft-native.exe --window ^
+  --model-scene render-client-rs\fixtures\model-scene\scene.json ^
+  --model-camera orbit --no-audio
+
+render-client-rs\target\release\oncraft-native.exe --window ^
+  --model-scene render-client-rs\fixtures\model-scene\skinned-hero.glb ^
+  --model-clip wave --no-audio
+```
+
+- `--model-scene <FILE>` accepts the `ImportedScene` JSON from
+  `oncraft-gltf-import --out`, an OCPK pack from `--ocpk`, or a raw `.gltf`/`.glb`
+  imported in memory. Texture blobs resolve next to the JSON or inside the pack.
+- Without `--window` the same flag validates the scene headlessly and prints
+  node/mesh/draw/triangle/texture/animation counts; add `--presentation` for
+  per-draw and per-material rows. This path never opens a GPU device.
+- `--model-camera orbit` (default) or `front` selects the initial framing.
+  `--camera-yaw` / `--camera-distance` still override it. The model-scene camera
+  fits the scene bounds and is not limited by the live space camera's 10–250
+  distance range, so millimetre CAD parts and large scenes both frame correctly.
+- `--model-clip <name|N|none>` selects the startup clip. In the window `[`/`]`
+  switch clips, Space pauses and R restarts.
+- `--attach <bone>=<file>` attaches a model to a named skeleton node; repeatable.
+  `--material-overrides <file>` patches material factors and alpha modes.
+- glTF `OPAQUE`/`MASK`/`BLEND` are supported; `KHR_materials_transmission` is
+  approximated with alpha blending (no refraction pass).
+- `--hidden --connect-seconds <N>` renders one frame synchronously and exits;
+  useful for automated GPU smoke runs. Hidden windows are not guaranteed to
+  receive compositor redraws on every host, so the synchronous frame is
+  deliberate.
+- `--model-scene` conflicts with `--demo`, `--race`, `--net-input` and `--fps`.
+
+The runtime draws static geometry, base-colour factors/textures, glTF alpha
+modes and GPU-skinned clips with one directional light. LOD switching and the
+full material graph remain future work. See
+[MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md).
 
 ## Logs
 
@@ -254,3 +329,7 @@ Get-NetTCPConnection -LocalPort 4747 -State Listen |
   next step, not to this launcher.
 - The debug inspector is an opt-in second window; the launcher does not expose a
   switch for it. Start `oncraft-native.exe` directly to use it.
+- Vehicle input uses the shared input map: keyboard and gamepad bindings are
+  resolved, while mouse bindings are parsed, preserved on save and ignored with
+  a warning. Without a gamepad backend or device the client stays
+  keyboard-only. See [INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).

@@ -164,6 +164,32 @@ fn noop_dynamic_models_upload_once_and_report_draws() {
 }
 
 #[test]
+fn noop_model_scene_updates_one_draw_in_place() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let scene = scene_with_texture();
+    renderer
+        .set_model_scene(Some(&scene))
+        .expect("scene upload");
+
+    renderer
+        .update_model_scene_draw(0, Mat4::from_translation(Vec3::new(2.0, 0.5, -1.0)))
+        .expect("draw update");
+    renderer
+        .render(&PreparedFrame::default(), &view(320, 200))
+        .expect("frame after draw update");
+
+    match renderer.update_model_scene_draw(2, Mat4::IDENTITY) {
+        Err(ModelSceneError::DrawOutOfRange { draw: 2, draws: 2 }) => {}
+        other => panic!("expected DrawOutOfRange, got {other:?}"),
+    }
+    match renderer.update_model_scene_draw(0, Mat4::from_scale(Vec3::splat(f32::NAN))) {
+        Err(ModelSceneError::NonFiniteDrawTransform(0)) => {}
+        other => panic!("expected NonFiniteDrawTransform, got {other:?}"),
+    }
+}
+
+#[test]
 fn noop_model_scene_rejects_a_bad_index_before_creating_gpu_objects() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 64, 64)
         .expect("noop renderer");

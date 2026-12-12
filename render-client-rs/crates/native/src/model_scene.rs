@@ -7,10 +7,13 @@
 //! * an OCPK v1 pack written with `--ocpk`; the scene entry is
 //!   `scene/imported.json` and texture entries are `textures/<sha256>.<ext>`.
 //!
-//! The loader only consumes the parts the runtime can draw today: base geometry
-//! (LOD 0), node TRS hierarchy, base-colour factor, metallic/roughness,
-//! emissive factor and the base-colour texture. Skin, animation, LOD, normal,
-//! occlusion and metallic/roughness texture data are parsed by the importer but
+//! The loader consumes base geometry (LOD 0), the node TRS hierarchy,
+//! base-colour factor, metallic/roughness, emissive factor and the base-colour
+//! texture. Skinned nodes are converted through
+//! [`crate::model_animation::ModelAnimation`] and drawn by the GPU skinning
+//! path; [`LoadedModelScene::playback_scene`] removes their static bind-pose
+//! copies so geometry is not drawn twice. LOD, normal, occlusion and
+//! metallic/roughness texture data are still parsed by the importer but
 //! intentionally ignored here; limitation counters are reported instead of
 //! panicking or silently mis-rendering.
 
@@ -24,8 +27,11 @@ use oncraft_render_import::schema::{
     SCENE_FORMAT, SCENE_VERSION,
 };
 use oncraft_wgpu_renderer::{
-    ModelDraw, ModelFilter, ModelMaterial, ModelMesh, ModelScene, ModelTexture, ModelWrap, Vertex,
+    ModelAlphaMode, ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelMaterial,
+    ModelMesh, ModelScene, ModelTexture, ModelWrap, SkinnedFrame, SkinnedMeshHandle, Vertex,
 };
+
+use crate::model_animation::{AnimationInstance, AnimationPlayback, ModelAnimation};
 
 /// Entry id of the cooked scene inside an OCPK pack.
 pub const SCENE_ENTRY_ID: &str = "scene/imported.json";
@@ -35,6 +41,11 @@ pub const SCENE_ENTRY_ID: &str = "scene/imported.json";
 pub enum SceneSource {
     Json,
     Ocpk,
+    /// Raw glTF/GLB imported in memory at load time. Convenient for previews;
+    /// cooked JSON/OCPK stays the fast path.
+    Glb,
+    /// A versioned scene-edit document layered over a base asset.
+    Edit,
 }
 
 impl SceneSource {
@@ -42,6 +53,8 @@ impl SceneSource {
         match self {
             Self::Json => "json",
             Self::Ocpk => "ocpk",
+            Self::Glb => "glb",
+            Self::Edit => "edit",
         }
     }
 }
@@ -52,6 +65,7 @@ pub enum ModelSceneLoadError {
     Io(String),
     Pack(String),
     Json(String),
+    Import(String),
     Unsupported(String),
     Invalid { what: &'static str, detail: String },
     Empty(String),
@@ -63,6 +77,7 @@ impl std::fmt::Display for ModelSceneLoadError {
             Self::Io(detail) => write!(formatter, "model scene I/O: {detail}"),
             Self::Pack(detail) => write!(formatter, "model scene pack: {detail}"),
             Self::Json(detail) => write!(formatter, "model scene JSON: {detail}"),
+            Self::Import(detail) => write!(formatter, "model scene glTF import: {detail}"),
             Self::Unsupported(detail) => write!(formatter, "unsupported model scene: {detail}"),
             Self::Invalid { what, detail } => {
                 write!(formatter, "invalid model scene {what}: {detail}")
@@ -75,6 +90,22 @@ impl std::fmt::Display for ModelSceneLoadError {
 }
 
 impl std::error::Error for ModelSceneLoadError {}
+
+/// Load-time switches shared by the converted and raw scene paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneLoadOptions {
+    /// Reject a scene-edit document when its stored base hash does not match
+    /// the base file. `false` loads it with a warning instead.
+    pub verify_base_hash: bool,
+}
+
+impl Default for SceneLoadOptions {
+    fn default() -> Self {
+        Self {
+            verify_base_hash: true,
+        }
+    }
+}
 
 /// Counters printed by the CLI and the native window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -94,8 +125,15 @@ pub struct ModelSceneSummary {
     pub vertices: u64,
     pub triangles: u64,
     pub texture_bytes: u64,
-    /// Nodes that carry a skin. Their base geometry is drawn in bind pose.
+    /// Nodes that carry a skin.
     pub skinned_nodes: u32,
+    /// Converted skinned draws owned by the animation runtime.
+    pub animated_draws: u32,
+    /// Vertices and triangles uploaded through the skinning path.
+    pub animated_vertices: u64,
+    pub animated_triangles: u64,
+    /// Source animation clips available to the runtime.
+    pub animation_clips: u32,
 }
 
 /// World-space conservative bounds of the flattened scene.
@@ -128,11 +166,87 @@ impl ModelSceneBounds {
 /// Everything the window and CLI need after a successful load.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedModelScene {
+    /// Full scene, including bind-pose copies of skinned nodes. This is what
+    /// `--model` registrations use for static instances.
     pub scene: ModelScene,
+    /// Source names aligned with `scene.materials`. The final entry is the
+    /// shared default material and has no source name.
+    pub material_names: Vec<Option<String>>,
+    /// Source node names aligned with `scene.draws`; primitives of one node
+    /// share its name.
+    pub draw_names: Vec<Option<String>>,
+    /// Skinned runtime, present when at least one node references a skin.
+    pub animation: Option<ModelAnimation>,
+    /// Indices into `scene.draws` that are owned by `animation`.
+    pub skinned_draws: Vec<usize>,
     pub summary: ModelSceneSummary,
     pub bounds: ModelSceneBounds,
     pub source: SceneSource,
+    /// The file that was opened: a source asset or a scene-edit document.
     pub path: PathBuf,
+    /// The actual geometry asset. Equal to `path` except when `path` is a
+    /// scene-edit document that references a base scene.
+    pub base_path: PathBuf,
+    /// Non-fatal load issues (for example an unverified base hash).
+    pub warnings: Vec<String>,
+}
+
+impl LoadedModelScene {
+    /// Scene for `--model-scene` playback: static draws plus skinned draws.
+    ///
+    /// Skinned nodes are removed from the static list because the animation
+    /// runtime draws them (bind pose when the source has no clips). The
+    /// returned scene keeps every mesh/material/texture so the static draw
+    /// indices remain valid.
+    pub fn playback_scene(&self) -> ModelScene {
+        let mut scene = self.scene.clone();
+        if self.animation.is_some() {
+            remove_draws(&mut scene, &self.skinned_draws);
+        }
+        scene
+    }
+
+    /// Recompute the framing bounds from the current draw transforms. Static
+    /// bind-pose copies of skinned draws are excluded; the skinned bind pose
+    /// contributes its own conservative box. Scene-edit documents call this
+    /// after applying saved transforms.
+    pub(crate) fn recompute_bounds(&mut self) {
+        let mut bounds = if self.skinned_draws.len() == self.scene.draws.len() {
+            ModelSceneBounds {
+                min: [f32::INFINITY; 3],
+                max: [f32::NEG_INFINITY; 3],
+            }
+        } else {
+            scene_bounds_without(&self.scene, &self.skinned_draws)
+        };
+        if let Some((min, max)) = self
+            .animation
+            .as_ref()
+            .and_then(ModelAnimation::bind_pose_bounds)
+        {
+            union_bounds(&mut bounds, min, max);
+        }
+        if !bounds.min.iter().all(|value| value.is_finite()) {
+            bounds = ModelSceneBounds {
+                min: [0.0; 3],
+                max: [0.0; 3],
+            };
+        }
+        self.bounds = bounds;
+    }
+}
+
+fn remove_draws(scene: &mut ModelScene, remove: &[usize]) {
+    if remove.is_empty() {
+        return;
+    }
+    let remove: BTreeSet<usize> = remove.iter().copied().collect();
+    let mut index = 0usize;
+    scene.draws.retain(|_| {
+        let keep = !remove.contains(&index);
+        index += 1;
+        keep
+    });
 }
 
 /// Maximum length of a registered model id (`--model <id>=<path>`).
@@ -193,6 +307,28 @@ impl NamedModelSpec {
     }
 }
 
+/// Drop instances that are drawn by the skinning path. Without this a skinned
+/// named model would appear twice: bind pose as a static instance and posed as
+/// a skinned frame.
+pub fn without_skinned_instances(
+    frame: Option<ModelInstanceFrame>,
+    models: &[LoadedNamedModel],
+) -> Option<ModelInstanceFrame> {
+    let animated: BTreeSet<&str> = models
+        .iter()
+        .filter(|model| model.loaded.animation.is_some())
+        .map(|model| model.id.as_str())
+        .collect();
+    if animated.is_empty() {
+        return frame;
+    }
+    let mut frame = frame?;
+    frame
+        .instances
+        .retain(|draw| !animated.contains(draw.model_id.as_str()));
+    (!frame.instances.is_empty()).then_some(frame)
+}
+
 /// A named model loaded from JSON or OCPK, ready for GPU registration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedNamedModel {
@@ -222,15 +358,456 @@ pub fn load_named_models(
     Ok(loaded)
 }
 
-/// Load a scene from JSON or an OCPK pack.
-pub fn load_model_scene(path: &Path) -> Result<LoadedModelScene, ModelSceneLoadError> {
+/// `--attach <BONE>=<FILE>`: attach an imported model to a named skeleton
+/// node of the `--model-scene` asset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoneAttachmentSpec {
+    pub bone: String,
+    pub path: PathBuf,
+}
+
+impl BoneAttachmentSpec {
+    pub fn parse(value: &str) -> Result<Self, ModelSceneLoadError> {
+        let (bone, path) = value
+            .split_once('=')
+            .ok_or_else(|| ModelSceneLoadError::Invalid {
+                what: "attachment spec",
+                detail: format!("expected <bone>=<path>, got '{value}'"),
+            })?;
+        let bone = bone.trim();
+        let path = path.trim();
+        if bone.is_empty() {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "attachment spec",
+                detail: "bone name is empty".to_string(),
+            });
+        }
+        if path.is_empty() {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "attachment spec",
+                detail: format!("bone '{bone}' has an empty path"),
+            });
+        }
+        Ok(Self {
+            bone: bone.to_string(),
+            path: PathBuf::from(path),
+        })
+    }
+}
+
+/// A loaded `--attach` entry with its skeleton slot resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedBoneAttachment {
+    /// Source node name from the scene skeleton.
+    pub bone: String,
+    /// Node slot in [`ModelAnimation::world_matrices`].
+    pub node: usize,
+    /// The attached model, registered under a generated `attach:N` id.
+    pub model: LoadedNamedModel,
+}
+
+/// Load and validate every `--attach` entry against the scene skeleton.
+///
+/// Unknown bones and duplicate targets fail before GPU registration, with the
+/// available node names in the message. Attachments need a scene with skins
+/// (or at least named nodes), because otherwise there is no skeleton to attach
+/// to.
+pub fn load_bone_attachments(
+    specs: &[BoneAttachmentSpec],
+    animation: Option<&ModelAnimation>,
+) -> Result<Vec<LoadedBoneAttachment>, ModelSceneLoadError> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let animation = animation.ok_or_else(|| ModelSceneLoadError::Invalid {
+        what: "attachment",
+        detail: "--attach needs a --model-scene with skins or named nodes".to_string(),
+    })?;
+    let available: Vec<&str> = animation.node_names().flatten().collect();
+    let mut seen = BTreeSet::new();
+    let mut loaded = Vec::with_capacity(specs.len());
+    for (index, spec) in specs.iter().enumerate() {
+        if !seen.insert(spec.bone.clone()) {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "attachment",
+                detail: format!("duplicate attachment for bone '{}'", spec.bone),
+            });
+        }
+        let node =
+            animation
+                .node_index(&spec.bone)
+                .ok_or_else(|| ModelSceneLoadError::Invalid {
+                    what: "attachment",
+                    detail: format!(
+                        "bone '{}' is not present; available nodes: {}",
+                        spec.bone,
+                        if available.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            available.join(", ")
+                        }
+                    ),
+                })?;
+        let id = format!("attach:{index}");
+        loaded.push(LoadedBoneAttachment {
+            bone: spec.bone.clone(),
+            node,
+            model: LoadedNamedModel {
+                id,
+                loaded: load_model_scene(&spec.path)?,
+            },
+        });
+    }
+    Ok(loaded)
+}
+
+/// Per-frame attachment instances in the model-scene window.
+///
+/// The returned matrices are world-space bone transforms. The model-scene
+/// renderer applies the active camera's scene translation itself, so the same
+/// instances work with both a world-space orbit view and a camera-relative
+/// custom frame.
+pub fn attachment_frame(
+    animation: &ModelAnimation,
+    clip: Option<usize>,
+    time: f32,
+    looping: bool,
+    attachments: &[LoadedBoneAttachment],
+) -> Option<ModelInstanceFrame> {
+    if attachments.is_empty() {
+        return None;
+    }
+    let worlds = animation.world_matrices(clip, time, looping);
+    let mut instances = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let Some(world) = worlds.get(attachment.node) else {
+            continue;
+        };
+        instances.push(ModelInstanceDraw::new(
+            format!("{}:{}", attachment.model.id, attachment.bone),
+            attachment.model.id.clone(),
+            *world,
+        ));
+    }
+    (!instances.is_empty()).then(|| ModelInstanceFrame::with_instances(instances))
+}
+
+/// Combine any number of skinning frames into one, rebasing mesh handles.
+///
+/// Mesh handles are frame-local, so every subsequent frame's handles shift by
+/// the number of meshes already in the accumulator. Input order is preserved,
+/// which keeps draw ids and the motion-vector history deterministic.
+pub fn merge_skinned_frames(
+    frames: impl IntoIterator<Item = Option<SkinnedFrame>>,
+) -> Option<SkinnedFrame> {
+    let mut merged: Option<SkinnedFrame> = None;
+    for mut frame in frames.into_iter().flatten() {
+        match &mut merged {
+            None => merged = Some(frame),
+            Some(base) => {
+                let offset = base.meshes.len() as u32;
+                for draw in &mut frame.draws {
+                    draw.mesh = SkinnedMeshHandle::new(draw.mesh.index() + offset);
+                }
+                base.meshes.append(&mut frame.meshes);
+                base.draws.append(&mut frame.draws);
+                base.shadows &= frame.shadows;
+            }
+        }
+    }
+    merged.filter(|frame| !frame.draws.is_empty())
+}
+
+/// Skinning frame for every snapshot instance of a registered model with
+/// clips.
+///
+/// Every instance shares the model's clip clock but keeps its own transform
+/// and tint. Models without skins stay on the static `modelInstances` path and
+/// produce no frame. Instances of models not in `models` are ignored.
+pub fn animated_instances_frame(
+    models: &[LoadedNamedModel],
+    playbacks: &BTreeMap<String, AnimationPlayback>,
+    instances: Option<&ModelInstanceFrame>,
+) -> Option<SkinnedFrame> {
+    let instances = instances?;
+    let mut frames = Vec::new();
+    for model in models {
+        let Some(animation) = model.loaded.animation.as_ref() else {
+            continue;
+        };
+        let Some(playback) = playbacks.get(&model.id) else {
+            continue;
+        };
+        let draws: Vec<AnimationInstance> = instances
+            .instances
+            .iter()
+            .filter(|draw| draw.model_id == model.id)
+            .map(|draw| AnimationInstance {
+                model: draw.model,
+                tint: draw.tint,
+                emissive: draw.emissive,
+            })
+            .collect();
+        if draws.is_empty() {
+            continue;
+        }
+        frames.push(Some(animation.frame_for_instances(
+            playback.clip,
+            playback.time,
+            playback.looping,
+            &draws,
+        )));
+    }
+    merge_skinned_frames(frames)
+}
+
+/// Maximum number of nested `oncraft.scene-edit` documents.
+const MAX_SCENE_EDIT_DEPTH: u32 = 8;
+
+/// The source `ImportedScene` plus its texture payloads, before runtime
+/// conversion. The bake path uses it to preserve skins, animations and
+/// material data that [`LoadedModelScene`] intentionally does not retain.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RawModelScene {
+    pub scene: ImportedScene,
+    pub textures: BTreeMap<u32, Vec<u8>>,
+    /// Draw-index world matrices layered over the base asset by edits.
+    pub overrides: BTreeMap<usize, Mat4>,
+    pub source: SceneSource,
+    pub path: PathBuf,
+    pub base_path: PathBuf,
+    pub warnings: Vec<String>,
+}
+
+/// One flattened mesh node in `ImportedScene` draw order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DrawTarget {
+    pub node_slot: usize,
+    pub primitive_slot: usize,
+}
+
+/// Flatten mesh nodes into the same draw order [`build_scene`] uses: source
+/// node order, then primitive order. Skinned and static draws share the list;
+/// callers decide which ones they may edit.
+pub(crate) fn draw_targets(scene: &ImportedScene) -> Vec<DrawTarget> {
+    let mut targets = Vec::new();
+    for (node_slot, node) in scene.nodes.iter().enumerate() {
+        let Some(mesh_index) = node.mesh else {
+            continue;
+        };
+        let Some(mesh) = scene.meshes.iter().find(|mesh| mesh.index == mesh_index) else {
+            continue;
+        };
+        for primitive_slot in 0..mesh.primitives.len() {
+            targets.push(DrawTarget {
+                node_slot,
+                primitive_slot,
+            });
+        }
+    }
+    targets
+}
+
+/// Load the raw imported scene behind `path`, including any nested edits.
+pub(crate) fn load_raw_model_scene(
+    path: &Path,
+    options: SceneLoadOptions,
+) -> Result<RawModelScene, ModelSceneLoadError> {
+    load_raw_model_scene_depth(path, 0, options)
+}
+
+fn load_raw_model_scene_depth(
+    path: &Path,
+    depth: u32,
+    options: SceneLoadOptions,
+) -> Result<RawModelScene, ModelSceneLoadError> {
+    if depth > MAX_SCENE_EDIT_DEPTH {
+        return Err(ModelSceneLoadError::Unsupported(format!(
+            "scene-edit chain is deeper than {MAX_SCENE_EDIT_DEPTH} documents at {}",
+            path.display()
+        )));
+    }
     let bytes = std::fs::read(path)
         .map_err(|error| ModelSceneLoadError::Io(format!("{}: {error}", path.display())))?;
-    if bytes.starts_with(b"OCPK") {
+    let is_gltf_extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gltf"));
+    if bytes.starts_with(b"glTF") || is_gltf_extension {
+        let base = path.parent().unwrap_or_else(|| Path::new("."));
+        let result = oncraft_render_import::import_bytes(
+            &bytes,
+            Some(base),
+            &oncraft_render_import::ImportOptions::default(),
+        )
+        .map_err(|error| ModelSceneLoadError::Import(format!("{}: {error}", path.display())))?;
+        let textures = result
+            .scene
+            .textures
+            .iter()
+            .map(|texture| (texture.index, texture.bytes().to_vec()))
+            .collect();
+        Ok(RawModelScene {
+            scene: result.scene,
+            textures,
+            overrides: BTreeMap::new(),
+            source: SceneSource::Glb,
+            path: path.to_path_buf(),
+            base_path: path.to_path_buf(),
+            warnings: Vec::new(),
+        })
+    } else if bytes.starts_with(b"OCPK") {
+        let pack = AssetPack::parse(&bytes)
+            .map_err(|error| ModelSceneLoadError::Pack(format!("{}: {error}", path.display())))?;
+        let scene_bytes = pack
+            .payload(SCENE_ENTRY_ID)
+            .map_err(|error| ModelSceneLoadError::Pack(format!("{SCENE_ENTRY_ID}: {error}")))?;
+        let scene: ImportedScene = serde_json::from_slice(scene_bytes)
+            .map_err(|error| ModelSceneLoadError::Json(format!("{SCENE_ENTRY_ID}: {error}")))?;
+        validate_scene_header(&scene)?;
+        let mut textures = BTreeMap::new();
+        for texture in &scene.textures {
+            let payload = pack.payload(&texture.blob).map_err(|error| {
+                ModelSceneLoadError::Pack(format!(
+                    "texture '{}' ({}): {error}",
+                    texture.blob, texture.index
+                ))
+            })?;
+            textures.insert(texture.index, payload.to_vec());
+        }
+        Ok(RawModelScene {
+            scene,
+            textures,
+            overrides: BTreeMap::new(),
+            source: SceneSource::Ocpk,
+            path: path.to_path_buf(),
+            base_path: path.to_path_buf(),
+            warnings: Vec::new(),
+        })
+    } else if crate::scene_edit::looks_like_edit(&bytes) {
+        let edit = crate::scene_edit::parse(path, &bytes, options)
+            .map_err(crate::scene_edit::SceneEditError::into_load_error)?;
+        let mut base = load_raw_model_scene_depth(&edit.base_path, depth + 1, options)?;
+        let targets = draw_targets(&base.scene);
+        for (index, model) in edit.draws {
+            if index >= targets.len() {
+                return Err(ModelSceneLoadError::Invalid {
+                    what: "scene edit",
+                    detail: format!(
+                        "draw {index} is outside the {} draws of {}",
+                        targets.len(),
+                        edit.base_path.display()
+                    ),
+                });
+            }
+            base.overrides.insert(index, model);
+        }
+        base.path = path.to_path_buf();
+        base.base_path = edit.base_path;
+        base.source = SceneSource::Edit;
+        base.warnings.extend(edit.warnings);
+        Ok(base)
+    } else {
+        let scene: ImportedScene = serde_json::from_slice(&bytes)
+            .map_err(|error| ModelSceneLoadError::Json(format!("{}: {error}", path.display())))?;
+        validate_scene_header(&scene)?;
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        let mut textures = BTreeMap::new();
+        for texture in &scene.textures {
+            let blob_path = directory.join(&texture.blob);
+            let payload = std::fs::read(&blob_path).map_err(|error| {
+                ModelSceneLoadError::Io(format!("{}: {error}", blob_path.display()))
+            })?;
+            textures.insert(texture.index, payload);
+        }
+        Ok(RawModelScene {
+            scene,
+            textures,
+            overrides: BTreeMap::new(),
+            source: SceneSource::Json,
+            path: path.to_path_buf(),
+            base_path: path.to_path_buf(),
+            warnings: Vec::new(),
+        })
+    }
+}
+
+/// Load a scene from cooked JSON, an OCPK pack, or a raw `.gltf`/`.glb`.
+///
+/// Raw glTF is imported in memory with the same deterministic importer the cook
+/// CLI uses. It is the quick path for previewing a friend's asset; cooking to
+/// OCPK is still recommended for shipping.
+pub fn load_model_scene(path: &Path) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    load_model_scene_with_options(path, SceneLoadOptions::default())
+}
+
+/// Load a scene with explicit hash-verification behaviour.
+pub fn load_model_scene_with_options(
+    path: &Path,
+    options: SceneLoadOptions,
+) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    load_model_scene_depth(path, 0, options)
+}
+
+pub(crate) fn load_model_scene_depth(
+    path: &Path,
+    depth: u32,
+    options: SceneLoadOptions,
+) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    if depth > MAX_SCENE_EDIT_DEPTH {
+        return Err(ModelSceneLoadError::Unsupported(format!(
+            "scene-edit chain is deeper than {MAX_SCENE_EDIT_DEPTH} documents at {}",
+            path.display()
+        )));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|error| ModelSceneLoadError::Io(format!("{}: {error}", path.display())))?;
+    let is_gltf_extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gltf"));
+    if bytes.starts_with(b"glTF") || is_gltf_extension {
+        load_gltf(path, &bytes)
+    } else if bytes.starts_with(b"OCPK") {
         load_ocpk(path, &bytes)
+    } else if crate::scene_edit::looks_like_edit(&bytes) {
+        crate::scene_edit::load_with_depth(path, &bytes, depth, options)
+            .map_err(crate::scene_edit::SceneEditError::into_load_error)
     } else {
         load_json(path, &bytes)
     }
+}
+
+fn load_gltf(path: &Path, bytes: &[u8]) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    // No texture compression: the runtime uploads RGBA8 and rejects KTX2 with a
+    // clear message, so requesting the optional encoder here would only add a
+    // dependency and a failure mode.
+    let options = oncraft_render_import::ImportOptions::default();
+    let result = oncraft_render_import::import_bytes(bytes, Some(base), &options)
+        .map_err(|error| ModelSceneLoadError::Import(format!("{}: {error}", path.display())))?;
+    let imported = result.scene;
+    let used = used_texture_indices(&imported)?;
+    let mut textures = BTreeMap::new();
+    for index in used {
+        let texture = imported
+            .textures
+            .iter()
+            .find(|texture| texture.index == index)
+            .ok_or_else(|| ModelSceneLoadError::Invalid {
+                what: "material",
+                detail: format!("texture {index} is not present in the scene"),
+            })?;
+        let payload = texture.bytes();
+        if payload.is_empty() {
+            return Err(ModelSceneLoadError::Invalid {
+                what: "texture",
+                detail: format!("texture {index} has no payload after import"),
+            });
+        }
+        textures.insert(index, payload.to_vec());
+    }
+    build_scene(path, imported, SceneSource::Glb, &textures)
 }
 
 fn load_ocpk(path: &Path, bytes: &[u8]) -> Result<LoadedModelScene, ModelSceneLoadError> {
@@ -332,12 +909,7 @@ fn ensure_unique(
     Ok(())
 }
 
-fn build_scene(
-    path: &Path,
-    scene: ImportedScene,
-    source: SceneSource,
-    texture_payloads: &BTreeMap<u32, Vec<u8>>,
-) -> Result<LoadedModelScene, ModelSceneLoadError> {
+fn validate_scene_header(scene: &ImportedScene) -> Result<(), ModelSceneLoadError> {
     if scene.format != SCENE_FORMAT {
         return Err(ModelSceneLoadError::Unsupported(format!(
             "format '{}', expected '{SCENE_FORMAT}'",
@@ -350,6 +922,16 @@ fn build_scene(
             scene.version
         )));
     }
+    Ok(())
+}
+
+fn build_scene(
+    path: &Path,
+    scene: ImportedScene,
+    source: SceneSource,
+    texture_payloads: &BTreeMap<u32, Vec<u8>>,
+) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    validate_scene_header(&scene)?;
 
     ensure_unique(scene.nodes.iter().map(|node| node.index), "node")?;
     ensure_unique(scene.meshes.iter().map(|mesh| mesh.index), "mesh")?;
@@ -361,6 +943,16 @@ fn build_scene(
         scene.textures.iter().map(|texture| texture.index),
         "texture",
     )?;
+    ensure_unique(scene.skins.iter().map(|skin| skin.index), "skin")?;
+    ensure_unique(
+        scene.animations.iter().map(|animation| animation.index),
+        "animation",
+    )?;
+    let animation =
+        ModelAnimation::from_imported(&scene).map_err(|error| ModelSceneLoadError::Invalid {
+            what: "animation",
+            detail: error.to_string(),
+        })?;
     let nodes_by_index: BTreeMap<u32, &ImportedNode> =
         scene.nodes.iter().map(|node| (node.index, node)).collect();
     let meshes_by_index: BTreeMap<u32, &oncraft_render_import::schema::ImportedMesh> =
@@ -387,18 +979,23 @@ fn build_scene(
     // do not name a material.
     let default_material = ModelMaterial::default();
     let mut materials = Vec::new();
+    let mut material_names = Vec::new();
     let mut material_map: BTreeMap<u32, usize> = BTreeMap::new();
     for material in &scene.materials {
         let converted = convert_material(material, &texture_map)?;
         material_map.insert(material.index, materials.len());
         materials.push(converted);
+        material_names.push(material.name.clone());
     }
     let default_material_index = materials.len();
     materials.push(default_material);
+    material_names.push(None);
 
     let mut meshes = Vec::new();
     let mut mesh_map: BTreeMap<(u32, u32), usize> = BTreeMap::new();
     let mut draws = Vec::new();
+    let mut draw_names = Vec::new();
+    let mut skinned_draws = Vec::new();
     let mut node_cache: BTreeMap<u32, Mat4> = BTreeMap::new();
     let mut summary = ModelSceneSummary {
         source_nodes: scene.nodes.len() as u32,
@@ -409,6 +1006,12 @@ fn build_scene(
         animations: scene.animations.len() as u32,
         cameras: scene.cameras.len() as u32,
         lights: scene.lights.len() as u32,
+        animated_draws: animation.as_ref().map_or(0, ModelAnimation::draw_count) as u32,
+        animated_vertices: animation.as_ref().map_or(0, ModelAnimation::vertex_count),
+        animated_triangles: animation.as_ref().map_or(0, ModelAnimation::triangle_count),
+        animation_clips: animation
+            .as_ref()
+            .map_or(0, |animation| animation.clips().len() as u32),
         ..ModelSceneSummary::default()
     };
 
@@ -454,11 +1057,15 @@ fn build_scene(
                 }
                 None => default_material_index,
             };
+            if node.skin.is_some() {
+                skinned_draws.push(draws.len());
+            }
             draws.push(ModelDraw {
                 mesh: mesh_slot,
                 material,
                 model: world,
             });
+            draw_names.push(node.name.clone());
         }
     }
 
@@ -499,14 +1106,37 @@ fn build_scene(
         .sum();
     summary.primitives = model_scene.meshes.len() as u32;
 
-    let bounds = scene_bounds(&model_scene);
-    Ok(LoadedModelScene {
+    let mut loaded = LoadedModelScene {
         scene: model_scene,
+        material_names,
+        draw_names,
+        animation,
+        skinned_draws,
         summary,
-        bounds,
+        bounds: ModelSceneBounds {
+            min: [0.0; 3],
+            max: [0.0; 3],
+        },
         source,
         path: path.to_path_buf(),
-    })
+        base_path: path.to_path_buf(),
+        warnings: Vec::new(),
+    };
+    // Frame the camera on what the playback path actually draws. Static
+    // bind-pose copies of skinned nodes are excluded, and the skinned bind
+    // pose contributes its own conservative bounds.
+    loaded.recompute_bounds();
+    Ok(loaded)
+}
+
+fn union_bounds(bounds: &mut ModelSceneBounds, min: [f32; 3], max: [f32; 3]) {
+    if !min.iter().chain(max.iter()).all(|value| value.is_finite()) {
+        return;
+    }
+    for axis in 0..3 {
+        bounds.min[axis] = bounds.min[axis].min(min[axis]);
+        bounds.max[axis] = bounds.max[axis].max(max[axis]);
+    }
 }
 
 fn convert_texture(
@@ -604,6 +1234,11 @@ fn convert_material(
     } else {
         0.0
     };
+    let alpha_mode = match material.alpha_mode {
+        AlphaMode::Opaque => ModelAlphaMode::Opaque,
+        AlphaMode::Mask => ModelAlphaMode::Mask,
+        AlphaMode::Blend => ModelAlphaMode::Blend,
+    };
     Ok(ModelMaterial {
         base_color: material.base_color_factor,
         metallic: material.metallic_factor.clamp(0.0, 1.0),
@@ -615,6 +1250,7 @@ fn convert_material(
         ],
         base_color_texture,
         alpha_cutoff,
+        alpha_mode,
     })
 }
 
@@ -824,10 +1460,13 @@ fn local_transform(node: &ImportedNode) -> Result<Mat4, ModelSceneLoadError> {
     ))
 }
 
-fn scene_bounds(scene: &ModelScene) -> ModelSceneBounds {
+fn scene_bounds_without(scene: &ModelScene, skip: &[usize]) -> ModelSceneBounds {
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
-    for draw in &scene.draws {
+    for (index, draw) in scene.draws.iter().enumerate() {
+        if skip.contains(&index) {
+            continue;
+        }
         let (mesh_min, mesh_max) = scene.meshes[draw.mesh].bounds();
         for corner in 0..8 {
             let point = Vec3::new(
@@ -865,9 +1504,11 @@ fn scene_bounds(scene: &ModelScene) -> ModelSceneBounds {
 mod tests {
     use super::*;
     use oncraft_render_import::schema::{
-        CameraProjection, ImportStats, ImportedBounds, ImportedCamera, ImportedGeometry,
-        ImportedLight, ImportedMesh, ImportedPrimitive, ImportedSource, ImportedTexture,
-        PrimitiveMode, SourceContainer, TextureFormat,
+        AnimationOutput, AnimationPath, CameraProjection, ImportStats, ImportedAnimation,
+        ImportedAnimationChannel, ImportedAnimationSampler, ImportedBounds, ImportedCamera,
+        ImportedGeometry, ImportedLight, ImportedMesh, ImportedPrimitive, ImportedSkin,
+        ImportedSource, ImportedTexture, Interpolation, PrimitiveMode, SourceContainer,
+        TextureFormat,
     };
 
     fn source() -> ImportedSource {
@@ -1036,6 +1677,100 @@ mod tests {
         assert_eq!(1, loaded.summary.draws);
         assert_eq!(1, loaded.summary.triangles);
         assert_eq!(2, loaded.summary.source_nodes);
+    }
+
+    #[test]
+    fn skinned_nodes_move_to_the_animation_runtime() {
+        let mut scene = tiny_scene();
+        let geometry = &mut scene.meshes[0].primitives[0].geometry;
+        geometry.joints = Some(vec![[0, 0, 0, 0]; 3]);
+        geometry.weights = Some(vec![[1.0, 0.0, 0.0, 0.0]; 3]);
+        scene.nodes.push(ImportedNode {
+            index: 2,
+            name: Some("joint".to_string()),
+            parent: None,
+            translation: [0.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            mesh: None,
+            skin: None,
+            camera: None,
+            light: None,
+        });
+        scene.nodes[1].skin = Some(0);
+        scene.skins.push(ImportedSkin {
+            index: 0,
+            name: Some("rig".to_string()),
+            joints: vec![2],
+            skeleton: None,
+            inverse_bind_matrices: Some(vec![Mat4::IDENTITY.to_cols_array()]),
+        });
+        scene.animations.push(ImportedAnimation {
+            index: 0,
+            name: Some("slide".to_string()),
+            samplers: vec![ImportedAnimationSampler {
+                index: 0,
+                interpolation: Interpolation::Linear,
+                input: vec![0.0, 1.0],
+                output: AnimationOutput::Translations(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            }],
+            channels: vec![ImportedAnimationChannel {
+                index: 0,
+                sampler: 0,
+                target_node: 2,
+                path: AnimationPath::Translation,
+            }],
+        });
+
+        let mut payloads = BTreeMap::new();
+        payloads.insert(0u32, texture_payload());
+        let loaded = build_scene(
+            Path::new("animated.json"),
+            scene,
+            SceneSource::Json,
+            &payloads,
+        )
+        .expect("animated scene builds");
+        let animation = loaded.animation.as_ref().expect("skinned runtime");
+        assert_eq!(vec![0], loaded.skinned_draws);
+        assert!(loaded.playback_scene().draws.is_empty());
+        assert_eq!(1, loaded.summary.animated_draws);
+        assert_eq!(3, loaded.summary.animated_vertices);
+        assert_eq!(1, loaded.summary.animated_triangles);
+        assert_eq!(1, loaded.summary.animation_clips);
+        assert_eq!(1, animation.clips().len());
+        assert_eq!("slide", animation.clips()[0].name);
+
+        let frame = animation.frame(Some(0), 0.5, true);
+        assert_eq!(1, frame.draws.len());
+        assert!((frame.draws[0].bone_palette[0].w_axis.x - 0.5).abs() < 1e-6);
+        // Camera framing covers the bind pose even though the static scene no
+        // longer owns the skinned draw.
+        assert!((loaded.bounds.min[0] - 0.0).abs() < 1e-6);
+        assert!((loaded.bounds.max[0] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn skinned_primitive_without_weights_is_rejected() {
+        let mut scene = tiny_scene();
+        scene.nodes[1].skin = Some(0);
+        scene.skins.push(ImportedSkin {
+            index: 0,
+            name: None,
+            joints: vec![0],
+            skeleton: None,
+            inverse_bind_matrices: Some(vec![Mat4::IDENTITY.to_cols_array()]),
+        });
+        let mut payloads = BTreeMap::new();
+        payloads.insert(0u32, texture_payload());
+        let error = build_scene(
+            Path::new("bad-skin.json"),
+            scene,
+            SceneSource::Json,
+            &payloads,
+        )
+        .expect_err("skinned primitive without JOINTS_0/WEIGHTS_0 must fail");
+        assert!(error.to_string().contains("JOINTS_0"), "{error}");
     }
 
     #[test]

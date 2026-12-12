@@ -90,6 +90,11 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        "overlay_image",
+        include_str!("../src/shaders/overlay_image.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "pbr",
         include_str!("../src/shaders/pbr.wgsl"),
         Kind::Fullscreen,

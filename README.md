@@ -12,7 +12,9 @@ bootstrap and deterministic domain steps stay authoritative; ECS and the other
 gameplay foundations are additive modules, not a replacement for the game loop.
 
 This repository is **engine-only**. Game content, story, design documents, the
-editor, UI clients and local tooling are not part of this export.
+Compose editor, UI clients and local tooling are not part of this export. The
+native model-scene viewer/editor and the `oncraft.ui-document` overlay are
+included.
 
 ## Quick start
 
@@ -40,6 +42,12 @@ Vulkan/DX12-capable adapter.
 .\play-template.bat -SmokeTest
 .\play-net-render.bat
 .\play-net-render.bat -SmokeTest
+
+# Imported glTF/GLB scenes: clips, attachments, UI and the scene editor
+.\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb -Clip wave
+.\play-model.bat render-client-rs\fixtures\model-scene\scene.json -Ui render-client-rs\fixtures\ui\selection-panel.json
+.\play-model.bat render-client-rs\fixtures\model-scene\scene.json -Export build\ship.scene-edit.json
+.\play-model.bat render-client-rs\fixtures\model-scene\scene.json -Bake build\ship.ocpk
 ```
 
 `play-fps.bat` runs the Jolt first-person arena (WASD, mouse look, Space jump,
@@ -214,11 +222,39 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Anti-aliasing | FXAA and camera-only TAA with history, neighborhood clamp and reset rules |
 | Motion | Opt-in depth prepass and per-object PBR + skinned motion vectors feeding TAA |
 | Generic entities | Additive `RenderEntity` BOX/SPHERE/CAPSULE channel with ORBIT/CHASE camera for non-space scenes |
-| Imported models | `--model-scene <JSON|OCPK>` static glTF scene, plus `--model <id>=<path>` assets driven by the additive `RenderSnapshot.modelInstances` channel: one GPU upload per model, grouping by `modelId`, tint/emissive, per-instance transforms; no skinning, animation or LOD yet |
+| Imported models | `--model-scene <GLB|glTF|JSON|OCPK>` imported or cooked glTF scene with glTF alpha modes, `--material-overrides`, GPU-skinned clips (`--model-clip`, `[`/`]`), `--attach <bone>=<file>`, bounds-fit camera and a headless inspector; `--model <id>=<path>` assets driven by the additive `RenderSnapshot.modelInstances` channel: one GPU upload per model, grouping by `modelId`, tint/emissive, per-instance transforms; `oncraft.scene-edit` v2 editor with mouse picking, translate/rotate/scale gizmos, base SHA-256 and `--bake-scene`; no LOD or custom shaders |
 | World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
 | Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
 | Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers; one-shot or persistent `--session` protocol |
 | Debug UI | Opt-in egui inspector composited in the main wgpu window via a narrow overlay hook: FPS/GPU stats, snapshot/connection panels, file picker/hot reload; second-window fallback |
+
+### Native model-scene viewer and editor
+
+`oncraft-native --model-scene` opens imported glTF/GLB, cooked JSON or OCPK
+scenes without the Kotlin bridge:
+
+- GPU-skinned glTF clips with `--model-clip <name|N|none>`; `[`/`]` cycle
+  clips, Space pauses and R restarts. `--attach <bone>=<file>` parents an
+  imported model to a skeleton node and is repeatable.
+- `--material-overrides <file>` patches base colour, metallic, roughness,
+  emissive and alpha mode/cutoff by material or draw. glTF `OPAQUE`/`MASK`/
+  `BLEND` are supported; `KHR_materials_transmission` is approximated with
+  alpha blending (no refraction pass).
+- LMB selects a draw or named instance; `1`/`2`/`3` switch translate, rotate
+  and scale; axis/ring gizmos, arrow keys and PageUp/PageDown nudge (Shift x10,
+  Alt x0.1), `F` focuses and Home resets. RMB orbits, MMB pans, wheel zooms.
+- `--export-scene <file>` sets the Ctrl+S target; edits persist as
+  `oncraft.scene-edit` v2 with the base asset SHA-256. A stale base is rejected
+  unless `--ignore-scene-hash` is passed.
+- `--ui-document <file> [--ui-screen <id>]` renders a versioned
+  `oncraft.ui-document` v1 overlay with anchored windows, nested panels, lists,
+  buttons, tooltips and clickable PNGs.
+- `--bake-scene <out>` flattens edited draw matrices into geometry and writes a
+  standalone cooked `.json` bundle or `.ocpk` pack (atomic write, SHA-256 stats,
+  textures and animations preserved). Skinned/animated edits are rejected.
+
+See [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) and
+[docs/UI-DOCUMENT.md](docs/UI-DOCUMENT.md).
 
 ### Physics
 
@@ -259,8 +295,9 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   fixtures. Jackson stays out of `animation-core`.
 - Pure Kotlin/JVM; no wall clock, RNG, GPU or native dependencies. The renderer
   consumes an additive `RenderSkinnedEntity` channel in JSON v1 and binary v2
-  (two-bone `BAR`/`CAPSULE` procedural meshes). Morph targets, IK and blend trees
-  are follow-up work.
+  (two-bone `BAR`/`CAPSULE` procedural meshes). The native client also plays
+  imported glTF skins and clips with GPU skinning, per-instance transform/tint
+  and bone attachments. Morph targets, IK and blend trees are follow-up work.
 - See [`docs/ANIMATION.md`](docs/ANIMATION.md) for conventions and limits.
 
 ### Assets
@@ -286,12 +323,12 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   content-addressed texture blobs. `--ocpk` cooks the scene and textures into
   an OCPK v1 pack through `oncraft-render-pack`; `--ktx2` encodes textures with
   `basis-universal` (MIT/Apache) and the `ktx2` crate into BC7 KTX2.
-- `oncraft-native --model-scene` (Rust) - renders one static imported glTF/OCPK
-  scene: TRS node world matrices, conservative bounds framing, one-shot GPU
-  mesh/texture upload, directional-lit metallic/roughness shading in the shared
-  depth target, and a headless inspector for CI. Dynamic model instances,
-  skinning, animation sampling, LOD and the full material graph are follow-up
-  work.
+- `oncraft-native --model-scene` (Rust) - renders an imported glTF/GLB, cooked
+  JSON or OCPK scene: TRS node world matrices, conservative bounds framing,
+  one-shot GPU mesh/texture upload, directional-lit metallic/roughness shading
+  in the shared depth target, GPU-skinned clips with bone attachments, material
+  overrides and a headless inspector for CI. LOD and the full material graph
+  remain follow-up work.
 - `oncraft-render-pack` (Rust) - deterministic OCPK v1 writer: sorted ids,
   per-entry SHA-256, 64-byte alignment, atomic replace and `AssetStore`
   round-trip. It is independent of the reader implementation.
@@ -308,6 +345,15 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 - `ScenePrefab` v1 — typed parameters, bindings, single-root entities and
   deterministic instantiation with stable ids, parent remapping, transform
   composition and explicit-override precedence. Nested prefabs are rejected in v1.
+- `oncraft.scene-edit` v2 — versioned JSON overlay for the native imported-scene
+  editor: per-draw matrices, optional material overrides, base asset path and
+  SHA-256. v1 documents without a hash still load; a mismatched base is an error
+  unless `--ignore-scene-hash` is passed.
+- `--bake-scene` — flattens edited static draw matrices into pivot-relative
+  geometry (including shear/mirror with corrected winding) and writes a
+  standalone cooked JSON bundle with `textures/`, or an OCPK v1 pack, preserving
+  untouched nodes, materials, skins and animations. Skinned/animated edits and
+  nodes inside a skin joint chain are rejected.
 
 ### Render protocol
 
@@ -671,7 +717,8 @@ Rust client remain separate processes.
 - [docs/LUA-GAME-BRIDGE.md](docs/LUA-GAME-BRIDGE.md) - Lua to NetworkWorld bridge.
 - [docs/AUDIO-CODECS.md](docs/AUDIO-CODECS.md) - permissive codecs and optional LGPL isolation.
 - [docs/GLTF-IMPORT.md](docs/GLTF-IMPORT.md) - glTF/GLB import and meshopt LOD.
-- [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) - static imported model scenes.
+- [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) - imported scenes, clips, attachments, material overrides, the editor, scene-edit v2 and standalone bake.
+- [docs/UI-DOCUMENT.md](docs/UI-DOCUMENT.md) - versioned native UI overlay document.
 - [docs/GODOT-MIGRATION.md](docs/GODOT-MIGRATION.md), [docs/GODOT-COMPATIBILITY.md](docs/GODOT-COMPATIBILITY.md) - Godot porting guide and gaps.
 - [docs/GODOT-MIGRATION-TOOL.md](docs/GODOT-MIGRATION-TOOL.md) - one-command input migration.
 - [docs/AI-GODOT-MIGRATION-PROMPTS.md](docs/AI-GODOT-MIGRATION-PROMPTS.md) - agent prompts for the port.
@@ -695,6 +742,12 @@ Rust client remain separate processes.
 Active development. Schema v1 and save/replay v1 are the stable contracts.
 Schema v2 binary transport is opt-in; the JSON path remains the default. New
 engine capabilities are added as additive modules and versioned documents.
+
+The native client now plays imported glTF/GLB scenes with GPU skinning, clip
+switching, bone attachments, glTF alpha modes and material overrides. It also
+has mouse picking, a versioned `oncraft.ui-document` overlay, play-in-editor
+translate/rotate/scale, `oncraft.scene-edit` v2 with base hashing and a
+standalone `--bake-scene` cook step.
 
 The destruction/deformation subsystem now has a deterministic damage core and a
 Jolt breakable-parts bridge. Visual mesh deformation, welding and production car

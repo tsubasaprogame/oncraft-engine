@@ -46,12 +46,37 @@ pub struct SolidVertex {
 /// Размер вершины панели: 6 float = 24 байта.
 pub const SOLID_VERTEX_BYTES: usize = std::mem::size_of::<SolidVertex>();
 
+/// One textured UI quad. `texture` is the key supplied in [`OverlayImage`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlayImageQuad {
+    pub texture: String,
+    pub vertices: [OverlayVertex; 6],
+}
+
+/// RGBA8 image uploaded for UI-document image widgets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverlayImage {
+    pub key: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl OverlayImage {
+    /// Byte length expected by the GPU upload.
+    pub fn expected_len(&self) -> u64 {
+        u64::from(self.width) * u64::from(self.height) * 4
+    }
+}
+
 /// Готовый кадр оверлея.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverlayFrame {
     pub vertices: Vec<OverlayVertex>,
     /// Панели и полосы: рисуются до текста.
     pub solid: Vec<SolidVertex>,
+    /// Textured image quads, grouped by image key during preparation.
+    pub images: Vec<OverlayImageQuad>,
     /// Строки в порядке отрисовки — для тестов и диагностики.
     pub lines: Vec<String>,
     /// Символы, для которых в атласе не нашлось глифа.
@@ -65,18 +90,58 @@ pub struct OverlayFrame {
 /// Что произойдёт при клике по строке оверлея.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OverlayAction {
-    ChooseDialogue { choice_id: String },
-    AcceptActivity { activity_id: String },
-    TurnInActivity { activity_id: String },
-    BuyItem { template_id: String },
-    SellItem { instance_id: String },
+    ChooseDialogue {
+        choice_id: String,
+    },
+    AcceptActivity {
+        activity_id: String,
+    },
+    TurnInActivity {
+        activity_id: String,
+    },
+    BuyItem {
+        template_id: String,
+    },
+    SellItem {
+        instance_id: String,
+    },
     Refuel,
-    ContextItem { index: usize },
-    EnterFacility { facility_id: String },
+    ContextItem {
+        index: usize,
+    },
+    EnterFacility {
+        facility_id: String,
+    },
     Takeoff,
-    SelectSlot { slot_index: i32 },
-    SelectMarketRow { index: usize },
-    MarketQuantity { delta: i32 },
+    SelectSlot {
+        slot_index: i32,
+    },
+    SelectMarketRow {
+        index: usize,
+    },
+    MarketQuantity {
+        delta: i32,
+    },
+    /// A click landed on the selection panel background: consume it so it does
+    /// not fall through to 3D picking.
+    SelectionPanel,
+    /// Close the current 3D selection.
+    CloseSelection,
+    /// Generic UI-document action. The document owns the id/payload; the native
+    /// window routes known ids and logs the rest.
+    UiAction {
+        id: String,
+        payload: Option<String>,
+    },
+}
+
+/// Text and optional screen marker for the 3D selection panel.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SelectionView {
+    pub title: String,
+    pub lines: Vec<String>,
+    /// Screen-space rectangle `[x0, y0, x1, y1]` in pixels; y grows down.
+    pub marker: Option<[f32; 4]>,
 }
 
 /// Прямоугольник строки в пикселях: `[x0, y0, x1, y1]`, y растёт вниз.
@@ -100,6 +165,7 @@ impl OverlayFrame {
     pub fn append(&mut self, mut later: OverlayFrame) {
         self.vertices.append(&mut later.vertices);
         self.solid.append(&mut later.solid);
+        self.images.append(&mut later.images);
         self.lines.append(&mut later.lines);
         for glyph in later.missing_glyphs {
             if !self.missing_glyphs.contains(&glyph) {
@@ -153,6 +219,162 @@ const B8_WARN: [f32; 4] = [0.807, 0.188, 0.188, 1.0];
 const BAR_BG: [f32; 4] = [0.007, 0.016, 0.031, 0.95];
 /// Затемнение под текстовой колонкой станции: городской фон яркий.
 const SCRIM: [f32; 4] = [0.005, 0.010, 0.017, 0.55];
+
+/// Build the model-scene selection panel and its optional screen marker.
+///
+/// This layer is independent of [`PresentationModel`]: `--model-scene` has no
+/// game HUD, but a clicked imported draw still needs readable feedback and a
+/// close affordance that wins over 3D picking.
+pub fn build_selection_overlay(
+    view: &SelectionView,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+) -> OverlayFrame {
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let mut frame = OverlayFrame::default();
+    if let Some(marker) = view.marker {
+        push_selection_marker(&mut frame, width, height, marker);
+    }
+
+    let panel_width = (width - MARGIN * 2.0).clamp(180.0, 360.0);
+    let x0 = (width - MARGIN - panel_width).max(MARGIN);
+    let x1 = (x0 + panel_width).min(width - MARGIN);
+    let line_height = 20.0;
+    let title = if view.title.trim().is_empty() {
+        "Selection"
+    } else {
+        view.title.as_str()
+    };
+    let mut lines: Vec<String> = view
+        .lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .cloned()
+        .collect();
+    let max_lines = (((height - 2.0 * MARGIN - 110.0) / line_height).floor() as usize).max(1);
+    let dropped = lines.len().saturating_sub(max_lines);
+    lines.truncate(max_lines);
+    let panel_height = 54.0 + lines.len() as f32 * line_height + 48.0;
+    let y0 = MARGIN;
+    let y1 = (y0 + panel_height).min(height - MARGIN);
+    if y1 - y0 < 80.0 {
+        return frame;
+    }
+
+    push_panel(
+        &mut frame,
+        width,
+        height,
+        [x0, y0, x1, y1],
+        B8_PANEL,
+        B8_LINE,
+    );
+    let text_width = (x1 - x0 - 28.0).max(40.0);
+    draw_text_at(
+        &mut frame,
+        atlas,
+        &fit_text(atlas, title, text_width, 0.8),
+        x0 + 14.0,
+        y0 + 12.0,
+        0.8,
+        B8_INK,
+        width,
+        height,
+    );
+    for (index, line) in lines.iter().enumerate() {
+        draw_text_at(
+            &mut frame,
+            atlas,
+            &fit_text(atlas, line, text_width, 0.6),
+            x0 + 14.0,
+            y0 + 42.0 + index as f32 * line_height,
+            0.6,
+            B8_MUTED,
+            width,
+            height,
+        );
+    }
+    if dropped > 0 {
+        draw_text_at(
+            &mut frame,
+            atlas,
+            &format!("+{dropped} more"),
+            x0 + 14.0,
+            y0 + 42.0 + lines.len() as f32 * line_height,
+            0.55,
+            B8_MUTED,
+            width,
+            height,
+        );
+        frame.truncated = true;
+    }
+
+    let close = [x0 + 12.0, y1 - 30.0, x1 - 12.0, y1 - 8.0];
+    frame.regions.push(HitRegion {
+        rect: close,
+        action: OverlayAction::CloseSelection,
+    });
+    // Background region is added after the close row: `hit_test` keeps the
+    // first match, so the close row wins inside its rectangle.
+    frame.regions.push(HitRegion {
+        rect: [x0, y0, x1, y1],
+        action: OverlayAction::SelectionPanel,
+    });
+    draw_text_at(
+        &mut frame,
+        atlas,
+        "Close",
+        close[0] + 4.0,
+        close[1] + 3.0,
+        0.6,
+        B8_ACCENT_STRONG,
+        width,
+        height,
+    );
+    frame
+}
+
+fn push_selection_marker(frame: &mut OverlayFrame, width: f32, height: f32, marker: [f32; 4]) {
+    let [x0, y0, x1, y1] = marker;
+    let length = 14.0f32
+        .min((x1 - x0).abs() * 0.45)
+        .min((y1 - y0).abs() * 0.45);
+    if length <= 0.0 || !marker.iter().all(|value| value.is_finite()) {
+        return;
+    }
+    let thickness = 2.0;
+    for rect in [
+        [x0, y0, x0 + length, y0 + thickness],
+        [x0, y0, x0 + thickness, y0 + length],
+        [x1 - length, y0, x1, y0 + thickness],
+        [x1 - thickness, y0, x1, y0 + length],
+        [x0, y1 - thickness, x0 + length, y1],
+        [x0, y1 - length, x0 + thickness, y1],
+        [x1 - length, y1 - thickness, x1, y1],
+        [x1 - thickness, y1 - length, x1, y1],
+    ] {
+        push_rect(frame, width, height, rect, B8_ACCENT_STRONG);
+    }
+}
+
+fn fit_text(atlas: &GlyphAtlas, text: &str, max_width: f32, scale: f32) -> String {
+    if atlas.measure(text) * scale <= max_width {
+        return text.to_string();
+    }
+    let mut fitted = String::new();
+    for character in text.chars() {
+        let mut candidate = fitted.clone();
+        candidate.push(character);
+        candidate.push_str("..");
+        if atlas.measure(&candidate) * scale > max_width {
+            break;
+        }
+        fitted.push(character);
+    }
+    fitted.push_str("..");
+    fitted
+}
 
 /// Построить оверлей для кадра.
 pub fn build_overlay(
@@ -1757,6 +1979,59 @@ mod tests {
 
     fn atlas() -> GlyphAtlas {
         GlyphAtlas::embedded(text::DEFAULT_FONT_PX).expect("atlas")
+    }
+
+    #[test]
+    fn selection_panel_has_close_and_background_regions() {
+        let atlas = atlas();
+        let view = SelectionView {
+            title: "hero".to_string(),
+            lines: vec![
+                "mesh 0 · material 1".to_string(),
+                "clip wave 0.42s".to_string(),
+            ],
+            marker: Some([100.0, 120.0, 300.0, 260.0]),
+        };
+        let frame = build_selection_overlay(&view, [1280, 720], &atlas);
+        assert!(frame.lines.iter().any(|line| line == "hero"));
+        assert!(frame.lines.iter().any(|line| line == "mesh 0 · material 1"));
+        assert!(!frame.solid.is_empty(), "panel and marker are solid");
+        assert_eq!(2, frame.regions.len());
+        let close = frame
+            .regions
+            .iter()
+            .find(|region| region.action == OverlayAction::CloseSelection)
+            .expect("close region");
+        assert_eq!(
+            Some(&OverlayAction::CloseSelection),
+            hit_test(&frame, close.rect[0] + 1.0, close.rect[1] + 1.0)
+        );
+        let panel = frame
+            .regions
+            .iter()
+            .find(|region| region.action == OverlayAction::SelectionPanel)
+            .expect("panel region");
+        assert_eq!(
+            Some(&OverlayAction::SelectionPanel),
+            hit_test(&frame, panel.rect[0] + 2.0, panel.rect[1] + 2.0)
+        );
+        assert!(hit_test(&frame, 10.0, 700.0).is_none());
+    }
+
+    #[test]
+    fn selection_panel_truncates_long_lines() {
+        let atlas = atlas();
+        let view = SelectionView {
+            title: "a very long selection title that cannot fit".to_string(),
+            lines: vec!["x".repeat(200)],
+            marker: None,
+        };
+        let frame = build_selection_overlay(&view, [800, 600], &atlas);
+        assert!(frame.lines.iter().any(|line| line.ends_with("..")));
+        assert!(frame
+            .regions
+            .iter()
+            .any(|region| { region.action == OverlayAction::SelectionPanel }));
     }
 
     fn model(json: &str) -> PresentationModel {

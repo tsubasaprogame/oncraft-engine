@@ -1,0 +1,1365 @@
+//! Imported glTF skinning and animation runtime.
+//!
+//! The cook-time importer already writes skeletons, inverse bind matrices and
+//! animation samplers into the versioned `ImportedScene` JSON. This module is
+//! the missing runtime half for the native client: it converts those tables
+//! into validated [`SkinnedMesh`] values, evaluates clips deterministically on
+//! the CPU and produces one [`SkinnedFrame`] for the existing GPU skinning
+//! renderer.
+//!
+//! ## Scope
+//!
+//! * Linear, step and cubic-spline translation/rotation/scale channels.
+//! * Linear blend skinning with up to four influences and 128 joints per skin,
+//!   matching the renderer's limits.
+//! * Bind-pose rendering when a scene has a skin but no clips.
+//! * Material factors (base colour, metallic, roughness, emissive, alpha-test
+//!   cutoff). Imported base-colour textures are used by the static model path;
+//!   the skinned path currently stays on factors only.
+//!
+//! Everything here is clock-free: callers pass the clip time. The same clip,
+//! time and scene produce bit-identical palettes on every run.
+
+use std::collections::BTreeMap;
+
+use glam::{Mat4, Quat, Vec3};
+use oncraft_render_import::schema::{
+    AlphaMode, AnimationOutput, AnimationPath, ImportedAnimationSampler, ImportedMaterial,
+    ImportedScene, Interpolation,
+};
+use oncraft_wgpu_renderer::{
+    DirectionalLight, Material, SkinnedDraw, SkinnedFrame, SkinnedMesh, SkinnedMeshHandle,
+    SkinnedVertex, MAX_SKIN_JOINTS,
+};
+
+/// Runtime animation data extracted from an imported scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelAnimation {
+    nodes: Vec<AnimationNode>,
+    skins: Vec<AnimationSkin>,
+    meshes: Vec<SkinnedMesh>,
+    draws: Vec<AnimationDraw>,
+    clips: Vec<AnimationClip>,
+    /// Parent-before-child evaluation order, independent of source indices.
+    order: Vec<usize>,
+}
+
+/// One public clip description for CLI/HUD diagnostics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnimationClip {
+    pub name: String,
+    pub duration: f32,
+    samplers: Vec<ImportedAnimationSampler>,
+    channels: Vec<AnimationChannel>,
+}
+
+/// Playback state owned by the native window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnimationPlayback {
+    pub clip: Option<usize>,
+    pub time: f32,
+    pub speed: f32,
+    pub paused: bool,
+    pub looping: bool,
+}
+
+impl Default for AnimationPlayback {
+    fn default() -> Self {
+        Self {
+            clip: None,
+            time: 0.0,
+            speed: 1.0,
+            paused: false,
+            looping: true,
+        }
+    }
+}
+
+impl AnimationPlayback {
+    /// Select a startup clip. `None` chooses the first clip; `none` or
+    /// `bind-pose` starts on the bind pose. A selector may be a clip name or a
+    /// 0-based index.
+    pub fn new(animation: &ModelAnimation, clip_name: Option<&str>) -> Result<Self, String> {
+        let clip = match clip_name {
+            Some("none") | Some("bind-pose") => None,
+            Some(name) => Some(
+                animation
+                    .resolve_clip(name)
+                    .ok_or_else(|| format!("animation clip '{name}' is not present"))?,
+            ),
+            None if animation.clips.is_empty() => None,
+            None => Some(0),
+        };
+        Ok(Self {
+            clip,
+            ..Self::default()
+        })
+    }
+
+    /// Advance by `dt` seconds. A non-looping clip clamps at its end.
+    pub fn advance(&mut self, dt: f32, animation: &ModelAnimation) {
+        if self.paused {
+            return;
+        }
+        let Some(index) = self.clip else {
+            return;
+        };
+        let Some(clip) = animation.clips.get(index) else {
+            return;
+        };
+        if !dt.is_finite() || dt <= 0.0 || !self.speed.is_finite() || self.speed <= 0.0 {
+            return;
+        }
+        self.time += dt * self.speed;
+        if !self.time.is_finite() {
+            self.time = 0.0;
+        }
+        if clip.duration > 0.0 {
+            if self.looping {
+                self.time = self.time.rem_euclid(clip.duration);
+            } else {
+                self.time = self.time.clamp(0.0, clip.duration);
+            }
+        }
+    }
+
+    /// Cycle to the next clip and restart at time zero.
+    pub fn next_clip(&mut self, animation: &ModelAnimation) {
+        if animation.clips.is_empty() {
+            return;
+        }
+        let next = match self.clip {
+            Some(index) => (index + 1) % animation.clips.len(),
+            None => 0,
+        };
+        self.clip = Some(next);
+        self.time = 0.0;
+    }
+
+    /// Cycle to the previous clip and restart at time zero.
+    pub fn previous_clip(&mut self, animation: &ModelAnimation) {
+        if animation.clips.is_empty() {
+            return;
+        }
+        let previous = match self.clip {
+            Some(0) | None => animation.clips.len() - 1,
+            Some(index) => index - 1,
+        };
+        self.clip = Some(previous);
+        self.time = 0.0;
+    }
+
+    pub fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+    }
+}
+
+/// One animated instance of a skinned model in a frame.
+///
+/// Snapshot `modelInstances` give every instance its own world transform and
+/// tint; the palette is shared because all instances play the same clip at the
+/// same time. `model` is already in the frame's render space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnimationInstance {
+    pub model: Mat4,
+    /// Linear RGBA multiplier applied to every draw's base colour.
+    pub tint: [f32; 4],
+    /// Linear RGB added to every draw's emissive.
+    pub emissive: [f32; 3],
+}
+
+impl AnimationInstance {
+    pub fn new(model: Mat4) -> Self {
+        Self {
+            model,
+            tint: [1.0; 4],
+            emissive: [0.0; 3],
+        }
+    }
+}
+
+/// Error while converting imported skin/animation data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnimationLoadError {
+    Invalid(String),
+    Unsupported(String),
+}
+
+impl std::fmt::Display for AnimationLoadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(detail) => write!(formatter, "{detail}"),
+            Self::Unsupported(detail) => write!(formatter, "{detail}"),
+        }
+    }
+}
+
+impl std::error::Error for AnimationLoadError {}
+
+#[derive(Debug, Clone, PartialEq)]
+struct AnimationNode {
+    name: Option<String>,
+    parent: Option<usize>,
+    translation: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct AnimationSkin {
+    joints: Vec<usize>,
+    inverse_bind: Vec<Mat4>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct AnimationDraw {
+    mesh: usize,
+    skin: usize,
+    material: Material,
+    id: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct AnimationChannel {
+    target: usize,
+    path: AnimationPath,
+    sampler: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sampled {
+    Translation(Vec3),
+    Rotation(Quat),
+    Scale(Vec3),
+}
+
+impl ModelAnimation {
+    /// Convert every skinned node and clip from an imported scene.
+    ///
+    /// Returns `None` when the scene has no node with a skin. A malformed
+    /// skin, missing JOINTS_0/WEIGHTS_0 or an unsupported sampler is reported
+    /// instead of silently drawing a broken mesh.
+    pub fn from_imported(scene: &ImportedScene) -> Result<Option<Self>, AnimationLoadError> {
+        let nodes_by_index: BTreeMap<u32, usize> = scene
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(slot, node)| (node.index, slot))
+            .collect();
+        if nodes_by_index.len() != scene.nodes.len() {
+            return Err(AnimationLoadError::Invalid(
+                "duplicate node index in imported scene".to_string(),
+            ));
+        }
+        let skins_by_index: BTreeMap<u32, usize> = scene
+            .skins
+            .iter()
+            .enumerate()
+            .map(|(slot, skin)| (skin.index, slot))
+            .collect();
+        if skins_by_index.len() != scene.skins.len() {
+            return Err(AnimationLoadError::Invalid(
+                "duplicate skin index in imported scene".to_string(),
+            ));
+        }
+
+        if !scene
+            .nodes
+            .iter()
+            .any(|node| node.skin.is_some() && node.mesh.is_some())
+        {
+            return Ok(None);
+        }
+
+        let mut nodes = Vec::with_capacity(scene.nodes.len());
+        for node in &scene.nodes {
+            let tx = Vec3::from_array(node.translation);
+            let rotation = Quat::from_array(node.rotation);
+            let scale = Vec3::from_array(node.scale);
+            if !tx.is_finite() || !rotation.is_finite() || !scale.is_finite() {
+                return Err(AnimationLoadError::Invalid(format!(
+                    "node {} has a non-finite bind transform",
+                    node.index
+                )));
+            }
+            let parent = match node.parent {
+                Some(parent) => Some(*nodes_by_index.get(&parent).ok_or_else(|| {
+                    AnimationLoadError::Invalid(format!(
+                        "node {} references missing parent {parent}",
+                        node.index
+                    ))
+                })?),
+                None => None,
+            };
+            let rotation = if rotation.length_squared() > 1e-12 {
+                rotation.normalize()
+            } else {
+                Quat::IDENTITY
+            };
+            nodes.push(AnimationNode {
+                name: node.name.clone(),
+                parent,
+                translation: tx,
+                rotation,
+                scale,
+            });
+        }
+        let order = evaluation_order(&nodes)?;
+
+        let mut skins = Vec::with_capacity(scene.skins.len());
+        for skin in &scene.skins {
+            let joints: Vec<usize> = skin
+                .joints
+                .iter()
+                .map(|joint| {
+                    nodes_by_index.get(joint).copied().ok_or_else(|| {
+                        AnimationLoadError::Invalid(format!(
+                            "skin {} references missing joint node {joint}",
+                            skin.index
+                        ))
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            if joints.is_empty() {
+                return Err(AnimationLoadError::Invalid(format!(
+                    "skin {} has no joints",
+                    skin.index
+                )));
+            }
+            if joints.len() > MAX_SKIN_JOINTS {
+                return Err(AnimationLoadError::Unsupported(format!(
+                    "skin {} has {} joints, max {MAX_SKIN_JOINTS}",
+                    skin.index,
+                    joints.len()
+                )));
+            }
+            let inverse_bind = match &skin.inverse_bind_matrices {
+                Some(matrices) => {
+                    if matrices.len() != joints.len() {
+                        return Err(AnimationLoadError::Invalid(format!(
+                            "skin {} has {} inverse bind matrices for {} joints",
+                            skin.index,
+                            matrices.len(),
+                            joints.len()
+                        )));
+                    }
+                    matrices
+                        .iter()
+                        .map(|matrix| {
+                            if !matrix.iter().all(|value| value.is_finite()) {
+                                return Err(AnimationLoadError::Invalid(format!(
+                                    "skin {} has a non-finite inverse bind matrix",
+                                    skin.index
+                                )));
+                            }
+                            Ok(Mat4::from_cols_array(matrix))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?
+                }
+                None => vec![Mat4::IDENTITY; joints.len()],
+            };
+            skins.push(AnimationSkin {
+                joints,
+                inverse_bind,
+            });
+        }
+
+        let mut meshes = Vec::new();
+        let mut draws = Vec::new();
+        let mut mesh_slots: BTreeMap<(u32, u32, usize), usize> = BTreeMap::new();
+        for node in &scene.nodes {
+            let (Some(mesh_index), Some(skin_index)) = (node.mesh, node.skin) else {
+                continue;
+            };
+            let skin_slot = *skins_by_index.get(&skin_index).ok_or_else(|| {
+                AnimationLoadError::Invalid(format!(
+                    "node {} references missing skin {skin_index}",
+                    node.index
+                ))
+            })?;
+            let mesh = scene
+                .meshes
+                .iter()
+                .find(|mesh| mesh.index == mesh_index)
+                .ok_or_else(|| {
+                    AnimationLoadError::Invalid(format!(
+                        "node {} references missing mesh {mesh_index}",
+                        node.index
+                    ))
+                })?;
+            for primitive in &mesh.primitives {
+                let key = (mesh_index, primitive.index, skin_slot);
+                let mesh_slot = match mesh_slots.get(&key) {
+                    Some(slot) => *slot,
+                    None => {
+                        let converted = convert_skinned_primitive(
+                            primitive,
+                            skin_slot,
+                            skins[skin_slot].joints.len() as u32,
+                        )?;
+                        let slot = meshes.len();
+                        meshes.push(converted);
+                        mesh_slots.insert(key, slot);
+                        slot
+                    }
+                };
+                let material = match primitive.material {
+                    Some(index) => scene
+                        .materials
+                        .iter()
+                        .find(|material| material.index == index)
+                        .map(material_from_imported)
+                        .ok_or_else(|| {
+                            AnimationLoadError::Invalid(format!(
+                                "mesh {mesh_index} primitive {} references missing material {index}",
+                                primitive.index
+                            ))
+                        })?,
+                    None => Material::default(),
+                };
+                let node_name = node
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("node-{}", node.index));
+                draws.push(AnimationDraw {
+                    mesh: mesh_slot,
+                    skin: skin_slot,
+                    material,
+                    id: format!("{node_name}-{}", primitive.index),
+                });
+            }
+        }
+        if draws.is_empty() {
+            return Ok(None);
+        }
+
+        let mut clips = Vec::with_capacity(scene.animations.len());
+        for animation in &scene.animations {
+            let mut duration = 0.0f32;
+            for sampler in &animation.samplers {
+                if sampler.input.is_empty() {
+                    return Err(AnimationLoadError::Invalid(format!(
+                        "animation {} sampler {} has no input times",
+                        animation.index, sampler.index
+                    )));
+                }
+                if !sampler.input.iter().all(|value| value.is_finite()) {
+                    return Err(AnimationLoadError::Invalid(format!(
+                        "animation {} sampler {} has a non-finite time",
+                        animation.index, sampler.index
+                    )));
+                }
+                if !sampler.input.windows(2).all(|pair| pair[0] < pair[1]) {
+                    return Err(AnimationLoadError::Invalid(format!(
+                        "animation {} sampler {} input times are not strictly increasing",
+                        animation.index, sampler.index
+                    )));
+                }
+                duration = duration.max(*sampler.input.last().expect("input is non-empty"));
+            }
+            let mut channels = Vec::with_capacity(animation.channels.len());
+            for channel in &animation.channels {
+                let sampler = animation
+                    .samplers
+                    .get(channel.sampler as usize)
+                    .ok_or_else(|| {
+                        AnimationLoadError::Invalid(format!(
+                            "animation {} channel {} references missing sampler {}",
+                            animation.index, channel.index, channel.sampler
+                        ))
+                    })?;
+                let target = *nodes_by_index.get(&channel.target_node).ok_or_else(|| {
+                    AnimationLoadError::Invalid(format!(
+                        "animation {} channel {} targets missing node {}",
+                        animation.index, channel.index, channel.target_node
+                    ))
+                })?;
+                if channel.path == AnimationPath::Weights {
+                    // Morph targets are not part of the runtime yet; the clip
+                    // and its duration are still retained for the other
+                    // channels.
+                    continue;
+                }
+                validate_channel(&channel.path, sampler, animation.index, channel.index)?;
+                channels.push(AnimationChannel {
+                    target,
+                    path: channel.path,
+                    sampler: channel.sampler as usize,
+                });
+            }
+            let name = animation
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("clip-{}", animation.index));
+            clips.push(AnimationClip {
+                name,
+                duration,
+                samplers: animation.samplers.clone(),
+                channels,
+            });
+        }
+
+        Ok(Some(Self {
+            nodes,
+            skins,
+            meshes,
+            draws,
+            clips,
+            order,
+        }))
+    }
+
+    pub fn clips(&self) -> &[AnimationClip] {
+        &self.clips
+    }
+
+    pub fn clip_index(&self, name: &str) -> Option<usize> {
+        self.clips.iter().position(|clip| clip.name == name)
+    }
+
+    /// Resolve a CLI clip selector: an exact name wins, otherwise an all-digit
+    /// value is a 0-based index. `none`/`bind-pose` are handled by
+    /// [`AnimationPlayback::new`].
+    pub fn resolve_clip(&self, selector: &str) -> Option<usize> {
+        if let Some(index) = self.clip_index(selector) {
+            return Some(index);
+        }
+        selector
+            .parse::<usize>()
+            .ok()
+            .filter(|index| *index < self.clips.len())
+    }
+
+    pub fn has_skins(&self) -> bool {
+        !self.draws.is_empty()
+    }
+
+    pub fn draw_count(&self) -> usize {
+        self.draws.len()
+    }
+
+    pub fn mesh_count(&self) -> usize {
+        self.meshes.len()
+    }
+
+    pub fn vertex_count(&self) -> u64 {
+        self.meshes
+            .iter()
+            .map(|mesh| mesh.vertices.len() as u64)
+            .sum()
+    }
+
+    pub fn triangle_count(&self) -> u64 {
+        self.meshes
+            .iter()
+            .map(|mesh| mesh.triangle_count() as u64)
+            .sum()
+    }
+
+    /// Build one GPU skinning frame for the requested clip and time.
+    ///
+    /// `clip == None` renders the bind pose. An out-of-range clip index is
+    /// treated as the bind pose, so a stale selection cannot panic a frame.
+    /// The model matrix is identity because imported scene geometry already
+    /// lives in scene/world space.
+    pub fn frame(&self, clip: Option<usize>, time: f32, looping: bool) -> SkinnedFrame {
+        self.frame_with_model(clip, time, looping, Mat4::IDENTITY)
+    }
+
+    /// Build a skinning frame with an explicit scene-to-camera model matrix.
+    ///
+    /// Callers using a camera-relative view pass
+    /// `CameraFrame::render_model(self, ...)` here; world-space callers keep
+    /// [`Self::frame`].
+    pub fn frame_with_model(
+        &self,
+        clip: Option<usize>,
+        time: f32,
+        looping: bool,
+        model: Mat4,
+    ) -> SkinnedFrame {
+        self.frame_for_instances(clip, time, looping, &[AnimationInstance::new(model)])
+    }
+
+    /// Build one skinning frame for many instances of this model.
+    ///
+    /// Meshes are cloned once and shared by every instance; each instance gets
+    /// its own draw per source draw with a composed model matrix and tinted
+    /// material. Ids stay unique per instance for the motion-vector history.
+    pub fn frame_for_instances(
+        &self,
+        clip: Option<usize>,
+        time: f32,
+        looping: bool,
+        instances: &[AnimationInstance],
+    ) -> SkinnedFrame {
+        let world = self.world_pose(clip, time, looping);
+        let palettes: Vec<Vec<Mat4>> = self
+            .skins
+            .iter()
+            .map(|skin| {
+                skin.joints
+                    .iter()
+                    .zip(&skin.inverse_bind)
+                    .map(|(joint, inverse_bind)| world[*joint] * *inverse_bind)
+                    .collect()
+            })
+            .collect();
+        let mut draws = Vec::with_capacity(self.draws.len().saturating_mul(instances.len()));
+        for (instance_index, instance) in instances.iter().enumerate() {
+            for draw in &self.draws {
+                let mut material = draw.material;
+                material.base_color = [
+                    draw.material.base_color[0] * instance.tint[0],
+                    draw.material.base_color[1] * instance.tint[1],
+                    draw.material.base_color[2] * instance.tint[2],
+                    draw.material.base_color[3] * instance.tint[3],
+                ];
+                material.emissive = [
+                    draw.material.emissive[0].max(0.0) + instance.emissive[0].max(0.0),
+                    draw.material.emissive[1].max(0.0) + instance.emissive[1].max(0.0),
+                    draw.material.emissive[2].max(0.0) + instance.emissive[2].max(0.0),
+                ];
+                draws.push(SkinnedDraw::new(
+                    format!("{}#{instance_index}", draw.id),
+                    SkinnedMeshHandle::new(draw.mesh as u32),
+                    instance.model,
+                    material,
+                    palettes[draw.skin].clone(),
+                ));
+            }
+        }
+        SkinnedFrame::with_content(DirectionalLight::default(), self.meshes.clone(), draws)
+    }
+
+    /// World matrix of a named node at a clip time. This is the attachment point
+    /// for equipment/effects; the name comes from the source glTF node.
+    pub fn node_world(
+        &self,
+        clip: Option<usize>,
+        time: f32,
+        looping: bool,
+        name: &str,
+    ) -> Option<Mat4> {
+        let slot = self.node_index(name)?;
+        Some(self.world_pose(clip, time, looping)[slot])
+    }
+
+    /// Internal node slot for a source node name. Slots index the arrays
+    /// returned by [`Self::world_matrices`].
+    pub fn node_index(&self, name: &str) -> Option<usize> {
+        self.nodes
+            .iter()
+            .position(|node| node.name.as_deref() == Some(name))
+    }
+
+    /// Source names for every node slot, in slot order. Unnamed nodes appear
+    /// as `None`.
+    pub fn node_names(&self) -> impl Iterator<Item = Option<&str>> {
+        self.nodes.iter().map(|node| node.name.as_deref())
+    }
+
+    /// Parent-before-child world matrices for the requested clip. Index with
+    /// [`Self::node_index`]. Callers that place several attachments in one
+    /// frame should evaluate this once and reuse it.
+    pub fn world_matrices(&self, clip: Option<usize>, time: f32, looping: bool) -> Vec<Mat4> {
+        self.world_pose(clip, time, looping)
+    }
+
+    /// Conservative world-space bounds of the bind pose.
+    pub fn bind_pose_bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        let frame = self.frame(None, 0.0, false);
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for draw in &frame.draws {
+            let mesh = &frame.meshes[draw.mesh.index() as usize];
+            for vertex in &mesh.vertices {
+                let position = Vec3::from_array(vertex.position);
+                let mut skinned = Vec3::ZERO;
+                for (index, weight) in vertex.joint_indices.iter().zip(vertex.weights) {
+                    if weight > 0.0 {
+                        let point = draw.bone_palette[*index as usize].transform_point3(position);
+                        skinned += point * weight;
+                    }
+                }
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(skinned[axis]);
+                    max[axis] = max[axis].max(skinned[axis]);
+                }
+            }
+        }
+        if min.iter().all(|value| value.is_finite()) {
+            Some((min, max))
+        } else {
+            None
+        }
+    }
+
+    fn world_pose(&self, clip: Option<usize>, time: f32, looping: bool) -> Vec<Mat4> {
+        // Keep translation/rotation/scale separate while channels are applied.
+        // Decomposing a matrix after every rotation channel would lose scale
+        // signs and make the result dependent on channel order.
+        let mut local: Vec<(Vec3, Quat, Vec3)> = self
+            .nodes
+            .iter()
+            .map(|node| (node.translation, node.rotation, node.scale))
+            .collect();
+        if let Some(clip) = clip.and_then(|index| self.clips.get(index)) {
+            let sample_time = clip.sample_time(time, looping);
+            for channel in &clip.channels {
+                let Some(sampled) = sample_sampler(&clip.samplers[channel.sampler], sample_time)
+                else {
+                    continue;
+                };
+                match (channel.path, sampled) {
+                    (AnimationPath::Translation, Sampled::Translation(value)) => {
+                        local[channel.target].0 = value;
+                    }
+                    (AnimationPath::Rotation, Sampled::Rotation(value)) => {
+                        local[channel.target].1 = value;
+                    }
+                    (AnimationPath::Scale, Sampled::Scale(value)) => {
+                        local[channel.target].2 = value;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut world = vec![Mat4::IDENTITY; self.nodes.len()];
+        for slot in &self.order {
+            let (translation, rotation, scale) = local[*slot];
+            let local = Mat4::from_scale_rotation_translation(scale, rotation, translation);
+            world[*slot] = match self.nodes[*slot].parent {
+                Some(parent) => world[parent] * local,
+                None => local,
+            };
+        }
+        world
+    }
+}
+
+impl AnimationClip {
+    fn sample_time(&self, time: f32, looping: bool) -> f32 {
+        if !time.is_finite() {
+            return 0.0;
+        }
+        if self.duration <= 0.0 {
+            return 0.0;
+        }
+        if looping {
+            time.rem_euclid(self.duration)
+        } else {
+            time.clamp(0.0, self.duration)
+        }
+    }
+}
+
+fn evaluation_order(nodes: &[AnimationNode]) -> Result<Vec<usize>, AnimationLoadError> {
+    fn visit(
+        slot: usize,
+        nodes: &[AnimationNode],
+        state: &mut [u8],
+        order: &mut Vec<usize>,
+    ) -> Result<(), AnimationLoadError> {
+        match state[slot] {
+            2 => return Ok(()),
+            1 => {
+                return Err(AnimationLoadError::Invalid(
+                    "node parent graph contains a cycle".to_string(),
+                ));
+            }
+            _ => {}
+        }
+        state[slot] = 1;
+        if let Some(parent) = nodes[slot].parent {
+            visit(parent, nodes, state, order)?;
+        }
+        state[slot] = 2;
+        order.push(slot);
+        Ok(())
+    }
+
+    let mut state = vec![0u8; nodes.len()];
+    let mut order = Vec::with_capacity(nodes.len());
+    for slot in 0..nodes.len() {
+        visit(slot, nodes, &mut state, &mut order)?;
+    }
+    Ok(order)
+}
+
+fn material_from_imported(material: &ImportedMaterial) -> Material {
+    let emissive_strength = material.emissive_strength.unwrap_or(1.0);
+    let mut result = Material::new(
+        material.base_color_factor,
+        material.metallic_factor.clamp(0.0, 1.0),
+        material.roughness_factor.clamp(0.04, 1.0),
+        [
+            material.emissive_factor[0].max(0.0) * emissive_strength,
+            material.emissive_factor[1].max(0.0) * emissive_strength,
+            material.emissive_factor[2].max(0.0) * emissive_strength,
+        ],
+    );
+    if material.alpha_mode == AlphaMode::Mask {
+        result.alpha_cutoff = material.alpha_cutoff.unwrap_or(0.5).clamp(0.0, 1.0);
+    }
+    result
+}
+
+fn convert_skinned_primitive(
+    primitive: &oncraft_render_import::schema::ImportedPrimitive,
+    skin: usize,
+    joint_count: u32,
+) -> Result<SkinnedMesh, AnimationLoadError> {
+    let geometry = &primitive.geometry;
+    if geometry.positions.is_empty() {
+        return Err(AnimationLoadError::Invalid(format!(
+            "primitive {} has no positions",
+            primitive.index
+        )));
+    }
+    if geometry.indices.is_empty() || !geometry.indices.len().is_multiple_of(3) {
+        return Err(AnimationLoadError::Invalid(format!(
+            "primitive {} has {} indices (must be a non-zero multiple of 3)",
+            primitive.index,
+            geometry.indices.len()
+        )));
+    }
+    for (offset, index) in geometry.indices.iter().enumerate() {
+        if *index as usize >= geometry.positions.len() {
+            return Err(AnimationLoadError::Invalid(format!(
+                "primitive {} index {offset} = {index} is outside {} vertices",
+                primitive.index,
+                geometry.positions.len()
+            )));
+        }
+    }
+    let (Some(joints), Some(weights)) = (&geometry.joints, &geometry.weights) else {
+        return Err(AnimationLoadError::Invalid(format!(
+            "skinned primitive {} has no JOINTS_0/WEIGHTS_0",
+            primitive.index
+        )));
+    };
+    if joints.len() != geometry.positions.len() || weights.len() != geometry.positions.len() {
+        return Err(AnimationLoadError::Invalid(format!(
+            "skinned primitive {} has {} positions, {} joints and {} weights",
+            primitive.index,
+            geometry.positions.len(),
+            joints.len(),
+            weights.len()
+        )));
+    }
+    let uv = geometry.uv_sets.first();
+    if let Some(uv) = uv {
+        if uv.len() != geometry.positions.len() {
+            return Err(AnimationLoadError::Invalid(format!(
+                "primitive {} has {} positions but {} UVs",
+                primitive.index,
+                geometry.positions.len(),
+                uv.len()
+            )));
+        }
+    }
+    let mut normals: Vec<[f32; 3]> = match &geometry.normals {
+        Some(normals) => {
+            if normals.len() != geometry.positions.len() {
+                return Err(AnimationLoadError::Invalid(format!(
+                    "primitive {} has {} positions but {} normals",
+                    primitive.index,
+                    geometry.positions.len(),
+                    normals.len()
+                )));
+            }
+            normals.clone()
+        }
+        None => accumulate_normals(&geometry.positions, &geometry.indices),
+    };
+    for normal in &mut normals {
+        if !normal.iter().all(|value| value.is_finite()) {
+            *normal = [0.0, 1.0, 0.0];
+        }
+    }
+
+    let mut vertices = Vec::with_capacity(geometry.positions.len());
+    for (index, position) in geometry.positions.iter().enumerate() {
+        let mut indices = [0u32; 4];
+        for (target, joint) in indices.iter_mut().zip(joints[index]) {
+            if u32::from(joint) >= joint_count {
+                return Err(AnimationLoadError::Invalid(format!(
+                    "primitive {} vertex {index} joint {joint} is outside {joint_count} skin joints",
+                    primitive.index
+                )));
+            }
+            *target = u32::from(joint);
+        }
+        let mut values = weights[index];
+        let sum: f32 = values.iter().sum();
+        if !sum.is_finite() || sum <= 1.0e-6 {
+            values = [1.0, 0.0, 0.0, 0.0];
+        } else if (sum - 1.0).abs() > 1.0e-6 {
+            for value in &mut values {
+                *value /= sum;
+            }
+        }
+        vertices.push(SkinnedVertex::new(
+            *position,
+            normals[index],
+            uv.map_or([0.0, 0.0], |uv| uv[index]),
+            indices,
+            values,
+        ));
+    }
+    SkinnedMesh::new(vertices, geometry.indices.clone(), joint_count).map_err(|error| {
+        AnimationLoadError::Invalid(format!(
+            "skinned primitive {} (skin {skin}): {error}",
+            primitive.index
+        ))
+    })
+}
+
+fn accumulate_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
+    let mut sums = vec![Vec3::ZERO; positions.len()];
+    for triangle in indices.as_chunks::<3>().0 {
+        let a = Vec3::from_array(positions[triangle[0] as usize]);
+        let b = Vec3::from_array(positions[triangle[1] as usize]);
+        let c = Vec3::from_array(positions[triangle[2] as usize]);
+        let normal = (b - a).cross(c - a);
+        for index in triangle {
+            sums[*index as usize] += normal;
+        }
+    }
+    sums.into_iter()
+        .map(|sum| {
+            let normal = sum.normalize_or_zero();
+            if normal == Vec3::ZERO {
+                [0.0, 1.0, 0.0]
+            } else {
+                normal.to_array()
+            }
+        })
+        .collect()
+}
+
+fn validate_channel(
+    path: &AnimationPath,
+    sampler: &ImportedAnimationSampler,
+    animation: u32,
+    channel: u32,
+) -> Result<(), AnimationLoadError> {
+    let key_count = sampler.input.len();
+    let values = match (path, &sampler.output) {
+        (AnimationPath::Translation, AnimationOutput::Translations(values))
+        | (AnimationPath::Scale, AnimationOutput::Scales(values)) => values.len(),
+        (AnimationPath::Rotation, AnimationOutput::Rotations(values)) => values.len(),
+        (path, _) => {
+            return Err(AnimationLoadError::Unsupported(format!(
+                "animation {animation} channel {channel} path {path:?} does not match its sampler output"
+            )));
+        }
+    };
+    let expected = if sampler.interpolation == Interpolation::CubicSpline {
+        key_count * 3
+    } else {
+        key_count
+    };
+    if values != expected {
+        return Err(AnimationLoadError::Invalid(format!(
+            "animation {animation} channel {channel} has {key_count} keys and {values} values, expected {expected}"
+        )));
+    }
+    Ok(())
+}
+
+fn sample_sampler(sampler: &ImportedAnimationSampler, time: f32) -> Option<Sampled> {
+    match &sampler.output {
+        AnimationOutput::Translations(values) => {
+            sample_vec3(&sampler.input, values, sampler.interpolation, time)
+                .map(Sampled::Translation)
+        }
+        AnimationOutput::Scales(values) => {
+            sample_vec3(&sampler.input, values, sampler.interpolation, time).map(Sampled::Scale)
+        }
+        AnimationOutput::Rotations(values) => {
+            sample_quat(&sampler.input, values, sampler.interpolation, time).map(Sampled::Rotation)
+        }
+        AnimationOutput::MorphTargetWeights(_) => None,
+    }
+}
+
+fn key_segment(input: &[f32], time: f32) -> (usize, f32) {
+    if input.len() == 1 || time <= input[0] {
+        return (0, 0.0);
+    }
+    let last = input.len() - 1;
+    if time >= input[last] {
+        return (last, 0.0);
+    }
+    let next = input.partition_point(|value| *value <= time).min(last);
+    let index = next.saturating_sub(1);
+    let span = input[index + 1] - input[index];
+    let alpha = if span > 0.0 {
+        (time - input[index]) / span
+    } else {
+        0.0
+    };
+    (index, alpha)
+}
+
+fn sample_vec3(
+    input: &[f32],
+    values: &[[f32; 3]],
+    interpolation: Interpolation,
+    time: f32,
+) -> Option<Vec3> {
+    let cubic = interpolation == Interpolation::CubicSpline;
+    let key_count = if cubic {
+        values.len() / 3
+    } else {
+        values.len()
+    };
+    if key_count == 0 || input.len() != key_count {
+        return None;
+    }
+    let value = |index: usize| {
+        Vec3::from_array(if cubic {
+            values[index * 3 + 1]
+        } else {
+            values[index]
+        })
+    };
+    let (index, alpha) = key_segment(input, time);
+    if index + 1 >= key_count || interpolation == Interpolation::Step {
+        return Some(value(index));
+    }
+    if !cubic {
+        return Some(value(index).lerp(value(index + 1), alpha));
+    }
+    let span = input[index + 1] - input[index];
+    let out_tangent = Vec3::from_array(values[index * 3 + 2]);
+    let in_tangent = Vec3::from_array(values[(index + 1) * 3]);
+    Some(cubic_hermite(
+        value(index),
+        out_tangent,
+        value(index + 1),
+        in_tangent,
+        span,
+        alpha,
+    ))
+}
+
+fn sample_quat(
+    input: &[f32],
+    values: &[[f32; 4]],
+    interpolation: Interpolation,
+    time: f32,
+) -> Option<Quat> {
+    let cubic = interpolation == Interpolation::CubicSpline;
+    let key_count = if cubic {
+        values.len() / 3
+    } else {
+        values.len()
+    };
+    if key_count == 0 || input.len() != key_count {
+        return None;
+    }
+    let value = |index: usize| {
+        let array = if cubic {
+            values[index * 3 + 1]
+        } else {
+            values[index]
+        };
+        let quat = Quat::from_array(array);
+        if quat.length_squared() > 1e-12 {
+            quat.normalize()
+        } else {
+            Quat::IDENTITY
+        }
+    };
+    let (index, alpha) = key_segment(input, time);
+    if index + 1 >= key_count || interpolation == Interpolation::Step {
+        return Some(value(index));
+    }
+    if !cubic {
+        return Some(value(index).slerp(value(index + 1), alpha));
+    }
+    let span = input[index + 1] - input[index];
+    let out_tangent = Quat::from_array(values[index * 3 + 2]);
+    let in_tangent = Quat::from_array(values[(index + 1) * 3]);
+    let mut result = [0.0f32; 4];
+    let a = value(index);
+    let b = value(index + 1);
+    for (axis, target) in result.iter_mut().enumerate() {
+        *target = hermite_scalar(
+            quat_axis(a, axis),
+            quat_axis(out_tangent, axis),
+            quat_axis(b, axis),
+            quat_axis(in_tangent, axis),
+            span,
+            alpha,
+        );
+    }
+    let quat = Quat::from_xyzw(result[0], result[1], result[2], result[3]);
+    if quat.length_squared() > 1e-12 {
+        Some(quat.normalize())
+    } else {
+        Some(a)
+    }
+}
+
+fn quat_axis(quat: Quat, axis: usize) -> f32 {
+    match axis {
+        0 => quat.x,
+        1 => quat.y,
+        2 => quat.z,
+        _ => quat.w,
+    }
+}
+
+fn cubic_hermite(
+    value0: Vec3,
+    tangent0: Vec3,
+    value1: Vec3,
+    tangent1: Vec3,
+    span: f32,
+    alpha: f32,
+) -> Vec3 {
+    Vec3::new(
+        hermite_scalar(value0.x, tangent0.x, value1.x, tangent1.x, span, alpha),
+        hermite_scalar(value0.y, tangent0.y, value1.y, tangent1.y, span, alpha),
+        hermite_scalar(value0.z, tangent0.z, value1.z, tangent1.z, span, alpha),
+    )
+}
+
+fn hermite_scalar(
+    value0: f32,
+    tangent0: f32,
+    value1: f32,
+    tangent1: f32,
+    span: f32,
+    alpha: f32,
+) -> f32 {
+    let alpha2 = alpha * alpha;
+    let alpha3 = alpha2 * alpha;
+    let h00 = 2.0 * alpha3 - 3.0 * alpha2 + 1.0;
+    let h10 = alpha3 - 2.0 * alpha2 + alpha;
+    let h01 = -2.0 * alpha3 + 3.0 * alpha2;
+    let h11 = alpha3 - alpha2;
+    h00 * value0 + h10 * span * tangent0 + h01 * value1 + h11 * span * tangent1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oncraft_render_import::schema::{
+        AnimationOutput, ImportStats, ImportedAnimation, ImportedAnimationChannel,
+        ImportedAnimationSampler, ImportedBounds, ImportedGeometry, ImportedMesh, ImportedNode,
+        ImportedPrimitive, ImportedSkin, ImportedSource, Interpolation, PrimitiveMode,
+        SourceContainer,
+    };
+
+    fn source() -> ImportedSource {
+        ImportedSource {
+            container: SourceContainer::Glb,
+            generator: None,
+            copyright: None,
+            extensions_used: Vec::new(),
+            extensions_required: Vec::new(),
+        }
+    }
+
+    fn scene_with_animation() -> ImportedScene {
+        let geometry = ImportedGeometry {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normals: Some(vec![[0.0, 0.0, 1.0]; 3]),
+            tangents: None,
+            uv_sets: vec![vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]],
+            color_sets: Vec::new(),
+            joints: Some(vec![[0, 0, 0, 0]; 3]),
+            weights: Some(vec![[1.0, 0.0, 0.0, 0.0]; 3]),
+            indices: vec![0, 1, 2],
+            bounds: ImportedBounds {
+                min: [0.0, 0.0, 0.0],
+                max: [1.0, 1.0, 0.0],
+            },
+            vertex_count: 3,
+            triangle_count: 1,
+        };
+        let node = |index, name: &str, parent, mesh, skin| ImportedNode {
+            index,
+            name: Some(name.to_string()),
+            parent,
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            mesh,
+            skin,
+            camera: None,
+            light: None,
+        };
+        ImportedScene {
+            format: oncraft_render_import::schema::SCENE_FORMAT.to_string(),
+            version: oncraft_render_import::schema::SCENE_VERSION,
+            source: source(),
+            nodes: vec![
+                node(0, "root", None, None, None),
+                node(1, "joint", Some(0), None, None),
+                node(2, "body", Some(0), Some(0), Some(0)),
+            ],
+            meshes: vec![ImportedMesh {
+                index: 0,
+                name: Some("triangle".to_string()),
+                primitives: vec![ImportedPrimitive {
+                    index: 0,
+                    source_mode: PrimitiveMode::Triangles,
+                    material: None,
+                    source_triangle_count: 1,
+                    geometry,
+                    lods: Vec::new(),
+                }],
+            }],
+            materials: Vec::new(),
+            textures: Vec::new(),
+            skins: vec![ImportedSkin {
+                index: 0,
+                name: Some("rig".to_string()),
+                joints: vec![1],
+                skeleton: None,
+                inverse_bind_matrices: Some(vec![Mat4::IDENTITY.to_cols_array()]),
+            }],
+            animations: vec![ImportedAnimation {
+                index: 0,
+                name: Some("wave".to_string()),
+                samplers: vec![ImportedAnimationSampler {
+                    index: 0,
+                    interpolation: Interpolation::Linear,
+                    input: vec![0.0, 1.0],
+                    output: AnimationOutput::Translations(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+                }],
+                channels: vec![ImportedAnimationChannel {
+                    index: 0,
+                    sampler: 0,
+                    target_node: 1,
+                    path: AnimationPath::Translation,
+                }],
+            }],
+            cameras: Vec::new(),
+            lights: Vec::new(),
+            stats: ImportStats::default(),
+        }
+    }
+
+    #[test]
+    fn converts_skins_and_samples_translation() {
+        let animation =
+            ModelAnimation::from_imported(&scene_with_animation()).expect("scene converts");
+        let animation = animation.expect("scene has a skin");
+        assert_eq!(1, animation.draw_count());
+        assert_eq!(1, animation.mesh_count());
+        assert_eq!(1, animation.clips().len());
+        assert_eq!("wave", animation.clips()[0].name);
+        assert!((animation.clips()[0].duration - 1.0).abs() < 1e-6);
+
+        let start = animation.frame(Some(0), 0.0, true);
+        let middle = animation.frame(Some(0), 0.5, true);
+        // At exactly the duration a looping clip wraps to the first key, so
+        // the non-looping clamp is what exposes the final sample.
+        let end = animation.frame(Some(0), 1.0, false);
+        let x = |frame: &SkinnedFrame| frame.draws[0].bone_palette[0].w_axis.x;
+        assert!((x(&start) - 0.0).abs() < 1e-6);
+        assert!((x(&middle) - 0.5).abs() < 1e-6);
+        assert!((x(&end) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn looping_wraps_and_node_world_exposes_attachment() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let wrapped = animation.frame(Some(0), 2.25, true);
+        assert!((wrapped.draws[0].bone_palette[0].w_axis.x - 0.25).abs() < 1e-6);
+        let attachment = animation
+            .node_world(Some(0), 0.5, true, "joint")
+            .expect("joint is named");
+        assert!((attachment.w_axis.x - 0.5).abs() < 1e-6);
+        assert!(animation.node_world(None, 0.0, false, "missing").is_none());
+    }
+
+    #[test]
+    fn bind_pose_bounds_cover_the_skinned_mesh() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let (min, max) = animation.bind_pose_bounds().expect("bounds");
+        assert_eq!([0.0, 0.0, 0.0], min);
+        assert_eq!([1.0, 1.0, 0.0], max);
+    }
+
+    #[test]
+    fn playback_cycles_clips_and_clamps_without_looping() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let mut playback = AnimationPlayback::new(&animation, Some("wave")).expect("clip exists");
+        playback.advance(1.5, &animation);
+        assert!((playback.time - 0.5).abs() < 1e-6);
+        playback.looping = false;
+        playback.advance(2.0, &animation);
+        assert!((playback.time - 1.0).abs() < 1e-6);
+        playback.next_clip(&animation);
+        assert_eq!(Some(0), playback.clip);
+        playback.toggle_pause();
+        playback.advance(1.0, &animation);
+        assert!((playback.time - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn frame_for_instances_reuses_meshes_and_applies_tint() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let mut second = AnimationInstance::new(Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0)));
+        second.tint = [1.0, 0.5, 1.0, 1.0];
+        second.emissive = [0.25, 0.0, 0.0];
+        let frame = animation.frame_for_instances(
+            Some(0),
+            0.5,
+            false,
+            &[AnimationInstance::new(Mat4::IDENTITY), second],
+        );
+        assert_eq!(2, frame.draws.len(), "one draw per instance");
+        assert_eq!(1, frame.meshes.len(), "meshes are cloned once");
+        assert!(frame.draws[0].id.ends_with("#0"), "{}", frame.draws[0].id);
+        assert!(frame.draws[1].id.ends_with("#1"), "{}", frame.draws[1].id);
+        let base = frame.draws[0].material.base_color;
+        assert!((frame.draws[1].material.base_color[1] - base[1] * 0.5).abs() < 1e-6);
+        assert_eq!(base[0], frame.draws[1].material.base_color[0]);
+        assert_eq!(0.25, frame.draws[1].material.emissive[0]);
+        assert_eq!(0.0, frame.draws[0].material.emissive[0]);
+        assert!((frame.draws[1].model.w_axis.x - 2.0).abs() < 1e-6);
+        // Both instances share the same posed palette.
+        assert_eq!(
+            frame.draws[0].bone_palette[0].w_axis.x,
+            frame.draws[1].bone_palette[0].w_axis.x
+        );
+    }
+
+    #[test]
+    fn world_matrices_and_node_names_are_indexed_by_slot() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let names: Vec<Option<&str>> = animation.node_names().collect();
+        assert_eq!(vec![Some("root"), Some("joint"), Some("body")], names);
+        assert_eq!(Some(1), animation.node_index("joint"));
+        assert_eq!(None, animation.node_index("missing"));
+        let worlds = animation.world_matrices(Some(0), 0.5, false);
+        assert!((worlds[1].w_axis.x - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_cycle_in_the_parent_graph_is_rejected() {
+        let mut scene = scene_with_animation();
+        scene.nodes[0].parent = Some(2);
+        let error = ModelAnimation::from_imported(&scene).expect_err("cycle must fail");
+        assert!(error.to_string().contains("cycle"), "{error}");
+    }
+}

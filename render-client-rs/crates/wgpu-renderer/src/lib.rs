@@ -95,13 +95,15 @@ pub use model_asset::{
     ModelAsset, TextureAsset, SKY_TEXTURE_FILES,
 };
 pub use model_scene::{
-    ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelInstanceStats,
-    ModelMaterial, ModelMesh, ModelScene, ModelSceneError, ModelSceneStats, ModelTexture,
-    ModelWrap, MAX_MODEL_DRAWS, MAX_MODEL_INDICES, MAX_MODEL_INSTANCES, MAX_MODEL_VERTICES,
+    ModelAlphaMode, ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame,
+    ModelInstanceStats, ModelMaterial, ModelMesh, ModelScene, ModelSceneError, ModelSceneStats,
+    ModelTexture, ModelWrap, MAX_MODEL_DRAWS, MAX_MODEL_INDICES, MAX_MODEL_INSTANCES,
+    MAX_MODEL_VERTICES,
 };
 pub use overlay::{
-    build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,
-    OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
+    build_body_labels, build_overlay, build_selection_overlay, build_space_hud, hit_test,
+    HitRegion, OverlayAction, OverlayFrame, OverlayImage, OverlayImageQuad, OverlayVertex,
+    SelectionView, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
 };
 pub use particles::{
     Particle, ParticleBlend, ParticleEmitter, ParticleFrame, ParticleInstance, ParticleTexture,

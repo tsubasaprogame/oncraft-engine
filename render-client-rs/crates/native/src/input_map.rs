@@ -33,10 +33,10 @@
 //!
 //! ## Limitations (this pass)
 //!
-//! Keyboard bindings and gamepad bindings (`gamepadButton`, `gamepadAxis`,
-//! `gamepadStick`) resolve into actions. `mouseButton` entries are parsed and
-//! kept on save (so a rebind cannot destroy them) but are still reported once
-//! as ignored. See `docs/INPUT-MAP-NATIVE.md`.
+//! Keyboard, gamepad (`gamepadButton`, `gamepadAxis`, `gamepadStick`) and
+//! `mouseButton` bindings resolve into actions. Mouse wheel bindings are not
+//! part of schema v1 yet; the window keeps raw wheel zoom. See
+//! `docs/INPUT-MAP-NATIVE.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -442,11 +442,18 @@ impl InputMap {
                                 );
                             }
                         }
-                        "mouseButton" => push_warning(
-                            warnings,
-                            "mouseButton bindings are parsed but not resolved (keyboard/gamepad only)"
-                                .to_string(),
-                        ),
+                        "mouseButton" => {
+                            if binding_mouse_button(&binding).is_none() {
+                                push_warning(
+                                    warnings,
+                                    format!(
+                                        "action \"{}\" mouseButton \"{}\" is not recognized; binding inactive",
+                                        action.id,
+                                        binding_control_name(&binding)
+                                    ),
+                                );
+                            }
+                        }
                         other => push_warning(
                             warnings,
                             format!(
@@ -489,6 +496,7 @@ impl InputMap {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Control {
     Key(String),
+    MouseButton(String),
     GamepadButton(GamepadButton),
     GamepadAxis(GamepadAxis),
 }
@@ -535,12 +543,35 @@ fn binding_stick_axis(binding: &Binding) -> Option<GamepadAxis> {
     stick_axis(stick, axis)
 }
 
+fn binding_mouse_button(binding: &Binding) -> Option<&'static str> {
+    let name = binding
+        .name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(binding.code.as_str());
+    canonical_mouse_button(name)
+}
+
+fn canonical_mouse_button(name: &str) -> Option<&'static str> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "left" | "lmb" | "primary" => Some("Left"),
+        "right" | "rmb" | "secondary" => Some("Right"),
+        "middle" | "mmb" => Some("Middle"),
+        "back" | "x1" => Some("Back"),
+        "forward" | "x2" => Some("Forward"),
+        _ => None,
+    }
+}
+
 fn binding_control(binding: &Binding) -> Option<Control> {
     match binding.device.as_str() {
         "key" => Some(Control::Key(binding.code.clone())),
         "gamepadButton" => binding_gamepad_button(binding).map(Control::GamepadButton),
         "gamepadAxis" => binding_gamepad_axis(binding).map(Control::GamepadAxis),
         "gamepadStick" => binding_stick_axis(binding).map(Control::GamepadAxis),
+        "mouseButton" => {
+            binding_mouse_button(binding).map(|name| Control::MouseButton(name.to_string()))
+        }
         _ => None,
     }
 }
@@ -613,7 +644,9 @@ pub struct ActionResolver {
     states: Vec<ActionState>,
     index: BTreeMap<String, usize>,
     key_actions: BTreeMap<String, Vec<usize>>,
+    mouse_actions: BTreeMap<String, Vec<usize>>,
     held_keys: BTreeSet<String>,
+    held_mouse_buttons: BTreeSet<String>,
     gamepad: GamepadSnapshot,
     ticks: u64,
     reset_pending: bool,
@@ -630,6 +663,7 @@ impl ActionResolver {
         let mut actions = Vec::with_capacity(map.actions.len());
         let mut index = BTreeMap::new();
         let mut key_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut mouse_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for action in &map.actions {
             let mut contributions = Vec::new();
             for binding in &action.bindings {
@@ -639,11 +673,20 @@ impl ActionResolver {
                 let Some(control) = binding_control(binding) else {
                     continue;
                 };
-                if let Control::Key(key) = &control {
-                    key_actions
-                        .entry(key.clone())
-                        .or_default()
-                        .push(actions.len());
+                match &control {
+                    Control::Key(key) => {
+                        key_actions
+                            .entry(key.clone())
+                            .or_default()
+                            .push(actions.len());
+                    }
+                    Control::MouseButton(button) => {
+                        mouse_actions
+                            .entry(button.clone())
+                            .or_default()
+                            .push(actions.len());
+                    }
+                    _ => {}
                 }
                 contributions.push(Contribution {
                     control,
@@ -665,7 +708,9 @@ impl ActionResolver {
             states,
             index,
             key_actions,
+            mouse_actions,
             held_keys: BTreeSet::new(),
+            held_mouse_buttons: BTreeSet::new(),
             gamepad: GamepadSnapshot::default(),
             ticks: 0,
             reset_pending: false,
@@ -707,6 +752,24 @@ impl ActionResolver {
         true
     }
 
+    /// Feed one mouse-button transition. Returns false when the button is not
+    /// bound to any action in an enabled context.
+    pub fn on_mouse_button(&mut self, button: &str, pressed: bool) -> bool {
+        let Some(canonical) = canonical_mouse_button(button) else {
+            return false;
+        };
+        if !self.mouse_actions.contains_key(canonical) {
+            return false;
+        }
+        if pressed {
+            self.held_mouse_buttons.insert(canonical.to_string());
+        } else {
+            self.held_mouse_buttons.remove(canonical);
+        }
+        self.update();
+        true
+    }
+
     /// Replace the gamepad sample. Returns true when the snapshot changed and
     /// the resolver recomputed action state.
     pub fn on_gamepad(&mut self, snapshot: &GamepadSnapshot) -> bool {
@@ -721,10 +784,14 @@ impl ActionResolver {
     /// Forget every held control (window focus loss). A release edge is
     /// reported on the next update so no action stays stuck.
     pub fn clear_held(&mut self) {
-        if self.held_keys.is_empty() && self.gamepad.is_neutral() {
+        if self.held_keys.is_empty()
+            && self.held_mouse_buttons.is_empty()
+            && self.gamepad.is_neutral()
+        {
             return;
         }
         self.held_keys.clear();
+        self.held_mouse_buttons.clear();
         self.gamepad = GamepadSnapshot::default();
         self.update();
     }
@@ -759,6 +826,15 @@ impl ActionResolver {
                 let (active, candidate) = match &contribution.control {
                     Control::Key(key) => {
                         if !self.held_keys.contains(key) {
+                            continue;
+                        }
+                        (
+                            true,
+                            button_contribution(contribution.invert, contribution.scale),
+                        )
+                    }
+                    Control::MouseButton(button) => {
+                        if !self.held_mouse_buttons.contains(button) {
                             continue;
                         }
                         (
@@ -1022,6 +1098,12 @@ impl InputMapStore {
 
     pub fn on_key(&mut self, key: &str, pressed: bool) -> bool {
         self.resolver.on_key(key, pressed)
+    }
+
+    /// Feed a mouse-button transition. Names are `Left`, `Right`, `Middle`,
+    /// `Back`, `Forward` (aliases accepted by [`canonical_mouse_button`]).
+    pub fn on_mouse_button(&mut self, button: &str, pressed: bool) -> bool {
+        self.resolver.on_mouse_button(button, pressed)
     }
 
     /// Apply a live gamepad sample and return true when it changed action
@@ -1415,6 +1497,18 @@ const DEFAULT_MAP_JSON: &str = r#"{
       ]
     },
     {
+      "id": "context_menu",
+      "bindings": [
+        {"context": "gameplay", "device": "mouseButton", "name": "Right", "scale": 1.0, "deadZone": 0.0, "invert": false}
+      ]
+    },
+    {
+      "id": "select",
+      "bindings": [
+        {"context": "gameplay", "device": "mouseButton", "name": "Left", "scale": 1.0, "deadZone": 0.0, "invert": false}
+      ]
+    },
+    {
       "id": "reset",
       "bindings": [
         {"context": "gameplay", "device": "key", "code": "R", "scale": 1.0, "deadZone": 0.0, "invert": false}
@@ -1477,6 +1571,44 @@ mod tests {
     }
 
     #[test]
+    fn mouse_buttons_resolve_actions_and_release_on_focus_loss() {
+        let text = custom_map(
+            r#"
+            {"id": "select", "bindings": [{"context": "gameplay", "device": "mouseButton", "name": "Left"}]},
+            {"id": "context_menu", "bindings": [{"context": "gameplay", "device": "mouseButton", "name": "right"}]}
+            "#,
+        );
+        let (map, warnings) = InputMap::parse_with_warnings(&text).expect("map parses");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut resolver = ActionResolver::new(&map);
+
+        assert!(resolver.on_mouse_button("lmb", true));
+        assert!(resolver.action("select").expect("select").is_down);
+        assert!(resolver.action("select").expect("select").was_pressed);
+        assert!(resolver.on_mouse_button("Left", false));
+        assert!(!resolver.action("select").expect("select").is_down);
+        assert!(resolver.action("select").expect("select").was_released);
+
+        assert!(resolver.on_mouse_button("RMB", true));
+        assert!(resolver.action("context_menu").expect("menu").is_down);
+        resolver.clear_held();
+        assert!(!resolver.action("context_menu").expect("menu").is_down);
+        assert!(resolver.action("context_menu").expect("menu").was_released);
+        assert!(!resolver.on_mouse_button("Middle", true));
+    }
+
+    #[test]
+    fn unknown_mouse_buttons_warn_instead_of_failing_the_map() {
+        let text = custom_map(
+            r#"{"id": "select", "bindings": [{"context": "gameplay", "device": "mouseButton", "name": "Side"}]}"#,
+        );
+        let (map, warnings) = InputMap::parse_with_warnings(&text).expect("map parses");
+        assert!(warnings.iter().any(|warning| warning.contains("Side")));
+        let mut resolver = ActionResolver::new(&map);
+        assert!(!resolver.on_mouse_button("Side", true));
+    }
+
+    #[test]
     fn embedded_defaults_cover_the_documented_actions_in_stable_order() {
         let map = InputMap::embedded_default();
         let ids: Vec<&str> = map.action_ids().collect();
@@ -1493,6 +1625,8 @@ mod tests {
             "brake",
             "reset",
             "interact",
+            "select",
+            "context_menu",
             "ui_accept",
             "ui_cancel",
             "toggle_debug_ui",
@@ -1896,7 +2030,7 @@ mod tests {
         let mut store = InputMapStore::new(Some(path));
         store.on_key("W", true);
         let view = store.view();
-        assert_eq!(11, view.actions.len());
+        assert_eq!(13, view.actions.len());
         let forward = view
             .actions
             .iter()
@@ -2084,13 +2218,18 @@ mod tests {
         assert_eq!(3, map.action("move_forward").unwrap().bindings.len());
         assert!(warnings.iter().any(|warning| warning.contains("Turbo")));
         assert!(warnings.iter().any(|warning| warning.contains("Left/Z")));
-        assert!(warnings
-            .iter()
-            .any(|warning| warning.contains("mouseButton")));
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning.contains("mouseButton")),
+            "mouseButton is a resolved device now"
+        );
 
         let mut resolver = ActionResolver::new(&map);
         assert!(resolver.on_gamepad(&GamepadSnapshot::new().with_button(GamepadButton::South)));
         assert!(resolver.vehicle_intent().is_neutral());
+        assert!(resolver.on_mouse_button("Left", true));
+        assert!(resolver.action("move_forward").unwrap().is_down);
     }
 
     #[test]

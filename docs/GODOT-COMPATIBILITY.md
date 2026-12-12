@@ -47,14 +47,14 @@ Status is about **usable capability**, not about a module existing with a simila
 
 | Godot | Status | SR2 | Workaround | Roadmap |
 |---|---|---|---|---|
-| `MeshInstance3D` with an imported mesh | partial | **visual parity workable** | `RenderEntity` primitives `BOX`/`SPHERE`/`CAPSULE` for gameplay entities; static imported scenes via `--model-scene`; dynamic instances via `RenderSnapshot.modelInstances` + `--model <id>=<path>` | Static meshes only: no imported skinning/animation, LOD, CSM shadow casting or full material graph |
-| Imported skinned character mesh | missing | pain (crew/NPCs) | `RenderSkinnedEntity` supports `BAR`/`CAPSULE` with a 1..128 bone palette only | GPU skinning exists; imported skinned mesh path does not |
-| `Skeleton3D` / `BoneAttachment3D` | partial | pain | `:animation-core` skeleton (parent index, bind TRS), CPU evaluation | No attachment nodes |
-| `Camera3D` (perspective, first person, ortho) | partial | pain | `RenderCamera`: `ORBIT` (legacy space) or `CHASE` (`targetId`, `distance`, `height`, yaw/pitch offsets, `fov`). No first-person, no ortho, no free-fly | Adding a camera mode is a versioned contract change |
+| `MeshInstance3D` with an imported mesh | partial | **visual parity workable** | `RenderEntity` primitives `BOX`/`SPHERE`/`CAPSULE` for gameplay entities; `--model-scene` accepts raw `.gltf`/`.glb`, cooked JSON or OCPK; dynamic instances via `RenderSnapshot.modelInstances` + `--model <id>=<path>`; glTF alpha modes and `--material-overrides` patch material factors without re-cooking | Static/dynamic instances are unskinned: no LOD, CSM shadow casting or full material graph |
+| Imported skinned character mesh | partial | **animated preview workable** | `--model-scene` and `--model` convert glTF skins and clips into `SkinnedFrame` with up to 128 joints and four influences; `--model-clip name|N|none`, `[`/`]` switch clips; snapshot instances of a skinned model animate with per-instance transform/tint | Skinned material is factors-only (no base-colour texture or alpha blending yet), all instances share one clip clock, and there is no clip blending/state machine |
+| `Skeleton3D` / `BoneAttachment3D` | partial | **equipment attachment workable** | `:animation-core` skeleton; native `ModelAnimation::node_world` exposes posed bones; `--attach <bone>=<file>` parents an imported model to a named bone | Attached model's own clips are not played; no editor UI for attachments |
+| `Camera3D` (perspective, first person, ortho) | partial | pain | `RenderCamera`: `ORBIT` (legacy space) or `CHASE` (`targetId`, `distance`, `height`, yaw/pitch offsets, `fov`); native model-scene viewer fits its camera to imported bounds; native FPS camera exists | No orthographic camera, no free-fly, no render-to-texture sub-viewport |
 | `Environment`, sky, fog | partial | cosmetic | Rust renderer sky/atmosphere profiles; `SceneReflectionRegistry` has `terrain`/`water`/`vegetation`/`lighting`/`sky` descriptors | Fixed profiles |
 | CSM / shadows | 1:1-ish | n/a | Cascaded shadow maps in the Rust client | Stable |
 | `DirectionalLight3D` / punctual lights | partial | cosmetic | Fixed sun/space lighting; `KHR_lights_punctual` is imported into `ImportedScene` but not consumed live | No authored lights yet |
-| `StandardMaterial3D` PBR | partial | pain | `RenderEntity` has base colour, metallic, roughness, emissive | No transparency in the base PBR path; alpha is stored but the path is opaque |
+| `StandardMaterial3D` PBR | partial | pain | `RenderEntity` has base colour, metallic, roughness, emissive; imported model scenes support glTF alpha modes, material overrides and a `KHR_materials_transmission` alpha approximation | Base PBR entities are opaque; no custom shaders, refraction or full texture set |
 | `ShaderMaterial` / `VisualShader` / `ShaderGraph` | missing | pain | None. Effect work happens in the Rust renderer behind the contract | Not scheduled |
 | `Sprite2D` | missing | n/a (2D leftovers) | Compose `Canvas` + `SpriteSheet` in `ui-desktop`, or map to flat `RenderEntity` boxes | Sprite baking is backlog only (`TD-BACKLOG-SPRITE-BAKING.md`, private); no renderer channel |
 | `TileMap` / `TileMapLayer` | missing | n/a | Generate boxes procedurally, or draw in Compose | Not scheduled |
@@ -105,10 +105,11 @@ Status is about **usable capability**, not about a module existing with a simila
 
 | Godot | Status | SR2 | Workaround | Roadmap |
 |---|---|---|---|---|
-| `Control` nodes, anchors, containers | redesign | blocker (volume) | Compose Desktop (`:ui-desktop`); one screen at a time | No `.tscn` import |
+| `Control` nodes, anchors, containers | redesign | blocker (volume) | Compose Desktop (`:ui-desktop`); native `oncraft.ui-document` v1 with anchored windows, nested panels, lists, buttons, tooltips, PNG image widgets | No `.tscn` import, no scrolling/grid, no shared web renderer yet |
 | `Theme`, `StyleBox`, `Font` | redesign | pain | Compose theme, `SoundButton`, typography in `theme/` | Stable |
 | `CanvasLayer` / HUD | 1:1-ish | n/a | Compose overlay, or native client HUD, or `ui-web` | Stable |
-| `InputMap` actions | 1:1-ish | n/a | `config/input-map.json` + `:input-actions`; runtime remap + atomic profiles | Keyboard only in the native client today; mouse/gamepad parse but are ignored |
+| `InputMap` actions | 1:1-ish | n/a | `config/input-map.json` + `:input-actions`; runtime remap + atomic profiles; native `select`/`context_menu` mouse actions | Mouse wheel actions and modal context priorities still missing |
+| Mouse picking / selection | partial | **imported-scene demo** | Native ray/AABB picking for imported draws and named model instances; selection marker + versioned UI panels; `select`/`context_menu` actions; translation nudge panel and 3D axis gizmo for static draws | No per-triangle picking; no rotation/scale gizmos; skinned draws cannot be transformed |
 | `Input.is_action_pressed` | 1:1-ish | n/a | Build an `InputFrame` per tick, `InputActions.update` → `ActionState` | Compose desktop has no adapter yet |
 | `InputEvent` / `_unhandled_input` | redesign | n/a | Adapter layer per client (winit, GLFW, Compose, browser) | By design |
 | Touch / VR / XR | missing | n/a | None | Not supported |
@@ -120,7 +121,7 @@ Status is about **usable capability**, not about a module existing with a simila
 
 | Godot | Status | SR2 | Workaround | Roadmap |
 |---|---|---|---|---|
-| Editor with play-in-editor | partial | pain | `:editor` (Compose) + native egui inspector (`F1`, `--debug-ui`), hot reload for some settings | No scene viewport / play-in-editor parity |
+| Editor with play-in-editor | partial | pain | `:editor` (Compose) + native egui inspector (`F1`, `--debug-ui`), native imported-scene translate/rotate/scale editing (panel, keyboard nudge, axis/ring gizmo), `oncraft.scene-edit` v2 save with base SHA-256 and `--bake-scene` to standalone cooked JSON/OCPK, hot reload for some settings | No undo/redo, numeric entry or full play-in-editor parity |
 | Remote debugger, profiler | partial | n/a | Native inspector panels, GPU timings, `docs/DEBUG-UI.md`, golden frames | No remote debugger |
 | Windows export | partial | n/a | Gradle + cargo + `.bat`; `:packaging` | Works |
 | Linux / macOS export | missing | pain | Unverified; Jolt native is Windows-only | Not scheduled |

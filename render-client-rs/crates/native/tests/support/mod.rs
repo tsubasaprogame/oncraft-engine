@@ -1,0 +1,228 @@
+//! Minimal in-memory glTF/GLB fixtures for native integration tests.
+//!
+//! No binary asset is committed: the GLB container, buffer views and accessors
+//! are generated deterministically. This is the same shape the cook CLI reads,
+//! so `load_model_scene` exercises the real import → runtime path.
+
+#![allow(dead_code)]
+
+use serde_json::{json, Value};
+
+pub struct Builder {
+    pub bin: Vec<u8>,
+    pub views: Vec<Value>,
+    pub accessors: Vec<Value>,
+}
+
+impl Builder {
+    pub fn new() -> Self {
+        Self {
+            bin: Vec::new(),
+            views: Vec::new(),
+            accessors: Vec::new(),
+        }
+    }
+
+    fn push_view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
+        while !self.bin.len().is_multiple_of(4) {
+            self.bin.push(0);
+        }
+        let offset = self.bin.len();
+        self.bin.extend_from_slice(bytes);
+        let mut view = json!({
+            "buffer": 0,
+            "byteOffset": offset,
+            "byteLength": bytes.len(),
+        });
+        if let Some(target) = target {
+            view["target"] = json!(target);
+        }
+        self.views.push(view);
+        self.views.len() - 1
+    }
+
+    pub fn push_f32_view(&mut self, values: &[f32], target: Option<u32>) -> usize {
+        let mut bytes = Vec::with_capacity(values.len() * 4);
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        self.push_view(&bytes, target)
+    }
+
+    pub fn push_u16_view(&mut self, values: &[u16], target: Option<u32>) -> usize {
+        let mut bytes = Vec::with_capacity(values.len() * 2);
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        self.push_view(&bytes, target)
+    }
+
+    pub fn accessor(
+        &mut self,
+        view: usize,
+        component_type: u32,
+        count: usize,
+        kind: &str,
+        min: Option<Value>,
+        max: Option<Value>,
+    ) -> usize {
+        let mut accessor = json!({
+            "bufferView": view,
+            "componentType": component_type,
+            "count": count,
+            "type": kind,
+        });
+        if let Some(min) = min {
+            accessor["min"] = min;
+        }
+        if let Some(max) = max {
+            accessor["max"] = max;
+        }
+        self.accessors.push(accessor);
+        self.accessors.len() - 1
+    }
+}
+
+pub fn glb(json: &str, bin: &[u8]) -> Vec<u8> {
+    let mut json_bytes = json.as_bytes().to_vec();
+    while !json_bytes.len().is_multiple_of(4) {
+        json_bytes.push(b' ');
+    }
+    let mut bin_bytes = bin.to_vec();
+    while !bin_bytes.len().is_multiple_of(4) {
+        bin_bytes.push(0);
+    }
+    let total = 12 + 8 + json_bytes.len() + 8 + bin_bytes.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+    out.extend_from_slice(&json_bytes);
+    out.extend_from_slice(&(bin_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&0x004E_4942u32.to_le_bytes());
+    out.extend_from_slice(&bin_bytes);
+    out
+}
+
+/// A two-joint skinned triangle with one `wave` clip.
+///
+/// Node layout: `hero` (skinned mesh) → `root` → `hand`. The clip translates
+/// `hand` by 0.5 on Y, so the posed hand world matrix and the skinned palette
+/// both change with time. No textures, so the fixture needs no sidecar blobs.
+pub fn skinned_glb() -> Vec<u8> {
+    let mut builder = Builder::new();
+    let positions = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let normals = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+    let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0];
+    let joints = [0u16, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0];
+    let weights = [
+        0.5f32, 0.5, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ];
+    let indices = [0u16, 1, 2];
+    let mut identity = Vec::new();
+    for _ in 0..2 {
+        identity.extend_from_slice(&[
+            1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]);
+    }
+    let times = [0.0f32, 1.0];
+    let translations = [0.0f32, 0.0, 0.0, 0.0, 0.5, 0.0];
+
+    let position_view = builder.push_f32_view(&positions, Some(34962));
+    let normal_view = builder.push_f32_view(&normals, Some(34962));
+    let uv_view = builder.push_f32_view(&uvs, Some(34962));
+    let joint_view = builder.push_u16_view(&joints, Some(34962));
+    let weight_view = builder.push_f32_view(&weights, Some(34962));
+    let index_view = builder.push_u16_view(&indices, Some(34963));
+    let ibm_view = builder.push_f32_view(&identity, None);
+    let time_view = builder.push_f32_view(&times, None);
+    let translation_view = builder.push_f32_view(&translations, None);
+
+    let position = builder.accessor(
+        position_view,
+        5126,
+        3,
+        "VEC3",
+        Some(json!([0.0, 0.0, 0.0])),
+        Some(json!([1.0, 1.0, 0.0])),
+    );
+    let normal = builder.accessor(normal_view, 5126, 3, "VEC3", None, None);
+    let uv = builder.accessor(uv_view, 5126, 3, "VEC2", None, None);
+    let joint = builder.accessor(joint_view, 5123, 3, "VEC4", None, None);
+    let weight = builder.accessor(weight_view, 5126, 3, "VEC4", None, None);
+    let index = builder.accessor(index_view, 5123, 3, "SCALAR", None, None);
+    let ibm = builder.accessor(ibm_view, 5126, 2, "MAT4", None, None);
+    let time = builder.accessor(
+        time_view,
+        5126,
+        2,
+        "SCALAR",
+        Some(json!([0.0])),
+        Some(json!([1.0])),
+    );
+    let translation = builder.accessor(translation_view, 5126, 2, "VEC3", None, None);
+
+    let root = json!({
+        "asset": {
+            "version": "2.0",
+            "generator": "oncraft-native-skinned-fixture"
+        },
+        "buffers": [{ "byteLength": builder.bin.len() }],
+        "bufferViews": builder.views,
+        "accessors": builder.accessors,
+        "materials": [{
+            "name": "skin-mat",
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [0.8, 0.6, 0.4, 1.0],
+                "metallicFactor": 0.1,
+                "roughnessFactor": 0.6
+            },
+            "alphaMode": "OPAQUE",
+            "doubleSided": true
+        }],
+        "meshes": [{
+            "name": "hero-mesh",
+            "primitives": [{
+                "attributes": {
+                    "POSITION": position,
+                    "NORMAL": normal,
+                    "TEXCOORD_0": uv,
+                    "JOINTS_0": joint,
+                    "WEIGHTS_0": weight
+                },
+                "indices": index,
+                "material": 0,
+                "mode": 4
+            }]
+        }],
+        "skins": [{
+            "name": "rig",
+            "joints": [1, 2],
+            "skeleton": 1,
+            "inverseBindMatrices": ibm
+        }],
+        "animations": [{
+            "name": "wave",
+            "samplers": [{
+                "input": time,
+                "output": translation,
+                "interpolation": "LINEAR"
+            }],
+            "channels": [{
+                "sampler": 0,
+                "target": { "node": 2, "path": "translation" }
+            }]
+        }],
+        "nodes": [
+            { "name": "hero", "mesh": 0, "skin": 0, "children": [1] },
+            { "name": "root", "children": [2] },
+            { "name": "hand" }
+        ],
+        "scenes": [{ "nodes": [0] }],
+        "scene": 0
+    });
+    let json = serde_json::to_string(&root).expect("fixture JSON");
+    glb(&json, &builder.bin)
+}

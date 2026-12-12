@@ -90,8 +90,8 @@ Legend: **1:1** — direct equivalent; **redesign** — same intent, different s
 | `InputMap` | `config/input-map.json` + `:input-actions` | 1:1-ish | See §3.5; Compose UI has no adapter yet |
 | `AnimationPlayer` | `:animation-core` `AnimationPlayer` + clips | partial | No timeline editor, no animation events |
 | `AnimationTree` | `AnimationStateMachine` (states, transitions, typed parameters) | partial | No blend spaces, no graph editing, no serialization of graphs |
-| `Skeleton3D` + skin | `:animation-core` skeleton; render contract skinned `BAR`/`CAPSULE` with a bone palette | missing for arbitrary meshes | No imported skinned mesh path yet |
-| `MeshInstance3D` with a custom mesh | `RenderEntity` supports `BOX`/`SPHERE`/`CAPSULE` only | missing | glTF import produces `ImportedScene`, but the live renderer does not consume it at this commit |
+| `Skeleton3D` + skin | Native imported-skin runtime: glTF skins → `SkinnedFrame` (up to 128 joints), `--attach <bone>=<file>` for equipment | partial | No clip blending/state machine, no per-instance clip time |
+| `MeshInstance3D` with a custom mesh | `--model-scene` accepts raw `.gltf`/`.glb`, cooked JSON and OCPK; `--model` registers assets for snapshot instances | partial | No LOD, CSM shadow casting or full material graph |
 | `Sprite2D` | none in the render channel; Compose `Canvas` + `SpriteSheet` inside `ui-desktop` | missing | 2D art is a UI-side concern today |
 | `TileMap` | none | missing | Generate boxes, or draw in Compose |
 | `Camera3D` | `RenderCamera` with `ORBIT` or `CHASE` | partial | No first-person, no orthographic, no free camera |
@@ -322,9 +322,11 @@ scale factor into assets: OnCraft units are metres end to end (see [WORLD-UNITS.
 | Blend spaces, IK, additive layers | Not implemented |
 
 The FSM is deterministic: no wall clock, no RNG, equal priorities keep constructor order.
-CPU only — no GPU skinning from `:animation-core`, and the render contract only carries
-skinned `BAR`/`CAPSULE` primitives with a 1..128 bone palette. A rigged character mesh
-cannot be drawn today. See [ANIMATION.md](ANIMATION.md).
+It is CPU-only. The native wgpu client has a separate imported-skin runtime:
+`--model-scene`/`--model` convert glTF skins and clips into GPU `SkinnedFrame`
+draws, and `--attach <bone>=<file>` places props on posed bones. That runtime is
+native-only today; `:animation-core` does not drive it yet. See
+[ANIMATION.md](ANIMATION.md) and [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md).
 
 ### 3.9 Physics → `:physics` (2D) or `:physics-jolt` (3D)
 

@@ -41,8 +41,10 @@ Rules enforced by `crates/native/src/input_map.rs`:
 - A binding must reference a declared context. `scale` must be finite and
   non-zero, `deadZone` finite and in `0.0..1.0`.
 - `device` may be `key`, `mouseButton`, `gamepadButton`, `gamepadAxis` or
-  `gamepadStick`. Keyboard and gamepad bindings resolve into actions;
-  `mouseButton` entries are parsed, kept on save and reported once as ignored.
+  `gamepadStick`. Keyboard, mouse-button and gamepad bindings resolve into
+  actions. `mouseButton` names are `Left`, `Right`, `Middle`, `Back`, `Forward`
+  (aliases `lmb`, `rmb`, `mmb`, `primary`, `secondary`, `x1`, `x2` are accepted);
+  an unknown button produces a warning and stays inactive.
   Non-key bindings may name their control with `code`, `name` (button/axis) or
   `stick` + `axis` (stick); the shared file uses `name` for sticks. Those
   fields are preserved verbatim so a native rebind does not destroy another
@@ -214,6 +216,36 @@ hardcoded layout in `input.rs`. `interact`, `ui_accept`, `ui_cancel` and `pause`
 exist in the shared map but are not consumed by the vehicle intent or the HUD
 in this pass.
 
+## Mouse selection
+
+The default map binds two mouse actions in the `gameplay` context:
+
+- `select` — left button;
+- `context_menu` — right button.
+
+`--model-scene` and snapshot `--model` runs feed every mouse button transition
+to the resolver. A press of `select` ray-picks the imported draw or named model
+instance under the cursor. The selected object gets a screen-space marker and a
+panel with mesh/material/clip information; `Close` in the panel or `Esc` clears
+it. A click on the panel is consumed and never falls through to 3D picking.
+Right-button drag orbits (yaw and pitch); middle-button drag pans; the wheel
+remains raw zoom. `F` frames the selected draw and `Home` restores the initial
+model-scene view. With a static draw selected, `←`/`→` nudge X, `↓`/`↑` nudge
+Z and `PageDown`/`PageUp` nudge Y; `Shift` is ×10 and `Alt` is ×0.1. Digits
+`1`/`2`/`3` switch translate/rotate/scale. Dragging a gizmo axis or ring with
+the left mouse button moves, rotates or scales the draw (the default `select`
+binding). `Ctrl+S` writes the version 2 scene-edit document with the base asset
+SHA-256; `--export-scene` changes the target and `--ignore-scene-hash` opens a
+stale edit with a warning. `--bake-scene` turns the edit into a standalone
+cooked JSON/OCPK asset.
+
+The panel is a versioned `oncraft.ui-document` v1 screen; see
+[UI-DOCUMENT.md](UI-DOCUMENT.md) for the schema, `--ui-document` and the data
+keys. Picking uses the last rendered camera, so the click and the image always
+agree. Static draws are tested against their world AABBs; named instances use
+the snapshot transform and the registered model bounds. Skinned characters use
+the bind-pose AABB as a conservative approximation.
+
 ## Rebinding and saving
 
 With `--debug-ui`, the **Input Map** panel lists every action, its current
@@ -249,7 +281,9 @@ or the simulation.
   cannot be edited from the panel yet. Edit the JSON for now.
 - `F1` is reserved for the debug toggle. A `Back` gamepad binding resolves to
   `toggle_debug_ui` as an action, but does not toggle the inspector.
-- Mouse bindings are parsed, preserved and reported as ignored.
+- Mouse **wheel** bindings are not part of schema v1 yet; the native window keeps
+  raw wheel zoom. Mouse buttons are resolved and can be rebound. Rebind capture
+  is still keyboard-only, so editing a mouse binding requires the JSON file.
 - Context priority is parsed and stored, but only `enabledByDefault` matters in
   this pass; there is no modal/menu context switching yet.
 - The map is loaded from the process working directory. The native launcher
@@ -270,7 +304,8 @@ cargo clippy -p oncraft-native --all-targets --no-deps -- -D warnings
 Tests are hardware-free: synthetic `GamepadSnapshot`s cover button→action
 resolution, stick/trigger dead zones, inversion and scale, keyboard+gamepad
 precedence and OR semantics, disconnect neutral, one-shot reset and focus-loss
-clearing. Parser tests cover schema defaults, unknown context/action, invalid
-keys, duplicate actions/bindings, stable action order, gamepad names without
-ignored warnings, rebind capture and file round-trip, invalid-file fallback,
-reload error handling and the CLI flag conflicts.
+clearing. Mouse tests cover aliases, press/release edges, focus-loss release and
+unknown-button warnings. Parser tests cover schema defaults, unknown
+context/action, invalid keys, duplicate actions/bindings, stable action order,
+gamepad names without ignored warnings, rebind capture and file round-trip,
+invalid-file fallback, reload error handling and the CLI flag conflicts.

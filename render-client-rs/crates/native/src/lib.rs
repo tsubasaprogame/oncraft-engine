@@ -12,6 +12,7 @@
 //! * `:render-lwjgl` и `render-dx12` остаются рабочими эталонами.
 
 pub mod audio;
+pub mod bake;
 pub mod benchmark;
 pub mod bridge;
 pub mod cli;
@@ -19,11 +20,17 @@ pub mod debug_ui;
 pub mod gamepad;
 pub mod input;
 pub mod input_map;
+pub mod material_overrides;
+pub mod model_animation;
 pub mod model_scene;
+pub mod pick;
 pub mod render_loop;
+pub mod scene_edit;
 pub mod screenshot;
+pub mod ui;
 pub mod window;
 
+pub use bake::{bake_scene, BakeError, BakeFormat, BakeStats};
 pub use benchmark::{
     build_report, percentile, write_report, BenchmarkMetadata, BenchmarkOptions, BenchmarkRecorder,
     BenchmarkSnapshot, FrameCounts,
@@ -37,12 +44,26 @@ pub use input::{
     actions_for_click, actions_for_key, nearest_landable, pending_assignments, pick_ship, Click,
     InputState, Key, PointerButton, PICK_RADIUS_PX,
 };
-pub use model_scene::{
-    load_model_scene, load_named_models, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
-    ModelSceneLoadError, ModelSceneSummary, NamedModelSpec, SceneSource, MAX_MODEL_ID_LEN,
-    SCENE_ENTRY_ID,
+pub use material_overrides::{
+    load_material_overrides, MaterialOverrideError, MaterialOverrides, OverrideReport,
 };
+pub use model_animation::{
+    AnimationClip, AnimationInstance, AnimationLoadError, AnimationPlayback, ModelAnimation,
+};
+pub use model_scene::{
+    animated_instances_frame, attachment_frame, load_bone_attachments, load_model_scene,
+    load_model_scene_with_options, load_named_models, merge_skinned_frames,
+    without_skinned_instances, BoneAttachmentSpec, LoadedBoneAttachment, LoadedModelScene,
+    LoadedNamedModel, ModelSceneBounds, ModelSceneLoadError, ModelSceneSummary, NamedModelSpec,
+    SceneLoadOptions, SceneSource, MAX_MODEL_ID_LEN, SCENE_ENTRY_ID,
+};
+pub use pick::{closest, ray_aabb, screen_ray, Aabb, Ray};
 pub use render_loop::{
-    camera_following_player, frame_for, model_instance_frame_for, visual_bodies, visual_entities,
-    visual_ships,
+    camera_following_player, frame_for, model_instance_frame_for, model_instance_world_model,
+    pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities, visual_ships,
+};
+pub use ui::{
+    build_overlay as build_ui_overlay, UiAction, UiAnchor, UiData, UiDocument, UiDocumentError,
+    UiFrameOptions, UiScreen, UiStyle, UiWidget, UiWindow, FORMAT as UI_FORMAT,
+    SELECTION_SCREEN as UI_SELECTION_SCREEN, VERSION as UI_VERSION,
 };

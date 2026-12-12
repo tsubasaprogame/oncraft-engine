@@ -32,6 +32,7 @@ const KTX2_IDENTIFIER: [u8; 12] = [
 const SUPPORTED_EXTENSIONS: &[&str] = &[
     "KHR_lights_punctual",
     "KHR_materials_emissive_strength",
+    "KHR_materials_transmission",
     "KHR_texture_basisu",
 ];
 
@@ -851,6 +852,29 @@ fn import_materials(
                 cutoff,
             )?;
         }
+        let mut alpha_mode = match material.alpha_mode() {
+            gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
+            gltf::material::AlphaMode::Mask => AlphaMode::Mask,
+            gltf::material::AlphaMode::Blend => AlphaMode::Blend,
+        };
+        let mut base_color_factor = pbr.base_color_factor();
+        // The runtime has no refraction/transmission pass. Approximate a
+        // transmission material with source-over alpha: an already-blended
+        // material keeps its authored alpha, while an opaque material gets
+        // `1 - transmissionFactor`. The transmission texture is not sampled.
+        if let Some(transmission) = material.transmission() {
+            let factor = transmission.transmission_factor();
+            ensure_finite(
+                "material transmission factor",
+                &format!("material {position}"),
+                factor,
+            )?;
+            let factor = factor.clamp(0.0, 1.0);
+            if factor > 0.0 && alpha_mode == AlphaMode::Opaque {
+                alpha_mode = AlphaMode::Blend;
+                base_color_factor[3] = (1.0 - factor).clamp(0.0, 1.0);
+            }
+        }
         let base_color_texture = pbr
             .base_color_texture()
             .map(|info| texture_ref(info.texture().index(), info.tex_coord(), texture_count))
@@ -874,16 +898,12 @@ fn import_materials(
         materials.push(ImportedMaterial {
             index: to_u32(material.index().unwrap_or(position), "material index")?,
             name: material.name().map(str::to_owned),
-            base_color_factor: pbr.base_color_factor(),
+            base_color_factor,
             metallic_factor: pbr.metallic_factor(),
             roughness_factor: pbr.roughness_factor(),
             emissive_factor: material.emissive_factor(),
             emissive_strength: material.emissive_strength(),
-            alpha_mode: match material.alpha_mode() {
-                gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
-                gltf::material::AlphaMode::Mask => AlphaMode::Mask,
-                gltf::material::AlphaMode::Blend => AlphaMode::Blend,
-            },
+            alpha_mode,
             alpha_cutoff: material.alpha_cutoff(),
             double_sided: material.double_sided(),
             base_color_texture,

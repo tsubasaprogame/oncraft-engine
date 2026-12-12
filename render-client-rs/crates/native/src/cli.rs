@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use oncraft_wgpu_renderer::NativeBackend;
 
-use crate::model_scene::NamedModelSpec;
+use crate::model_scene::{BoneAttachmentSpec, NamedModelSpec};
 
 /// Что делать после разбора аргументов.
 ///
@@ -102,6 +102,43 @@ impl ModelCameraMode {
     }
 }
 
+/// Startup animation clip selection.
+///
+/// `--model-clip <CLIP>` targets `--model-scene`; `--model-clip <ID>=<CLIP>`
+/// targets a named `--model` asset. `CLIP` is a clip name, a 0-based index, or
+/// `none`/`bind-pose` to start on the bind pose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipSpec {
+    /// `None` selects a clip on `--model-scene`; `Some(id)` on `--model`.
+    pub target: Option<String>,
+    pub clip: String,
+}
+
+impl ClipSpec {
+    pub fn parse(value: &str) -> Result<Self, CliError> {
+        let (target, clip) = match value.split_once('=') {
+            Some((target, clip)) => (Some(target.trim()), clip.trim()),
+            None => (None, value.trim()),
+        };
+        if clip.is_empty() {
+            return Err(CliError::InvalidValue {
+                flag: "--model-clip".to_string(),
+                value: value.to_string(),
+            });
+        }
+        if target.is_some_and(|target| target.is_empty()) {
+            return Err(CliError::InvalidValue {
+                flag: "--model-clip".to_string(),
+                value: value.to_string(),
+            });
+        }
+        Ok(Self {
+            target: target.map(str::to_string),
+            clip: clip.to_string(),
+        })
+    }
+}
+
 fn protocol_from_env() -> Result<ProtocolMode, CliError> {
     match std::env::var("oncraft.render.protocol") {
         Ok(value) => ProtocolMode::parse(&value).ok_or_else(|| CliError::InvalidValue {
@@ -167,6 +204,23 @@ pub struct Args {
     /// Imported glTF scene JSON or OCPK pack. In headless mode it is loaded,
     /// validated and reported; with `--window` it is rendered without a bridge.
     pub model_scene: Option<PathBuf>,
+    /// Optional v1 material override JSON applied to `model_scene`.
+    pub material_overrides: Option<PathBuf>,
+    /// Where the play-in-editor saves its scene-edit document. Defaults to
+    /// `<base>.scene-edit.json` next to the scene.
+    pub export_scene: Option<PathBuf>,
+    /// Write a standalone baked scene (`.json` or `.ocpk`) and exit.
+    pub bake_scene: Option<PathBuf>,
+    /// Load a scene-edit document even when its base hash no longer matches.
+    pub ignore_scene_hash: bool,
+    /// Startup clip override(s); see [`ClipSpec`].
+    pub clips: Vec<ClipSpec>,
+    /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
+    pub attachments: Vec<BoneAttachmentSpec>,
+    /// Optional v1 UI document rendered by the native overlay.
+    pub ui_document: Option<PathBuf>,
+    /// Screen id inside `ui_document`; defaults to the first screen.
+    pub ui_screen: Option<String>,
     /// Repeatable `--model <id>=<path>` assets used by snapshot
     /// `modelInstances`. Each model is uploaded once and cached by id.
     pub models: Vec<NamedModelSpec>,
@@ -217,6 +271,14 @@ impl Default for Args {
             scene: None,
             screenshot: None,
             model_scene: None,
+            material_overrides: None,
+            export_scene: None,
+            bake_scene: None,
+            ignore_scene_hash: false,
+            clips: Vec::new(),
+            attachments: Vec::new(),
+            ui_document: None,
+            ui_screen: None,
             models: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
@@ -273,11 +335,22 @@ Window (winit + wgpu):
   --backend <NAME>         auto, dx12, vulkan or gl; default auto
   --adapter <NAME>         auto or warp; warp is the DX12 software adapter
   --demo                   render an embedded snapshot without a bridge
-  --model-scene <FILE>     render an imported glTF scene (JSON or OCPK) without a bridge;
-                           without --window, validate it and print mesh/draw counts
-  --model <ID>=<FILE>      register a named model (JSON or OCPK) for snapshot
-                           modelInstances; repeatable, ids must be unique
+  --model-scene <FILE>     render an imported glTF/GLB scene (JSON, OCPK or raw
+                           .gltf/.glb) without a bridge; without --window,
+                           validate it and print mesh/draw counts
+  --model <ID>=<FILE>      register a named model (JSON, OCPK or glTF/GLB) for
+                           snapshot modelInstances; repeatable, ids must be unique
   --model-camera <MODE>    orbit (default) or front framing for --model-scene
+  --model-clip <CLIP>      startup clip for --model-scene (name, 0-based index
+                           or none); repeatable as <ID>=<CLIP> for --model assets
+  --attach <BONE>=<FILE>   attach a model to a named skeleton node of
+                           --model-scene; repeatable
+  --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
+  --export-scene <FILE>    save target for the play-in-editor (window + model-scene)
+  --bake-scene <FILE>      write a standalone baked scene (.json or .ocpk) and exit
+  --ignore-scene-hash      load an edit even when its base asset hash changed
+  --ui-document <FILE>     v1 JSON UI document rendered by the native overlay
+  --ui-screen <ID>         screen inside --ui-document (default: first)
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
@@ -285,7 +358,8 @@ Window (winit + wgpu):
   --screenshot <FILE>      render one frame offscreen to PNG (no window); use
                            with --scene/--demo and optional camera flags
   --camera-yaw <RAD>       initial camera yaw in radians
-  --camera-distance <N>    initial camera distance (30 = zoom 1)
+  --camera-distance <N>    initial camera distance in world units (live space: 30 = zoom 1;
+                           model-scene fits the scene unless this is set)
   --hidden                 do not show the demo window
   --debug-ui               open the opt-in egui inspector (F1 toggles; needs --window)
   --input-map <FILE>       action/binding JSON; default config/input-map.json when present
@@ -377,6 +451,37 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--model-scene" => {
                 parsed.model_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--material-overrides" => {
+                parsed.material_overrides = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--export-scene" => {
+                parsed.export_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--bake-scene" => {
+                parsed.bake_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--ignore-scene-hash" => parsed.ignore_scene_hash = true,
+            "--model-clip" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.clips.push(ClipSpec::parse(&value)?);
+            }
+            "--attach" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed
+                    .attachments
+                    .push(BoneAttachmentSpec::parse(&value).map_err(|error| {
+                        CliError::InvalidValue {
+                            flag: "--attach".to_string(),
+                            value: format!("{value} ({error})"),
+                        }
+                    })?);
+            }
+            "--ui-document" => {
+                parsed.ui_document = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--ui-screen" => {
+                parsed.ui_screen = Some(take_value(&mut iter, &flag)?);
             }
             "--model" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -499,6 +604,120 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         return Err(CliError::Conflict(
             "--model-camera requires --model-scene".to_string(),
         ));
+    }
+    if parsed.material_overrides.is_some() && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--material-overrides requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.export_scene.is_some() && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--export-scene requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.export_scene.is_some() && !parsed.window {
+        return Err(CliError::Conflict(
+            "--export-scene requires --window".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--bake-scene requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.window {
+        return Err(CliError::Conflict(
+            "--bake-scene is headless; drop --window".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.screenshot.is_some() {
+        return Err(CliError::Conflict(
+            "--bake-scene cannot be combined with --screenshot".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.export_scene.is_some() {
+        return Err(CliError::Conflict(
+            "--bake-scene cannot be combined with --export-scene".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.material_overrides.is_some() {
+        return Err(CliError::Conflict(
+            "--bake-scene bakes the source materials; drop --material-overrides".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some()
+        && (!parsed.clips.is_empty()
+            || !parsed.attachments.is_empty()
+            || parsed.model_camera != ModelCameraMode::Orbit
+            || !parsed.models.is_empty())
+    {
+        return Err(CliError::Conflict(
+            "--bake-scene bakes the scene only; drop playback flags (--model-clip, --attach, \
+             --model-camera, --model)"
+                .to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some()
+        && (parsed.snapshot.is_some()
+            || parsed.dump_snapshot.is_some()
+            || parsed.frames.is_some()
+            || parsed.presentation)
+    {
+        return Err(CliError::Conflict(
+            "--bake-scene is its own headless mode; drop the snapshot/diagnostics flags"
+                .to_string(),
+        ));
+    }
+    if parsed.ignore_scene_hash && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--ignore-scene-hash requires --model-scene".to_string(),
+        ));
+    }
+    if !parsed.attachments.is_empty() && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--attach requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.ui_document.is_some() && !parsed.window {
+        return Err(CliError::Conflict(
+            "--ui-document requires --window".to_string(),
+        ));
+    }
+    if parsed.ui_screen.is_some() && parsed.ui_document.is_none() {
+        return Err(CliError::Conflict(
+            "--ui-screen requires --ui-document".to_string(),
+        ));
+    }
+    let mut clip_targets = std::collections::BTreeSet::new();
+    for spec in &parsed.clips {
+        match &spec.target {
+            None if parsed.model_scene.is_none() => {
+                return Err(CliError::Conflict(
+                    "--model-clip <CLIP> requires --model-scene".to_string(),
+                ));
+            }
+            Some(id) if parsed.models.is_empty() => {
+                return Err(CliError::Conflict(
+                    "--model-clip <ID>=<CLIP> requires --model".to_string(),
+                ));
+            }
+            Some(id) if !parsed.models.iter().any(|model| &model.id == id) => {
+                return Err(CliError::InvalidValue {
+                    flag: "--model-clip".to_string(),
+                    value: format!("{id} is not a registered --model id"),
+                });
+            }
+            _ => {}
+        }
+        if !clip_targets.insert(spec.target.clone()) {
+            return Err(CliError::InvalidValue {
+                flag: "--model-clip".to_string(),
+                value: format!(
+                    "duplicate clip selection for {}",
+                    spec.target.as_deref().unwrap_or("--model-scene")
+                ),
+            });
+        }
     }
     if parsed.model_scene.is_some() {
         if !parsed.models.is_empty() {
@@ -974,6 +1193,146 @@ mod tests {
     }
 
     #[test]
+    fn export_scene_requires_model_scene_and_window() {
+        let args = run_args(&[
+            "--window",
+            "--model-scene",
+            "scene.json",
+            "--export-scene",
+            "edited.scene-edit.json",
+        ]);
+        assert_eq!(
+            Some(PathBuf::from("edited.scene-edit.json")),
+            args.export_scene
+        );
+        assert!(matches!(
+            parse_args(&["--window", "--export-scene", "edited.json"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&[
+                "--model-scene",
+                "scene.json",
+                "--export-scene",
+                "edited.json"
+            ]),
+            Err(CliError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn bake_scene_is_headless_and_requires_a_model_scene() {
+        let args = run_args(&[
+            "--model-scene",
+            "edit.scene-edit.json",
+            "--bake-scene",
+            "baked.ocpk",
+        ]);
+        assert_eq!(Some(PathBuf::from("baked.ocpk")), args.bake_scene);
+        assert!(!args.ignore_scene_hash);
+
+        let ignored = run_args(&[
+            "--model-scene",
+            "edit.scene-edit.json",
+            "--ignore-scene-hash",
+            "--bake-scene",
+            "baked.json",
+        ]);
+        assert!(ignored.ignore_scene_hash);
+
+        for items in [
+            vec!["--bake-scene", "baked.json"],
+            vec![
+                "--window",
+                "--model-scene",
+                "scene.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--screenshot",
+                "frame.png",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--export-scene",
+                "edit.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--material-overrides",
+                "materials.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--presentation",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--snapshot",
+                "in.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--model-clip",
+                "wave",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--attach",
+                "hand=gun.glb",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--model-camera",
+                "front",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model",
+                "hero=hero.glb",
+                "--model-scene",
+                "scene.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?}"
+            );
+        }
+        assert!(matches!(
+            parse_args(&["--ignore-scene-hash"]),
+            Err(CliError::Conflict(_))
+        ));
+    }
+
+    #[test]
     fn audio_flags_require_the_window() {
         for items in [
             vec!["--no-audio"],
@@ -1122,11 +1481,17 @@ mod tests {
         let headless = run_args(&[
             "--model-scene",
             "fixtures/model-scene-v1.json",
+            "--material-overrides",
+            "fixtures/materials.json",
             "--presentation",
         ]);
         assert_eq!(
             Some(PathBuf::from("fixtures/model-scene-v1.json")),
             headless.model_scene
+        );
+        assert_eq!(
+            Some(PathBuf::from("fixtures/materials.json")),
+            headless.material_overrides
         );
         assert_eq!(ModelCameraMode::Orbit, headless.model_camera);
         assert!(headless.presentation);
@@ -1159,12 +1524,123 @@ mod tests {
     }
 
     #[test]
+    fn animation_clip_and_attachment_flags_parse_and_validate() {
+        let args = run_args(&[
+            "--window",
+            "--model-scene",
+            "assets/hero.glb",
+            "--model-clip",
+            "walk",
+            "--attach",
+            "right-hand=assets/raygun.glb",
+            "--attach",
+            "head=assets/helmet.ocpk",
+        ]);
+        assert_eq!(
+            vec![ClipSpec {
+                target: None,
+                clip: "walk".to_string()
+            }],
+            args.clips
+        );
+        assert_eq!(2, args.attachments.len());
+        assert_eq!("right-hand", args.attachments[0].bone);
+        assert_eq!(PathBuf::from("assets/raygun.glb"), args.attachments[0].path);
+
+        let named = run_args(&[
+            "--window",
+            "--demo",
+            "--model",
+            "hero=assets/hero.glb",
+            "--model-clip",
+            "hero=0",
+        ]);
+        assert_eq!(
+            Some("hero".to_string()),
+            named.clips[0].target,
+            "named target parses"
+        );
+
+        for items in [
+            vec!["--model-clip", "walk"],
+            vec!["--window", "--demo", "--model-clip", "hero=walk"],
+            vec!["--attach", "hand=glove.glb"],
+            vec![
+                "--window",
+                "--demo",
+                "--model",
+                "hero=hero.glb",
+                "--model-clip",
+                "missing=walk",
+            ],
+            vec![
+                "--window",
+                "--model-scene",
+                "scene.glb",
+                "--model-clip",
+                "walk",
+                "--model-clip",
+                "run",
+            ],
+        ] {
+            assert!(
+                matches!(
+                    parse_args(&items),
+                    Err(CliError::Conflict(_)) | Err(CliError::InvalidValue { .. })
+                ),
+                "{items:?} must be rejected"
+            );
+        }
+        assert!(matches!(
+            parse_args(&["--model-scene", "scene.glb", "--attach", "hand"]),
+            Err(CliError::InvalidValue { .. })
+        ));
+        assert!(ClipSpec::parse("none").is_ok());
+        assert!(ClipSpec::parse("ship=0").is_ok());
+        for bad in ["", "ship=", "=walk", "  "] {
+            assert!(ClipSpec::parse(bad).is_err(), "{bad:?} must be rejected");
+        }
+        assert!(USAGE.contains("--attach"));
+        assert!(USAGE.contains("--model-clip"));
+    }
+
+    #[test]
+    fn ui_document_flags_parse_and_require_a_window() {
+        let args = run_args(&[
+            "--window",
+            "--demo",
+            "--ui-document",
+            "fixtures/ui/selection-panel.json",
+            "--ui-screen",
+            "selection",
+        ]);
+        assert_eq!(
+            Some(PathBuf::from("fixtures/ui/selection-panel.json")),
+            args.ui_document
+        );
+        assert_eq!(Some("selection".to_string()), args.ui_screen);
+        assert!(USAGE.contains("--ui-document"));
+        assert!(USAGE.contains("--ui-screen"));
+        for items in [
+            vec!["--ui-document", "ui.json"],
+            vec!["--window", "--ui-screen", "selection"],
+            vec!["--ui-document", "ui.json", "--ui-screen", "selection"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must be a conflict"
+            );
+        }
+    }
+
+    #[test]
     fn model_scene_conflicts_are_explicit() {
         for items in [
             vec!["--model-scene", "scene.json", "--demo"],
             vec!["--model-scene", "scene.json", "--race"],
             vec!["--model-scene", "scene.json", "--net-input"],
             vec!["--model-camera", "front"],
+            vec!["--material-overrides", "materials.json"],
             vec!["--window", "--model-scene", "scene.json", "--demo"],
             vec!["--window", "--model-scene", "scene.json", "--race"],
             vec!["--window", "--model-scene", "scene.json", "--net-input"],
@@ -1184,6 +1660,7 @@ mod tests {
         ));
         assert!(USAGE.contains("--model-scene"));
         assert!(USAGE.contains("--model-camera"));
+        assert!(USAGE.contains("--material-overrides"));
     }
 
     #[test]
