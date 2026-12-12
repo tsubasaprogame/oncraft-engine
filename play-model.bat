@@ -12,6 +12,8 @@ rem   -Attach <bone>=<file>  attach a model to a skeleton node; repeatable
 rem   -Ui <file>        v1 UI document rendered over the scene
 rem   -Screen <id>      screen inside the UI document
 rem   -Export <file>    save target for the scene editor (Ctrl+S in the window)
+rem   -Bake <file>      write a standalone baked scene (.json or .ocpk) and exit
+rem   -IgnoreHash       open an edit even when the base asset hash changed
 rem
 rem In the window: LMB select; 1/2/3 switch translate/rotate/scale;
 rem drag a colored axis or ring to move/rotate/scale the draw;
@@ -30,6 +32,8 @@ set "ATTACH="
 set "UI="
 set "SCREEN="
 set "EXPORT="
+set "BAKE="
+set "IGNOREHASH=0"
 set "SMOKE=0"
 set "DEBUG=0"
 
@@ -68,6 +72,15 @@ if /I "%~1"=="-Export" (
     shift
     goto :next
 )
+if /I "%~1"=="-Bake" (
+    set "BAKE=%~2"
+    shift
+    goto :next
+)
+if /I "%~1"=="-IgnoreHash" (
+    set "IGNOREHASH=1"
+    goto :next
+)
 if not defined SCENE (
     set "SCENE=%~f1"
     goto :next
@@ -81,17 +94,20 @@ goto :parse
 
 :run
 if not defined SCENE goto :usage
-if "%SMOKE%"=="1" (
+if defined BAKE (
+    set "ARGS=--model-scene "%SCENE%" --bake-scene "%BAKE%""
+) else if "%SMOKE%"=="1" (
     set "ARGS=--presentation --model-scene "%SCENE%""
 ) else (
     set "ARGS=--window --width 1600 --height 900 --no-audio --model-scene "%SCENE%""
 )
-if defined CLIP set ARGS=!ARGS! --model-clip "!CLIP!"
-if defined ATTACH set ARGS=!ARGS! !ATTACH!
-if "%SMOKE%"=="0" if defined UI set ARGS=!ARGS! --ui-document "!UI!"
-if "%SMOKE%"=="0" if defined SCREEN set ARGS=!ARGS! --ui-screen "!SCREEN!"
-if "%SMOKE%"=="0" if defined EXPORT set ARGS=!ARGS! --export-scene "!EXPORT!"
-if "%DEBUG%"=="1" if "%SMOKE%"=="0" set ARGS=!ARGS! --debug-ui
+if "%IGNOREHASH%"=="1" set ARGS=!ARGS! --ignore-scene-hash
+if not defined BAKE if defined CLIP set ARGS=!ARGS! --model-clip "!CLIP!"
+if not defined BAKE if defined ATTACH set ARGS=!ARGS! !ATTACH!
+if not defined BAKE if "%SMOKE%"=="0" if defined UI set ARGS=!ARGS! --ui-document "!UI!"
+if not defined BAKE if "%SMOKE%"=="0" if defined SCREEN set ARGS=!ARGS! --ui-screen "!SCREEN!"
+if not defined BAKE if "%SMOKE%"=="0" if defined EXPORT set ARGS=!ARGS! --export-scene "!EXPORT!"
+if not defined BAKE if "%DEBUG%"=="1" if "%SMOKE%"=="0" set ARGS=!ARGS! --debug-ui
 
 set "MANIFEST=%ROOT%render-client-rs\Cargo.toml"
 set "EXE=%ROOT%render-client-rs\target\release\oncraft-native.exe"
@@ -115,6 +131,8 @@ echo   -Attach ^<bone^>=^<file^>     attach a model to a skeleton node; repeatab
 echo   -Ui ^<file^>               v1 UI document
 echo   -Screen ^<id^>             screen inside the UI document
 echo   -Export ^<file^>           save target for Ctrl+S scene edits
+echo   -Bake ^<file^>             write a standalone baked scene (.json or .ocpk)
+echo   -IgnoreHash               load an edit even if the base asset changed
 exit /b 2
 
 :nocargo

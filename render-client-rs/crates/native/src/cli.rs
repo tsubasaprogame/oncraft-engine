@@ -209,6 +209,10 @@ pub struct Args {
     /// Where the play-in-editor saves its scene-edit document. Defaults to
     /// `<base>.scene-edit.json` next to the scene.
     pub export_scene: Option<PathBuf>,
+    /// Write a standalone baked scene (`.json` or `.ocpk`) and exit.
+    pub bake_scene: Option<PathBuf>,
+    /// Load a scene-edit document even when its base hash no longer matches.
+    pub ignore_scene_hash: bool,
     /// Startup clip override(s); see [`ClipSpec`].
     pub clips: Vec<ClipSpec>,
     /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
@@ -269,6 +273,8 @@ impl Default for Args {
             model_scene: None,
             material_overrides: None,
             export_scene: None,
+            bake_scene: None,
+            ignore_scene_hash: false,
             clips: Vec::new(),
             attachments: Vec::new(),
             ui_document: None,
@@ -341,6 +347,8 @@ Window (winit + wgpu):
                            --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
   --export-scene <FILE>    save target for the play-in-editor (window + model-scene)
+  --bake-scene <FILE>      write a standalone baked scene (.json or .ocpk) and exit
+  --ignore-scene-hash      load an edit even when its base asset hash changed
   --ui-document <FILE>     v1 JSON UI document rendered by the native overlay
   --ui-screen <ID>         screen inside --ui-document (default: first)
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
@@ -450,6 +458,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--export-scene" => {
                 parsed.export_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
             }
+            "--bake-scene" => {
+                parsed.bake_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--ignore-scene-hash" => parsed.ignore_scene_hash = true,
             "--model-clip" => {
                 let value = take_value(&mut iter, &flag)?;
                 parsed.clips.push(ClipSpec::parse(&value)?);
@@ -606,6 +618,59 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
     if parsed.export_scene.is_some() && !parsed.window {
         return Err(CliError::Conflict(
             "--export-scene requires --window".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--bake-scene requires --model-scene".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.window {
+        return Err(CliError::Conflict(
+            "--bake-scene is headless; drop --window".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.screenshot.is_some() {
+        return Err(CliError::Conflict(
+            "--bake-scene cannot be combined with --screenshot".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.export_scene.is_some() {
+        return Err(CliError::Conflict(
+            "--bake-scene cannot be combined with --export-scene".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some() && parsed.material_overrides.is_some() {
+        return Err(CliError::Conflict(
+            "--bake-scene bakes the source materials; drop --material-overrides".to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some()
+        && (!parsed.clips.is_empty()
+            || !parsed.attachments.is_empty()
+            || parsed.model_camera != ModelCameraMode::Orbit
+            || !parsed.models.is_empty())
+    {
+        return Err(CliError::Conflict(
+            "--bake-scene bakes the scene only; drop playback flags (--model-clip, --attach, \
+             --model-camera, --model)"
+                .to_string(),
+        ));
+    }
+    if parsed.bake_scene.is_some()
+        && (parsed.snapshot.is_some()
+            || parsed.dump_snapshot.is_some()
+            || parsed.frames.is_some()
+            || parsed.presentation)
+    {
+        return Err(CliError::Conflict(
+            "--bake-scene is its own headless mode; drop the snapshot/diagnostics flags"
+                .to_string(),
+        ));
+    }
+    if parsed.ignore_scene_hash && parsed.model_scene.is_none() {
+        return Err(CliError::Conflict(
+            "--ignore-scene-hash requires --model-scene".to_string(),
         ));
     }
     if !parsed.attachments.is_empty() && parsed.model_scene.is_none() {
@@ -1151,6 +1216,118 @@ mod tests {
                 "--export-scene",
                 "edited.json"
             ]),
+            Err(CliError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn bake_scene_is_headless_and_requires_a_model_scene() {
+        let args = run_args(&[
+            "--model-scene",
+            "edit.scene-edit.json",
+            "--bake-scene",
+            "baked.ocpk",
+        ]);
+        assert_eq!(Some(PathBuf::from("baked.ocpk")), args.bake_scene);
+        assert!(!args.ignore_scene_hash);
+
+        let ignored = run_args(&[
+            "--model-scene",
+            "edit.scene-edit.json",
+            "--ignore-scene-hash",
+            "--bake-scene",
+            "baked.json",
+        ]);
+        assert!(ignored.ignore_scene_hash);
+
+        for items in [
+            vec!["--bake-scene", "baked.json"],
+            vec![
+                "--window",
+                "--model-scene",
+                "scene.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--screenshot",
+                "frame.png",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--export-scene",
+                "edit.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--material-overrides",
+                "materials.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--presentation",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--snapshot",
+                "in.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--model-clip",
+                "wave",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--attach",
+                "hand=gun.glb",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model-scene",
+                "scene.json",
+                "--model-camera",
+                "front",
+                "--bake-scene",
+                "baked.json",
+            ],
+            vec![
+                "--model",
+                "hero=hero.glb",
+                "--model-scene",
+                "scene.json",
+                "--bake-scene",
+                "baked.json",
+            ],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?}"
+            );
+        }
+        assert!(matches!(
+            parse_args(&["--ignore-scene-hash"]),
             Err(CliError::Conflict(_))
         ));
     }

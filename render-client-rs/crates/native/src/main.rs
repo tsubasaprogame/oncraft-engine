@@ -48,6 +48,13 @@ fn run_with(args: Args) -> i32 {
             }
         };
     }
+    if let Some(target) = &args.bake_scene {
+        let Some(source) = &args.model_scene else {
+            eprintln!("--bake-scene requires --model-scene");
+            return 2;
+        };
+        return run_bake_scene(source, target, !args.ignore_scene_hash);
+    }
     if args.window {
         return oncraft_native::window::run_cli(&args);
     }
@@ -63,6 +70,7 @@ fn run_with(args: Args) -> i32 {
             scene_clip,
             &args.attachments,
             args.presentation,
+            !args.ignore_scene_hash,
         );
     }
     if let Some(path) = &args.snapshot {
@@ -228,6 +236,38 @@ fn finish(session: &NativeSession, args: &Args) -> i32 {
     0
 }
 
+fn run_bake_scene(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    verify_base_hash: bool,
+) -> i32 {
+    let options = oncraft_native::SceneLoadOptions { verify_base_hash };
+    match oncraft_native::bake_scene(source, target, options) {
+        Ok(stats) => {
+            for warning in &stats.warnings {
+                eprintln!("bake warning: {warning}");
+            }
+            println!(
+                "baked: path={} format={} bytes={} sha256={} draws={} edited_draws={} textures={} nodes={} meshes={}",
+                target.display(),
+                stats.format.as_str(),
+                stats.bytes,
+                stats.sha256.as_deref().unwrap_or("-"),
+                stats.draws,
+                stats.edited_draws,
+                stats.textures,
+                stats.nodes,
+                stats.meshes
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            2
+        }
+    }
+}
+
 /// Headless `--model-scene`: read, validate and report without creating a GPU
 /// device or connecting to a bridge.
 fn run_model_scene_headless(
@@ -236,14 +276,21 @@ fn run_model_scene_headless(
     clip: Option<&str>,
     attachments: &[oncraft_native::BoneAttachmentSpec],
     presentation: bool,
+    verify_base_hash: bool,
 ) -> i32 {
-    let mut loaded = match oncraft_native::load_model_scene(path) {
+    let mut loaded = match oncraft_native::load_model_scene_with_options(
+        path,
+        oncraft_native::SceneLoadOptions { verify_base_hash },
+    ) {
         Ok(loaded) => loaded,
         Err(error) => {
             eprintln!("{error}");
             return 2;
         }
     };
+    for warning in &loaded.warnings {
+        eprintln!("warning: {warning}");
+    }
     if let Some(overrides_path) = overrides_path {
         let overrides = match oncraft_native::load_material_overrides(overrides_path) {
             Ok(overrides) => overrides,

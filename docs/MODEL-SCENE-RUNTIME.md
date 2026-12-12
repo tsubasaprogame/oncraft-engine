@@ -10,6 +10,8 @@ document covers the runtime half added on top of it.
 - Loader: `render-client-rs/crates/native/src/model_scene.rs`
 - Animation: `render-client-rs/crates/native/src/model_animation.rs`
 - Material overrides: `render-client-rs/crates/native/src/material_overrides.rs`
+- Editor save format: `render-client-rs/crates/native/src/scene_edit.rs`
+- Standalone bake: `render-client-rs/crates/native/src/bake.rs`
 - CLI: `oncraft-native --model-scene <JSON|OCPK|glTF|GLB>`
 - Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob; `skinned-hero.glb` + cooked `skinned-hero.json` (two-joint `wave` clip, committed demo asset)
 - Tests: `cargo test -p oncraft-native -p oncraft-wgpu-renderer`
@@ -256,6 +258,7 @@ play-model.bat export\hero.glb -Clip Walk -Attach right-hand=export\raygun.glb
 play-model.bat export\hero.glb -SmokeTest
 play-model.bat export\hero.glb -DebugUi
 play-model.bat export\hero.glb -Export export\hero.scene-edit.json
+play-model.bat export\hero.glb -Bake export\hero.baked.ocpk
 ```
 
 OCPK packs use the same flag; the loader selects the container by the `OCPK`
@@ -342,20 +345,21 @@ nudges with a diagnostic.
 ### Saving scene edits
 
 `Ctrl+S` or the `Save scene` button writes a versioned
-`oncraft.scene-edit` v1 document. The save target is:
+`oncraft.scene-edit` document (`version: 2`). The save target is:
 
 1. `--export-scene <FILE>` when supplied;
 2. the opened `.scene-edit.json` itself when the window was started from an
    edit document;
 3. otherwise `<source stem>.scene-edit.json` next to the base scene.
 
-The document references the base asset by a relative path and stores the world
-matrix of every draw:
+The document references the base asset by a relative path, stores its SHA-256
+and records the world matrix of every draw:
 
 ```json
 {
   "format": "oncraft.scene-edit",
-  "version": 1,
+  "version": 2,
+  "baseSha256": "9f2c…",
   "base": "scene.json",
   "draws": [
     { "draw": 0, "model": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] }
@@ -370,11 +374,69 @@ idempotent. The editor refuses to overwrite the base scene. `Reset draw`
 restores the transform the scene was opened with, not necessarily the original
 asset transform.
 
-This is a save format for editor sessions, not a standalone shipping asset: it
-does not bake a new glTF/OCPK yet, and it does not save material overrides,
-camera state or selection. The document references draw indices, so changing the
-base scene can invalidate a saved edit; there is no base hash guard yet. A
-geometry bake/export is a separate step.
+`baseSha256` guards against editing a base asset that changed after the edit was
+saved. When the stored hash does not match, loading fails with a diagnostic that
+names both the expected and the actual digest; `--ignore-scene-hash` (launcher:
+`-IgnoreHash`) loads the document anyway and prints a warning. Version 1
+documents without `baseSha256` still load; the next save upgrades them to
+version 2.
+
+This is a save format for editor sessions, not a standalone shipping asset by
+itself. It does not save material overrides, camera state or selection. The
+document references draw indices, so changing the base scene can invalidate a
+saved edit even when its hash is ignored. Use the bake step below to produce a
+self-contained asset.
+
+### Baking a standalone scene
+
+`--bake-scene <FILE>` (launcher: `-Bake <FILE>`) resolves a scene and its edit
+chain into a new standalone asset and exits. The target extension selects the
+container:
+
+- `.json` — cooked `oncraft.gltf` JSON plus the encoded texture blobs under
+  `textures/`, relative to the target;
+- `.ocpk` — a self-contained OCPK v1 pack with the scene entry and every
+  texture blob.
+
+```bat
+oncraft-native.exe --model-scene export\hero.scene-edit.json ^
+  --bake-scene export\hero.baked.ocpk
+
+oncraft-native.exe --model-scene export\hero.glb ^
+  --bake-scene build\hero.json
+```
+
+The command is headless and requires `--model-scene`; it cannot be combined with
+`--window`, `--screenshot`, `--export-scene`, `--material-overrides` or
+playback/snapshot flags. It honours `--ignore-scene-hash` for a stale edit
+document. It prints one line with
+the format, byte size (the pack size, or the scene JSON size for a bundle),
+SHA-256 for OCPK (JSON reports `-`), draw counts and texture count. It refuses
+to overwrite the opened scene or its base asset.
+
+Bake semantics:
+
+- Scene-edit documents store every draw; the baker compares each saved world
+  matrix with the base scene and keeps only the draws that actually changed.
+  Baking an unchanged or partly edited document therefore leaves unrelated
+  draws in their original nodes.
+- Only nodes that own a changed draw are rewritten. Each such node keeps its
+  place in the hierarchy (children, cameras and lights stay attached), but its
+  mesh is moved to a new flat node with identity rotation/scale and the edited
+  pivot as translation.
+- Edited geometry is transformed into pivot-relative space. This bakes shear
+  and mirroring, which a glTF TRS node cannot express; mirrored triangles have
+  their winding reversed.
+- All other nodes, materials, textures, skins and animation channels are copied
+  unchanged, so a partly edited scene keeps its animated characters intact.
+- Changed draws on skinned nodes, below a skin joint, or on animated nodes are
+  rejected with a diagnostic instead of silently freezing animation. Unchanged
+  skinned draws saved next to a static edit are ignored.
+- Texture blobs are validated as safe relative paths before a JSON bundle is
+  written, so a hand-written scene cannot escape the target directory.
+
+The resulting file is a normal `--model-scene` input; opening it does not need
+the original asset or the edit document.
 
 ### Material overrides and alpha modes
 

@@ -51,7 +51,7 @@ OnCraft — детерминированное игровое ядро и игр
 - Opt-in Hi-Z occlusion для vegetation и PBR: previous-frame depth pyramid, консервативный box-тест, optional camera reprojection, fallback на frustum-only.
 - PBR поддерживает opt-in GPU culling для cube/sphere-батчей (compute compact + indexed-indirect, CPU fallback).
 - GPU skinning, shared CSM для skinned-моделей, skinned depth prepass и motion vectors.
-- Imported glTF/GLB/OCPK-модели: `--model-scene` принимает cooked JSON, OCPK и сырой `.glb`/`.gltf`; dynamic `RenderSnapshot.modelInstances` (`--model id=path`), GPU-кэш по id, группировка по модели, tint/emissive; glTF alpha modes, `KHR_materials_transmission` как alpha-приближение и `--material-overrides`; skins/clips через GPU skinning, `--model-clip` для стартового клипа и `--attach` для оборудования на костях; камера model-scene кадрирует и миллиметровые CAD-детали, и крупные сцены; выбор, панель/гизмо трансформации и сохранение правок в `oncraft.scene-edit` v1; LOD не поддерживается.
+- Imported glTF/GLB/OCPK-модели: `--model-scene` принимает cooked JSON, OCPK и сырой `.glb`/`.gltf`; dynamic `RenderSnapshot.modelInstances` (`--model id=path`), GPU-кэш по id, группировка по модели, tint/emissive; glTF alpha modes, `KHR_materials_transmission` как alpha-приближение и `--material-overrides`; skins/clips через GPU skinning, `--model-clip` для стартового клипа и `--attach` для оборудования на костях; камера model-scene кадрирует и миллиметровые CAD-детали, и крупные сцены; выбор, панель/гизмо трансформации и сохранение правок в `oncraft.scene-edit` v2 с SHA-256 базы; `--bake-scene` запекает правки в самостоятельный JSON/OCPK; LOD не поддерживается.
 - Deterministic render report, same-adapter golden frames, scene preview CLI, GPU timings и acceptance scenes.
 - JSON Lines schema v1 и opt-in binary schema v2; additive `RenderSkinnedEntity` в обоих каналах.
 - OCPK asset pack, GPU residency/leases, hot reload и `oncraft-asset-gpu` CLI.
@@ -164,8 +164,10 @@ OnCraft — детерминированное игровое ядро и игр
   детали стрелки двигают X/Z, `PageUp`/`PageDown` — Y (`Shift` ×10, `Alt` ×0.1),
   `1`/`2`/`3` переключают translate/rotate/scale, а перетаскивание цветной оси
   или кольца гизмо левой кнопкой двигает, вращает или масштабирует деталь. `Ctrl+S`
-  сохраняет `oncraft.scene-edit` v1 (цель — `--export-scene`/`-Export` или файл
-  рядом с исходной сценой). Привязки `select`/`context_menu` лежат в
+  сохраняет `oncraft.scene-edit` v2 с SHA-256 базового ассета (цель —
+  `--export-scene`/`-Export` или файл рядом с исходной сценой). `-IgnoreHash`
+  открывает устаревший edit с предупреждением, `-Bake <file>` запекает правки в
+  самостоятельный `.json`/`.ocpk`. Привязки `select`/`context_menu` лежат в
   `config/input-map.json`.
 - `-Ui <file> -Screen <id>` — версионированный `oncraft.ui-document` v1:
   окна, вложенные панели, списки, кнопки, tooltips, PNG-картинки,

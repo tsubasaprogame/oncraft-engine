@@ -459,6 +459,7 @@ mod tests {
             source: SceneSource::Json,
             path: PathBuf::from("fixture.json"),
             base_path: PathBuf::from("fixture.json"),
+            warnings: Vec::new(),
         }
     }
 

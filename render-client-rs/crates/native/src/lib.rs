@@ -12,6 +12,7 @@
 //! * `:render-lwjgl` и `render-dx12` остаются рабочими эталонами.
 
 pub mod audio;
+pub mod bake;
 pub mod benchmark;
 pub mod bridge;
 pub mod cli;
@@ -29,6 +30,7 @@ pub mod screenshot;
 pub mod ui;
 pub mod window;
 
+pub use bake::{bake_scene, BakeError, BakeFormat, BakeStats};
 pub use benchmark::{
     build_report, percentile, write_report, BenchmarkMetadata, BenchmarkOptions, BenchmarkRecorder,
     BenchmarkSnapshot, FrameCounts,
@@ -50,10 +52,10 @@ pub use model_animation::{
 };
 pub use model_scene::{
     animated_instances_frame, attachment_frame, load_bone_attachments, load_model_scene,
-    load_named_models, merge_skinned_frames, without_skinned_instances, BoneAttachmentSpec,
-    LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
-    ModelSceneLoadError, ModelSceneSummary, NamedModelSpec, SceneSource, MAX_MODEL_ID_LEN,
-    SCENE_ENTRY_ID,
+    load_model_scene_with_options, load_named_models, merge_skinned_frames,
+    without_skinned_instances, BoneAttachmentSpec, LoadedBoneAttachment, LoadedModelScene,
+    LoadedNamedModel, ModelSceneBounds, ModelSceneLoadError, ModelSceneSummary, NamedModelSpec,
+    SceneLoadOptions, SceneSource, MAX_MODEL_ID_LEN, SCENE_ENTRY_ID,
 };
 pub use pick::{closest, ray_aabb, screen_ray, Aabb, Ray};
 pub use render_loop::{

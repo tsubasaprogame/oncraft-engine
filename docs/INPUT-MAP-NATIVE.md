@@ -234,8 +234,10 @@ model-scene view. With a static draw selected, `←`/`→` nudge X, `↓`/`↑` 
 Z and `PageDown`/`PageUp` nudge Y; `Shift` is ×10 and `Alt` is ×0.1. Digits
 `1`/`2`/`3` switch translate/rotate/scale. Dragging a gizmo axis or ring with
 the left mouse button moves, rotates or scales the draw (the default `select`
-binding). `Ctrl+S` writes the scene-edit document; `--export-scene` changes the
-target.
+binding). `Ctrl+S` writes the version 2 scene-edit document with the base asset
+SHA-256; `--export-scene` changes the target and `--ignore-scene-hash` opens a
+stale edit with a warning. `--bake-scene` turns the edit into a standalone
+cooked JSON/OCPK asset.
 
 The panel is a versioned `oncraft.ui-document` v1 screen; see
 [UI-DOCUMENT.md](UI-DOCUMENT.md) for the schema, `--ui-document` and the data

@@ -91,6 +91,22 @@ impl std::fmt::Display for ModelSceneLoadError {
 
 impl std::error::Error for ModelSceneLoadError {}
 
+/// Load-time switches shared by the converted and raw scene paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneLoadOptions {
+    /// Reject a scene-edit document when its stored base hash does not match
+    /// the base file. `false` loads it with a warning instead.
+    pub verify_base_hash: bool,
+}
+
+impl Default for SceneLoadOptions {
+    fn default() -> Self {
+        Self {
+            verify_base_hash: true,
+        }
+    }
+}
+
 /// Counters printed by the CLI and the native window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ModelSceneSummary {
@@ -171,6 +187,8 @@ pub struct LoadedModelScene {
     /// The actual geometry asset. Equal to `path` except when `path` is a
     /// scene-edit document that references a base scene.
     pub base_path: PathBuf,
+    /// Non-fatal load issues (for example an unverified base hash).
+    pub warnings: Vec<String>,
 }
 
 impl LoadedModelScene {
@@ -546,18 +564,195 @@ pub fn animated_instances_frame(
 /// Maximum number of nested `oncraft.scene-edit` documents.
 const MAX_SCENE_EDIT_DEPTH: u32 = 8;
 
+/// The source `ImportedScene` plus its texture payloads, before runtime
+/// conversion. The bake path uses it to preserve skins, animations and
+/// material data that [`LoadedModelScene`] intentionally does not retain.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RawModelScene {
+    pub scene: ImportedScene,
+    pub textures: BTreeMap<u32, Vec<u8>>,
+    /// Draw-index world matrices layered over the base asset by edits.
+    pub overrides: BTreeMap<usize, Mat4>,
+    pub source: SceneSource,
+    pub path: PathBuf,
+    pub base_path: PathBuf,
+    pub warnings: Vec<String>,
+}
+
+/// One flattened mesh node in `ImportedScene` draw order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DrawTarget {
+    pub node_slot: usize,
+    pub primitive_slot: usize,
+}
+
+/// Flatten mesh nodes into the same draw order [`build_scene`] uses: source
+/// node order, then primitive order. Skinned and static draws share the list;
+/// callers decide which ones they may edit.
+pub(crate) fn draw_targets(scene: &ImportedScene) -> Vec<DrawTarget> {
+    let mut targets = Vec::new();
+    for (node_slot, node) in scene.nodes.iter().enumerate() {
+        let Some(mesh_index) = node.mesh else {
+            continue;
+        };
+        let Some(mesh) = scene.meshes.iter().find(|mesh| mesh.index == mesh_index) else {
+            continue;
+        };
+        for primitive_slot in 0..mesh.primitives.len() {
+            targets.push(DrawTarget {
+                node_slot,
+                primitive_slot,
+            });
+        }
+    }
+    targets
+}
+
+/// Load the raw imported scene behind `path`, including any nested edits.
+pub(crate) fn load_raw_model_scene(
+    path: &Path,
+    options: SceneLoadOptions,
+) -> Result<RawModelScene, ModelSceneLoadError> {
+    load_raw_model_scene_depth(path, 0, options)
+}
+
+fn load_raw_model_scene_depth(
+    path: &Path,
+    depth: u32,
+    options: SceneLoadOptions,
+) -> Result<RawModelScene, ModelSceneLoadError> {
+    if depth > MAX_SCENE_EDIT_DEPTH {
+        return Err(ModelSceneLoadError::Unsupported(format!(
+            "scene-edit chain is deeper than {MAX_SCENE_EDIT_DEPTH} documents at {}",
+            path.display()
+        )));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|error| ModelSceneLoadError::Io(format!("{}: {error}", path.display())))?;
+    let is_gltf_extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gltf"));
+    if bytes.starts_with(b"glTF") || is_gltf_extension {
+        let base = path.parent().unwrap_or_else(|| Path::new("."));
+        let result = oncraft_render_import::import_bytes(
+            &bytes,
+            Some(base),
+            &oncraft_render_import::ImportOptions::default(),
+        )
+        .map_err(|error| ModelSceneLoadError::Import(format!("{}: {error}", path.display())))?;
+        let textures = result
+            .scene
+            .textures
+            .iter()
+            .map(|texture| (texture.index, texture.bytes().to_vec()))
+            .collect();
+        Ok(RawModelScene {
+            scene: result.scene,
+            textures,
+            overrides: BTreeMap::new(),
+            source: SceneSource::Glb,
+            path: path.to_path_buf(),
+            base_path: path.to_path_buf(),
+            warnings: Vec::new(),
+        })
+    } else if bytes.starts_with(b"OCPK") {
+        let pack = AssetPack::parse(&bytes)
+            .map_err(|error| ModelSceneLoadError::Pack(format!("{}: {error}", path.display())))?;
+        let scene_bytes = pack
+            .payload(SCENE_ENTRY_ID)
+            .map_err(|error| ModelSceneLoadError::Pack(format!("{SCENE_ENTRY_ID}: {error}")))?;
+        let scene: ImportedScene = serde_json::from_slice(scene_bytes)
+            .map_err(|error| ModelSceneLoadError::Json(format!("{SCENE_ENTRY_ID}: {error}")))?;
+        validate_scene_header(&scene)?;
+        let mut textures = BTreeMap::new();
+        for texture in &scene.textures {
+            let payload = pack.payload(&texture.blob).map_err(|error| {
+                ModelSceneLoadError::Pack(format!(
+                    "texture '{}' ({}): {error}",
+                    texture.blob, texture.index
+                ))
+            })?;
+            textures.insert(texture.index, payload.to_vec());
+        }
+        Ok(RawModelScene {
+            scene,
+            textures,
+            overrides: BTreeMap::new(),
+            source: SceneSource::Ocpk,
+            path: path.to_path_buf(),
+            base_path: path.to_path_buf(),
+            warnings: Vec::new(),
+        })
+    } else if crate::scene_edit::looks_like_edit(&bytes) {
+        let edit = crate::scene_edit::parse(path, &bytes, options)
+            .map_err(crate::scene_edit::SceneEditError::into_load_error)?;
+        let mut base = load_raw_model_scene_depth(&edit.base_path, depth + 1, options)?;
+        let targets = draw_targets(&base.scene);
+        for (index, model) in edit.draws {
+            if index >= targets.len() {
+                return Err(ModelSceneLoadError::Invalid {
+                    what: "scene edit",
+                    detail: format!(
+                        "draw {index} is outside the {} draws of {}",
+                        targets.len(),
+                        edit.base_path.display()
+                    ),
+                });
+            }
+            base.overrides.insert(index, model);
+        }
+        base.path = path.to_path_buf();
+        base.base_path = edit.base_path;
+        base.source = SceneSource::Edit;
+        base.warnings.extend(edit.warnings);
+        Ok(base)
+    } else {
+        let scene: ImportedScene = serde_json::from_slice(&bytes)
+            .map_err(|error| ModelSceneLoadError::Json(format!("{}: {error}", path.display())))?;
+        validate_scene_header(&scene)?;
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        let mut textures = BTreeMap::new();
+        for texture in &scene.textures {
+            let blob_path = directory.join(&texture.blob);
+            let payload = std::fs::read(&blob_path).map_err(|error| {
+                ModelSceneLoadError::Io(format!("{}: {error}", blob_path.display()))
+            })?;
+            textures.insert(texture.index, payload);
+        }
+        Ok(RawModelScene {
+            scene,
+            textures,
+            overrides: BTreeMap::new(),
+            source: SceneSource::Json,
+            path: path.to_path_buf(),
+            base_path: path.to_path_buf(),
+            warnings: Vec::new(),
+        })
+    }
+}
+
 /// Load a scene from cooked JSON, an OCPK pack, or a raw `.gltf`/`.glb`.
 ///
 /// Raw glTF is imported in memory with the same deterministic importer the cook
 /// CLI uses. It is the quick path for previewing a friend's asset; cooking to
 /// OCPK is still recommended for shipping.
 pub fn load_model_scene(path: &Path) -> Result<LoadedModelScene, ModelSceneLoadError> {
-    load_model_scene_depth(path, 0)
+    load_model_scene_with_options(path, SceneLoadOptions::default())
+}
+
+/// Load a scene with explicit hash-verification behaviour.
+pub fn load_model_scene_with_options(
+    path: &Path,
+    options: SceneLoadOptions,
+) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    load_model_scene_depth(path, 0, options)
 }
 
 pub(crate) fn load_model_scene_depth(
     path: &Path,
     depth: u32,
+    options: SceneLoadOptions,
 ) -> Result<LoadedModelScene, ModelSceneLoadError> {
     if depth > MAX_SCENE_EDIT_DEPTH {
         return Err(ModelSceneLoadError::Unsupported(format!(
@@ -576,7 +771,7 @@ pub(crate) fn load_model_scene_depth(
     } else if bytes.starts_with(b"OCPK") {
         load_ocpk(path, &bytes)
     } else if crate::scene_edit::looks_like_edit(&bytes) {
-        crate::scene_edit::load_with_depth(path, &bytes, depth)
+        crate::scene_edit::load_with_depth(path, &bytes, depth, options)
             .map_err(crate::scene_edit::SceneEditError::into_load_error)
     } else {
         load_json(path, &bytes)
@@ -714,12 +909,7 @@ fn ensure_unique(
     Ok(())
 }
 
-fn build_scene(
-    path: &Path,
-    scene: ImportedScene,
-    source: SceneSource,
-    texture_payloads: &BTreeMap<u32, Vec<u8>>,
-) -> Result<LoadedModelScene, ModelSceneLoadError> {
+fn validate_scene_header(scene: &ImportedScene) -> Result<(), ModelSceneLoadError> {
     if scene.format != SCENE_FORMAT {
         return Err(ModelSceneLoadError::Unsupported(format!(
             "format '{}', expected '{SCENE_FORMAT}'",
@@ -732,6 +922,16 @@ fn build_scene(
             scene.version
         )));
     }
+    Ok(())
+}
+
+fn build_scene(
+    path: &Path,
+    scene: ImportedScene,
+    source: SceneSource,
+    texture_payloads: &BTreeMap<u32, Vec<u8>>,
+) -> Result<LoadedModelScene, ModelSceneLoadError> {
+    validate_scene_header(&scene)?;
 
     ensure_unique(scene.nodes.iter().map(|node| node.index), "node")?;
     ensure_unique(scene.meshes.iter().map(|mesh| mesh.index), "mesh")?;
@@ -920,6 +1120,7 @@ fn build_scene(
         source,
         path: path.to_path_buf(),
         base_path: path.to_path_buf(),
+        warnings: Vec::new(),
     };
     // Frame the camera on what the playback path actually draws. Static
     // bind-pose copies of skinned nodes are excluded, and the skinned bind

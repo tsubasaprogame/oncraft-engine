@@ -310,10 +310,19 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         );
     }
     let mut model_scene = match &args.model_scene {
-        Some(path) => Some(
-            crate::model_scene::load_model_scene(path)
-                .map_err(|error| WindowError::ModelScene(error.to_string()))?,
-        ),
+        Some(path) => {
+            let loaded = crate::model_scene::load_model_scene_with_options(
+                path,
+                crate::model_scene::SceneLoadOptions {
+                    verify_base_hash: !args.ignore_scene_hash,
+                },
+            )
+            .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+            for warning in &loaded.warnings {
+                eprintln!("warning: {warning}");
+            }
+            Some(loaded)
+        }
         None => None,
     };
     if let (Some(loaded), Some(path)) = (model_scene.as_mut(), args.material_overrides.as_ref()) {

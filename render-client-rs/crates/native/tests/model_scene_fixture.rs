@@ -101,6 +101,123 @@ fn headless_hidden_binary_exits_cleanly() {
     assert!(stdout.contains("draws=2"), "{stdout}");
 }
 
+fn write_edit(directory: &std::path::Path, draw: u32, translation: [f32; 3]) -> PathBuf {
+    let base = fixture_dir().join("scene.json");
+    let base_bytes = std::fs::read(&base).expect("base bytes");
+    let document = serde_json::json!({
+        "format": "oncraft.scene-edit",
+        "version": 2,
+        "baseSha256": oncraft_asset::sha256::hex(&oncraft_asset::sha256::digest(&base_bytes)),
+        "base": base.to_string_lossy().replace('\\', "/"),
+        "draws": [{
+            "draw": draw,
+            "model": glam::Mat4::from_translation(glam::Vec3::from_array(translation))
+                .to_cols_array(),
+        }],
+    });
+    let path = directory.join("edit.scene-edit.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&document).expect("edit JSON"),
+    )
+    .expect("write edit");
+    path
+}
+
+#[test]
+fn bake_scene_cli_writes_a_standalone_pack() {
+    let directory =
+        std::env::temp_dir().join(format!("oncraft-native-bake-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("temp directory");
+    let edit = write_edit(&directory, 1, [3.0, 4.0, 5.0]);
+    let baked = directory.join("baked.ocpk");
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--model-scene")
+        .arg(&edit)
+        .arg("--bake-scene")
+        .arg(&baked)
+        .output()
+        .expect("bake runs");
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("format=ocpk"), "{stdout}");
+    assert!(stdout.contains("edited_draws=1"), "{stdout}");
+
+    let loaded = load_model_scene(&baked).expect("baked pack loads");
+    assert_eq!(2, loaded.scene.draws.len());
+    let origin = loaded.scene.draws[1].model.w_axis.truncate();
+    assert!((origin - glam::Vec3::new(3.0, 4.0, 5.0)).length() < 1.0e-4);
+
+    let inspection = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--model-scene")
+        .arg(&baked)
+        .output()
+        .expect("inspection runs");
+    assert!(
+        inspection.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&inspection.stderr)
+    );
+    assert!(String::from_utf8_lossy(&inspection.stdout).contains("source=ocpk"));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn stale_scene_hash_fails_unless_explicitly_ignored() {
+    let directory =
+        std::env::temp_dir().join(format!("oncraft-native-bake-hash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("temp directory");
+    let edit = write_edit(&directory, 1, [1.0, 0.0, 0.0]);
+    let text = std::fs::read_to_string(&edit).expect("edit");
+    let text = text.replace(
+        &format!(
+            "\"baseSha256\": \"{}\"",
+            oncraft_asset::sha256::hex(&oncraft_asset::sha256::digest(
+                &std::fs::read(fixture_dir().join("scene.json")).expect("base")
+            ))
+        ),
+        &format!("\"baseSha256\": \"{}\"", "0".repeat(64)),
+    );
+    std::fs::write(&edit, text).expect("stale edit");
+
+    let failed = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--model-scene")
+        .arg(&edit)
+        .output()
+        .expect("headless runs");
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("changed since"),
+        "stderr={}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
+
+    let ignored = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--model-scene")
+        .arg(&edit)
+        .arg("--ignore-scene-hash")
+        .output()
+        .expect("headless runs");
+    assert!(
+        ignored.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&ignored.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&ignored.stderr).contains("warning: base scene changed"),
+        "stderr={}",
+        String::from_utf8_lossy(&ignored.stderr)
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}
+
 fn model_instances_snapshot() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/model-instances-snapshot-v1.json")

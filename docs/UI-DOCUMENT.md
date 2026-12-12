@@ -167,8 +167,9 @@ sets the Ctrl+S target for built-in or external editor documents.
 - UI image textures have no mip chain; a large PNG shown in a much smaller
   widget can alias. Aspect ratio is not preserved.
 - No visual document editor or live reload yet; edit JSON and restart.
-- Transform editing saves an `oncraft.scene-edit` overlay, not a new
-  glTF/OCPK; there is no undo/redo or numeric transform entry yet.
+- Transform editing saves an `oncraft.scene-edit` overlay; produce a standalone
+  cooked JSON/OCPK with `--bake-scene`. There is no undo/redo or numeric
+  transform entry yet.
 - Material overrides, camera state and selection are not part of the saved
   scene edit.
 - No localization/resource lookup; bindings provide strings.
