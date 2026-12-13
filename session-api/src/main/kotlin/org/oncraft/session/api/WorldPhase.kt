@@ -6,7 +6,7 @@ package org.oncraft.session.api
  * PLANNING — мир заморожен, игрок отдаёт приказы.
  * RESOLVING — идёт ход (TURN_TICKS тиков), всё движется.
  *
- * Живёт в :session-api, чтобы :ui-cli и :ui-desktop видели её
+ * Живёт в :session-api, чтобы :ui-desktop видел её
  * без зависимости от :slices-session.
  */
 enum class WorldPhase {

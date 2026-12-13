@@ -1,0 +1,120 @@
+{
+  "format": "oncraft.ui-document",
+  "version": 1,
+  "screens": [
+    {
+      "id": "hud",
+      "windows": [
+        {
+          "id": "main",
+          "title": "Scene HUD",
+          "anchor": "top-left",
+          "width": 340,
+          "rows": [
+            {
+              "type": "label",
+              "text": "Source: {{scene-source}} · models: {{scene-models}}",
+              "style": "accent"
+            },
+            {
+              "type": "label",
+              "text": "Draws {{scene-draws}} · meshes {{scene-meshes}}",
+              "style": "muted"
+            },
+            {
+              "type": "label",
+              "text": "Vertices {{scene-vertices}} · triangles {{scene-triangles}}",
+              "style": "muted"
+            },
+            {
+              "type": "label",
+              "text": "Bounds r={{scene-radius}} · camera d={{camera-distance}}",
+              "style": "muted"
+            },
+            {
+              "type": "separator"
+            },
+            {
+              "type": "panel",
+              "title": "Camera",
+              "rows": [
+                {
+                  "type": "button",
+                  "text": "Frame scene",
+                  "action": { "id": "cam-frame" },
+                  "tooltip": "Fit the whole imported scene; works without a selection"
+                },
+                {
+                  "type": "button",
+                  "text": "Reset camera",
+                  "action": { "id": "cam-reset" },
+                  "tooltip": "Restore the startup framing (same as Home)"
+                },
+                {
+                  "type": "button",
+                  "text": "Focus selection",
+                  "action": { "id": "cam-focus" },
+                  "tooltip": "Frame the selected draw; needs a selection (same as F)"
+                }
+              ]
+            },
+            {
+              "type": "separator"
+            },
+            {
+              "type": "panel",
+              "title": "Playback · {{anim-count}} clips",
+              "rows": [
+                {
+                  "type": "label",
+                  "text": "Clip: {{anim-clip}}",
+                  "style": "accent"
+                },
+                {
+                  "type": "label",
+                  "text": "{{anim-status}}",
+                  "style": "muted"
+                },
+                {
+                  "type": "button",
+                  "text": "Previous clip",
+                  "action": { "id": "anim-prev" }
+                },
+                {
+                  "type": "button",
+                  "text": "Next clip",
+                  "action": { "id": "anim-next" }
+                },
+                {
+                  "type": "button",
+                  "text": "{{anim-pause-label}}",
+                  "action": { "id": "anim-pause" }
+                },
+                {
+                  "type": "button",
+                  "text": "Restart",
+                  "action": { "id": "anim-restart" }
+                },
+                {
+                  "type": "button",
+                  "text": "Loop: {{anim-looping}}",
+                  "action": { "id": "anim-loop" }
+                },
+                {
+                  "type": "button",
+                  "text": "Speed: {{anim-speed}}x",
+                  "action": { "id": "anim-speed" }
+                }
+              ]
+            },
+            {
+              "type": "label",
+              "text": "Keys: [ ] clips · Space pause · R restart · F focus · Home reset",
+              "style": "muted"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

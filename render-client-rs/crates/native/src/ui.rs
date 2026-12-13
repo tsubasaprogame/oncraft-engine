@@ -1571,6 +1571,109 @@ mod tests {
     }
 
     #[test]
+    fn animation_demo_fixture_builds_with_playback_bindings() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/ui/animation-demo.json");
+        let document = UiDocument::load(&path).expect("animation demo document loads");
+        let data = UiData::new()
+            .with("anim-count", "3")
+            .with("anim-clip", "wave")
+            .with("anim-status", "playing · 0.5s · speed 1x")
+            .with("anim-pause-label", "Pause")
+            .with("anim-looping", "on")
+            .with("anim-speed", "1.0");
+        let frame = build_overlay(
+            &document,
+            &UiFrameOptions {
+                screen: "animation",
+                data: &data,
+                cursor: Some((0.0, 0.0)),
+                marker: None,
+            },
+            [1280, 720],
+            &atlas(),
+        )
+        .expect("frame");
+        assert!(frame.lines.iter().any(|line| line == "Animation · 3 clips"));
+        assert!(frame.lines.iter().any(|line| line == "Clip: wave"));
+        for id in [
+            "anim-prev",
+            "anim-next",
+            "anim-pause",
+            "anim-restart",
+            "anim-loop",
+            "anim-speed",
+        ] {
+            assert!(
+                frame.regions.iter().any(|region| matches!(
+                    &region.action,
+                    OverlayAction::UiAction { id: action, .. } if action == id
+                )),
+                "missing action {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn game_hud_demo_fixture_builds_with_scene_bindings() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/ui/game-hud-demo.json");
+        let document = UiDocument::load(&path).expect("game HUD demo document loads");
+        let data = UiData::new()
+            .with("scene-source", "glb")
+            .with("scene-models", "0")
+            .with("scene-draws", "1")
+            .with("scene-meshes", "1")
+            .with("scene-vertices", "3")
+            .with("scene-triangles", "1")
+            .with("scene-radius", "0.710")
+            .with("camera-distance", "2.40")
+            .with("anim-count", "3")
+            .with("anim-clip", "spin")
+            .with("anim-status", "playing · 0.4s · speed 2x")
+            .with("anim-pause-label", "Pause")
+            .with("anim-looping", "on")
+            .with("anim-speed", "2.0");
+        let frame = build_overlay(
+            &document,
+            &UiFrameOptions {
+                screen: "hud",
+                data: &data,
+                cursor: Some((0.0, 0.0)),
+                marker: None,
+            },
+            [1280, 720],
+            &atlas(),
+        )
+        .expect("frame");
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line == "Source: glb · models: 0"));
+        assert!(frame.lines.iter().any(|line| line == "Playback · 3 clips"));
+        assert!(frame.lines.iter().any(|line| line == "Clip: spin"));
+        for id in [
+            "cam-frame",
+            "cam-reset",
+            "cam-focus",
+            "anim-prev",
+            "anim-next",
+            "anim-pause",
+            "anim-restart",
+            "anim-loop",
+            "anim-speed",
+        ] {
+            assert!(
+                frame.regions.iter().any(|region| matches!(
+                    &region.action,
+                    OverlayAction::UiAction { id: action, .. } if action == id
+                )),
+                "missing action {id}"
+            );
+        }
+    }
+
+    #[test]
     fn validation_rejects_bad_versions_and_empty_sources() {
         let mut document = UiDocument::selection();
         document.version = 2;

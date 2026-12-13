@@ -13,7 +13,7 @@ document covers the runtime half added on top of it.
 - Editor save format: `render-client-rs/crates/native/src/scene_edit.rs`
 - Standalone bake: `render-client-rs/crates/native/src/bake.rs`
 - CLI: `oncraft-native --model-scene <JSON|OCPK|glTF|GLB>`
-- Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob; `skinned-hero.glb` + cooked `skinned-hero.json` (two-joint `wave` clip, committed demo asset)
+- Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob; `skinned-hero.glb` + cooked `skinned-hero.json` (two-joint `wave` clip); `multi-clip-hero.glb` (three clips: `wave`, `jump`, `spin`) with `animation-demo.materials.json`
 - Tests: `cargo test -p oncraft-native -p oncraft-wgpu-renderer`
 
 ## 1. Pipeline
@@ -567,6 +567,57 @@ index, and `none`/`bind-pose` starts on the bind pose.
 | `[` / `]` | Previous / next clip | Previous / next clip for every animated model |
 | `Space` | Pause/resume | Game action (not captured) |
 | `R` | Restart the current clip | Game action (not captured) |
+
+### Animation control panel
+
+A `--ui-document` screen can drive the `--model-scene` playback with the
+bundled `fixtures/ui/animation-demo.json`:
+
+```bat
+play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
+  -Ui render-client-rs\fixtures\ui\animation-demo.json
+```
+
+- Buttons use the existing `oncraft.ui-document` v1 actions:
+  `anim-prev`, `anim-next`, `anim-pause`, `anim-restart`, `anim-loop` and
+  `anim-speed` (0.5× / 1× / 2×). An optional payload names a `--model` id;
+  without it the action targets the `--model-scene` playback.
+- The screen binds `{{anim-count}}`, `{{anim-clip}}`, `{{anim-status}}`,
+  `{{anim-pause-label}}`, `{{anim-looping}}` and `{{anim-speed}}`; values come
+  from the live `AnimationPlayback` each frame.
+- `multi-clip-hero.glb` has `wave`, `jump` and `spin`, so previous/next, loop
+  and speed are visible without an external asset.
+- Material wiring uses the existing override document:
+  `play-model.bat ...multi-clip-hero.glb -Materials ...animation-demo.materials.json`
+  (headless mode validates it and prints `material-overrides: ...`).
+
+### Scene HUD and camera actions
+
+The bundled `fixtures/ui/game-hud-demo.json` adds a HUD over the same demo
+scene: scene statistics, a live camera distance and mouse-driven camera
+actions, plus the playback panel from the animation demo.
+
+```bat
+play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
+  -Ui render-client-rs\fixtures\ui\game-hud-demo.json ^
+  -Materials render-client-rs\fixtures\model-scene\animation-demo.materials.json
+```
+
+- The screen binds `{{scene-source}}`, `{{scene-draws}}`, `{{scene-meshes}}`,
+  `{{scene-vertices}}`, `{{scene-triangles}}`, `{{scene-radius}}`,
+  `{{scene-models}}` and `{{camera-distance}}`. Values are computed each frame
+  from the loaded scene and the orbit camera; outside `--model-scene` the
+  bindings resolve to empty values.
+- Camera buttons use the v1 actions `cam-frame` (fit the whole scene bounds,
+  works without a selection), `cam-reset` (same as `Home`) and `cam-focus`
+  (same as `F`, needs a selection). They are the mouse equivalents of the
+  existing keys and do not replace them.
+- Mouse-binding note for the input map: `select` (left button) is consumed
+  through the `ActionResolver` (gizmo press → scene pick → click handler).
+  The `context_menu` (right button) binding parses and resolves, but the
+  space-mode context menu is opened by `actions_for_click`, independent of
+  the map, so rebinding it does not move the menu. Right-drag orbit,
+  middle-drag pan and wheel zoom are fixed camera gestures.
 
 The native client prints the converted counts and clip list at startup:
 

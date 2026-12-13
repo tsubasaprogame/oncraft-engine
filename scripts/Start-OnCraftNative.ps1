@@ -17,7 +17,28 @@ param(
     [string]$Adapter = '',
     [switch]$NoAudio,
     [switch]$NoVsync,
-    [switch]$DebugUi
+    [switch]$DebugUi,
+    [switch]$Prediction,
+    # Ranges mirror NetRenderCli validation: prediction delay 0..120 ticks,
+    # remote interpolation delay 0..1000 ticks.
+    [ValidateRange(0, 120)]
+    [int]$PredictionDelayTicks = 0,
+    [ValidateRange(0, 1000)]
+    [int]$InterpolationDelayTicks = 0,
+    # Net-render discovery / TLS / auth (solo host only, opt-in). Value-bearing
+    # options are carried downstream through ORG_GRADLE_PROJECT_* environment
+    # variables, because keystore paths and passwords can contain spaces that
+    # the cmd /s /c argument chain would otherwise split.
+    [switch]$Announce,
+    [string]$RoomName = '',
+    [switch]$Tls,
+    [string]$TlsKeystore = '',
+    [string]$TlsPassword = '',
+    [string]$TlsTruststore = '',
+    [string]$TlsTrustPassword = '',
+    [switch]$TlsClientAuth,
+    [string]$TlsServerName = '',
+    [string]$AuthToken = ''
 )
 
 Set-StrictMode -Version Latest
@@ -452,6 +473,12 @@ try {
     $null = New-Item -ItemType Directory -Path $logDir -Force
     Write-Host "OnCraft native logs: $logDir"
 
+    # Fail fast on the one TLS mistake the demo host always rejects: --tls on a
+    # host/solo requires a keystore and its password.
+    if ($NetRender -and $Tls -and ([string]::IsNullOrWhiteSpace($TlsKeystore) -or [string]::IsNullOrWhiteSpace($TlsPassword))) {
+        throw '-Tls requires -TlsKeystore <path> and -TlsPassword <value>; the demo host rejects --tls without a keystore.'
+    }
+
     if (-not (Test-Path $gradle -PathType Leaf)) {
         throw "Gradle wrapper not found: $gradle"
     }
@@ -500,6 +527,32 @@ try {
         # exit during a cold native build, before the smoke client ever connects.
         # --net-input makes the local client follow native input instead of the script.
         $bridgeExtra = "-PnetRenderPort=$Port -PnetRenderInput=true"
+        # Prediction is opt-in and additive; the properties mirror the demo CLI's
+        # --prediction / --prediction-delay-ticks / --interpolation-delay-ticks flags.
+        if ($Prediction -or $PredictionDelayTicks -gt 0 -or $InterpolationDelayTicks -gt 0) {
+            $bridgeExtra = "$bridgeExtra -PnetRenderPrediction=true"
+        }
+        if ($PredictionDelayTicks -gt 0) {
+            $bridgeExtra = "$bridgeExtra -PnetRenderPredictionDelayTicks=$PredictionDelayTicks"
+        }
+        if ($InterpolationDelayTicks -gt 0) {
+            $bridgeExtra = "$bridgeExtra -PnetRenderInterpolationDelayTicks=$InterpolationDelayTicks"
+        }
+        # Discovery / TLS / auth: passed as ORG_GRADLE_PROJECT_* environment
+        # variables (read by :net-render-demo:runSolo) instead of -P flags, so
+        # paths and passwords with spaces survive the cmd argument chain. The
+        # secrets are never echoed: Start-BridgeProcess does not log them and
+        # the demo CLI never prints --tls-password / --auth-token values.
+        if ($Announce) { $env:ORG_GRADLE_PROJECT_netRenderAnnounce = 'true' }
+        if ($RoomName) { $env:ORG_GRADLE_PROJECT_netRenderRoomName = $RoomName }
+        if ($Tls) { $env:ORG_GRADLE_PROJECT_netRenderTls = 'true' }
+        if ($TlsKeystore) { $env:ORG_GRADLE_PROJECT_netRenderTlsKeystore = $TlsKeystore }
+        if ($TlsPassword) { $env:ORG_GRADLE_PROJECT_netRenderTlsPassword = $TlsPassword }
+        if ($TlsTruststore) { $env:ORG_GRADLE_PROJECT_netRenderTlsTruststore = $TlsTruststore }
+        if ($TlsTrustPassword) { $env:ORG_GRADLE_PROJECT_netRenderTlsTrustPassword = $TlsTrustPassword }
+        if ($TlsClientAuth) { $env:ORG_GRADLE_PROJECT_netRenderTlsClientAuth = 'true' }
+        if ($TlsServerName) { $env:ORG_GRADLE_PROJECT_netRenderTlsServerName = $TlsServerName }
+        if ($AuthToken) { $env:ORG_GRADLE_PROJECT_netRenderAuthToken = $AuthToken }
     }
     else {
         $bridgeExtra = "-Doncraft.render.port=$Port"
