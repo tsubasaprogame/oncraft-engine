@@ -169,6 +169,8 @@ Space Rangers 2) на OnCraft: что совпадает, что требует 
 Эти документы описывают состояние или решение на конкретную дату. Ссылки на удалённые QM/Mission/CLI, старые счётчики и прежние API внутри них — история, а не руководство к текущему коду.
 
 - [QUEST-PRIMITIVES-ANALYSIS.md](QUEST-PRIMITIVES-ANALYSIS.md) — анализ квестовых примитивов.
+- [GITHUB-RESEARCH-UI-INPUT.md](GITHUB-RESEARCH-UI-INPUT.md) — исследование open-source игр и движков: UI и управление, 19 проектов. Sci-fi (Limit Theory Redux, Endless Sky, Destination Sol, Monohud, Elodin, Ore Infinium, Space Station 14/RobustToolbox, thetawave, leafwing-input-manager) + жанры (RTS: OpenRA, Warzone 2100; FPS: Daemon; гонки: SuperTuxKart; top-down: Hypersomnia; city builder: Egregoria; авиасим: FlightGear; space sim движок: ETEngine; движок: Bevy input; dxx-rebirth — исключён). Лицензии и применимость к OnCraft.
+- [TD-238-input-actions-research-plan.md](TD-238-input-actions-research-plan.md) — план развития `:input-actions` и `ui-document` (T1–T8) по итогам GITHUB-RESEARCH-UI-INPUT; сверено с текущим кодом.
 - [TD-236-monaco-ai-world-editor-research.md](TD-236-monaco-ai-world-editor-research.md) — Monaco, безопасный editor API и AI World Builder.
 - [TD-235-npc-comm.md](TD-235-npc-comm.md) — дизайн NPC-связи.
 - [TD-200-chat-message-format.md](TD-200-chat-message-format.md) — формат игрового лога.
