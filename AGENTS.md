@@ -106,7 +106,7 @@ AppConfig.fromArgs
 - `:net-discovery` — необязательные UDP-объявления LAN-комнат; не передаёт секреты и не заменяет TLS/auth.
 - `:net-prediction` — client-side prediction/reconciliation: bounded history, replay, error metrics и socket-free demo.
 - `:net-render-demo` — мост `WorldSnapshot` → `RenderSnapshot` → render TCP; native-окно играбельно через `SET_VEHICLE_INPUT`.
-- Это LAN/demo-транспорт, а не production multiplayer: нет NAT traversal, relay, matchmaking и dedicated server; prediction foundation есть, но в native demo ещё не включён.
+- Это LAN/demo-транспорт, а не production multiplayer: нет NAT traversal, relay, matchmaking и dedicated server; prediction foundation есть и включается в native demo опционально (`play-net-render.bat -Prediction`, `-PredictionDelayTicks`, `-InterpolationDelayTicks`); discovery/TLS/auth — тоже opt-in через `-Announce`/`-RoomName`, `-Tls*` и `-AuthToken` (значения с пробелами идут через `ORG_GRADLE_PROJECT_*`, не через `-P`).
 
 Запуск и команды описаны в [README.md](README.md), приёмка — в [docs/render-acceptance.md](docs/render-acceptance.md).
 
@@ -217,7 +217,7 @@ UI использует контракт `FlightSession`: карта и сост
 ./gradlew :ai-core:test :ai-openai:test :ai-onnx:test
 
 # Сеть, race, рендер-мост
-./gradlew :net-mode:test :net-prediction:test :net-render-demo:test :race-rules:test :race-demo:test
+./gradlew :net-mode:test :net-prediction:test :net-render-demo:test :net-tls:test :net-discovery:test :race-rules:test :race-demo:test
 ./gradlew :fps-core:test :fps-demo:test :render-api:check :render-bridge:check :render-lwjgl:check
 
 # Аудио

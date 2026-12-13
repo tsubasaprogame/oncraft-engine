@@ -149,6 +149,19 @@ caller. TLS and auth are off by default; `--tls`, `--tls-keystore`, `--tls-passw
 `RenderSnapshot` do not change. See [NET-TLS.md](NET-TLS.md) for the trust model, keystore setup,
 flag semantics and limits. Passwords and tokens are never echoed by the demo.
 
+The launcher exposes the same options through `-Tls`, `-TlsKeystore`, `-TlsPassword`,
+`-TlsTruststore`, `-TlsTrustPassword`, `-TlsClientAuth`, `-TlsServerName` and `-AuthToken`
+(see [Launcher](#launcher)). Value-bearing options are handed to the demo through
+`ORG_GRADLE_PROJECT_*` environment variables rather than `-P` command-line properties, so
+keystore paths and passwords that contain spaces survive the `cmd /s /c` argument chain. The
+launcher also refuses `-Tls` without `-TlsKeystore`/`-TlsPassword`, which the host would reject.
+
+The client verifies the server certificate against the dialed address
+(`endpointIdentificationAlgorithm = "HTTPS"` in `:net-tls`). A certificate whose SAN does not
+cover the connect host (by default `127.0.0.1`) fails the handshake and the demo reports
+`handshake did not complete`; build the keystore per the [NET-TLS.md](NET-TLS.md) example with
+`SAN=dns:localhost,ip:127.0.0.1`.
+
 ## Liveness and automatic reconnect
 
 Clients in `--solo` and `--client` send a protocol `ping` every `--heartbeat-interval-ms`
@@ -187,9 +200,18 @@ and rejected with `--host`.
 
 ```powershell
 .\play-net-render.bat                                    # unchanged default (no prediction)
+.\play-net-render.bat -Prediction                        # launcher switch for the demo CLI flag
+.\play-net-render.bat -Prediction -PredictionDelayTicks 3
+.\play-net-render.bat -InterpolationDelayTicks 2
 .\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction" --console=plain
 .\gradlew.bat :net-render-demo:run --args="--solo --bots 1 --prediction --prediction-delay-ticks 3" --console=plain
 ```
+
+The launcher switches map to the demo CLI flags through the `:net-render-demo:runSolo` task:
+`-Prediction` → `-PnetRenderPrediction=true` → `--prediction`,
+`-PredictionDelayTicks N` → `--prediction-delay-ticks N`,
+`-InterpolationDelayTicks N` → `--interpolation-delay-ticks N` (the CLI implies `--prediction`
+from the interpolation flag alone).
 
 `NetPredictionSession` owns one `PredictionEngine` for `--player-id`. Per loop tick:
 
@@ -357,7 +379,31 @@ net-render-demo: smoke ok ticks=120 published=120 entities=3 camera=CHASE mode=s
 .\play-net-render.bat
 .\play-net-render.bat -SmokeTest
 .\play-net-render.bat -Port 4748 -Backend gl
+.\play-net-render.bat -Prediction
+.\play-net-render.bat -InterpolationDelayTicks 2
+.\play-net-render.bat -Announce -RoomName "My Room"
+.\play-net-render.bat -Tls -TlsKeystore C:\certs\keystore.p12 -TlsPassword secret
+.\play-net-render.bat -AuthToken mytoken
 ```
+
+`-Prediction`, `-PredictionDelayTicks` and `-InterpolationDelayTicks` are the only prediction
+switches the launcher accepts; they are opt-in and additive, and they apply to the solo host
+process only. Without them the launch stays on the unchanged default path.
+
+Discovery and security switches are opt-in and additive too:
+
+- `-Announce` / `-RoomName` map to the demo's `--announce` / `--room-name` (a LAN room
+  announcement; `-RoomName` requires `-Announce`).
+- `-Tls`, `-TlsKeystore`, `-TlsPassword`, `-TlsTruststore`, `-TlsTrustPassword`,
+  `-TlsClientAuth` and `-TlsServerName` map to the demo's `--tls*` flags.
+- `-AuthToken` maps to `--auth-token` and works with or without `-Tls`.
+
+All of them apply to the solo host process only. The value-bearing switches (`-RoomName`,
+`-TlsKeystore`, `-TlsPassword`, `-TlsTruststore`, `-TlsTrustPassword`, `-TlsServerName`,
+`-AuthToken`) are passed to `:net-render-demo:runSolo` through `ORG_GRADLE_PROJECT_*`
+environment variables instead of `-P` properties, so values containing spaces (paths,
+passwords) are preserved through the `cmd /s /c` argument chain. Secrets are never echoed by
+the launcher or the demo.
 
 It is a thin wrapper around the existing native launcher:
 
@@ -422,8 +468,9 @@ All tests bind port `0`. Every test closes the client, host and render server in
   authoritative history and never extrapolates. There is no rollback, lag compensation, hit
   detection or multi-local-player prediction. `--prediction-delay-ticks` and
   `--interpolation-delay-ticks` model latency in the demo loop; they are not a network simulation.
-  Neither is enabled by the default launcher and neither changes the render protocol or native
-  client.
+  Neither is enabled by default; the launcher exposes them through `-Prediction`,
+  `-PredictionDelayTicks` and `-InterpolationDelayTicks`, and neither changes the render protocol
+  or native client.
 - The render TCP port itself is unauthenticated: any local process on the loopback render port can
   send `SET_VEHICLE_INPUT`. Gameplay auth/TLS protects the network session, not the render bridge.
   The host still validates and clamps values, and all authority stays in `NetworkWorld`.
