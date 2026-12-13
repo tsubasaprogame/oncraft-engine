@@ -28,6 +28,13 @@ rem   play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
 rem     -Ui render-client-rs\fixtures\ui\animation-demo.json -Clip jump
 rem In the window the panel switches clips/loop/speed by click; keys
 rem [ and ] switch clips, Space pauses, R restarts.
+rem
+rem Game HUD demo (scene stats, live camera distance, mouse actions):
+rem   play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
+rem     -Ui render-client-rs\fixtures\ui\game-hud-demo.json ^
+rem     -Materials render-client-rs\fixtures\model-scene\animation-demo.materials.json
+rem The HUD shows scene/camera state, Frame/Reset/Focus the camera by
+rem click and drives clip playback; it needs no selection.
 setlocal EnableExtensions EnableDelayedExpansion
 
 if "%~1"=="" goto :usage

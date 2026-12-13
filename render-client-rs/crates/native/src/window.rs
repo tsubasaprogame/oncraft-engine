@@ -1510,6 +1510,7 @@ impl WindowApp {
             None => (UiData::new(), None),
         };
         self.insert_animation_bindings(&mut data);
+        self.insert_scene_bindings(&mut data);
         let atlas = self.hud_atlas.as_ref()?;
         let mut frame = match build_ui_overlay(
             &self.ui_document,
@@ -1584,6 +1585,27 @@ impl WindowApp {
         data.insert("anim-speed", format!("{:.1}", playback.speed));
     }
 
+    /// Expose the imported scene to UI-document bindings (`{{scene-source}}`,
+    /// `{{scene-draws}}`, `{{camera-distance}}`, …). Scene statistics are
+    /// static after load; `camera-distance` is live and follows wheel zoom.
+    /// The bindings exist only with `--model-scene`, so demo documents
+    /// degrade to empty values in other modes.
+    fn insert_scene_bindings(&self, data: &mut UiData) {
+        let Some(loaded) = &self.options.model_scene else {
+            return;
+        };
+        data.insert("scene-source", loaded.source.as_str().to_string());
+        data.insert("scene-draws", loaded.summary.draws.to_string());
+        data.insert("scene-meshes", loaded.summary.source_meshes.to_string());
+        data.insert("scene-vertices", loaded.summary.vertices.to_string());
+        data.insert("scene-triangles", loaded.summary.triangles.to_string());
+        data.insert("scene-radius", format!("{:.3}", loaded.bounds.radius()));
+        data.insert("scene-models", self.options.models.len().to_string());
+        if let Some(orbit) = self.model_orbit.as_ref() {
+            data.insert("camera-distance", format!("{:.2}", orbit.distance));
+        }
+    }
+
     fn ui_action_at_cursor(&self) -> Option<OverlayAction> {
         let view = self.last_view.as_ref()?;
         let frame = self.ui_frame(view)?;
@@ -1640,6 +1662,18 @@ impl WindowApp {
                     }
                     "anim-speed" => {
                         self.handle_animation_ui_action("speed", payload.as_deref());
+                    }
+                    "cam-frame" => {
+                        self.frame_model_scene();
+                    }
+                    "cam-reset" => {
+                        if let Some(orbit) = self.model_orbit.as_mut() {
+                            orbit.reset();
+                        }
+                        println!("camera: reset");
+                    }
+                    "cam-focus" => {
+                        self.focus_selected_draw();
                     }
                     "ui-panel" => {}
                     other => println!(
@@ -2278,6 +2312,34 @@ impl WindowApp {
         println!(
             "camera: focus center=({:.3},{:.3},{:.3}) radius={radius:.3}",
             center.x, center.y, center.z
+        );
+        self.request_redraw();
+        true
+    }
+
+    /// Frame the whole imported scene. Shared with the `cam-frame` UI
+    /// action; unlike `F`, which needs a selection, this works on a bare
+    /// `--model-scene` too.
+    fn frame_model_scene(&mut self) -> bool {
+        let Some(bounds) = self
+            .options
+            .model_scene
+            .as_ref()
+            .map(|loaded| loaded.bounds)
+        else {
+            return false;
+        };
+        let Some(orbit) = self.model_orbit.as_mut() else {
+            return false;
+        };
+        let center = Vec3::from_array(bounds.center());
+        orbit.focus(center, bounds.radius());
+        println!(
+            "camera: frame center=({:.3},{:.3},{:.3}) radius={:.3}",
+            center.x,
+            center.y,
+            center.z,
+            bounds.radius()
         );
         self.request_redraw();
         true

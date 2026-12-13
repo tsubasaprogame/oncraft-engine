@@ -591,6 +591,34 @@ play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
   `play-model.bat ...multi-clip-hero.glb -Materials ...animation-demo.materials.json`
   (headless mode validates it and prints `material-overrides: ...`).
 
+### Scene HUD and camera actions
+
+The bundled `fixtures/ui/game-hud-demo.json` adds a HUD over the same demo
+scene: scene statistics, a live camera distance and mouse-driven camera
+actions, plus the playback panel from the animation demo.
+
+```bat
+play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
+  -Ui render-client-rs\fixtures\ui\game-hud-demo.json ^
+  -Materials render-client-rs\fixtures\model-scene\animation-demo.materials.json
+```
+
+- The screen binds `{{scene-source}}`, `{{scene-draws}}`, `{{scene-meshes}}`,
+  `{{scene-vertices}}`, `{{scene-triangles}}`, `{{scene-radius}}`,
+  `{{scene-models}}` and `{{camera-distance}}`. Values are computed each frame
+  from the loaded scene and the orbit camera; outside `--model-scene` the
+  bindings resolve to empty values.
+- Camera buttons use the v1 actions `cam-frame` (fit the whole scene bounds,
+  works without a selection), `cam-reset` (same as `Home`) and `cam-focus`
+  (same as `F`, needs a selection). They are the mouse equivalents of the
+  existing keys and do not replace them.
+- Mouse-binding note for the input map: `select` (left button) is consumed
+  through the `ActionResolver` (gizmo press → scene pick → click handler).
+  The `context_menu` (right button) binding parses and resolves, but the
+  space-mode context menu is opened by `actions_for_click`, independent of
+  the map, so rebinding it does not move the menu. Right-drag orbit,
+  middle-drag pan and wheel zoom are fixed camera gestures.
+
 The native client prints the converted counts and clip list at startup:
 
 ```text
