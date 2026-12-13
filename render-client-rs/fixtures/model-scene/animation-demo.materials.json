@@ -1,0 +1,15 @@
+{
+  "format": "oncraft.model-material-overrides",
+  "version": 1,
+  "materials": [
+    {
+      "name": "skin-mat",
+      "patch": {
+        "baseColor": [0.45, 0.85, 1.0, 1.0],
+        "metallic": 0.15,
+        "roughness": 0.35,
+        "emissive": [0.02, 0.08, 0.12]
+      }
+    }
+  ]
+}

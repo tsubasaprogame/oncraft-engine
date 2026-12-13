@@ -13,7 +13,7 @@ document covers the runtime half added on top of it.
 - Editor save format: `render-client-rs/crates/native/src/scene_edit.rs`
 - Standalone bake: `render-client-rs/crates/native/src/bake.rs`
 - CLI: `oncraft-native --model-scene <JSON|OCPK|glTF|GLB>`
-- Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob; `skinned-hero.glb` + cooked `skinned-hero.json` (two-joint `wave` clip); `multi-clip-hero.glb` (three clips: `wave`, `jump`, `spin`)
+- Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob; `skinned-hero.glb` + cooked `skinned-hero.json` (two-joint `wave` clip); `multi-clip-hero.glb` (three clips: `wave`, `jump`, `spin`) with `animation-demo.materials.json`
 - Tests: `cargo test -p oncraft-native -p oncraft-wgpu-renderer`
 
 ## 1. Pipeline
@@ -587,6 +587,9 @@ play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
   from the live `AnimationPlayback` each frame.
 - `multi-clip-hero.glb` has `wave`, `jump` and `spin`, so previous/next, loop
   and speed are visible without an external asset.
+- Material wiring uses the existing override document:
+  `play-model.bat ...multi-clip-hero.glb -Materials ...animation-demo.materials.json`
+  (headless mode validates it and prints `material-overrides: ...`).
 
 The native client prints the converted counts and clip list at startup:
 

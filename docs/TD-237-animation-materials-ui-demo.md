@@ -1,6 +1,6 @@
 # TD-237 — GLB-анимация, материалы и UI+мышь: план трёх шагов
 
-Дата: 2026-12-13. Статус: шаг 1 выполнен, шаг 2 — wiring.
+Дата: 2026-12-13. Статус: шаг 1 выполнен, шаг 2 (wiring) выполнен.
 
 ## Контекст
 
@@ -89,12 +89,15 @@
     `--model-scene multi-clip-hero.glb --presentation --model-clip spin`
     печатает `clips=3` и выбирает clip 2. Оконный прогон — ручная приёмка.
 
-### Шаг 2 — Материалы (wiring, система уже есть)
+### Шаг 2 — Материалы (wiring, система уже есть) — выполнено
 
-1. `-Materials <file>` в `play-model.bat` → `--material-overrides`.
-2. Demo-файл overrides (например, стеклянный коктит: `alphaMode: blend`,
-   полупрозрачный baseColor) на fixture-модели.
-3. Приёмка: headless-проверка `material-overrides: path=…` + окно.
+1. ✅ `-Materials <file>` в `play-model.bat` → `--material-overrides`
+   (не применяется вместе с `-Bake`, который конфликтует по CLI).
+2. ✅ Demo-файл `fixtures/model-scene/animation-demo.materials.json`:
+   голубой металлический оттенок `skin-mat` на `multi-clip-hero.glb`.
+3. ✅ Приёмка: headless `play-model.bat … -Materials … -SmokeTest` печатает
+   `material-overrides: path=… materials=1 objects=0 draw_materials=N`;
+   оконный прогон — ручная приёмка.
 
 ### Шаг 3 — UI+мышь
 

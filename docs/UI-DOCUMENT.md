@@ -116,9 +116,16 @@ The built-in selection screens receive:
 | `mode` | active gizmo tool: `translate`, `rotate` or `scale` |
 | `status` | last save result, e.g. `saved scene.scene-edit.json · 12345 bytes` |
 | `export` | current save path shown in the Save button tooltip |
+| `anim-count` | number of clips in the `--model-scene` animation |
+| `anim-clip` | current clip name, `bind-pose` or `none` |
+| `anim-status` | `playing · 0.5s · speed 1x` / `paused · …` |
+| `anim-pause-label` | `Pause` or `Resume` |
+| `anim-looping` | `on` or `off` |
+| `anim-speed` | current playback speed, e.g. `1.0` |
 
-An external document receives the same keys whenever something is selected.
-Without a selection the map is empty and the document still renders.
+An external document receives the same keys whenever something is selected,
+plus the `anim-*` keys whenever a `--model-scene` animation is loaded. Without
+a selection the other keys are empty and the document still renders.
 
 ## 4. Actions
 
@@ -133,6 +140,11 @@ The native window routes:
 | `save-scene` | — | Write the versioned `oncraft.scene-edit` document |
 | `gizmo-mode` | `translate`, `rotate`, `scale` or `cycle` | Switch the transform tool |
 | `focus-selection` | — | Frame the selected draw with the orbit camera |
+| `anim-prev` / `anim-next` | optional `--model` id | Previous / next clip (default: `--model-scene`) |
+| `anim-pause` | optional `--model` id | Pause or resume the current clip |
+| `anim-restart` | optional `--model` id | Restart the current clip from time 0 |
+| `anim-loop` | optional `--model` id | Toggle looping; off clamps at the clip end |
+| `anim-speed` | optional `--model` id | Cycle playback speed 0.5× → 1× → 2× |
 | `ui-panel` | — | Consume a click on the window background |
 | anything else | — | Log `ui-action: id=... payload=...` and consume the click |
 

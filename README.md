@@ -150,6 +150,8 @@ OnCraft — детерминированное игровое ядро и игр
 .\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb
 .\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb -Clip wave
 .\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb -Clip wave -Attach hand=render-client-rs\fixtures\model-scene\scene.json
+.\play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb -Ui render-client-rs\fixtures\ui\animation-demo.json
+.\play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb -Materials render-client-rs\fixtures\model-scene\animation-demo.materials.json
 .\play-model.bat render-client-rs\fixtures\model-scene\skinned-hero.glb -SmokeTest
 ```
 
@@ -158,6 +160,8 @@ OnCraft — детерминированное игровое ядро и игр
 - `-Clip <name|N|none>` — стартовый клип; `[`/`]` переключают клипы, Space ставит
   на паузу, R перезапускает (в режиме `--model-scene`).
 - `-Attach <bone>=<file>` — модель на именованной кости; можно повторять.
+- `-Materials <file>` — JSON `oncraft.model-material-overrides` v1: baseColor,
+  metallic, roughness, emissive, alphaMode/alphaCutoff для материала или объекта.
 - ЛКМ выбирает импортированную деталь/инстанс в 3D, `Esc` или `Close` в панели
   снимает выбор; ПКМ — орбита (yaw/pitch), СКМ — панорама, колесо — зум,
   `F` — кадрировать выбор, `Home` — исходный вид. У выбранной статической
@@ -171,7 +175,11 @@ OnCraft — детерминированное игровое ядро и игр
   `config/input-map.json`.
 - `-Ui <file> -Screen <id>` — версионированный `oncraft.ui-document` v1:
   окна, вложенные панели, списки, кнопки, tooltips, PNG-картинки,
-  кликабельные image-регионы и data bindings. Схема — [docs/UI-DOCUMENT.md](docs/UI-DOCUMENT.md).
+  кликабельные image-регионы и data bindings. Экран может управлять
+  анимацией: `anim-prev`/`anim-next`/`anim-pause`/`anim-restart`/`anim-loop`/
+  `anim-speed` и биндинги `{{anim-clip}}`, `{{anim-status}}`, `{{anim-looping}}`.
+  Готовый экран — `fixtures/ui/animation-demo.json` для `multi-clip-hero.glb`
+  с клипами `wave`, `jump`, `spin`. Схема — [docs/UI-DOCUMENT.md](docs/UI-DOCUMENT.md).
 - Подробности и ограничения — [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md).
 
 ### Шутер от первого лица
