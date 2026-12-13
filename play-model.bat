@@ -11,6 +11,7 @@ rem   -Clip <name|N>    start on this animation clip (or `none` for bind pose)
 rem   -Attach <bone>=<file>  attach a model to a skeleton node; repeatable
 rem   -Ui <file>        v1 UI document rendered over the scene
 rem   -Screen <id>      screen inside the UI document
+rem   -Materials <file> material override JSON applied at load time
 rem   -Export <file>    save target for the scene editor (Ctrl+S in the window)
 rem   -Bake <file>      write a standalone baked scene (.json or .ocpk) and exit
 rem   -IgnoreHash       open an edit even when the base asset hash changed
@@ -21,6 +22,12 @@ rem arrows nudge X/Z, PageUp/PageDown nudge Y (Shift x10, Alt x0.1);
 rem F focuses, Home resets, Ctrl+S saves edits, RMB orbits, MMB pans, wheel zooms.
 rem A raw .glb/.gltf is imported in memory; cooked JSON/OCPK stays the fast path.
 rem The launcher builds the native client if needed.
+rem
+rem Animation demo (multi-clip fixture + clickable UI panel):
+rem   play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
+rem     -Ui render-client-rs\fixtures\ui\animation-demo.json -Clip jump
+rem In the window the panel switches clips/loop/speed by click; keys
+rem [ and ] switch clips, Space pauses, R restarts.
 setlocal EnableExtensions EnableDelayedExpansion
 
 if "%~1"=="" goto :usage
@@ -31,6 +38,7 @@ set "CLIP="
 set "ATTACH="
 set "UI="
 set "SCREEN="
+set "MATERIALS="
 set "EXPORT="
 set "BAKE="
 set "IGNOREHASH=0"
@@ -64,6 +72,11 @@ if /I "%~1"=="-Ui" (
 )
 if /I "%~1"=="-Screen" (
     set "SCREEN=%~2"
+    shift
+    goto :next
+)
+if /I "%~1"=="-Materials" (
+    set "MATERIALS=%~2"
     shift
     goto :next
 )
@@ -104,6 +117,7 @@ if defined BAKE (
 if "%IGNOREHASH%"=="1" set ARGS=!ARGS! --ignore-scene-hash
 if not defined BAKE if defined CLIP set ARGS=!ARGS! --model-clip "!CLIP!"
 if not defined BAKE if defined ATTACH set ARGS=!ARGS! !ATTACH!
+if not defined BAKE if defined MATERIALS set ARGS=!ARGS! --material-overrides "!MATERIALS!"
 if not defined BAKE if "%SMOKE%"=="0" if defined UI set ARGS=!ARGS! --ui-document "!UI!"
 if not defined BAKE if "%SMOKE%"=="0" if defined SCREEN set ARGS=!ARGS! --ui-screen "!SCREEN!"
 if not defined BAKE if "%SMOKE%"=="0" if defined EXPORT set ARGS=!ARGS! --export-scene "!EXPORT!"
@@ -130,6 +144,7 @@ echo   -Clip ^<name^|N^|none^>     startup animation clip
 echo   -Attach ^<bone^>=^<file^>     attach a model to a skeleton node; repeatable
 echo   -Ui ^<file^>               v1 UI document
 echo   -Screen ^<id^>             screen inside the UI document
+echo   -Materials ^<file^>        material override JSON
 echo   -Export ^<file^>           save target for Ctrl+S scene edits
 echo   -Bake ^<file^>             write a standalone baked scene (.json or .ocpk)
 echo   -IgnoreHash               load an edit even if the base asset changed

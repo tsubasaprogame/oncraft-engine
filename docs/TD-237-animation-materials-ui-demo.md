@@ -1,0 +1,109 @@
+# TD-237 — GLB-анимация, материалы и UI+мышь: план трёх шагов
+
+Дата: 2026-12-13. Статус: шаг 1 выполнен, шаг 2 — wiring.
+
+## Контекст
+
+Публичная версия OnCraft должна стать полноценной космической RPG. Пользователь
+выбрал приоритет и порядок: **1) анимация реальных GLB, 2) материалы/эффекты,
+3) UI+мышь**, с проверяемым рабочим демо на импортированных ассетах после
+каждого шага.
+
+## Что уже есть (проверено по коду, 2026-12-13)
+
+- Импорт glTF/GLB + meshopt (`render-import`), GPU skinning
+  (`wgpu-renderer/skinning.rs`), CPU-оценка клипов (`native/model_animation.rs`):
+  linear/step/cubic-spline channels для translation/rotation/scale, bind pose
+  без клипов, до 4 влияний на вершину и 128 суставов.
+- `AnimationPlayback`: startup-селектор клипа, `next_clip`/`previous_clip`/
+  `toggle_pause`, публичные поля `speed`/`looping`; окно тикает `advance` каждый
+  кадр и хранит playback для `--model-scene` (`model_playback`) и для
+  именованных `--model` (`model_playbacks`).
+- Клавиши: `[`/`]` — переключение клипов, Space — пауза, R — рестарт
+  (только `--model-scene`); `[`/`]` для именованных моделей.
+- `--attach <bone>=<file>` — привязка модели к кости, следует за позой.
+- UI-документ v1: `label`/`button`/`list`/`image`/`panel` (вложенность),
+  кликабельные `action`-области, data-биндинги `{{key}}`, до 8 окон;
+  `--ui-document`/`--ui-screen`; рендерится и без selection
+  (`ui_external = ui_document.is_some()`).
+- `play-model.bat`: `-Clip`, `-Ui`, `-Screen`, `-Attach`, `-SmokeTest` —
+  готовый путь запуска демо.
+- Fixture `fixtures/model-scene/skinned-hero.glb` — один клип `wave`,
+  генератор `write_demo_glb` помечен `#[ignore]`.
+
+## Реальные пробелы (проверено)
+
+1. Клипы переключаются только с клавиатуры; нет действий UI-документа
+   (`handle_ui_click` не знает `anim-*` id), нет loop/speed-управления.
+2. Состояние playback не доступно data-биндингам UI-документа
+   (`ui_frame` отдаёт пустой `UiData` без selection).
+3. Fixture с несколькими клипами отсутствует — переключение нечем показать.
+4. Материалы — **уже реализованы**: `native/src/material_overrides.rs`
+   (`--material-overrides`, v1 `oncraft.model-material-overrides`, патчи
+   baseColor/metallic/roughness/emissive/alphaMode/alphaCutoff, per-material
+   и per-object, headless-валидация, пример в `MODEL-SCENE-RUNTIME.md`).
+   Пробел: нет флага `-Materials` в `play-model.bat` и нет demo-файла
+   overrides. Это wiring-задача, не новая система.
+5. Mouse-действия: кнопки мыши парсятся/резолвятся в `input_map.rs`;
+   исполнение конкретных действий требует отдельной проверки. (Шаг 3.)
+
+## Ограничения
+
+- Детерминизм: клипы оцениваются от переданного `time`, wall clock запрещён.
+- Render contract (`RenderSnapshot`/binary v1/v2) не меняется: UI-управление
+  клипами — нативный клиентский путь; game-driven `SET_MODEL_CLIP` в
+  контракте — отдельное решение Шага 2/позже, не смешивать.
+- UI-документ остаётся v1 (без новых полей формата): используем только
+  существующие виджеты и действия.
+- Обратная совместимость: существующие клавиши `[`/`]`/Space/R и
+  `--model-clip` не меняются; fixture `skinned-hero.glb` не меняется.
+- Тесты не требуют GPU: headless-проверки через `load_model_scene` и
+  `AnimationPlayback`; окно — только ручная приёмка.
+
+## План
+
+### Шаг 1 — GLB-анимация: кликабельное управление + демо (выполнено 2026-12-13)
+
+1.1 ✅ Fixture с тремя клипами: `multi_clip_skinned_glb()` в
+    `native/tests/support/mod.rs` (wave — translation, jump — translation
+    multi-key, spin — rotation/quaternion), writer `#[ignore]` →
+    `fixtures/model-scene/multi-clip-hero.glb` (3136 байт); тест
+    `multi_clip_fixture_cycles_three_clips_with_rotation` проверяет загрузку,
+    resolve по имени/индексу, циклическое переключение и rotation-сэмплинг.
+    Рефакторинг `skinned_glb` через общие хелперы оставил `skinned-hero.glb`
+    байт-идентичным (тест `cooked_json_and_raw_glb_describe_the_same_scene`
+    зелёный).
+1.2 ✅ `AnimationPlayback`: `toggle_loop()`, `cycle_speed()` (0.5/1/2) +
+    юнит-тест `playback_toggles_loop_and_cycles_speed`.
+1.3 ✅ `window.rs`: `handle_animation_ui_action` маршрутизирует
+    `anim-next`/`anim-prev`/`anim-pause`/`anim-restart`/`anim-loop`/
+    `anim-speed` из `handle_ui_click` (target по умолчанию — `--model-scene`,
+    payload — id именованной модели).
+1.4 ✅ `insert_animation_bindings`: `{{anim-clip}}`, `{{anim-status}}`,
+    `{{anim-count}}`, `{{anim-pause-label}}`, `{{anim-looping}}`,
+    `{{anim-speed}}` в `ui_frame`.
+1.5 ✅ `fixtures/ui/animation-demo.json` + тест сборки
+    `animation_demo_fixture_builds_with_playback_bindings` (валидность
+    документа и все шесть действий кликабельны).
+1.6 ✅ Демо-запуск задокументирован в `play-model.bat`; headless-приёмка
+    `--model-scene multi-clip-hero.glb --presentation --model-clip spin`
+    печатает `clips=3` и выбирает clip 2. Оконный прогон — ручная приёмка.
+
+### Шаг 2 — Материалы (wiring, система уже есть)
+
+1. `-Materials <file>` в `play-model.bat` → `--material-overrides`.
+2. Demo-файл overrides (например, стеклянный коктит: `alphaMode: blend`,
+   полупрозрачный baseColor) на fixture-модели.
+3. Приёмка: headless-проверка `material-overrides: path=…` + окно.
+
+### Шаг 3 — UI+мышь
+
+Исполнение mouse-действий, игровой HUD-документ, привязка к состоянию.
+
+## Проверки
+
+- `cargo test -p oncraft-native` (включая новые тесты; ignored-writer —
+  отдельный прогон для генерации fixture).
+- `cargo test -p render-import`, `cargo fmt --check`.
+- Ручная приёмка: `play-model.bat … -Ui … -Clip jump` в окне.
+- Явно сообщать, что проверено, а что нет.

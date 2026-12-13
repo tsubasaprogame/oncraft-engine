@@ -379,3 +379,71 @@ fn bind_pose_attachment_without_clips_is_supported() {
         attachment_frame(animation, None, 0.0, false, &[attachment]).expect("bind-pose attachment");
     assert!((frame.instances[0].model.w_axis.y - 0.0).abs() < 1e-5);
 }
+
+#[test]
+#[ignore = "maintainer helper: writes the committed multi-clip demo GLB fixture"]
+fn write_multi_clip_demo_glb() {
+    std::fs::write(
+        model_fixture_dir().join("multi-clip-hero.glb"),
+        support::multi_clip_skinned_glb(),
+    )
+    .expect("multi-clip GLB writes");
+}
+
+#[test]
+fn multi_clip_fixture_cycles_three_clips_with_rotation() {
+    let path = model_fixture_dir().join("multi-clip-hero.glb");
+    let loaded = load_model_scene(&path).expect("raw multi-clip GLB loads");
+    assert_eq!(SceneSource::Glb, loaded.source);
+    assert_eq!(3, loaded.summary.animation_clips);
+
+    let animation = loaded.animation.as_ref().expect("skinned runtime");
+    let names: Vec<&str> = animation
+        .clips()
+        .iter()
+        .map(|clip| clip.name.as_str())
+        .collect();
+    assert_eq!(names.as_slice(), ["wave", "jump", "spin"]);
+    assert!((animation.clips()[0].duration - 1.0).abs() < 1e-5);
+    assert!((animation.clips()[1].duration - 1.2).abs() < 1e-5);
+    assert!((animation.clips()[2].duration - 2.0).abs() < 1e-5);
+
+    assert_eq!(Some(0), animation.resolve_clip("wave"));
+    assert_eq!(Some(1), animation.resolve_clip("jump"));
+    assert_eq!(Some(2), animation.resolve_clip("spin"));
+    assert_eq!(Some(2), animation.resolve_clip("2"), "index selector");
+    assert_eq!(None, animation.resolve_clip("3"), "out-of-range index");
+
+    let mut playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
+    assert_eq!(Some(0), playback.clip);
+    playback.next_clip(animation);
+    assert_eq!(Some(1), playback.clip);
+    playback.next_clip(animation);
+    assert_eq!(Some(2), playback.clip);
+    playback.next_clip(animation);
+    assert_eq!(Some(0), playback.clip, "cycling wraps");
+    playback.previous_clip(animation);
+    assert_eq!(Some(2), playback.clip);
+
+    // The jump clip lifts the whole rig: the root bone rises at mid-clip.
+    let rest = animation
+        .node_world(Some(1), 0.0, false, "root")
+        .expect("root");
+    let lifted = animation
+        .node_world(Some(1), 0.6, false, "root")
+        .expect("root");
+    assert!((rest.w_axis.y - 0.0).abs() < 1e-5);
+    assert!((lifted.w_axis.y - 1.0).abs() < 1e-5);
+
+    // The spin clip rotates the hand 180° about Y: the X and Z axes flip sign.
+    let start = animation
+        .node_world(Some(2), 0.0, false, "hand")
+        .expect("hand");
+    let end = animation
+        .node_world(Some(2), 2.0, false, "hand")
+        .expect("hand");
+    assert!((start.x_axis.x - 1.0).abs() < 1e-4);
+    assert!((start.z_axis.z - 1.0).abs() < 1e-4);
+    assert!((end.x_axis.x + 1.0).abs() < 1e-4);
+    assert!((end.z_axis.z + 1.0).abs() < 1e-4);
+}

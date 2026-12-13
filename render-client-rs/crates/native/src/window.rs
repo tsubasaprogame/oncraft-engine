@@ -63,7 +63,7 @@ use crate::input::{
     FpsKeyState, InputState, Key, PointerButton, RaceInput,
 };
 use crate::input_map::{key_code_name, InputMapCommand, InputMapStore};
-use crate::model_animation::AnimationPlayback;
+use crate::model_animation::{AnimationPlayback, ModelAnimation};
 use crate::model_scene::{
     animated_instances_frame, attachment_frame, merge_skinned_frames, without_skinned_instances,
     LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
@@ -1505,10 +1505,11 @@ impl WindowApp {
         if selection.is_none() && !self.ui_external {
             return None;
         }
-        let (data, marker) = match &selection {
+        let (mut data, marker) = match &selection {
             Some(selection) => (selection.ui_data(), selection.marker),
             None => (UiData::new(), None),
         };
+        self.insert_animation_bindings(&mut data);
         let atlas = self.hud_atlas.as_ref()?;
         let mut frame = match build_ui_overlay(
             &self.ui_document,
@@ -1535,6 +1536,52 @@ impl WindowApp {
             frame.solid = solid;
         }
         Some(frame)
+    }
+
+    /// Expose the imported-animation state to UI-document bindings
+    /// (`{{anim-clip}}`, `{{anim-status}}`, …). Only the `--model-scene`
+    /// playback is bound; named models keep their own `[`/`]` controls.
+    fn insert_animation_bindings(&self, data: &mut UiData) {
+        let Some(animation) = self
+            .options
+            .model_scene
+            .as_ref()
+            .and_then(|loaded| loaded.animation.as_ref())
+        else {
+            return;
+        };
+        if animation.clips().is_empty() {
+            return;
+        }
+        data.insert("anim-count", animation.clips().len().to_string());
+        let Some(playback) = self.model_playback.as_ref() else {
+            data.insert("anim-clip", "none".to_string());
+            return;
+        };
+        let clip = playback
+            .clip
+            .and_then(|index| animation.clips().get(index))
+            .map(|clip| clip.name.as_str())
+            .unwrap_or("bind-pose");
+        data.insert("anim-clip", clip.to_string());
+        data.insert(
+            "anim-status",
+            format!(
+                "{} · {:.1}s · speed {}x",
+                if playback.paused { "paused" } else { "playing" },
+                playback.time,
+                playback.speed,
+            ),
+        );
+        data.insert(
+            "anim-pause-label",
+            if playback.paused { "Resume" } else { "Pause" }.to_string(),
+        );
+        data.insert(
+            "anim-looping",
+            if playback.looping { "on" } else { "off" }.to_string(),
+        );
+        data.insert("anim-speed", format!("{:.1}", playback.speed));
     }
 
     fn ui_action_at_cursor(&self) -> Option<OverlayAction> {
@@ -1575,6 +1622,24 @@ impl WindowApp {
                         if let Some(mode) = mode {
                             self.set_gizmo_mode(mode);
                         }
+                    }
+                    "anim-next" => {
+                        self.handle_animation_ui_action("next", payload.as_deref());
+                    }
+                    "anim-prev" => {
+                        self.handle_animation_ui_action("previous", payload.as_deref());
+                    }
+                    "anim-pause" => {
+                        self.handle_animation_ui_action("pause", payload.as_deref());
+                    }
+                    "anim-restart" => {
+                        self.handle_animation_ui_action("restart", payload.as_deref());
+                    }
+                    "anim-loop" => {
+                        self.handle_animation_ui_action("loop", payload.as_deref());
+                    }
+                    "anim-speed" => {
+                        self.handle_animation_ui_action("speed", payload.as_deref());
                     }
                     "ui-panel" => {}
                     other => println!(
@@ -2112,6 +2177,70 @@ impl WindowApp {
             }
         }
         consumed
+    }
+
+    /// Apply an animation control action from the UI document. The payload
+    /// optionally names a `--model` id; without it the action targets the
+    /// `--model-scene` playback. Returns true when a playback accepted the
+    /// action, so the caller can log or redraw accordingly.
+    fn handle_animation_ui_action(&mut self, action: &str, target: Option<&str>) -> bool {
+        let animation: &ModelAnimation = match target {
+            Some(model_id) => match self
+                .options
+                .models
+                .iter()
+                .find(|model| model.id == model_id)
+                .and_then(|model| model.loaded.animation.as_ref())
+            {
+                Some(animation) => animation,
+                None => return false,
+            },
+            None => match self
+                .options
+                .model_scene
+                .as_ref()
+                .and_then(|loaded| loaded.animation.as_ref())
+            {
+                Some(animation) => animation,
+                None => return false,
+            },
+        };
+        let playback: Option<&mut AnimationPlayback> = match target {
+            Some(model_id) => self.model_playbacks.get_mut(model_id),
+            None => self.model_playback.as_mut(),
+        };
+        let Some(playback) = playback else {
+            return false;
+        };
+        match action {
+            "next" => playback.next_clip(animation),
+            "previous" => playback.previous_clip(animation),
+            "pause" => playback.toggle_pause(),
+            "restart" => {
+                playback.time = 0.0;
+                playback.paused = false;
+            }
+            "loop" => playback.toggle_loop(),
+            "speed" => playback.cycle_speed(),
+            _ => return false,
+        }
+        let clip = playback
+            .clip
+            .and_then(|index| animation.clips().get(index))
+            .map(|clip| clip.name.as_str())
+            .unwrap_or("bind-pose");
+        println!(
+            "animation: action={action} target={} clip={clip} time={:.3} paused={} looping={} speed={}",
+            target.unwrap_or("model-scene"),
+            playback.time,
+            playback.paused,
+            playback.looping,
+            playback.speed,
+        );
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        true
     }
 
     /// Camera-only keys for the bridge-free model scene. `F` frames the

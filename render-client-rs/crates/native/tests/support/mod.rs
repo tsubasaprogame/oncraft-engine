@@ -106,13 +106,20 @@ pub fn glb(json: &str, bin: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A two-joint skinned triangle with one `wave` clip.
-///
-/// Node layout: `hero` (skinned mesh) → `root` → `hand`. The clip translates
-/// `hand` by 0.5 on Y, so the posed hand world matrix and the skinned palette
-/// both change with time. No textures, so the fixture needs no sidecar blobs.
-pub fn skinned_glb() -> Vec<u8> {
-    let mut builder = Builder::new();
+/// Shared skinned-triangle geometry: one skinned triangle, two joints
+/// (`root`, `hand`) and identity inverse bind matrices. Returns the accessor
+/// indices referenced by the fixture JSON.
+struct SkinnedGeometry {
+    position: usize,
+    normal: usize,
+    uv: usize,
+    joint: usize,
+    weight: usize,
+    index: usize,
+    inverse_bind: usize,
+}
+
+fn skinned_geometry(builder: &mut Builder) -> SkinnedGeometry {
     let positions = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
     let normals = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
     let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0];
@@ -127,8 +134,6 @@ pub fn skinned_glb() -> Vec<u8> {
             1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ]);
     }
-    let times = [0.0f32, 1.0];
-    let translations = [0.0f32, 0.0, 0.0, 0.0, 0.5, 0.0];
 
     let position_view = builder.push_f32_view(&positions, Some(34962));
     let normal_view = builder.push_f32_view(&normals, Some(34962));
@@ -137,41 +142,29 @@ pub fn skinned_glb() -> Vec<u8> {
     let weight_view = builder.push_f32_view(&weights, Some(34962));
     let index_view = builder.push_u16_view(&indices, Some(34963));
     let ibm_view = builder.push_f32_view(&identity, None);
-    let time_view = builder.push_f32_view(&times, None);
-    let translation_view = builder.push_f32_view(&translations, None);
 
-    let position = builder.accessor(
-        position_view,
-        5126,
-        3,
-        "VEC3",
-        Some(json!([0.0, 0.0, 0.0])),
-        Some(json!([1.0, 1.0, 0.0])),
-    );
-    let normal = builder.accessor(normal_view, 5126, 3, "VEC3", None, None);
-    let uv = builder.accessor(uv_view, 5126, 3, "VEC2", None, None);
-    let joint = builder.accessor(joint_view, 5123, 3, "VEC4", None, None);
-    let weight = builder.accessor(weight_view, 5126, 3, "VEC4", None, None);
-    let index = builder.accessor(index_view, 5123, 3, "SCALAR", None, None);
-    let ibm = builder.accessor(ibm_view, 5126, 2, "MAT4", None, None);
-    let time = builder.accessor(
-        time_view,
-        5126,
-        2,
-        "SCALAR",
-        Some(json!([0.0])),
-        Some(json!([1.0])),
-    );
-    let translation = builder.accessor(translation_view, 5126, 2, "VEC3", None, None);
+    SkinnedGeometry {
+        position: builder.accessor(
+            position_view,
+            5126,
+            3,
+            "VEC3",
+            Some(json!([0.0, 0.0, 0.0])),
+            Some(json!([1.0, 1.0, 0.0])),
+        ),
+        normal: builder.accessor(normal_view, 5126, 3, "VEC3", None, None),
+        uv: builder.accessor(uv_view, 5126, 3, "VEC2", None, None),
+        joint: builder.accessor(joint_view, 5123, 3, "VEC4", None, None),
+        weight: builder.accessor(weight_view, 5126, 3, "VEC4", None, None),
+        index: builder.accessor(index_view, 5123, 3, "SCALAR", None, None),
+        inverse_bind: builder.accessor(ibm_view, 5126, 2, "MAT4", None, None),
+    }
+}
 
-    let root = json!({
-        "asset": {
-            "version": "2.0",
-            "generator": "oncraft-native-skinned-fixture"
-        },
-        "buffers": [{ "byteLength": builder.bin.len() }],
-        "bufferViews": builder.views,
-        "accessors": builder.accessors,
+/// Shared material/mesh/skin/node sections of the skinned fixtures:
+/// `hero` (skinned mesh) → `root` → `hand`, two-joint rig.
+fn skinned_parts(geo: &SkinnedGeometry) -> Value {
+    json!({
         "materials": [{
             "name": "skin-mat",
             "pbrMetallicRoughness": {
@@ -186,13 +179,13 @@ pub fn skinned_glb() -> Vec<u8> {
             "name": "hero-mesh",
             "primitives": [{
                 "attributes": {
-                    "POSITION": position,
-                    "NORMAL": normal,
-                    "TEXCOORD_0": uv,
-                    "JOINTS_0": joint,
-                    "WEIGHTS_0": weight
+                    "POSITION": geo.position,
+                    "NORMAL": geo.normal,
+                    "TEXCOORD_0": geo.uv,
+                    "JOINTS_0": geo.joint,
+                    "WEIGHTS_0": geo.weight
                 },
-                "indices": index,
+                "indices": geo.index,
                 "material": 0,
                 "mode": 4
             }]
@@ -201,8 +194,56 @@ pub fn skinned_glb() -> Vec<u8> {
             "name": "rig",
             "joints": [1, 2],
             "skeleton": 1,
-            "inverseBindMatrices": ibm
+            "inverseBindMatrices": geo.inverse_bind
         }],
+        "nodes": [
+            { "name": "hero", "mesh": 0, "skin": 0, "children": [1] },
+            { "name": "root", "children": [2] },
+            { "name": "hand" }
+        ],
+        "scenes": [{ "nodes": [0] }],
+        "scene": 0
+    })
+}
+
+/// Copy the shared sections into a root object.
+fn attach_skinned_parts(root: &mut Value, parts: &Value) {
+    for key in ["materials", "meshes", "skins", "nodes", "scenes", "scene"] {
+        root[key] = parts[key].clone();
+    }
+}
+
+/// A two-joint skinned triangle with one `wave` clip.
+///
+/// The clip translates `hand` by 0.5 on Y, so the posed hand world matrix and
+/// the skinned palette both change with time. No textures, so the fixture
+/// needs no sidecar blobs.
+pub fn skinned_glb() -> Vec<u8> {
+    let mut builder = Builder::new();
+    let geo = skinned_geometry(&mut builder);
+    let times = [0.0f32, 1.0];
+    let translations = [0.0f32, 0.0, 0.0, 0.0, 0.5, 0.0];
+
+    let time_view = builder.push_f32_view(&times, None);
+    let translation_view = builder.push_f32_view(&translations, None);
+    let time = builder.accessor(
+        time_view,
+        5126,
+        2,
+        "SCALAR",
+        Some(json!([0.0])),
+        Some(json!([1.0])),
+    );
+    let translation = builder.accessor(translation_view, 5126, 2, "VEC3", None, None);
+
+    let mut root = json!({
+        "asset": {
+            "version": "2.0",
+            "generator": "oncraft-native-skinned-fixture"
+        },
+        "buffers": [{ "byteLength": builder.bin.len() }],
+        "bufferViews": builder.views,
+        "accessors": builder.accessors,
         "animations": [{
             "name": "wave",
             "samplers": [{
@@ -214,15 +255,92 @@ pub fn skinned_glb() -> Vec<u8> {
                 "sampler": 0,
                 "target": { "node": 2, "path": "translation" }
             }]
-        }],
-        "nodes": [
-            { "name": "hero", "mesh": 0, "skin": 0, "children": [1] },
-            { "name": "root", "children": [2] },
-            { "name": "hand" }
-        ],
-        "scenes": [{ "nodes": [0] }],
-        "scene": 0
+        }]
     });
+    attach_skinned_parts(&mut root, &skinned_parts(&geo));
+    let json = serde_json::to_string(&root).expect("fixture JSON");
+    glb(&json, &builder.bin)
+}
+
+/// A three-clip skinned fixture for the animation demo: `wave` translates the
+/// hand, `jump` lifts the whole rig and `spin` rotates the hand 180° about Y.
+///
+/// Node layout matches [`skinned_glb`]. The mix exercises name/index clip
+/// resolution, cycling and rotation sampling in a single file; no textures, so
+/// the fixture needs no sidecar blobs.
+pub fn multi_clip_skinned_glb() -> Vec<u8> {
+    let mut builder = Builder::new();
+    let geo = skinned_geometry(&mut builder);
+
+    let wave_times = [0.0f32, 1.0];
+    let wave_trans = [0.0f32, 0.0, 0.0, 0.0, 0.5, 0.0];
+    let jump_times = [0.0f32, 0.6, 1.2];
+    let jump_trans = [0.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+    let spin_times = [0.0f32, 2.0];
+    let spin_quat = [0.0f32, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+
+    let wave_time_view = builder.push_f32_view(&wave_times, None);
+    let wave_trans_view = builder.push_f32_view(&wave_trans, None);
+    let jump_time_view = builder.push_f32_view(&jump_times, None);
+    let jump_trans_view = builder.push_f32_view(&jump_trans, None);
+    let spin_time_view = builder.push_f32_view(&spin_times, None);
+    let spin_quat_view = builder.push_f32_view(&spin_quat, None);
+
+    let wave_time = builder.accessor(wave_time_view, 5126, 2, "SCALAR", None, None);
+    let wave_trans = builder.accessor(wave_trans_view, 5126, 2, "VEC3", None, None);
+    let jump_time = builder.accessor(jump_time_view, 5126, 3, "SCALAR", None, None);
+    let jump_trans = builder.accessor(jump_trans_view, 5126, 3, "VEC3", None, None);
+    let spin_time = builder.accessor(spin_time_view, 5126, 2, "SCALAR", None, None);
+    let spin_quat = builder.accessor(spin_quat_view, 5126, 2, "VEC4", None, None);
+
+    let mut root = json!({
+        "asset": {
+            "version": "2.0",
+            "generator": "oncraft-native-multiclip-fixture"
+        },
+        "buffers": [{ "byteLength": builder.bin.len() }],
+        "bufferViews": builder.views,
+        "accessors": builder.accessors,
+        "animations": [
+            {
+                "name": "wave",
+                "samplers": [{
+                    "input": wave_time,
+                    "output": wave_trans,
+                    "interpolation": "LINEAR"
+                }],
+                "channels": [{
+                    "sampler": 0,
+                    "target": { "node": 2, "path": "translation" }
+                }]
+            },
+            {
+                "name": "jump",
+                "samplers": [{
+                    "input": jump_time,
+                    "output": jump_trans,
+                    "interpolation": "LINEAR"
+                }],
+                "channels": [{
+                    "sampler": 0,
+                    "target": { "node": 1, "path": "translation" }
+                }]
+            },
+            {
+                "name": "spin",
+                "samplers": [{
+                    "input": spin_time,
+                    "output": spin_quat,
+                    "interpolation": "LINEAR"
+                }],
+                "channels": [{
+                    "sampler": 0,
+                    "target": { "node": 2, "path": "rotation" }
+                }]
+            }
+        ]
+    });
+    attach_skinned_parts(&mut root, &skinned_parts(&geo));
     let json = serde_json::to_string(&root).expect("fixture JSON");
     glb(&json, &builder.bin)
 }

@@ -13,7 +13,7 @@ document covers the runtime half added on top of it.
 - Editor save format: `render-client-rs/crates/native/src/scene_edit.rs`
 - Standalone bake: `render-client-rs/crates/native/src/bake.rs`
 - CLI: `oncraft-native --model-scene <JSON|OCPK|glTF|GLB>`
-- Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob; `skinned-hero.glb` + cooked `skinned-hero.json` (two-joint `wave` clip, committed demo asset)
+- Fixture: `render-client-rs/fixtures/model-scene/scene.json` + RGBA8 blob; `skinned-hero.glb` + cooked `skinned-hero.json` (two-joint `wave` clip); `multi-clip-hero.glb` (three clips: `wave`, `jump`, `spin`)
 - Tests: `cargo test -p oncraft-native -p oncraft-wgpu-renderer`
 
 ## 1. Pipeline
@@ -567,6 +567,26 @@ index, and `none`/`bind-pose` starts on the bind pose.
 | `[` / `]` | Previous / next clip | Previous / next clip for every animated model |
 | `Space` | Pause/resume | Game action (not captured) |
 | `R` | Restart the current clip | Game action (not captured) |
+
+### Animation control panel
+
+A `--ui-document` screen can drive the `--model-scene` playback with the
+bundled `fixtures/ui/animation-demo.json`:
+
+```bat
+play-model.bat render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
+  -Ui render-client-rs\fixtures\ui\animation-demo.json
+```
+
+- Buttons use the existing `oncraft.ui-document` v1 actions:
+  `anim-prev`, `anim-next`, `anim-pause`, `anim-restart`, `anim-loop` and
+  `anim-speed` (0.5× / 1× / 2×). An optional payload names a `--model` id;
+  without it the action targets the `--model-scene` playback.
+- The screen binds `{{anim-count}}`, `{{anim-clip}}`, `{{anim-status}}`,
+  `{{anim-pause-label}}`, `{{anim-looping}}` and `{{anim-speed}}`; values come
+  from the live `AnimationPlayback` each frame.
+- `multi-clip-hero.glb` has `wave`, `jump` and `spin`, so previous/next, loop
+  and speed are visible without an external asset.
 
 The native client prints the converted counts and clip list at startup:
 
