@@ -301,6 +301,83 @@ class InputMap private constructor(
         return builder
     }
 
+    /**
+     * Statically detectable binding conflicts, in deterministic order.
+     *
+     * Contexts are visited in the same order as [contexts] (descending priority, then id); within
+     * one context, findings are sorted by kind, then controls, then actions, so the result never
+     * depends on binding registration order.
+     *
+     * A control bound to the same action with several sensitivity variants is not a conflict, and
+     * a control used in several contexts is not a conflict either: context priority decides
+     * visibility. [InputConflictKind.AMBIGUOUS_CONTROL] applies to button controls only; axis
+     * controls are exempt because dual-rail setups (one axis, opposite inversions, several
+     * actions) are a supported pattern whose contributions the resolver combines by value.
+     *
+     * Conflicts describe a mapping smell, not a resolution failure: [InputActions.update] still
+     * produces deterministic results for every map. Rebinding UIs should call this before applying
+     * user changes; see [InputProfile.applyTo] for automatic conflict resolution.
+     */
+    fun findConflicts(): List<InputConflict> {
+        val conflicts = ArrayList<InputConflict>()
+        for (context in sortedContexts) {
+            findContextConflicts(context.id, conflicts)
+        }
+        return immutableList(conflicts)
+    }
+
+    private fun findContextConflicts(contextId: String, out: MutableList<InputConflict>) {
+        val contextConflicts = ArrayList<InputConflict>()
+
+        // Ambiguity is only reported for button controls. An axis control may legitimately feed
+        // several actions in one context: the default map drives move_forward and move_backward
+        // from the same stick axis with opposite inversion, and the resolver combines their
+        // contributions by value. Flagging such dual-rail setups would break working maps and
+        // destructive profile merges, so axes are deliberately exempt here.
+        val actionsByControl = LinkedHashMap<InputControl, LinkedHashSet<ActionId>>()
+        for (entry in bindingsByContext[contextId].orEmpty()) {
+            if (!entry.binding.control.isButton) continue
+            actionsByControl.getOrPut(entry.binding.control) { LinkedHashSet() }.add(entry.action)
+        }
+        for ((control, actions) in actionsByControl) {
+            if (actions.size > 1) {
+                contextConflicts += InputConflict(
+                    kind = InputConflictKind.AMBIGUOUS_CONTROL,
+                    contextId = contextId,
+                    controls = listOf(control),
+                    actions = actions.sorted(),
+                )
+            }
+        }
+
+        val chordsByControlSet = LinkedHashMap<String, MutableList<Pair<List<InputControl>, ActionId>>>()
+        for (entry in chordsByContext[contextId].orEmpty()) {
+            val first = entry.binding.chord.first
+            val second = entry.binding.chord.second
+            val key = if (first.stableId <= second.stableId) {
+                "${first.stableId}+${second.stableId}"
+            } else {
+                "${second.stableId}+${first.stableId}"
+            }
+            chordsByControlSet.getOrPut(key) { ArrayList() }
+                .add(listOf(first, second) to entry.action)
+        }
+        for ((_, entries) in chordsByControlSet) {
+            if (entries.size > 1) {
+                contextConflicts += InputConflict(
+                    kind = InputConflictKind.CHORD_OVERLAP,
+                    contextId = contextId,
+                    controls = entries[0].first,
+                    actions = entries.map { it.second }.sorted(),
+                )
+            }
+        }
+
+        // Canonical order within one context: kind, then controls, then actions, so the result
+        // never depends on binding registration order.
+        out += contextConflicts.sortedWith(CONFLICT_ORDER)
+    }
+
     internal fun bindingsInContext(contextId: String): List<ContextActionBinding> =
         bindingsByContext[contextId] ?: emptyList()
 
@@ -456,6 +533,12 @@ class InputMap private constructor(
 
         /** Builds an immutable map from validated canonical config. */
         fun fromConfig(config: InputMapConfig): InputMap = config.toInputMap()
+
+        private val CONFLICT_ORDER: Comparator<InputConflict> = compareBy(
+            { it.kind },
+            { it.controls.joinToString("+") { control -> control.stableId } },
+            { it.actions.joinToString(",") { action -> action.name } },
+        )
     }
 }
 

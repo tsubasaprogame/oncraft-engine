@@ -1,7 +1,7 @@
 # TD-238: План развития `:input-actions` и `oncraft.ui-document` по итогам исследования
 
 Дата: 2026-12-14. Источник данных: [GITHUB-RESEARCH-UI-INPUT.md](GITHUB-RESEARCH-UI-INPUT.md)
-(19 проектов, этапы 1–4). Статус: план; реализации ещё нет.
+(19 проектов, этапы 1–4). Статус: в работе; T1 выполнен.
 
 ## 1. Назначение
 
@@ -77,6 +77,14 @@
 
 **Референсы:** Warzone §17 (`findConflicting`/`removeConflicting`),
 leafwing `clashing_inputs.rs`. **Лицензия:** clean-room (GPL / Apache).
+
+**Статус: выполнено** (2026-12-14). Реализовано: `InputConflict.kt`
+(`InputConflictKind` AMBIGUOUS_CONTROL/CHORD_OVERLAP, `ConflictResolution`
+REPLACE/REJECT, `ConflictResolver`), `InputMap.findConflicts()`,
+`InputErrorCode.CONFLICT`, overload `InputProfile.applyTo(config, resolver)`
+с каноническим порядком разрешения. Отклонение от плана: оси exempt от
+AMBIGUOUS_CONTROL (dual-rail stick в дефолтной карте легален); тесты —
+`InputMapConflictTest`. Документация: INPUT-ACTIONS.md §10, INPUT-MAP.md.
 
 ### T2 (P2). Стек состояний контекстов + предикаты — G2
 

@@ -76,7 +76,32 @@ data class InputProfile @JsonCreator constructor(
      * Every override must name an action that exists in the default map; typos fail with
      * [InputErrorCode.UNKNOWN_ACTION] instead of silently adding phantom actions.
      */
-    fun applyTo(defaultConfig: InputMapConfig): InputMapConfig {
+    fun applyTo(defaultConfig: InputMapConfig): InputMapConfig = applyTo(defaultConfig, DEFAULT_RESOLVER)
+
+    /**
+     * Merges these overrides into [defaultConfig], resolving conflicts introduced by the overrides.
+     *
+     * After the plain merge, conflicts involving an action overridden by this profile are
+     * resolved through [resolve]:
+     *
+     * - [ConflictResolution.REPLACE] drops the conflicting bindings of the *other* action in that
+     *   context, so the overridden action owns the contested control (the behaviour mature
+     *   remappers use when a key is reassigned away from an occupied binding);
+     * - [ConflictResolution.REJECT] fails the merge with [InputErrorCode.CONFLICT].
+     *
+     * A conflict between two actions that are both overridden cannot be resolved by dropping a
+     * default binding and therefore always fails with [InputErrorCode.CONFLICT], regardless of
+     * [resolve]. Conflicts that exist entirely within the default map are left untouched for
+     * backward compatibility; inspect them with [InputMap.findConflicts] or
+     * [InputMapConfig.findConflicts].
+     *
+     * The merge loop recomputes conflicts after every removal, so chained conflicts resolve in a
+     * single call; removals can never create new conflicts.
+     */
+    fun applyTo(
+        defaultConfig: InputMapConfig,
+        resolve: ConflictResolver,
+    ): InputMapConfig {
         validate()
         val base = defaultConfig.canonicalized().validate()
         val overridesById = overrides.associateBy { it.id }
@@ -89,10 +114,71 @@ data class InputProfile @JsonCreator constructor(
                 )
             }
         }
-        val merged = base.actions.map { action ->
-            overridesById[action.id] ?: action
+        var merged = base.copy(
+            actions = base.actions.map { overridesById[it.id] ?: it },
+        ).canonicalized().validate()
+
+        val overriddenNames = overridesById.keys
+        while (true) {
+            val actionable = merged.findConflictsInvolving(overriddenNames)
+            if (actionable.isEmpty()) break
+            var removed = false
+            for (conflict in actionable) {
+                when (resolve.resolve(conflict)) {
+                    ConflictResolution.REJECT -> inputFailure(
+                        InputErrorCode.CONFLICT,
+                        "Input profile merge rejected conflict: ${conflict.message}",
+                    )
+
+                    ConflictResolution.REPLACE -> {
+                        val claimants = conflict.actions.count { it.name in overriddenNames }
+                        if (claimants > 1) {
+                            inputFailure(
+                                InputErrorCode.CONFLICT,
+                                "Cannot auto-resolve conflict between two overridden actions in " +
+                                    "context '${conflict.contextId}': ${conflict.message}",
+                            )
+                        }
+                        val other = conflict.actions.first { it.name !in overriddenNames }
+                        merged = withoutBindings(merged, other.name, conflict.contextId, conflict.controls)
+                        removed = true
+                    }
+                }
+            }
+            if (!removed) break
         }
-        return base.copy(actions = merged).canonicalized().validate()
+        return merged.canonicalized().validate()
+    }
+
+    private fun InputMapConfig.findConflictsInvolving(overriddenNames: Set<String>): List<InputConflict> =
+        toInputMap().findConflicts().filter { conflict ->
+            conflict.actions.any { it.name in overriddenNames }
+        }
+
+    private fun withoutBindings(
+        config: InputMapConfig,
+        actionId: String,
+        contextId: String,
+        controls: List<InputControl>,
+    ): InputMapConfig {
+        val contested = controls.map { it.stableId }.toSet()
+        val actions = config.actions.map { action ->
+            if (action.id != actionId) {
+                action
+            } else {
+                action.copy(
+                    bindings = action.bindings.filterNot { binding ->
+                        binding.context == contextId && binding.toControl().stableId in contested
+                    },
+                    chords = action.chords.filterNot { chord ->
+                        chord.context == contextId &&
+                            (chord.first.toControl().stableId in contested ||
+                                chord.second.toControl().stableId in contested)
+                    },
+                )
+            }
+        }
+        return config.copy(actions = actions)
     }
 
     /** Serializes this profile as canonical JSON. */
@@ -107,6 +193,9 @@ data class InputProfile @JsonCreator constructor(
 
         /** Profile with no overrides; applying it returns the default map unchanged. */
         val EMPTY: InputProfile = InputProfile()
+
+        /** Default conflict strategy: the overridden action wins, other bindings are dropped. */
+        val DEFAULT_RESOLVER: ConflictResolver = ConflictResolver { ConflictResolution.REPLACE }
 
         /** Parses and validates profile JSON. Unknown fields are rejected. */
         fun fromJson(json: String): InputProfile {

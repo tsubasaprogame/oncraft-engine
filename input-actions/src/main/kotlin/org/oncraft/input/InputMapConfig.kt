@@ -194,6 +194,14 @@ data class InputMapConfig @JsonCreator constructor(
     /** Serializes this document as canonical JSON. */
     fun toJson(): String = InputMapJson.write(this)
 
+    /**
+     * Statically detectable binding conflicts in this document; see [InputMap.findConflicts].
+     *
+     * The document is validated and built into an [InputMap] first, so malformed documents fail
+     * with the usual configuration errors instead of reporting empty conflict lists.
+     */
+    fun findConflicts(): List<InputConflict> = toInputMap().findConflicts()
+
     companion object {
         /** Stable JSON format identifier. */
         const val FORMAT: String = "oncraft.input-map"

@@ -51,6 +51,9 @@ enum class InputErrorCode {
 
     /** A JSON binding names an unknown device such as `touch` or `midi`. */
     UNSUPPORTED_DEVICE,
+
+    /** A profile merge or rebinding would create a binding conflict that the resolver rejected. */
+    CONFLICT,
 }
 
 /**

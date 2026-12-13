@@ -20,6 +20,8 @@ context and tick model. Game-specific meaning lives in action names and in the c
 - Axis dead zones with rescaling, inversion, scaling and stable multi-binding combination.
 - Tick-based input buffering for jump/attack windows.
 - Two-button chords as an optional binding source.
+- Static conflict detection for ambiguous buttons and overlapping chords, with automatic resolution
+  when user profiles rebind keys.
 - Stable diagnostics for logs, tests and in-game debug overlays.
 
 ## 2. Module layout
@@ -32,7 +34,8 @@ input-actions/src/main/kotlin/org/oncraft/input/
   InputFrame.kt        immutable, ordered per-tick snapshot
   InputContext.kt      context id, priority and default enablement
   ActionBinding.kt     ActionBinding, Chord, ChordBinding, scoped bindings
-  InputMap.kt          immutable map + builder + toBuilder + copy-on-write rebinding
+  InputMap.kt          immutable map + builder + toBuilder + copy-on-write rebinding + findConflicts
+  InputConflict.kt     InputConflict, InputConflictKind, ConflictResolution, ConflictResolver
   InputMapConfig.kt    versioned JSON DTOs, validation and InputMap.fromConfig/toConfig
   InputMapJson.kt      canonical Jackson reader/writer
   InputProfile.kt      sparse user overrides and InputSettings merge
@@ -47,6 +50,7 @@ input-actions/src/test/kotlin/org/oncraft/input/
   InputFrameTest.kt
   InputMapTest.kt
   InputMapConfigTest.kt
+  InputMapConflictTest.kt
   InputMapRemapTest.kt
   InputMapIntegrationTest.kt
   InputSettingsStoreTest.kt
@@ -277,7 +281,55 @@ remaining individual binding can press. Chord controls are still owned by the co
 contexts never see them. A chord is inactive if a higher-priority context has consumed one of its
 controls.
 
-## 10. Diagnostics
+## 10. Conflict detection and resolution
+
+`InputMap.findConflicts()` statically detects binding smells:
+
+```kotlin
+val conflicts = map.findConflicts()
+for (conflict in conflicts) {
+    println(conflict.toText())
+}
+```
+
+Two kinds exist:
+
+- `AMBIGUOUS_CONTROL` — one **button** control feeds two or more distinct actions in one context.
+  Pressing it fires all of them. Axis controls are deliberately exempt: one stick axis driving
+  `move_forward` and `move_backward` with opposite inversion is a supported dual-rail pattern whose
+  contributions the resolver combines by value.
+- `CHORD_OVERLAP` — two or more chords in one context use the same pair of controls, so pressing both
+  keys fires every bound action.
+
+Findings are deterministic: contexts in `contexts()` order (descending priority, then id), within a
+context sorted by kind, then controls, then actions. `InputConflict.message` is a readable one-liner
+and `InputConflict.toText()` is the stable golden-test form.
+
+Conflicts are a smell report, not a resolution failure — `InputActions.update` still produces
+deterministic results for every map. Rebinding UIs should call `findConflicts()` before applying user
+changes. `InputProfile.applyTo` can resolve them automatically:
+
+```kotlin
+val merged = profile.applyTo(defaultConfig)            // default: REPLACE
+val strict = profile.applyTo(
+    defaultConfig,
+    ConflictResolver { ConflictResolution.REJECT },    // fail on any clash
+)
+```
+
+After the plain merge, every conflict that involves an action overridden by the profile is resolved:
+
+- `REPLACE` (default) — the overridden action wins; the other action's bindings on the contested
+  controls are dropped in that context. This mirrors the auto-removal mature console-style remappers
+  perform when a key is reassigned away from an occupied binding.
+- `REJECT` — the merge fails with `InputErrorCode.CONFLICT`.
+
+A conflict between two actions that are both overridden always fails with `CONFLICT` (there is no
+default binding to drop). Conflicts that exist entirely within the default map are left untouched for
+backward compatibility; inspect them separately. The merge loop recomputes conflicts after each
+removal, so chained clashes resolve in one call.
+
+## 11. Diagnostics
 
 `InputActions.diagnostics()` returns a snapshot with stable ordering:
 
@@ -301,7 +353,7 @@ controls:
 `toText()` is intended for logs and golden tests. Its layout is stable for a given build but is not a
 machine format.
 
-## 11. Adapter mapping
+## 12. Adapter mapping
 
 Adapters live in their own modules and only produce `InputFrame` snapshots plus context
 enable/disable calls. They must not duplicate game rules, dead zones or buffering.
@@ -329,7 +381,7 @@ Adapter checklist:
 5. Drive `InputActions.update` from the same tick as movement/physics, and consume `wasPressed`
    once per tick.
 
-## 12. Determinism, limitations and non-goals
+## 13. Determinism, limitations and non-goals
 
 Guarantees:
 
@@ -354,7 +406,7 @@ Limitations:
 Non-goals: replacing renderer/native input code, adding platform input libraries, changing
 `render-client-rs`, networking, race physics or ECS/AI/animation modules.
 
-## 13. Verification
+## 14. Verification
 
 ```bash
 ./gradlew :input-actions:test :input-actions:check
@@ -363,4 +415,5 @@ Non-goals: replacing renderer/native input code, adding platform input libraries
 Tests cover button transitions across ticks, stale controls, dead-zone rescale/invert/clamp,
 multiple-binding combination and tie-breaks, duplicate action/binding/chord handling, context
 priority and consumption, context-switch edge clearing, buffer expiry/consume, chord suppression,
-immutability, diagnostics order and frame-sequence determinism.
+conflict detection ordering and profile conflict resolution (replace/reject), immutability,
+diagnostics order and frame-sequence determinism.

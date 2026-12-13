@@ -132,7 +132,9 @@ stable `InputException` code for:
 - duplicate exact binding/chord tuples (`DUPLICATE_BINDING`);
 - unsupported devices (`UNSUPPORTED_DEVICE`);
 - invalid controls, scale or dead zones (`INVALID_BINDING`);
-- invalid chords such as two identical or non-button controls (`INVALID_CHORD`).
+- invalid chords such as two identical or non-button controls (`INVALID_CHORD`);
+- a profile merge that cannot resolve an override conflict (`CONFLICT`, with the `REJECT`
+  strategy or two overridden actions involved).
 
 Action and context duplicates are rejected even when they would otherwise be harmless, so a typo is
 always visible in the source document.
@@ -250,7 +252,25 @@ Merge rules:
 - an override must name an existing action (`UNKNOWN_ACTION` otherwise);
 - duplicate overrides fail with `DUPLICATE_ACTION`;
 - an override with an empty `bindings` array intentionally unbinds that action;
-- profiles never add new actions or change context priorities/enablement.
+- profiles never add new actions or change context priorities/enablement;
+- conflicts introduced by an override are resolved automatically, see below.
+
+### Conflict resolution during merge
+
+If a profile override claims a button control that the default map gives to another action in the
+same context, `InputProfile.applyTo` resolves the clash:
+
+- `REPLACE` (default) — the overridden action wins and the other action's bindings on the contested
+  controls are dropped in that context; the merge loop recomputes conflicts after each removal, so
+  chained clashes resolve in one call.
+- `REJECT` — the merge fails with `InputErrorCode.CONFLICT`; pass a `ConflictResolver` to
+  `applyTo(defaultConfig, resolver)`.
+
+A conflict between two actions that are both overridden always fails with `CONFLICT`. Conflicts that
+exist entirely within the default map (for example a hand-edited document) are left untouched;
+inspect them with `InputMapConfig.findConflicts()`. Axis controls are exempt from conflict
+detection because dual-rail setups (one stick axis driving several actions with opposite inversion)
+are a supported pattern. Details: [INPUT-ACTIONS.md §10](INPUT-ACTIONS.md).
 
 `InputProfile.diff(defaultConfig, currentConfig)` produces the minimal profile for the changed
 actions. `InputSettings.withMap(map)` and `InputSettings.rebind(...)` use it automatically, so
