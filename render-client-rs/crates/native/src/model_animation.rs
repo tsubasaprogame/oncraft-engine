@@ -152,6 +152,23 @@ impl AnimationPlayback {
     pub fn toggle_pause(&mut self) {
         self.paused = !self.paused;
     }
+
+    /// Toggle looping. With looping off, advancing clamps at the clip end;
+    /// with looping on, the time wraps back to the start.
+    pub fn toggle_loop(&mut self) {
+        self.looping = !self.looping;
+    }
+
+    /// Cycle the playback speed through 0.5×, 1× and 2×.
+    pub fn cycle_speed(&mut self) {
+        self.speed = if self.speed < 1.0 {
+            1.0
+        } else if self.speed < 2.0 {
+            2.0
+        } else {
+            0.5
+        };
+    }
 }
 
 /// One animated instance of a skinned model in a frame.
@@ -1309,6 +1326,31 @@ mod tests {
         playback.toggle_pause();
         playback.advance(1.0, &animation);
         assert!((playback.time - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn playback_toggles_loop_and_cycles_speed() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let mut playback = AnimationPlayback::new(&animation, Some("wave")).expect("clip exists");
+        assert!(playback.looping, "looping defaults on");
+        playback.toggle_loop();
+        assert!(!playback.looping);
+        playback.advance(1.5, &animation);
+        assert!((playback.time - 1.0).abs() < 1e-6, "clamps without looping");
+        playback.toggle_loop();
+        assert!(playback.looping);
+        playback.advance(1.5, &animation);
+        assert!((playback.time - 0.5).abs() < 1e-6, "wraps with looping");
+
+        assert_eq!(1.0, playback.speed);
+        playback.cycle_speed();
+        assert_eq!(2.0, playback.speed);
+        playback.cycle_speed();
+        assert_eq!(0.5, playback.speed);
+        playback.cycle_speed();
+        assert_eq!(1.0, playback.speed, "speed cycle wraps");
     }
 
     #[test]

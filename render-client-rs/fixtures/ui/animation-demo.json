@@ -1,0 +1,75 @@
+{
+  "format": "oncraft.ui-document",
+  "version": 1,
+  "screens": [
+    {
+      "id": "animation",
+      "windows": [
+        {
+          "id": "controls",
+          "title": "Animation · {{anim-count}} clips",
+          "anchor": "top-left",
+          "width": 340,
+          "rows": [
+            {
+              "type": "label",
+              "text": "Clip: {{anim-clip}}",
+              "style": "accent"
+            },
+            {
+              "type": "label",
+              "text": "{{anim-status}}",
+              "style": "muted"
+            },
+            {
+              "type": "separator"
+            },
+            {
+              "type": "panel",
+              "title": "Playback",
+              "rows": [
+                {
+                  "type": "button",
+                  "text": "Previous clip",
+                  "action": { "id": "anim-prev" }
+                },
+                {
+                  "type": "button",
+                  "text": "Next clip",
+                  "action": { "id": "anim-next" }
+                },
+                {
+                  "type": "button",
+                  "text": "{{anim-pause-label}}",
+                  "action": { "id": "anim-pause" }
+                },
+                {
+                  "type": "button",
+                  "text": "Restart",
+                  "action": { "id": "anim-restart" }
+                },
+                {
+                  "type": "button",
+                  "text": "Loop: {{anim-looping}}",
+                  "action": { "id": "anim-loop" },
+                  "tooltip": "Toggle looping; off clamps at the clip end"
+                },
+                {
+                  "type": "button",
+                  "text": "Speed: {{anim-speed}}x",
+                  "action": { "id": "anim-speed" },
+                  "tooltip": "Cycle 0.5x / 1x / 2x playback speed"
+                }
+              ]
+            },
+            {
+              "type": "label",
+              "text": "Keys: [ and ] switch clips · Space pauses · R restarts",
+              "style": "muted"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

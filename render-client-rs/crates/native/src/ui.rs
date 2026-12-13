@@ -1571,6 +1571,50 @@ mod tests {
     }
 
     #[test]
+    fn animation_demo_fixture_builds_with_playback_bindings() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/ui/animation-demo.json");
+        let document = UiDocument::load(&path).expect("animation demo document loads");
+        let data = UiData::new()
+            .with("anim-count", "3")
+            .with("anim-clip", "wave")
+            .with("anim-status", "playing · 0.5s · speed 1x")
+            .with("anim-pause-label", "Pause")
+            .with("anim-looping", "on")
+            .with("anim-speed", "1.0");
+        let frame = build_overlay(
+            &document,
+            &UiFrameOptions {
+                screen: "animation",
+                data: &data,
+                cursor: Some((0.0, 0.0)),
+                marker: None,
+            },
+            [1280, 720],
+            &atlas(),
+        )
+        .expect("frame");
+        assert!(frame.lines.iter().any(|line| line == "Animation · 3 clips"));
+        assert!(frame.lines.iter().any(|line| line == "Clip: wave"));
+        for id in [
+            "anim-prev",
+            "anim-next",
+            "anim-pause",
+            "anim-restart",
+            "anim-loop",
+            "anim-speed",
+        ] {
+            assert!(
+                frame.regions.iter().any(|region| matches!(
+                    &region.action,
+                    OverlayAction::UiAction { id: action, .. } if action == id
+                )),
+                "missing action {id}"
+            );
+        }
+    }
+
+    #[test]
     fn validation_rejects_bad_versions_and_empty_sources() {
         let mut document = UiDocument::selection();
         document.version = 2;
