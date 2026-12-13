@@ -78,12 +78,14 @@ class InputMapConfigTest {
         assertEquals(
             listOf(
                 "brake",
+                "context_menu",
                 "handbrake",
                 "interact",
                 "move_backward",
                 "move_forward",
                 "pause",
                 "reset",
+                "select",
                 "steer_left",
                 "steer_right",
                 "toggle_debug_ui",
