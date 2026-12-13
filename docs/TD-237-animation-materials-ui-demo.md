@@ -1,6 +1,6 @@
 # TD-237 — GLB-анимация, материалы и UI+мышь: план трёх шагов
 
-Дата: 2026-12-13. Статус: шаг 1 выполнен, шаг 2 — wiring.
+Дата: 2026-12-13. Статус: все три шага выполнены; оконная приёмка — ручная.
 
 ## Контекст
 
@@ -89,16 +89,60 @@
     `--model-scene multi-clip-hero.glb --presentation --model-clip spin`
     печатает `clips=3` и выбирает clip 2. Оконный прогон — ручная приёмка.
 
-### Шаг 2 — Материалы (wiring, система уже есть)
+### Шаг 2 — Материалы (wiring, система уже есть) — выполнено
 
-1. `-Materials <file>` в `play-model.bat` → `--material-overrides`.
-2. Demo-файл overrides (например, стеклянный коктит: `alphaMode: blend`,
-   полупрозрачный baseColor) на fixture-модели.
-3. Приёмка: headless-проверка `material-overrides: path=…` + окно.
+1. ✅ `-Materials <file>` в `play-model.bat` → `--material-overrides`
+   (не применяется вместе с `-Bake`, который конфликтует по CLI).
+2. ✅ Demo-файл `fixtures/model-scene/animation-demo.materials.json`:
+   голубой металлический оттенок `skin-mat` на `multi-clip-hero.glb`.
+3. ✅ Приёмка: headless `play-model.bat … -Materials … -SmokeTest` печатает
+   `material-overrides: path=… materials=1 objects=0 draw_materials=N`;
+   оконный прогон — ручная приёмка.
 
-### Шаг 3 — UI+мышь
+### Шаг 3 — UI+мышь: HUD-документ и исполняемые mouse-действия (выполнено 2026-12-13)
 
-Исполнение mouse-действий, игровой HUD-документ, привязка к состоянию.
+**Аудит mouse-действий (закрытие пробела №5, проверено по коду):**
+
+- `input_map.rs` парсит и резолвит `mouseButton`-биндинги; тесты есть.
+- Исполняется через resolver в `window.rs` только `select` (LMB):
+  `handle_ui_click` → `action("select").was_pressed` → gizmo press → scene
+  pick → `handle_click(Left)`.
+- `context_menu` (RMB) резолвится, но **не потребляется** через карту: в space
+  режиме контекстное меню открывает `actions_for_click` (`input.rs`),
+  независимый от карты. Известный пробел; в Шаге 3 **не исправляется** —
+  это рефакторинг space-режима, не демо-работа (правило: не смешивать
+  независимые изменения). Задокументирован здесь и в MODEL-SCENE-RUNTIME.md.
+- RMB-orbit / MMB-pan / колесо-zoom — жёстко зашитые camera-жесты
+  (`ModelSceneCamera`); карта их не заменяет.
+
+**Реализация (демо-путь `play-model.bat` + импортированные ассеты):**
+
+3.1 ✅ Camera-действия UI-документа в `handle_ui_click`: `cam-frame`
+    (новый хелпер `frame_model_scene` кадрирует всю сцену по bounds, работает
+    без selection), `cam-reset` (`model_orbit.reset()`, паритет с Home),
+    `cam-focus` (`focus_selected_draw()`, паритет с F).
+3.2 ✅ Биндинги состояния `insert_scene_bindings`: `scene-source`,
+    `scene-draws`, `scene-meshes`, `scene-vertices`, `scene-triangles`,
+    `scene-radius`, `scene-models`, `camera-distance` (live из
+    `ModelSceneCamera.distance`); существуют только при `--model-scene`,
+    вне него ключи резолвятся в пустую строку.
+3.3 ✅ Демо-документ `fixtures/ui/game-hud-demo.json` (screen `hud`): панель
+    Scene (статистика), Camera (Frame/Reset/Focus), Playback (переиспользует
+    `anim-*` действия и биндинги), подсказки клавиш.
+3.4 ✅ Тест `game_hud_demo_fixture_builds_with_scene_bindings` в `ui.rs`:
+    валидность документа, рендер биндингов, все девять кликабельных действий
+    (`cam-frame/reset/focus` + шесть `anim-*`).
+3.5 ✅ Пример запуска в `play-model.bat`; раздел «Scene HUD and camera
+    actions» в `MODEL-SCENE-RUNTIME.md` с аудит-примечанием про
+    `context_menu`/жесты камеры.
+
+**Ограничения Шага 3:**
+
+- UI-документ остаётся v1: только существующие виджеты/действия.
+- Render contract не меняется; wall clock в биндингах запрещён.
+- Существующие клавиши F/Home/`[`/`]`/Space/R не меняются — `cam-*`
+  действия дублируют их, а не заменяют.
+- Фикстуры GLB не меняются.
 
 ## Проверки
 

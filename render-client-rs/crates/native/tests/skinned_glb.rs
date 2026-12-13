@@ -391,6 +391,29 @@ fn write_multi_clip_demo_glb() {
 }
 
 #[test]
+fn demo_material_overrides_recolor_the_skinned_material() {
+    let mut loaded = load_model_scene(&model_fixture_dir().join("multi-clip-hero.glb"))
+        .expect("raw multi-clip GLB loads");
+    let overrides = oncraft_native::load_material_overrides(
+        &model_fixture_dir().join("animation-demo.materials.json"),
+    )
+    .expect("demo material overrides load");
+    let report = overrides.apply(&mut loaded).expect("overrides apply");
+    assert_eq!(1, report.materials);
+    let material = loaded
+        .scene
+        .materials
+        .iter()
+        .find(|material| (material.base_color[0] - 0.45).abs() < 1e-6)
+        .expect("skin-mat was recolored");
+    assert!((material.base_color[1] - 0.85).abs() < 1e-6);
+    assert!((material.base_color[2] - 1.0).abs() < 1e-6);
+    assert!((material.metallic - 0.15).abs() < 1e-6);
+    assert!((material.roughness - 0.35).abs() < 1e-6);
+    assert!((material.emissive[2] - 0.12).abs() < 1e-6);
+}
+
+#[test]
 fn multi_clip_fixture_cycles_three_clips_with_rotation() {
     let path = model_fixture_dir().join("multi-clip-hero.glb");
     let loaded = load_model_scene(&path).expect("raw multi-clip GLB loads");
