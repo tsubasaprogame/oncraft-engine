@@ -64,6 +64,27 @@ pub mod space {
 /// Corner cut of the B8 panel shape: only top-right and bottom-left.
 pub const CORNER_CUT: f32 = 8.0;
 
+/// Layout size for a window of `physical` pixels on a display of `scale`.
+///
+/// B8 measures type, spacing and panel cuts in CSS-like logical pixels while
+/// the window reports physical ones. Dividing by the display scale keeps the
+/// type scale identical to the prototype on a 125 % or 150 % desktop; the GPU
+/// still rasterizes the full physical surface. Clamped so a bogus platform
+/// value cannot collapse or explode the layout.
+pub fn layout_size(physical: [u32; 2], scale: f32) -> [u32; 2] {
+    let scale = scale.clamp(0.5, 4.0);
+    [
+        (physical[0] as f32 / scale).round().max(1.0) as u32,
+        (physical[1] as f32 / scale).round().max(1.0) as u32,
+    ]
+}
+
+/// Point in the same logical units as [`layout_size`].
+pub fn layout_point(point: (f32, f32), scale: f32) -> (f32, f32) {
+    let scale = scale.clamp(0.5, 4.0);
+    (point.0 / scale, point.1 / scale)
+}
+
 /// Logarithmic type scale in logical pixels, copied from the prototype CSS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -723,6 +744,18 @@ mod tests {
 
     fn atlas() -> GlyphAtlas {
         GlyphAtlas::embedded_cuts(&SIZES).expect("fonts")
+    }
+
+    #[test]
+    fn layout_keeps_css_pixels_on_a_scaled_desktop() {
+        assert_eq!([1280, 720], layout_size([1600, 900], 1.25));
+        assert_eq!([1280, 720], layout_size([1280, 720], 1.0));
+        assert_eq!([640, 360], layout_size([1280, 720], 2.0));
+        assert_eq!((1024.0, 576.0), layout_point((1280.0, 720.0), 1.25));
+        // Clamped instead of collapsing at a bogus platform value: 0 maps to
+        // 0.5 (2x layout), 8 maps to 4.
+        assert_eq!([2560, 1440], layout_size([1280, 720], 0.0));
+        assert_eq!([1, 1], layout_size([4, 4], 8.0));
     }
 
     #[test]

@@ -24,6 +24,7 @@ use oncraft_client_core::{
 };
 
 use crate::atmosphere::AtmosphereRenderer;
+use crate::b8;
 use crate::bloom::BloomRenderer;
 use crate::body_batch;
 use crate::city_background::CityBackground;
@@ -366,6 +367,10 @@ pub struct WgpuRenderer {
     /// Optional UI-document frame built by the native client. It is independent
     /// of the space HUD and is appended after `PresentationModel` layers.
     extra_overlay: Option<OverlayFrame>,
+    /// Display scale of the window, e.g. `1.25` on a 125 % desktop. The space
+    /// HUD is authored in CSS-like logical pixels, so it is laid out at
+    /// `size / ui_scale` while the GPU still rasterizes the physical surface.
+    ui_scale: f32,
     background: CityBackground,
     /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
     /// Draws nothing unless the caller supplies a non-empty [`PbrFrame`].
@@ -578,6 +583,7 @@ impl WgpuRenderer {
             bloom,
             overlay,
             extra_overlay: None,
+            ui_scale: 1.0,
             background,
             pbr,
             skinning,
@@ -778,6 +784,7 @@ impl WgpuRenderer {
             bloom,
             overlay,
             extra_overlay: None,
+            ui_scale: 1.0,
             background,
             pbr,
             skinning,
@@ -960,6 +967,19 @@ impl WgpuRenderer {
     /// same glyph atlas the space HUD uses.
     pub fn set_extra_overlay(&mut self, overlay: Option<OverlayFrame>) {
         self.extra_overlay = overlay;
+    }
+
+    /// Display scale used to lay the space HUD out in logical pixels. Clamped
+    /// so a bogus platform value cannot collapse or explode the layout.
+    pub fn set_ui_scale(&mut self, scale: f32) {
+        self.ui_scale = scale.clamp(0.5, 4.0);
+    }
+
+    /// Size the HUD is authored at: the physical surface divided by the display
+    /// scale. Clip-space vertices fill the surface either way, so only the
+    /// layout units change, while rasterization stays physical.
+    fn hud_size(&self) -> [u32; 2] {
+        b8::layout_size(self.lifecycle.size(), self.ui_scale)
     }
 
     /// Upload UI-document images. Keys must match `OverlayImageQuad::texture`.
@@ -2692,7 +2712,7 @@ impl WgpuRenderer {
         if let Some(model) = presentation {
             overlay_frame.append(overlay::build_overlay(
                 model,
-                self.lifecycle.size(),
+                self.hud_size(),
                 self.overlay.atlas(),
             ));
         }

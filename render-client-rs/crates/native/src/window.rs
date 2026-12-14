@@ -1333,6 +1333,10 @@ struct WindowApp {
     hud_motion: HudMotionState,
     hud_clock: Option<Instant>,
     size: [u32; 2],
+    /// Display scale of the window (1.25 on a 125 % desktop). The HUD is laid
+    /// out in logical pixels so its type scale matches the B8 CSS reference;
+    /// the renderer still rasterizes the physical surface.
+    ui_scale: f32,
     cursor: (f32, f32),
     /// Правая кнопка держит вращение камеры; отпускание прекращает drag.
     right_dragging: bool,
@@ -2068,6 +2072,7 @@ impl WindowApp {
         }
         Self {
             size: [options.width.max(1), options.height.max(1)],
+            ui_scale: 1.0,
             right_dragging: false,
             middle_dragging: false,
             last_cursor_x: None,
@@ -3141,14 +3146,25 @@ impl WindowApp {
         }
     }
 
+    /// HUD layout units: CSS-like logical pixels, so the B8 type scale matches
+    /// the prototype on a scaled desktop. Clip-space output fills the physical
+    /// surface regardless of this size.
+    fn hud_size(&self) -> [u32; 2] {
+        oncraft_wgpu_renderer::b8::layout_size(self.size, self.ui_scale)
+    }
+
+    /// Cursor in HUD layout units; winit reports the physical position.
+    fn hud_cursor(&self) -> (f32, f32) {
+        oncraft_wgpu_renderer::b8::layout_point(self.cursor, self.ui_scale)
+    }
+
     fn overlay_action(
         &self,
         presentation: &PresentationModel,
-        x: f32,
-        y: f32,
     ) -> Option<oncraft_client_core::Action> {
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_overlay(presentation, self.size, atlas);
+        let frame = build_overlay(presentation, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
         match hit_test(&frame, x, y)? {
             OverlayAction::ChooseDialogue { choice_id } => {
                 Some(oncraft_client_core::Action::ChooseDialogue {
@@ -3243,16 +3259,14 @@ impl WindowApp {
                 return;
             }
             if presentation.market_screen_open {
-                if let Some(action) =
-                    self.overlay_action(&presentation, self.cursor.0, self.cursor.1)
-                {
+                if let Some(action) = self.overlay_action(&presentation) {
                     if self.send_actions(vec![action]) > 0 {
                         self.audio.apply(&AudioCommand::PlayUi);
                     }
                 }
                 return;
             }
-            if let Some(action) = self.overlay_action(&presentation, self.cursor.0, self.cursor.1) {
+            if let Some(action) = self.overlay_action(&presentation) {
                 if self.send_actions(vec![action]) > 0 {
                     self.audio.apply(&AudioCommand::PlayUi);
                 }
@@ -3310,10 +3324,11 @@ impl WindowApp {
             return None;
         }
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_overlay(presentation, self.size, atlas);
-        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+        let frame = build_overlay(presentation, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
+        match hit_test(&frame, x, y)? {
             OverlayAction::SelectMarketRow { .. } | OverlayAction::MarketQuantity { .. } => {
-                hit_test(&frame, self.cursor.0, self.cursor.1).cloned()
+                hit_test(&frame, x, y).cloned()
             }
             _ => None,
         }
@@ -3325,8 +3340,9 @@ impl WindowApp {
             return None;
         }
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_overlay(presentation, self.size, atlas);
-        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+        let frame = build_overlay(presentation, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
+        match hit_test(&frame, x, y)? {
             OverlayAction::SelectSlot { slot_index } => Some(*slot_index),
             _ => None,
         }
@@ -3336,8 +3352,9 @@ impl WindowApp {
     fn context_item_at(&self, presentation: &PresentationModel) -> Option<usize> {
         presentation.context_menu.as_ref()?;
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_overlay(presentation, self.size, atlas);
-        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+        let frame = build_overlay(presentation, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
+        match hit_test(&frame, x, y)? {
             OverlayAction::ContextItem { index } => Some(*index),
             _ => None,
         }
@@ -3791,6 +3808,11 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 return;
             }
         };
+        // B8 measures type in CSS pixels; the window reports physical pixels.
+        // Lay the HUD out in logical units so a 125 % desktop keeps the same
+        // type scale as the prototype instead of shrinking every run.
+        self.ui_scale = window.scale_factor() as f32;
+        renderer.set_ui_scale(self.ui_scale);
         renderer.set_ui_images(&self.options.ui_images);
         if !self.options.ui_images.is_empty() {
             println!(
@@ -4057,6 +4079,15 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     if let Err(error) = renderer.resize(width, height) {
                         eprintln!("resize failed: {error}");
                     }
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.ui_scale = scale_factor as f32;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.set_ui_scale(self.ui_scale);
+                }
+                if let Some(window) = self.window.as_ref() {
+                    window.request_redraw();
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
