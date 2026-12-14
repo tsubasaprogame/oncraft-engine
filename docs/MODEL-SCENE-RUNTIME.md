@@ -278,7 +278,7 @@ the default `select` action (left button) for 3D picking:
   characters use their bind-pose AABB as a conservative approximation.
 - Snapshot `--model` runs also pick named model instances using the snapshot
   transform and the registered model bounds.
-- The selected object gets a screen-space marker and a panel with mesh,
+- The selected object gets a logical HUD marker and a panel with mesh,
   material, alpha mode, triangle count and the current clip. `Close` in the
   panel or `Esc` clears the selection.
 - A click on the panel is consumed and never falls through to 3D picking.
@@ -307,8 +307,8 @@ Selecting a static draw in `--model-scene` opens the built-in
 origin, the current nudge step and the active gizmo mode, with X/Y/Z actions:
 
 - `X −`/`X +`, `Y −`/`Y +`, `Z −`/`Z +` move the draw along world axes by
-  `step`, which is 12 screen pixels at the orbit target and therefore adapts to
-  the current zoom;
+  `step`, which is 12 logical HUD pixels at the orbit target and therefore adapts
+  to the current zoom and display scale;
 - `Gizmo: …` or keys `1`/`2`/`3` switch between translate, rotate and scale;
 - `Reset draw` restores the transform loaded from the scene file;
 - `Focus (F)` frames the draw;

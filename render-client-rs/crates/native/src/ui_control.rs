@@ -173,7 +173,8 @@ impl ActionSource {
 pub struct ControlAction {
     pub id: String,
     pub payload: Option<String>,
-    /// Screen-space rectangle `[x0, y0, x1, y1]`, y grows down.
+    /// Logical HUD rectangle `[x0, y0, x1, y1]`, y grows down. Same units as
+    /// `oncraft.ui-document`; multiply by the display scale for physical pixels.
     pub rect: [f32; 4],
     pub source: ActionSource,
 }

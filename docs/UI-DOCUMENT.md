@@ -63,6 +63,11 @@ renderer is implemented first.
 - Screen and window ids are 1–64 portable ASCII characters
   (`A-Z`, `a-z`, `0-9`, `_`, `-`, `.`, `:`); screen ids are unique.
 - A document needs at least one screen and at most 8 windows per screen.
+- All geometry — window `width`/`offset`, margins, row heights, tooltips,
+  clickable regions and the selection marker — is in **logical HUD pixels**
+  (CSS-like points scaled by the display scale, same units as the B8 HUD).
+  Native callers pass `hud_size()`/`hud_cursor()`; the renderer converts to
+  clip space against the same logical size.
 - Windows are auto-height. `anchor` is `top-left`, `top-right` (default),
   `bottom-left`, `bottom-right` or `center`. Multiple windows on the same edge
   stack with a small gap. `offset` shifts one window.
@@ -152,7 +157,7 @@ The built-in selection screens receive:
 | `line0`…`line5` | mesh/material/triangle/clip facts |
 | `line6+` | reserved |
 | `position` | selected draw/instance origin, `x, y, z` |
-| `step` | one nudge step in scene units (12 screen pixels at the orbit target; static draws only) |
+| `step` | one nudge step in scene units (12 logical HUD pixels at the orbit target; static draws only) |
 | `mode` | active gizmo tool: `translate`, `rotate` or `scale` |
 | `status` | last save result, e.g. `saved scene.scene-edit.json · 12345 bytes` |
 | `export` | current save path shown in the Save button tooltip |

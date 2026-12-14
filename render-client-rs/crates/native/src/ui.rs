@@ -456,12 +456,16 @@ fn gray_to_rgba(gray: &[u8], alpha: bool) -> Vec<u8> {
 }
 
 /// What one build needs from the caller.
+///
+/// `size`, `cursor` and `marker` must all use the same units; native callers
+/// pass logical HUD pixels (`WindowApp::hud_size` / `hud_cursor`), like the
+/// B8 HUD. The renderer converts to clip space against the same `size`.
 pub struct UiFrameOptions<'a> {
     pub screen: &'a str,
     pub data: &'a UiData,
-    /// Cursor in pixels, used for hover tooltips and button highlighting.
+    /// Cursor in logical HUD pixels, used for hover tooltips and button highlighting.
     pub cursor: Option<(f32, f32)>,
-    /// Optional screen-space selection marker.
+    /// Optional selection marker in the same logical HUD pixels, `[x0, y0, x1, y1]`.
     pub marker: Option<[f32; 4]>,
 }
 
@@ -1728,6 +1732,65 @@ mod tests {
             .regions
             .iter()
             .any(|region| matches!(&region.action, OverlayAction::UiAction { id, .. } if id == "close-selection")));
+    }
+
+    #[test]
+    fn document_geometry_and_hit_testing_use_logical_hud_pixels() {
+        let document: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":1,
+              "screens":[{"id":"demo","windows":[{
+                "id":"panel","title":"Demo","anchor":"top-right","width":300,
+                "rows":[{"type":"button","text":"Go","action":{"id":"go"}}]
+              }]}]
+            }"#,
+        )
+        .expect("document");
+        document.validate().expect("valid");
+        let scale = 1.25_f32;
+        let size = oncraft_wgpu_renderer::b8::layout_size([1600, 900], scale);
+        assert_eq!([1280, 720], size);
+        let frame = build_overlay(
+            &document,
+            &UiFrameOptions {
+                screen: "demo",
+                data: &UiData::new(),
+                cursor: None,
+                marker: Some([10.0, 10.0, 60.0, 40.0]),
+            },
+            size,
+            &atlas(),
+        )
+        .expect("frame");
+        let region = frame
+            .regions
+            .iter()
+            .find(
+                |region| matches!(&region.action, OverlayAction::UiAction { id, .. } if id == "go"),
+            )
+            .expect("button region");
+        assert!(
+            region.rect[2] <= 1280.0 - 23.0,
+            "right edge must be laid out in logical pixels: {:?}",
+            region.rect
+        );
+        let center = (
+            (region.rect[0] + region.rect[2]) * 0.5,
+            (region.rect[1] + region.rect[3]) * 0.5,
+        );
+        assert!(matches!(
+            oncraft_wgpu_renderer::hit_test(&frame, center.0, center.1),
+            Some(OverlayAction::UiAction { id, .. }) if id == "go"
+        ));
+        assert!(
+            oncraft_wgpu_renderer::hit_test(&frame, center.0 * scale, center.1 * scale).is_none(),
+            "physical coordinates must not hit the logical document"
+        );
+        // The marker uses the same logical viewport as the document.
+        assert!(frame
+            .solid
+            .iter()
+            .all(|vertex| { vertex.position[0].is_finite() && vertex.position[1].is_finite() }));
     }
 
     #[test]

@@ -1458,8 +1458,12 @@ impl WindowApp {
     fn selection_data(&self, view: &ViewDescription) -> Option<SelectionData> {
         let selection = self.selection.as_ref()?;
         let (view_proj, eye) = pick_matrix(view);
-        let width = self.size[0].max(1) as f32;
-        let height = self.size[1].max(1) as f32;
+        // The marker lives in the UI document, whose geometry is logical HUD
+        // pixels. Project with the same logical viewport so markers, panels and
+        // hit regions agree on scaled desktops.
+        let hud = self.hud_size();
+        let width = hud[0].max(1) as f32;
+        let height = hud[1].max(1) as f32;
         match selection {
             Selection::SceneDraw { index } => {
                 let loaded = self.options.model_scene.as_ref()?;
@@ -1570,10 +1574,10 @@ impl WindowApp {
             &UiFrameOptions {
                 screen: &self.ui_screen,
                 data: &data,
-                cursor: Some(self.cursor),
+                cursor: Some(self.hud_cursor()),
                 marker,
             },
-            self.size,
+            self.hud_size(),
             atlas,
         ) {
             Ok(frame) => frame,
@@ -1883,7 +1887,8 @@ impl WindowApp {
     fn ui_action_at_cursor(&self) -> Option<OverlayAction> {
         let view = self.last_view.as_ref()?;
         let frame = self.ui_frame(view)?;
-        hit_test(&frame, self.cursor.0, self.cursor.1).cloned()
+        let (x, y) = self.hud_cursor();
+        hit_test(&frame, x, y).cloned()
     }
 
     /// Consume a click that landed on a UI window or action. Returns true when
@@ -2677,9 +2682,9 @@ impl WindowApp {
     }
 
     fn nudge_step(&self) -> f32 {
-        self.model_orbit
-            .as_ref()
-            .map_or(0.01, |orbit| nudge_step_for(orbit.distance, self.size[1]))
+        self.model_orbit.as_ref().map_or(0.01, |orbit| {
+            nudge_step_for(orbit.distance, self.hud_size()[1])
+        })
     }
 
     fn nudge_selected_draw(&mut self, axis: Vec3, factor: f32) -> bool {
@@ -2800,9 +2805,11 @@ impl WindowApp {
         }
         let (_, _, origin, length) = self.editable_gizmo()?;
         let (view_proj, eye) = pick_matrix(view);
-        let width = self.size[0].max(1) as f32;
-        let height = self.size[1].max(1) as f32;
-        let cursor = Vec2::new(self.cursor.0, self.cursor.1);
+        let hud = self.hud_size();
+        let width = hud[0].max(1) as f32;
+        let height = hud[1].max(1) as f32;
+        let (cx, cy) = self.hud_cursor();
+        let cursor = Vec2::new(cx, cy);
         let mut best: Option<(f32, usize)> = None;
         if self.gizmo_mode == GizmoMode::Rotate {
             let radius = (length * 0.85).max(1.0e-5);
@@ -2851,18 +2858,17 @@ impl WindowApp {
             let frame = view.custom_frame.as_ref()?;
             let (start_along, start_angle) = match mode {
                 GizmoMode::Translate | GizmoMode::Scale => (
-                    gizmo_axis_value(frame, origin, *axis, self.cursor, self.size)?,
+                    gizmo_axis_value(frame, origin, *axis, self.hud_cursor(), self.hud_size())?,
                     0.0,
                 ),
                 GizmoMode::Rotate => {
-                    let width = self.size[0].max(1) as f32;
-                    let height = self.size[1].max(1) as f32;
+                    let hud = self.hud_size();
+                    let width = hud[0].max(1) as f32;
+                    let height = hud[1].max(1) as f32;
+                    let (cx, cy) = self.hud_cursor();
                     let origin_screen =
                         project_point(frame.view_proj, frame.eye, origin, width, height)?;
-                    (
-                        0.0,
-                        (self.cursor.1 - origin_screen.y).atan2(self.cursor.0 - origin_screen.x),
-                    )
+                    (0.0, (cy - origin_screen.y).atan2(cx - origin_screen.x))
                 }
             };
             let start_model = self
@@ -2927,11 +2933,13 @@ impl WindowApp {
                 let angle = (|| {
                     let view = self.last_view.as_ref()?;
                     let frame = view.custom_frame.as_ref()?;
-                    let width = self.size[0].max(1) as f32;
-                    let height = self.size[1].max(1) as f32;
+                    let hud = self.hud_size();
+                    let width = hud[0].max(1) as f32;
+                    let height = hud[1].max(1) as f32;
+                    let (cx, cy) = self.hud_cursor();
                     let origin_screen =
                         project_point(frame.view_proj, frame.eye, drag.origin, width, height)?;
-                    Some((self.cursor.1 - origin_screen.y).atan2(self.cursor.0 - origin_screen.x))
+                    Some((cy - origin_screen.y).atan2(cx - origin_screen.x))
                 })();
                 let Some(angle) = angle else {
                     return false;
@@ -2951,7 +2959,13 @@ impl WindowApp {
     fn gizmo_along(&self, drag: &GizmoDrag) -> Option<f32> {
         let view = self.last_view.as_ref()?;
         let frame = view.custom_frame.as_ref()?;
-        gizmo_axis_value(frame, drag.origin, drag.axis, self.cursor, self.size)
+        gizmo_axis_value(
+            frame,
+            drag.origin,
+            drag.axis,
+            self.hud_cursor(),
+            self.hud_size(),
+        )
     }
 
     /// Gizmo lines and handles in screen space. The returned solids are drawn
@@ -2965,7 +2979,7 @@ impl WindowApp {
             origin,
             length,
             self.gizmo_hover_axis(view),
-            self.size,
+            self.hud_size(),
             self.gizmo_mode,
         )
     }
@@ -4764,6 +4778,75 @@ mod tests {
         assert!(
             (point_segment_distance(Vec2::new(0.0, 1.0), Vec2::ZERO, Vec2::X) - 1.0).abs() < 1.0e-6
         );
+    }
+
+    #[test]
+    fn logical_hud_units_keep_marker_and_gizmo_math_scale_invariant() {
+        use oncraft_wgpu_renderer::b8::{layout_point, layout_size};
+
+        let scale = 1.25_f32;
+        let physical = [1600.0_f32, 900.0_f32];
+        let logical = layout_size([1600, 900], scale);
+        assert_eq!([1280, 720], logical);
+
+        // Marker projection at logical size equals the physical projection
+        // divided by the display scale.
+        let frame = CameraFrame::from_look_at(
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::ZERO,
+            CAMERA_FOV_Y,
+            0.1,
+            100.0,
+            1280.0,
+            720.0,
+        )
+        .expect("camera");
+        let aabb = Aabb::from_bounds([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]).expect("aabb");
+        let logical_marker = aabb
+            .screen_rect(frame.view_proj, frame.eye, 1280.0, 720.0)
+            .expect("logical marker");
+        let physical_marker = aabb
+            .screen_rect(frame.view_proj, frame.eye, physical[0], physical[1])
+            .expect("physical marker");
+        for axis in 0..4 {
+            let expected = physical_marker[axis] / scale;
+            assert!(
+                (logical_marker[axis] - expected).abs() < 0.01,
+                "axis {axis}: logical {:?} vs physical {:?}",
+                logical_marker,
+                physical_marker
+            );
+        }
+        assert!(logical_marker[0] >= 0.0 && logical_marker[2] <= 1280.0);
+        assert!(logical_marker[1] >= 0.0 && logical_marker[3] <= 720.0);
+
+        // Gizmo drag math takes logical cursor and logical viewport; feeding
+        // the physical cursor mapped through layout_point returns the same axis
+        // value as the native drag path.
+        let end = Vec3::new(2.0, 0.0, 0.0);
+        let end_screen =
+            project_point(frame.view_proj, frame.eye, end, 1280.0, 720.0).expect("end");
+        let physical_cursor = (end_screen.x * scale, end_screen.y * scale);
+        let mapped = layout_point(physical_cursor, scale);
+        let along = gizmo_axis_value(&frame, Vec3::ZERO, Vec3::X, mapped, logical)
+            .expect("logical axis hit");
+        assert!((along - 2.0).abs() < 1.0e-4, "along {along}");
+
+        let overlay = build_gizmo_overlay(
+            frame.view_proj,
+            frame.eye,
+            Vec3::ZERO,
+            2.0,
+            Some(0),
+            logical,
+            GizmoMode::Translate,
+        )
+        .expect("gizmo at logical size");
+        assert_eq!(36, overlay.solid.len());
+        assert!(overlay
+            .solid
+            .iter()
+            .all(|vertex| vertex.position[0].is_finite() && vertex.position[1].is_finite()));
     }
 
     #[test]
