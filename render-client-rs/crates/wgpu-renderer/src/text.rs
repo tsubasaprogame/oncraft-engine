@@ -28,14 +28,14 @@ use fontdue::{Font, FontSettings};
 pub const DEFAULT_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
 
 /// Размер атласа. 2048² вмещает семь кеглей 9–30 px: каждый кегль
-/// растрируется вдвое крупнее и занимает отдельную полку.
+/// растрируется втрое крупнее и занимает отдельную полку.
 pub const ATLAS_SIZE: u32 = 2048;
 
 /// Размер шрифта по умолчанию в пикселях.
 pub const DEFAULT_FONT_PX: f32 = 24.0;
 
 /// Во столько раз атлас растрируется крупнее логического размера шрифта.
-const SUPERSAMPLE: f32 = 2.0;
+const SUPERSAMPLE: f32 = 3.0;
 
 /// Радиус distance field вокруг глифа в текселях атласа. Поле шире пикселя
 /// сглаживания на всех кеглях, поэтому край остаётся ровным, а не зависит от
@@ -455,7 +455,7 @@ pub fn layout(atlas: &GlyphAtlas, text: &str, origin: [f32; 2], scale: f32) -> V
             let baseline = origin[1] + (atlas.ascent + atlas.line_height * line) * scale;
             quads.push(TextQuad {
                 // Positions stay fractional: the logical metrics are exact
-                // halves of the supersampled bitmaps, so every glyph is drawn
+                // thirds of the supersampled bitmaps, so every glyph is drawn
                 // at the same scale and subpixel placement only shifts the
                 // coverage, it no longer changes the letter's size.
                 x: pen_x + glyph.xmin * scale,
@@ -726,8 +726,8 @@ mod tests {
     #[test]
     fn glyph_metrics_stay_fractional() {
         let atlas = atlas();
-        // The atlas rasterizes glyphs at 2x and divides the metrics back.
-        // Rounding those halves gave each glyph its own scale factor, so
+        // The atlas rasterizes glyphs at 3x and divides the metrics back.
+        // Rounding those thirds gave each glyph its own scale factor, so
         // neighbouring letters visibly differed in width and height.
         let fractional = charset()
             .into_iter()
