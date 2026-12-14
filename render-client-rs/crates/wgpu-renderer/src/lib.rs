@@ -7,6 +7,7 @@
 //! * ни одного `unsafe` и ни одного vendor-расширения в baseline.
 
 pub mod atmosphere;
+pub mod b8;
 pub mod bloom;
 pub mod body_batch;
 mod city_background;
@@ -41,6 +42,8 @@ mod terrain_texture;
 pub mod text;
 mod tonemap;
 pub mod ui_kit;
+#[cfg(test)]
+mod ui_preview;
 pub mod vegetation;
 pub mod water;
 

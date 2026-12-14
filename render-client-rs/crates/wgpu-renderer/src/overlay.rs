@@ -19,6 +19,7 @@ use oncraft_client_core::{
     MAP_TO_WORLD,
 };
 
+use crate::b8::{palette, Fonts, Paint, Role};
 use crate::ui_kit::{draw_text_at, push_panel, push_quad, push_rect};
 
 use crate::text::{self, GlyphAtlas};
@@ -1333,6 +1334,10 @@ pub fn build_space_hud(
 }
 
 /// Экран корабля B8: состояние, слоты и карточка выбранного модуля.
+///
+/// Раскладка — три колонки из дизайн-системы [`crate::b8`]: eyebrow-метки с
+/// линейкой, строки «подпись → значение», шкалы и контурные действия. Числа
+/// берутся из `PresentationModel`, макетных значений нет.
 fn build_ship_screen(
     model: &PresentationModel,
     size: [u32; 2],
@@ -1340,53 +1345,82 @@ fn build_ship_screen(
 ) -> OverlayFrame {
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
-    let margin = 18.0;
-    let mut hud = Cockpit {
-        atlas,
-        width,
-        height,
-        frame: OverlayFrame::default(),
-    };
-    // Затемнение сцены: экран корабля — полноэкранный оверлей.
-    hud.rect([0.0, 0.0, width, height], [0.004, 0.007, 0.012, 0.90]);
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
+    let margin = 22.0;
+    let pad = 14.0;
 
-    const TOP_H: f32 = 52.0;
-    hud.panel(0.0, 0.0, width, TOP_H, B8_PANEL, B8_LINE);
-    hud.rect([0.0, TOP_H - 2.0, width, TOP_H], B8_ACCENT);
-    hud.text("КОРАБЛЬ", margin, 8.0, 0.58, B8_INK);
-    hud.text("C / ESC — ЗАКРЫТЬ", margin, 28.0, 0.36, B8_MUTED);
+    // Затемнение сцены: экран корабля — полноэкранный оверлей.
+    ui.rect([0.0, 0.0, width, height], [0.027, 0.063, 0.106, 0.86]);
+
+    // Верхняя строка: хлебная крошка, заголовок, ресурсы и подсказка клавиш.
+    const TOP_H: f32 = 58.0;
+    ui.panel([0.0, 0.0, width, TOP_H], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Флот · Корабль",
+        margin,
+        10.0,
+        palette::MUTED,
+    );
+    let title_width = ui.text(Role::Page, "Корабль", margin, 21.0, palette::INK);
+    ui.accent_tick(margin, TOP_H - 8.0, title_width.max(48.0));
     let resources = resource_line(model);
-    let resources_width = atlas.measure(&resources) * 0.46;
-    hud.text(
-        &resources,
-        width - margin - resources_width,
-        12.0,
-        0.46,
-        B8_INK,
+    ui.text_right(Role::Body, &resources, width - margin, 14.0, palette::INK);
+    ui.text_right(
+        Role::Small,
+        "C / ESC — закрыть",
+        width - margin,
+        35.0,
+        palette::FAINT,
     );
 
-    let top = 62.0;
-    let bottom = (height - margin).max(top + 80.0);
-    let left_w = 380.0;
-    let right_w = 300.0;
+    let top = TOP_H + 14.0;
+    let bottom = (height - margin).max(top + 120.0);
+    let usable = (width - margin * 2.0 - 24.0).max(0.0);
+    let left_w = 340.0f32.min(usable * 0.30);
+    let right_w = 300.0f32.min(usable * 0.27);
     let gap = 12.0;
     let middle_x = margin + left_w + gap;
     let right_x = width - margin - right_w;
+    let middle_w = (right_x - gap - middle_x).max(160.0);
+    let left_right = margin + left_w;
+    // Панели занимают кадр целиком, как `.panel` в сетке B8: содержимое
+    // прижато к верхнему краю, а не растянуто по высоте.
+    let panel_bottom = bottom;
 
-    // Левая панель: корпус, щит, топливо, трюм.
-    hud.panel(margin, top, left_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("СОСТОЯНИЕ", margin + 12.0, top + 10.0, 0.4, B8_MUTED);
+    // Левая панель: корпус, щит, топливо и трюм.
+    ui.panel([margin, top, left_right, panel_bottom], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Состояние",
+        margin + pad,
+        top + 14.0,
+        palette::MUTED,
+    );
+    ui.hairline(margin + pad, top + 32.0, left_w - pad * 2.0, palette::LINE);
+
+    let mut y = top + 44.0;
+    let row_h = 22.0;
     match &model.ship {
         Some(ship) => {
-            let hull = hull_color(ship);
-            hud.text("КОРПУС", margin + 12.0, top + 40.0, 0.4, B8_MUTED);
-            hud.text_right(
+            let hull = if ship.max_hull_hp > 0
+                && i64::from(ship.hull_hp) * 4 <= i64::from(ship.max_hull_hp)
+            {
+                palette::DANGER
+            } else {
+                palette::ACCENT_STRONG
+            };
+            ui.key_value(
+                "Корпус",
                 &format!("{}/{}", ship.hull_hp, ship.max_hull_hp),
-                margin + left_w - 12.0,
-                top + 40.0,
-                0.48,
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
                 hull,
             );
+            y += row_h;
             let hull_fraction = model.motion.hull.unwrap_or_else(|| {
                 if ship.max_hull_hp > 0 {
                     ship.hull_hp as f32 / ship.max_hull_hp as f32
@@ -1394,137 +1428,338 @@ fn build_ship_screen(
                     0.0
                 }
             });
-            hud.bar(
-                margin + 12.0,
-                top + 59.0,
-                left_w - 24.0,
-                5.0,
+            ui.bar(
+                margin + pad,
+                y,
+                left_w - pad * 2.0,
+                4.0,
                 hull_fraction,
                 hull,
             );
-            let shield = shield_color(ship);
-            hud.text("ЩИТ", margin + 12.0, top + 74.0, 0.4, B8_MUTED);
-            hud.text_right(
+            y += 18.0;
+
+            let shield = if ship.shield_reduction_percent > 0 {
+                palette::ACCENT
+            } else {
+                palette::MUTED
+            };
+            ui.key_value(
+                "Щит",
                 &format!("{}%", ship.shield_reduction_percent),
-                margin + left_w - 12.0,
-                top + 74.0,
-                0.48,
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
                 shield,
             );
+            y += row_h;
             let shield_fraction = model
                 .motion
                 .shield
                 .unwrap_or_else(|| (ship.shield_reduction_percent as f32 / 100.0).clamp(0.0, 1.0));
-            hud.bar(
-                margin + 12.0,
-                top + 93.0,
-                left_w - 24.0,
-                5.0,
+            ui.bar(
+                margin + pad,
+                y,
+                left_w - pad * 2.0,
+                4.0,
                 shield_fraction,
                 shield,
             );
+            y += 20.0;
         }
         None => {
-            hud.text("КОРПУС —", margin + 12.0, top + 40.0, 0.44, B8_MUTED);
-            hud.text("ЩИТ —", margin + 12.0, top + 74.0, 0.44, B8_MUTED);
-        }
-    }
-    let mut row_y = top + 116.0;
-    match &model.fuel {
-        Some(fuel) => {
-            hud.text("ТОПЛИВО", margin + 12.0, row_y, 0.4, B8_MUTED);
-            hud.text_right(
-                &format!("{}%", fuel.percent()),
-                margin + left_w - 12.0,
-                row_y,
-                0.48,
-                B8_ACCENT_STRONG,
+            ui.key_value(
+                "Корпус",
+                "—",
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::MUTED,
             );
-        }
-        None => {
-            hud.text("ТОПЛИВО —", margin + 12.0, row_y, 0.44, B8_MUTED);
-        }
-    }
-    row_y += 26.0;
-    match &model.cargo {
-        Some(cargo) => {
-            hud.text("ТРЮМ", margin + 12.0, row_y, 0.4, B8_MUTED);
-            hud.text_right(
-                &format!("{}/{}", cargo.used, cargo.capacity),
-                margin + left_w - 12.0,
-                row_y,
-                0.48,
-                B8_INK,
+            y += row_h + 6.0;
+            ui.key_value(
+                "Щит",
+                "—",
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::MUTED,
             );
-        }
-        None => {
-            hud.text("ТРЮМ —", margin + 12.0, row_y, 0.44, B8_MUTED);
+            y += row_h + 6.0;
         }
     }
 
-    // Средняя панель: слоты.
-    let middle_w = (right_x - gap - middle_x).max(240.0);
-    hud.panel(middle_x, top, middle_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("СЛОТЫ", middle_x + 12.0, top + 10.0, 0.4, B8_MUTED);
-    if model.modules.is_empty() {
-        hud.text("СЛОТОВ НЕТ", middle_x + 12.0, top + 40.0, 0.44, B8_MUTED);
+    ui.hairline(margin + pad, y, left_w - pad * 2.0, palette::LINE);
+    y += 10.0;
+    match &model.fuel {
+        Some(fuel) => {
+            ui.key_value(
+                "Топливо",
+                &format!("{}%", fuel.percent()),
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::ACCENT_STRONG,
+            );
+            y += row_h;
+            let fraction = model
+                .motion
+                .fuel
+                .unwrap_or_else(|| (fuel.percent() as f32 / 100.0).clamp(0.0, 1.0));
+            ui.bar(
+                margin + pad,
+                y,
+                left_w - pad * 2.0,
+                4.0,
+                fraction,
+                palette::ACCENT_STRONG,
+            );
+            y += 18.0;
+        }
+        None => {
+            ui.key_value(
+                "Топливо",
+                "—",
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::MUTED,
+            );
+            y += row_h + 8.0;
+        }
     }
-    let mut slot_y = top + 38.0;
+    match &model.cargo {
+        Some(cargo) => {
+            ui.key_value(
+                "Трюм",
+                &format!("{}/{}", cargo.used, cargo.capacity),
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::INK,
+            );
+        }
+        None => {
+            ui.key_value(
+                "Трюм",
+                "—",
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::MUTED,
+            );
+        }
+    }
+    y += row_h;
+
+    // Вооружение: реальные орудия из снапшота, без макетных чисел.
+    if !model.weapons.is_empty() {
+        y += 26.0;
+        ui.section("Вооружение", margin + pad, left_right - pad, y);
+        y += 24.0;
+        for weapon in model.weapons.iter().take(6) {
+            if y + 34.0 > panel_bottom - 14.0 {
+                break;
+            }
+            // B8 row: name on top, facts underneath in small faint type.
+            ui.text(
+                Role::Body,
+                &format!("{:02}  {}", weapon.slot_index + 1, weapon.module_id),
+                margin + pad,
+                y + 2.0,
+                palette::INK,
+            );
+            ui.text(
+                Role::Small,
+                &format!("урон {} · дальность {}", weapon.damage, weapon.range),
+                margin + pad,
+                y + 17.0,
+                palette::MUTED,
+            );
+            y += 34.0;
+        }
+    }
+    let system = model.system_id.trim();
+    let pilot = model
+        .player_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if !system.is_empty() || pilot.is_some() {
+        y += 26.0;
+        ui.section("Система", margin + pad, left_right - pad, y);
+        y += 24.0;
+        if !system.is_empty() {
+            ui.key_value(
+                "Звезда",
+                system,
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::INK,
+            );
+            y += row_h;
+        }
+        if let Some(pilot) = pilot {
+            ui.key_value(
+                "Пилот",
+                pilot,
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::INK,
+            );
+        }
+    }
+
+    // Средняя панель: слоты, выбранный — акцентная рамка и заливка.
+    ui.panel(
+        [middle_x, top, middle_x + middle_w, panel_bottom],
+        palette::PANEL,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "Слоты",
+        middle_x + pad,
+        top + 14.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Small,
+        &format!("{}", model.modules.len()),
+        middle_x + middle_w - pad,
+        top + 14.0,
+        palette::FAINT,
+    );
+    ui.hairline(
+        middle_x + pad,
+        top + 32.0,
+        middle_w - pad * 2.0,
+        palette::LINE,
+    );
+    if model.modules.is_empty() {
+        ui.text(
+            Role::Body,
+            "Слотов нет",
+            middle_x + pad,
+            top + 44.0,
+            palette::MUTED,
+        );
+    }
+    let mut slot_y = top + 42.0;
     for module in &model.modules {
-        if slot_y + 24.0 > bottom - 12.0 {
+        if slot_y + 30.0 > panel_bottom - 40.0 {
             break;
         }
         let selected = model.selected_slot == Some(module.slot_index);
+        let row = [
+            middle_x + 8.0,
+            slot_y,
+            middle_x + middle_w - 8.0,
+            slot_y + 28.0,
+        ];
         if selected {
-            hud.panel(
-                middle_x + 8.0,
-                slot_y - 4.0,
-                middle_w - 16.0,
-                24.0,
-                B8_RAISED,
-                B8_ACCENT,
+            ui.cut_panel(row, palette::ACCENT_FILL, palette::ACCENT);
+            ui.rect(
+                [row[0], row[1] + 1.0, row[0] + 2.0, row[3] - 1.0],
+                palette::ACCENT,
             );
         }
-        let color = if selected { B8_ACCENT } else { B8_INK };
-        hud.text(
+        ui.text(
+            Role::Small,
             &format!("{:02}", module.slot_index + 1),
-            middle_x + 14.0,
-            slot_y,
-            0.4,
-            B8_MUTED,
+            row[0] + 10.0,
+            slot_y + 8.0,
+            palette::FAINT,
         );
-        hud.text(&module.module_id, middle_x + 52.0, slot_y, 0.44, color);
+        let id_color = if selected {
+            palette::ACCENT_STRONG
+        } else {
+            palette::INK
+        };
+        ui.text(
+            Role::Body,
+            &module.module_id,
+            row[0] + 40.0,
+            slot_y + 5.0,
+            id_color,
+        );
         let state = if module.broken {
-            "СЛОМАН"
+            "сломан"
         } else if !module.enabled {
-            "ВЫКЛ"
+            "выкл"
         } else {
             ""
         };
-        hud.text_right(
-            &format!("{}%  {state}", module.energy_allocation),
-            middle_x + middle_w - 14.0,
-            slot_y,
-            0.38,
-            if module.broken { B8_WARN } else { B8_MUTED },
+        let energy = format!("{}%", module.energy_allocation);
+        let value = if state.is_empty() {
+            energy
+        } else {
+            format!("{energy}  {state}")
+        };
+        let state_color = if module.broken {
+            palette::DANGER
+        } else if selected {
+            palette::ACCENT
+        } else {
+            palette::MUTED
+        };
+        ui.text_right(
+            Role::Small,
+            &value,
+            row[2] - 10.0,
+            slot_y + 8.0,
+            state_color,
         );
-        hud.frame.regions.push(HitRegion {
-            rect: [
-                middle_x + 8.0,
-                slot_y - 4.0,
-                middle_x + middle_w - 8.0,
-                slot_y + 20.0,
-            ],
+        ui.frame.regions.push(HitRegion {
+            rect: row,
             action: OverlayAction::SelectSlot {
                 slot_index: module.slot_index,
             },
         });
-        slot_y += 28.0;
+        slot_y += 30.0;
     }
+    // Нижняя подсказка в списке: B8 держит действия у нижней кромки панели.
+    ui.hairline(
+        middle_x + pad,
+        panel_bottom - 30.0,
+        middle_w - pad * 2.0,
+        palette::LINE,
+    );
+    ui.text(
+        Role::Small,
+        "ЛКМ — выбрать слот",
+        middle_x + pad,
+        panel_bottom - 22.0,
+        palette::FAINT,
+    );
 
-    // Правая панель: выбранный модуль.
-    hud.panel(right_x, top, right_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("МОДУЛЬ", right_x + 12.0, top + 10.0, 0.4, B8_MUTED);
+    // Правая панель: карточка выбранного модуля.
+    ui.panel(
+        [right_x, top, right_x + right_w, panel_bottom],
+        palette::PANEL,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "Модуль",
+        right_x + pad,
+        top + 14.0,
+        palette::MUTED,
+    );
+    ui.hairline(
+        right_x + pad,
+        top + 32.0,
+        right_w - pad * 2.0,
+        palette::LINE,
+    );
     let selected = model.selected_slot.and_then(|slot| {
         model
             .modules
@@ -1533,36 +1768,78 @@ fn build_ship_screen(
     });
     match selected {
         Some(module) => {
-            hud.text(&module.module_id, right_x + 12.0, top + 40.0, 0.5, B8_INK);
-            hud.text(
-                &format!("СЛОТ {}", module.slot_index + 1),
-                right_x + 12.0,
-                top + 66.0,
-                0.4,
-                B8_MUTED,
+            ui.text(
+                Role::Heading,
+                &module.module_id,
+                right_x + pad,
+                top + 44.0,
+                palette::INK,
             );
-            hud.text(
-                &format!("ЭНЕРГИЯ {}%", module.energy_allocation),
-                right_x + 12.0,
-                top + 90.0,
-                0.4,
-                B8_MUTED,
+            let mut row = top + 76.0;
+            ui.key_value(
+                "Слот",
+                &format!("{:02}", module.slot_index + 1),
+                right_x + pad,
+                right_x + right_w - pad,
+                row,
+                row + row_h,
+                palette::INK,
+            );
+            row += row_h + 2.0;
+            ui.key_value(
+                "Энергия",
+                &format!("{}%", module.energy_allocation),
+                right_x + pad,
+                right_x + right_w - pad,
+                row,
+                row + row_h,
+                palette::ACCENT_STRONG,
+            );
+            row += row_h + 10.0;
+            ui.hairline(right_x + pad, row, right_w - pad * 2.0, palette::LINE);
+            row += 12.0;
+            ui.text(
+                Role::Eyebrow,
+                "Состояние",
+                right_x + pad,
+                row,
+                palette::MUTED,
             );
             let (state, color) = if module.broken {
-                ("СЛОМАН", B8_WARN)
+                ("Сломан", palette::DANGER)
             } else if module.enabled {
-                ("ВКЛЮЧЁН", B8_ACCENT)
+                ("Включён", palette::ACCENT)
             } else {
-                ("ВЫКЛЮЧЕН", B8_MUTED)
+                ("Выключен", palette::MUTED)
             };
-            hud.text(state, right_x + 12.0, top + 114.0, 0.44, color);
+            ui.text(Role::Body, state, right_x + pad, row + 16.0, color);
         }
         None => {
-            hud.text("ВЫБЕРИТЕ СЛОТ", right_x + 12.0, top + 40.0, 0.42, B8_MUTED);
+            ui.text(
+                Role::Body,
+                "Выберите слот",
+                right_x + pad,
+                top + 44.0,
+                palette::MUTED,
+            );
+            ui.text(
+                Role::Small,
+                "ЛКМ по списку слотов",
+                right_x + pad,
+                top + 64.0,
+                palette::FAINT,
+            );
         }
     }
+    ui.text_action(
+        "Закрыть · C",
+        right_x + pad,
+        panel_bottom - 34.0,
+        palette::MUTED,
+        palette::LINE,
+    );
 
-    hud.frame
+    ui.frame
 }
 
 /// Экран рынка B8: список товаров, заказ и кнопки покупки/продажи.
@@ -2202,7 +2479,11 @@ mod tests {
         assert!(frame.lines.iter().any(|line| line == "СЛОТЫ"));
         assert!(frame.lines.iter().any(|line| line == "laser_mk1"));
         assert!(frame.lines.iter().any(|line| line == "shield_mk1"));
-        assert!(frame.lines.iter().any(|line| line == "СЛОМАН"));
+        assert!(
+            frame.lines.iter().any(|line| line.contains("сломан")),
+            "{:?}",
+            frame.lines
+        );
         assert_eq!(
             vec![0, 1],
             frame

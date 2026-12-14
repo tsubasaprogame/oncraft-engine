@@ -85,6 +85,8 @@ render-client-rs/target/
 render-client-rs/pkg*/
 render-client-rs/web-shell/dist/
 render-client-rs/node_modules/
+render-client-rs/.tmp-tests/
+render-client-rs/.ui-preview/
 **/__pycache__/
 *.pyc
 

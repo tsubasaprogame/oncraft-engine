@@ -1,0 +1,274 @@
+//! CPU rasterizer for `OverlayFrame`, used only by tests and the visual
+//! review workflow. The real client draws the same triangles on the GPU; this
+//! module exists so a screen can be inspected without a window, which matters
+//! on hosts where a live GPU run is forbidden.
+
+#![cfg(test)]
+
+use crate::overlay::OverlayFrame;
+use crate::text::GlyphAtlas;
+use std::path::PathBuf;
+
+/// Render an overlay frame into RGBA8 pixels.
+pub fn render(frame: &OverlayFrame, atlas: &GlyphAtlas, width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let bg = crate::b8::palette::BG;
+    for chunk in pixels.as_chunks_mut::<4>().0 {
+        *chunk = [to_byte(bg[0]), to_byte(bg[1]), to_byte(bg[2]), 255];
+    }
+
+    for triangle in frame.solid.as_chunks::<3>().0 {
+        let points = [
+            clip_to_pixels(triangle[0].position, width, height),
+            clip_to_pixels(triangle[1].position, width, height),
+            clip_to_pixels(triangle[2].position, width, height),
+        ];
+        let colors = [triangle[0].color, triangle[1].color, triangle[2].color];
+        raster(&mut pixels, width, height, points, colors, None, None);
+    }
+
+    for quad in frame.vertices.as_chunks::<6>().0 {
+        for indices in [[0usize, 1, 2], [3, 4, 5]] {
+            let vertices = [quad[indices[0]], quad[indices[1]], quad[indices[2]]];
+            let points = [
+                clip_to_pixels(vertices[0].position, width, height),
+                clip_to_pixels(vertices[1].position, width, height),
+                clip_to_pixels(vertices[2].position, width, height),
+            ];
+            let colors = [vertices[0].color, vertices[1].color, vertices[2].color];
+            let uvs = [vertices[0].uv, vertices[1].uv, vertices[2].uv];
+            raster(
+                &mut pixels,
+                width,
+                height,
+                points,
+                colors,
+                Some(uvs),
+                Some(atlas),
+            );
+        }
+    }
+
+    pixels
+}
+
+fn to_byte(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn clip_to_pixels(position: [f32; 2], width: u32, height: u32) -> [f32; 2] {
+    [
+        (position[0] + 1.0) * 0.5 * width as f32,
+        (1.0 - position[1]) * 0.5 * height as f32,
+    ]
+}
+
+fn raster(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    points: [[f32; 2]; 3],
+    colors: [[f32; 4]; 3],
+    uvs: Option<[[f32; 2]; 3]>,
+    coverage: Option<&GlyphAtlas>,
+) {
+    let min_x = points
+        .iter()
+        .map(|point| point[0])
+        .fold(f32::MAX, f32::min)
+        .floor()
+        .max(0.0) as i32;
+    let max_x = points
+        .iter()
+        .map(|point| point[0])
+        .fold(f32::MIN, f32::max)
+        .ceil()
+        .min(width as f32) as i32;
+    let min_y = points
+        .iter()
+        .map(|point| point[1])
+        .fold(f32::MAX, f32::min)
+        .floor()
+        .max(0.0) as i32;
+    let max_y = points
+        .iter()
+        .map(|point| point[1])
+        .fold(f32::MIN, f32::max)
+        .ceil()
+        .min(height as f32) as i32;
+
+    let area = edge(points[0], points[1], points[2]);
+    if area.abs() < 1.0e-6 {
+        return;
+    }
+
+    for y in min_y..max_y {
+        for x in min_x..max_x {
+            let sample = [x as f32 + 0.5, y as f32 + 0.5];
+            let w0 = edge(points[1], points[2], sample) / area;
+            let w1 = edge(points[2], points[0], sample) / area;
+            let w2 = 1.0 - w0 - w1;
+            if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                continue;
+            }
+            let mut color = [
+                colors[0][0] * w0 + colors[1][0] * w1 + colors[2][0] * w2,
+                colors[0][1] * w0 + colors[1][1] * w1 + colors[2][1] * w2,
+                colors[0][2] * w0 + colors[1][2] * w1 + colors[2][2] * w2,
+                colors[0][3] * w0 + colors[1][3] * w1 + colors[2][3] * w2,
+            ];
+            if let (Some(uvs), Some(atlas)) = (uvs, coverage) {
+                let u = uvs[0][0] * w0 + uvs[1][0] * w1 + uvs[2][0] * w2;
+                let v = uvs[0][1] * w0 + uvs[1][1] * w1 + uvs[2][1] * w2;
+                color[3] *= sample_atlas(atlas, u, v);
+            }
+            blend(pixels, width, x, y, color);
+        }
+    }
+}
+
+fn edge(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn sample_atlas(atlas: &GlyphAtlas, u: f32, v: f32) -> f32 {
+    let x = (u.clamp(0.0, 1.0) * atlas.width as f32).floor() as u32;
+    let y = (v.clamp(0.0, 1.0) * atlas.height as f32).floor() as u32;
+    let index = (y.min(atlas.height - 1) * atlas.width + x.min(atlas.width - 1)) as usize;
+    atlas.pixels.get(index).copied().unwrap_or(0) as f32 / 255.0
+}
+
+fn blend(pixels: &mut [u8], width: u32, x: i32, y: i32, color: [f32; 4]) {
+    let alpha = color[3].clamp(0.0, 1.0);
+    if alpha <= 0.0 {
+        return;
+    }
+    let index = ((y as u32 * width + x as u32) * 4) as usize;
+    for channel in 0..3 {
+        let dst = pixels[index + channel] as f32 / 255.0;
+        let src = color[channel].clamp(0.0, 1.0);
+        pixels[index + channel] = to_byte(src * alpha + dst * (1.0 - alpha));
+    }
+    let dst_alpha = pixels[index + 3] as f32 / 255.0;
+    pixels[index + 3] = to_byte(alpha + dst_alpha * (1.0 - alpha));
+}
+
+/// Render and write a PNG into the preview directory.
+pub fn save(
+    frame: &OverlayFrame,
+    atlas: &GlyphAtlas,
+    width: u32,
+    height: u32,
+    name: &str,
+) -> PathBuf {
+    let pixels = render(frame, atlas, width, height);
+    let dir = preview_dir();
+    std::fs::create_dir_all(&dir).expect("preview dir");
+    let path = dir.join(format!("{name}.png"));
+    let file = std::fs::File::create(&path).expect("preview file");
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("png header");
+    writer.write_image_data(&pixels).expect("png data");
+    path
+}
+
+fn preview_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("ONCRAFT_UI_PREVIEW_DIR") {
+        return PathBuf::from(dir);
+    }
+    std::env::temp_dir().join("oncraft-ui-preview")
+}
+
+/// Font sheet: every role rendered once, used to judge hierarchy by eye.
+pub fn font_sheet(fonts: &crate::b8::Fonts<'_>, width: u32, height: u32) -> OverlayFrame {
+    use crate::b8::{palette, Paint, Role};
+    let mut paint = Paint::new(fonts, width as f32, height as f32);
+    paint.rect([0.0, 0.0, width as f32, height as f32], palette::PANEL);
+    let mut y = 24.0;
+    for role in [
+        Role::Page,
+        Role::Display,
+        Role::Heading,
+        Role::Body,
+        Role::Small,
+        Role::Eyebrow,
+    ] {
+        paint.text(role, "Командный центр Земля", 24.0, y, palette::INK);
+        let value = format!("{:?} · {} px", role, role.px());
+        paint.text_right(
+            Role::Eyebrow,
+            &value,
+            width as f32 - 24.0,
+            y + 4.0,
+            palette::FAINT,
+        );
+        y += fonts.line_height(role) + 16.0;
+    }
+    paint.frame
+}
+
+#[cfg(test)]
+mod tests {
+    use oncraft_client_core::PresentationModel;
+    use oncraft_protocol::{decode_server_line, RenderServerMessage};
+
+    const SHIP: &str = r#"{
+        "schemaVersion":1,"type":"SNAPSHOT","sequence":14,"tick":140,"systemId":"sol",
+        "worldPhase":"PLANNING","bodies":[],
+        "ships":[{"id":"player","player":true,"position":{"x":0.0,"y":0.0},
+            "heading":0.0,"speed":0.0,"hullHp":150,"maxHullHp":200,
+            "shieldHp":40,"maxShieldHp":100,"shieldReductionPercent":20,
+            "modelId":"mk1",
+            "modules":[
+                {"slotIndex":0,"moduleId":"laser_mk1","enabled":true,"energyAllocation":100},
+                {"slotIndex":1,"moduleId":"shield_mk1","enabled":false,"energyAllocation":50,"broken":true},
+                {"slotIndex":2,"moduleId":"engine_mk1","enabled":true,"energyAllocation":75},
+                {"slotIndex":3,"moduleId":"reactor_mk1","enabled":true,"energyAllocation":100},
+                {"slotIndex":4,"moduleId":"scanner_mk1","enabled":true,"energyAllocation":25}
+            ],
+            "weapons":[
+                {"slotIndex":0,"moduleId":"laser_mk1","damage":8,"range":200,"initiative":5,"damageType":"KINETIC"},
+                {"slotIndex":2,"moduleId":"missile_mk1","damage":22,"range":420,"initiative":7,"damageType":"KINETIC"}
+            ]}],
+        "location":{"kind":"SPACE","systemId":"sol"},
+        "interaction":{"credits":12480,
+            "player":{"playerId":"player","name":"Владелец"},
+            "fuel":{"amount":18,"capacity":30,"refuelCost":40,"canRefuel":true},
+            "cargo":{"used":12,"capacity":200}}
+    }"#;
+
+    fn ship_model() -> PresentationModel {
+        let snapshot = match decode_server_line(SHIP).expect("snapshot") {
+            RenderServerMessage::Snapshot(snapshot) => snapshot,
+            other => panic!("expected snapshot, got {other:?}"),
+        };
+        let mut model = PresentationModel::from_snapshot(&snapshot);
+        model.ship_screen_open = true;
+        model.selected_slot = Some(1);
+        model
+    }
+
+    #[test]
+    fn renders_the_ship_screen() {
+        let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
+        let frame = crate::overlay::build_overlay(&ship_model(), [1280, 720], &atlas);
+        let path = super::save(&frame, &atlas, 1280, 720, "ship-screen");
+        assert!(path.exists());
+        assert!(
+            frame.missing_glyphs.is_empty(),
+            "{:?}",
+            frame.missing_glyphs
+        );
+    }
+
+    #[test]
+    fn renders_the_font_sheet() {
+        let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
+        let fonts = crate::b8::Fonts::new(&atlas);
+        let frame = super::font_sheet(&fonts, 640, 360);
+        let path = super::save(&frame, &atlas, 640, 360, "font-sheet");
+        assert!(path.exists());
+    }
+}

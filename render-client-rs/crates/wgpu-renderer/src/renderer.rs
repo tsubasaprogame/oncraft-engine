@@ -64,7 +64,7 @@ use crate::sky::{self, SkyUniform};
 use crate::ssao::SsaoRenderer;
 use crate::taa::{camera_relative_view_proj as taa_relative_view_proj, TaaFrameInput, TaaRenderer};
 use crate::terrain_render::{TerrainFrame, TerrainRenderer};
-use crate::text::{self, GlyphAtlas};
+use crate::text::GlyphAtlas;
 use crate::tonemap::{TonemapRenderer, TonemapSettings};
 use crate::vegetation::{VegetationGpuCullingStats, VegetationGpuSupport, VegetationInstance};
 use crate::water::WaterSceneColor;
@@ -4389,7 +4389,7 @@ impl OverlayGpu {
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
     ) -> Result<Self, RenderError> {
-        let atlas = GlyphAtlas::embedded(text::DEFAULT_FONT_PX)
+        let atlas = GlyphAtlas::embedded_cuts(&crate::b8::SIZES)
             .map_err(|error| RenderError::Text(error.to_string()))?;
 
         let texture = create_texture(
