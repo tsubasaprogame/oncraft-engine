@@ -44,9 +44,8 @@ Rules enforced by `crates/native/src/input_map.rs`:
   the inspector and diagnostics have a stable order.
 - A binding must reference a declared context. `scale` must be finite and
   non-zero, `deadZone` finite and in `0.0..1.0`, and optional `ramp` finite and
-  positive. The native vehicle resolver reads `ramp` but applies it only where a
-  tick-based held duration is available; the authoritative implementation is
-  `:input-actions`.
+  positive. The native vehicle resolver validates `ramp` but does not apply it:
+  it has no held-tick ramp and `:input-actions` stays authoritative.
 - `device` may be `key`, `physicalKey`, `mouseButton`, `gamepadButton`,
   `gamepadAxis` or `gamepadStick`. Keyboard, physical-key, mouse-button and
   gamepad bindings resolve into actions. A physical key uses a W3C

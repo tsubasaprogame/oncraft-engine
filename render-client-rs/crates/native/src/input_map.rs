@@ -390,6 +390,14 @@ impl InputMap {
                         action.id, binding.dead_zone
                     ));
                 }
+                if let Some(ramp) = binding.ramp {
+                    if !ramp.is_finite() || ramp <= 0.0 {
+                        return Err(format!(
+                            "action \"{}\" binding has an invalid ramp {}",
+                            action.id, ramp
+                        ));
+                    }
+                }
                 if binding.is_key() {
                     if binding.code.trim().is_empty() {
                         return Err(format!(
@@ -1700,6 +1708,20 @@ mod tests {
         assert!(resolver.on_physical_key("KeyW", false));
         assert_eq!(1.0, resolver.action("move_forward").unwrap().value);
         assert_eq!("KeyW", physical_key_name(KeyCode::KeyW));
+    }
+
+    #[test]
+    fn ramp_must_be_finite_and_positive() {
+        let text = r#"{
+          "format": "oncraft.input-map",
+          "version": 4,
+          "contexts": [{"id": "gameplay", "priority": 100, "enabledByDefault": true}],
+          "actions": [{"id": "move_forward", "bindings": [
+            {"context": "gameplay", "device": "key", "code": "W", "ramp": 0.0}
+          ]}]
+        }"#;
+        let error = InputMap::parse(text).expect_err("ramp 0 must be rejected");
+        assert!(error.contains("ramp"), "{error}");
     }
 
     #[test]

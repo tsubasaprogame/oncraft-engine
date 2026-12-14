@@ -100,7 +100,7 @@ screen:
 
 Every theme field is optional and accepts `#RRGGBB` or `#RRGGBBAA`; omitted
 fields keep the built-in native palette, so a v1 document and an empty theme
-render identically. Themes recolor the window panel, title/ink, muted text,
+render identically. A document may declare at most 32 themes. Themes recolor the window panel, title/ink, muted text,
 accent/warning labels, separators, image borders and tooltips. They do not
 change layout, font sizes or per-row semantics: row `style` remains the v1
 selector `normal`/`title`/`muted`/`accent`/`warning`. A screen may reference

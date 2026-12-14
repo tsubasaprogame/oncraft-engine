@@ -14,7 +14,7 @@ mouse acceleration остаются отдельным follow-up.
 
 ## 2. Текущее состояние (проверено по коду)
 
-### `:input-actions` (19 main-классов, 13 тестовых файлов)
+### `:input-actions` (19 main-классов, 18 тестовых файлов)
 
 - Версионированный JSON: `oncraft.input-map` **v4**, `oncraft.input-profile` **v2**
   (sparse overrides, canonical order, stable error codes).
@@ -141,7 +141,7 @@ set + primary), рантайм-матчинг в `InputActions.resolveContributi
 (`wasPressed` только при свежем нажатии primary на этом тике;
 завершение спек не-primary контролом не даёт edge). Schema: bump
 `oncraft.input-map` до **v3** (опциональное поле `chordSpecs`; v1/v2
-читаются, writer пишет v3; сейчас writer пишет v4); Rust-парсер (`input_map.rs`) принимает
+читаются; на момент T3 writer писал v3, после T5 — v4); Rust-парсер (`input_map.rs`) принимает
 v1–v4. Отклонения от плана: вместо префиксного trie — прямой матчинг
 (спек мало, O(n·k) достаточно); вместо `modifiersFirst` — явный
 `primary`; бинарный `Chord` сохранён как частный случай с общей
