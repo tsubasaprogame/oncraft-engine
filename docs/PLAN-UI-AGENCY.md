@@ -47,7 +47,12 @@
 
 Сделано: `e1d11f71`, `docs/UI-CONTROL.md`, 260 lib-тестов `oncraft-native`, fmt/clippy чистые.
 
-### A1. Модуль `:ui-control` (Kotlin, чистый) — `[ ]`
+### A1. Модуль `:ui-control` (Kotlin, чистый) — `[x]` 2026-12-14, `d2b182f5`
+
+Сделано: `UiRole`, `Capability`, единая матрица `RoleCapabilities`, `Principal`,
+`UiControlPolicy`, закрытый `EffectCatalog` (4 эффекта, строгая валидация ключей,
+диапазонов и control-символов), `UiControlError` со стабильными кодами; 14 тестов,
+`:ui-control:test` зелёный. Зависимостей нет.
 
 Новый модуль без сети, Compose и Jackson-специфики в публичном API:
 
