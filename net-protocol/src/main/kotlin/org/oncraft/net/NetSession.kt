@@ -69,12 +69,14 @@ class NetSession(
     private val baseSeed: Long = 0L,
     private val sessionIdPrefix: String = "session",
     private val authToken: String? = null,
+    private val capabilityToken: String? = null,
 ) {
     init {
         require(playerId.isNotBlank()) { "playerId must not be blank" }
         require(sessionIdPrefix.isNotBlank()) { "sessionIdPrefix must not be blank" }
         require(protocolVersion >= 1) { "protocolVersion must be >= 1" }
         if (authToken != null) NetAuth.validateRequiredToken(authToken).getOrThrow()
+        if (capabilityToken != null) NetAuth.validateRequiredToken(capabilityToken).getOrThrow()
     }
 
     /** Empty before the handshake completes. Assigned by [ServerWelcome] afterwards. */
@@ -279,7 +281,7 @@ class NetSession(
             playerId = playerId,
             sequence = sequence,
             tick = tick,
-            payload = ClientHello(protocolVersion, playerName, authToken),
+            payload = ClientHello(protocolVersion, playerName, authToken, capabilityToken),
         )
         val validation = NetJson.validate(envelope)
         if (validation is Result.Failure) return validation
@@ -560,6 +562,9 @@ class LoopbackSession private constructor(
             clientProtocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
             serverProtocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
             seed: Long = 0L,
+            serverAuthToken: String? = null,
+            clientAuthToken: String? = null,
+            clientCapabilityToken: String? = null,
         ): LoopbackPair {
             val (clientTransport, serverTransport) = LoopbackTransport.pair()
             val client = NetSession(
@@ -569,6 +574,8 @@ class LoopbackSession private constructor(
                 protocolVersion = clientProtocolVersion,
                 playerName = clientPlayerId,
                 baseSeed = seed,
+                authToken = clientAuthToken,
+                capabilityToken = clientCapabilityToken,
             )
             val server = NetSession(
                 transport = serverTransport,
@@ -577,6 +584,7 @@ class LoopbackSession private constructor(
                 protocolVersion = serverProtocolVersion,
                 playerName = serverPlayerId,
                 baseSeed = seed,
+                authToken = serverAuthToken,
             )
             return LoopbackPair(
                 client = LoopbackSession(client, clientTransport),

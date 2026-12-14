@@ -46,12 +46,18 @@ sealed interface NetPayload {
  * unauthenticated sessions, so the canonical JSON of a plaintext hello is unchanged. Hosts that
  * require authentication reject a missing token with [NetErrorCode.AUTH_REQUIRED] and a wrong
  * token with [NetErrorCode.AUTH_FAILED] before any world state is created.
+ *
+ * [capabilityToken] is a second, independent additive bearer: it grants a server-side role for
+ * director effects and observation. The hello never states a role; only the host maps the token
+ * to a principal. A malformed token is rejected as [NetErrorCode.INVALID_FIELD] before the
+ * handshake completes, and the value is never echoed or written to an error message.
  */
-@JsonPropertyOrder("protocolVersion", "playerName", "authToken")
+@JsonPropertyOrder("protocolVersion", "playerName", "authToken", "capabilityToken")
 data class ClientHello @JsonCreator constructor(
     @JsonProperty("protocolVersion") val protocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
     @JsonProperty("playerName") val playerName: String = "",
     @JsonProperty("authToken") val authToken: String? = null,
+    @JsonProperty("capabilityToken") val capabilityToken: String? = null,
 ) : NetPayload {
     override val type: NetPayloadType get() = NetPayloadType.CLIENT_HELLO
 }
@@ -145,9 +151,30 @@ data class Pong @JsonCreator constructor(
  * [payload] keys are sorted on write, so two maps with the same entries produce byte-identical
  * JSON regardless of insertion order. Values are strings to keep this foundation free of game
  * types; the game layer decides how to parse them.
+ *
+ * Director effects reuse this command with `type = "effect"` and add three additive, optional
+ * fields: [effectId] (allowlisted effect name), [commandId] (idempotency key) and [params] (typed
+ * parameters). All three are absent from the canonical JSON of a non-effect command, so the old
+ * wire form is byte-identical. The protocol only validates their shape; whether the effect is
+ * known, permitted and within budget is decided by the server-side control layer.
  */
-@JsonPropertyOrder("type", "payload")
+@JsonPropertyOrder("type", "effectId", "commandId", "params", "payload")
 data class NetCommand @JsonCreator constructor(
     @JsonProperty("type") val type: String,
     @JsonProperty("payload") val payload: Map<String, String> = emptyMap(),
-)
+    @JsonProperty("effectId") val effectId: String? = null,
+    @JsonProperty("commandId") val commandId: String? = null,
+    @JsonProperty("params") val params: Map<String, String>? = null,
+) {
+    /** True for a director-effect command; the server still decides whether to honour it. */
+    @get:JsonIgnore
+    val isEffect: Boolean get() = type == EFFECT_TYPE
+
+    companion object {
+        /** Wire name of a director-effect command. */
+        const val EFFECT_TYPE: String = "effect"
+
+        /** Maximum accepted length of [effectId] and [commandId]. */
+        const val MAX_ID_CHARS: Int = 64
+    }
+}

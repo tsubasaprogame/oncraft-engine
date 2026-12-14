@@ -31,6 +31,10 @@ object NetJson {
 
     private val NON_FINITE_TEXT = setOf("NaN", "Infinity", "-Infinity", "+Infinity")
 
+    /** Wire limits of an effect command; the control layer may be stricter. */
+    const val MAX_EFFECT_PARAMS: Int = 16
+    const val MAX_EFFECT_PARAM_CHARS: Int = 512
+
     /** Serializes [envelope] to canonical compact JSON. */
     fun encode(envelope: NetEnvelope): Result<String> = try {
         validateOrThrow(envelope)
@@ -143,6 +147,7 @@ object NetJson {
             protocolVersion = node.requiredPositiveInt("protocolVersion"),
             playerName = node.requiredText("playerName"),
             authToken = node.optionalText("authToken"),
+            capabilityToken = node.optionalText("capabilityToken"),
         )
         NetPayloadType.SERVER_WELCOME -> ServerWelcome(
             sessionId = node.requiredText("sessionId"),
@@ -177,24 +182,39 @@ object NetJson {
         if (type.isBlank()) {
             throw error(NetErrorCode.INVALID_FIELD, "commands[$index].type must not be blank")
         }
-        val payloadNode = command.get("payload")
-        val payload = when {
-            payloadNode == null || payloadNode.isNull -> emptyMap()
-            payloadNode.isObject -> {
+        val payload = decodeStringMap(command.get("payload"), "commands[$index].payload")
+        val params = if (command.has("params")) {
+            decodeStringMap(command.get("params"), "commands[$index].params")
+        } else {
+            null
+        }
+        return NetCommand(
+            type = type,
+            payload = payload,
+            effectId = command.optionalText("effectId"),
+            commandId = command.optionalText("commandId"),
+            params = params,
+        )
+    }
+
+    private fun decodeStringMap(node: JsonNode?, path: String): Map<String, String> {
+        return when {
+            node == null || node.isNull -> emptyMap()
+            node.isObject -> {
                 val sorted = sortedMapOf<String, String>()
-                val fields = payloadNode.fields()
+                val fields = node.fields()
                 while (fields.hasNext()) {
                     val (key, value) = fields.next()
                     if (key.isBlank()) {
                         throw error(
                             NetErrorCode.INVALID_FIELD,
-                            "commands[$index].payload contains a blank key",
+                            "$path contains a blank key",
                         )
                     }
                     if (!value.isTextual) {
                         throw error(
                             NetErrorCode.INVALID_FIELD,
-                            "commands[$index].payload['$key'] must be a string",
+                            "$path['$key'] must be a string",
                         )
                     }
                     sorted[key] = value.textValue()
@@ -203,10 +223,9 @@ object NetJson {
             }
             else -> throw error(
                 NetErrorCode.INVALID_FIELD,
-                "commands[$index].payload must be an object",
+                "$path must be an object",
             )
         }
-        return NetCommand(type, payload)
     }
 
     private fun validateOrThrow(envelope: NetEnvelope) {
@@ -258,6 +277,14 @@ object NetJson {
                     throw error(NetErrorCode.INVALID_FIELD, "ClientHello playerName must not be blank")
                 }
                 NetAuth.validateToken(payload.authToken).getOrThrow()
+                val capabilityToken = payload.capabilityToken
+                if (capabilityToken != null && capabilityToken.isBlank()) {
+                    throw error(
+                        NetErrorCode.INVALID_FIELD,
+                        "ClientHello capabilityToken must be absent or non-blank",
+                    )
+                }
+                NetAuth.validateToken(capabilityToken).getOrThrow()
             }
             is ServerWelcome -> {
                 if (payload.sessionId.isBlank()) {
@@ -351,6 +378,74 @@ object NetJson {
                 )
             }
         }
+        val hasEffectFields =
+            command.effectId != null || command.commandId != null || command.params != null
+        if (!command.isEffect) {
+            if (hasEffectFields) {
+                throw error(
+                    NetErrorCode.INVALID_FIELD,
+                    "commands[$index] carries effect fields but type is '${command.type}'",
+                )
+            }
+            return
+        }
+        validateEffectCommand(command, index)
+    }
+
+    private fun validateEffectCommand(command: NetCommand, index: Int) {
+        val effectId = command.effectId
+        if (effectId.isNullOrBlank()) {
+            throw error(
+                NetErrorCode.MISSING_FIELD,
+                "commands[$index].effectId is required for an effect command",
+            )
+        }
+        if (effectId.length > NetCommand.MAX_ID_CHARS) {
+            throw error(
+                NetErrorCode.INVALID_FIELD,
+                "commands[$index].effectId is ${effectId.length} characters, " +
+                    "limit is ${NetCommand.MAX_ID_CHARS}",
+            )
+        }
+        val commandId = command.commandId
+        if (commandId.isNullOrBlank()) {
+            throw error(
+                NetErrorCode.MISSING_FIELD,
+                "commands[$index].commandId is required for an effect command",
+            )
+        }
+        if (commandId.length > NetCommand.MAX_ID_CHARS) {
+            throw error(
+                NetErrorCode.INVALID_FIELD,
+                "commands[$index].commandId is ${commandId.length} characters, " +
+                    "limit is ${NetCommand.MAX_ID_CHARS}",
+            )
+        }
+        val params = command.params
+            ?: throw error(
+                NetErrorCode.MISSING_FIELD,
+                "commands[$index].params is required for an effect command",
+            )
+        if (params.size > MAX_EFFECT_PARAMS) {
+            throw error(
+                NetErrorCode.INVALID_FIELD,
+                "commands[$index].params has ${params.size} entries, limit is $MAX_EFFECT_PARAMS",
+            )
+        }
+        params.forEach { (key, value) ->
+            if (key.isBlank()) {
+                throw error(
+                    NetErrorCode.INVALID_FIELD,
+                    "commands[$index].params contains a blank key",
+                )
+            }
+            if (key.length > MAX_EFFECT_PARAM_CHARS || value.length > MAX_EFFECT_PARAM_CHARS) {
+                throw error(
+                    NetErrorCode.INVALID_FIELD,
+                    "commands[$index].params['$key'] is longer than $MAX_EFFECT_PARAM_CHARS characters",
+                )
+            }
+        }
     }
 
     private fun envelopeToNode(envelope: NetEnvelope): ObjectNode {
@@ -372,6 +467,7 @@ object NetJson {
                 node.put("protocolVersion", payload.protocolVersion)
                 node.put("playerName", payload.playerName)
                 payload.authToken?.let { node.put("authToken", it) }
+                payload.capabilityToken?.let { node.put("capabilityToken", it) }
             }
             is ServerWelcome -> {
                 node.put("sessionId", payload.sessionId)
@@ -403,6 +499,12 @@ object NetJson {
     private fun commandToNode(command: NetCommand): ObjectNode {
         val node = mapper.createObjectNode()
         node.put("type", command.type)
+        command.effectId?.let { node.put("effectId", it) }
+        command.commandId?.let { node.put("commandId", it) }
+        command.params?.let { params ->
+            val paramsNode = node.putObject("params")
+            params.toSortedMap().forEach { (key, value) -> paramsNode.put(key, value) }
+        }
         val payload = node.putObject("payload")
         command.payload.toSortedMap().forEach { (key, value) -> payload.put(key, value) }
         return node
