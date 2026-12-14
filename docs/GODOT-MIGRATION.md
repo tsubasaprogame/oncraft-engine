@@ -728,7 +728,7 @@ settings.gradle.kts                 module list; add include(":my-game") here
 AGENTS.md                           engineering rules (determinism, saves, UI, tests)
 content/                            JSON content: galaxy, systems, hulls, modules, items,
                                     markets, dialogues, activities, factions, blueprints
-config/input-map.json               default action map (schema v1)
+config/input-map.json               default action map (schema v4)
 template-demo/                      copyable vertical slice: ECS + save + render + launcher
 ecs-core/ ecs-save/ mode-runtime/   ECS, snapshots, scoped modes
 engine-core/                        plugins, phases, typed services

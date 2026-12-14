@@ -430,7 +430,7 @@ in `scenes`; the source file inventory only counts files.
   reported, not converted. Use JSON content, OCPK and `:animation-core` manually.
 - **Input map only.** Only `[input]` is converted. `[application]`, `[autoload]`, `[display]` and
   `[rendering]` are read for the report.
-- **Modifiers are not representable** in `oncraft.input-map` v1. Base keys are kept and reported.
+- **Modifiers are not representable** in `oncraft.input-map`. Base keys are kept and reported.
 - **No per-device routing.** Bindings are player-agnostic, matching `:input-actions`.
 - **Unsupported events are skipped**, including `InputEventAction`, MIDI, touch/screen, gestures and
   other classes. They produce `UNSUPPORTED_EVENT` warnings.
