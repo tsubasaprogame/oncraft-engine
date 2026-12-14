@@ -13,11 +13,19 @@ import kotlin.math.abs
  * 1. Active contexts are visited by descending priority, then id. A context is active when it is
  *    explicitly enabled or, while disabled, its [InputContext.predicate] holds on the current frame
  *    (see [pushContexts]/[popContexts] for saving and restoring the explicit set).
- * 2. A context owns every control referenced by its bindings and chords. A control owned by a
- *    higher-priority context is invisible (`up` / zero) to lower contexts.
- * 3. An active chord suppresses individual bindings of both its controls inside its context.
- * 4. Contributions are combined per action: any active button/chord sets `isDown`; the contribution
- *    with the largest absolute value sets `value`; ties keep the first contribution in map order.
+ * 2. A context owns every control referenced by its bindings, chords and chord specs. A control
+ *    owned by a higher-priority context is invisible (`up` / zero) to lower contexts.
+ * 3. An active chord suppresses individual bindings of both its controls inside its context; an
+ *    active chord spec suppresses individual bindings of all of its controls.
+ * 4. Contributions are combined per action: any active button/chord/chord-spec sets `isDown`; the
+ *    contribution with the largest absolute value sets `value`; ties keep the first contribution in
+ *    map order.
+ *
+ * Press edges are normally derived from the action's own down/up trajectory. A chord spec with a
+ * [ChordSpec.primary] instead steers the action's press edge: while such a spec is active the
+ * normal derivation is blocked, and `wasPressed` is true exactly on the tick when the primary is
+ * newly pressed while every other control of the spec is held. Completing the spec with a control
+ * other than the primary therefore produces no fresh press edge.
  *
  * Changing the active-context set clears action edge history on the next [update] (see
  * `docs/INPUT-ACTIONS.md`): held controls in the newly active context report a fresh press, actions
@@ -81,7 +89,9 @@ class InputActions(
             val contribution = contributions[actionId]
             val isDown = contribution?.isDown == true
             val value = contribution?.value ?: 0f
-            val wasPressed = isDown && !previous.isDown
+            // A null primaryEdge keeps the normal derivation; true/false come from an active
+            // chord spec with a primary (see the class KDoc).
+            val wasPressed = contribution?.primaryEdge ?: (isDown && !previous.isDown)
             val wasReleased = !isDown && previous.isDown
             val pressedTicks = when {
                 !isDown -> 0
@@ -347,6 +357,7 @@ class InputActions(
         for (context in active) {
             val bindings = map.bindingsInContext(context.id)
             val chords = map.chordsInContext(context.id)
+            val chordSpecs = map.chordSpecsInContext(context.id)
 
             val activeChords = ArrayList<ChordBinding>()
             for (entry in chords) {
@@ -357,10 +368,22 @@ class InputActions(
                 }
             }
 
+            val activeChordSpecs = ArrayList<ContextActionChordSpec>()
+            for (entry in chordSpecs) {
+                val controls = entry.binding.chordSpec.controls
+                val visible = controls.none { it in consumed }
+                if (visible && controls.all { frame.isDown(it) }) {
+                    activeChordSpecs += entry
+                }
+            }
+
             val suppressed = HashSet<InputControl>()
             for (chordBinding in activeChords) {
                 suppressed += chordBinding.chord.first
                 suppressed += chordBinding.chord.second
+            }
+            for (entry in activeChordSpecs) {
+                suppressed += entry.binding.chordSpec.controls
             }
 
             for (entry in bindings) {
@@ -401,6 +424,27 @@ class InputActions(
                 }
             }
 
+            for (entry in activeChordSpecs) {
+                val binding = entry.binding
+                contribution(contributions, entry.action).add(
+                    isDown = true,
+                    value = signedScale(binding.scale, binding.invert),
+                )
+                val primary = binding.chordSpec.primary
+                if (primary != null) {
+                    // The normal completion edge is blocked while the primary spec is active; the
+                    // press edge follows the primary instead. controlStates already holds this
+                    // tick's state, so `wasPressed` here means "newly pressed this tick".
+                    val accumulator = contribution(contributions, entry.action)
+                    if (accumulator.primaryEdge == null) {
+                        accumulator.primaryEdge = false
+                    }
+                    if (controlStates[primary]?.wasPressed == true) {
+                        accumulator.primaryEdge = true
+                    }
+                }
+            }
+
             consumed += map.controlsInContext(context.id)
         }
         return contributions
@@ -414,6 +458,14 @@ class InputActions(
     private class Accumulator {
         var isDown: Boolean = false
         var value: Float = 0f
+
+        /**
+         * Press-edge override for this action's [wasPressed], set while an active chord spec with
+         * a [ChordSpec.primary] is contributing: `true` when the primary was newly pressed this
+         * tick, `false` to block the normal completion edge, `null` when no primary spec decided
+         * this action's edge.
+         */
+        var primaryEdge: Boolean? = null
         private var hasValue: Boolean = false
 
         fun add(isDown: Boolean, value: Float) {

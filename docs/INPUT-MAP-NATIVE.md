@@ -1,4 +1,4 @@
-# Native input map (schema v1-v2)
+# Native input map (schema v1-v3)
 
 `oncraft-native` resolves player controls through a versioned action/binding
 JSON instead of hardcoded key checks. The document is shared with the Kotlin
@@ -14,7 +14,7 @@ described in [INPUT-MAP.md](INPUT-MAP.md).
 ```json
 {
   "format": "oncraft.input-map",
-  "version": 2,
+  "version": 3,
   "contexts": [
     {"id": "gameplay", "priority": 100, "enabledByDefault": true}
   ],
@@ -32,10 +32,11 @@ described in [INPUT-MAP.md](INPUT-MAP.md).
 
 Rules enforced by `crates/native/src/input_map.rs`:
 
-- `format` must be `oncraft.input-map` and `version` must be `1` or `2`;
-  anything else is rejected and the embedded defaults stay active. Version 2
-  adds optional `slot`/`kind` binding metadata, which the native parser
-  ignores: it reads only the shared core (contexts and action bindings).
+- `format` must be `oncraft.input-map` and `version` must be `1`, `2` or `3`;
+  anything else is rejected and the embedded defaults stay active. Versions 2
+  and 3 add optional `slot`/`kind` binding metadata and a `chordSpecs` array,
+  which the native parser ignores: it reads only the shared core (contexts and
+  action bindings).
 - Context ids must be non-blank and unique; at least one context must be
   `enabledByDefault`. Contexts are stored sorted by id.
 - Action ids must be non-blank and unique. Actions are stored sorted by id, so
@@ -283,9 +284,10 @@ or the simulation.
   cannot be edited from the panel yet. Edit the JSON for now.
 - `F1` is reserved for the debug toggle. A `Back` gamepad binding resolves to
   `toggle_debug_ui` as an action, but does not toggle the inspector.
-- Mouse **wheel** bindings are not part of schema v1 yet; the native window keeps
-  raw wheel zoom. Mouse buttons are resolved and can be rebound. Rebind capture
-  is still keyboard-only, so editing a mouse binding requires the JSON file.
+- Mouse **wheel** bindings are not part of the shared schema yet; the native
+  window keeps raw wheel zoom. Mouse buttons are resolved and can be rebound.
+  Rebind capture is still keyboard-only, so editing a mouse binding requires the
+  JSON file.
 - Context priority is parsed and stored, but only `enabledByDefault` matters in
   this pass; there is no modal/menu context switching yet.
 - The map is loaded from the process working directory. The native launcher

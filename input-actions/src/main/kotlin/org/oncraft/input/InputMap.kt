@@ -42,6 +42,7 @@ class InputMap private constructor(
 
     private val bindingsByContext: Map<String, List<ContextActionBinding>>
     private val chordsByContext: Map<String, List<ContextActionChord>>
+    private val chordSpecsByContext: Map<String, List<ContextActionChordSpec>>
     private val controlsByContext: Map<String, Set<InputControl>>
     private val allControls: List<InputControl>
     private val sortedActionIds: List<ActionId>
@@ -50,6 +51,7 @@ class InputMap private constructor(
     init {
         val bindings = LinkedHashMap<String, MutableList<ContextActionBinding>>()
         val chords = LinkedHashMap<String, MutableList<ContextActionChord>>()
+        val chordSpecs = LinkedHashMap<String, MutableList<ContextActionChordSpec>>()
         val controls = LinkedHashMap<String, MutableSet<InputControl>>()
         val all = TreeSet<InputControl>()
 
@@ -82,10 +84,26 @@ class InputMap private constructor(
                 all.add(scoped.binding.chord.first)
                 all.add(scoped.binding.chord.second)
             }
+            for (scoped in action.chordSpecs) {
+                if (!contextsById.containsKey(scoped.contextId)) {
+                    inputFailure(
+                        InputErrorCode.UNKNOWN_CONTEXT,
+                        "Action '${action.id}' has a chord spec in unknown context '${scoped.contextId}'",
+                    )
+                }
+                chordSpecs.getOrPut(scoped.contextId) { ArrayList() }
+                    .add(ContextActionChordSpec(action.id, scoped.binding))
+                val contextControls = controls.getOrPut(scoped.contextId) { TreeSet() }
+                for (control in scoped.binding.chordSpec.controls) {
+                    contextControls.add(control)
+                    all.add(control)
+                }
+            }
         }
 
         bindingsByContext = freeze(bindings)
         chordsByContext = freeze(chords)
+        chordSpecsByContext = freeze(chordSpecs)
         controlsByContext = immutableMap(controls.mapValues { immutableSet(it.value) })
         allControls = immutableList(all)
         sortedActionIds = immutableList(actionList.map { it.id }.sorted())
@@ -101,7 +119,7 @@ class InputMap private constructor(
     /** All contexts, sorted by descending priority and then id. */
     fun contexts(): List<InputContext> = sortedContexts
 
-    /** Every control referenced by a binding or chord, sorted by [InputControl.stableId]. */
+    /** Every control referenced by a binding, chord or chord spec, sorted by [InputControl.stableId]. */
     fun controls(): List<InputControl> = allControls
 
     /** Returns the action definition or `null`. */
@@ -253,6 +271,7 @@ class InputMap private constructor(
                         if (scoped === target) ScopedBinding(context, replacement) else scoped
                     },
                     chords = current.chords,
+                    chordSpecs = current.chordSpecs,
                 )
             }
         }
@@ -306,7 +325,7 @@ class InputMap private constructor(
                     current
                 } else {
                     removed = true
-                    ActionDefinition(current.id, retained, current.chords)
+                    ActionDefinition(current.id, retained, current.chords, current.chordSpecs)
                 }
             }
         }
@@ -348,6 +367,15 @@ class InputMap private constructor(
                     action = action.id,
                     first = scoped.binding.chord.first,
                     second = scoped.binding.chord.second,
+                    scale = scoped.binding.scale,
+                    invert = scoped.binding.invert,
+                )
+            }
+            for (scoped in action.chordSpecs) {
+                builder.bindChordSpec(
+                    context = scoped.contextId,
+                    action = action.id,
+                    spec = scoped.binding.chordSpec,
                     scale = scoped.binding.scale,
                     invert = scoped.binding.invert,
                 )
@@ -405,6 +433,8 @@ class InputMap private constructor(
             }
         }
 
+        // Overlap is grouped by the exact set of control stableIds, so a binary chord and an
+        // equal two-control spec without a primary conflict with each other as well.
         val chordsByControlSet = LinkedHashMap<String, MutableList<Pair<List<InputControl>, ActionId>>>()
         for (entry in chordsByContext[contextId].orEmpty()) {
             val first = entry.binding.chord.first
@@ -416,6 +446,12 @@ class InputMap private constructor(
             }
             chordsByControlSet.getOrPut(key) { ArrayList() }
                 .add(listOf(first, second) to entry.action)
+        }
+        for (entry in chordSpecsByContext[contextId].orEmpty()) {
+            val controls = entry.binding.chordSpec.controls.sorted()
+            val key = controls.joinToString("+") { it.stableId }
+            chordsByControlSet.getOrPut(key) { ArrayList() }
+                .add(controls to entry.action)
         }
         for ((_, entries) in chordsByControlSet) {
             if (entries.size > 1) {
@@ -438,6 +474,9 @@ class InputMap private constructor(
 
     internal fun chordsInContext(contextId: String): List<ContextActionChord> =
         chordsByContext[contextId] ?: emptyList()
+
+    internal fun chordSpecsInContext(contextId: String): List<ContextActionChordSpec> =
+        chordSpecsByContext[contextId] ?: emptyList()
 
     internal fun controlsInContext(contextId: String): Set<InputControl> =
         controlsByContext[contextId] ?: emptySet()
@@ -552,11 +591,11 @@ class InputMap private constructor(
                 )
             val binding = ChordBinding(Chord.of(first, second), scale, invert)
             val key = ChordKey(
-                context,
-                binding.chord.first.stableId,
-                binding.chord.second.stableId,
-                scale,
-                invert,
+                contextId = context,
+                controlIds = listOf(first.stableId, second.stableId).sorted(),
+                scale = scale,
+                invert = invert,
+                primaryId = null,
             )
             if (!target.chordKeys.add(key)) {
                 inputFailure(
@@ -579,6 +618,54 @@ class InputMap private constructor(
         ): Builder = bindChord(context, ActionId(action), first, second, scale, invert)
 
         /**
+         * Binds the N-ary [spec] chord spec to [action] inside [context].
+         *
+         * The spec is validated by [ChordSpec] itself (at least two distinct button controls,
+         * optional [ChordSpec.primary] member of the set). Duplicates are detected on the sorted
+         * control stableId set plus the primary id, so a binary chord and an equal two-control
+         * spec without a primary collide with [InputErrorCode.DUPLICATE_BINDING].
+         */
+        fun bindChordSpec(
+            context: String,
+            action: ActionId,
+            spec: ChordSpec,
+            scale: Float = 1f,
+            invert: Boolean = false,
+        ): Builder {
+            val target = actions[action]
+                ?: inputFailure(
+                    InputErrorCode.UNKNOWN_ACTION,
+                    "Cannot bind a chord spec to unknown action '$action'",
+                )
+            val binding = ChordSpecBinding(spec, scale, invert)
+            val key = ChordKey(
+                contextId = context,
+                controlIds = binding.chordSpec.controls.map { it.stableId }.sorted(),
+                scale = scale,
+                invert = invert,
+                primaryId = binding.chordSpec.primary?.stableId,
+            )
+            if (!target.chordKeys.add(key)) {
+                val label = binding.chordSpec.controls.joinToString("+") +
+                    (binding.chordSpec.primary?.let { " (primary: $it)" } ?: "")
+                inputFailure(
+                    InputErrorCode.DUPLICATE_BINDING,
+                    "Chord spec '$label' in context '$context' on action '$action' is duplicated",
+                )
+            }
+            target.chordSpecs += ScopedChordSpecBinding(context, binding)
+            return this
+        }
+
+        fun bindChordSpec(
+            context: String,
+            action: String,
+            spec: ChordSpec,
+            scale: Float = 1f,
+            invert: Boolean = false,
+        ): Builder = bindChordSpec(context, ActionId(action), spec, scale, invert)
+
+        /**
          * Validates and freezes the map. No action, context or binding is added if validation fails.
          */
         fun build(): InputMap {
@@ -588,6 +675,7 @@ class InputMap private constructor(
                     id = action.id,
                     bindings = action.bindings,
                     chords = action.chords,
+                    chordSpecs = action.chordSpecs,
                 )
             }
             return InputMap(immutableList(actionList), immutableList(contextList))
@@ -619,17 +707,23 @@ private data class BindingKey(
     val invert: Boolean,
 )
 
+/**
+ * Duplicate-detection key shared by binary chords and chord specs. [controlIds] are sorted
+ * [InputControl.stableId]s, so `bindChord(a, b)` and an equal two-control spec without a primary
+ * collide; [primaryId] distinguishes specs that differ only by their trigger control.
+ */
 private data class ChordKey(
     val contextId: String,
-    val firstId: String,
-    val secondId: String,
+    val controlIds: List<String>,
     val scale: Float,
     val invert: Boolean,
+    val primaryId: String?,
 )
 
 private class MutableAction(val id: ActionId) {
     val bindings = ArrayList<ScopedBinding>()
     val chords = ArrayList<ScopedChordBinding>()
+    val chordSpecs = ArrayList<ScopedChordSpecBinding>()
     val bindingKeys = HashSet<BindingKey>()
     val chordKeys = HashSet<ChordKey>()
 }
@@ -644,23 +738,33 @@ internal data class ContextActionChord(
     val binding: ChordBinding,
 )
 
+internal data class ContextActionChordSpec(
+    val action: ActionId,
+    val binding: ChordSpecBinding,
+)
+
 /**
- * Configuration of one action: its id and every binding/chord, grouped by context.
+ * Configuration of one action: its id and every binding/chord/chord-spec, grouped by context.
  * Instances are immutable and only created by [InputMap].
  */
 class ActionDefinition internal constructor(
     val id: ActionId,
     bindings: List<ScopedBinding>,
     chords: List<ScopedChordBinding>,
+    chordSpecs: List<ScopedChordSpecBinding>,
 ) {
     private val scopedBindings: List<ScopedBinding> = immutableList(bindings)
     private val scopedChords: List<ScopedChordBinding> = immutableList(chords)
+    private val scopedChordSpecs: List<ScopedChordSpecBinding> = immutableList(chordSpecs)
 
     /** All bindings in registration order. */
     val bindings: List<ScopedBinding> get() = scopedBindings
 
-    /** All chords in registration order. */
+    /** All binary chords in registration order. */
     val chords: List<ScopedChordBinding> get() = scopedChords
+
+    /** All chord specs in registration order. */
+    val chordSpecs: List<ScopedChordSpecBinding> get() = scopedChordSpecs
 
     /** Bindings registered for one context, in registration order. */
     fun bindingsIn(contextId: String): List<ActionBinding> =

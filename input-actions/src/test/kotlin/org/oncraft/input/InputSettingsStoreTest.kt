@@ -94,6 +94,55 @@ class InputSettingsStoreTest {
     }
 
     @Test
+    fun `profile replaces chord specs and diff round trips them`() {
+        val keyA = InputControl.Key("A")
+        val keyD = InputControl.Key("D")
+        val keyE = InputControl.Key("E")
+        val default = InputMap.builder()
+            .context("gameplay")
+            .addAction("move_left")
+            .addAction("combo")
+            .bind("gameplay", "move_left", keyA)
+            .bindChordSpec("gameplay", "combo", ChordSpec.of(keyA, keyD, keyE))
+            .build()
+            .toConfig()
+
+        val profile = InputProfile(
+            overrides = listOf(
+                InputActionConfig(
+                    id = "combo",
+                    chordSpecs = listOf(
+                        InputChordSpecConfig(
+                            context = "gameplay",
+                            controls = listOf(
+                                InputControlConfig(InputControlConfig.DEVICE_KEY, code = "A"),
+                                InputControlConfig(InputControlConfig.DEVICE_KEY, code = "D"),
+                            ),
+                            primary = InputControlConfig(
+                                InputControlConfig.DEVICE_KEY,
+                                code = "D",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val merged = profile.applyTo(default)
+        val map = merged.toInputMap()
+        val combo = map.action(ActionId("combo"))!!
+        assertEquals(1, combo.chordSpecs.size)
+        val spec = combo.chordSpecs.single().binding.chordSpec
+        assertEquals(listOf(keyA, keyD), spec.controls)
+        assertEquals(keyD, spec.primary)
+
+        val diff = InputProfile.diff(default, merged)
+        assertEquals(listOf("combo"), diff.overrides.map { it.id })
+        assertEquals(merged, diff.applyTo(default))
+        assertEquals(profile.canonicalized().overrides, diff.canonicalized().overrides)
+    }
+
+    @Test
     fun `missing file loads the default map without creating files`() {
         val path = tempDir.resolve("input-profile.json")
         val store = InputSettingsStore(path)

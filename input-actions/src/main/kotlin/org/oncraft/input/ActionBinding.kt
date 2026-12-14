@@ -130,7 +130,7 @@ data class ScopedChordBinding(
     val binding: ChordBinding,
 )
 
-private fun validateBindingScale(scale: Float) {
+internal fun validateBindingScale(scale: Float) {
     if (!scale.isFinite() || scale == 0f) {
         inputFailure(
             InputErrorCode.INVALID_BINDING,

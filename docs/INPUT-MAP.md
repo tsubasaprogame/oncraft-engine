@@ -12,8 +12,8 @@ which controls feed which actions in which context.
 
 | Layer | Type | Responsibility |
 |---|---|---|
-| Runtime map | `InputMap` | Immutable actions, contexts, bindings and chords |
-| JSON document | `InputMapConfig` | Canonical `oncraft.input-map` v1 reader/writer |
+| Runtime map | `InputMap` | Immutable actions, contexts, bindings, chords and chord specs |
+| JSON document | `InputMapConfig` | Canonical `oncraft.input-map` v3 reader/writer |
 | User overrides | `InputProfile` | Sparse, versioned action replacements |
 | Defaults + overrides | `InputSettings` | Merged config and lazily built `InputMap` |
 | Persistence | `InputSettingsStore` | Atomic user-file load/save with safe fallback |
@@ -26,12 +26,12 @@ a separate file whose path is supplied by the caller, for example
 Jackson is used only for these documents (`oncraft.jackson-library` convention); the resolver remains
 pure Kotlin/JVM with no platform input dependency.
 
-## 2. Schema v2
+## 2. Schema v3
 
 ```json
 {
   "format": "oncraft.input-map",
-  "version": 2,
+  "version": 3,
   "contexts": [
     {"id": "gameplay", "priority": 100, "enabledByDefault": true},
     {"id": "menu", "priority": 200, "enabledByDefault": false}
@@ -49,10 +49,11 @@ pure Kotlin/JVM with no platform input dependency.
 }
 ```
 
-Version 1 documents remain readable: they are treated as v2 with `slot = PRIMARY` and
-`kind = ASSIGNABLE` for every binding. Written documents always carry the current version;
-`slot`/`kind` are omitted when they hold their defaults, so a metadata-free v2 document is
-byte-for-byte the v1 shape.
+Versions 1 and 2 documents remain readable. V1 documents are treated as v2 with
+`slot = PRIMARY` and `kind = ASSIGNABLE` for every binding. V2 documents are treated as v3 with
+an empty `chordSpecs` array per action. Written documents always carry the current version;
+`slot`/`kind` are omitted when they hold their defaults and `chordSpecs` is omitted when an action
+has no spec, so a plain v3 document without chords or specs is byte-for-byte the v1 shape.
 
 ### Contexts
 
@@ -127,9 +128,42 @@ extension that is emitted only when an action actually has a chord:
 ```
 
 A chord contains two different button controls and is canonicalized by `stableId`. Documents
-without chords (including `config/input-map.json`) are exactly the shared schema, so adapters that
-reject unknown fields work with them. An adapter that does not implement chords can reject documents
-that contain the optional field; document that limitation rather than silently dropping chords.
+without chords are exactly the shared schema, so adapters that reject unknown fields work with
+them. An adapter that does not implement chords can reject documents that contain the optional
+field; document that limitation rather than silently dropping chords.
+
+### Chord specs
+
+Version 3 adds an optional per-action `chordSpecs` array for N-ary combos with an optional primary
+trigger:
+
+```json
+{
+  "id": "grapple",
+  "bindings": [{"context": "gameplay", "device": "key", "code": "E"}],
+  "chordSpecs": [
+    {
+      "context": "gameplay",
+      "controls": [
+        {"device": "key", "code": "Shift"},
+        {"device": "key", "code": "Space"}
+      ],
+      "primary": {"device": "key", "code": "Space"},
+      "scale": 1.0,
+      "invert": false
+    }
+  ]
+}
+```
+
+`controls` is an ordered array of at least two distinct button controls (the same five devices as
+`bindings[].device`, axis controls rejected with `INVALID_CHORD`); `primary` is optional and must be
+one of `controls`; it selects which control produces the fresh press edge while the spec is held.
+Duplicate detection is unified with chords: the key is the sorted control set plus the primary, so a
+binary chord and an equal two-control spec without a primary collide with `DUPLICATE_BINDING`.
+Runtime semantics (suppression, primary edge) are described in
+[INPUT-ACTIONS.md §9](INPUT-ACTIONS.md). Like `chords`, `chordSpecs` is emitted only when an action
+actually has a spec.
 
 ### Canonical order and validation
 
@@ -138,7 +172,8 @@ that contain the optional field; document that limitation rather than silently d
 1. contexts by descending priority, then id;
 2. actions by id;
 3. bindings by control `stableId`, context, scale, dead zone, inversion;
-4. chords by both control `stableId`s, context, scale, inversion.
+4. chords by both control `stableId`s, context, scale, inversion;
+5. chord specs by sorted control `stableId`s, context, primary, scale, inversion.
 
 `InputMapJson.read` and `InputMapConfig.fromJson` reject unknown JSON fields. Validation fails with a
 stable `InputException` code for:
@@ -146,11 +181,13 @@ stable `InputException` code for:
 - wrong `format` (`INVALID_CONFIG`) or unsupported `version` (`UNSUPPORTED_VERSION`);
 - blank/duplicate contexts (`INVALID_CONTEXT`, `DUPLICATE_CONTEXT`);
 - blank/duplicate actions (`INVALID_ACTION`, `DUPLICATE_ACTION`);
-- bindings or chords in unknown contexts (`UNKNOWN_CONTEXT`);
-- duplicate exact binding/chord tuples (`DUPLICATE_BINDING`);
+- bindings, chords or chord specs in unknown contexts (`UNKNOWN_CONTEXT`);
+- duplicate exact binding/chord tuples or chord-spec keys (`DUPLICATE_BINDING`);
 - unsupported devices (`UNSUPPORTED_DEVICE`);
 - invalid controls, scale or dead zones (`INVALID_BINDING`);
-- invalid chords such as two identical or non-button controls (`INVALID_CHORD`);
+- invalid chords such as two identical or non-button controls, or invalid chord specs such as fewer
+  than two button controls, duplicate controls or a primary outside the control set
+  (`INVALID_CHORD`);
 - a profile merge that cannot resolve an override conflict (`CONFLICT`, with the `REJECT`
   strategy or two overridden actions involved);
 - a rebind or removal that targets a fixed binding (`FIXED_BINDING`).
@@ -231,8 +268,8 @@ duplicate an existing tuple. Unknown actions/contexts and missing old bindings f
 
 ## 5. User overrides and merge semantics
 
-A user profile is sparse. Each override replaces the complete binding/chord set of one action;
-actions not listed keep their defaults.
+A user profile is sparse. Each override replaces the complete binding/chord/chord-spec set of one
+action; actions not listed keep their defaults.
 
 ```json
 {
@@ -320,9 +357,10 @@ to a normal `REPLACE_EXISTING` move. Failed writes delete the temporary file and
 failure.
 
 Both documents carry an explicit `format` and `version`. Unknown versions fail with
-`UNSUPPORTED_VERSION`; there is no implicit migration beyond the documented v1→v2 read
-compatibility (v1 input maps are read with default `slot`/`kind` values). A future schema bump
-must add a migration and a new version rather than reinterpreting v1/v2 fields.
+`UNSUPPORTED_VERSION`; there is no implicit migration beyond the documented read compatibility
+(v1 input maps are read with default `slot`/`kind` values, v2 input maps with an empty
+`chordSpecs` array). A future schema bump must add a migration and a new version rather than
+reinterpreting earlier fields.
 
 ## 7. Determinism
 
@@ -376,8 +414,8 @@ rather than maintaining a second key table.
 - No per-device controller slots or player assignment yet; bindings are player-agnostic.
 - No context priority/enablement overrides in profiles.
 - No new actions in profiles; they only change existing actions.
-- Chords are an optional extension, not part of the shared v1 array schema; adapters that reject
-  unknown fields can reject chord-bearing documents.
+- Chords and chord specs are optional extensions, not part of the shared binding array schema;
+  adapters that reject unknown fields can reject documents that use them.
 - Not a GameSave section, replay format, render contract or network authority format.
 - No platform input libraries, JNI, Compose or renderer dependency is added to `:input-actions`.
 
@@ -389,6 +427,7 @@ rather than maintaining a second key table.
 ```
 
 Tests cover JSON round-trip and canonical ordering, byte-identical serialization, default-map
-validation, duplicate/unknown/invalid schema failures, chord extension round-trip, remap/add/remove
-and conflict behavior, immutable rebuilds, profile merge/diff/versioning, missing/corrupt files,
-atomic save/reload and an `InputActions` integration run across ticks.
+validation, duplicate/unknown/invalid schema failures, chord and chord-spec extension round-trips,
+v1/v2/v3 read compatibility, remap/add/remove and conflict behavior, immutable rebuilds, profile
+merge/diff/versioning, missing/corrupt files, atomic save/reload and an `InputActions` integration
+run across ticks.

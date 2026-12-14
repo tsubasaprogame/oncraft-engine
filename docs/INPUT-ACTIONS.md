@@ -19,9 +19,10 @@ context and tick model. Game-specific meaning lives in action names and in the c
 - Explicit contexts with priorities for gameplay, HUD, menu and modal input.
 - Axis dead zones with rescaling, inversion, scaling and stable multi-binding combination.
 - Tick-based input buffering for jump/attack windows.
-- Two-button chords as an optional binding source.
-- Static conflict detection for ambiguous buttons and overlapping chords, with automatic resolution
-  when user profiles rebind keys.
+- Two-button chords and N-ary chord specs (with an optional primary trigger) as optional binding
+  sources.
+- Static conflict detection for ambiguous buttons and overlapping chords/chord specs, with automatic
+  resolution when user profiles rebind keys.
 - Stable diagnostics for logs, tests and in-game debug overlays.
 
 ## 2. Module layout
@@ -35,6 +36,7 @@ input-actions/src/main/kotlin/org/oncraft/input/
   InputContext.kt      context id, priority, default enablement and optional frame predicate
   ContextSnapshot.kt   immutable enabled-context snapshot for push/pop
   ActionBinding.kt     ActionBinding, Chord, ChordBinding, scoped bindings, BindingSlot/BindingKind
+  ChordSpec.kt         ChordSpec, ChordSpecBinding, ScopedChordSpecBinding
   InputMap.kt          immutable map + builder + toBuilder + copy-on-write rebinding + findConflicts
   InputConflict.kt     InputConflict, InputConflictKind, ConflictResolution, ConflictResolver
   InputMapConfig.kt    versioned JSON DTOs, validation and InputMap.fromConfig/toConfig
@@ -48,6 +50,8 @@ input-actions/src/main/kotlin/org/oncraft/input/
   InputErrorCode.kt    stable failure codes and InputException
 input-actions/src/test/kotlin/org/oncraft/input/
   InputControlTest.kt
+  ChordSpecTest.kt
+  ChordSpecActionsTest.kt
   InputFrameTest.kt
   InputMapTest.kt
   InputMapConfigTest.kt
@@ -189,11 +193,11 @@ input.setContextEnabled("menu", true)
 Enabled contexts are visited by descending priority, then by id. Recommended priorities leave room
 for overlays: `GAMEPLAY = 0`, `HUD = 100`, `MENU = 1000`, `MODAL = 2000`.
 
-A context owns **every control referenced by its bindings and chords**, whether or not the bound
-action is currently active. Once a higher-priority context owns a control, lower contexts see that
-control as released (`0`). This prevents a menu confirm key from also firing a gameplay action, and
-prevents an analog stick from leaking from a modal into the game. Disabling the context removes the
-reservation.
+A context owns **every control referenced by its bindings, chords and chord specs**, whether or not
+the bound action is currently active. Once a higher-priority context owns a control, lower contexts
+see that control as released (`0`). This prevents a menu confirm key from also firing a gameplay
+action, and prevents an analog stick from leaking from a modal into the game. Disabling the context
+removes the reservation.
 
 Context switching clears action edge history on the next `update`:
 
@@ -274,8 +278,8 @@ supported but should not be mixed confusingly.
 
 Combination per action:
 
-- `isDown` is true when **any** visible button or active chord is down, or **any** visible axis has a
-  non-zero post-dead-zone value. This is button OR, not a sum.
+- `isDown` is true when **any** visible button or active chord/chord-spec is down, or **any** visible
+  axis has a non-zero post-dead-zone value. This is button OR, not a sum.
 - `value` is the contribution with the **largest absolute value**. Ties keep the first contribution
   in deterministic order: higher-priority context first, then binding registration order inside the
   map. A later binding never replaces an earlier contribution with equal magnitude.
@@ -340,7 +344,7 @@ remaining consumable updates and `bufferIfPressed` is the common one-call helper
 Buffers are tick-based and survive context switches; they are not wall-clock timeouts. Invalid tick
 counts (`<= 0`) and unknown actions are rejected.
 
-## 9. Chords
+## 9. Chords and chord specs
 
 ```kotlin
 InputMap.builder()
@@ -364,6 +368,43 @@ remaining individual binding can press. Chord controls are still owned by the co
 contexts never see them. A chord is inactive if a higher-priority context has consumed one of its
 controls.
 
+### N-ary chord specs
+
+`ChordSpec` generalizes the two-button chord to any number of controls and adds an optional
+`primary` trigger control:
+
+```kotlin
+val grapple = ChordSpec(listOf(shift, space), primary = space)
+val combo = ChordSpec.of(shift, ctrl, space)   // canonical order, no primary
+InputMap.builder()
+    .context("gameplay")
+    .addAction("grapple")
+    .addAction("combo")
+    .bindChordSpec("gameplay", "grapple", grapple)
+    .bindChordSpec("gameplay", "combo", combo)
+    .build()
+```
+
+The rules mirror chords: at least two **distinct button** controls are required (axis controls are
+rejected), `ChordSpec.of(...)` orders controls by `stableId` like `Chord.of`, and an active spec
+suppresses the individual bindings of **all** of its controls in its context for that tick.
+
+The `primary` control changes only the action's **press edge**, not its `isDown` window:
+
+- the spec is active (and the action `isDown`) while every control is held, exactly as without a
+  primary;
+- `wasPressed` is true only on the tick when the primary is **newly pressed** while every other
+  control is held — the normal completion edge is blocked while the spec is active;
+- completing the spec with a control other than the primary (for example holding the primary first
+  and pressing the rest afterwards) produces no fresh press edge.
+
+A spec without a primary behaves like a two-button chord: the edge follows the action's own
+down/up trajectory and fires on the completion tick.
+
+Duplicate detection is unified across both forms: the key is the sorted set of control `stableId`s
+plus the primary id, so a binary chord and an equal two-control spec without a primary collide with
+`DUPLICATE_BINDING`, while specs that differ only by their primary are distinct bindings.
+
 ## 10. Conflict detection and resolution
 
 `InputMap.findConflicts()` statically detects binding smells:
@@ -381,8 +422,10 @@ Two kinds exist:
   Pressing it fires all of them. Axis controls are deliberately exempt: one stick axis driving
   `move_forward` and `move_backward` with opposite inversion is a supported dual-rail pattern whose
   contributions the resolver combines by value.
-- `CHORD_OVERLAP` — two or more chords in one context use the same pair of controls, so pressing both
-  keys fires every bound action.
+- `CHORD_OVERLAP` — two or more chords or chord specs in one context use the same set of controls, so
+  holding them fires every bound action. Grouping is by the exact control set: a binary chord and an
+  equal two-control spec without a primary overlap, and two specs with different primaries on the same
+  set overlap as well.
 
 Findings are deterministic: contexts in `contexts()` order (descending priority, then id), within a
 context sorted by kind, then controls, then actions. `InputConflict.message` is a readable one-liner
@@ -496,8 +539,9 @@ Non-goals: replacing renderer/native input code, adding platform input libraries
 ```
 
 Tests cover button transitions across ticks, stale controls, dead-zone rescale/invert/clamp,
-multiple-binding combination and tie-breaks, duplicate action/binding/chord handling, context
-priority and consumption, context-switch edge clearing, context-stack push/pop and predicate-driven
-activation, buffer expiry/consume, chord suppression, conflict detection ordering and profile
-conflict resolution (replace/reject), binding slot/kind defaults, serialization and fixed-binding
-enforcement, immutability, diagnostics order and frame-sequence determinism.
+multiple-binding combination and tie-breaks, duplicate action/binding/chord/chord-spec handling,
+context priority and consumption, context-switch edge clearing, context-stack push/pop and
+predicate-driven activation, buffer expiry/consume, chord suppression, N-ary spec activation and
+primary-edge semantics, conflict detection ordering and profile conflict resolution (replace/reject),
+binding slot/kind defaults, serialization and fixed-binding enforcement, immutability, diagnostics
+order and frame-sequence determinism.

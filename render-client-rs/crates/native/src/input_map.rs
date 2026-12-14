@@ -1,4 +1,4 @@
-//! Configurable native input map: shared action/binding JSON (schema v1-v2)
+//! Configurable native input map: shared action/binding JSON (schema v1-v3)
 //! and keyboard bindings.
 //!
 //! ## Scope
@@ -12,7 +12,7 @@
 //! ```json
 //! {
 //!   "format": "oncraft.input-map",
-//!   "version": 2,
+//!   "version": 3,
 //!   "contexts": [{"id": "gameplay", "priority": 100, "enabledByDefault": true}],
 //!   "actions": [
 //!     {
@@ -54,11 +54,12 @@ use crate::input::RaceInput;
 /// Document format tag shared with the Kotlin input map.
 pub const FORMAT: &str = "oncraft.input-map";
 /// Current schema version written by the native client.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// Schema versions accepted by the native parser. The parser reads only the
 /// shared core (format, version, contexts, actions[].bindings); optional
-/// later metadata fields (`slot`, `kind`) are ignored by serde.
-pub const SUPPORTED_VERSIONS: &[u32] = &[1, 2];
+/// later metadata fields (`slot`, `kind`, `chords`, `chordSpecs`) are ignored
+/// by serde.
+pub const SUPPORTED_VERSIONS: &[u32] = &[1, 2, 3];
 /// Default map path, relative to the process working directory.
 pub const DEFAULT_PATH: &str = "config/input-map.json";
 
@@ -1456,7 +1457,7 @@ pub fn key_code_name(code: KeyCode) -> Option<&'static str> {
 /// Default map. Every entry goes through the validator at load time.
 const DEFAULT_MAP_JSON: &str = r#"{
   "format": "oncraft.input-map",
-  "version": 1,
+  "version": 3,
   "contexts": [
     {"id": "gameplay", "priority": 100, "enabledByDefault": true}
   ],
@@ -2051,7 +2052,7 @@ mod tests {
         let map = InputMap::embedded_default();
         let text = map.to_json_pretty();
         assert!(text.contains(r#""format": "oncraft.input-map""#));
-        assert!(text.contains(r#""version": 2"#));
+        assert!(text.contains(r#""version": 3"#));
         assert!(text.contains(r#""enabledByDefault": true"#));
         assert!(text.contains(r#""deadZone""#));
     }

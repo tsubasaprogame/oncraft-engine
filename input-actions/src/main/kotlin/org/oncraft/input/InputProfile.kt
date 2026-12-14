@@ -9,9 +9,9 @@ import com.fasterxml.jackson.module.kotlin.readValue
  * Versioned user overrides layered on top of a default [InputMapConfig].
  *
  * A profile is a sparse document: only actions the user explicitly changed are listed. An override
- * replaces the complete binding/chord set of one action; actions that are absent keep their default
- * bindings. Contexts always come from the default map, so a profile cannot silently change context
- * priorities or enablement.
+ * replaces the complete binding/chord/chord-spec set of one action; actions that are absent keep
+ * their default bindings. Contexts always come from the default map, so a profile cannot silently
+ * change context priorities or enablement.
  *
  * ```json
  * {
@@ -61,6 +61,9 @@ data class InputProfile @JsonCreator constructor(
             }
             for (chord in override.chords) {
                 contextIds += chord.context
+            }
+            for (spec in override.chordSpecs) {
+                contextIds += spec.context
             }
         }
         InputMapConfig(
@@ -127,6 +130,7 @@ data class InputProfile @JsonCreator constructor(
                 action.copy(
                     bindings = fixedBindings + overriddenBindings,
                     chords = override.chords,
+                    chordSpecs = override.chordSpecs,
                 )
             },
         ).canonicalized().validate()
@@ -177,9 +181,9 @@ data class InputProfile @JsonCreator constructor(
         }
 
     /**
-     * True when [action] still has at least one non-fixed binding or chord on the controls
-     * contested by [conflict] in the conflict's context. Fixed bindings are never droppable, so a
-     * conflict whose every contested binding is fixed cannot be auto-resolved.
+     * True when [action] still has at least one non-fixed binding, chord or chord spec on the
+     * controls contested by [conflict] in the conflict's context. Fixed bindings are never
+     * droppable, so a conflict whose every contested binding is fixed cannot be auto-resolved.
      */
     private fun hasDroppableBindings(config: InputMapConfig, actionId: String, conflict: InputConflict): Boolean {
         val action = config.actions.first { it.id == actionId }
@@ -193,7 +197,11 @@ data class InputProfile @JsonCreator constructor(
             chord.context == conflict.contextId &&
                 (chord.first.toControl().stableId in contested || chord.second.toControl().stableId in contested)
         }
-        return hasDroppableBinding || hasDroppableChord
+        val hasDroppableChordSpec = action.chordSpecs.any { spec ->
+            spec.context == conflict.contextId &&
+                spec.controls.any { it.toControl().stableId in contested }
+        }
+        return hasDroppableBinding || hasDroppableChord || hasDroppableChordSpec
     }
 
     /** Equality on the functional binding tuple; slot/kind are labels and are ignored. */
@@ -225,6 +233,10 @@ data class InputProfile @JsonCreator constructor(
                         chord.context == contextId &&
                             (chord.first.toControl().stableId in contested ||
                                 chord.second.toControl().stableId in contested)
+                    },
+                    chordSpecs = action.chordSpecs.filterNot { spec ->
+                        spec.context == contextId &&
+                            spec.controls.any { it.toControl().stableId in contested }
                     },
                 )
             }
@@ -267,8 +279,8 @@ data class InputProfile @JsonCreator constructor(
         /**
          * Builds the minimal profile that turns [defaultConfig] into [currentConfig].
          *
-         * Only action binding/chord changes are representable. Context priority/enablement changes
-         * are ignored by design because profiles do not own contexts.
+         * Only action binding/chord/chord-spec changes are representable. Context
+         * priority/enablement changes are ignored by design because profiles do not own contexts.
          */
         fun diff(defaultConfig: InputMapConfig, currentConfig: InputMapConfig): InputProfile {
             val base = defaultConfig.canonicalized().validate()
@@ -281,9 +293,12 @@ data class InputProfile @JsonCreator constructor(
                         id = baseAction.id,
                         bindings = emptyList(),
                         chords = emptyList(),
+                        chordSpecs = emptyList(),
                     )
 
-                    changed.bindings == baseAction.bindings && changed.chords == baseAction.chords -> null
+                    changed.bindings == baseAction.bindings &&
+                        changed.chords == baseAction.chords &&
+                        changed.chordSpecs == baseAction.chordSpecs -> null
                     else -> changed
                 }
             }

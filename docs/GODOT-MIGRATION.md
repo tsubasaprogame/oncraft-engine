@@ -191,7 +191,7 @@ versioned allowlist. Do not re-implement combat in Lua.
 
 ### 3.5 InputMap → `config/input-map.json`
 
-Schema v1 is documented in [INPUT-MAP.md](INPUT-MAP.md). A Godot action set converts
+The schema is documented in [INPUT-MAP.md](INPUT-MAP.md) (currently v3). A Godot action set converts
 almost mechanically.
 
 Godot:

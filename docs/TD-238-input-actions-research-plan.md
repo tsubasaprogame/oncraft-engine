@@ -128,6 +128,24 @@ v1-схема не менялась. Тесты: `InputContextStackTest`,
 meta+input+action); Bevy §18 (`clear_just_pressed` — явный API для
 «одна система реагирует»). **Лицензия:** clean-room; Bevy — можно код.
 
+**Статус: выполнено** (2026-12-14). Реализовано: `ChordSpec.kt`
+(`ChordSpec(controls, primary)` — ≥2 различных кнопочных контрола,
+опциональный primary; `ChordSpecBinding`/`ScopedChordSpecBinding`),
+builder `bindChordSpec`, unified-детекция дублей (ключ = sorted control
+set + primary), рантайм-матчинг в `InputActions.resolveContributions`
+с подавлением individual-привязок и **primary-edge** семантикой
+(`wasPressed` только при свежем нажатии primary на этом тике;
+завершение спек не-primary контролом не даёт edge). Schema: bump
+`oncraft.input-map` до **v3** (опциональное поле `chordSpecs`; v1/v2
+читаются, writer пишет v3); Rust-парсер (`input_map.rs`) принимает
+v1–v3. Отклонения от плана: вместо префиксного trie — прямой матчинг
+(спек мало, O(n·k) достаточно); вместо `modifiersFirst` — явный
+`primary`; бинарный `Chord` сохранён как частный случай с общей
+детекцией дублей. Тесты: `ChordSpecTest`, `ChordSpecActionsTest`,
+расширения `InputMapTest`/`InputMapConfigTest`/`InputMapConflictTest`/
+`InputSettingsStoreTest`. Документация: INPUT-ACTIONS.md §9,
+INPUT-MAP.md, INPUT-MAP-NATIVE.md.
+
 ### T4 (P2). Слоты и типы привязок — G4
 
 **Статус: выполнено** (2026-12-14). Реализовано: `BindingSlot`/`BindingKind`
@@ -209,7 +227,8 @@ mouse acceleration.
 1. Детерминизм: никаких wall clock / `kotlin.random` / hash-order в
    resolver-пути; все списки — canonical order (как в текущем модуле).
 2. Обратная совместимость JSON: v1 остаётся валидной; новые поля —
-   v2 или optional-расширения (как chords сейчас).
+   следующая версия схемы (v2 — слоты/типы, v3 — chord specs) или
+   optional-расширения (как chords сейчас).
 3. Каждая задача — отдельный PR; независимые изменения не смешивать
    (правило 4).
 4. UI-изменения (T7) — сначала HTML-макет, затем Compose/native.

@@ -88,6 +88,62 @@ class InputMapConflictTest {
     }
 
     @Test
+    fun `two chord specs with the same control set are overlapping`() {
+        val map = InputMap.builder()
+            .context("gameplay", priority = 100)
+            .addAction("fire")
+            .addAction("taunt")
+            .bindChordSpec("gameplay", "fire", ChordSpec.of(keyA, keyB))
+            .bindChordSpec("gameplay", "taunt", ChordSpec.of(keyB, keyA))
+            .build()
+
+        val conflicts = map.findConflicts()
+        assertEquals(1, conflicts.size)
+        val conflict = conflicts.single()
+        assertEquals(InputConflictKind.CHORD_OVERLAP, conflict.kind)
+        assertEquals("gameplay", conflict.contextId)
+        assertEquals(listOf(keyA, keyB), conflict.controls)
+        assertEquals(listOf(ActionId("fire"), ActionId("taunt")), conflict.actions)
+    }
+
+    @Test
+    fun `a binary chord and an equal two-control spec overlap`() {
+        val map = InputMap.builder()
+            .context("gameplay", priority = 100)
+            .addAction("fire")
+            .addAction("taunt")
+            .bindChord("gameplay", "fire", keyA, keyB)
+            .bindChordSpec("gameplay", "taunt", ChordSpec.of(keyA, keyB))
+            .build()
+
+        val conflicts = map.findConflicts()
+        assertEquals(1, conflicts.size)
+        assertEquals(InputConflictKind.CHORD_OVERLAP, conflicts.single().kind)
+        assertEquals(listOf(keyA, keyB), conflicts.single().controls)
+    }
+
+    @Test
+    fun `specs with different control sets or different primaries do not overlap`() {
+        val map = InputMap.builder()
+            .context("gameplay", priority = 100)
+            .addAction("fire")
+            .addAction("taunt")
+            .addAction("parry")
+            .bindChordSpec("gameplay", "fire", ChordSpec.of(keyA, keyB))
+            .bindChordSpec("gameplay", "taunt", ChordSpec.of(keyA, keyB, keyE))
+            .bindChordSpec("gameplay", "parry", ChordSpec(listOf(keyA, keyB), primary = keyB))
+            .build()
+
+        // Same set, different primary: the overlap is grouped by the control set, so fire and
+        // parry still conflict; taunt with a third control does not.
+        val conflicts = map.findConflicts()
+        assertEquals(1, conflicts.size)
+        val conflict = conflicts.single()
+        assertEquals(listOf(keyA, keyB), conflict.controls)
+        assertEquals(listOf(ActionId("fire"), ActionId("parry")), conflict.actions)
+    }
+
+    @Test
     fun `chord plus individual binding on one control is not a conflict`() {
         val map = InputMap.builder()
             .context("gameplay", priority = 100)
@@ -322,6 +378,85 @@ class InputMapConflictTest {
         assertEquals(listOf(keyS), map.action(ActionId("ui_accept"))!!.bindingsIn("gameplay").map { it.control })
         assertEquals(emptyList(), map.action(ActionId("move_backward"))!!.bindingsIn("gameplay"))
         assertEquals(emptyList(), map.findConflicts())
+    }
+
+    @Test
+    fun `applyTo drops a conflicting default chord spec when resolving`() {
+        val keyA = InputControl.Key("A")
+        val keyB = InputControl.Key("B")
+        val default = InputMap.builder()
+            .context("gameplay", priority = 100)
+            .addAction("fire")
+            .addAction("taunt")
+            .bindChordSpec("gameplay", "taunt", ChordSpec.of(keyA, keyB))
+            .build()
+            .toConfig()
+        val profile = InputProfile(
+            overrides = listOf(
+                InputActionConfig(
+                    id = "fire",
+                    chordSpecs = listOf(
+                        InputChordSpecConfig(
+                            context = "gameplay",
+                            controls = listOf(
+                                InputControlConfig(InputControlConfig.DEVICE_KEY, code = "A"),
+                                InputControlConfig(InputControlConfig.DEVICE_KEY, code = "B"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val merged = profile.applyTo(default)
+        val map = merged.toInputMap()
+
+        assertEquals(1, map.action(ActionId("fire"))!!.chordSpecs.size)
+        assertEquals(emptyList(), map.action(ActionId("taunt"))!!.chordSpecs)
+        assertEquals(emptyList(), map.findConflicts())
+    }
+
+    @Test
+    fun `applyTo rejects a spec conflict between two overridden actions`() {
+        val default = InputMap.builder()
+            .context("gameplay", priority = 100)
+            .addAction("fire")
+            .addAction("taunt")
+            .bindChordSpec("gameplay", "fire", ChordSpec.of(keyA, keyB))
+            .build()
+            .toConfig()
+        val profile = InputProfile(
+            overrides = listOf(
+                InputActionConfig(
+                    id = "fire",
+                    chordSpecs = listOf(
+                        InputChordSpecConfig(
+                            context = "gameplay",
+                            controls = listOf(
+                                InputControlConfig(InputControlConfig.DEVICE_KEY, code = "A"),
+                                InputControlConfig(InputControlConfig.DEVICE_KEY, code = "B"),
+                            ),
+                        ),
+                    ),
+                ),
+                InputActionConfig(
+                    id = "taunt",
+                    chordSpecs = listOf(
+                        InputChordSpecConfig(
+                            context = "gameplay",
+                            controls = listOf(
+                                InputControlConfig(InputControlConfig.DEVICE_KEY, code = "A"),
+                                InputControlConfig(InputControlConfig.DEVICE_KEY, code = "B"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        assertInputError(InputErrorCode.CONFLICT) {
+            profile.applyTo(default)
+        }
     }
 
     @Test
