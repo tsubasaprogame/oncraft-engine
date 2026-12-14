@@ -421,8 +421,13 @@ pub fn layout(atlas: &GlyphAtlas, text: &str, origin: [f32; 2], scale: f32) -> V
         if glyph.width > 0 && glyph.height > 0 {
             let baseline = origin[1] + (atlas.ascent + atlas.line_height * line) * scale;
             quads.push(TextQuad {
-                x: pen_x + glyph.xmin as f32 * scale,
-                y: baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * scale,
+                // Pixel snap: the glyph atlas is sampled with a linear filter,
+                // so a fractional destination puts every letter on a different
+                // subpixel phase. That reads as letters jumping in width and
+                // weight. Advancing the pen fractionally keeps spacing natural;
+                // each glyph still starts on the pixel grid.
+                x: (pen_x + glyph.xmin as f32 * scale).round(),
+                y: (baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * scale).round(),
                 width: f32::from(glyph.width) * scale,
                 height: f32::from(glyph.height) * scale,
                 u0: glyph.u0,
@@ -472,8 +477,10 @@ pub fn layout_at(
         if glyph.width > 0 && glyph.height > 0 {
             let baseline = origin[1] + (cut.ascent + cut.line_height * line) * scale;
             quads.push(TextQuad {
-                x: pen_x + glyph.xmin as f32 * scale,
-                y: baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * scale,
+                // See `layout`: glyph origins sit on whole pixels so a
+                // fractional pen does not make letters change weight.
+                x: (pen_x + glyph.xmin as f32 * scale).round(),
+                y: (baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * scale).round(),
                 width: f32::from(glyph.width) * scale,
                 height: f32::from(glyph.height) * scale,
                 u0: glyph.u0,

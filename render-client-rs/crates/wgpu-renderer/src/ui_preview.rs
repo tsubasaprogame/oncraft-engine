@@ -150,7 +150,21 @@ fn raster(
 
     for y in min_y..max_y {
         for x in min_x..max_x {
-            let sample = [x as f32 + 0.5, y as f32 + 0.5];
+            // Solids are supersampled for geometric anti-aliasing. Glyph
+            // quads are sampled once per *output* pixel at its centre, which
+            // is what the GPU sampler does at 1x: with pixel-snapped origins
+            // that reads the glyph bitmap 1:1 instead of smearing every
+            // letter across neighbouring texels.
+            let sample = if coverage.is_some() {
+                let step = f32::from(SUPERSAMPLE as u16);
+                let center = step * 0.5;
+                [
+                    (x as f32 / step).floor() * step + center,
+                    (y as f32 / step).floor() * step + center,
+                ]
+            } else {
+                [x as f32 + 0.5, y as f32 + 0.5]
+            };
             let w0 = edge(points[1], points[2], sample) / area;
             let w1 = edge(points[2], points[0], sample) / area;
             let w2 = 1.0 - w0 - w1;
