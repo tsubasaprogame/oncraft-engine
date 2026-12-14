@@ -10,14 +10,16 @@ import kotlin.math.abs
  * frame sequence always produces the same [ActionState]s and diagnostics.
  *
  * Resolution order:
- * 1. Enabled contexts are visited by descending priority, then id.
+ * 1. Active contexts are visited by descending priority, then id. A context is active when it is
+ *    explicitly enabled or, while disabled, its [InputContext.predicate] holds on the current frame
+ *    (see [pushContexts]/[popContexts] for saving and restoring the explicit set).
  * 2. A context owns every control referenced by its bindings and chords. A control owned by a
  *    higher-priority context is invisible (`up` / zero) to lower contexts.
  * 3. An active chord suppresses individual bindings of both its controls inside its context.
  * 4. Contributions are combined per action: any active button/chord sets `isDown`; the contribution
  *    with the largest absolute value sets `value`; ties keep the first contribution in map order.
  *
- * Changing the enabled-context set clears action edge history on the next [update] (see
+ * Changing the active-context set clears action edge history on the next [update] (see
  * `docs/INPUT-ACTIONS.md`): held controls in the newly active context report a fresh press, actions
  * that are no longer visible report neutral, and no action can stay stuck down.
  *
@@ -43,7 +45,11 @@ class InputActions(
     /** Number of completed [update] calls. Starts at 0. */
     val tick: Long get() = currentTick
 
-    /** Enabled contexts, highest priority first, then id. */
+    /**
+     * Explicitly enabled contexts, highest priority first, then id. Contexts activated only by an
+     * [InputContext.predicate] on the current frame are not listed here; [update] resolves against
+     * the predicate-augmented active set.
+     */
     val activeContexts: List<InputContext>
         get() = map.contexts().filter { enabledContexts[it.id] == true }
 
@@ -57,7 +63,7 @@ class InputActions(
         currentTick += 1
         decrementBuffers()
 
-        val active = activeContexts
+        val active = effectiveActiveContexts(frame)
         val signature = active.map { it.id }
         if (signature != lastActiveSignature) {
             // A context switch must not leave old down/edge state behind. Treat every action as
@@ -189,6 +195,36 @@ class InputActions(
         return enabledContexts[id] == true
     }
 
+    /**
+     * Captures the enabled state of every context into an immutable [ContextSnapshot].
+     *
+     * Use this before opening a nested UI state and [popContexts] when closing it, so the context
+     * set is restored exactly instead of having to replay individual enable/disable calls. The
+     * snapshot is independent of later [setContextEnabled] calls and of predicate-driven
+     * activation, which is derived from frames rather than persisted.
+     */
+    fun pushContexts(): ContextSnapshot = ContextSnapshot.of(LinkedHashMap(enabledContexts))
+
+    /**
+     * Restores the enabled state captured by [pushContexts].
+     *
+     * Contexts covered by the snapshot are set back to their captured values; the change is applied
+     * on the next [update], which also clears action edge history so no previously held action stays
+     * logically down. Predicate-driven activation is unaffected. The receiver is never left
+     * partially modified: an unknown context id in the snapshot fails before any mutation.
+     */
+    fun popContexts(snapshot: ContextSnapshot) {
+        val entries = snapshot.enabledEntries()
+        for (id in entries.keys) {
+            if (!enabledContexts.containsKey(id)) {
+                inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$id' in context snapshot")
+            }
+        }
+        for ((id, enabled) in entries) {
+            enabledContexts[id] = enabled
+        }
+    }
+
     /** Stable snapshot for logs and tests. */
     fun diagnostics(): InputDiagnostics {
         val contextDiagnostics = map.contexts().map { context ->
@@ -235,6 +271,25 @@ class InputActions(
         if (!map.hasAction(action)) {
             inputFailure(InputErrorCode.UNKNOWN_ACTION, "Unknown action '$action'")
         }
+    }
+
+    /**
+     * Contexts active for this frame: every explicitly enabled context plus every context whose
+     * [InputContext.predicate] holds on [frame] while it is not explicitly enabled. Explicit
+     * enablement takes precedence, so a predicate is only consulted for contexts that are currently
+     * disabled. The result follows the canonical context order (descending priority, then id), so it
+     * is deterministic and never depends on registration order.
+     */
+    private fun effectiveActiveContexts(frame: InputFrame): List<InputContext> {
+        val result = ArrayList<InputContext>(map.contexts().size)
+        for (context in map.contexts()) {
+            val enabled = enabledContexts[context.id] == true
+            val predicateActive = !enabled && context.predicate?.invoke(frame) == true
+            if (enabled || predicateActive) {
+                result += context
+            }
+        }
+        return immutableList(result)
     }
 
     private fun decrementBuffers() {

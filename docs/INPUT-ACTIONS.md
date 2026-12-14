@@ -32,7 +32,8 @@ input-actions/src/main/kotlin/org/oncraft/input/
   InputControl.kt      Key, MouseButton, GamepadButton, GamepadAxis, GamepadStick
   InputSignal.kt       one button/axis sample
   InputFrame.kt        immutable, ordered per-tick snapshot
-  InputContext.kt      context id, priority and default enablement
+  InputContext.kt      context id, priority, default enablement and optional frame predicate
+  ContextSnapshot.kt   immutable enabled-context snapshot for push/pop
   ActionBinding.kt     ActionBinding, Chord, ChordBinding, scoped bindings, BindingSlot/BindingKind
   InputMap.kt          immutable map + builder + toBuilder + copy-on-write rebinding + findConflicts
   InputConflict.kt     InputConflict, InputConflictKind, ConflictResolution, ConflictResolver
@@ -52,6 +53,8 @@ input-actions/src/test/kotlin/org/oncraft/input/
   InputMapConfigTest.kt
   InputMapConflictTest.kt
   InputBindingSlotsTest.kt
+  InputContextStackTest.kt
+  InputContextPredicateTest.kt
   InputMapRemapTest.kt
   InputMapIntegrationTest.kt
   InputSettingsStoreTest.kt
@@ -202,6 +205,52 @@ Context switching clears action edge history on the next `update`:
 
 Multiple enabled contexts may map the same action; contributions from visible bindings combine with
 the same rule as multiple bindings on one action.
+
+### Context stack
+
+Nested UI states (menu over gameplay, a modal over a menu) are easier to save and restore than to
+replay as individual `enableContext`/`disableContext` calls. `pushContexts()` captures the enabled
+state of every context into an immutable `ContextSnapshot`; `popContexts(snapshot)` restores it:
+
+```kotlin
+val snapshot = input.pushContexts()   // before opening the settings menu
+input.enableContext("menu")
+// ... user interacts ...
+input.popContexts(snapshot)           // on close, the previous set is back
+```
+
+Snapshots are value objects created only by `InputActions`, compare by content and are safe to hold
+across ticks; several can be nested and popped in reverse order. A pop changes the enabled set on the
+next `update`, which clears action edge history exactly like `setContextEnabled`. Predicate-driven
+activation is **not** captured — a snapshot records persistent enabled state only, never contexts
+that a frame predicate would activate.
+
+### Predicate-driven activation
+
+A context may carry an optional `predicate: (InputFrame) -> Boolean`. On every `update`, a context is
+also treated as active when it is **not** explicitly enabled and its predicate holds on the current
+frame. Explicit enablement always takes precedence, so a predicate is only consulted for contexts
+that are currently disabled:
+
+```kotlin
+val map = InputMap.builder()
+    .context("gameplay")
+    .context(
+        "radar",
+        priority = InputContext.HUD_PRIORITY,
+        enabledByDefault = false,
+        predicate = { frame -> frame.isDown(toggleKey) },  // RADAR-style overlay
+    )
+    .addAction("scan")
+    .bind("radar", "scan", InputControl.Key("F"))
+    .build()
+```
+
+This is the "priority condition" pattern: a context that listens only while a condition holds,
+without a full mode switch. Predicates are pure functions of the frame and must be deterministic and
+side-effect free; they are runtime metadata and are never serialized to JSON (the `oncraft.input-map`
+schema is unchanged). They do not affect conflict detection, determinism guarantees or the
+`activeContexts` property, which lists explicitly enabled contexts only.
 
 ## 6. Binding resolution
 
@@ -448,7 +497,7 @@ Non-goals: replacing renderer/native input code, adding platform input libraries
 
 Tests cover button transitions across ticks, stale controls, dead-zone rescale/invert/clamp,
 multiple-binding combination and tie-breaks, duplicate action/binding/chord handling, context
-priority and consumption, context-switch edge clearing, buffer expiry/consume, chord suppression,
-conflict detection ordering and profile conflict resolution (replace/reject), binding slot/kind
-defaults, serialization and fixed-binding enforcement, immutability, diagnostics order and
-frame-sequence determinism.
+priority and consumption, context-switch edge clearing, context-stack push/pop and predicate-driven
+activation, buffer expiry/consume, chord suppression, conflict detection ordering and profile
+conflict resolution (replace/reject), binding slot/kind defaults, serialization and fixed-binding
+enforcement, immutability, diagnostics order and frame-sequence determinism.

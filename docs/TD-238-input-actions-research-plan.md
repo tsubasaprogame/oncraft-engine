@@ -1,7 +1,7 @@
 # TD-238: План развития `:input-actions` и `oncraft.ui-document` по итогам исследования
 
 Дата: 2026-12-14. Источник данных: [GITHUB-RESEARCH-UI-INPUT.md](GITHUB-RESEARCH-UI-INPUT.md)
-(19 проектов, этапы 1–4). Статус: в работе; T1 и T4 выполнены.
+(19 проектов, этапы 1–4). Статус: в работе; T1, T4 и T2 выполнены.
 
 ## 1. Назначение
 
@@ -87,6 +87,14 @@ AMBIGUOUS_CONTROL (dual-rail stick в дефолтной карте легале
 `InputMapConflictTest`. Документация: INPUT-ACTIONS.md §10, INPUT-MAP.md.
 
 ### T2 (P2). Стек состояний контекстов + предикаты — G2
+
+**Статус: выполнено** (2026-12-14). Реализовано: `ContextSnapshot` +
+`InputActions.pushContexts()`/`popContexts(snapshot)` (снимок явного
+состава включённых контекстов, вкладываемый); `InputContext.predicate:
+(InputFrame) -> Boolean` — runtime-активация выключенного контекста по
+условию на кадре, явное включение приоритетнее. Предикат не сериализуется,
+v1-схема не менялась. Тесты: `InputContextStackTest`,
+`InputContextPredicateTest`. Документация: INPUT-ACTIONS.md §5, INPUT-MAP.md.
 
 **Сейчас:** контексты включаются/выключаются императивно; вложенные
 состояния (меню поверх gameplay поверх HUD) требуют ручного порядка.

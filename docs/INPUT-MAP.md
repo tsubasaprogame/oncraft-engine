@@ -64,6 +64,11 @@ byte-for-byte the v1 shape.
 
 Profiles cannot change context priority or enablement. Contexts always come from the default map.
 
+Contexts may carry an optional runtime `predicate: (InputFrame) -> Boolean` that activates a
+disabled context when the condition holds on the current frame. Predicates are runtime metadata
+only — they are never serialized to JSON, so the `oncraft.input-map` schema is unchanged and no
+version bump is needed for them. See [INPUT-ACTIONS.md](INPUT-ACTIONS.md) for the activation rules.
+
 ### Actions and bindings
 
 | Field | Meaning |

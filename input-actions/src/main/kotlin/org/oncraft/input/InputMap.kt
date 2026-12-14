@@ -326,7 +326,7 @@ class InputMap private constructor(
     fun toBuilder(): Builder {
         val builder = Builder()
         for (context in contextList) {
-            builder.context(context.id, context.priority, context.enabledByDefault)
+            builder.context(context.id, context.priority, context.enabledByDefault, context.predicate)
         }
         for (action in actionList) {
             builder.addAction(action.id)
@@ -448,13 +448,19 @@ class InputMap private constructor(
         private val contexts = LinkedHashMap<String, InputContext>()
         private val actions = LinkedHashMap<ActionId, MutableAction>()
 
-        /** Adds a context. A repeated id is rejected with [InputErrorCode.DUPLICATE_CONTEXT]. */
+        /**
+         * Adds a context. A repeated id is rejected with [InputErrorCode.DUPLICATE_CONTEXT].
+         *
+         * [predicate] is an optional runtime activation rule evaluated on every update; see
+         * [InputContext.predicate]. It is not part of the JSON schema.
+         */
         fun context(
             id: String,
             priority: Int = InputContext.GAMEPLAY_PRIORITY,
             enabledByDefault: Boolean = true,
+            predicate: ((InputFrame) -> Boolean)? = null,
         ): Builder {
-            val context = InputContext(id, priority, enabledByDefault)
+            val context = InputContext(id, priority, enabledByDefault, predicate)
             if (contexts.containsKey(context.id)) {
                 inputFailure(
                     InputErrorCode.DUPLICATE_CONTEXT,
