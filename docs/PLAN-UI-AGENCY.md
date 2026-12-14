@@ -1,6 +1,6 @@
 # План: агентское управление UI, наблюдение и director-эффекты
 
-Дата: 2026-12-14. Статус: **A0–A5 выполнены**; следующий этап — A6.
+Дата: 2026-12-14. Статус: **A0–A6 выполнены**; A7 припаркован, следующий этап — A8.
 Целевой клиент этого фронта — Rust `oncraft-native` (PC-приоритет); Compose `ui-desktop` и
 `ui-web` не трогаем до отдельного решения. Текущий контракт локального управления —
 [UI-CONTROL.md](UI-CONTROL.md).
@@ -167,7 +167,7 @@ director отклоняются, мир не меняется. Применяе�
 demo smoke + CLI-валидация флагов. `:net-protocol:test` — 44, `:net-mode:test` — 55,
 `:net-render-demo:test` — 47, падений нет. Живое окно не запускалось (§5).
 
-### A6. Наблюдение в thin client — `[ ]`
+### A6. Наблюдение в thin client — `[x]` 2026-12-14
 
 - Read-only op `overlay` в `ui_control`: полный текущий `oncraft.ui-document` кадр
   (экраны, окна, действия, rect) без права менять;
@@ -180,6 +180,14 @@ demo smoke + CLI-валидация флагов. `:net-protocol:test` — 44, `
 
 **Проверки:** `cargo test -p oncraft-native --lib`, `cargo clippy -p oncraft-native
 --all-targets --no-deps -- -D warnings`, `cargo fmt --check`.
+
+**Итог:** коммит `9ecc82d9`. `OverlaySnapshot { frame, screen, document, actions }` +
+`UiDocument::snapshot()` с подстановкой `{{key}}` тем же `bind`, что у кадра, и тем же
+`MAX_DEPTH`; `resolve_action()` — чистая функция (id и screen сверяются с текущим кадром,
+чужой экран → `stale_action`); `ClientState.document_version`; `ui_document_data()` общий
+для `ui_frame` и `overlay`, поэтому текст снапшота не расходится с нарисованным.
+`cargo test -p oncraft-native --lib` — 265, падений нет; fmt/clippy чистые. Окно не
+запускалось (§5).
 
 ### A7. Compose/web parity — `[ ]` (припарковано)
 
@@ -259,7 +267,7 @@ A7 — отдельным решением, после A6
 > коммитом, commit, push, engine-sync при движковых модулях. Затем создай one-off
 > автоматизацию на +2 минуты (`at: "in 2 minutes"`) с этим же шаблоном для A<n+1>
 > в сессию `ses_db4ceaa5fffe0Fbrsuobfx7ug5`. Если A8 закрыт — удали
-> `aut_27352e175001Yn775rYnSPnA7s` и звено, доложи итог. Не спрашивай подтверждений,
+> `aut_273553608001J03RDVcJGcXvAy` и звено, доложи итог. Не спрашивай подтверждений,
 > не запускай окно/GPU на хосте.
 
 Идентификаторы: звено создаётся на каждом этапе заново (одноразовое). Страховка —

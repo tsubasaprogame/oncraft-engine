@@ -37,6 +37,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::ui::UiScreenSnapshot;
+
 /// Wire protocol version reported by `auth` and `ping`.
 pub const PROTOCOL_VERSION: u32 = 1;
 /// Default loopback port; distinct from the render bridge (`4747`).
@@ -183,6 +185,19 @@ pub struct ControlListing {
     pub actions: Vec<ControlAction>,
 }
 
+/// Read-only overlay frame returned by `overlay`.
+///
+/// It pairs the rendered hit regions with the semantic document screen they came from, so an
+/// agent can read the frame (screens, windows, rows, substituted text) and still address an
+/// action by its stable `id` plus `screen` instead of a frame-local index.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlaySnapshot {
+    pub frame: u64,
+    pub screen: String,
+    pub document: UiScreenSnapshot,
+    pub actions: Vec<ControlAction>,
+}
+
 /// Read-only client state returned by `state`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClientState {
@@ -193,6 +208,8 @@ pub struct ClientState {
     pub selection: Option<String>,
     pub ready: bool,
     pub actions: usize,
+    /// `oncraft.ui-document` schema version of the active document.
+    pub document_version: u32,
 }
 
 /// Optional stale-action guard supplied with `invoke`.
@@ -210,11 +227,17 @@ pub enum ControlRequest {
     List {
         reply: Sender<Result<ControlListing, ControlError>>,
     },
+    Overlay {
+        reply: Sender<Result<OverlaySnapshot, ControlError>>,
+    },
     State {
         reply: Sender<Result<ClientState, ControlError>>,
     },
     Invoke {
-        index: usize,
+        /// Frame-local index from `list`/`overlay`, if the caller pinned one.
+        index: Option<usize>,
+        /// Current screen the caller saw; a mismatch is a stale action.
+        screen: Option<String>,
         expected: ActionExpectation,
         reply: Sender<Result<(), ControlError>>,
     },
@@ -412,6 +435,26 @@ fn serve_connection(
                     };
                 let _ = write_json(&mut writer, &response);
             }
+            "overlay" => {
+                let response =
+                    match round_trip(requests, wake, |reply| ControlRequest::Overlay { reply }) {
+                        Ok(overlay) => json!({
+                            "id": id,
+                            "ok": true,
+                            "frame": overlay.frame,
+                            "screen": overlay.screen,
+                            "document": overlay.document,
+                            "actions": overlay
+                                .actions
+                                .iter()
+                                .enumerate()
+                                .map(|(index, action)| action_json(index, action))
+                                .collect::<Vec<_>>(),
+                        }),
+                        Err(error) => denial(id, error),
+                    };
+                let _ = write_json(&mut writer, &response);
+            }
             "state" => {
                 let response =
                     match round_trip(requests, wake, |reply| ControlRequest::State { reply }) {
@@ -426,6 +469,7 @@ fn serve_connection(
                                 "selection": state.selection,
                                 "ready": state.ready,
                                 "actions": state.actions,
+                                "document_version": state.document_version,
                             },
                         }),
                         Err(error) => denial(id, error),
@@ -437,13 +481,26 @@ fn serve_connection(
                     let _ = write_json(&mut writer, &denial(id, ControlError::BadRequest));
                     continue;
                 };
-                let Some(index) = action
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .and_then(|index| usize::try_from(index).ok())
-                else {
-                    let _ = write_json(&mut writer, &denial(id, ControlError::BadRequest));
-                    continue;
+                let index = match action.get("index") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => {
+                        match value.as_u64().and_then(|index| usize::try_from(index).ok()) {
+                            Some(index) => Some(index),
+                            None => {
+                                let _ =
+                                    write_json(&mut writer, &denial(id, ControlError::BadRequest));
+                                continue;
+                            }
+                        }
+                    }
+                };
+                let screen = match action.get("screen") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(screen)) if !screen.is_empty() => Some(screen.clone()),
+                    Some(_) => {
+                        let _ = write_json(&mut writer, &denial(id, ControlError::BadRequest));
+                        continue;
+                    }
                 };
                 let expected = match expectation(action) {
                     Ok(expected) => expected,
@@ -452,8 +509,14 @@ fn serve_connection(
                         continue;
                     }
                 };
+                if index.is_none() && expected.id.is_none() {
+                    // An invoke must name the action: an index or a stable id, never neither.
+                    let _ = write_json(&mut writer, &denial(id, ControlError::BadRequest));
+                    continue;
+                }
                 let response = match round_trip(requests, wake, |reply| ControlRequest::Invoke {
                     index,
+                    screen,
                     expected,
                     reply,
                 }) {
@@ -524,6 +587,49 @@ fn expectation(action: &serde_json::Map<String, Value>) -> Result<ActionExpectat
         Some(_) => return Err(ControlError::BadRequest),
     };
     Ok(ActionExpectation { id, payload })
+}
+
+/// Resolve the action an `invoke` addresses against the current frame.
+///
+/// An index is frame-local; an `id` plus `screen` is stable across frames and is the preferred
+/// selector for agents. A screen mismatch means the caller saw another frame, so it is a
+/// [`ControlError::StaleAction`] even when the id happens to exist again.
+pub fn resolve_action(
+    actions: &[ControlAction],
+    index: Option<usize>,
+    expected: &ActionExpectation,
+    screen: Option<&str>,
+    current_screen: &str,
+) -> Result<ControlAction, ControlError> {
+    if screen.is_some_and(|screen| screen != current_screen) {
+        return Err(ControlError::StaleAction);
+    }
+    let action = match index {
+        Some(index) => actions.get(index).ok_or(ControlError::StaleAction)?,
+        None => {
+            let Some(id) = expected.id.as_deref() else {
+                return Err(ControlError::StaleAction);
+            };
+            actions
+                .iter()
+                .find(|action| action.id == id)
+                .ok_or(ControlError::StaleAction)?
+        }
+    };
+    if let Some(id) = &expected.id {
+        if &action.id != id {
+            return Err(ControlError::StaleAction);
+        }
+    }
+    match &expected.payload {
+        None => {}
+        Some(None) if action.payload.is_some() => return Err(ControlError::StaleAction),
+        Some(Some(payload)) if action.payload.as_deref() != Some(payload.as_str()) => {
+            return Err(ControlError::StaleAction);
+        }
+        _ => {}
+    }
+    Ok(action.clone())
 }
 
 fn round_trip<T>(
@@ -666,6 +772,7 @@ pub type ControlReceiver = Receiver<ControlRequest>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::{UiActionSnapshot, UiWidgetSnapshot, UiWindowSnapshot};
     use std::io::BufReader;
     use std::sync::mpsc::sync_channel;
 
@@ -795,13 +902,15 @@ mod tests {
 
             let ControlRequest::Invoke {
                 index,
+                screen,
                 expected,
                 reply,
             } = requests.recv().unwrap()
             else {
                 panic!("expected invoke");
             };
-            assert_eq!(0, index);
+            assert_eq!(Some(0), index);
+            assert_eq!(None, screen);
             assert_eq!(Some("nudge".to_string()), expected.id);
             assert_eq!(Some(Some("x".to_string())), expected.payload);
             reply.send(Ok(())).unwrap();
@@ -867,6 +976,228 @@ mod tests {
             bad.get("error").and_then(Value::as_str)
         );
         responder.join().unwrap();
+    }
+
+    #[test]
+    fn resolve_action_prefers_id_and_rejects_stale_screens() {
+        let actions = vec![action("nudge", Some("x")), action("close-selection", None)];
+        assert_eq!(
+            Ok(actions[1].clone()),
+            resolve_action(
+                &actions,
+                Some(1),
+                &ActionExpectation::default(),
+                None,
+                "selection"
+            )
+        );
+
+        let by_id = ActionExpectation {
+            id: Some("nudge".to_string()),
+            payload: Some(Some("x".to_string())),
+        };
+        assert_eq!(
+            Ok(actions[0].clone()),
+            resolve_action(&actions, None, &by_id, Some("selection"), "selection")
+        );
+
+        assert_eq!(
+            Err(ControlError::StaleAction),
+            resolve_action(
+                &actions,
+                Some(0),
+                &ActionExpectation::default(),
+                Some("other"),
+                "selection"
+            )
+        );
+        assert_eq!(
+            Err(ControlError::StaleAction),
+            resolve_action(
+                &actions,
+                Some(9),
+                &ActionExpectation::default(),
+                None,
+                "selection"
+            )
+        );
+
+        let missing = ActionExpectation {
+            id: Some("missing".to_string()),
+            payload: None,
+        };
+        assert_eq!(
+            Err(ControlError::StaleAction),
+            resolve_action(&actions, None, &missing, None, "selection")
+        );
+
+        let wrong_payload = ActionExpectation {
+            id: Some("nudge".to_string()),
+            payload: Some(Some("y".to_string())),
+        };
+        assert_eq!(
+            Err(ControlError::StaleAction),
+            resolve_action(&actions, Some(0), &wrong_payload, None, "selection")
+        );
+        assert_eq!(
+            Err(ControlError::StaleAction),
+            resolve_action(
+                &actions,
+                None,
+                &ActionExpectation::default(),
+                None,
+                "selection"
+            )
+        );
+    }
+
+    #[test]
+    fn overlay_is_read_only_and_invoke_resolves_by_id_and_screen() {
+        let (sender, requests) = sync_channel(MAX_PENDING_REQUESTS);
+        let server = UiControlServer::spawn(options(), sender, no_wake()).unwrap();
+        let responder = thread::spawn(move || {
+            let ControlRequest::Overlay { reply } = requests.recv().unwrap() else {
+                panic!("expected overlay");
+            };
+            reply
+                .send(Ok(OverlaySnapshot {
+                    frame: 11,
+                    screen: "selection".to_string(),
+                    document: snapshot("selection"),
+                    actions: vec![action("nudge", Some("x"))],
+                }))
+                .unwrap();
+
+            let ControlRequest::Invoke {
+                index,
+                screen,
+                expected,
+                reply,
+            } = requests.recv().unwrap()
+            else {
+                panic!("expected invoke");
+            };
+            assert_eq!(None, index);
+            assert_eq!(Some("selection".to_string()), screen);
+            assert_eq!(Some("nudge".to_string()), expected.id);
+            reply.send(Ok(())).unwrap();
+
+            let ControlRequest::State { reply } = requests.recv().unwrap() else {
+                panic!("expected state");
+            };
+            reply
+                .send(Ok(ClientState {
+                    connected: true,
+                    frames: 11,
+                    screen: "selection".to_string(),
+                    external_ui: true,
+                    selection: None,
+                    ready: true,
+                    actions: 1,
+                    document_version: 2,
+                }))
+                .unwrap();
+        });
+
+        let (mut reader, mut writer) = connect(&server);
+        send(&mut writer, json!({"op": "auth", "token": options().token}));
+        receive(&mut reader);
+
+        send(&mut writer, json!({"id": 1, "op": "overlay"}));
+        let overlay = receive(&mut reader);
+        assert_eq!(Some(11), overlay.get("frame").and_then(Value::as_u64));
+        assert_eq!(
+            Some("selection"),
+            overlay.get("screen").and_then(Value::as_str)
+        );
+        assert_eq!(Some(2), overlay["document"]["version"].as_u64());
+        assert_eq!(
+            Some("selection"),
+            overlay["document"]["screens"][0].as_str()
+        );
+        assert_eq!(
+            Some("Nudge"),
+            overlay["document"]["windows"][0]["rows"][0]["text"].as_str()
+        );
+        assert_eq!(Some("nudge"), overlay["actions"][0]["id"].as_str());
+
+        send(
+            &mut writer,
+            json!({"id": 2, "op": "invoke", "action": {"id": "nudge", "screen": "selection"}}),
+        );
+        let applied = receive(&mut reader);
+        assert_eq!(Some(true), applied.get("applied").and_then(Value::as_bool));
+
+        send(&mut writer, json!({"id": 3, "op": "state"}));
+        let state = receive(&mut reader);
+        assert_eq!(Some(2), state["state"]["document_version"].as_u64());
+        responder.join().unwrap();
+    }
+
+    #[test]
+    fn invoke_requires_an_index_or_an_id() {
+        let (sender, requests) = sync_channel(MAX_PENDING_REQUESTS);
+        let server = UiControlServer::spawn(options(), sender, no_wake()).unwrap();
+        let (mut reader, mut writer) = connect(&server);
+        send(&mut writer, json!({"op": "auth", "token": options().token}));
+        receive(&mut reader);
+
+        send(
+            &mut writer,
+            json!({"id": 1, "op": "invoke", "action": {"payload": "x"}}),
+        );
+        let bad = receive(&mut reader);
+        assert_eq!(
+            Some("bad_request"),
+            bad.get("error").and_then(Value::as_str)
+        );
+
+        send(
+            &mut writer,
+            json!({"id": 2, "op": "invoke", "action": {"screen": 7}}),
+        );
+        let bad = receive(&mut reader);
+        assert_eq!(
+            Some("bad_request"),
+            bad.get("error").and_then(Value::as_str)
+        );
+
+        // Neither request reached the queue, so the receiver is still empty.
+        assert!(requests.try_recv().is_err());
+    }
+
+    fn action(id: &str, payload: Option<&str>) -> ControlAction {
+        ControlAction {
+            id: id.to_string(),
+            payload: payload.map(str::to_string),
+            rect: [1.0, 2.0, 3.0, 4.0],
+            source: ActionSource::Document,
+        }
+    }
+
+    fn snapshot(screen: &str) -> UiScreenSnapshot {
+        UiScreenSnapshot {
+            format: crate::ui::FORMAT.to_string(),
+            version: crate::ui::VERSION,
+            screen: screen.to_string(),
+            screens: vec![screen.to_string()],
+            windows: vec![UiWindowSnapshot {
+                id: "panel".to_string(),
+                title: "Panel".to_string(),
+                anchor: "top-right",
+                width: 340.0,
+                offset: [0.0, 0.0],
+                rows: vec![UiWidgetSnapshot {
+                    kind: "button",
+                    text: Some("Nudge".to_string()),
+                    action: Some(UiActionSnapshot {
+                        id: "nudge".to_string(),
+                        payload: Some("x".to_string()),
+                    }),
+                    ..UiWidgetSnapshot::default()
+                }],
+            }],
+        }
     }
 
     #[test]

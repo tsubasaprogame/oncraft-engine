@@ -65,11 +65,13 @@ pub use render_loop::{
 };
 pub use ui::{
     build_overlay as build_ui_overlay, UiAction, UiAnchor, UiData, UiDocument, UiDocumentError,
-    UiFrameOptions, UiScreen, UiStyle, UiWidget, UiWindow, FORMAT as UI_FORMAT,
-    SELECTION_SCREEN as UI_SELECTION_SCREEN, VERSION as UI_VERSION,
+    UiFrameOptions, UiScreen, UiScreenSnapshot, UiStyle, UiWidget, UiWidgetSnapshot, UiWindow,
+    UiWindowSnapshot, FORMAT as UI_FORMAT, SELECTION_SCREEN as UI_SELECTION_SCREEN,
+    VERSION as UI_VERSION,
 };
 pub use ui_control::{
-    ActionSource, ClientState, ControlAction, ControlError, ControlListing, ControlRequest,
-    UiControlOptions, UiControlServer, DEFAULT_PORT as UI_CONTROL_DEFAULT_PORT,
+    resolve_action as resolve_ui_action, ActionExpectation, ActionSource, ClientState,
+    ControlAction, ControlError, ControlListing, ControlRequest, OverlaySnapshot, UiControlOptions,
+    UiControlServer, DEFAULT_PORT as UI_CONTROL_DEFAULT_PORT,
     MAX_LINE_BYTES as UI_CONTROL_MAX_LINE_BYTES,
 };

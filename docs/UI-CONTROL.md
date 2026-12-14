@@ -24,8 +24,9 @@
   `close-selection`. `BuyItem`, `SellItem`, `ChooseDialogue`, `AcceptActivity`,
   `TurnInActivity`, `EnterFacility`, `Takeoff`, `Refuel` и выбор слотов/строк в список
   не попадают и вызвать их нельзя.
-- Действие валидируется по **текущему кадру**: индекс, `id` и `payload` сверяются с
-  заново построенным списком. Устаревший индекс не применяется.
+- Действие валидируется по **текущему кадру**: индекс, `id`, `screen` и `payload`
+  сверяются с заново построенным списком. Устаревший индекс или чужой экран не
+  применяются.
 - Сетевые команды в bridge endpoint не отправляет; это отдельный канал.
 - `save-scene` — исключение по побочному эффекту: это штатное действие редактора,
   которое пишет scene-edit в заранее заданный `--export-scene` путь. Endpoint его
@@ -94,6 +95,37 @@ Endpoint полезен и без внешнего документа: встр�
 <- {"id":1,"ok":false,"error":"ui_not_ready"}
 ```
 
+### `overlay`
+
+Полный read-only кадр: семантическое описание активного экрана `oncraft.ui-document`
+(с уже подставленными `{{key}}`) плюс hit regions в порядке отрисовки.
+
+```json
+-> {"id":4,"op":"overlay"}
+<- {"id":4,"ok":true,"frame":42,"screen":"selection",
+    "document":{
+      "format":"oncraft.ui-document","version":2,"screen":"selection",
+      "screens":["selection"],
+      "windows":[{"id":"panel","title":"Selection","anchor":"top-right",
+        "width":340.0,"offset":[0.0,0.0],
+        "rows":[
+          {"kind":"label","text":"Hull: 42%","style":"warning"},
+          {"kind":"button","text":"Nudge","action":{"id":"nudge","payload":"x"}},
+          {"kind":"list","items":["alpha","beta"]},
+          {"kind":"panel","text":"Nested","rows":[{"kind":"separator"}]}
+        ]}]},
+    "actions":[{"index":0,"id":"nudge","payload":"x",
+      "rect":[812.0,540.0,900.0,566.0],"source":"document"}]}
+```
+
+`document` описывает ровно тот экран, который нарисован: тот же разбор, те же биндинги и
+тот же лимит вложенности, что у `ui-frame`. `kind` — `label|button|list|separator|spacer|image|panel`;
+`style` — `normal|title|muted|accent|warning`; `anchor` — `top-left|top-right|bottom-left|bottom-right|center`.
+Поля, не относящиеся к строке (`items`, `action`, `rows`, `style`), опускаются.
+
+`overlay` ничего не меняет и ничего не инвокaет; это единственный способ прочитать кадр
+без окна. Ошибка та же, что у `list`: `ui_not_ready`.
+
 ### `invoke`
 
 ```json
@@ -105,14 +137,26 @@ Endpoint полезен и без внешнего документа: встр�
 действием по этому индексу. `"payload": null` означает «ожидается действие без payload»;
 отсутствие поля — «payload не проверять».
 
+Вместо индекса можно адресовать действие стабильно — по `id`, добавив `screen` из
+`state`/`overlay`:
+
+```json
+-> {"id":5,"op":"invoke","action":{"id":"nudge","screen":"selection"}}
+<- {"id":5,"ok":true,"applied":true}
+```
+
+Хотя бы один из `index` и `id` обязателен. Если `screen` передан и не совпадает с текущим
+экраном overlay, это `stale_action` даже когда `id` снова существует — вызывающий видел
+другой кадр. `index` + `id` вместе разрешены: `id` тогда дополнительно сверяется.
+
 Ошибки:
 
 | Код | Когда |
 |---|---|
-| `stale_action` | индекс вне списка или `id`/`payload` не совпали |
+| `stale_action` | индекс вне списка, `id` не найден, `screen` не совпал или `id`/`payload` не совпали |
 | `not_allowed` | builtin-действие, не входящее в разрешённый набор |
 | `ui_not_ready` | overlay ещё не готов |
-| `bad_request` | нет `action.index`, неверные типы |
+| `bad_request` | нет ни `action.index`, ни `action.id`; неверные типы |
 | `queue_full` | 128 запросов уже ждут main thread |
 | `timeout` | main thread не ответил за 2 секунды |
 | `client_closed` | окно закрывается / event loop недоступен |
@@ -126,12 +170,14 @@ Endpoint полезен и без внешнего документа: встр�
 -> {"id":3,"op":"state"}
 <- {"id":3,"ok":true,"state":{
      "connected":true,"frames":128,"screen":"selection",
-     "external_ui":true,"selection":"scene-draw","ready":true,"actions":2
+     "external_ui":true,"selection":"scene-draw","ready":true,"actions":2,
+     "document_version":2
    }}
 ```
 
 Только чтение: состояние соединения, счётчик кадров, текущий экран overlay, тип
-выделения и число доступных действий.
+выделения, число доступных действий и версия схемы активного `oncraft.ui-document`
+(`document_version` — то же поле `version`, что в `overlay.document`).
 
 ### `ping` и `quit`
 
