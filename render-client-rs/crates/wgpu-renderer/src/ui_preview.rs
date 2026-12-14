@@ -146,11 +146,21 @@ fn blend(pixels: &mut [u8], width: u32, x: i32, y: i32, color: [f32; 4]) {
     let index = ((y as u32 * width + x as u32) * 4) as usize;
     for channel in 0..3 {
         let dst = pixels[index + channel] as f32 / 255.0;
-        let src = color[channel].clamp(0.0, 1.0);
+        let src = linear_to_srgb(color[channel]);
         pixels[index + channel] = to_byte(src * alpha + dst * (1.0 - alpha));
     }
     let dst_alpha = pixels[index + 3] as f32 / 255.0;
     pixels[index + 3] = to_byte(alpha + dst_alpha * (1.0 - alpha));
+}
+
+/// Vertex colours in `OverlayFrame` are linear; the PNG stores sRGB.
+fn linear_to_srgb(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.003_131 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 /// Render and write a PNG into the preview directory.

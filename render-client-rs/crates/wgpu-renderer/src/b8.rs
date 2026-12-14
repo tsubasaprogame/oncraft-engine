@@ -201,7 +201,7 @@ impl<'a> Paint<'a> {
             [x1, y0],
             [x1, y1],
             [x0, y1],
-            color,
+            linear(color),
         );
     }
 
@@ -241,7 +241,7 @@ impl<'a> Paint<'a> {
                 clip[0],
                 clip[index],
                 clip[index + 1],
-                color,
+                linear(color),
             );
         }
     }
@@ -279,7 +279,14 @@ impl<'a> Paint<'a> {
             .iter()
             .map(|[x, y]| [clip_x(*x, self.width), clip_y(*y, self.height)])
             .collect();
-        push_rect_raw(&mut self.frame, clip[0], clip[1], clip[2], clip[3], color);
+        push_rect_raw(
+            &mut self.frame,
+            clip[0],
+            clip[1],
+            clip[2],
+            clip[3],
+            linear(color),
+        );
     }
 
     /// 1 px horizontal rule.
@@ -450,10 +457,31 @@ impl<'a> Paint<'a> {
         push_quad(
             &mut self.frame.vertices,
             quad,
-            color,
+            linear(color),
             self.width,
             self.height,
         );
+    }
+}
+
+/// B8 tokens are sRGB values from the prototype CSS. The overlay pipeline
+/// writes into an sRGB target and expects linear vertex colours, so every
+/// colour goes through this conversion once, at the lowest painter primitive.
+fn linear(color: [f32; 4]) -> [f32; 4] {
+    [
+        srgb_to_linear(color[0]),
+        srgb_to_linear(color[1]),
+        srgb_to_linear(color[2]),
+        color[3],
+    ]
+}
+
+fn srgb_to_linear(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.040_45 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
     }
 }
 
@@ -517,6 +545,22 @@ mod tests {
         let atlas = atlas();
         let fonts = Fonts::new(&atlas);
         assert!((fonts.tracking(Role::Eyebrow) - 0.9).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn colours_are_converted_to_linear_once() {
+        // The prototype tokens are sRGB; the overlay pipeline blends in linear
+        // space. `ACCENT_STRONG #8CC7F5` must land exactly on the legacy linear
+        // constants the older screens already use.
+        let atlas = atlas();
+        let fonts = Fonts::new(&atlas);
+        let mut paint = Paint::new(&fonts, 200.0, 100.0);
+        paint.rect([0.0, 0.0, 1.0, 1.0], palette::ACCENT_STRONG);
+        let emitted = paint.frame.solid[0].color;
+        assert!((emitted[0] - 0.262).abs() < 0.002, "{emitted:?}");
+        assert!((emitted[1] - 0.571).abs() < 0.002, "{emitted:?}");
+        assert!((emitted[2] - 0.913).abs() < 0.002, "{emitted:?}");
+        assert_eq!(1.0, emitted[3]);
     }
 
     #[test]
