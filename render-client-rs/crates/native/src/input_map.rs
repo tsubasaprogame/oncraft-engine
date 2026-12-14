@@ -1,4 +1,5 @@
-//! Configurable native input map: schema v1 actions and keyboard bindings.
+//! Configurable native input map: shared action/binding JSON (schema v1-v2)
+//! and keyboard bindings.
 //!
 //! ## Scope
 //!
@@ -11,7 +12,7 @@
 //! ```json
 //! {
 //!   "format": "oncraft.input-map",
-//!   "version": 1,
+//!   "version": 2,
 //!   "contexts": [{"id": "gameplay", "priority": 100, "enabledByDefault": true}],
 //!   "actions": [
 //!     {
@@ -52,8 +53,12 @@ use crate::input::RaceInput;
 
 /// Document format tag shared with the Kotlin input map.
 pub const FORMAT: &str = "oncraft.input-map";
-/// Supported schema version.
-pub const VERSION: u32 = 1;
+/// Current schema version written by the native client.
+pub const VERSION: u32 = 2;
+/// Schema versions accepted by the native parser. The parser reads only the
+/// shared core (format, version, contexts, actions[].bindings); optional
+/// later metadata fields (`slot`, `kind`) are ignored by serde.
+pub const SUPPORTED_VERSIONS: &[u32] = &[1, 2];
 /// Default map path, relative to the process working directory.
 pub const DEFAULT_PATH: &str = "config/input-map.json";
 
@@ -307,9 +312,9 @@ impl InputMap {
                 document.format
             ));
         }
-        if document.version != VERSION {
+        if !SUPPORTED_VERSIONS.contains(&document.version) {
             return Err(format!(
-                "unsupported input map version {} (expected {VERSION})",
+                "unsupported input map version {} (supported {SUPPORTED_VERSIONS:?})",
                 document.version
             ));
         }
@@ -1685,7 +1690,7 @@ mod tests {
         assert!(InputMap::parse(&wrong_format)
             .unwrap_err()
             .contains("format must be"));
-        let wrong_version = custom_map("").replace(r#""version": 1"#, r#""version": 2"#);
+        let wrong_version = custom_map("").replace(r#""version": 1"#, r#""version": 99"#);
         assert!(InputMap::parse(&wrong_version)
             .unwrap_err()
             .contains("unsupported input map version"));
@@ -2046,7 +2051,7 @@ mod tests {
         let map = InputMap::embedded_default();
         let text = map.to_json_pretty();
         assert!(text.contains(r#""format": "oncraft.input-map""#));
-        assert!(text.contains(r#""version": 1"#));
+        assert!(text.contains(r#""version": 2"#));
         assert!(text.contains(r#""enabledByDefault": true"#));
         assert!(text.contains(r#""deadZone""#));
     }

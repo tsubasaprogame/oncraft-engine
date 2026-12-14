@@ -1,4 +1,4 @@
-# Native input map (schema v1)
+# Native input map (schema v1-v2)
 
 `oncraft-native` resolves player controls through a versioned action/binding
 JSON instead of hardcoded key checks. The document is shared with the Kotlin
@@ -14,7 +14,7 @@ described in [INPUT-MAP.md](INPUT-MAP.md).
 ```json
 {
   "format": "oncraft.input-map",
-  "version": 1,
+  "version": 2,
   "contexts": [
     {"id": "gameplay", "priority": 100, "enabledByDefault": true}
   ],
@@ -32,8 +32,10 @@ described in [INPUT-MAP.md](INPUT-MAP.md).
 
 Rules enforced by `crates/native/src/input_map.rs`:
 
-- `format` must be `oncraft.input-map` and `version` must be `1`; anything
-  else is rejected and the embedded defaults stay active.
+- `format` must be `oncraft.input-map` and `version` must be `1` or `2`;
+  anything else is rejected and the embedded defaults stay active. Version 2
+  adds optional `slot`/`kind` binding metadata, which the native parser
+  ignores: it reads only the shared core (contexts and action bindings).
 - Context ids must be non-blank and unique; at least one context must be
   `enabledByDefault`. Contexts are stored sorted by id.
 - Action ids must be non-blank and unique. Actions are stored sorted by id, so
