@@ -1,6 +1,6 @@
 # План: агентское управление UI, наблюдение и director-эффекты
 
-Дата: 2026-12-14. Статус: **A0 выполнен**; конвейер стартует с A1.
+Дата: 2026-12-14. Статус: **A0–A5 выполнены**; следующий этап — A6.
 Целевой клиент этого фронта — Rust `oncraft-native` (PC-приоритет); Compose `ui-desktop` и
 `ui-web` не трогаем до отдельного решения. Текущий контракт локального управления —
 [UI-CONTROL.md](UI-CONTROL.md).
@@ -141,7 +141,7 @@ director отклоняются, мир не меняется. Применяе�
 `DirectorHostTest` — 7 интеграционных сценариев host↔client. `:net-mode:test` — 52 теста,
 `:net-render-demo:test` — без падений; `:net-protocol:test` — 41, падений нет.
 
-### A5. Наблюдение (spectator) — `[ ]`
+### A5. Наблюдение (spectator) — `[x]` 2026-12-14
 
 - Opt-in spectator join: только снапшоты, без input; сервер не принимает команды;
 - `net-render-demo`: флаг spectator, окно рисует мир без возможности управлять;
@@ -152,6 +152,20 @@ director отклоняются, мир не меняется. Применяе�
 
 **Проверки:** `./gradlew :net-mode:test :net-render-demo:test`; ручная приёмка — только
 в Windows Sandbox (см. §5).
+
+Сделано (`8af47732`, `8362fecf`, `95e834f5`): `ClientHello.spectator` — аддитивная заявка,
+которая только ограничивает права; в канонический JSON пишется лишь при `true`, поэтому hello
+обычного клиента байт-идентичен старому (`NetJsonTest` не менялся). `NetSession.peerSpectator`
+сбрасывается на reconnect. `NetworkHost` не добавляет спектатора в мир и не занимает им слот,
+но отдаёт ему снапшоты; любой `InputFrame` (мировые команды и director-эффекты) отклоняется
+с `SPECTATOR_READ_ONLY`, соединение остаётся открытым, аудит director не пополняется.
+`NetworkClient.connect(spectator = true)` и `--spectator` в demo (только `--solo`/`--client`,
+несовместим с `--net-input`/`--prediction`): локальный скрипт не отправляется, камера ORBIT,
+диагностика печатает `spectator lag=<тики> refusals=<N>` (для удалённого хоста честно `-`).
+Тесты: `NetSpectatorTest` — 3 (провод + отказ на не-булево значение), `SpectatorHostTest` — 3
+(снапшоты без world-игрока, отказ ввода с неизменным миром, отказ effect-кадра),
+demo smoke + CLI-валидация флагов. `:net-protocol:test` — 44, `:net-mode:test` — 55,
+`:net-render-demo:test` — 47, падений нет. Живое окно не запускалось (§5).
 
 ### A6. Наблюдение в thin client — `[ ]`
 
