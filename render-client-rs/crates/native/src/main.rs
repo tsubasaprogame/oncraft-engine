@@ -399,10 +399,13 @@ fn print_scene_clip_selection(
                 }
             )
         })?;
-    match playback.clip.and_then(|index| animation.clips().get(index)) {
+    match playback
+        .clip()
+        .and_then(|index| animation.clips().get(index))
+    {
         Some(clip) => println!(
             "clip-selected: target=model-scene index={} name={} duration={:.3}s",
-            playback.clip.unwrap_or_default(),
+            playback.clip().unwrap_or_default(),
             clip.name,
             clip.duration
         ),
@@ -446,11 +449,14 @@ fn print_named_clip_selection(
                     }
                 )
             })?;
-        match playback.clip.and_then(|index| animation.clips().get(index)) {
+        match playback
+            .clip()
+            .and_then(|index| animation.clips().get(index))
+        {
             Some(clip) => println!(
                 "clip-selected: target={} index={} name={} duration={:.3}s",
                 model.id,
-                playback.clip.unwrap_or_default(),
+                playback.clip().unwrap_or_default(),
                 clip.name,
                 clip.duration
             ),

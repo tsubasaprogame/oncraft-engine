@@ -98,9 +98,9 @@ fn raw_skinned_glb_loads_clips_and_animates() {
     assert_eq!(0.0, material.alpha_cutoff);
 
     let playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
-    assert_eq!(Some(0), playback.clip);
+    assert_eq!(Some(0), playback.clip());
     let bind_pose = AnimationPlayback::new(animation, Some("none")).expect("bind pose");
-    assert_eq!(None, bind_pose.clip);
+    assert_eq!(None, bind_pose.clip());
     assert!(AnimationPlayback::new(animation, Some("missing")).is_err());
 
     // Two snapshot instances share one mesh list and pose, with unique ids.
@@ -138,8 +138,13 @@ fn bone_attachment_follows_the_posed_node() {
     assert_eq!("attach:0", attachments[0].model.id);
     assert_eq!(node, attachments[0].node);
 
-    let start = attachment_frame(animation, Some(0), 0.0, false, &attachments).expect("instances");
-    let end = attachment_frame(animation, Some(0), 1.0, false, &attachments).expect("instances");
+    let mut start_playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
+    start_playback.toggle_loop();
+    let start = attachment_frame(animation, &start_playback, &attachments).expect("instances");
+    let mut end_playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
+    end_playback.toggle_loop();
+    end_playback.advance(1.0);
+    let end = attachment_frame(animation, &end_playback, &attachments).expect("instances");
     assert_eq!(1, start.instances.len());
     assert_eq!("attach:0:hand", start.instances[0].id);
     assert!((start.instances[0].model.w_axis.y - 0.0).abs() < 1e-5);
@@ -284,8 +289,8 @@ fn named_model_instances_use_one_mesh_list_per_model() {
     assert!((start.draws[1].bone_palette[1].w_axis.y - 0.0).abs() < 1e-5);
 
     let playback = playbacks.get_mut("hero").expect("playback");
-    playback.time = 1.0;
-    playback.looping = false;
+    playback.toggle_loop();
+    playback.advance(1.0);
     let posed = animated_instances_frame(&models, &playbacks, Some(&instances))
         .expect("animated instance frame");
     assert!((posed.draws[1].bone_palette[1].w_axis.y - 0.5).abs() < 1e-5);
@@ -375,8 +380,9 @@ fn bind_pose_attachment_without_clips_is_supported() {
             loaded: loaded.clone(),
         },
     };
+    let bind_playback = AnimationPlayback::new(animation, Some("none")).expect("bind pose");
     let frame =
-        attachment_frame(animation, None, 0.0, false, &[attachment]).expect("bind-pose attachment");
+        attachment_frame(animation, &bind_playback, &[attachment]).expect("bind-pose attachment");
     assert!((frame.instances[0].model.w_axis.y - 0.0).abs() < 1e-5);
 }
 
@@ -437,16 +443,27 @@ fn multi_clip_fixture_cycles_three_clips_with_rotation() {
     assert_eq!(Some(2), animation.resolve_clip("2"), "index selector");
     assert_eq!(None, animation.resolve_clip("3"), "out-of-range index");
 
+    let settle = |playback: &mut AnimationPlayback| {
+        playback.advance(oncraft_native::CLIP_FADE_SECONDS + 1e-3)
+    };
     let mut playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
-    assert_eq!(Some(0), playback.clip);
-    playback.next_clip(animation);
-    assert_eq!(Some(1), playback.clip);
-    playback.next_clip(animation);
-    assert_eq!(Some(2), playback.clip);
-    playback.next_clip(animation);
-    assert_eq!(Some(0), playback.clip, "cycling wraps");
-    playback.previous_clip(animation);
-    assert_eq!(Some(2), playback.clip);
+    assert_eq!(Some(0), playback.clip());
+    playback.next_clip();
+    assert!(
+        playback.is_fading(),
+        "cycling crossfades into the next clip"
+    );
+    settle(&mut playback);
+    assert_eq!(Some(1), playback.clip());
+    playback.next_clip();
+    settle(&mut playback);
+    assert_eq!(Some(2), playback.clip());
+    playback.next_clip();
+    settle(&mut playback);
+    assert_eq!(Some(0), playback.clip(), "cycling wraps");
+    playback.previous_clip();
+    settle(&mut playback);
+    assert_eq!(Some(2), playback.clip());
 
     // The jump clip lifts the whole rig: the root bone rises at mid-clip.
     let rest = animation

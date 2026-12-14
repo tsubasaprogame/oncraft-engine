@@ -50,6 +50,7 @@ pub use material_overrides::{
 };
 pub use model_animation::{
     AnimationClip, AnimationInstance, AnimationLoadError, AnimationPlayback, ModelAnimation,
+    CLIP_FADE_SECONDS,
 };
 pub use model_scene::{
     animated_instances_frame, attachment_frame, load_bone_attachments, load_model_scene,

@@ -222,7 +222,7 @@ render-client-rs\target\release\oncraft-native.exe --window ^
   fits the scene bounds and is not limited by the live space camera's 10–250
   distance range, so millimetre CAD parts and large scenes both frame correctly.
 - `--model-clip <name|N|none>` selects the startup clip. In the window `[`/`]`
-  switch clips, Space pauses and R restarts.
+  switch clips with a short 0.18 s crossfade, Space pauses and R restarts.
 - `--attach <bone>=<file>` attaches a model to a named skeleton node; repeatable.
   `--material-overrides <file>` patches material factors and alpha modes.
 - glTF `OPAQUE`/`MASK`/`BLEND` are supported; `KHR_materials_transmission` is

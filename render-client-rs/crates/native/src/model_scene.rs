@@ -469,15 +469,13 @@ pub fn load_bone_attachments(
 /// custom frame.
 pub fn attachment_frame(
     animation: &ModelAnimation,
-    clip: Option<usize>,
-    time: f32,
-    looping: bool,
+    playback: &AnimationPlayback,
     attachments: &[LoadedBoneAttachment],
 ) -> Option<ModelInstanceFrame> {
     if attachments.is_empty() {
         return None;
     }
-    let worlds = animation.world_matrices(clip, time, looping);
+    let worlds = playback.world_matrices(animation);
     let mut instances = Vec::with_capacity(attachments.len());
     for attachment in attachments {
         let Some(world) = worlds.get(attachment.node) else {
@@ -551,12 +549,7 @@ pub fn animated_instances_frame(
         if draws.is_empty() {
             continue;
         }
-        frames.push(Some(animation.frame_for_instances(
-            playback.clip,
-            playback.time,
-            playback.looping,
-            &draws,
-        )));
+        frames.push(Some(playback.frame_for_instances(animation, &draws)));
     }
     merge_skinned_frames(frames)
 }

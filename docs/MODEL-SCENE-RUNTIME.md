@@ -135,6 +135,15 @@ in the `--model-scene` preview:
 - Per-instance clip time is not in the schema yet: all instances of a model play
   the same clip at the same time.
 
+Clip switches (`[` / `]` keys and UI-document `next`/`previous` actions) do a
+crossfade of `CLIP_FADE_SECONDS` = 0.18 s instead of an instant cut. During the
+crossfade node translation/scale are lerped and rotation is slerped in local
+space before the hierarchy is composed, so joint palettes are never interpolated
+linearly; time of the incoming clip starts at 0. The playback clock/weights live
+in `client-core::animation::AnimationPlayer` (GPU-free), while
+`native::model_animation::AnimationPlayback` adds pause/speed/looping and builds
+`SkinnedFrame`s. Attachments follow the blended pose too.
+
 Startup clip selection uses the same selector in both modes (clip name, 0-based
 index, or `none` for the bind pose):
 
@@ -189,7 +198,7 @@ duplicate ids, unknown ids, non-finite transforms and the headless diagnostics;
 | Textures | Base-colour texture only, RGBA8 blobs, content-addressed; CPU box-filter mip chain |
 | Samplers | Wrap modes (repeat/clamp/mirror) and nearest/linear filters mapped to wgpu |
 | Faces | Back-face culling is disabled because imported assets disagree about winding |
-| Skins/clips | glTF skins become `SkinnedFrame`; the palette is evaluated on the CPU per frame, clips switch with `[`/`]` |
+| Skins/clips | glTF skins become `SkinnedFrame`; the palette is evaluated on the CPU per frame, clips switch with `[`/`]` (0.18 s crossfade) |
 | Bone attachments | `--attach <bone>=<file>` places a registered model at the posed node matrix; the renderer applies the camera's scene translation |
 | Depth | Shared frame depth buffer; opaque/mask draws write depth, blend draws depth-test without writing and are sorted far-to-near |
 | Camera | Main renderer camera (`view_proj`), including the floating-origin/custom-frame path |

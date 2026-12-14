@@ -1497,11 +1497,11 @@ impl WindowApp {
                     (loaded.animation.as_ref(), self.model_playback.as_ref())
                 {
                     let clip = playback
-                        .clip
+                        .clip()
                         .and_then(|clip| animation.clips().get(clip))
                         .map(|clip| clip.name.as_str())
                         .unwrap_or("bind-pose");
-                    lines.push(format!("clip {clip} · {:.2}s", playback.time));
+                    lines.push(format!("clip {clip} · {:.2}s", playback.time()));
                 }
                 Some(SelectionData {
                     title: name.to_string(),
@@ -1631,7 +1631,7 @@ impl WindowApp {
             return;
         };
         let clip = playback
-            .clip
+            .clip()
             .and_then(|index| animation.clips().get(index))
             .map(|clip| clip.name.as_str())
             .unwrap_or("bind-pose");
@@ -1641,7 +1641,7 @@ impl WindowApp {
             format!(
                 "{} · {:.1}s · speed {}x",
                 if playback.paused { "paused" } else { "playing" },
-                playback.time,
+                playback.time(),
                 playback.speed,
             ),
         );
@@ -2367,11 +2367,11 @@ impl WindowApp {
             if let Some(animation) = loaded.animation.as_ref() {
                 match code {
                     KeyCode::BracketRight => {
-                        playback.next_clip(animation);
+                        playback.next_clip();
                         consumed = true;
                     }
                     KeyCode::BracketLeft => {
-                        playback.previous_clip(animation);
+                        playback.previous_clip();
                         consumed = true;
                     }
                     KeyCode::Space => {
@@ -2379,21 +2379,22 @@ impl WindowApp {
                         consumed = true;
                     }
                     KeyCode::KeyR => {
-                        playback.time = 0.0;
-                        playback.paused = false;
+                        playback.restart();
                         consumed = true;
                     }
                     _ => {}
                 }
                 if consumed {
                     let clip = playback
-                        .clip
+                        .clip()
                         .and_then(|index| animation.clips().get(index))
                         .map(|clip| clip.name.as_str())
                         .unwrap_or("bind-pose");
                     println!(
                         "animation: target=model-scene clip={clip} time={:.3} paused={} looping={}",
-                        playback.time, playback.paused, playback.looping
+                        playback.time(),
+                        playback.paused,
+                        playback.looping
                     );
                 }
             }
@@ -2407,18 +2408,20 @@ impl WindowApp {
                     continue;
                 };
                 match code {
-                    KeyCode::BracketRight => playback.next_clip(animation),
-                    KeyCode::BracketLeft => playback.previous_clip(animation),
+                    KeyCode::BracketRight => playback.next_clip(),
+                    KeyCode::BracketLeft => playback.previous_clip(),
                     _ => {}
                 }
                 let clip = playback
-                    .clip
+                    .clip()
                     .and_then(|index| animation.clips().get(index))
                     .map(|clip| clip.name.as_str())
                     .unwrap_or("bind-pose");
                 println!(
                     "animation: target={} clip={clip} time={:.3} looping={}",
-                    model.id, playback.time, playback.looping
+                    model.id,
+                    playback.time(),
+                    playback.looping
                 );
                 consumed = true;
             }
@@ -2465,26 +2468,23 @@ impl WindowApp {
             return false;
         };
         match action {
-            "next" => playback.next_clip(animation),
-            "previous" => playback.previous_clip(animation),
+            "next" => playback.next_clip(),
+            "previous" => playback.previous_clip(),
             "pause" => playback.toggle_pause(),
-            "restart" => {
-                playback.time = 0.0;
-                playback.paused = false;
-            }
+            "restart" => playback.restart(),
             "loop" => playback.toggle_loop(),
             "speed" => playback.cycle_speed(),
             _ => return false,
         }
         let clip = playback
-            .clip
+            .clip()
             .and_then(|index| animation.clips().get(index))
             .map(|clip| clip.name.as_str())
             .unwrap_or("bind-pose");
         println!(
             "animation: action={action} target={} clip={clip} time={:.3} paused={} looping={} speed={}",
             target.unwrap_or("model-scene"),
-            playback.time,
+            playback.time(),
             playback.paused,
             playback.looping,
             playback.speed,
@@ -3537,14 +3537,14 @@ impl WindowApp {
             self.options.model_scene.as_ref(),
             self.model_playback.as_mut(),
         ) {
-            if let Some(animation) = loaded.animation.as_ref() {
-                playback.advance(dt_seconds, animation);
+            if loaded.animation.is_some() {
+                playback.advance(dt_seconds);
             }
         }
         for model in &self.options.models {
-            if let Some(animation) = model.loaded.animation.as_ref() {
+            if model.loaded.animation.is_some() {
                 if let Some(playback) = self.model_playbacks.get_mut(&model.id) {
-                    playback.advance(dt_seconds, animation);
+                    playback.advance(dt_seconds);
                 }
             }
         }
@@ -3556,12 +3556,9 @@ impl WindowApp {
                 .and_then(|loaded| loaded.animation.as_ref()),
             self.model_playback.as_ref(),
         ) {
-            (Some(animation), Some(playback)) => Some(animation.frame_with_model(
-                playback.clip,
-                playback.time,
-                playback.looping,
-                scene_to_view,
-            )),
+            (Some(animation), Some(playback)) => {
+                Some(playback.frame_with_model(animation, scene_to_view))
+            }
             _ => None,
         };
         let snapshot_instances = state
@@ -3580,13 +3577,7 @@ impl WindowApp {
             self.model_playback.as_ref(),
         ) {
             (Some(animation), Some(playback)) if !self.options.attachments.is_empty() => {
-                attachment_frame(
-                    animation,
-                    playback.clip,
-                    playback.time,
-                    playback.looping,
-                    &self.options.attachments,
-                )
+                attachment_frame(animation, playback, &self.options.attachments)
             }
             _ => None,
         };

@@ -12,6 +12,7 @@
 //! * авторитетные поля (id, hull, модули) интерполяция не трогает: сглаживается
 //!   только то, что видит глаз, — позиция, курс, скорость.
 
+pub mod animation;
 pub mod audio;
 pub mod camera;
 pub mod capabilities;
@@ -28,6 +29,7 @@ pub mod runtime;
 pub mod terrain;
 pub mod world;
 
+pub use animation::{AnimationError, AnimationPlayer, AnimationSample, ClipInfo};
 pub use audio::{
     AudioCommand, AudioCue, AudioEngine, AudioPosition, AudioScene, MusicTrack, NullAudioEngine,
     AUDIO_WORLD_SCALE, DEFAULT_TICK_NANOS, IMPACT_TICKS, MAX_NPC_ENGINE_LOOPS,
