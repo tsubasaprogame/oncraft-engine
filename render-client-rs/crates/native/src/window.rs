@@ -2036,7 +2036,7 @@ impl WindowApp {
             })
             .unwrap_or_else(|| SELECTION_SCREEN.to_string());
         let protocol = options.protocol;
-        let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
+        let hud_atlas = match GlyphAtlas::embedded_cuts(&oncraft_wgpu_renderer::b8::SIZES) {
             Ok(atlas) => Some(atlas),
             Err(error) => {
                 eprintln!("HUD click hit-testing disabled: {error}");

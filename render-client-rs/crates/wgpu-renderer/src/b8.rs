@@ -181,6 +181,20 @@ impl<'a> Paint<'a> {
         }
     }
 
+    /// Continue painting into a frame that already has content.
+    ///
+    /// Legacy screens build their body with the older `Cockpit`/`Painter`
+    /// primitives; this lets one band (top bar, dock) use the B8 tokens without
+    /// rewriting the whole screen in one go.
+    pub fn on_frame(fonts: &'a Fonts<'a>, width: f32, height: f32, frame: OverlayFrame) -> Self {
+        Self {
+            frame,
+            fonts,
+            width: width.max(1.0),
+            height: height.max(1.0),
+        }
+    }
+
     pub fn width(&self) -> f32 {
         self.width
     }
@@ -231,7 +245,12 @@ impl<'a> Paint<'a> {
 
     fn hexagon(&mut self, rect: [f32; 4], cut: f32, color: [f32; 4]) {
         let points = hexagon_points(rect, cut);
-        let clip: Vec<[f32; 2]> = points
+        // Anti-aliased fill: the solid core is the polygon inset by half a
+        // pixel; each diagonal edge gets a 1 px alpha ramp so the 45° cut does
+        // not stair-step on any DPI. Axis-aligned edges stay on the pixel grid.
+        let inner = offset_polygon(&points, -0.5);
+        let outer = offset_polygon(&points, 0.5);
+        let clip: Vec<[f32; 2]> = inner
             .iter()
             .map(|[x, y]| [clip_x(*x, self.width), clip_y(*y, self.height)])
             .collect();
@@ -244,6 +263,12 @@ impl<'a> Paint<'a> {
                 linear(color),
             );
         }
+        for index in 0..points.len() {
+            let next = (index + 1) % points.len();
+            if is_diagonal(points[index], points[next]) {
+                self.feather_edge(inner[index], inner[next], outer[next], outer[index], color);
+            }
+        }
     }
 
     /// 1 px контур шестиугольника: полоса на каждом ребре с запасом на углах.
@@ -252,8 +277,99 @@ impl<'a> Paint<'a> {
         for index in 0..points.len() {
             let a = points[index];
             let b = points[(index + 1) % points.len()];
-            self.edge_quad(a, b, thickness, color);
+            if is_diagonal(a, b) {
+                self.stroke_edge_aa(a, b, thickness, color);
+            } else {
+                self.edge_quad(a, b, thickness, color);
+            }
         }
+    }
+
+    /// Alpha ramp from `inner_a … inner_b` (opaque) to `outer_a … outer_b`
+    /// (transparent). Used to feather a diagonal edge of a filled shape.
+    fn feather_edge(
+        &mut self,
+        inner_a: [f32; 2],
+        inner_b: [f32; 2],
+        outer_a: [f32; 2],
+        outer_b: [f32; 2],
+        color: [f32; 4],
+    ) {
+        let clear = [color[0], color[1], color[2], 0.0];
+        self.gradient_quad(inner_a, inner_b, outer_a, outer_b, color, clear);
+    }
+
+    /// 1 px stroke on a diagonal edge with half-pixel ramps on both sides.
+    fn stroke_edge_aa(&mut self, a: [f32; 2], b: [f32; 2], thickness: f32, color: [f32; 4]) {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let length = (dx * dx + dy * dy).sqrt();
+        if length < 1.0e-4 {
+            return;
+        }
+        let dir = [dx / length, dy / length];
+        let normal = [-dir[1], dir[0]];
+        let half = thickness * 0.5;
+        let feather = 0.5;
+        let clear = [color[0], color[1], color[2], 0.0];
+        let at = |offset: f32| {
+            [
+                a[0] + normal[0] * offset,
+                a[1] + normal[1] * offset,
+                b[0] + normal[0] * offset,
+                b[1] + normal[1] * offset,
+            ]
+        };
+        let outer_a = at(-half - feather);
+        let core_a = at(-half);
+        let core_b = at(half);
+        let outer_b = at(half + feather);
+        self.gradient_quad(
+            [outer_a[0], outer_a[1]],
+            [outer_a[2], outer_a[3]],
+            [core_a[0], core_a[1]],
+            [core_a[2], core_a[3]],
+            clear,
+            color,
+        );
+        self.gradient_quad(
+            [core_a[0], core_a[1]],
+            [core_a[2], core_a[3]],
+            [core_b[0], core_b[1]],
+            [core_b[2], core_b[3]],
+            color,
+            color,
+        );
+        self.gradient_quad(
+            [core_b[0], core_b[1]],
+            [core_b[2], core_b[3]],
+            [outer_b[0], outer_b[1]],
+            [outer_b[2], outer_b[3]],
+            color,
+            clear,
+        );
+    }
+
+    /// Quad with one colour on the first edge and another on the opposite one.
+    fn gradient_quad(
+        &mut self,
+        first_a: [f32; 2],
+        first_b: [f32; 2],
+        second_a: [f32; 2],
+        second_b: [f32; 2],
+        first: [f32; 4],
+        second: [f32; 4],
+    ) {
+        let clip = |point: [f32; 2]| [clip_x(point[0], self.width), clip_y(point[1], self.height)];
+        let a = clip(first_a);
+        let b = clip(first_b);
+        let c = clip(second_b);
+        let d = clip(second_a);
+        push_rect_colored(
+            &mut self.frame,
+            [a, b, c, d],
+            [linear(first), linear(first), linear(second), linear(second)],
+        );
     }
 
     /// Тонкий квад вдоль ребра `a → b`, удлинённый на `thickness / 2` с концов.
@@ -517,6 +633,90 @@ fn hexagon_points(rect: [f32; 4], cut: f32) -> [[f32; 2]; 6] {
     ]
 }
 
+/// `true` for the two cut edges of a B8 panel (45° in screen space).
+fn is_diagonal(a: [f32; 2], b: [f32; 2]) -> bool {
+    (a[0] - b[0]).abs() > 0.01 && (a[1] - b[1]).abs() > 0.01
+}
+
+fn twice_area(points: &[[f32; 2]]) -> f32 {
+    let count = points.len();
+    let mut sum = 0.0;
+    for index in 0..count {
+        let a = points[index];
+        let b = points[(index + 1) % count];
+        sum += a[0] * b[1] - b[0] * a[1];
+    }
+    sum
+}
+
+fn unit(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let length = (dx * dx + dy * dy).sqrt().max(1.0e-6);
+    [dx / length, dy / length]
+}
+
+/// Outward normal of edge `a → b` for a polygon with winding `sign`
+/// (`sign = 1` when [`twice_area`] is positive, which matches
+/// [`hexagon_points`] in screen coordinates).
+fn outward_normal(a: [f32; 2], b: [f32; 2], sign: f32) -> [f32; 2] {
+    let direction = unit(a, b);
+    [direction[1] * sign, -direction[0] * sign]
+}
+
+/// Inset (negative distance) or outset a convex polygon, mitring the corners.
+/// The offset is only used for sub-pixel anti-aliasing, so a plain line
+/// intersection per vertex is accurate enough.
+fn offset_polygon(points: &[[f32; 2]], distance: f32) -> Vec<[f32; 2]> {
+    let count = points.len();
+    let sign = if twice_area(points) >= 0.0 { 1.0 } else { -1.0 };
+    let mut result = Vec::with_capacity(count);
+    for index in 0..count {
+        let previous = points[(index + count - 1) % count];
+        let current = points[index];
+        let next = points[(index + 1) % count];
+        let before = outward_normal(previous, current, sign);
+        let after = outward_normal(current, next, sign);
+        let first = [
+            current[0] + before[0] * distance,
+            current[1] + before[1] * distance,
+        ];
+        let second = [
+            current[0] + after[0] * distance,
+            current[1] + after[1] * distance,
+        ];
+        let corner = line_intersection(first, unit(previous, current), second, unit(current, next))
+            .unwrap_or(first);
+        result.push(corner);
+    }
+    result
+}
+
+fn line_intersection(p: [f32; 2], d: [f32; 2], q: [f32; 2], e: [f32; 2]) -> Option<[f32; 2]> {
+    let cross = d[0] * e[1] - d[1] * e[0];
+    if cross.abs() < 1.0e-4 {
+        return None;
+    }
+    let t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / cross;
+    Some([p[0] + d[0] * t, p[1] + d[1] * t])
+}
+
+/// Quad with one colour on the first two corners and another on the rest.
+fn push_rect_colored(frame: &mut OverlayFrame, corners: [[f32; 2]; 4], colors: [[f32; 4]; 4]) {
+    let [a, b, c, d] = corners;
+    let [color_a, color_b, color_c, color_d] = colors;
+    for (position, color) in [
+        (a, color_a),
+        (b, color_b),
+        (c, color_c),
+        (a, color_a),
+        (c, color_c),
+        (d, color_d),
+    ] {
+        frame.solid.push(SolidVertex { position, color });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,8 +804,10 @@ mod tests {
         let fonts = Fonts::new(&atlas);
         let mut paint = Paint::new(&fonts, 200.0, 100.0);
         paint.panel([10.0, 10.0, 190.0, 90.0], palette::PANEL);
-        // Fill fan (3 triangles = 9 vertices) + six 1 px edge quads (36).
-        assert_eq!(45, paint.frame.solid.len());
+        // Fill fan (3 triangles = 9 vertices), two diagonal fill feathers
+        // (2 × 2 triangles), four axis-aligned stroke quads (24) and two
+        // anti-aliased diagonal strokes (2 × 3 quads).
+        assert_eq!(81, paint.frame.solid.len());
         for vertex in &paint.frame.solid {
             assert!(vertex.position[0].abs() <= 1.0);
             assert!(vertex.position[1].abs() <= 1.0);

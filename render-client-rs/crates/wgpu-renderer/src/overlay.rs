@@ -694,54 +694,33 @@ fn draw_b8_top_bar(
     height: f32,
 ) {
     const TOP_H: f32 = 52.0;
-    push_rect(frame, width, height, [0.0, 0.0, width, TOP_H], B8_PANEL);
-    push_rect(
-        frame,
-        width,
-        height,
-        [0.0, TOP_H - 2.0, width, TOP_H],
-        B8_ACCENT,
-    );
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::on_frame(&fonts, width, height, std::mem::take(frame));
+    let margin = 18.0;
     let system = if model.system_id.is_empty() {
         "—".to_string()
     } else {
         model.system_id.to_uppercase()
     };
-    draw_text_at(
-        frame,
-        atlas,
+    ui.rect([0.0, 0.0, width, TOP_H], palette::PANEL);
+    ui.hairline(0.0, TOP_H - 1.0, width, palette::LINE);
+    ui.text(
+        Role::Eyebrow,
         &format!("СИСТЕМА {system}"),
-        MARGIN,
-        8.0,
-        0.58,
-        B8_INK,
-        width,
-        height,
+        margin,
+        10.0,
+        palette::MUTED,
     );
-    draw_text_at(
-        frame,
-        atlas,
+    ui.text(
+        Role::Small,
         screen_label(model.screen),
-        MARGIN,
-        28.0,
-        0.38,
-        B8_MUTED,
-        width,
-        height,
+        margin,
+        25.0,
+        palette::INK,
     );
     let resources = resource_line(model);
-    let resources_width = atlas.measure(&resources) * 0.46;
-    draw_text_at(
-        frame,
-        atlas,
-        &resources,
-        width - MARGIN - resources_width,
-        12.0,
-        0.46,
-        B8_INK,
-        width,
-        height,
-    );
+    ui.text_right(Role::Small, &resources, width - margin, 20.0, palette::INK);
+    *frame = ui.frame;
 }
 
 /// Правая панель станций: список вкладок с кликом.
@@ -2178,26 +2157,14 @@ fn build_market_screen(
 fn draw_dock(painter: &mut Painter, model: &PresentationModel, width: f32, height: f32) {
     const DOCK_H: f32 = 58.0;
     let y = height - DOCK_H;
-    push_rect(
-        &mut painter.frame,
-        width,
-        height,
-        [0.0, y, width, height],
-        B8_PANEL,
-    );
-    push_rect(
-        &mut painter.frame,
-        width,
-        height,
-        [0.0, y, width, y + 2.0],
-        B8_ACCENT,
-    );
+    let fonts = Fonts::new(painter.atlas);
+    let mut ui = Paint::on_frame(&fonts, width, height, std::mem::take(&mut painter.frame));
     let mut items: Vec<(String, OverlayAction, bool)> = model
         .facilities
         .iter()
         .map(|facility| {
             (
-                facility.name.clone(),
+                facility.name.to_uppercase(),
                 OverlayAction::EnterFacility {
                     facility_id: facility.id.clone(),
                 },
@@ -2209,36 +2176,39 @@ fn draw_dock(painter: &mut Painter, model: &PresentationModel, width: f32, heigh
         items.push(("НА ОРБИТУ ↑".to_string(), OverlayAction::Takeoff, false));
     }
     if items.is_empty() {
+        painter.frame = ui.frame;
         return;
     }
+    ui.rect([0.0, y, width, height], palette::PANEL);
+    ui.hairline(0.0, y, width, palette::LINE);
     let slot = width / items.len() as f32;
+    let label_y = y + (DOCK_H - fonts.line_height(Role::Small)) * 0.5;
     let mut regions = Vec::with_capacity(items.len());
     for (index, (label, action, active)) in items.into_iter().enumerate() {
         let x0 = slot * index as f32;
         let x1 = x0 + slot;
         if index > 0 {
-            push_rect(
-                &mut painter.frame,
-                width,
-                height,
-                [x0, y + 12.0, x0 + 1.0, height - 12.0],
-                B8_LINE,
-            );
+            ui.rect([x0, y + 14.0, x0 + 1.0, height - 14.0], palette::LINE);
         }
-        let scale = 0.42;
-        let text_width = painter.atlas.measure(&label) * scale;
-        let x = x0 + ((slot - text_width) / 2.0).max(12.0);
-        let color = if active { B8_ACCENT } else { B8_INK };
-        for quad in text::layout(painter.atlas, &label, [x, y + 20.0], scale) {
-            push_quad(&mut painter.frame.vertices, quad, color, width, height);
+        let color = if active {
+            palette::ACCENT_STRONG
+        } else {
+            palette::INK
+        };
+        ui.text_center(Role::Small, &label, (x0 + x1) * 0.5, label_y, color);
+        if active {
+            let center = (x0 + x1) * 0.5;
+            ui.accent_tick(center - 16.0, y, 32.0);
         }
         regions.push(HitRegion {
             rect: [x0, y, x1, height],
             action,
         });
     }
+    let mut frame = ui.frame;
     // Док поверх текста: клик по вкладке не должен уходить в строки под ним.
-    painter.frame.regions.splice(0..0, regions);
+    frame.regions.splice(0..0, regions);
+    painter.frame = frame;
 }
 
 /// Контекстное меню у курсора. Его области ставятся первыми, чтобы клик по

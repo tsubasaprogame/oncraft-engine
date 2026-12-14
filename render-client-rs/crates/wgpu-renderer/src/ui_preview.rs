@@ -9,9 +9,17 @@ use crate::overlay::OverlayFrame;
 use crate::text::GlyphAtlas;
 use std::path::PathBuf;
 
+/// Supersampling factor of the CPU preview. Triangles and glyph quads are
+/// rasterized at 4x and box-filtered down, so an edge that a GPU would
+/// multisample does not show pixel-centre stepping in the PNG. Preview only:
+/// the live client pays no cost for this.
+const SUPERSAMPLE: u32 = 4;
+
 /// Render an overlay frame into RGBA8 pixels.
 pub fn render(frame: &OverlayFrame, atlas: &GlyphAtlas, width: u32, height: u32) -> Vec<u8> {
-    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let samples_w = width * SUPERSAMPLE;
+    let samples_h = height * SUPERSAMPLE;
+    let mut pixels = vec![0u8; (samples_w * samples_h * 4) as usize];
     let bg = crate::b8::palette::BG;
     for chunk in pixels.as_chunks_mut::<4>().0 {
         *chunk = [to_byte(bg[0]), to_byte(bg[1]), to_byte(bg[2]), 255];
@@ -19,28 +27,36 @@ pub fn render(frame: &OverlayFrame, atlas: &GlyphAtlas, width: u32, height: u32)
 
     for triangle in frame.solid.as_chunks::<3>().0 {
         let points = [
-            clip_to_pixels(triangle[0].position, width, height),
-            clip_to_pixels(triangle[1].position, width, height),
-            clip_to_pixels(triangle[2].position, width, height),
+            clip_to_pixels(triangle[0].position, samples_w, samples_h),
+            clip_to_pixels(triangle[1].position, samples_w, samples_h),
+            clip_to_pixels(triangle[2].position, samples_w, samples_h),
         ];
         let colors = [triangle[0].color, triangle[1].color, triangle[2].color];
-        raster(&mut pixels, width, height, points, colors, None, None);
+        raster(
+            &mut pixels,
+            samples_w,
+            samples_h,
+            points,
+            colors,
+            None,
+            None,
+        );
     }
 
     for quad in frame.vertices.as_chunks::<6>().0 {
         for indices in [[0usize, 1, 2], [3, 4, 5]] {
             let vertices = [quad[indices[0]], quad[indices[1]], quad[indices[2]]];
             let points = [
-                clip_to_pixels(vertices[0].position, width, height),
-                clip_to_pixels(vertices[1].position, width, height),
-                clip_to_pixels(vertices[2].position, width, height),
+                clip_to_pixels(vertices[0].position, samples_w, samples_h),
+                clip_to_pixels(vertices[1].position, samples_w, samples_h),
+                clip_to_pixels(vertices[2].position, samples_w, samples_h),
             ];
             let colors = [vertices[0].color, vertices[1].color, vertices[2].color];
             let uvs = [vertices[0].uv, vertices[1].uv, vertices[2].uv];
             raster(
                 &mut pixels,
-                width,
-                height,
+                samples_w,
+                samples_h,
                 points,
                 colors,
                 Some(uvs),
@@ -49,7 +65,37 @@ pub fn render(frame: &OverlayFrame, atlas: &GlyphAtlas, width: u32, height: u32)
         }
     }
 
-    pixels
+    downsample(&pixels, samples_w, width, height)
+}
+
+/// Box-filter the supersampled buffer down to the output size. Averaging is
+/// done in linear light, the same space the overlay blends in, so thin lines
+/// keep their weight instead of fading through gamma.
+fn downsample(src: &[u8], samples_w: u32, width: u32, height: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    let sample_count = f32::from(SUPERSAMPLE as u16).powi(2);
+    for y in 0..height {
+        for x in 0..width {
+            let mut color = [0.0f32; 3];
+            let mut alpha = 0.0f32;
+            for dy in 0..SUPERSAMPLE {
+                for dx in 0..SUPERSAMPLE {
+                    let source = (((y * SUPERSAMPLE + dy) * samples_w + (x * SUPERSAMPLE + dx)) * 4)
+                        as usize;
+                    for (channel, value) in color.iter_mut().enumerate() {
+                        *value += srgb_to_linear(f32::from(src[source + channel]) / 255.0);
+                    }
+                    alpha += f32::from(src[source + 3]) / 255.0;
+                }
+            }
+            let target = ((y * width + x) * 4) as usize;
+            for (channel, value) in color.iter().enumerate() {
+                out[target + channel] = to_byte(linear_to_srgb(value / sample_count));
+            }
+            out[target + 3] = to_byte(alpha / sample_count);
+        }
+    }
+    out
 }
 
 fn to_byte(value: f32) -> u8 {
@@ -132,10 +178,29 @@ fn edge(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
 }
 
 fn sample_atlas(atlas: &GlyphAtlas, u: f32, v: f32) -> f32 {
-    let x = (u.clamp(0.0, 1.0) * atlas.width as f32).floor() as u32;
-    let y = (v.clamp(0.0, 1.0) * atlas.height as f32).floor() as u32;
-    let index = (y.min(atlas.height - 1) * atlas.width + x.min(atlas.width - 1)) as usize;
-    atlas.pixels.get(index).copied().unwrap_or(0) as f32 / 255.0
+    // Bilinear, matching the linear sampler the overlay pipeline binds. A
+    // nearest lookup would turn a half-pixel glyph offset into a hard step.
+    let width = atlas.width as f32;
+    let height = atlas.height as f32;
+    let x = (u.clamp(0.0, 1.0) * width - 0.5).max(0.0);
+    let y = (v.clamp(0.0, 1.0) * height - 0.5).max(0.0);
+    let x0 = x.floor() as u32;
+    let y0 = y.floor() as u32;
+    let x1 = (x0 + 1).min(atlas.width - 1);
+    let y1 = (y0 + 1).min(atlas.height - 1);
+    let fx = x - x0 as f32;
+    let fy = y - y0 as f32;
+    let texel = |x: u32, y: u32| {
+        atlas
+            .pixels
+            .get((y * atlas.width + x) as usize)
+            .copied()
+            .unwrap_or(0) as f32
+            / 255.0
+    };
+    let top = texel(x0, y0) * (1.0 - fx) + texel(x1, y0) * fx;
+    let bottom = texel(x0, y1) * (1.0 - fx) + texel(x1, y1) * fx;
+    top * (1.0 - fy) + bottom * fy
 }
 
 fn blend(pixels: &mut [u8], width: u32, x: i32, y: i32, color: [f32; 4]) {
@@ -160,6 +225,15 @@ fn linear_to_srgb(value: f32) -> f32 {
         value * 12.92
     } else {
         1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn srgb_to_linear(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.040_45 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
     }
 }
 
