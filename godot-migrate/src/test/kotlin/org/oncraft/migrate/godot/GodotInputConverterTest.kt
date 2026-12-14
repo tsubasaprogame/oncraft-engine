@@ -166,7 +166,7 @@ class GodotInputConverterTest {
             converted.toInputMap().action(ActionId("jump"))!!.bindings,
             merged.action(ActionId("jump"))!!.bindings,
         )
-        assertEquals(26, merged.actionIds().size)
+        assertEquals(28, merged.actionIds().size)
     }
 
     @Test

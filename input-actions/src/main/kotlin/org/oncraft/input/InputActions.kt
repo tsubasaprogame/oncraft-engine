@@ -10,14 +10,24 @@ import kotlin.math.abs
  * frame sequence always produces the same [ActionState]s and diagnostics.
  *
  * Resolution order:
- * 1. Enabled contexts are visited by descending priority, then id.
- * 2. A context owns every control referenced by its bindings and chords. A control owned by a
- *    higher-priority context is invisible (`up` / zero) to lower contexts.
- * 3. An active chord suppresses individual bindings of both its controls inside its context.
- * 4. Contributions are combined per action: any active button/chord sets `isDown`; the contribution
- *    with the largest absolute value sets `value`; ties keep the first contribution in map order.
+ * 1. Active contexts are visited by descending priority, then id. A context is active when it is
+ *    explicitly enabled or, while disabled, its [InputContext.predicate] holds on the current frame
+ *    (see [pushContexts]/[popContexts] for saving and restoring the explicit set).
+ * 2. A context owns every control referenced by its bindings, chords and chord specs. A control
+ *    owned by a higher-priority context is invisible (`up` / zero) to lower contexts.
+ * 3. An active chord suppresses individual bindings of both its controls inside its context; an
+ *    active chord spec suppresses individual bindings of all of its controls.
+ * 4. Contributions are combined per action: any active button/chord/chord-spec sets `isDown`; the
+ *    contribution with the largest absolute value sets `value`; ties keep the first contribution in
+ *    map order.
  *
- * Changing the enabled-context set clears action edge history on the next [update] (see
+ * Press edges are normally derived from the action's own down/up trajectory. A chord spec with a
+ * [ChordSpec.primary] instead steers the action's press edge: while such a spec is active the
+ * normal derivation is blocked, and `wasPressed` is true exactly on the tick when the primary is
+ * newly pressed while every other control of the spec is held. Completing the spec with a control
+ * other than the primary therefore produces no fresh press edge.
+ *
+ * Changing the active-context set clears action edge history on the next [update] (see
  * `docs/INPUT-ACTIONS.md`): held controls in the newly active context report a fresh press, actions
  * that are no longer visible report neutral, and no action can stay stuck down.
  *
@@ -43,7 +53,11 @@ class InputActions(
     /** Number of completed [update] calls. Starts at 0. */
     val tick: Long get() = currentTick
 
-    /** Enabled contexts, highest priority first, then id. */
+    /**
+     * Explicitly enabled contexts, highest priority first, then id. Contexts activated only by an
+     * [InputContext.predicate] on the current frame are not listed here; [update] resolves against
+     * the predicate-augmented active set.
+     */
     val activeContexts: List<InputContext>
         get() = map.contexts().filter { enabledContexts[it.id] == true }
 
@@ -57,7 +71,7 @@ class InputActions(
         currentTick += 1
         decrementBuffers()
 
-        val active = activeContexts
+        val active = effectiveActiveContexts(frame)
         val signature = active.map { it.id }
         if (signature != lastActiveSignature) {
             // A context switch must not leave old down/edge state behind. Treat every action as
@@ -75,7 +89,9 @@ class InputActions(
             val contribution = contributions[actionId]
             val isDown = contribution?.isDown == true
             val value = contribution?.value ?: 0f
-            val wasPressed = isDown && !previous.isDown
+            // A null primaryEdge keeps the normal derivation; true/false come from an active
+            // chord spec with a primary (see the class KDoc).
+            val wasPressed = contribution?.primaryEdge ?: (isDown && !previous.isDown)
             val wasReleased = !isDown && previous.isDown
             val pressedTicks = when {
                 !isDown -> 0
@@ -189,6 +205,36 @@ class InputActions(
         return enabledContexts[id] == true
     }
 
+    /**
+     * Captures the enabled state of every context into an immutable [ContextSnapshot].
+     *
+     * Use this before opening a nested UI state and [popContexts] when closing it, so the context
+     * set is restored exactly instead of having to replay individual enable/disable calls. The
+     * snapshot is independent of later [setContextEnabled] calls and of predicate-driven
+     * activation, which is derived from frames rather than persisted.
+     */
+    fun pushContexts(): ContextSnapshot = ContextSnapshot.of(LinkedHashMap(enabledContexts))
+
+    /**
+     * Restores the enabled state captured by [pushContexts].
+     *
+     * Contexts covered by the snapshot are set back to their captured values; the change is applied
+     * on the next [update], which also clears action edge history so no previously held action stays
+     * logically down. Predicate-driven activation is unaffected. The receiver is never left
+     * partially modified: an unknown context id in the snapshot fails before any mutation.
+     */
+    fun popContexts(snapshot: ContextSnapshot) {
+        val entries = snapshot.enabledEntries()
+        for (id in entries.keys) {
+            if (!enabledContexts.containsKey(id)) {
+                inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$id' in context snapshot")
+            }
+        }
+        for ((id, enabled) in entries) {
+            enabledContexts[id] = enabled
+        }
+    }
+
     /** Stable snapshot for logs and tests. */
     fun diagnostics(): InputDiagnostics {
         val contextDiagnostics = map.contexts().map { context ->
@@ -237,6 +283,25 @@ class InputActions(
         }
     }
 
+    /**
+     * Contexts active for this frame: every explicitly enabled context plus every context whose
+     * [InputContext.predicate] holds on [frame] while it is not explicitly enabled. Explicit
+     * enablement takes precedence, so a predicate is only consulted for contexts that are currently
+     * disabled. The result follows the canonical context order (descending priority, then id), so it
+     * is deterministic and never depends on registration order.
+     */
+    private fun effectiveActiveContexts(frame: InputFrame): List<InputContext> {
+        val result = ArrayList<InputContext>(map.contexts().size)
+        for (context in map.contexts()) {
+            val enabled = enabledContexts[context.id] == true
+            val predicateActive = !enabled && context.predicate?.invoke(frame) == true
+            if (enabled || predicateActive) {
+                result += context
+            }
+        }
+        return immutableList(result)
+    }
+
     private fun decrementBuffers() {
         val iterator = buffers.entries.iterator()
         while (iterator.hasNext()) {
@@ -271,12 +336,18 @@ class InputActions(
                 frame.axisValue(control)
             }
             val isDown = value != 0f
+            val heldTicks = when {
+                !isDown -> 0
+                previous.isDown -> previous.heldTicks + 1
+                else -> 1
+            }
             next[control] = ControlState(
                 control = control,
                 isDown = isDown,
                 wasPressed = isDown && !previous.isDown,
                 wasReleased = !isDown && previous.isDown,
                 value = value,
+                heldTicks = heldTicks,
             )
         }
         return next
@@ -292,6 +363,7 @@ class InputActions(
         for (context in active) {
             val bindings = map.bindingsInContext(context.id)
             val chords = map.chordsInContext(context.id)
+            val chordSpecs = map.chordSpecsInContext(context.id)
 
             val activeChords = ArrayList<ChordBinding>()
             for (entry in chords) {
@@ -302,10 +374,37 @@ class InputActions(
                 }
             }
 
+            val activeChordSpecs = ArrayList<ContextActionChordSpec>()
+            for (entry in chordSpecs) {
+                val controls = entry.binding.chordSpec.controls
+                val visible = controls.none { it in consumed }
+                if (visible && controls.all { frame.isDown(it) }) {
+                    activeChordSpecs += entry
+                }
+            }
+
             val suppressed = HashSet<InputControl>()
             for (chordBinding in activeChords) {
                 suppressed += chordBinding.chord.first
                 suppressed += chordBinding.chord.second
+            }
+            for (entry in activeChordSpecs) {
+                suppressed += entry.binding.chordSpec.controls
+            }
+
+            // A physical-key binding wins over logical key bindings for the same action in the
+            // same context. Adapters may emit both layers for one key event, so this avoids a
+            // second, layout-dependent contribution when the user authored a physical binding.
+            val physicalActions = HashSet<ActionId>()
+            for (entry in bindings) {
+                val binding = entry.binding
+                if (binding.control is InputControl.PhysicalKey &&
+                    binding.control !in consumed &&
+                    binding.control !in suppressed &&
+                    frame.isDown(binding.control)
+                ) {
+                    physicalActions += entry.action
+                }
             }
 
             for (entry in bindings) {
@@ -313,12 +412,19 @@ class InputActions(
                 if (binding.control in consumed || binding.control in suppressed) {
                     continue
                 }
+                if (binding.control is InputControl.Key && entry.action in physicalActions) {
+                    continue
+                }
                 when {
                     binding.control.isButton -> {
                         if (frame.isDown(binding.control)) {
+                            val factor = rampFactor(
+                                binding.ramp,
+                                controlStates[binding.control]?.heldTicks ?: 0,
+                            )
                             contribution(contributions, entry.action).add(
                                 isDown = true,
-                                value = signedScale(binding.scale, binding.invert),
+                                value = signedScale(binding.scale, binding.invert) * factor,
                             )
                         }
                     }
@@ -346,6 +452,27 @@ class InputActions(
                 }
             }
 
+            for (entry in activeChordSpecs) {
+                val binding = entry.binding
+                contribution(contributions, entry.action).add(
+                    isDown = true,
+                    value = signedScale(binding.scale, binding.invert),
+                )
+                val primary = binding.chordSpec.primary
+                if (primary != null) {
+                    // The normal completion edge is blocked while the primary spec is active; the
+                    // press edge follows the primary instead. controlStates already holds this
+                    // tick's state, so `wasPressed` here means "newly pressed this tick".
+                    val accumulator = contribution(contributions, entry.action)
+                    if (accumulator.primaryEdge == null) {
+                        accumulator.primaryEdge = false
+                    }
+                    if (controlStates[primary]?.wasPressed == true) {
+                        accumulator.primaryEdge = true
+                    }
+                }
+            }
+
             consumed += map.controlsInContext(context.id)
         }
         return contributions
@@ -359,6 +486,14 @@ class InputActions(
     private class Accumulator {
         var isDown: Boolean = false
         var value: Float = 0f
+
+        /**
+         * Press-edge override for this action's [wasPressed], set while an active chord spec with
+         * a [ChordSpec.primary] is contributing: `true` when the primary was newly pressed this
+         * tick, `false` to block the normal completion edge, `null` when no primary spec decided
+         * this action's edge.
+         */
+        var primaryEdge: Boolean? = null
         private var hasValue: Boolean = false
 
         fun add(isDown: Boolean, value: Float) {
@@ -380,3 +515,6 @@ class InputActions(
 
 private fun signedScale(scale: Float, invert: Boolean): Float =
     clampUnit(if (invert) -scale else scale)
+
+private fun rampFactor(ramp: Float?, heldTicks: Int): Float =
+    if (ramp == null) 1f else clampUnit(heldTicks * ramp)

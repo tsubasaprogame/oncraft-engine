@@ -1,4 +1,4 @@
-# UI Document v1 (`oncraft.ui-document`)
+# UI Document v2 (`oncraft.ui-document`)
 
 A small, versioned, data-bound UI format for the native overlay. It is the
 public alternative to hard-coding every panel in Rust: one JSON document
@@ -57,7 +57,9 @@ renderer is implemented first.
 }
 ```
 
-- `format` must be `oncraft.ui-document`; `version` is `1`.
+- `format` must be `oncraft.ui-document`; `version` is `1` or `2`. Documents
+  written for the current native loader use `2`; version 1 remains fully
+  readable and uses the built-in palette (the example above is v1 on purpose).
 - Screen and window ids are 1–64 portable ASCII characters
   (`A-Z`, `a-z`, `0-9`, `_`, `-`, `.`, `:`); screen ids are unique.
 - A document needs at least one screen and at most 8 windows per screen.
@@ -67,6 +69,44 @@ renderer is implemented first.
 - The window width is clamped to the viewport with 24 px margins. Text is
   wrapped or truncated; lists report `+N more` and set `truncated` instead of
   silently dropping rows.
+
+### Themes (v2)
+
+Version 2 adds an optional document-level `themes` map and a `theme` id on a
+screen:
+
+```json
+{
+  "format": "oncraft.ui-document",
+  "version": 2,
+  "themes": {
+    "night": {
+      "ink": "#D2E3EF",
+      "muted": "#8C9EB3",
+      "accent": "#4392E9",
+      "warning": "#CE3030",
+      "raised": "#020408F5",
+      "panel": "#010203F0",
+      "line": "#A9CEE929",
+      "imageLine": "#1A385C",
+      "tooltipBg": "#010305FA"
+    }
+  },
+  "screens": [
+    { "id": "hud", "theme": "night", "windows": [] }
+  ]
+}
+```
+
+Every theme field is optional and accepts `#RRGGBB` or `#RRGGBBAA`; omitted
+fields keep the built-in native palette, so a v1 document and an empty theme
+render identically. Themes recolor the window panel, title/ink, muted text,
+accent/warning labels, separators, image borders and tooltips. They do not
+change layout, font sizes or per-row semantics: row `style` remains the v1
+selector `normal`/`title`/`muted`/`accent`/`warning`. A screen may reference
+only a declared theme; unknown ids and malformed colors fail validation.
+Per-row style classes and padding/font overrides are a future v2 extension,
+not part of this loader.
 
 ## 2. Widgets
 

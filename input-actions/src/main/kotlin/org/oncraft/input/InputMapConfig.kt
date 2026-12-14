@@ -1,6 +1,7 @@
 package org.oncraft.input
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
@@ -8,12 +9,12 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder
 /**
  * Versioned, human-editable JSON representation of an [InputMap].
  *
- * The canonical `oncraft.input-map` v1 schema is intentionally small:
+ * The canonical `oncraft.input-map` v4 schema is intentionally small:
  *
  * ```json
  * {
  *   "format": "oncraft.input-map",
- *   "version": 1,
+ *   "version": 4,
  *   "contexts": [{"id": "gameplay", "priority": 100, "enabledByDefault": true}],
  *   "actions": [
  *     {
@@ -26,20 +27,34 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder
  * }
  * ```
  *
- * Supported binding devices are `key`, `mouseButton`, `gamepadButton`, `gamepadAxis` and
- * `gamepadStick`. A stick binding also needs `axis` (`X` or `Y`). Bindings carry optional
- * `scale`, `deadZone` and `invert` fields with the same validation as [ActionBinding].
+ * Supported binding devices are `key`, `physicalKey`, `mouseButton`, `gamepadButton`,
+ * `gamepadAxis` and `gamepadStick`. A stick binding also needs `axis` (`X` or `Y`). A
+ * `physicalKey` uses a W3C `KeyboardEvent.code` value (for example `KeyW`) and is
+ * layout-independent. Bindings carry optional `scale`, `deadZone`, `invert` and `ramp` fields
+ * with the same validation as [ActionBinding], plus optional `slot` (`PRIMARY`, `SECONDARY`,
+ * `GAMEPAD`) and `kind` (`ASSIGNABLE`, `FIXED`, `HIDDEN`) metadata fields introduced in v2;
+ * see [BindingSlot] and [BindingKind].
  *
- * Chords are not part of the shared v1 schema. This implementation represents them in an optional
- * per-action `chords` array that is emitted only when the action actually has a chord. Maps without
- * chords (including `config/input-map.json`) are byte-for-byte the shared schema. Native adapters
- * that reject unknown fields can ignore documents that use chords; see `docs/INPUT-MAP.md`.
+ * Version 1 documents remain readable: they are treated as later versions with `slot = PRIMARY`
+ * and `kind = ASSIGNABLE` for every binding. Written documents always carry the current
+ * [VERSION]; `slot`/`kind` fields are omitted when they hold their defaults, and `chords`/
+ * `chordSpecs` when empty, so v1/v2/v3 documents without optional extensions are byte-for-byte
+ * identical. Version 4 adds `physicalKey` bindings and the optional `ramp` field; older readers
+ * reject it rather than silently dropping the control.
+ *
+ * Chords are not part of the shared schema. This implementation represents them in optional
+ * per-action `chords` (two-button) and `chordSpecs` (N-ary, with optional `primary` trigger)
+ * arrays that are emitted only when an action actually uses them. Maps without chords are
+ * byte-for-byte the shared schema. Native adapters that ignore unknown fields can safely load
+ * documents that use chords; see `docs/INPUT-MAP.md`.
  *
  * Ordering is canonical and independent of input order:
  * - contexts by descending priority, then id;
  * - actions by id;
  * - bindings by control `stableId`, context, scale, dead zone and inversion;
- * - chords by both control `stableId`s, context, scale and inversion.
+ * - chords by both control `stableId`s, context, scale and inversion;
+ * - chord specs by sorted control `stableId`s, primary `stableId`, context, scale and inversion;
+ *   control order inside a spec is normalized to `stableId` as well.
  */
 @JsonPropertyOrder("format", "version", "contexts", "actions")
 data class InputMapConfig @JsonCreator constructor(
@@ -48,15 +63,34 @@ data class InputMapConfig @JsonCreator constructor(
     @JsonProperty("contexts") val contexts: List<InputContextConfig> = emptyList(),
     @JsonProperty("actions") val actions: List<InputActionConfig> = emptyList(),
 ) {
-    /** Returns a copy whose arrays and fields are in canonical order. */
+    /**
+     * Returns a copy whose arrays and fields are in canonical order, with `slot`/`kind` normalized
+     * to `null` whenever they hold their default value, so an explicit `"slot": "PRIMARY"` and an
+     * omitted field serialize identically.
+     */
     fun canonicalized(): InputMapConfig = copy(
         contexts = contexts.sortedWith(CONTEXT_ORDER),
         actions = actions
             .sortedBy { it.id }
             .map { action ->
                 action.copy(
-                    bindings = action.bindings.sortedWith(BINDING_ORDER),
+                    bindings = action.bindings
+                        .sortedWith(BINDING_ORDER)
+                        .map { binding ->
+                            binding.copy(
+                                slot = binding.slot?.takeIf { it != BindingSlot.PRIMARY },
+                                kind = binding.kind?.takeIf { it != BindingKind.ASSIGNABLE },
+                            )
+                        },
                     chords = action.chords.sortedWith(CHORD_ORDER),
+                    chordSpecs = action.chordSpecs
+                        .sortedWith(CHORD_SPEC_ORDER)
+                        .map { spec ->
+                            spec.copy(
+                                controls = spec.controls
+                                    .sortedWith(compareBy { it.safeSortKey() }),
+                            )
+                        },
                 )
             },
     )
@@ -64,9 +98,9 @@ data class InputMapConfig @JsonCreator constructor(
     /**
      * Validates the full document and returns this instance.
      *
-     * Duplicate contexts/actions/bindings/chords, unknown contexts, malformed controls and invalid
-     * scale/dead-zone values fail with a stable [InputException] code. Format and version are checked
-     * first.
+     * Duplicate contexts/actions/bindings/chords/chord-specs, unknown contexts, malformed controls
+     * and invalid scale/dead-zone values fail with a stable [InputException] code. Format and version
+     * are checked first.
      */
     fun validate(): InputMapConfig {
         if (format != FORMAT) {
@@ -75,10 +109,10 @@ data class InputMapConfig @JsonCreator constructor(
                 "Expected format '$FORMAT', got '$format'",
             )
         }
-        if (version != VERSION) {
+        if (version !in SUPPORTED_VERSIONS) {
             inputFailure(
                 InputErrorCode.UNSUPPORTED_VERSION,
-                "Unsupported input map version $version; this build understands $VERSION",
+                "Unsupported input map version $version; this build understands $SUPPORTED_VERSIONS",
             )
         }
 
@@ -128,6 +162,9 @@ data class InputMapConfig @JsonCreator constructor(
                 }
             }
 
+            // Duplicate detection is unified across binary chords and chord specs: the key is
+            // the sorted control stableId set plus the primary id, so a two-control spec without
+            // a primary collides with the equal binary chord of the same action.
             val chordTuples = HashSet<ChordTuple>()
             for (chordConfig in actionConfig.chords) {
                 if (chordConfig.context !in contextIds) {
@@ -139,16 +176,45 @@ data class InputMapConfig @JsonCreator constructor(
                 val binding = chordConfig.toBinding()
                 val tuple = ChordTuple(
                     context = chordConfig.context,
-                    first = binding.chord.first.stableId,
-                    second = binding.chord.second.stableId,
+                    controlIds = listOf(
+                        binding.chord.first.stableId,
+                        binding.chord.second.stableId,
+                    ).sorted(),
                     scale = binding.scale,
                     invert = binding.invert,
+                    primaryId = null,
                 )
                 if (!chordTuples.add(tuple)) {
                     inputFailure(
                         InputErrorCode.DUPLICATE_BINDING,
                         "Chord '${binding.chord.first}+${binding.chord.second}' in context " +
                             "'${chordConfig.context}' on action '$actionId' is duplicated",
+                    )
+                }
+            }
+            for (specConfig in actionConfig.chordSpecs) {
+                if (specConfig.context !in contextIds) {
+                    inputFailure(
+                        InputErrorCode.UNKNOWN_CONTEXT,
+                        "Action '$actionId' has a chord spec in unknown context '${specConfig.context}'",
+                    )
+                }
+                val binding = specConfig.toBinding()
+                val spec = binding.chordSpec
+                val tuple = ChordTuple(
+                    context = specConfig.context,
+                    controlIds = spec.controls.map { it.stableId }.sorted(),
+                    scale = binding.scale,
+                    invert = binding.invert,
+                    primaryId = spec.primary?.stableId,
+                )
+                if (!chordTuples.add(tuple)) {
+                    val label = spec.controls.joinToString("+") +
+                        (spec.primary?.let { " (primary: $it)" } ?: "")
+                    inputFailure(
+                        InputErrorCode.DUPLICATE_BINDING,
+                        "Chord spec '$label' in context '${specConfig.context}' on action " +
+                            "'$actionId' is duplicated",
                     )
                 }
             }
@@ -173,6 +239,8 @@ data class InputMapConfig @JsonCreator constructor(
                     scale = binding.scale,
                     deadZone = binding.deadZone,
                     invert = binding.invert,
+                    slot = binding.resolvedSlot,
+                    kind = binding.resolvedKind,
                 )
             }
         }
@@ -188,23 +256,50 @@ data class InputMapConfig @JsonCreator constructor(
                 )
             }
         }
+        for (action in canonical.actions) {
+            for (spec in action.chordSpecs) {
+                builder.bindChordSpec(
+                    context = spec.context,
+                    action = action.id,
+                    spec = spec.toBinding().chordSpec,
+                    scale = spec.scale,
+                    invert = spec.invert,
+                )
+            }
+        }
         return builder.build()
     }
 
     /** Serializes this document as canonical JSON. */
     fun toJson(): String = InputMapJson.write(this)
 
+    /**
+     * Statically detectable binding conflicts in this document; see [InputMap.findConflicts].
+     *
+     * The document is validated and built into an [InputMap] first, so malformed documents fail
+     * with the usual configuration errors instead of reporting empty conflict lists.
+     */
+    fun findConflicts(): List<InputConflict> = toInputMap().findConflicts()
+
     companion object {
         /** Stable JSON format identifier. */
         const val FORMAT: String = "oncraft.input-map"
 
-        /** Current schema version. */
-        const val VERSION: Int = 1
+        /** Current schema version; written documents always carry it. */
+        const val VERSION: Int = 4
+
+        /**
+         * Schema versions this build can read. Version 1 documents are accepted and treated as
+         * current with default `slot`/`kind` values; version 2 adds the `slot`/`kind` metadata;
+         * version 3 adds the optional `chordSpecs` array; version 4 adds `physicalKey` controls
+         * and the optional `ramp` field. There is no other migration path.
+         */
+        val SUPPORTED_VERSIONS: Set<Int> = setOf(1, 2, 3, 4)
 
         /** Empty-but-valid document with no contexts or actions. */
         val EMPTY: InputMapConfig = InputMapConfig()
 
-        /** Captures an [InputMap] in the canonical v1 representation. */
+        /** Captures an [InputMap] in the canonical v3 representation. */
         fun from(map: InputMap): InputMapConfig {
             val contexts = map.contexts().map { context ->
                 InputContextConfig(
@@ -221,6 +316,9 @@ data class InputMapConfig @JsonCreator constructor(
                     },
                     chords = definition.chords.map { scoped ->
                         InputChordConfig.from(scoped.contextId, scoped.binding)
+                    },
+                    chordSpecs = definition.chordSpecs.map { scoped ->
+                        InputChordSpecConfig.from(scoped.contextId, scoped.binding)
                     },
                 )
             }
@@ -240,23 +338,31 @@ data class InputContextConfig @JsonCreator constructor(
     @JsonProperty("enabledByDefault") val enabledByDefault: Boolean = true,
 )
 
-/** One action and its bindings/chords in the input-map JSON. */
-@JsonPropertyOrder("id", "bindings", "chords")
+/** One action and its bindings/chords/chord-specs in the input-map JSON. */
+@JsonPropertyOrder("id", "bindings", "chords", "chordSpecs")
 data class InputActionConfig @JsonCreator constructor(
     @JsonProperty("id") val id: String,
     @JsonProperty("bindings") val bindings: List<InputBindingConfig> = emptyList(),
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     @JsonProperty("chords")
     val chords: List<InputChordConfig> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @JsonProperty("chordSpecs")
+    val chordSpecs: List<InputChordSpecConfig> = emptyList(),
 )
 
 /**
- * One flattened binding in the shared v1 schema.
+ * One flattened binding in the shared schema.
  *
  * Only the fields relevant to [device] may be present. For example a key binding uses `code` and a
  * gamepad button binding uses `name`; supplying both is rejected instead of being silently ignored.
+ *
+ * `slot` and `kind` are optional v2 metadata. A missing (or `null`) `slot` means
+ * [BindingSlot.PRIMARY]; a missing `kind` means [BindingKind.ASSIGNABLE]. They are labels for
+ * settings UIs and reassignment policy, not part of the binding's function: duplicate detection
+ * ignores them.
  */
-@JsonPropertyOrder("context", "device", "code", "name", "axis", "scale", "deadZone", "invert")
+@JsonPropertyOrder("context", "device", "code", "name", "axis", "scale", "deadZone", "invert", "slot", "kind", "ramp")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class InputBindingConfig @JsonCreator constructor(
     @JsonProperty("context") val context: String,
@@ -267,15 +373,27 @@ data class InputBindingConfig @JsonCreator constructor(
     @JsonProperty("scale") val scale: Float = 1f,
     @JsonProperty("deadZone") val deadZone: Float = 0f,
     @JsonProperty("invert") val invert: Boolean = false,
+    @JsonProperty("slot") val slot: BindingSlot? = null,
+    @JsonProperty("kind") val kind: BindingKind? = null,
+    @JsonProperty("ramp") val ramp: Float? = null,
 ) {
+    /** Resolved slot; a missing `slot` field means [BindingSlot.PRIMARY]. */
+    @get:JsonIgnore
+    val resolvedSlot: BindingSlot get() = slot ?: BindingSlot.PRIMARY
+
+    /** Resolved kind; a missing `kind` field means [BindingKind.ASSIGNABLE]. */
+    @get:JsonIgnore
+    val resolvedKind: BindingKind get() = kind ?: BindingKind.ASSIGNABLE
+
     /** Converts this binding to a runtime control, validating device-specific fields. */
     fun toControl(): InputControl = InputControlConfig(device, code, name, axis).toControl()
 
-    /** Converts this binding to the runtime tuple, including scale/dead-zone validation. */
-    fun toBinding(): ActionBinding = ActionBinding(toControl(), scale, deadZone, invert)
+    /** Converts this binding to the runtime tuple, including scale/dead-zone/ramp validation. */
+    fun toBinding(): ActionBinding =
+        ActionBinding(toControl(), scale, deadZone, invert, resolvedSlot, resolvedKind, ramp)
 
     companion object {
-        /** Flattens a runtime binding into the canonical v1 shape. */
+        /** Flattens a runtime binding into the canonical shape, omitting default slot/kind. */
         fun from(context: String, binding: ActionBinding): InputBindingConfig {
             val control = InputControlConfig.from(binding.control)
             return InputBindingConfig(
@@ -287,6 +405,9 @@ data class InputBindingConfig @JsonCreator constructor(
                 scale = binding.scale,
                 deadZone = binding.deadZone,
                 invert = binding.invert,
+                slot = binding.slot.takeIf { it != BindingSlot.PRIMARY },
+                kind = binding.kind.takeIf { it != BindingKind.ASSIGNABLE },
+                ramp = binding.ramp,
             )
         }
     }
@@ -325,6 +446,55 @@ data class InputChordConfig @JsonCreator constructor(
     }
 }
 
+/**
+ * Optional chord-spec extension for the v3 input map.
+ *
+ * A chord spec is an N-ary combination of button controls held together (see [ChordSpec]); the
+ * optional `primary` entry marks the control whose fresh press steers the action's press edge.
+ * It is emitted only for actions that have one, so spec-free documents remain exactly the shared
+ * schema. Duplicate detection is unified with [InputChordConfig]: a two-control spec without a
+ * primary duplicates the equal binary chord.
+ */
+@JsonPropertyOrder("context", "controls", "primary", "scale", "invert")
+data class InputChordSpecConfig @JsonCreator constructor(
+    @JsonProperty("context") val context: String,
+    @JsonProperty("controls") val controls: List<InputControlConfig>,
+    @JsonProperty("primary") val primary: InputControlConfig? = null,
+    @JsonProperty("scale") val scale: Float = 1f,
+    @JsonProperty("invert") val invert: Boolean = false,
+) {
+    init {
+        if (controls.isEmpty()) {
+            inputFailure(
+                InputErrorCode.INVALID_CHORD,
+                "A chord spec needs at least two different button controls",
+            )
+        }
+    }
+
+    /** Converts this chord spec to the runtime tuple; [ChordSpec] validates the control set. */
+    fun toBinding(): ChordSpecBinding = ChordSpecBinding(
+        chordSpec = ChordSpec(
+            controls = controls.map { it.toControl() },
+            primary = primary?.toControl(),
+        ),
+        scale = scale,
+        invert = invert,
+    )
+
+    companion object {
+        /** Flattens a runtime chord spec into the optional JSON extension. */
+        fun from(context: String, binding: ChordSpecBinding): InputChordSpecConfig =
+            InputChordSpecConfig(
+                context = context,
+                controls = binding.chordSpec.controls.map { InputControlConfig.from(it) },
+                primary = binding.chordSpec.primary?.let { InputControlConfig.from(it) },
+                scale = binding.scale,
+                invert = binding.invert,
+            )
+    }
+}
+
 /** Device/code/name/axis triple used by the optional chord extension. */
 @JsonPropertyOrder("device", "code", "name", "axis")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -344,6 +514,16 @@ data class InputControlConfig @JsonCreator constructor(
                 "Key binding requires a non-null 'code'",
             )
             buildControl { InputControl.Key(keyCode) }
+        }
+
+        DEVICE_PHYSICAL_KEY -> {
+            rejectExtra(name, "name")
+            rejectExtra(axis, "axis")
+            val keyCode = code ?: inputFailure(
+                InputErrorCode.INVALID_BINDING,
+                "Physical key binding requires a non-null 'code'",
+            )
+            buildControl { InputControl.PhysicalKey(keyCode) }
         }
 
         DEVICE_MOUSE_BUTTON -> {
@@ -395,8 +575,8 @@ data class InputControlConfig @JsonCreator constructor(
 
         else -> inputFailure(
             InputErrorCode.UNSUPPORTED_DEVICE,
-            "Unsupported input device '$device'; expected key, mouseButton, gamepadButton, " +
-                "gamepadAxis or gamepadStick",
+            "Unsupported input device '$device'; expected key, physicalKey, mouseButton, " +
+                "gamepadButton, gamepadAxis or gamepadStick",
         )
     }
 
@@ -424,6 +604,7 @@ data class InputControlConfig @JsonCreator constructor(
 
     companion object {
         const val DEVICE_KEY: String = "key"
+        const val DEVICE_PHYSICAL_KEY: String = "physicalKey"
         const val DEVICE_MOUSE_BUTTON: String = "mouseButton"
         const val DEVICE_GAMEPAD_BUTTON: String = "gamepadButton"
         const val DEVICE_GAMEPAD_AXIS: String = "gamepadAxis"
@@ -432,6 +613,8 @@ data class InputControlConfig @JsonCreator constructor(
         /** Flattens a runtime control into its JSON representation. */
         fun from(control: InputControl): InputControlConfig = when (control) {
             is InputControl.Key -> InputControlConfig(DEVICE_KEY, code = control.code)
+            is InputControl.PhysicalKey ->
+                InputControlConfig(DEVICE_PHYSICAL_KEY, code = control.code)
             is InputControl.MouseButton -> InputControlConfig(DEVICE_MOUSE_BUTTON, name = control.name)
             is InputControl.GamepadButton -> InputControlConfig(DEVICE_GAMEPAD_BUTTON, name = control.name)
             is InputControl.GamepadAxis -> InputControlConfig(DEVICE_GAMEPAD_AXIS, name = control.name)
@@ -453,11 +636,20 @@ private val BINDING_ORDER: Comparator<InputBindingConfig> = compareBy(
     { it.scale },
     { it.deadZone },
     { it.invert },
+    { it.ramp ?: 0f },
 )
 
 private val CHORD_ORDER: Comparator<InputChordConfig> = compareBy(
     { it.first.sortKey() },
     { it.second.sortKey() },
+    { it.context },
+    { it.scale },
+    { it.invert },
+)
+
+private val CHORD_SPEC_ORDER: Comparator<InputChordSpecConfig> = compareBy(
+    { it.controls.joinToString("+") { control -> control.safeSortKey() } },
+    { it.primary?.safeSortKey() ?: "" },
     { it.context },
     { it.scale },
     { it.invert },
@@ -469,7 +661,10 @@ private fun InputBindingConfig.controlSortKey(): String = try {
     "$device|${code.orEmpty()}|${name.orEmpty()}|${axis.orEmpty()}"
 }
 
-private fun InputControlConfig.sortKey(): String = try {
+private fun InputControlConfig.sortKey(): String = safeSortKey()
+
+/** [stableId] when the control parses, otherwise a deterministic raw-field fallback. */
+private fun InputControlConfig.safeSortKey(): String = try {
     toControl().stableId
 } catch (_: Exception) {
     "$device|${code.orEmpty()}|${name.orEmpty()}|${axis.orEmpty()}"
@@ -505,8 +700,8 @@ private data class BindingTuple(
 
 private data class ChordTuple(
     val context: String,
-    val first: String,
-    val second: String,
+    val controlIds: List<String>,
     val scale: Float,
     val invert: Boolean,
+    val primaryId: String?,
 )

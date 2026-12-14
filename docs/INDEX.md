@@ -24,9 +24,9 @@ private tooling are not part of this export.
 | [Steering](STEERING.md) | Seek/arrive/pursue, boids, obstacle avoidance and path following |
 | [Turn scheduler](TURN-SCHEDULER.md) | Initiative, rounds, phases, action points and timed effects |
 | [Card core](CARD-CORE.md) | Card zones, seeded shuffle/draw and visibility |
-| [Input actions](INPUT-ACTIONS.md) | Device-agnostic controls, contexts, dead zones and buffering |
-| [Input Map](INPUT-MAP.md) | Versioned actions/bindings, remapping, profiles and persistence |
-| [Native input map](INPUT-MAP-NATIVE.md) | Native loading and egui rebinding |
+| [Input actions](INPUT-ACTIONS.md) | Device-agnostic controls, physical keys, contexts, dead zones, ramp and buffering |
+| [Input Map](INPUT-MAP.md) | Versioned actions/bindings v4, remapping, profiles and persistence |
+| [Native input map](INPUT-MAP-NATIVE.md) | Native loading, physical keys and egui rebinding |
 | [Scene format](SCENE_FORMAT.md) | Versioned SceneDocument v1 and canonical ordering |
 | [Prefab format](PREFAB_FORMAT.md) | Typed prefab parameters, bindings and validation |
 | [Runtime modes](RUNTIME-MODES.md) | Per-mode ECS/events and render publication gates |
@@ -60,7 +60,7 @@ private tooling are not part of this export.
 - [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol.
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
 - [Model scene runtime](MODEL-SCENE-RUNTIME.md) - imported glTF/GLB/OCPK scenes, GPU-skinned clips, bone attachments, material overrides, the play-in-editor, `oncraft.scene-edit` v2 and standalone baking.
-- [UI Document](UI-DOCUMENT.md) - versioned native overlay document: anchored windows, nested panels, lists, buttons, tooltips and PNG image widgets.
+- [UI Document](UI-DOCUMENT.md) - versioned native overlay document v2: anchored windows, nested panels, lists, buttons, tooltips, PNG image widgets and palette themes.
 - [Asset pack](ASSET-PACK.md) - OCPK v1 container, reader/registry and streaming.
 - [KTX2](KTX2.md) - KTX2 formats, upload, BC7 encoding and feature gating.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
@@ -89,6 +89,11 @@ private tooling are not part of this export.
 - [LICENSING](LICENSING.md) - add-dependency policy and compatibility rules.
 - [THIRD-PARTY](THIRD-PARTY.md) - dependency inventory and exceptions.
 - [Foundations audit](AUDIT-2026-12-10-FOUNDATIONS.md) - Kotlin audit fixes and deferred items.
+
+## Research and plans
+
+- [Input actions and UI document plan](TD-238-input-actions-research-plan.md) - T1-T8 gaps, decisions and status for `:input-actions` and `oncraft.ui-document`.
+- [UI/input research](GITHUB-RESEARCH-UI-INPUT.md) - 19 projects surveyed for input and UI patterns.
 
 ## Working rules
 

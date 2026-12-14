@@ -145,4 +145,28 @@ class InputMapTest {
 
         assertEquals(ActionId("jump"), map.action(ActionId("jump"))!!.id)
     }
+
+    @Test
+    fun `toBuilder preserves chord specs and controls include spec controls`() {
+        val map = InputMap.builder()
+            .context("gameplay")
+            .addAction("combo")
+            .bindChordSpec("gameplay", "combo", ChordSpec.of(keyA, keyD))
+            .build()
+
+        val spec = map.action(ActionId("combo"))!!.chordSpecs.single().binding
+        assertEquals(ChordSpec.of(keyA, keyD), spec.chordSpec)
+        assertTrue(map.controls().containsAll(listOf(keyA, keyD)))
+
+        val rebuilt = map.toBuilder().addAction("extra").build()
+        assertEquals(
+            map.action(ActionId("combo"))!!.chordSpecs.single().binding,
+            rebuilt.action(ActionId("combo"))!!.chordSpecs.single().binding,
+        )
+
+        val extended = map.addBinding("gameplay", "combo", InputControl.Key("Q"))
+        assertEquals(1, extended.action(ActionId("combo"))!!.chordSpecs.size)
+        assertEquals(1, extended.action(ActionId("combo"))!!.bindings.size)
+        assertTrue(extended.controls().contains(InputControl.Key("Q")))
+    }
 }

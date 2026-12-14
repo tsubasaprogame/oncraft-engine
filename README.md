@@ -139,14 +139,17 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   corner policy and diagonal cost), axial-hex A*, weighted-graph A*, per-goal
   flow fields, search budgets and supercover line-of-sight smoothing.
 - `input-actions` - device-agnostic controls, action maps with priority
-  contexts, dead zones/rescaling/inversion, combined bindings, chords, input
-  buffering and tick-driven `wasPressed`/`wasReleased` state. No LWJGL/winit
-  dependency; platform adapters feed abstract frames.
-- **Input Map** - Godot-style versioned `config/input-map.json` (contexts,
-  actions, keyboard/mouse/gamepad bindings, dead zones), runtime `rebind`/
-  `addBinding`/`removeBinding`, sparse user `InputProfile` overrides and atomic
-  `InputSettingsStore` persistence. Native clients load the same schema, expose a
-  rebinding panel and resolve keyboard + gamepad through `gilrs`.
+  contexts, dead zones/rescaling/inversion, optional per-binding `ramp`,
+  layout-independent physical keys, two-button chords and N-ary chord specs,
+  static conflict detection, binding queries for UIs, input buffering and
+  tick-driven `wasPressed`/`wasReleased` state. No LWJGL/winit dependency;
+  platform adapters feed abstract frames.
+- **Input Map** - Godot-style versioned `config/input-map.json` v4 (contexts,
+  actions, keyboard/physical-key/mouse/gamepad bindings, dead zones, ramp),
+  runtime `rebind`/`addBinding`/`removeBinding`, sparse user `InputProfile` v2
+  overrides and atomic `InputSettingsStore` persistence. Native clients load the
+  same schema, accept `physicalKey` bindings, expose a rebinding panel and
+  resolve keyboard + gamepad through `gilrs`.
 - `godot-migrate` - one-command Godot 3.x/4.x `project.godot` import: converts
   keyboard, gamepad button/axis and mouse actions into the canonical
   `oncraft.input-map` v1 document, validates it through `InputMap`, and writes a
@@ -247,8 +250,8 @@ scenes without the Kotlin bridge:
   `oncraft.scene-edit` v2 with the base asset SHA-256. A stale base is rejected
   unless `--ignore-scene-hash` is passed.
 - `--ui-document <file> [--ui-screen <id>]` renders a versioned
-  `oncraft.ui-document` v1 overlay with anchored windows, nested panels, lists,
-  buttons, tooltips and clickable PNGs.
+  `oncraft.ui-document` v2 overlay with anchored windows, nested panels, lists,
+  buttons, tooltips, clickable PNGs and palette themes.
 - `--bake-scene <out>` flattens edited draw matrices into geometry and writes a
   standalone cooked `.json` bundle or `.ocpk` pack (atomic write, SHA-256 stats,
   textures and animations preserved). Skinned/animated edits are rejected.
@@ -445,7 +448,7 @@ See [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) and
 | `pocket-worlds` | World-db + ECS-save repository with exact restore and checksummed demo |
 | `template-demo` | Copyable deterministic ECS + pocket-world + render snapshot starter |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
-| `input-actions` | Device-agnostic action mapping, contexts, buffering and chords |
+| `input-actions` | Device-agnostic action mapping, physical keys, contexts, ramp, buffering and chords |
 | `godot-migrate` | Godot 3.x/4.x `project.godot` + `.tscn` inventory and migration report |
 | `lua-scripting` | Sandboxed deterministic Lua, host snapshots and command allowlist |
 | `lua-game-bridge` | Lua commands to NetworkWorld with exactly-once tick application |

@@ -283,7 +283,7 @@ the default `select` action (left button) for 3D picking:
   panel or `Esc` clears the selection.
 - A click on the panel is consumed and never falls through to 3D picking.
 - Right-button drag orbits in yaw and pitch; middle-button drag pans; the wheel
-  remains raw zoom. Mouse wheel actions are not part of input-map schema v1 yet.
+  remains raw zoom. Mouse wheel actions are not part of the shared input-map schema yet.
 - `F` frames the selected draw and `Home` restores the initial view. `front`
   mode now really looks down the model's -Z axis; `orbit` keeps the 3/4 view.
 - `select` and `context_menu` can be rebound in `config/input-map.json`; rebind
