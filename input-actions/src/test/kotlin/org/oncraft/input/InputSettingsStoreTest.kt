@@ -69,7 +69,7 @@ class InputSettingsStoreTest {
         }
 
         assertInputError(InputErrorCode.UNSUPPORTED_VERSION) {
-            InputProfile(version = 2).validate()
+            InputProfile(version = 3).validate()
         }
         assertInputError(InputErrorCode.INVALID_CONFIG) {
             InputProfile(format = "other").validate()

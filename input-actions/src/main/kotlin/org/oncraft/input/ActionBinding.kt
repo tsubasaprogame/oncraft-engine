@@ -59,6 +59,11 @@ enum class BindingKind {
  * [slot] and [kind] are binding metadata: [slot] labels the binding's role for settings UIs and
  * [kind] controls reassignability/visibility (see [BindingKind]). Neither affects resolution;
  * resolution ignores them entirely.
+ *
+ * [ramp] is an optional per-tick attack rate for button controls. With `ramp = 0.25f` the
+ * contribution reaches full scale after four held ticks (`heldTicks * ramp`, clamped to `1`). It is
+ * ignored for axes, which already carry an analog value. A missing ramp keeps the historical
+ * instant contribution, so existing maps resolve byte-identically.
  */
 data class ActionBinding(
     val control: InputControl,
@@ -67,10 +72,17 @@ data class ActionBinding(
     val invert: Boolean = false,
     val slot: BindingSlot = BindingSlot.PRIMARY,
     val kind: BindingKind = BindingKind.ASSIGNABLE,
+    val ramp: Float? = null,
 ) {
     init {
         validateBindingScale(scale)
         validateDeadZone(deadZone)
+        if (ramp != null && (!ramp.isFinite() || ramp <= 0f)) {
+            inputFailure(
+                InputErrorCode.INVALID_BINDING,
+                "Binding ramp must be finite and positive, got $ramp",
+            )
+        }
     }
 }
 
@@ -121,6 +133,18 @@ data class ChordBinding(
 /** An [ActionBinding] registered in a named context. */
 data class ScopedBinding(
     val contextId: String,
+    val binding: ActionBinding,
+)
+
+/**
+ * A direct binding together with the action and context that own it.
+ *
+ * Returned by [InputMap.bindingsFor]; the canonical order is context priority, context id,
+ * action id and then the binding control.
+ */
+data class ScopedActionBinding(
+    val contextId: String,
+    val action: ActionId,
     val binding: ActionBinding,
 )
 

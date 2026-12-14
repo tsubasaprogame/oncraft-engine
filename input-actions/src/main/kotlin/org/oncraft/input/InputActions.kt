@@ -336,12 +336,18 @@ class InputActions(
                 frame.axisValue(control)
             }
             val isDown = value != 0f
+            val heldTicks = when {
+                !isDown -> 0
+                previous.isDown -> previous.heldTicks + 1
+                else -> 1
+            }
             next[control] = ControlState(
                 control = control,
                 isDown = isDown,
                 wasPressed = isDown && !previous.isDown,
                 wasReleased = !isDown && previous.isDown,
                 value = value,
+                heldTicks = heldTicks,
             )
         }
         return next
@@ -386,17 +392,39 @@ class InputActions(
                 suppressed += entry.binding.chordSpec.controls
             }
 
+            // A physical-key binding wins over logical key bindings for the same action in the
+            // same context. Adapters may emit both layers for one key event, so this avoids a
+            // second, layout-dependent contribution when the user authored a physical binding.
+            val physicalActions = HashSet<ActionId>()
+            for (entry in bindings) {
+                val binding = entry.binding
+                if (binding.control is InputControl.PhysicalKey &&
+                    binding.control !in consumed &&
+                    binding.control !in suppressed &&
+                    frame.isDown(binding.control)
+                ) {
+                    physicalActions += entry.action
+                }
+            }
+
             for (entry in bindings) {
                 val binding = entry.binding
                 if (binding.control in consumed || binding.control in suppressed) {
                     continue
                 }
+                if (binding.control is InputControl.Key && entry.action in physicalActions) {
+                    continue
+                }
                 when {
                     binding.control.isButton -> {
                         if (frame.isDown(binding.control)) {
+                            val factor = rampFactor(
+                                binding.ramp,
+                                controlStates[binding.control]?.heldTicks ?: 0,
+                            )
                             contribution(contributions, entry.action).add(
                                 isDown = true,
-                                value = signedScale(binding.scale, binding.invert),
+                                value = signedScale(binding.scale, binding.invert) * factor,
                             )
                         }
                     }
@@ -487,3 +515,6 @@ class InputActions(
 
 private fun signedScale(scale: Float, invert: Boolean): Float =
     clampUnit(if (invert) -scale else scale)
+
+private fun rampFactor(ramp: Float?, heldTicks: Int): Float =
+    if (ramp == null) 1f else clampUnit(heldTicks * ramp)

@@ -16,7 +16,7 @@ import com.fasterxml.jackson.module.kotlin.readValue
  * ```json
  * {
  *   "format": "oncraft.input-profile",
- *   "version": 1,
+ *   "version": 2,
  *   "overrides": [
  *     {
  *       "id": "move_forward",
@@ -48,10 +48,10 @@ data class InputProfile @JsonCreator constructor(
                 "Expected profile format '$FORMAT', got '$format'",
             )
         }
-        if (version != VERSION) {
+        if (version !in SUPPORTED_VERSIONS) {
             inputFailure(
                 InputErrorCode.UNSUPPORTED_VERSION,
-                "Unsupported input profile version $version; this build understands $VERSION",
+                "Unsupported input profile version $version; this build understands $SUPPORTED_VERSIONS",
             )
         }
         val contextIds = LinkedHashSet<String>()
@@ -252,7 +252,10 @@ data class InputProfile @JsonCreator constructor(
         const val FORMAT: String = "oncraft.input-profile"
 
         /** Current profile version. */
-        const val VERSION: Int = 1
+        const val VERSION: Int = 2
+
+        /** Profile versions this build can read; v1 has no `ramp` field. */
+        val SUPPORTED_VERSIONS: Set<Int> = setOf(1, 2)
 
         /** Profile with no overrides; applying it returns the default map unchanged. */
         val EMPTY: InputProfile = InputProfile()

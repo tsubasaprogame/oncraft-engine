@@ -122,6 +122,50 @@ class InputMap private constructor(
     /** Every control referenced by a binding, chord or chord spec, sorted by [InputControl.stableId]. */
     fun controls(): List<InputControl> = allControls
 
+    /**
+     * Direct bindings of [control], in canonical context/action order.
+     *
+     * Contexts are visited by descending priority and then id (the same order as [contexts]);
+     * within one context results are sorted by action id. Chords and chord specs are not returned;
+     * use [actionsUsing] to include them.
+     */
+    fun bindingsFor(control: InputControl): List<ScopedActionBinding> = immutableList(
+        sortedContexts.flatMap { context ->
+            bindingsByContext[context.id].orEmpty()
+                .filter { it.binding.control == control }
+                .sortedBy { it.action }
+                .map { ScopedActionBinding(context.id, it.action, it.binding) }
+        },
+    )
+
+    /**
+     * Action ids that reference [control] in a direct binding, chord or chord spec.
+     *
+     * The result is sorted lexicographically and deduplicated. This is the query a settings or
+     * HUD screen uses to answer "what does this control do?" without walking the whole map.
+     */
+    fun actionsUsing(control: InputControl): List<ActionId> = immutableList(
+        actionList
+            .filter { action ->
+                action.bindings.any { it.binding.control == control } ||
+                    action.chords.any {
+                        it.binding.chord.first == control || it.binding.chord.second == control
+                    } ||
+                    action.chordSpecs.any { control in it.binding.chordSpec.controls }
+            }
+            .map { it.id }
+            .sorted(),
+    )
+
+    /**
+     * First direct binding of [control] in canonical context/action order, or `null`.
+     *
+     * The highest-priority context wins; within it the lowest action id wins. Chords and chord
+     * specs are ignored. Use [bindingsFor] when every binding is needed.
+     */
+    fun currentBindingFor(control: InputControl): ActionBinding? =
+        bindingsFor(control).firstOrNull()?.binding
+
     /** Returns the action definition or `null`. */
     fun action(id: ActionId): ActionDefinition? = actionsById[id]
 
@@ -147,12 +191,13 @@ class InputMap private constructor(
         invert: Boolean = false,
         slot: BindingSlot = BindingSlot.PRIMARY,
         kind: BindingKind = BindingKind.ASSIGNABLE,
+        ramp: Float? = null,
     ): InputMap {
         if (!contextsById.containsKey(context)) {
             inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$context'")
         }
         return toBuilder()
-            .bind(context, action, control, scale, deadZone, invert, slot, kind)
+            .bind(context, action, control, scale, deadZone, invert, slot, kind, ramp)
             .build()
     }
 
@@ -165,6 +210,7 @@ class InputMap private constructor(
         invert: Boolean = false,
         slot: BindingSlot = BindingSlot.PRIMARY,
         kind: BindingKind = BindingKind.ASSIGNABLE,
+        ramp: Float? = null,
     ): InputMap = addBinding(
         context,
         ActionId(action),
@@ -174,6 +220,7 @@ class InputMap private constructor(
         invert,
         slot,
         kind,
+        ramp,
     )
 
     /** Copy-on-write alias for [addBinding] with an already-built [ActionBinding]. */
@@ -187,6 +234,7 @@ class InputMap private constructor(
             invert = binding.invert,
             slot = binding.slot,
             kind = binding.kind,
+            ramp = binding.ramp,
         )
 
     /**
@@ -244,6 +292,7 @@ class InputMap private constructor(
             invert = invert ?: existing.invert,
             slot = existing.slot,
             kind = existing.kind,
+            ramp = existing.ramp,
         )
         val target = matches.single()
         val duplicate = definition.bindings.any { candidate ->
@@ -252,7 +301,8 @@ class InputMap private constructor(
                 candidate.binding.control == newControl &&
                 candidate.binding.scale == replacement.scale &&
                 candidate.binding.deadZone == replacement.deadZone &&
-                candidate.binding.invert == replacement.invert
+                candidate.binding.invert == replacement.invert &&
+                candidate.binding.ramp == replacement.ramp
         }
         if (duplicate) {
             inputFailure(
@@ -528,8 +578,8 @@ class InputMap private constructor(
          * Binds [control] to [action] inside [context].
          *
          * The action must already be added. The context may be added later but must exist at
-         * [build]. The exact same context/control/scale/dead-zone/inversion tuple is rejected with
-         * [InputErrorCode.DUPLICATE_BINDING]; [slot] and [kind] are labels, not part of that
+         * [build]. The exact same context/control/scale/dead-zone/inversion/ramp tuple is rejected
+         * with [InputErrorCode.DUPLICATE_BINDING]; [slot] and [kind] are labels, not part of that
          * tuple, so the same functional binding cannot be registered twice under different slots.
          */
         fun bind(
@@ -541,14 +591,15 @@ class InputMap private constructor(
             invert: Boolean = false,
             slot: BindingSlot = BindingSlot.PRIMARY,
             kind: BindingKind = BindingKind.ASSIGNABLE,
+            ramp: Float? = null,
         ): Builder {
             val target = actions[action]
                 ?: inputFailure(
                     InputErrorCode.UNKNOWN_ACTION,
                     "Cannot bind control '$control' to unknown action '$action'",
                 )
-            val binding = ActionBinding(control, scale, deadZone, invert, slot, kind)
-            val key = BindingKey(context, control, scale, deadZone, invert)
+            val binding = ActionBinding(control, scale, deadZone, invert, slot, kind, ramp)
+            val key = BindingKey(context, control, scale, deadZone, invert, ramp)
             if (!target.bindingKeys.add(key)) {
                 inputFailure(
                     InputErrorCode.DUPLICATE_BINDING,
@@ -568,7 +619,9 @@ class InputMap private constructor(
             invert: Boolean = false,
             slot: BindingSlot = BindingSlot.PRIMARY,
             kind: BindingKind = BindingKind.ASSIGNABLE,
-        ): Builder = bind(context, ActionId(action), control, scale, deadZone, invert, slot, kind)
+            ramp: Float? = null,
+        ): Builder =
+            bind(context, ActionId(action), control, scale, deadZone, invert, slot, kind, ramp)
 
         /**
          * Binds the two-button [first]+[second] chord to [action] inside [context].
@@ -705,6 +758,7 @@ private data class BindingKey(
     val scale: Float,
     val deadZone: Float,
     val invert: Boolean,
+    val ramp: Float?,
 )
 
 /**

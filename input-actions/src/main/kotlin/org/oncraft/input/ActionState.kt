@@ -39,4 +39,6 @@ data class ControlState(
     val wasPressed: Boolean = false,
     val wasReleased: Boolean = false,
     val value: Float = 0f,
+    /** Consecutive ticks the control has been down; 0 while released. */
+    val heldTicks: Int = 0,
 )

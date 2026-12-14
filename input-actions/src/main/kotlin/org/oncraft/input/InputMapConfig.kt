@@ -9,12 +9,12 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder
 /**
  * Versioned, human-editable JSON representation of an [InputMap].
  *
- * The canonical `oncraft.input-map` v3 schema is intentionally small:
+ * The canonical `oncraft.input-map` v4 schema is intentionally small:
  *
  * ```json
  * {
  *   "format": "oncraft.input-map",
- *   "version": 3,
+ *   "version": 4,
  *   "contexts": [{"id": "gameplay", "priority": 100, "enabledByDefault": true}],
  *   "actions": [
  *     {
@@ -27,17 +27,20 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder
  * }
  * ```
  *
- * Supported binding devices are `key`, `mouseButton`, `gamepadButton`, `gamepadAxis` and
- * `gamepadStick`. A stick binding also needs `axis` (`X` or `Y`). Bindings carry optional
- * `scale`, `deadZone` and `invert` fields with the same validation as [ActionBinding], plus
- * optional `slot` (`PRIMARY`, `SECONDARY`, `GAMEPAD`) and `kind` (`ASSIGNABLE`, `FIXED`,
- * `HIDDEN`) metadata fields introduced in v2; see [BindingSlot] and [BindingKind].
+ * Supported binding devices are `key`, `physicalKey`, `mouseButton`, `gamepadButton`,
+ * `gamepadAxis` and `gamepadStick`. A stick binding also needs `axis` (`X` or `Y`). A
+ * `physicalKey` uses a W3C `KeyboardEvent.code` value (for example `KeyW`) and is
+ * layout-independent. Bindings carry optional `scale`, `deadZone`, `invert` and `ramp` fields
+ * with the same validation as [ActionBinding], plus optional `slot` (`PRIMARY`, `SECONDARY`,
+ * `GAMEPAD`) and `kind` (`ASSIGNABLE`, `FIXED`, `HIDDEN`) metadata fields introduced in v2;
+ * see [BindingSlot] and [BindingKind].
  *
  * Version 1 documents remain readable: they are treated as later versions with `slot = PRIMARY`
  * and `kind = ASSIGNABLE` for every binding. Written documents always carry the current
  * [VERSION]; `slot`/`kind` fields are omitted when they hold their defaults, and `chords`/
  * `chordSpecs` when empty, so v1/v2/v3 documents without optional extensions are byte-for-byte
- * identical.
+ * identical. Version 4 adds `physicalKey` bindings and the optional `ramp` field; older readers
+ * reject it rather than silently dropping the control.
  *
  * Chords are not part of the shared schema. This implementation represents them in optional
  * per-action `chords` (two-button) and `chordSpecs` (N-ary, with optional `primary` trigger)
@@ -283,14 +286,15 @@ data class InputMapConfig @JsonCreator constructor(
         const val FORMAT: String = "oncraft.input-map"
 
         /** Current schema version; written documents always carry it. */
-        const val VERSION: Int = 3
+        const val VERSION: Int = 4
 
         /**
          * Schema versions this build can read. Version 1 documents are accepted and treated as
          * current with default `slot`/`kind` values; version 2 adds the `slot`/`kind` metadata;
-         * version 3 adds the optional `chordSpecs` array. There is no other migration path.
+         * version 3 adds the optional `chordSpecs` array; version 4 adds `physicalKey` controls
+         * and the optional `ramp` field. There is no other migration path.
          */
-        val SUPPORTED_VERSIONS: Set<Int> = setOf(1, 2, 3)
+        val SUPPORTED_VERSIONS: Set<Int> = setOf(1, 2, 3, 4)
 
         /** Empty-but-valid document with no contexts or actions. */
         val EMPTY: InputMapConfig = InputMapConfig()
@@ -358,7 +362,7 @@ data class InputActionConfig @JsonCreator constructor(
  * settings UIs and reassignment policy, not part of the binding's function: duplicate detection
  * ignores them.
  */
-@JsonPropertyOrder("context", "device", "code", "name", "axis", "scale", "deadZone", "invert", "slot", "kind")
+@JsonPropertyOrder("context", "device", "code", "name", "axis", "scale", "deadZone", "invert", "slot", "kind", "ramp")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class InputBindingConfig @JsonCreator constructor(
     @JsonProperty("context") val context: String,
@@ -371,6 +375,7 @@ data class InputBindingConfig @JsonCreator constructor(
     @JsonProperty("invert") val invert: Boolean = false,
     @JsonProperty("slot") val slot: BindingSlot? = null,
     @JsonProperty("kind") val kind: BindingKind? = null,
+    @JsonProperty("ramp") val ramp: Float? = null,
 ) {
     /** Resolved slot; a missing `slot` field means [BindingSlot.PRIMARY]. */
     @get:JsonIgnore
@@ -383,9 +388,9 @@ data class InputBindingConfig @JsonCreator constructor(
     /** Converts this binding to a runtime control, validating device-specific fields. */
     fun toControl(): InputControl = InputControlConfig(device, code, name, axis).toControl()
 
-    /** Converts this binding to the runtime tuple, including scale/dead-zone validation. */
+    /** Converts this binding to the runtime tuple, including scale/dead-zone/ramp validation. */
     fun toBinding(): ActionBinding =
-        ActionBinding(toControl(), scale, deadZone, invert, resolvedSlot, resolvedKind)
+        ActionBinding(toControl(), scale, deadZone, invert, resolvedSlot, resolvedKind, ramp)
 
     companion object {
         /** Flattens a runtime binding into the canonical shape, omitting default slot/kind. */
@@ -402,6 +407,7 @@ data class InputBindingConfig @JsonCreator constructor(
                 invert = binding.invert,
                 slot = binding.slot.takeIf { it != BindingSlot.PRIMARY },
                 kind = binding.kind.takeIf { it != BindingKind.ASSIGNABLE },
+                ramp = binding.ramp,
             )
         }
     }
@@ -510,6 +516,16 @@ data class InputControlConfig @JsonCreator constructor(
             buildControl { InputControl.Key(keyCode) }
         }
 
+        DEVICE_PHYSICAL_KEY -> {
+            rejectExtra(name, "name")
+            rejectExtra(axis, "axis")
+            val keyCode = code ?: inputFailure(
+                InputErrorCode.INVALID_BINDING,
+                "Physical key binding requires a non-null 'code'",
+            )
+            buildControl { InputControl.PhysicalKey(keyCode) }
+        }
+
         DEVICE_MOUSE_BUTTON -> {
             rejectExtra(code, "code")
             rejectExtra(axis, "axis")
@@ -559,8 +575,8 @@ data class InputControlConfig @JsonCreator constructor(
 
         else -> inputFailure(
             InputErrorCode.UNSUPPORTED_DEVICE,
-            "Unsupported input device '$device'; expected key, mouseButton, gamepadButton, " +
-                "gamepadAxis or gamepadStick",
+            "Unsupported input device '$device'; expected key, physicalKey, mouseButton, " +
+                "gamepadButton, gamepadAxis or gamepadStick",
         )
     }
 
@@ -588,6 +604,7 @@ data class InputControlConfig @JsonCreator constructor(
 
     companion object {
         const val DEVICE_KEY: String = "key"
+        const val DEVICE_PHYSICAL_KEY: String = "physicalKey"
         const val DEVICE_MOUSE_BUTTON: String = "mouseButton"
         const val DEVICE_GAMEPAD_BUTTON: String = "gamepadButton"
         const val DEVICE_GAMEPAD_AXIS: String = "gamepadAxis"
@@ -596,6 +613,8 @@ data class InputControlConfig @JsonCreator constructor(
         /** Flattens a runtime control into its JSON representation. */
         fun from(control: InputControl): InputControlConfig = when (control) {
             is InputControl.Key -> InputControlConfig(DEVICE_KEY, code = control.code)
+            is InputControl.PhysicalKey ->
+                InputControlConfig(DEVICE_PHYSICAL_KEY, code = control.code)
             is InputControl.MouseButton -> InputControlConfig(DEVICE_MOUSE_BUTTON, name = control.name)
             is InputControl.GamepadButton -> InputControlConfig(DEVICE_GAMEPAD_BUTTON, name = control.name)
             is InputControl.GamepadAxis -> InputControlConfig(DEVICE_GAMEPAD_AXIS, name = control.name)
@@ -617,6 +636,7 @@ private val BINDING_ORDER: Comparator<InputBindingConfig> = compareBy(
     { it.scale },
     { it.deadZone },
     { it.invert },
+    { it.ramp ?: 0f },
 )
 
 private val CHORD_ORDER: Comparator<InputChordConfig> = compareBy(

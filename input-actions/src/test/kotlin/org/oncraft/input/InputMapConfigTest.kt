@@ -247,7 +247,7 @@ class InputMapConfigTest {
         }
         assertInputError(InputErrorCode.UNSUPPORTED_VERSION) {
             InputMapConfig.fromJson(
-                """{"format":"oncraft.input-map","version":4,"contexts":[],"actions":[]}""",
+                """{"format":"oncraft.input-map","version":5,"contexts":[],"actions":[]}""",
             )
         }
         assertInputError(InputErrorCode.INVALID_CONFIG) {
@@ -339,7 +339,7 @@ class InputMapConfigTest {
             .build()
 
         val config = map.toConfig()
-        assertEquals(3, config.version)
+        assertEquals(4, config.version)
         val combo = config.actions.first { it.id == "combo" }
         assertEquals(1, combo.chordSpecs.size)
         val spec = combo.chordSpecs.single()
@@ -510,9 +510,9 @@ class InputMapConfigTest {
     }
 
     @Test
-    fun `version 3 is current and versions 1 and 2 remain readable`() {
-        assertEquals(3, InputMapConfig.VERSION)
-        assertTrue(3 in InputMapConfig.SUPPORTED_VERSIONS)
+    fun `version 4 is current and versions 1 to 3 remain readable`() {
+        assertEquals(4, InputMapConfig.VERSION)
+        assertTrue(4 in InputMapConfig.SUPPORTED_VERSIONS)
 
         val v1 = InputMapConfig.fromJson(
             """{"format":"oncraft.input-map","version":1,"contexts":[{"id":"gameplay","priority":100,"enabledByDefault":true}],"actions":[{"id":"jump","bindings":[{"context":"gameplay","device":"key","code":"Space"}]}]}""",
@@ -529,5 +529,11 @@ class InputMapConfigTest {
             BindingSlot.SECONDARY,
             v2.actions.single().bindings.single().resolvedSlot,
         )
+
+        val v3 = InputMapConfig.fromJson(
+            """{"format":"oncraft.input-map","version":3,"contexts":[{"id":"gameplay","priority":100,"enabledByDefault":true}],"actions":[{"id":"jump","bindings":[{"context":"gameplay","device":"key","code":"Space"}],"chordSpecs":[]}]}""",
+        )
+        assertEquals(3, v3.version)
+        assertEquals(3, InputMapConfig.fromJson(v3.toJson()).version)
     }
 }
