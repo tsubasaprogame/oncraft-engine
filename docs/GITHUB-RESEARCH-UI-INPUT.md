@@ -654,7 +654,13 @@ curves (sensitivity/clamping vs наши mult/bias/expn из LTR), (б)
   Infinium, Monohud, Elodin, leafwing-input-manager, **Daemon**,
   **ETEngine**, **Bevy**.
 - **CC0 (ассеты):** Kenney.
-- **Clean-room только (GPL/AGPL):** Endless Sky, Space Station 14
-  (ранний код), OpenRA, SuperTuxKart, Hypersomnia, Egregoria,
-  FlightGear, **Warzone 2100**, dxx-rebirth.
+- **Clean-room только (GPL/AGPL):** Endless Sky, Space Station 14 /
+  RobustToolbox (код до 2019-03-13 — GPLv3; после — MIT), OpenRA,
+  SuperTuxKart, Hypersomnia, Egregoria, FlightGear, **Warzone 2100**,
+  dxx-rebirth.
 - **Нельзя использовать:** оригинальный Descent (Parallax), Homeworld.
+
+### UI-продолжение
+
+См. [GITHUB-RESEARCH-GAME-UI.md](GITHUB-RESEARCH-GAME-UI.md) — отдельный срез по UI разных
+жанров: 30+ игр и 25+ библиотек, лицензии и top-5 permissive-референсов для `ui-document` v3.

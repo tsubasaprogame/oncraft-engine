@@ -170,6 +170,7 @@ Space Rangers 2) на OnCraft: что совпадает, что требует 
 
 - [QUEST-PRIMITIVES-ANALYSIS.md](QUEST-PRIMITIVES-ANALYSIS.md) — анализ квестовых примитивов.
 - [GITHUB-RESEARCH-UI-INPUT.md](GITHUB-RESEARCH-UI-INPUT.md) — исследование open-source игр и движков: UI и управление, 19 проектов. Sci-fi (Limit Theory Redux, Endless Sky, Destination Sol, Monohud, Elodin, Ore Infinium, Space Station 14/RobustToolbox, thetawave, leafwing-input-manager) + жанры (RTS: OpenRA, Warzone 2100; FPS: Daemon; гонки: SuperTuxKart; top-down: Hypersomnia; city builder: Egregoria; авиасим: FlightGear; space sim движок: ETEngine; движок: Bevy input; dxx-rebirth — исключён). Лицензии и применимость к OnCraft.
+- [GITHUB-RESEARCH-GAME-UI.md](GITHUB-RESEARCH-GAME-UI.md) — UI-стек открытых игр разных жанров и библиотек: космос/4X, RTS, city builder, RPG/MMO, roguelike, FPS, гонки, авиасим, песочницы, visual novel/rhythm/JRPG. 30+ игр и 25+ UI-библиотек, звёзды/лицензии на 2026-12-14; top-5 permissive-референсов (RobustToolbox/SS14, Godot Theme, libGDX scene2d, osu!framework, RmlUi) и план для `ui-document` v3.
 - [TD-238-input-actions-research-plan.md](TD-238-input-actions-research-plan.md) — план развития `:input-actions` и `ui-document` (T1–T8) по итогам GITHUB-RESEARCH-UI-INPUT; сверено с текущим кодом.
 - [TD-236-monaco-ai-world-editor-research.md](TD-236-monaco-ai-world-editor-research.md) — Monaco, безопасный editor API и AI World Builder.
 - [TD-235-npc-comm.md](TD-235-npc-comm.md) — дизайн NPC-связи.
