@@ -278,15 +278,20 @@ fn srgb_to_linear(value: f32) -> f32 {
     }
 }
 
-/// Render and write a PNG into the preview directory.
+/// Render a frame, write the PNG and return both its path and the pixels.
+/// Goldens hash the same pixels, so each screen is rasterized only once.
 pub fn save(
     frame: &OverlayFrame,
     atlas: &GlyphAtlas,
     width: u32,
     height: u32,
     name: &str,
-) -> PathBuf {
+) -> (PathBuf, Vec<u8>) {
     let pixels = render(frame, atlas, width, height);
+    (write_png(&pixels, width, height, name), pixels)
+}
+
+fn write_png(pixels: &[u8], width: u32, height: u32, name: &str) -> PathBuf {
     let dir = preview_dir();
     std::fs::create_dir_all(&dir).expect("preview dir");
     let path = dir.join(format!("{name}.png"));
@@ -295,8 +300,18 @@ pub fn save(
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().expect("png header");
-    writer.write_image_data(&pixels).expect("png data");
+    writer.write_image_data(pixels).expect("png data");
     path
+}
+
+/// FNV-1a over RGBA bytes: a compact fingerprint of a whole rendered frame.
+fn digest(pixels: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in pixels {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 fn preview_dir() -> PathBuf {
@@ -379,16 +394,43 @@ mod tests {
         model
     }
 
+    /// Rasterize once, keep the PNG for human review and pin the whole frame
+    /// with a pixel digest. On a mismatch the new digest and PNG path print;
+    /// when the visual change is intended, update the constant to match.
+    fn golden(
+        name: &str,
+        frame: &crate::overlay::OverlayFrame,
+        atlas: &crate::text::GlyphAtlas,
+        width: u32,
+        height: u32,
+        expected: u64,
+    ) {
+        let (path, pixels) = super::save(frame, atlas, width, height, name);
+        let actual = super::digest(&pixels);
+        assert_eq!(
+            expected,
+            actual,
+            "golden `{name}` changed ({}): expected {expected:#018x}, got {actual:#018x}",
+            path.display()
+        );
+    }
+
     #[test]
     fn renders_the_ship_screen() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
         let frame = crate::overlay::build_overlay(&ship_model(), [1280, 720], &atlas);
-        let path = super::save(&frame, &atlas, 1280, 720, "ship-screen");
-        assert!(path.exists());
         assert!(
             frame.missing_glyphs.is_empty(),
             "{:?}",
             frame.missing_glyphs
+        );
+        golden(
+            "ship-screen",
+            &frame,
+            &atlas,
+            1280,
+            720,
+            0x9529_0bd7_b3ea_4ae3,
         );
     }
 
@@ -423,12 +465,18 @@ mod tests {
     fn renders_the_market_screen() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
         let frame = crate::overlay::build_overlay(&market_model(), [1280, 720], &atlas);
-        let path = super::save(&frame, &atlas, 1280, 720, "market-screen");
-        assert!(path.exists());
         assert!(
             frame.missing_glyphs.is_empty(),
             "{:?}",
             frame.missing_glyphs
+        );
+        golden(
+            "market-screen",
+            &frame,
+            &atlas,
+            1280,
+            720,
+            0x84a6_8699_bbd0_cc6f,
         );
     }
 
@@ -437,12 +485,18 @@ mod tests {
     fn renders_the_space_hud() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
         let frame = crate::overlay::build_overlay(&space_model(), [1280, 720], &atlas);
-        let path = super::save(&frame, &atlas, 1280, 720, "space-hud");
-        assert!(path.exists());
         assert!(
             frame.missing_glyphs.is_empty(),
             "{:?}",
             frame.missing_glyphs
+        );
+        golden(
+            "space-hud",
+            &frame,
+            &atlas,
+            1280,
+            720,
+            0x7399_913d_accd_d632,
         );
     }
 
@@ -453,13 +507,19 @@ mod tests {
     fn renders_the_space_hud_on_a_scaled_surface() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
         let frame = crate::overlay::build_overlay(&space_model(), [1024, 576], &atlas);
-        let path = super::save(&frame, &atlas, 1280, 720, "space-hud-scaled");
-        assert!(path.exists());
         assert!(!frame.lines.is_empty());
         assert!(
             frame.missing_glyphs.is_empty(),
             "{:?}",
             frame.missing_glyphs
+        );
+        golden(
+            "space-hud-scaled",
+            &frame,
+            &atlas,
+            1280,
+            720,
+            0x80ea_a13f_49dd_0e65,
         );
     }
 
@@ -471,12 +531,18 @@ mod tests {
         let mut model = market_model();
         model.market_screen_open = false;
         let frame = crate::overlay::build_overlay(&model, [1280, 720], &atlas);
-        let path = super::save(&frame, &atlas, 1280, 720, "facility-screen");
-        assert!(path.exists());
         assert!(
             frame.missing_glyphs.is_empty(),
             "{:?}",
             frame.missing_glyphs
+        );
+        golden(
+            "facility-screen",
+            &frame,
+            &atlas,
+            1280,
+            720,
+            0xacc4_27aa_b597_e0f2,
         );
     }
 
@@ -504,12 +570,18 @@ mod tests {
             ],
         });
         let frame = crate::overlay::build_overlay(&model, [1280, 720], &atlas);
-        let path = super::save(&frame, &atlas, 1280, 720, "context-menu");
-        assert!(path.exists());
         assert!(
             frame.missing_glyphs.is_empty(),
             "{:?}",
             frame.missing_glyphs
+        );
+        golden(
+            "context-menu",
+            &frame,
+            &atlas,
+            1280,
+            720,
+            0xbc36_1be4_7079_4b9c,
         );
     }
 
@@ -518,8 +590,14 @@ mod tests {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
         let fonts = crate::b8::Fonts::new(&atlas);
         let frame = super::font_sheet(&fonts, 640, 360);
-        let path = super::save(&frame, &atlas, 640, 360, "font-sheet");
-        assert!(path.exists());
+        golden(
+            "font-sheet",
+            &frame,
+            &atlas,
+            640,
+            360,
+            0x6852_523f_a033_a9ba,
+        );
     }
 
     /// A glyph must keep its shape after the distance-field threshold: a
