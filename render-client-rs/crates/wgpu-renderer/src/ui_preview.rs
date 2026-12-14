@@ -523,8 +523,7 @@ mod tests {
         );
     }
 
-    /// Facility fallback list (legacy `Painter`): the baseline for the
-    /// migration to `b8::Paint`.
+    /// Facility fallback list: `Painter` now draws in B8 roles.
     #[test]
     fn renders_the_facility_screen() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
@@ -542,7 +541,7 @@ mod tests {
             &atlas,
             1280,
             720,
-            0xacc4_27aa_b597_e0f2,
+            0xefb3_7e99_4e4c_1c11,
         );
     }
 

@@ -189,7 +189,6 @@ pub fn hit_test(frame: &OverlayFrame, x: f32, y: f32) -> Option<&OverlayAction> 
 }
 
 const MARGIN: f32 = 24.0;
-const LINE_GAP: f32 = 4.0;
 
 /// Подписи тел мельче HUD, иначе сцена превращается в список названий.
 const LABEL_SCALE: f32 = 0.55;
@@ -204,11 +203,6 @@ const LABEL_BG: [f32; 4] = [0.01, 0.03, 0.02, 0.72];
 // цвете, перевод из hex выполнен по формуле sRGB → linear.
 // #5DA9E9 акцент, #8CC7F5 акцент светлый, #101923 панель, #142231 приподнятая,
 // #EAF2F8 текст, #8C9CAE приглушённый, #E87878 опасность, линия #D5E8F5 альфа 0.13.
-const PRIMARY: [f32; 4] = [0.823, 0.888, 0.939, 1.0];
-const MUTED: [f32; 4] = [0.262, 0.332, 0.423, 0.9];
-const WARNING: [f32; 4] = [0.807, 0.188, 0.188, 1.0];
-const DISABLED: [f32; 4] = [0.262, 0.332, 0.423, 0.6];
-
 const B8_PANEL: [f32; 4] = [0.005, 0.010, 0.017, 0.92];
 const B8_ACCENT: [f32; 4] = [0.109, 0.397, 0.815, 1.0];
 const B8_ACCENT_STRONG: [f32; 4] = [0.262, 0.571, 0.913, 1.0];
@@ -391,7 +385,8 @@ pub fn build_overlay(
     }
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
-    let max_width = (width - MARGIN * 2.0).max(atlas.measure("Ж") * 4.0);
+    let fonts = Fonts::new(atlas);
+    let max_width = (width - MARGIN * 2.0).max(fonts.measure(Role::Body, "ЖЖЖЖ"));
     let mut frame = OverlayFrame::default();
     if model.screen == Screen::Facility {
         // Плавная тень слева: городской фон яркий, резкая граница выглядит
@@ -425,7 +420,7 @@ pub fn build_overlay(
         B8_LINE,
     );
     let mut painter = Painter {
-        atlas,
+        fonts,
         width,
         height,
         max_width: max_width.min(660.0),
@@ -440,38 +435,41 @@ pub fn build_overlay(
     } else {
         model.system_id.as_str()
     };
-    painter.line(&format!("СИСТЕМА: {system}"), MUTED);
+    painter.line(&format!("СИСТЕМА: {system}"), palette::MUTED);
     if let Some(target) = &model.pending_landing {
-        painter.line(&format!("ПОСАДКА: {target}"), WARNING);
+        painter.line(&format!("ПОСАДКА: {target}"), palette::DANGER);
     }
     if let Some(credits) = model.credits {
-        painter.line(&format!("КРЕДИТЫ: {credits}"), MUTED);
+        painter.line(&format!("КРЕДИТЫ: {credits}"), palette::MUTED);
     } else {
-        painter.line("КРЕДИТЫ: —", MUTED);
+        painter.line("КРЕДИТЫ: —", palette::MUTED);
     }
     if let Some(cargo) = model.cargo {
-        painter.line(&format!("ТРЮМ: {}/{}", cargo.used, cargo.capacity), MUTED);
+        painter.line(
+            &format!("ТРЮМ: {}/{}", cargo.used, cargo.capacity),
+            palette::MUTED,
+        );
     }
     if let Some(name) = &model.player_name {
-        painter.line(&format!("ПИЛОТ: {name}"), MUTED);
+        painter.line(&format!("ПИЛОТ: {name}"), palette::MUTED);
     }
     match &model.ship {
         Some(ship) => {
             let hull_color = if ship.max_hull_hp > 0
                 && i64::from(ship.hull_hp) * 4 <= i64::from(ship.max_hull_hp)
             {
-                WARNING
+                palette::DANGER
             } else {
-                PRIMARY
+                palette::INK
             };
             painter.line(
                 &format!("КОРПУС: {}/{}", ship.hull_hp, ship.max_hull_hp),
                 hull_color,
             );
             let shield_color = if ship.shield_reduction_percent > 0 {
-                PRIMARY
+                palette::ACCENT_STRONG
             } else {
-                DISABLED
+                palette::FAINT
             };
             painter.line(
                 &format!("ЩИТ: {}%", ship.shield_reduction_percent),
@@ -480,8 +478,8 @@ pub fn build_overlay(
         }
         None => {
             // Игрока нет в снапшоте — не подставляем чужие числа.
-            painter.line("КОРПУС: —", DISABLED);
-            painter.line("ЩИТ: —", DISABLED);
+            painter.line("КОРПУС: —", palette::FAINT);
+            painter.line("ЩИТ: —", palette::FAINT);
         }
     }
     if let Some(combat) = &model.combat {
@@ -490,25 +488,25 @@ pub fn build_overlay(
                 "ХОД: {} • ТИКОВ: {}/{}",
                 combat.turn_number, combat.tick_remaining, combat.ticks_total
             ),
-            WARNING,
+            palette::DANGER,
         );
         match &combat.target_id {
-            Some(target) => painter.line(&format!("ЦЕЛЬ: {target}"), PRIMARY),
-            None => painter.line("ЦЕЛЬ: —", MUTED),
+            Some(target) => painter.line(&format!("ЦЕЛЬ: {target}"), palette::INK),
+            None => painter.line("ЦЕЛЬ: —", palette::MUTED),
         }
     }
     // Оружие — только в космосе: на станции экран занят диалогом и рынком.
     if model.screen == Screen::Space && model.ship.is_some() {
         if model.weapons.is_empty() {
-            painter.line("ОРУЖИЕ: —", DISABLED);
+            painter.line("ОРУЖИЕ: —", palette::FAINT);
         } else {
-            painter.heading("ОРУЖИЕ");
+            painter.section("ОРУЖИЕ");
             for weapon in &model.weapons {
                 let target = weapon.target_id.as_deref().unwrap_or("—");
                 let color = if weapon.target_id.is_some() {
-                    PRIMARY
+                    palette::INK
                 } else {
-                    MUTED
+                    palette::MUTED
                 };
                 painter.line(
                     &format!(
@@ -523,9 +521,16 @@ pub fn build_overlay(
 
     if let Some(dialogue) = &model.dialogue {
         painter.heading(&format!("ДИАЛОГ: {}", dialogue.title));
-        painter.line(&format!("{}: {}", dialogue.speaker, dialogue.body), PRIMARY);
+        painter.line(
+            &format!("{}: {}", dialogue.speaker, dialogue.body),
+            palette::INK,
+        );
         for (index, choice) in dialogue.choices.iter().enumerate() {
-            let color = if choice.enabled { PRIMARY } else { DISABLED };
+            let color = if choice.enabled {
+                palette::INK
+            } else {
+                palette::FAINT
+            };
             let text = format!("{}. {}", index + 1, choice.text);
             if choice.enabled {
                 painter.interactive_line(
@@ -540,18 +545,18 @@ pub fn build_overlay(
             }
         }
         if dialogue.terminal {
-            painter.line("ЗАВЕРШЕНИЕ ДИАЛОГА", MUTED);
+            painter.hint("ЗАВЕРШЕНИЕ ДИАЛОГА", palette::MUTED);
         }
     }
 
     if model.empty_activities() {
-        painter.line("АКТИВНОСТЕЙ НЕТ", WARNING);
+        painter.line("АКТИВНОСТЕЙ НЕТ", palette::DANGER);
     } else {
         for activity in &model.activities {
             let color = if activity.ready_to_turn_in {
-                WARNING
+                palette::DANGER
             } else {
-                PRIMARY
+                palette::INK
             };
             let text = format!("{} — {}", activity.title, activity_label(activity.status));
             // Действия активностей доступны только на станции и только когда
@@ -590,27 +595,27 @@ pub fn build_overlay(
                 fuel.refuel_cost, fuel.amount, fuel.capacity
             );
             if affordable {
-                painter.interactive_line(&text, PRIMARY, OverlayAction::Refuel);
+                painter.interactive_line(&text, palette::INK, OverlayAction::Refuel);
             } else {
-                painter.line(&text, DISABLED);
+                painter.line(&text, palette::FAINT);
             }
         }
     }
 
     if let Some(market) = &model.market {
-        painter.line(
+        painter.hint(
             &format!("РЫНОК: {} предложений", market.offers.len()),
-            MUTED,
+            palette::MUTED,
         );
         if market.offers.is_empty() {
-            painter.line("ПРЕДЛОЖЕНИЙ НЕТ", WARNING);
+            painter.line("ПРЕДЛОЖЕНИЙ НЕТ", palette::DANGER);
         }
         // Рынок интерактивен только на станции и когда его не перекрывает
         // диалог. Подсказка обязательна: Shift-покупка не должна быть
         // скрытым жестом.
         let market_active = model.screen == Screen::Facility && model.dialogue.is_none();
         if market_active && !market.offers.is_empty() {
-            painter.line("Shift+ЛКМ по покупке — до 5 шт.", MUTED);
+            painter.hint("Shift+ЛКМ по покупке — до 5 шт.", palette::MUTED);
         }
         for offer in &market.offers {
             let affordable = model.credits.is_none_or(|credits| offer.price <= credits);
@@ -627,13 +632,13 @@ pub fn build_overlay(
             if buy_enabled {
                 painter.interactive_line(
                     &buy_text,
-                    PRIMARY,
+                    palette::INK,
                     OverlayAction::BuyItem {
                         template_id: offer.template_id.clone(),
                     },
                 );
             } else {
-                painter.line(&buy_text, DISABLED);
+                painter.line(&buy_text, palette::FAINT);
             }
 
             if let Some(instance_id) = offer.sellable_instance_ids.first() {
@@ -641,13 +646,13 @@ pub fn build_overlay(
                 if market_active {
                     painter.interactive_line(
                         &sell_text,
-                        PRIMARY,
+                        palette::INK,
                         OverlayAction::SellItem {
                             instance_id: instance_id.clone(),
                         },
                     );
                 } else {
-                    painter.line(&sell_text, DISABLED);
+                    painter.line(&sell_text, palette::FAINT);
                 }
             }
         }
@@ -2185,7 +2190,7 @@ fn build_market_screen(
 fn draw_dock(painter: &mut Painter, model: &PresentationModel, width: f32, height: f32) {
     const DOCK_H: f32 = 58.0;
     let y = height - DOCK_H;
-    let fonts = Fonts::new(painter.atlas);
+    let fonts = painter.fonts;
     let mut ui = Paint::on_frame(&fonts, width, height, std::mem::take(&mut painter.frame));
     let mut items: Vec<(String, OverlayAction, bool)> = model
         .facilities
@@ -2278,7 +2283,7 @@ fn draw_context_menu(ui: &mut Paint<'_>, menu: &ContextMenuView) {
 }
 
 struct Painter<'a> {
-    atlas: &'a GlyphAtlas,
+    fonts: Fonts<'a>,
     width: f32,
     height: f32,
     max_width: f32,
@@ -2288,57 +2293,91 @@ struct Painter<'a> {
 }
 
 impl Painter<'_> {
+    fn atlas(&self) -> &GlyphAtlas {
+        self.fonts.atlas()
+    }
+
     fn heading(&mut self, text: &str) {
-        self.push_text(text, PRIMARY);
+        self.push_text(Role::Heading, text, palette::INK, None);
+    }
+
+    fn section(&mut self, text: &str) {
+        self.push_text(Role::Eyebrow, text, palette::ACCENT, None);
     }
 
     fn line(&mut self, text: &str, color: [f32; 4]) {
-        self.push_text_action(text, color, None);
+        self.push_text(Role::Body, text, color, None);
+    }
+
+    fn hint(&mut self, text: &str, color: [f32; 4]) {
+        self.push_text(Role::Small, text, color, None);
     }
 
     fn interactive_line(&mut self, text: &str, color: [f32; 4], action: OverlayAction) {
-        self.push_text_action(text, color, Some(action));
+        self.push_text(Role::Body, text, color, Some(action));
     }
 
-    fn push_text(&mut self, text: &str, color: [f32; 4]) {
-        self.push_text_action(text, color, None);
-    }
-
-    fn push_text_action(&mut self, text: &str, color: [f32; 4], action: Option<OverlayAction>) {
-        for line in text::wrap(self.atlas, text, self.max_width) {
+    fn push_text(
+        &mut self,
+        role: Role,
+        text: &str,
+        color: [f32; 4],
+        action: Option<OverlayAction>,
+    ) {
+        for line in text::wrap_at(
+            self.atlas(),
+            text,
+            self.max_width,
+            role.px(),
+            self.fonts.tracking(role),
+        ) {
             if line.is_empty() {
                 continue;
             }
-            self.push_line_action(&line, color, action.as_ref());
+            self.push_line_action(role, &line, color, action.as_ref());
         }
     }
 
-    fn push_line_action(&mut self, line: &str, color: [f32; 4], action: Option<&OverlayAction>) {
-        if self.y + self.atlas.line_height > self.height - MARGIN {
+    fn push_line_action(
+        &mut self,
+        role: Role,
+        line: &str,
+        color: [f32; 4],
+        action: Option<&OverlayAction>,
+    ) {
+        let value = if role.uppercase() {
+            line.to_uppercase()
+        } else {
+            line.to_string()
+        };
+        let line_height = self.fonts.line_height(role);
+        if self.y + line_height > self.height - MARGIN {
             self.frame.truncated = true;
             return;
         }
-        for missing in self.atlas.missing_glyphs(line) {
+        for missing in self.atlas().missing_glyphs_at(&value, role.px()) {
             if !self.frame.missing_glyphs.contains(&missing) {
                 self.frame.missing_glyphs.push(missing);
             }
         }
-        self.frame.lines.push(line.to_string());
+        self.frame.lines.push(value.clone());
         if let Some(action) = action {
             // Строка целиком: клик по любому месту строки, а не только по
             // глифам. Так попадание не зависит от пробелов и кириллицы.
             self.frame.regions.push(HitRegion {
-                rect: [
-                    self.x,
-                    self.y,
-                    self.width - MARGIN,
-                    self.y + self.atlas.line_height,
-                ],
+                rect: [self.x, self.y, self.width - MARGIN, self.y + line_height],
                 action: action.clone(),
             });
         }
 
-        for quad in text::layout(self.atlas, line, [self.x, self.y], 1.0) {
+        let color = crate::b8::linear(color);
+        for quad in text::layout_at(
+            self.atlas(),
+            &value,
+            [self.x, self.y],
+            role.px(),
+            self.fonts.tracking(role),
+        ) {
             push_quad(
                 &mut self.frame.vertices,
                 quad,
@@ -2347,7 +2386,11 @@ impl Painter<'_> {
                 self.height,
             );
         }
-        self.y += self.atlas.line_height + LINE_GAP;
+        let gap = match role {
+            Role::Heading => 10.0,
+            _ => 6.0,
+        };
+        self.y += line_height + gap;
     }
 }
 
@@ -2810,7 +2853,10 @@ mod tests {
         assert!(frame.lines.iter().any(|line| line.contains("Позже")));
         assert!(frame.lines.iter().any(|line| line.starts_with("РЫНОК:")));
         assert!(
-            frame.vertices.iter().any(|vertex| vertex.color == DISABLED),
+            frame
+                .vertices
+                .iter()
+                .any(|vertex| vertex.color == crate::b8::linear(palette::FAINT)),
             "disabled choice must be dimmed"
         );
     }

@@ -548,6 +548,35 @@ pub fn wrap(atlas: &GlyphAtlas, text: &str, max_width: f32) -> Vec<String> {
     lines
 }
 
+/// Перенести текст по словам для кегля `px` с трекингом `tracking` в пикселях.
+pub fn wrap_at(
+    atlas: &GlyphAtlas,
+    text: &str,
+    max_width: f32,
+    px: f32,
+    tracking: f32,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            if !current.is_empty() && atlas.measure_at(&candidate, px, tracking) > max_width {
+                lines.push(current);
+                current = word.to_string();
+            } else {
+                current = candidate;
+            }
+        }
+        lines.push(current);
+    }
+    lines
+}
+
 /// Ключ кегля: логический размер, округлённый до пикселя.
 fn key(px: f32) -> u16 {
     px.round().clamp(0.0, f32::from(u16::MAX)) as u16

@@ -604,7 +604,7 @@ impl<'a> Paint<'a> {
 /// B8 tokens are sRGB values from the prototype CSS. The overlay pipeline
 /// writes into an sRGB target and expects linear vertex colours, so every
 /// colour goes through this conversion once, at the lowest painter primitive.
-fn linear(color: [f32; 4]) -> [f32; 4] {
+pub(crate) fn linear(color: [f32; 4]) -> [f32; 4] {
     [
         srgb_to_linear(color[0]),
         srgb_to_linear(color[1]),
