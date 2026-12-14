@@ -43,6 +43,8 @@ class NetworkClient private constructor(
     private var transport: FramedNetTransport,
     private var session: NetSession,
 ) : AutoCloseable {
+    /** True when this client asked the host to join as a read-only observer. */
+    val spectator: Boolean get() = spec.spectator
     private data class Connection(
         val transport: FramedNetTransport,
         val session: NetSession,
@@ -483,6 +485,7 @@ class NetworkClient private constructor(
         val transportFactory: NetClientTransportFactory,
         val sharedSecret: String?,
         val capabilityToken: String? = null,
+        val spectator: Boolean = false,
     )
 
     companion object {
@@ -515,6 +518,7 @@ class NetworkClient private constructor(
             transportFactory: NetClientTransportFactory = PlaintextNetTransportFactory,
             sharedSecret: String? = null,
             capabilityToken: String? = null,
+            spectator: Boolean = false,
             reconnect: ReconnectPolicy? = null,
             heartbeat: HeartbeatOptions? = null,
             clockMillis: () -> Long = System::currentTimeMillis,
@@ -562,6 +566,7 @@ class NetworkClient private constructor(
                 transportFactory = transportFactory,
                 sharedSecret = sharedSecret,
                 capabilityToken = capabilityToken,
+                spectator = spectator,
             )
             val opened = openConnection(spec, connectTimeoutMillis)
             return when (opened) {
@@ -605,6 +610,7 @@ class NetworkClient private constructor(
                 sessionIdPrefix = "client",
                 authToken = spec.sharedSecret,
                 capabilityToken = spec.capabilityToken,
+                spectatorClaim = spec.spectator,
             )
             val hello = session.connect(spec.protocolVersion)
             if (hello is Result.Failure) {
