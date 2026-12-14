@@ -149,6 +149,32 @@ private static final long serialVersionUID = 0L;
     return enabled_;
   }
 
+  public static final int RICH_TEXT_FIELD_NUMBER = 4;
+  private org.oncraft.render.schema.v2.RenderRichText richText_;
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+   * @return Whether the richText field is set.
+   */
+  @java.lang.Override
+  public boolean hasRichText() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+   * @return The richText.
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderRichText getRichText() {
+    return richText_ == null ? org.oncraft.render.schema.v2.RenderRichText.getDefaultInstance() : richText_;
+  }
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichTextOrBuilder() {
+    return richText_ == null ? org.oncraft.render.schema.v2.RenderRichText.getDefaultInstance() : richText_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -172,6 +198,9 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000001) != 0)) {
       output.writeBool(3, enabled_);
     }
+    if (((bitField0_ & 0x00000002) != 0)) {
+      output.writeMessage(4, getRichText());
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -190,6 +219,10 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000001) != 0)) {
       size += com.google.protobuf.CodedOutputStream
         .computeBoolSize(3, enabled_);
+    }
+    if (((bitField0_ & 0x00000002) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(4, getRichText());
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -215,6 +248,11 @@ private static final long serialVersionUID = 0L;
       if (getEnabled()
           != other.getEnabled()) return false;
     }
+    if (hasRichText() != other.hasRichText()) return false;
+    if (hasRichText()) {
+      if (!getRichText()
+          .equals(other.getRichText())) return false;
+    }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -234,6 +272,10 @@ private static final long serialVersionUID = 0L;
       hash = (37 * hash) + ENABLED_FIELD_NUMBER;
       hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
           getEnabled());
+    }
+    if (hasRichText()) {
+      hash = (37 * hash) + RICH_TEXT_FIELD_NUMBER;
+      hash = (53 * hash) + getRichText().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -354,13 +396,19 @@ private static final long serialVersionUID = 0L;
 
     // Construct using org.oncraft.render.schema.v2.RenderChoice.newBuilder()
     private Builder() {
-
+      maybeForceBuilderInitialization();
     }
 
     private Builder(
         com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
       super(parent);
-
+      maybeForceBuilderInitialization();
+    }
+    private void maybeForceBuilderInitialization() {
+      if (com.google.protobuf.GeneratedMessageV3
+              .alwaysUseFieldBuilders) {
+        getRichTextFieldBuilder();
+      }
     }
     @java.lang.Override
     public Builder clear() {
@@ -369,6 +417,11 @@ private static final long serialVersionUID = 0L;
       id_ = "";
       text_ = "";
       enabled_ = false;
+      richText_ = null;
+      if (richTextBuilder_ != null) {
+        richTextBuilder_.dispose();
+        richTextBuilder_ = null;
+      }
       return this;
     }
 
@@ -412,6 +465,12 @@ private static final long serialVersionUID = 0L;
       if (((from_bitField0_ & 0x00000004) != 0)) {
         result.enabled_ = enabled_;
         to_bitField0_ |= 0x00000001;
+      }
+      if (((from_bitField0_ & 0x00000008) != 0)) {
+        result.richText_ = richTextBuilder_ == null
+            ? richText_
+            : richTextBuilder_.build();
+        to_bitField0_ |= 0x00000002;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -473,6 +532,9 @@ private static final long serialVersionUID = 0L;
       if (other.hasEnabled()) {
         setEnabled(other.getEnabled());
       }
+      if (other.hasRichText()) {
+        mergeRichText(other.getRichText());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -514,6 +576,13 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000004;
               break;
             } // case 24
+            case 34: {
+              input.readMessage(
+                  getRichTextFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000008;
+              break;
+            } // case 34
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -733,6 +802,127 @@ private static final long serialVersionUID = 0L;
       enabled_ = false;
       onChanged();
       return this;
+    }
+
+    private org.oncraft.render.schema.v2.RenderRichText richText_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderRichText, org.oncraft.render.schema.v2.RenderRichText.Builder, org.oncraft.render.schema.v2.RenderRichTextOrBuilder> richTextBuilder_;
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     * @return Whether the richText field is set.
+     */
+    public boolean hasRichText() {
+      return ((bitField0_ & 0x00000008) != 0);
+    }
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     * @return The richText.
+     */
+    public org.oncraft.render.schema.v2.RenderRichText getRichText() {
+      if (richTextBuilder_ == null) {
+        return richText_ == null ? org.oncraft.render.schema.v2.RenderRichText.getDefaultInstance() : richText_;
+      } else {
+        return richTextBuilder_.getMessage();
+      }
+    }
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     */
+    public Builder setRichText(org.oncraft.render.schema.v2.RenderRichText value) {
+      if (richTextBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        richText_ = value;
+      } else {
+        richTextBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000008;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     */
+    public Builder setRichText(
+        org.oncraft.render.schema.v2.RenderRichText.Builder builderForValue) {
+      if (richTextBuilder_ == null) {
+        richText_ = builderForValue.build();
+      } else {
+        richTextBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000008;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     */
+    public Builder mergeRichText(org.oncraft.render.schema.v2.RenderRichText value) {
+      if (richTextBuilder_ == null) {
+        if (((bitField0_ & 0x00000008) != 0) &&
+          richText_ != null &&
+          richText_ != org.oncraft.render.schema.v2.RenderRichText.getDefaultInstance()) {
+          getRichTextBuilder().mergeFrom(value);
+        } else {
+          richText_ = value;
+        }
+      } else {
+        richTextBuilder_.mergeFrom(value);
+      }
+      if (richText_ != null) {
+        bitField0_ |= 0x00000008;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     */
+    public Builder clearRichText() {
+      bitField0_ = (bitField0_ & ~0x00000008);
+      richText_ = null;
+      if (richTextBuilder_ != null) {
+        richTextBuilder_.dispose();
+        richTextBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderRichText.Builder getRichTextBuilder() {
+      bitField0_ |= 0x00000008;
+      onChanged();
+      return getRichTextFieldBuilder().getBuilder();
+    }
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichTextOrBuilder() {
+      if (richTextBuilder_ != null) {
+        return richTextBuilder_.getMessageOrBuilder();
+      } else {
+        return richText_ == null ?
+            org.oncraft.render.schema.v2.RenderRichText.getDefaultInstance() : richText_;
+      }
+    }
+    /**
+     * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderRichText, org.oncraft.render.schema.v2.RenderRichText.Builder, org.oncraft.render.schema.v2.RenderRichTextOrBuilder> 
+        getRichTextFieldBuilder() {
+      if (richTextBuilder_ == null) {
+        richTextBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            org.oncraft.render.schema.v2.RenderRichText, org.oncraft.render.schema.v2.RenderRichText.Builder, org.oncraft.render.schema.v2.RenderRichTextOrBuilder>(
+                getRichText(),
+                getParentForChildren(),
+                isClean());
+        richText_ = null;
+      }
+      return richTextBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

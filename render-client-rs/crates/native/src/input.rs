@@ -962,7 +962,8 @@ pub fn nearest_landable(state: &SnapshotState) -> Option<String> {
 mod tests {
     use super::*;
     use oncraft_client_core::{
-        ActivityView, ChoiceView, DialogueView, MarketView, OfferView, PresentationModel, Screen,
+        ActivityView, ChoiceView, DialogueView, MarketView, OfferView, PresentationModel,
+        RichTextView, Screen,
     };
     use oncraft_protocol::{
         decode_server_line, RenderCombat, RenderLocationKind, RenderServerMessage,
@@ -1343,14 +1344,19 @@ mod tests {
                     id: "one".to_string(),
                     text: "Первый".to_string(),
                     enabled: true,
+                    rich_text: RichTextView::plain("Первый"),
                 },
                 ChoiceView {
                     id: "two".to_string(),
                     text: "Второй".to_string(),
                     enabled: false,
+                    rich_text: RichTextView::plain("Второй"),
                 },
             ],
             terminal: false,
+            rich_title: RichTextView::plain("Диспетчер"),
+            rich_speaker: RichTextView::plain("Диспетчер"),
+            rich_body: RichTextView::plain("Привет"),
         });
         let mut input = InputState::default();
 
@@ -1414,6 +1420,9 @@ mod tests {
                     progress: 0,
                     choices: Vec::new(),
                     reward_credits: 0,
+                    rich_title: RichTextView::plain("A"),
+                    rich_body: RichTextView::default(),
+                    rich_objective: None,
                 },
                 ActivityView {
                     id: "turn-in".to_string(),
@@ -1428,6 +1437,9 @@ mod tests {
                     progress: 0,
                     choices: Vec::new(),
                     reward_credits: 0,
+                    rich_title: RichTextView::plain("B"),
+                    rich_body: RichTextView::default(),
+                    rich_objective: None,
                 },
             ],
             market: Some(MarketView::default()),

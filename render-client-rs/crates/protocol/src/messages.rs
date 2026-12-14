@@ -514,6 +514,31 @@ pub struct RenderMarketOffer {
     pub sellable_instance_ids: Vec<String>,
 }
 
+/// Semantic token on the wire; clients map it to their own palette and fall
+/// back to plain text for unknown tokens.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderTextSegment {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bold: bool,
+}
+
+/// Resolved rich text in drawing order. Additive: absent on old payloads.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderRichText {
+    #[serde(default)]
+    pub segments: Vec<RenderTextSegment>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderDialogue {
@@ -529,6 +554,12 @@ pub struct RenderDialogue {
     pub choices: Vec<RenderChoice>,
     #[serde(default)]
     pub terminal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_title: Option<RenderRichText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_speaker: Option<RenderRichText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_body: Option<RenderRichText>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -538,6 +569,8 @@ pub struct RenderChoice {
     pub text: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_text: Option<RenderRichText>,
 }
 
 fn default_true() -> bool {
@@ -570,6 +603,12 @@ pub struct RenderActivitySummary {
     pub choices: Vec<RenderChoice>,
     #[serde(default)]
     pub reward: RenderReward,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_title: Option<RenderRichText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_body: Option<RenderRichText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_objective: Option<RenderRichText>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

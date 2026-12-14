@@ -126,4 +126,49 @@ public interface RenderDialogueOrBuilder extends
    * @return The terminal.
    */
   boolean getTerminal();
+
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_title = 10;</code>
+   * @return Whether the richTitle field is set.
+   */
+  boolean hasRichTitle();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_title = 10;</code>
+   * @return The richTitle.
+   */
+  org.oncraft.render.schema.v2.RenderRichText getRichTitle();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_title = 10;</code>
+   */
+  org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichTitleOrBuilder();
+
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_speaker = 11;</code>
+   * @return Whether the richSpeaker field is set.
+   */
+  boolean hasRichSpeaker();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_speaker = 11;</code>
+   * @return The richSpeaker.
+   */
+  org.oncraft.render.schema.v2.RenderRichText getRichSpeaker();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_speaker = 11;</code>
+   */
+  org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichSpeakerOrBuilder();
+
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_body = 12;</code>
+   * @return Whether the richBody field is set.
+   */
+  boolean hasRichBody();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_body = 12;</code>
+   * @return The richBody.
+   */
+  org.oncraft.render.schema.v2.RenderRichText getRichBody();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_body = 12;</code>
+   */
+  org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichBodyOrBuilder();
 }

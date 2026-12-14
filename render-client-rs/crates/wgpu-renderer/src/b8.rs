@@ -12,6 +12,8 @@
 //! 120–150 ms. Rendering is still immediate (immediate layout into an
 //! `OverlayFrame`); only the visual language is shared.
 
+use oncraft_client_core::{RichTextSegmentView, RichTextToken, RichTextView};
+
 use crate::overlay::{OverlayFrame, SolidVertex};
 use crate::text::{self, GlyphAtlas, TextQuad};
 use crate::ui_kit::{clip_x, clip_y, push_quad};
@@ -49,6 +51,19 @@ pub mod palette {
     pub const ACCENT_FILL: [f32; 4] = [0.364_706, 0.662_745, 0.913_725, 0.031];
     /// Accent fill on hover: `rgb(accent / 9.4 %)`.
     pub const ACCENT_HOVER: [f32; 4] = [0.364_706, 0.662_745, 0.913_725, 0.094];
+
+    /// Rich-text: деньги (`#FFC24D`) — то, что игрок считает.
+    pub const RICH_CREDITS: [f32; 4] = [1.0, 0.760_784, 0.301_961, 1.0];
+    /// Rich-text: положительная репутация (`#8CE27A`).
+    pub const RICH_REPUTATION: [f32; 4] = [0.549_020, 0.886_275, 0.478_431, 1.0];
+    /// Rich-text: статистика и имена (`#3FD8FF`).
+    pub const RICH_STAT: [f32; 4] = [0.247_059, 0.847_059, 1.0, 1.0];
+    /// Rich-text: флаги и дни (`#B0BEC5`).
+    pub const RICH_FLAG: [f32; 4] = [0.690_196, 0.745_098, 0.772_549, 1.0];
+    /// Rich-text: предметы (`#C792EA`).
+    pub const RICH_ITEM: [f32; 4] = [0.780_392, 0.572_549, 0.917_647, 1.0];
+    /// Rich-text: негативная репутация и неразрешённые плейсхолдеры (`#FF6E6E`).
+    pub const RICH_NEGATIVE: [f32; 4] = [1.0, 0.431_373, 0.431_373, 1.0];
 }
 
 /// Spacing scale: 4 / 8 / 12 / 16 / 22 px, the rhythm used by B8 panels.
@@ -569,6 +584,84 @@ impl<'a> Paint<'a> {
         width
     }
 
+    /// Draw a single fitted rich-text line; returns the advance width.
+    pub fn rich_text_fit(
+        &mut self,
+        role: Role,
+        value: &RichTextView,
+        x: f32,
+        y: f32,
+        max_width: f32,
+        color: [f32; 4],
+    ) -> f32 {
+        if value.is_empty() {
+            return 0.0;
+        }
+        let fitted = fit_rich(self.fonts, role, value, max_width);
+        let line: Vec<RichRun> = fitted
+            .segments
+            .into_iter()
+            .map(|segment| RichRun {
+                text: segment.text,
+                token: segment.token,
+                bold: segment.bold,
+            })
+            .collect();
+        append_rich_line(
+            &mut self.frame,
+            self.fonts,
+            role,
+            &line,
+            [x, y],
+            color,
+            self.width,
+            self.height,
+        )
+    }
+
+    /// Single fitted rich-text line centered vertically in `[top, bottom]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rich_text_middle_fit(
+        &mut self,
+        role: Role,
+        value: &RichTextView,
+        x: f32,
+        top: f32,
+        bottom: f32,
+        max_width: f32,
+        color: [f32; 4],
+    ) {
+        let y = top + ((bottom - top) - self.fonts.line_height(role)) * 0.5;
+        self.rich_text_fit(role, value, x, y, max_width, color);
+    }
+
+    /// Draw wrapped rich text; returns the total block height.
+    pub fn rich_block(
+        &mut self,
+        role: Role,
+        value: &RichTextView,
+        x: f32,
+        y: f32,
+        max_width: f32,
+        color: [f32; 4],
+    ) -> f32 {
+        let lines = wrap_rich(self.fonts, role, value, max_width);
+        let line_height = self.fonts.line_height(role);
+        for (index, line) in lines.iter().enumerate() {
+            append_rich_line(
+                &mut self.frame,
+                self.fonts,
+                role,
+                line,
+                [x, y + index as f32 * line_height],
+                color,
+                self.width,
+                self.height,
+            );
+        }
+        lines.len() as f32 * line_height
+    }
+
     /// Clip a line to a pixel width with an ellipsis.
     pub fn fit(&self, role: Role, value: &str, max_width: f32) -> String {
         if self.fonts.measure(role, value) <= max_width {
@@ -599,6 +692,233 @@ impl<'a> Paint<'a> {
             self.height,
         );
     }
+}
+
+/// Стилизованный фрагмент строки rich-текста.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RichRun {
+    pub text: String,
+    pub token: RichTextToken,
+    pub bold: bool,
+}
+
+/// Цвет rich-токена в палитре B8; `default` наследует цвет места.
+pub fn rich_color(token: RichTextToken, base: [f32; 4]) -> [f32; 4] {
+    match token {
+        RichTextToken::Default => base,
+        RichTextToken::Credits => palette::RICH_CREDITS,
+        RichTextToken::Reputation => palette::RICH_REPUTATION,
+        RichTextToken::ReputationNegative | RichTextToken::Unknown => palette::RICH_NEGATIVE,
+        RichTextToken::Stat | RichTextToken::Name => palette::RICH_STAT,
+        RichTextToken::Flag | RichTextToken::Day => palette::RICH_FLAG,
+        RichTextToken::Item => palette::RICH_ITEM,
+    }
+}
+
+fn push_run(runs: &mut Vec<RichRun>, text: &str, token: RichTextToken, bold: bool) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = runs.last_mut() {
+        if last.token == token && last.bold == bold {
+            last.text.push_str(text);
+            return;
+        }
+    }
+    runs.push(RichRun {
+        text: text.to_string(),
+        token,
+        bold,
+    });
+}
+
+/// Разложить rich-текст по словам в строки не шире `max_width` (логические px).
+///
+/// Пробелы и переносы обрабатываются так же, как в [`text::wrap_at`]: слова
+/// разделяются одним пробелом, явный `\n` начинает новую строку. Стили
+/// сегментов сохраняются на границах слов; пустые строки пропускаются.
+pub fn wrap_rich(
+    fonts: &Fonts<'_>,
+    role: Role,
+    rich: &RichTextView,
+    max_width: f32,
+) -> Vec<Vec<RichRun>> {
+    let space_width = fonts.measure(role, " ");
+    let mut lines: Vec<Vec<RichRun>> = Vec::new();
+    let mut line: Vec<RichRun> = Vec::new();
+    let mut line_width = 0.0f32;
+    // `None` — явный перенос строки, `Some` — слово из стилизованных кусков.
+    let mut items: Vec<Option<Vec<RichRun>>> = Vec::new();
+    let mut word: Vec<RichRun> = Vec::new();
+
+    for segment in &rich.segments {
+        let mut pending = String::new();
+        for character in segment.text.chars() {
+            if character == '\n' {
+                push_run(&mut word, &pending, segment.token, segment.bold);
+                pending.clear();
+                if !word.is_empty() {
+                    items.push(Some(std::mem::take(&mut word)));
+                }
+                items.push(None);
+            } else if character.is_whitespace() {
+                push_run(&mut word, &pending, segment.token, segment.bold);
+                pending.clear();
+                if !word.is_empty() {
+                    items.push(Some(std::mem::take(&mut word)));
+                }
+            } else {
+                pending.push(character);
+            }
+        }
+        push_run(&mut word, &pending, segment.token, segment.bold);
+    }
+    if !word.is_empty() {
+        items.push(Some(word));
+    }
+
+    for item in items {
+        let Some(word) = item else {
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+                line_width = 0.0;
+            }
+            continue;
+        };
+        let word_width: f32 = word.iter().map(|run| fonts.measure(role, &run.text)).sum();
+        if !line.is_empty() {
+            if line_width + space_width + word_width > max_width {
+                lines.push(std::mem::take(&mut line));
+                line_width = 0.0;
+            } else {
+                push_run(&mut line, " ", RichTextToken::Default, false);
+                line_width += space_width;
+            }
+        }
+        for run in word {
+            push_run(&mut line, &run.text, run.token, run.bold);
+        }
+        line_width += word_width;
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Обрезать rich-текст до `max_width` с многоточием, сохранив токены.
+pub fn fit_rich(
+    fonts: &Fonts<'_>,
+    role: Role,
+    rich: &RichTextView,
+    max_width: f32,
+) -> RichTextView {
+    let width: f32 = rich
+        .segments
+        .iter()
+        .map(|segment| fonts.measure(role, &segment.text))
+        .sum();
+    if width <= max_width {
+        return rich.clone();
+    }
+    let ellipsis_width = fonts.measure(role, "…");
+    let mut result = RichTextView::default();
+    let mut used = 0.0f32;
+    'outer: for segment in &rich.segments {
+        let mut text = String::new();
+        for character in segment.text.chars() {
+            let advance = fonts.measure(role, &character.to_string());
+            if used + advance + ellipsis_width > max_width {
+                if !text.is_empty() {
+                    result.segments.push(RichTextSegmentView {
+                        text,
+                        token: segment.token,
+                        bold: segment.bold,
+                    });
+                }
+                break 'outer;
+            }
+            text.push(character);
+            used += advance;
+        }
+        if !text.is_empty() {
+            result.segments.push(RichTextSegmentView {
+                text,
+                token: segment.token,
+                bold: segment.bold,
+            });
+        }
+    }
+    result.segments.push(RichTextSegmentView {
+        text: "…".to_string(),
+        token: RichTextToken::Default,
+        bold: false,
+    });
+    result
+}
+
+/// Нарисовать одну строку rich-текста в `frame`. Жирные фрагменты
+/// дорисовываются вторым проходом со сдвигом (faux-bold).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_rich_line(
+    frame: &mut OverlayFrame,
+    fonts: &Fonts<'_>,
+    role: Role,
+    line: &[RichRun],
+    origin: [f32; 2],
+    base: [f32; 4],
+    width: f32,
+    height: f32,
+) -> f32 {
+    let uppercase = role.uppercase();
+    let line_text: String = line
+        .iter()
+        .map(|run| {
+            if uppercase {
+                run.text.to_uppercase()
+            } else {
+                run.text.clone()
+            }
+        })
+        .collect();
+    if line_text.is_empty() {
+        return 0.0;
+    }
+    for missing in fonts.atlas().missing_glyphs_at(&line_text, role.px()) {
+        if !frame.missing_glyphs.contains(&missing) {
+            frame.missing_glyphs.push(missing);
+        }
+    }
+    frame.lines.push(line_text);
+    let bold_shift = (role.px() * 0.05).clamp(0.4, 0.8);
+    let mut pen_x = origin[0];
+    for run in line {
+        if run.text.is_empty() {
+            continue;
+        }
+        let text = if uppercase {
+            run.text.to_uppercase()
+        } else {
+            run.text.clone()
+        };
+        let color = linear(rich_color(run.token, base));
+        for quad in text::layout_at(
+            fonts.atlas(),
+            &text,
+            [pen_x, origin[1]],
+            role.px(),
+            fonts.tracking(role),
+        ) {
+            push_quad(&mut frame.vertices, quad, color, width, height);
+            if run.bold {
+                let mut shifted = quad;
+                shifted.x += bold_shift;
+                push_quad(&mut frame.vertices, shifted, color, width, height);
+            }
+        }
+        pen_x += fonts.measure(role, &text);
+    }
+    pen_x - origin[0]
 }
 
 /// B8 tokens are sRGB values from the prototype CSS. The overlay pipeline
@@ -890,5 +1210,172 @@ mod tests {
             max_x <= right_clip + allowed + 1.0e-3,
             "{max_x} <= {right_clip} + {allowed}"
         );
+    }
+
+    fn rich(parts: &[(&str, RichTextToken, bool)]) -> RichTextView {
+        RichTextView {
+            segments: parts
+                .iter()
+                .map(|(text, token, bold)| RichTextSegmentView {
+                    text: (*text).to_string(),
+                    token: *token,
+                    bold: *bold,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn rich_color_maps_semantic_tokens_to_the_palette() {
+        let base = palette::INK;
+        assert_eq!(base, rich_color(RichTextToken::Default, base));
+        assert_eq!(
+            palette::RICH_CREDITS,
+            rich_color(RichTextToken::Credits, base)
+        );
+        assert_eq!(
+            palette::RICH_REPUTATION,
+            rich_color(RichTextToken::Reputation, base)
+        );
+        assert_eq!(
+            palette::RICH_NEGATIVE,
+            rich_color(RichTextToken::ReputationNegative, base)
+        );
+        assert_eq!(
+            palette::RICH_NEGATIVE,
+            rich_color(RichTextToken::Unknown, base)
+        );
+        assert_eq!(palette::RICH_STAT, rich_color(RichTextToken::Stat, base));
+        assert_eq!(palette::RICH_STAT, rich_color(RichTextToken::Name, base));
+        assert_eq!(palette::RICH_FLAG, rich_color(RichTextToken::Flag, base));
+        assert_eq!(palette::RICH_FLAG, rich_color(RichTextToken::Day, base));
+        assert_eq!(palette::RICH_ITEM, rich_color(RichTextToken::Item, base));
+    }
+
+    #[test]
+    fn wrap_rich_breaks_by_words_and_keeps_run_styles() {
+        let atlas = atlas();
+        let fonts = Fonts::new(&atlas);
+        let value = rich(&[
+            ("Баланс ", RichTextToken::Default, false),
+            ("725", RichTextToken::Credits, true),
+            (" кредитов", RichTextToken::Default, false),
+        ]);
+        let single = wrap_rich(&fonts, Role::Body, &value, 10_000.0);
+        assert_eq!(1, single.len());
+        assert_eq!(
+            vec![
+                ("Баланс ", RichTextToken::Default, false),
+                ("725", RichTextToken::Credits, true),
+                (" кредитов", RichTextToken::Default, false),
+            ],
+            single[0]
+                .iter()
+                .map(|run| (run.text.as_str(), run.token, run.bold))
+                .collect::<Vec<_>>()
+        );
+
+        let max_width = fonts.measure(Role::Body, "Баланс 725");
+        let narrow = wrap_rich(&fonts, Role::Body, &value, max_width);
+        assert_eq!(2, narrow.len(), "{narrow:?}");
+        assert_eq!(
+            ("725", RichTextToken::Credits, true),
+            (
+                narrow[0][1].text.as_str(),
+                narrow[0][1].token,
+                narrow[0][1].bold
+            ),
+            "the styled word stays one run across the break"
+        );
+        for line in &narrow {
+            let width: f32 = line
+                .iter()
+                .map(|run| fonts.measure(Role::Body, &run.text))
+                .sum();
+            assert!(
+                width <= max_width + 0.01,
+                "{:?} is wider than the limit: {width} > {max_width}",
+                line.iter().map(|run| run.text.as_str()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn wrap_rich_honours_explicit_line_breaks() {
+        let atlas = atlas();
+        let fonts = Fonts::new(&atlas);
+        let value = rich(&[("Первая строка\nВторая", RichTextToken::Default, false)]);
+        let lines = wrap_rich(&fonts, Role::Body, &value, 10_000.0);
+        assert_eq!(2, lines.len());
+        assert_eq!("Первая строка", lines[0][0].text);
+        assert_eq!("Вторая", lines[1][0].text);
+    }
+
+    #[test]
+    fn fit_rich_truncates_with_an_ellipsis_and_keeps_tokens() {
+        let atlas = atlas();
+        let fonts = Fonts::new(&atlas);
+        let value = rich(&[
+            ("Заплатить ", RichTextToken::Default, false),
+            ("12 480", RichTextToken::Credits, true),
+            (" кредитов сейчас", RichTextToken::Default, false),
+        ]);
+        assert_eq!(value, fit_rich(&fonts, Role::Body, &value, 10_000.0));
+        let full_width: f32 = value
+            .segments
+            .iter()
+            .map(|segment| fonts.measure(Role::Body, &segment.text))
+            .sum();
+        let max_width = full_width - fonts.measure(Role::Body, "сейчас");
+        let clipped = fit_rich(&fonts, Role::Body, &value, max_width);
+        assert!(clipped.plain_text().ends_with('…'));
+        assert!(clipped.plain_text().starts_with("Заплатить"));
+        assert!(
+            clipped
+                .segments
+                .iter()
+                .any(|segment| segment.token == RichTextToken::Credits),
+            "truncation does not erase semantic colours: {clipped:?}"
+        );
+        let width: f32 = clipped
+            .segments
+            .iter()
+            .map(|segment| fonts.measure(Role::Body, &segment.text))
+            .sum();
+        assert!(width <= max_width + 0.01);
+    }
+
+    #[test]
+    fn bold_runs_get_a_second_shifted_pass() {
+        let atlas = atlas();
+        let fonts = Fonts::new(&atlas);
+        let mut paint = Paint::new(&fonts, 400.0, 100.0);
+        let plain = paint.rich_text_fit(
+            Role::Body,
+            &rich(&[("Кредиты", RichTextToken::Default, false)]),
+            10.0,
+            10.0,
+            400.0,
+            palette::INK,
+        );
+        let plain_vertices = paint.frame.vertices.len();
+        paint.frame.vertices.clear();
+        let bold = paint.rich_text_fit(
+            Role::Body,
+            &rich(&[("Кредиты", RichTextToken::Credits, true)]),
+            10.0,
+            10.0,
+            400.0,
+            palette::INK,
+        );
+        assert!(
+            paint.frame.vertices.len() > plain_vertices,
+            "bold draws the same glyphs twice"
+        );
+        assert!(
+            (plain - bold).abs() < 0.01,
+            "weight does not change advance"
+        );
+        assert!(paint.frame.missing_glyphs.is_empty());
     }
 }

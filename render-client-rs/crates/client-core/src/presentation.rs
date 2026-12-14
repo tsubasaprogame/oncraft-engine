@@ -15,7 +15,7 @@
 
 use oncraft_protocol::{
     RenderActivityStatus, RenderDialogue, RenderLocationKind, RenderMarket, RenderMarketOffer,
-    RenderSnapshot,
+    RenderRichText, RenderSnapshot,
 };
 
 use crate::context::ContextMenuView;
@@ -178,6 +178,128 @@ pub struct ShipStatusView {
     pub shield_reduction_percent: i32,
 }
 
+/// Семантический тип фрагмента rich-text с провода.
+///
+/// Клиент сам выбирает цвет и начертание по токену; неизвестный токен от
+/// более нового сервера деградирует до обычного текста.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RichTextToken {
+    #[default]
+    Default,
+    Credits,
+    Reputation,
+    ReputationNegative,
+    Stat,
+    Flag,
+    Item,
+    Name,
+    Day,
+    Unknown,
+}
+
+impl RichTextToken {
+    /// Строка протокола → токен. Отсутствующий или неизвестный токен — обычный текст.
+    pub fn from_wire(value: Option<&str>) -> Self {
+        match value.unwrap_or("") {
+            "credits" => Self::Credits,
+            "reputation" => Self::Reputation,
+            "reputation_negative" => Self::ReputationNegative,
+            "stat" => Self::Stat,
+            "flag" => Self::Flag,
+            "item" => Self::Item,
+            "name" => Self::Name,
+            "day" => Self::Day,
+            "unknown" => Self::Unknown,
+            "default" | "" => Self::Default,
+            _ => Self::Default,
+        }
+    }
+
+    /// Строка провода для токена.
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Credits => "credits",
+            Self::Reputation => "reputation",
+            Self::ReputationNegative => "reputation_negative",
+            Self::Stat => "stat",
+            Self::Flag => "flag",
+            Self::Item => "item",
+            Self::Name => "name",
+            Self::Day => "day",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Один фрагмент rich-текста для отрисовки.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RichTextSegmentView {
+    pub text: String,
+    pub token: RichTextToken,
+    pub bold: bool,
+}
+
+/// Готовый к показу rich-текст.
+///
+/// Всегда заполнен: если сервер не прислал rich-поле (старый payload) или
+/// прислал пустое, используется fallback из плоского текста одним сегментом.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RichTextView {
+    pub segments: Vec<RichTextSegmentView>,
+}
+
+impl RichTextView {
+    /// Плоский текст одним сегментом по умолчанию.
+    pub fn plain(text: &str) -> Self {
+        if text.is_empty() {
+            return Self::default();
+        }
+        Self {
+            segments: vec![RichTextSegmentView {
+                text: text.to_string(),
+                token: RichTextToken::Default,
+                bold: false,
+            }],
+        }
+    }
+
+    /// Rich-поле с провода с честным fallback на плоский текст.
+    pub fn from_wire(rich: Option<&RenderRichText>, plain: &str) -> Self {
+        let Some(rich) = rich else {
+            return Self::plain(plain);
+        };
+        if rich.segments.is_empty() {
+            return Self::plain(plain);
+        }
+        Self {
+            segments: rich
+                .segments
+                .iter()
+                .map(|segment| RichTextSegmentView {
+                    text: segment.text.clone(),
+                    token: RichTextToken::from_wire(segment.token.as_deref()),
+                    bold: segment.bold,
+                })
+                .collect(),
+        }
+    }
+
+    /// Склеить сегменты в плоский текст.
+    pub fn plain_text(&self) -> String {
+        let mut text = String::new();
+        for segment in &self.segments {
+            text.push_str(&segment.text);
+        }
+        text
+    }
+
+    /// Нет видимого текста.
+    pub fn is_empty(&self) -> bool {
+        self.segments.iter().all(|segment| segment.text.is_empty())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DialogueView {
     pub session_id: String,
@@ -188,6 +310,9 @@ pub struct DialogueView {
     pub image_id: Option<String>,
     pub choices: Vec<ChoiceView>,
     pub terminal: bool,
+    pub rich_title: RichTextView,
+    pub rich_speaker: RichTextView,
+    pub rich_body: RichTextView,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -195,6 +320,7 @@ pub struct ChoiceView {
     pub id: String,
     pub text: String,
     pub enabled: bool,
+    pub rich_text: RichTextView,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -211,6 +337,9 @@ pub struct ActivityView {
     pub progress: i32,
     pub choices: Vec<ChoiceView>,
     pub reward_credits: i64,
+    pub rich_title: RichTextView,
+    pub rich_body: RichTextView,
+    pub rich_objective: Option<RichTextView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -255,6 +384,26 @@ impl PresentationModel {
                         progress: activity.progress,
                         choices: map_choices(&activity.choices),
                         reward_credits: activity.reward.credits,
+                        rich_title: RichTextView::from_wire(
+                            activity.rich_title.as_ref(),
+                            &activity.title,
+                        ),
+                        rich_body: RichTextView::from_wire(
+                            activity.rich_body.as_ref(),
+                            &activity.body,
+                        ),
+                        rich_objective: match (
+                            activity.objective.as_deref(),
+                            activity.rich_objective.as_ref(),
+                        ) {
+                            (Some(objective), rich) => {
+                                Some(RichTextView::from_wire(rich, objective))
+                            }
+                            (None, Some(rich)) if !rich.segments.is_empty() => {
+                                Some(RichTextView::from_wire(Some(rich), ""))
+                            }
+                            (None, _) => None,
+                        },
                     })
                     .collect()
             })
@@ -414,6 +563,7 @@ fn map_choices(choices: &[oncraft_protocol::RenderChoice]) -> Vec<ChoiceView> {
             id: choice.id.clone(),
             text: choice.text.clone(),
             enabled: choice.enabled,
+            rich_text: RichTextView::from_wire(choice.rich_text.as_ref(), &choice.text),
         })
         .collect()
 }
@@ -428,6 +578,9 @@ fn map_dialogue(dialogue: &RenderDialogue) -> DialogueView {
         image_id: dialogue.image_id.clone(),
         choices: map_choices(&dialogue.choices),
         terminal: dialogue.terminal,
+        rich_title: RichTextView::from_wire(dialogue.rich_title.as_ref(), &dialogue.title),
+        rich_speaker: RichTextView::from_wire(dialogue.rich_speaker.as_ref(), &dialogue.speaker),
+        rich_body: RichTextView::from_wire(dialogue.rich_body.as_ref(), &dialogue.body),
     }
 }
 
@@ -684,6 +837,131 @@ mod tests {
         assert!(
             activity.choices[0].enabled,
             "default enabled=true as in the contract"
+        );
+    }
+
+    #[test]
+    fn rich_fields_map_tokens_and_fall_back_to_plain_text() {
+        let snapshot = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":7,"tick":60,"systemId":"sol",
+                "worldPhase":"PLANNING","ships":[],"bodies":[],
+                "location":{"kind":"FACILITY","systemId":"sol","facilityId":"hub"},
+                "interaction":{"credits":725,
+                    "dialogue":{"sessionId":"s","dialogueId":"d","npcId":"n",
+                        "title":"Диалог","speaker":"Капитан","body":"Баланс 725",
+                        "choices":[{"id":"pay","text":"Заплатить 725",
+                            "richText":{"segments":[
+                                {"text":"Заплатить "},
+                                {"text":"725","token":"credits","bold":true},
+                                {"text":"!","token":"from_the_future"}
+                            ]}}],
+                        "richBody":{"segments":[
+                            {"text":"Баланс "},
+                            {"text":"725","token":"credits","bold":true}
+                        ]},
+                        "terminal":false},
+                    "activities":[{"activityId":"a1","title":"Доставка",
+                        "body":"Секрет","objective":"Собрать 2",
+                        "status":"ACTIVE","progress":0,
+                        "richTitle":{"segments":[
+                            {"text":"Доставка ","token":"default"},
+                            {"text":"День 3","token":"day"}
+                        ]},
+                        "richObjective":{"segments":[
+                            {"text":"Собрать ","token":"default"},
+                            {"text":"2","token":"item"}
+                        ]}}
+                    ]}
+            }"#,
+        );
+        let model = PresentationModel::from_snapshot(&snapshot);
+        let dialogue = model.dialogue.as_ref().unwrap();
+        assert_eq!(
+            vec![RichTextSegmentView {
+                text: "Диалог".to_string(),
+                token: RichTextToken::Default,
+                bold: false,
+            }],
+            dialogue.rich_title.segments,
+            "plain fields fall back to a default segment"
+        );
+        assert_eq!(
+            "Баланс 725",
+            dialogue.rich_body.plain_text(),
+            "rich body text matches the plain field"
+        );
+        assert_eq!(RichTextToken::Credits, dialogue.rich_body.segments[1].token);
+        assert!(dialogue.rich_body.segments[1].bold);
+        let choice = &dialogue.choices[0];
+        assert_eq!(
+            vec![
+                RichTextToken::Default,
+                RichTextToken::Credits,
+                RichTextToken::Default,
+            ],
+            choice
+                .rich_text
+                .segments
+                .iter()
+                .map(|segment| segment.token)
+                .collect::<Vec<_>>(),
+            "unknown wire tokens degrade to default"
+        );
+        assert_eq!("Заплатить 725!", choice.rich_text.plain_text());
+
+        let activity = &model.activities[0];
+        assert_eq!(
+            vec![RichTextToken::Default, RichTextToken::Day],
+            activity
+                .rich_title
+                .segments
+                .iter()
+                .map(|segment| segment.token)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            vec![RichTextToken::Default],
+            activity
+                .rich_body
+                .segments
+                .iter()
+                .map(|s| s.token)
+                .collect::<Vec<_>>(),
+            "missing rich body falls back to the plain body"
+        );
+        assert_eq!("Секрет", activity.rich_body.plain_text());
+        let objective = activity.rich_objective.as_ref().unwrap();
+        assert_eq!("Собрать 2", objective.plain_text());
+        assert_eq!(RichTextToken::Item, objective.segments[1].token);
+        assert_eq!("a1", activity.id);
+    }
+
+    #[test]
+    fn every_wire_token_round_trips_and_empty_rich_uses_plain() {
+        for token in [
+            RichTextToken::Default,
+            RichTextToken::Credits,
+            RichTextToken::Reputation,
+            RichTextToken::ReputationNegative,
+            RichTextToken::Stat,
+            RichTextToken::Flag,
+            RichTextToken::Item,
+            RichTextToken::Name,
+            RichTextToken::Day,
+            RichTextToken::Unknown,
+        ] {
+            assert_eq!(token, RichTextToken::from_wire(Some(token.wire())));
+        }
+        assert_eq!(RichTextToken::Default, RichTextToken::from_wire(None));
+        assert_eq!(
+            RichTextToken::Default,
+            RichTextToken::from_wire(Some("not-a-token"))
+        );
+        let empty = RenderRichText::default();
+        assert_eq!(
+            RichTextView::plain("Позже"),
+            RichTextView::from_wire(Some(&empty), "Позже")
         );
     }
 }

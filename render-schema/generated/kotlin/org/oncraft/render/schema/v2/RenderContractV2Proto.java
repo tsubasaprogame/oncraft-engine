@@ -136,6 +136,16 @@ public final class RenderContractV2Proto {
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_oncraft_render_v2_RenderMarketOffer_fieldAccessorTable;
   static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_oncraft_render_v2_RenderTextSegment_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_oncraft_render_v2_RenderTextSegment_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_oncraft_render_v2_RenderRichText_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_oncraft_render_v2_RenderRichText_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
     internal_static_oncraft_render_v2_RenderChoice_descriptor;
   static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
@@ -317,133 +327,147 @@ public final class RenderContractV2Proto {
       "\001 \001(\t\022\014\n\004kind\030\002 \001(\t\022\r\n\005price\030\003 \001(\003\022\023\n\013ow" +
       "ned_count\030\004 \001(\005\022\017\n\007can_buy\030\005 \001(\010\022\022\n\005stoc" +
       "k\030\006 \001(\005H\000\210\001\001\022\022\n\nsell_price\030\007 \001(\003\022\035\n\025sell" +
-      "able_instance_ids\030\010 \003(\tB\010\n\006_stock\"J\n\014Ren" +
-      "derChoice\022\n\n\002id\030\001 \001(\t\022\014\n\004text\030\002 \001(\t\022\024\n\007e" +
-      "nabled\030\003 \001(\010H\000\210\001\001B\n\n\010_enabled\"\337\001\n\016Render" +
-      "Dialogue\022\022\n\nsession_id\030\001 \001(\t\022\023\n\013dialogue" +
-      "_id\030\002 \001(\t\022\016\n\006npc_id\030\003 \001(\t\022\r\n\005title\030\004 \001(\t" +
-      "\022\017\n\007speaker\030\005 \001(\t\022\014\n\004body\030\006 \001(\t\022\025\n\010image" +
-      "_id\030\007 \001(\tH\000\210\001\001\0220\n\007choices\030\010 \003(\0132\037.oncraf" +
-      "t.render.v2.RenderChoice\022\020\n\010terminal\030\t \001" +
-      "(\010B\013\n\t_image_id\"2\n\020RenderItemReward\022\017\n\007i" +
-      "tem_id\030\001 \001(\t\022\r\n\005count\030\002 \001(\005\"\367\001\n\014RenderRe" +
-      "ward\022\017\n\007credits\030\001 \001(\003\0222\n\005items\030\002 \003(\0132#.o" +
-      "ncraft.render.v2.RenderItemReward\022C\n\nrep" +
-      "utation\030\003 \003(\0132/.oncraft.render.v2.Render" +
-      "Reward.ReputationEntry\022\017\n\007unlocks\030\004 \003(\t\022" +
-      "\031\n\021next_activity_ids\030\005 \003(\t\0321\n\017Reputation" +
-      "Entry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(\005:\0028\001\"\266\003" +
-      "\n\025RenderActivitySummary\022\023\n\013activity_id\030\001" +
-      " \001(\t\022\r\n\005title\030\002 \001(\t\022\014\n\004body\030\003 \001(\t\022\026\n\tobj" +
-      "ective\030\004 \001(\tH\000\210\001\001\0227\n\006status\030\005 \001(\0162\'.oncr" +
-      "aft.render.v2.RenderActivityStatus\022\030\n\020re" +
-      "ady_to_turn_in\030\006 \001(\010\022\022\n\ncan_accept\030\007 \001(\010" +
-      "\022\023\n\013can_turn_in\030\010 \001(\010\022\034\n\017current_step_id" +
-      "\030\t \001(\tH\001\210\001\001\022\020\n\010progress\030\n \001(\005\022\025\n\010image_i" +
-      "d\030\013 \001(\tH\002\210\001\001\0220\n\007choices\030\014 \003(\0132\037.oncraft." +
-      "render.v2.RenderChoice\022/\n\006reward\030\r \001(\0132\037" +
-      ".oncraft.render.v2.RenderRewardB\014\n\n_obje" +
-      "ctiveB\022\n\020_current_step_idB\013\n\t_image_id\"\325" +
-      "\002\n\021RenderInteraction\022\017\n\007credits\030\001 \001(\003\022/\n" +
-      "\006player\030\002 \001(\0132\037.oncraft.render.v2.Render" +
-      "Player\0223\n\010dialogue\030\003 \001(\0132!.oncraft.rende" +
-      "r.v2.RenderDialogue\022<\n\nactivities\030\004 \003(\0132" +
-      "(.oncraft.render.v2.RenderActivitySummar" +
-      "y\022/\n\006market\030\005 \001(\0132\037.oncraft.render.v2.Re" +
-      "nderMarket\022+\n\004fuel\030\006 \001(\0132\035.oncraft.rende" +
-      "r.v2.RenderFuel\022-\n\005cargo\030\007 \001(\0132\036.oncraft" +
-      ".render.v2.RenderCargo\"\255\006\n\016RenderSnapsho" +
-      "t\022\026\n\016schema_version\030\001 \001(\005\022\020\n\010sequence\030\002 " +
-      "\001(\003\022\014\n\004tick\030\003 \001(\003\022\021\n\tsystem_id\030\004 \001(\t\0228\n\013" +
-      "world_phase\030\005 \001(\0162#.oncraft.render.v2.Re" +
-      "nderWorldPhase\022,\n\005ships\030\006 \003(\0132\035.oncraft." +
-      "render.v2.RenderShip\022-\n\006bodies\030\007 \003(\0132\035.o" +
-      "ncraft.render.v2.RenderBody\022/\n\006combat\030\010 " +
-      "\001(\0132\037.oncraft.render.v2.RenderCombat\0223\n\010" +
-      "location\030\t \001(\0132!.oncraft.render.v2.Rende" +
-      "rLocation\0229\n\013interaction\030\n \001(\0132$.oncraft" +
-      ".render.v2.RenderInteraction\0227\n\013jump_poi" +
-      "nts\030\013 \003(\0132\".oncraft.render.v2.RenderJump" +
-      "Point\022+\n\004star\030\014 \001(\0132\035.oncraft.render.v2." +
-      "RenderStar\0227\n\004type\030\r \001(\0162$.oncraft.rende" +
-      "r.v2.RenderMessageTypeH\000\210\001\001\0226\n\rrender_or" +
-      "igin\030d \001(\0132\037.oncraft.render.v2.RenderOri" +
-      "gin\022\027\n\nspace_unit\030e \001(\001H\001\210\001\001\022@\n\020skinned_" +
-      "entities\030f \003(\0132&.oncraft.render.v2.Rende" +
-      "rSkinnedEntity\022?\n\017model_instances\030g \003(\0132" +
-      "&.oncraft.render.v2.RenderModelInstanceB" +
-      "\007\n\005_typeB\r\n\013_space_unitJ\005\010h\020\310\001J\006\010\310\001\020\254\002\"\244" +
-      "\003\n\rRenderCommand\022\026\n\016schema_version\030\001 \001(\005" +
-      "\022\022\n\ncommand_id\030\002 \001(\t\0222\n\004kind\030\003 \001(\0162$.onc" +
-      "raft.render.v2.RenderCommandKind\022\016\n\001x\030\004 " +
-      "\001(\005H\000\210\001\001\022\016\n\001y\030\005 \001(\005H\001\210\001\001\022\027\n\nslot_index\030\006" +
-      " \001(\005H\002\210\001\001\022\026\n\ttarget_id\030\007 \001(\tH\003\210\001\001\022\027\n\nses" +
-      "sion_id\030\010 \001(\tH\004\210\001\001\022\026\n\tchoice_id\030\t \001(\tH\005\210" +
-      "\001\001\022\025\n\010quantity\030\n \001(\005H\006\210\001\001\0227\n\004type\030\013 \001(\0162" +
-      "$.oncraft.render.v2.RenderMessageTypeH\007\210" +
-      "\001\001B\004\n\002_xB\004\n\002_yB\r\n\013_slot_indexB\014\n\n_target" +
-      "_idB\r\n\013_session_idB\014\n\n_choice_idB\013\n\t_qua" +
-      "ntityB\007\n\005_typeJ\005\010d\020\310\001\"\321\001\n\nCommandAck\022\026\n\016" +
-      "schema_version\030\001 \001(\005\022\022\n\ncommand_id\030\002 \001(\t" +
-      "\022\020\n\010accepted\030\003 \001(\010\022\021\n\004code\030\004 \001(\tH\000\210\001\001\022\024\n" +
-      "\007message\030\005 \001(\tH\001\210\001\001\0227\n\004type\030\006 \001(\0162$.oncr" +
-      "aft.render.v2.RenderMessageTypeH\002\210\001\001B\007\n\005" +
-      "_codeB\n\n\010_messageB\007\n\005_typeJ\005\010d\020\310\001\"\225\001\n\023Re" +
-      "nderProtocolError\022\026\n\016schema_version\030\001 \001(" +
-      "\005\022\014\n\004code\030\002 \001(\t\022\017\n\007message\030\003 \001(\t\0227\n\004type" +
-      "\030\004 \001(\0162$.oncraft.render.v2.RenderMessage" +
-      "TypeH\000\210\001\001B\007\n\005_typeJ\005\010d\020\310\001\"\253\002\n\017RenderShip" +
-      "Delta\022\n\n\002id\030\001 \001(\t\0220\n\010position\030\002 \001(\0132\036.on" +
-      "craft.render.v2.RenderPoint\022\024\n\007heading\030\003" +
-      " \001(\001H\000\210\001\001\022\022\n\005speed\030\004 \001(\001H\001\210\001\001\022\024\n\007hull_hp" +
-      "\030\005 \001(\005H\002\210\001\001\022\026\n\tshield_hp\030\006 \001(\005H\003\210\001\001\0228\n\020a" +
-      "utopilot_target\030\007 \001(\0132\036.oncraft.render.v" +
-      "2.RenderPoint\022\030\n\020clears_autopilot\030\010 \001(\010B" +
-      "\n\n\010_headingB\010\n\006_speedB\n\n\010_hull_hpB\014\n\n_sh" +
-      "ield_hp\"\202\004\n\023RenderSnapshotDelta\022\026\n\016schem" +
-      "a_version\030\001 \001(\005\022\020\n\010sequence\030\002 \001(\003\022\025\n\rbas" +
-      "e_sequence\030\003 \001(\003\022\014\n\004tick\030\004 \001(\003\0221\n\005ships\030" +
-      "\005 \003(\0132\".oncraft.render.v2.RenderShipDelt" +
-      "a\0222\n\013added_ships\030\006 \003(\0132\035.oncraft.render." +
-      "v2.RenderShip\022\030\n\020removed_ship_ids\030\007 \003(\t\022" +
-      "/\n\006combat\030\010 \001(\0132\037.oncraft.render.v2.Rend" +
-      "erCombat\022\025\n\rclears_combat\030\t \001(\010\0223\n\010locat" +
-      "ion\030\n \001(\0132!.oncraft.render.v2.RenderLoca" +
-      "tion\0229\n\013interaction\030\013 \001(\0132$.oncraft.rend" +
-      "er.v2.RenderInteraction\022\032\n\022clears_intera" +
-      "ction\030\014 \001(\010\0227\n\004type\030\r \001(\0162$.oncraft.rend" +
-      "er.v2.RenderMessageTypeH\000\210\001\001B\007\n\005_typeJ\005\010" +
-      "d\020\310\001\"\366\002\n\016RenderEnvelope\0225\n\010snapshot\030\001 \001(" +
-      "\0132!.oncraft.render.v2.RenderSnapshotH\000\0227" +
-      "\n\005delta\030\002 \001(\0132&.oncraft.render.v2.Render" +
-      "SnapshotDeltaH\000\022,\n\003ack\030\003 \001(\0132\035.oncraft.r" +
-      "ender.v2.CommandAckH\000\0227\n\005error\030\004 \001(\0132&.o" +
-      "ncraft.render.v2.RenderProtocolErrorH\000\0223" +
-      "\n\007command\030\005 \001(\0132 .oncraft.render.v2.Rend" +
-      "erCommandH\000\0225\n\005hello\030\006 \001(\0132$.oncraft.ren" +
-      "der.v2.RenderClientHelloH\000\022\026\n\016schema_ver" +
-      "sion\030d \001(\005B\t\n\007message\"S\n\021RenderClientHel" +
-      "lo\022\030\n\020protocol_version\030\001 \001(\005\022\024\n\014capabili" +
-      "ties\030\002 \003(\t\022\016\n\006client\030\003 \001(\t*g\n\021RenderMess" +
-      "ageType\022\014\n\010SNAPSHOT\020\000\022\013\n\007COMMAND\020\001\022\017\n\013CO" +
-      "MMAND_ACK\020\002\022\022\n\016PROTOCOL_ERROR\020\003\022\022\n\016SNAPS" +
-      "HOT_DELTA\020\004*/\n\020RenderWorldPhase\022\014\n\010PLANN" +
-      "ING\020\000\022\r\n\tRESOLVING\020\001*G\n\024RenderActivitySt" +
-      "atus\022\r\n\tAVAILABLE\020\000\022\n\n\006ACTIVE\020\001\022\024\n\020READY" +
-      "_TO_TURN_IN\020\002*\257\003\n\021RenderCommandKind\022\016\n\nS" +
-      "TART_TURN\020\000\022\021\n\rSET_AUTOPILOT\020\001\022\r\n\tHYPERJ" +
-      "UMP\020\002\022\020\n\014START_COMBAT\020\003\022\016\n\nEND_COMBAT\020\004\022" +
-      "\025\n\021SET_WEAPON_TARGET\020\005\022\027\n\023CLEAR_WEAPON_T" +
-      "ARGET\020\006\022\023\n\017REQUEST_LANDING\020\007\022\024\n\020COMPLETE" +
-      "_LANDING\020\010\022\013\n\007TAKEOFF\020\t\022\022\n\016ENTER_FACILIT" +
-      "Y\020\n\022\022\n\016LEAVE_FACILITY\020\013\022\026\n\022START_HUB_DIA" +
-      "LOGUE\020\014\022\023\n\017CHOOSE_DIALOGUE\020\r\022\022\n\016CLOSE_DI" +
-      "ALOGUE\020\016\022\023\n\017ACCEPT_ACTIVITY\020\017\022\023\n\017CHOOSE_" +
-      "ACTIVITY\020\020\022\024\n\020TURN_IN_ACTIVITY\020\021\022\023\n\017BUY_" +
-      "MARKET_ITEM\020\022\022\024\n\020SELL_MARKET_ITEM\020\023\022\n\n\006R" +
-      "EFUEL\020\024*-\n\025RenderSkinnedMeshKind\022\007\n\003BAR\020" +
-      "\000\022\013\n\007CAPSULE\020\001B7\n\034org.oncraft.render.sch" +
-      "ema.v2B\025RenderContractV2ProtoP\001b\006proto3"
+      "able_instance_ids\030\010 \003(\tB\010\n\006_stock\"M\n\021Ren" +
+      "derTextSegment\022\014\n\004text\030\001 \001(\t\022\022\n\005token\030\002 " +
+      "\001(\tH\000\210\001\001\022\014\n\004bold\030\003 \001(\010B\010\n\006_token\"H\n\016Rend" +
+      "erRichText\0226\n\010segments\030\001 \003(\0132$.oncraft.r" +
+      "ender.v2.RenderTextSegment\"\200\001\n\014RenderCho" +
+      "ice\022\n\n\002id\030\001 \001(\t\022\014\n\004text\030\002 \001(\t\022\024\n\007enabled" +
+      "\030\003 \001(\010H\000\210\001\001\0224\n\trich_text\030\004 \001(\0132!.oncraft" +
+      ".render.v2.RenderRichTextB\n\n\010_enabled\"\205\003" +
+      "\n\016RenderDialogue\022\022\n\nsession_id\030\001 \001(\t\022\023\n\013" +
+      "dialogue_id\030\002 \001(\t\022\016\n\006npc_id\030\003 \001(\t\022\r\n\005tit" +
+      "le\030\004 \001(\t\022\017\n\007speaker\030\005 \001(\t\022\014\n\004body\030\006 \001(\t\022" +
+      "\025\n\010image_id\030\007 \001(\tH\000\210\001\001\0220\n\007choices\030\010 \003(\0132" +
+      "\037.oncraft.render.v2.RenderChoice\022\020\n\010term" +
+      "inal\030\t \001(\010\0225\n\nrich_title\030\n \001(\0132!.oncraft" +
+      ".render.v2.RenderRichText\0227\n\014rich_speake" +
+      "r\030\013 \001(\0132!.oncraft.render.v2.RenderRichTe" +
+      "xt\0224\n\trich_body\030\014 \001(\0132!.oncraft.render.v" +
+      "2.RenderRichTextB\013\n\t_image_id\"2\n\020RenderI" +
+      "temReward\022\017\n\007item_id\030\001 \001(\t\022\r\n\005count\030\002 \001(" +
+      "\005\"\367\001\n\014RenderReward\022\017\n\007credits\030\001 \001(\003\0222\n\005i" +
+      "tems\030\002 \003(\0132#.oncraft.render.v2.RenderIte" +
+      "mReward\022C\n\nreputation\030\003 \003(\0132/.oncraft.re" +
+      "nder.v2.RenderReward.ReputationEntry\022\017\n\007" +
+      "unlocks\030\004 \003(\t\022\031\n\021next_activity_ids\030\005 \003(\t" +
+      "\0321\n\017ReputationEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005valu" +
+      "e\030\002 \001(\005:\0028\001\"\336\004\n\025RenderActivitySummary\022\023\n" +
+      "\013activity_id\030\001 \001(\t\022\r\n\005title\030\002 \001(\t\022\014\n\004bod" +
+      "y\030\003 \001(\t\022\026\n\tobjective\030\004 \001(\tH\000\210\001\001\0227\n\006statu" +
+      "s\030\005 \001(\0162\'.oncraft.render.v2.RenderActivi" +
+      "tyStatus\022\030\n\020ready_to_turn_in\030\006 \001(\010\022\022\n\nca" +
+      "n_accept\030\007 \001(\010\022\023\n\013can_turn_in\030\010 \001(\010\022\034\n\017c" +
+      "urrent_step_id\030\t \001(\tH\001\210\001\001\022\020\n\010progress\030\n " +
+      "\001(\005\022\025\n\010image_id\030\013 \001(\tH\002\210\001\001\0220\n\007choices\030\014 " +
+      "\003(\0132\037.oncraft.render.v2.RenderChoice\022/\n\006" +
+      "reward\030\r \001(\0132\037.oncraft.render.v2.RenderR" +
+      "eward\0225\n\nrich_title\030\016 \001(\0132!.oncraft.rend" +
+      "er.v2.RenderRichText\0224\n\trich_body\030\017 \001(\0132" +
+      "!.oncraft.render.v2.RenderRichText\0229\n\016ri" +
+      "ch_objective\030\020 \001(\0132!.oncraft.render.v2.R" +
+      "enderRichTextB\014\n\n_objectiveB\022\n\020_current_" +
+      "step_idB\013\n\t_image_id\"\325\002\n\021RenderInteracti" +
+      "on\022\017\n\007credits\030\001 \001(\003\022/\n\006player\030\002 \001(\0132\037.on" +
+      "craft.render.v2.RenderPlayer\0223\n\010dialogue" +
+      "\030\003 \001(\0132!.oncraft.render.v2.RenderDialogu" +
+      "e\022<\n\nactivities\030\004 \003(\0132(.oncraft.render.v" +
+      "2.RenderActivitySummary\022/\n\006market\030\005 \001(\0132" +
+      "\037.oncraft.render.v2.RenderMarket\022+\n\004fuel" +
+      "\030\006 \001(\0132\035.oncraft.render.v2.RenderFuel\022-\n" +
+      "\005cargo\030\007 \001(\0132\036.oncraft.render.v2.RenderC" +
+      "argo\"\255\006\n\016RenderSnapshot\022\026\n\016schema_versio" +
+      "n\030\001 \001(\005\022\020\n\010sequence\030\002 \001(\003\022\014\n\004tick\030\003 \001(\003\022" +
+      "\021\n\tsystem_id\030\004 \001(\t\0228\n\013world_phase\030\005 \001(\0162" +
+      "#.oncraft.render.v2.RenderWorldPhase\022,\n\005" +
+      "ships\030\006 \003(\0132\035.oncraft.render.v2.RenderSh" +
+      "ip\022-\n\006bodies\030\007 \003(\0132\035.oncraft.render.v2.R" +
+      "enderBody\022/\n\006combat\030\010 \001(\0132\037.oncraft.rend" +
+      "er.v2.RenderCombat\0223\n\010location\030\t \001(\0132!.o" +
+      "ncraft.render.v2.RenderLocation\0229\n\013inter" +
+      "action\030\n \001(\0132$.oncraft.render.v2.RenderI" +
+      "nteraction\0227\n\013jump_points\030\013 \003(\0132\".oncraf" +
+      "t.render.v2.RenderJumpPoint\022+\n\004star\030\014 \001(" +
+      "\0132\035.oncraft.render.v2.RenderStar\0227\n\004type" +
+      "\030\r \001(\0162$.oncraft.render.v2.RenderMessage" +
+      "TypeH\000\210\001\001\0226\n\rrender_origin\030d \001(\0132\037.oncra" +
+      "ft.render.v2.RenderOrigin\022\027\n\nspace_unit\030" +
+      "e \001(\001H\001\210\001\001\022@\n\020skinned_entities\030f \003(\0132&.o" +
+      "ncraft.render.v2.RenderSkinnedEntity\022?\n\017" +
+      "model_instances\030g \003(\0132&.oncraft.render.v" +
+      "2.RenderModelInstanceB\007\n\005_typeB\r\n\013_space" +
+      "_unitJ\005\010h\020\310\001J\006\010\310\001\020\254\002\"\244\003\n\rRenderCommand\022\026" +
+      "\n\016schema_version\030\001 \001(\005\022\022\n\ncommand_id\030\002 \001" +
+      "(\t\0222\n\004kind\030\003 \001(\0162$.oncraft.render.v2.Ren" +
+      "derCommandKind\022\016\n\001x\030\004 \001(\005H\000\210\001\001\022\016\n\001y\030\005 \001(" +
+      "\005H\001\210\001\001\022\027\n\nslot_index\030\006 \001(\005H\002\210\001\001\022\026\n\ttarge" +
+      "t_id\030\007 \001(\tH\003\210\001\001\022\027\n\nsession_id\030\010 \001(\tH\004\210\001\001" +
+      "\022\026\n\tchoice_id\030\t \001(\tH\005\210\001\001\022\025\n\010quantity\030\n \001" +
+      "(\005H\006\210\001\001\0227\n\004type\030\013 \001(\0162$.oncraft.render.v" +
+      "2.RenderMessageTypeH\007\210\001\001B\004\n\002_xB\004\n\002_yB\r\n\013" +
+      "_slot_indexB\014\n\n_target_idB\r\n\013_session_id" +
+      "B\014\n\n_choice_idB\013\n\t_quantityB\007\n\005_typeJ\005\010d" +
+      "\020\310\001\"\321\001\n\nCommandAck\022\026\n\016schema_version\030\001 \001" +
+      "(\005\022\022\n\ncommand_id\030\002 \001(\t\022\020\n\010accepted\030\003 \001(\010" +
+      "\022\021\n\004code\030\004 \001(\tH\000\210\001\001\022\024\n\007message\030\005 \001(\tH\001\210\001" +
+      "\001\0227\n\004type\030\006 \001(\0162$.oncraft.render.v2.Rend" +
+      "erMessageTypeH\002\210\001\001B\007\n\005_codeB\n\n\010_messageB" +
+      "\007\n\005_typeJ\005\010d\020\310\001\"\225\001\n\023RenderProtocolError\022" +
+      "\026\n\016schema_version\030\001 \001(\005\022\014\n\004code\030\002 \001(\t\022\017\n" +
+      "\007message\030\003 \001(\t\0227\n\004type\030\004 \001(\0162$.oncraft.r" +
+      "ender.v2.RenderMessageTypeH\000\210\001\001B\007\n\005_type" +
+      "J\005\010d\020\310\001\"\253\002\n\017RenderShipDelta\022\n\n\002id\030\001 \001(\t\022" +
+      "0\n\010position\030\002 \001(\0132\036.oncraft.render.v2.Re" +
+      "nderPoint\022\024\n\007heading\030\003 \001(\001H\000\210\001\001\022\022\n\005speed" +
+      "\030\004 \001(\001H\001\210\001\001\022\024\n\007hull_hp\030\005 \001(\005H\002\210\001\001\022\026\n\tshi" +
+      "eld_hp\030\006 \001(\005H\003\210\001\001\0228\n\020autopilot_target\030\007 " +
+      "\001(\0132\036.oncraft.render.v2.RenderPoint\022\030\n\020c" +
+      "lears_autopilot\030\010 \001(\010B\n\n\010_headingB\010\n\006_sp" +
+      "eedB\n\n\010_hull_hpB\014\n\n_shield_hp\"\202\004\n\023Render" +
+      "SnapshotDelta\022\026\n\016schema_version\030\001 \001(\005\022\020\n" +
+      "\010sequence\030\002 \001(\003\022\025\n\rbase_sequence\030\003 \001(\003\022\014" +
+      "\n\004tick\030\004 \001(\003\0221\n\005ships\030\005 \003(\0132\".oncraft.re" +
+      "nder.v2.RenderShipDelta\0222\n\013added_ships\030\006" +
+      " \003(\0132\035.oncraft.render.v2.RenderShip\022\030\n\020r" +
+      "emoved_ship_ids\030\007 \003(\t\022/\n\006combat\030\010 \001(\0132\037." +
+      "oncraft.render.v2.RenderCombat\022\025\n\rclears" +
+      "_combat\030\t \001(\010\0223\n\010location\030\n \001(\0132!.oncraf" +
+      "t.render.v2.RenderLocation\0229\n\013interactio" +
+      "n\030\013 \001(\0132$.oncraft.render.v2.RenderIntera" +
+      "ction\022\032\n\022clears_interaction\030\014 \001(\010\0227\n\004typ" +
+      "e\030\r \001(\0162$.oncraft.render.v2.RenderMessag" +
+      "eTypeH\000\210\001\001B\007\n\005_typeJ\005\010d\020\310\001\"\366\002\n\016RenderEnv" +
+      "elope\0225\n\010snapshot\030\001 \001(\0132!.oncraft.render" +
+      ".v2.RenderSnapshotH\000\0227\n\005delta\030\002 \001(\0132&.on" +
+      "craft.render.v2.RenderSnapshotDeltaH\000\022,\n" +
+      "\003ack\030\003 \001(\0132\035.oncraft.render.v2.CommandAc" +
+      "kH\000\0227\n\005error\030\004 \001(\0132&.oncraft.render.v2.R" +
+      "enderProtocolErrorH\000\0223\n\007command\030\005 \001(\0132 ." +
+      "oncraft.render.v2.RenderCommandH\000\0225\n\005hel" +
+      "lo\030\006 \001(\0132$.oncraft.render.v2.RenderClien" +
+      "tHelloH\000\022\026\n\016schema_version\030d \001(\005B\t\n\007mess" +
+      "age\"S\n\021RenderClientHello\022\030\n\020protocol_ver" +
+      "sion\030\001 \001(\005\022\024\n\014capabilities\030\002 \003(\t\022\016\n\006clie" +
+      "nt\030\003 \001(\t*g\n\021RenderMessageType\022\014\n\010SNAPSHO" +
+      "T\020\000\022\013\n\007COMMAND\020\001\022\017\n\013COMMAND_ACK\020\002\022\022\n\016PRO" +
+      "TOCOL_ERROR\020\003\022\022\n\016SNAPSHOT_DELTA\020\004*/\n\020Ren" +
+      "derWorldPhase\022\014\n\010PLANNING\020\000\022\r\n\tRESOLVING" +
+      "\020\001*G\n\024RenderActivityStatus\022\r\n\tAVAILABLE\020" +
+      "\000\022\n\n\006ACTIVE\020\001\022\024\n\020READY_TO_TURN_IN\020\002*\257\003\n\021" +
+      "RenderCommandKind\022\016\n\nSTART_TURN\020\000\022\021\n\rSET" +
+      "_AUTOPILOT\020\001\022\r\n\tHYPERJUMP\020\002\022\020\n\014START_COM" +
+      "BAT\020\003\022\016\n\nEND_COMBAT\020\004\022\025\n\021SET_WEAPON_TARG" +
+      "ET\020\005\022\027\n\023CLEAR_WEAPON_TARGET\020\006\022\023\n\017REQUEST" +
+      "_LANDING\020\007\022\024\n\020COMPLETE_LANDING\020\010\022\013\n\007TAKE" +
+      "OFF\020\t\022\022\n\016ENTER_FACILITY\020\n\022\022\n\016LEAVE_FACIL" +
+      "ITY\020\013\022\026\n\022START_HUB_DIALOGUE\020\014\022\023\n\017CHOOSE_" +
+      "DIALOGUE\020\r\022\022\n\016CLOSE_DIALOGUE\020\016\022\023\n\017ACCEPT" +
+      "_ACTIVITY\020\017\022\023\n\017CHOOSE_ACTIVITY\020\020\022\024\n\020TURN" +
+      "_IN_ACTIVITY\020\021\022\023\n\017BUY_MARKET_ITEM\020\022\022\024\n\020S" +
+      "ELL_MARKET_ITEM\020\023\022\n\n\006REFUEL\020\024*-\n\025RenderS" +
+      "kinnedMeshKind\022\007\n\003BAR\020\000\022\013\n\007CAPSULE\020\001B7\n\034" +
+      "org.oncraft.render.schema.v2B\025RenderCont" +
+      "ractV2ProtoP\001b\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -593,26 +617,38 @@ public final class RenderContractV2Proto {
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderMarketOffer_descriptor,
         new java.lang.String[] { "TemplateId", "Kind", "Price", "OwnedCount", "CanBuy", "Stock", "SellPrice", "SellableInstanceIds", });
-    internal_static_oncraft_render_v2_RenderChoice_descriptor =
+    internal_static_oncraft_render_v2_RenderTextSegment_descriptor =
       getDescriptor().getMessageTypes().get(23);
+    internal_static_oncraft_render_v2_RenderTextSegment_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_oncraft_render_v2_RenderTextSegment_descriptor,
+        new java.lang.String[] { "Text", "Token", "Bold", });
+    internal_static_oncraft_render_v2_RenderRichText_descriptor =
+      getDescriptor().getMessageTypes().get(24);
+    internal_static_oncraft_render_v2_RenderRichText_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_oncraft_render_v2_RenderRichText_descriptor,
+        new java.lang.String[] { "Segments", });
+    internal_static_oncraft_render_v2_RenderChoice_descriptor =
+      getDescriptor().getMessageTypes().get(25);
     internal_static_oncraft_render_v2_RenderChoice_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderChoice_descriptor,
-        new java.lang.String[] { "Id", "Text", "Enabled", });
+        new java.lang.String[] { "Id", "Text", "Enabled", "RichText", });
     internal_static_oncraft_render_v2_RenderDialogue_descriptor =
-      getDescriptor().getMessageTypes().get(24);
+      getDescriptor().getMessageTypes().get(26);
     internal_static_oncraft_render_v2_RenderDialogue_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderDialogue_descriptor,
-        new java.lang.String[] { "SessionId", "DialogueId", "NpcId", "Title", "Speaker", "Body", "ImageId", "Choices", "Terminal", });
+        new java.lang.String[] { "SessionId", "DialogueId", "NpcId", "Title", "Speaker", "Body", "ImageId", "Choices", "Terminal", "RichTitle", "RichSpeaker", "RichBody", });
     internal_static_oncraft_render_v2_RenderItemReward_descriptor =
-      getDescriptor().getMessageTypes().get(25);
+      getDescriptor().getMessageTypes().get(27);
     internal_static_oncraft_render_v2_RenderItemReward_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderItemReward_descriptor,
         new java.lang.String[] { "ItemId", "Count", });
     internal_static_oncraft_render_v2_RenderReward_descriptor =
-      getDescriptor().getMessageTypes().get(26);
+      getDescriptor().getMessageTypes().get(28);
     internal_static_oncraft_render_v2_RenderReward_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderReward_descriptor,
@@ -624,61 +660,61 @@ public final class RenderContractV2Proto {
         internal_static_oncraft_render_v2_RenderReward_ReputationEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_oncraft_render_v2_RenderActivitySummary_descriptor =
-      getDescriptor().getMessageTypes().get(27);
+      getDescriptor().getMessageTypes().get(29);
     internal_static_oncraft_render_v2_RenderActivitySummary_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderActivitySummary_descriptor,
-        new java.lang.String[] { "ActivityId", "Title", "Body", "Objective", "Status", "ReadyToTurnIn", "CanAccept", "CanTurnIn", "CurrentStepId", "Progress", "ImageId", "Choices", "Reward", });
+        new java.lang.String[] { "ActivityId", "Title", "Body", "Objective", "Status", "ReadyToTurnIn", "CanAccept", "CanTurnIn", "CurrentStepId", "Progress", "ImageId", "Choices", "Reward", "RichTitle", "RichBody", "RichObjective", });
     internal_static_oncraft_render_v2_RenderInteraction_descriptor =
-      getDescriptor().getMessageTypes().get(28);
+      getDescriptor().getMessageTypes().get(30);
     internal_static_oncraft_render_v2_RenderInteraction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderInteraction_descriptor,
         new java.lang.String[] { "Credits", "Player", "Dialogue", "Activities", "Market", "Fuel", "Cargo", });
     internal_static_oncraft_render_v2_RenderSnapshot_descriptor =
-      getDescriptor().getMessageTypes().get(29);
+      getDescriptor().getMessageTypes().get(31);
     internal_static_oncraft_render_v2_RenderSnapshot_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderSnapshot_descriptor,
         new java.lang.String[] { "SchemaVersion", "Sequence", "Tick", "SystemId", "WorldPhase", "Ships", "Bodies", "Combat", "Location", "Interaction", "JumpPoints", "Star", "Type", "RenderOrigin", "SpaceUnit", "SkinnedEntities", "ModelInstances", });
     internal_static_oncraft_render_v2_RenderCommand_descriptor =
-      getDescriptor().getMessageTypes().get(30);
+      getDescriptor().getMessageTypes().get(32);
     internal_static_oncraft_render_v2_RenderCommand_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderCommand_descriptor,
         new java.lang.String[] { "SchemaVersion", "CommandId", "Kind", "X", "Y", "SlotIndex", "TargetId", "SessionId", "ChoiceId", "Quantity", "Type", });
     internal_static_oncraft_render_v2_CommandAck_descriptor =
-      getDescriptor().getMessageTypes().get(31);
+      getDescriptor().getMessageTypes().get(33);
     internal_static_oncraft_render_v2_CommandAck_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_CommandAck_descriptor,
         new java.lang.String[] { "SchemaVersion", "CommandId", "Accepted", "Code", "Message", "Type", });
     internal_static_oncraft_render_v2_RenderProtocolError_descriptor =
-      getDescriptor().getMessageTypes().get(32);
+      getDescriptor().getMessageTypes().get(34);
     internal_static_oncraft_render_v2_RenderProtocolError_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderProtocolError_descriptor,
         new java.lang.String[] { "SchemaVersion", "Code", "Message", "Type", });
     internal_static_oncraft_render_v2_RenderShipDelta_descriptor =
-      getDescriptor().getMessageTypes().get(33);
+      getDescriptor().getMessageTypes().get(35);
     internal_static_oncraft_render_v2_RenderShipDelta_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderShipDelta_descriptor,
         new java.lang.String[] { "Id", "Position", "Heading", "Speed", "HullHp", "ShieldHp", "AutopilotTarget", "ClearsAutopilot", });
     internal_static_oncraft_render_v2_RenderSnapshotDelta_descriptor =
-      getDescriptor().getMessageTypes().get(34);
+      getDescriptor().getMessageTypes().get(36);
     internal_static_oncraft_render_v2_RenderSnapshotDelta_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderSnapshotDelta_descriptor,
         new java.lang.String[] { "SchemaVersion", "Sequence", "BaseSequence", "Tick", "Ships", "AddedShips", "RemovedShipIds", "Combat", "ClearsCombat", "Location", "Interaction", "ClearsInteraction", "Type", });
     internal_static_oncraft_render_v2_RenderEnvelope_descriptor =
-      getDescriptor().getMessageTypes().get(35);
+      getDescriptor().getMessageTypes().get(37);
     internal_static_oncraft_render_v2_RenderEnvelope_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderEnvelope_descriptor,
         new java.lang.String[] { "Snapshot", "Delta", "Ack", "Error", "Command", "Hello", "SchemaVersion", "Message", });
     internal_static_oncraft_render_v2_RenderClientHello_descriptor =
-      getDescriptor().getMessageTypes().get(36);
+      getDescriptor().getMessageTypes().get(38);
     internal_static_oncraft_render_v2_RenderClientHello_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_oncraft_render_v2_RenderClientHello_descriptor,

@@ -441,6 +441,95 @@ fn model_instances_round_trip_and_stay_additive() {
 }
 
 #[test]
+fn rich_text_round_trips_and_stays_additive() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "interaction":{
+            "credits":125,
+            "dialogue":{
+                "sessionId":"s","dialogueId":"d","npcId":"n",
+                "title":"Title","speaker":"Speaker","body":"Body",
+                "choices":[{
+                    "id":"c1","text":"Pay 100 credits",
+                    "richText":{"segments":[
+                        {"text":"Pay "},
+                        {"text":"100 credits","token":"credits","bold":true},
+                        {"text":" now","token":"future_token"}
+                    ]}
+                }],
+                "richBody":{"segments":[{"text":"Body"},{"text":" +2","token":"reputation"}]}
+            },
+            "activities":[{
+                "activityId":"a1","title":"T","status":"ACTIVE",
+                "richObjective":{"segments":[{"text":"Bring 2"},{"text":" ore","token":"item"}]}
+            }]
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("rich-text snapshot must decode");
+    };
+    let interaction = snapshot.interaction.as_ref().unwrap();
+    let dialogue = interaction.dialogue.as_ref().unwrap();
+    assert_eq!("Body", dialogue.body);
+    let rich_body = dialogue.rich_body.as_ref().unwrap();
+    assert_eq!("Body", rich_body.segments[0].text);
+    assert!(rich_body.segments[0].token.is_none());
+    assert!(!rich_body.segments[0].bold);
+    assert_eq!(Some("reputation"), rich_body.segments[1].token.as_deref());
+    let choice = &dialogue.choices[0];
+    let rich_choice = choice.rich_text.as_ref().unwrap();
+    assert_eq!(3, rich_choice.segments.len());
+    assert_eq!(Some("credits"), rich_choice.segments[1].token.as_deref());
+    assert!(rich_choice.segments[1].bold);
+    // Unknown semantic tokens stay on the wire; clients degrade them.
+    assert_eq!(
+        Some("future_token"),
+        rich_choice.segments[2].token.as_deref()
+    );
+    let activity = &interaction.activities[0];
+    assert!(activity.rich_title.is_none());
+    assert!(activity.rich_body.is_none());
+    assert_eq!(
+        Some("item"),
+        activity.rich_objective.as_ref().unwrap().segments[1]
+            .token
+            .as_deref()
+    );
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""richText""#), "{encoded}");
+    assert!(encoded.contains(r#""richBody""#), "{encoded}");
+    assert!(encoded.contains(r#""richObjective""#), "{encoded}");
+    assert!(!encoded.contains(r#""token":null"#), "{encoded}");
+    assert!(!encoded.contains(r#""bold":false"#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded rich snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Old payloads without rich fields stay free of rich keys when re-encoded.
+    let old = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "interaction":{
+            "credits":0,
+            "dialogue":{
+                "sessionId":"s","dialogueId":"d","npcId":"n",
+                "title":"Title","speaker":"Speaker","body":"Body",
+                "choices":[{"id":"c1","text":"Plain"}]
+            },
+            "activities":[{"activityId":"a1","title":"T","status":"AVAILABLE"}]
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(old) = decode_server_line(old).unwrap() else {
+        panic!("plain interaction must decode");
+    };
+    let old_json = serde_json::to_string(&old).unwrap();
+    assert!(!old_json.contains("rich"), "{old_json}");
+}
+
+#[test]
 fn malformed_json_is_rejected() {
     let error = decode_server_line("{ not json").unwrap_err();
     assert!(matches!(error, ProtocolError::MalformedJson(_)));

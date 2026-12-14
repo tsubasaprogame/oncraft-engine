@@ -47,6 +47,7 @@ pub const RENDER_V2_CAPABILITIES: &[&str] = &[
     "render-origin",
     "space-unit",
     "model-instances",
+    "rich-text",
 ];
 
 /// v1 default for `RenderChoice.enabled` is `true`; proto3 presence lets us

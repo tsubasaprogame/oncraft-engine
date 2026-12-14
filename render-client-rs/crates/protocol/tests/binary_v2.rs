@@ -377,6 +377,81 @@ fn old_v2_payload_without_skinned_field_reencodes_byte_identically() {
 }
 
 #[test]
+fn rich_text_round_trips_through_binary_v2() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "interaction":{
+            "credits":0,
+            "dialogue":{
+                "sessionId":"s","dialogueId":"d","npcId":"n",
+                "title":"Title","speaker":"Speaker","body":"Body {day}",
+                "choices":[{
+                    "id":"c1","text":"Pay 100 credits",
+                    "richText":{"segments":[
+                        {"text":"Pay "},
+                        {"text":"100 credits","token":"credits","bold":true}
+                    ]}
+                }],
+                "richBody":{"segments":[
+                    {"text":"Body "},
+                    {"text":"3","token":"day"}
+                ]}
+            },
+            "activities":[{
+                "activityId":"a1","title":"T","status":"ACTIVE",
+                "richObjective":{"segments":[{"text":"Bring 2","token":"stat"}]}
+            }]
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("rich snapshot must decode");
+    };
+    let envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(snapshot.clone())).unwrap();
+    let encoded = encode_envelope_frame(&envelope).unwrap();
+    let decoded = decode_frame(&encoded).unwrap();
+    assert_eq!(
+        EnvelopePayload::Snapshot(snapshot),
+        payload_from_envelope(&decoded).unwrap()
+    );
+    let Some(v2::render_envelope::Message::Snapshot(proto)) = decoded.message else {
+        panic!("expected snapshot envelope");
+    };
+    let interaction = proto.interaction.expect("interaction");
+    let dialogue = interaction.dialogue.expect("dialogue");
+    let rich_body = dialogue.rich_body.expect("rich body");
+    assert_eq!(2, rich_body.segments.len());
+    assert_eq!(Some("day".to_string()), rich_body.segments[1].token);
+    assert!(!rich_body.segments[1].bold);
+    let rich_choice = dialogue.choices[0].rich_text.as_ref().expect("rich choice");
+    assert!(rich_choice.segments[1].bold);
+    assert_eq!(
+        Some("stat".to_string()),
+        interaction.activities[0]
+            .rich_objective
+            .as_ref()
+            .unwrap()
+            .segments[0]
+            .token
+    );
+    assert!(interaction.activities[0].rich_body.is_none());
+
+    // Old payloads stay byte-identical without rich text.
+    let old_bytes = std::fs::read(fixture("envelope-v2.bin")).unwrap();
+    let old = decode_frame(&old_bytes).unwrap();
+    let old_snapshot = snapshot_from(&old);
+    assert!(old_snapshot
+        .interaction
+        .as_ref()
+        .and_then(|interaction| interaction.dialogue.as_ref())
+        .is_none());
+    let reencoded =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(old_snapshot)).unwrap();
+    assert_eq!(old_bytes, encode_envelope_frame(&reencoded).unwrap());
+}
+
+#[test]
 fn absent_schema_version_decodes_as_two_and_choice_defaults_true() {
     let hello = v2::RenderClientHello::default();
     let envelope = v2::RenderEnvelope {
@@ -401,6 +476,7 @@ fn absent_schema_version_decodes_as_two_and_choice_defaults_true() {
                     id: "ok".to_string(),
                     text: "yes".to_string(),
                     enabled: None,
+                    rich_text: None,
                 }],
                 ..Default::default()
             }),

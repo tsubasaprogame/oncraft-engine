@@ -3,7 +3,10 @@ package org.oncraft.render.bridge
 import kotlinx.coroutines.CancellationException
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
+import org.oncraft.activity.model.PlaceholderContext
+import org.oncraft.activity.model.PlaceholderResolver
 import org.oncraft.activity.model.Reward
+import org.oncraft.activity.model.RichText
 import org.oncraft.app.slices.session.MarketSlices
 import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.app.slices.session.interaction.InteractionSession
@@ -12,6 +15,7 @@ import org.oncraft.core.errors.Result
 import org.oncraft.dialogue.engine.DialogueEngineAPI
 import org.oncraft.dialogue.engine.DialogueExecutionResult
 import org.oncraft.dialogue.engine.DialogueSession
+import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.galaxy.engine.RefuelPricing
 import org.oncraft.galaxy.model.GalaxyState
@@ -34,13 +38,17 @@ import org.oncraft.render.api.RenderMarket
 import org.oncraft.render.api.RenderMarketOffer
 import org.oncraft.render.api.RenderPlayer
 import org.oncraft.render.api.RenderProtocolError
+import org.oncraft.render.api.RenderRichText
 import org.oncraft.render.api.RenderReward
+import org.oncraft.render.api.RenderTextSegment
 import org.oncraft.session.api.quest.QuestCommand
 import org.oncraft.session.api.quest.QuestSession
 import org.oncraft.session.api.quest.QuestSnapshot
 import org.oncraft.session.api.quest.QuestStatus
 import org.oncraft.space.model.Facility
 import org.oncraft.space.model.FacilityType
+import org.oncraft.template.model.NpcTemplate
+import org.oncraft.template.model.TemplateRegistry
 import kotlin.math.roundToLong
 
 /** Renderer-facing owner of interaction commands, dialogue identity and projection. */
@@ -53,6 +61,8 @@ class InteractionBoundary(
     private val galaxy: GalaxyEngineAPI,
     private val activityRegistry: ActivityRegistry,
     private val markets: MarketSlices,
+    private val templateRegistry: TemplateRegistry? = null,
+    private val factionRegistry: FactionRegistry? = null,
 ) {
     private var cached = RenderInteraction(credits = 0)
     private var activeDialogueSessionId: String? = null
@@ -81,21 +91,29 @@ class InteractionBoundary(
         if (activeDialogueSessionId != null && session == null) {
             activeDialogueSessionId = null
         }
+        val dialogueContext = placeholderContext(player, quest = null, day = 1)
         val dialogue = session?.let { active ->
             val node = active.dialogue.findNode(active.state.currentNodeId)
                 ?: error("Dialogue node not found: ${active.state.currentNodeId}")
+            val title = resolveRich(active.dialogue.title, dialogueContext)
+            val speaker = resolveRich(node.speaker, dialogueContext)
+            val body = resolveRich(node.text, dialogueContext)
             RenderDialogue(
                 sessionId = active.sessionId,
                 dialogueId = active.dialogueId,
                 npcId = active.npcId,
-                title = active.dialogue.title,
-                speaker = node.speaker,
-                body = node.text,
+                title = title.plain,
+                speaker = speaker.plain,
+                body = body.plain,
                 imageId = null,
                 choices = interactions.dialogueChoices(active.sessionId).getOrThrow().map { choice ->
-                    RenderChoice(choice.id, choice.text)
+                    val text = resolveRich(choice.text, dialogueContext)
+                    RenderChoice(choice.id, text.plain, richText = text.rich)
                 },
                 terminal = node.isTerminal,
+                richTitle = title.rich,
+                richSpeaker = speaker.rich,
+                richBody = body.rich,
             )
         }
         val projectedActivities = activityRegistry.all().mapNotNull { activity ->
@@ -104,7 +122,7 @@ class InteractionBoundary(
             if (!isMember(activity, quest, location.currentFacilityId)) {
                 return@mapNotNull null
             }
-            projectActivity(activity, quest)
+            projectActivity(activity, quest, player)
         }
         val playerTier = player.activeShip?.hullId
             ?.let { Regex("(mk\\d)").find(it)?.groupValues?.get(1) }
@@ -330,21 +348,32 @@ class InteractionBoundary(
     private suspend fun projectActivity(
         activity: Activity,
         quest: QuestSnapshot,
+        player: PlayerState.Active,
     ): RenderActivitySummary {
         val step = quest.currentStepId?.let(activity::stepById)
         val eligibility = interactions.activityEligibility(activity.id)
+        val context = placeholderContext(player, quest, step?.day?.takeIf { it > 0 } ?: 1)
+        val title = resolveRich(activity.title, context)
+        val body = resolveRich(activity.description, context)
+        val objective = step?.objective?.text?.let { resolveRich(it, context) }
         val choices = quest.choices.mapNotNull { choice ->
             if (choice.hideIfLocked && !choice.available) {
                 null
             } else {
-                RenderChoice(id = choice.id, text = choice.text, enabled = choice.available)
+                val text = resolveRich(choice.text, context)
+                RenderChoice(
+                    id = choice.id,
+                    text = text.plain,
+                    enabled = choice.available,
+                    richText = text.rich,
+                )
             }
         }
         return RenderActivitySummary(
             activityId = activity.id,
-            title = activity.title,
-            body = activity.description,
-            objective = step?.objective?.text,
+            title = title.plain,
+            body = body.plain,
+            objective = objective?.plain,
             status = when {
                 quest.status == QuestStatus.ACTIVE && quest.readyToTurnIn -> RenderActivityStatus.READY_TO_TURN_IN
                 quest.status == QuestStatus.ACTIVE -> RenderActivityStatus.ACTIVE
@@ -358,8 +387,61 @@ class InteractionBoundary(
             imageId = step?.imageId,
             choices = choices,
             reward = activity.reward.toRenderReward(),
+            richTitle = title.rich,
+            richBody = body.rich,
+            richObjective = objective?.rich,
         )
     }
+
+    /**
+     * Контекст подстановок для текста диалога и активностей.
+     *
+     * Домен резолвит Lua-плейсхолдеры до протокола: клиент получает готовый
+     * plain-текст и rich-сегменты, поэтому старые клиенты и новые видят
+     * одинаковые значения.
+     */
+    private fun placeholderContext(
+        player: PlayerState.Active,
+        quest: QuestSnapshot?,
+        day: Int,
+    ): PlaceholderContext = object : PlaceholderContext {
+        override fun credits(): Long? = player.credits
+
+        override fun reputation(factionId: String): Int? = player.reputation[factionId]
+
+        override fun flag(flag: String): Boolean = flag in player.flags
+
+        override fun item(itemId: String): Int? = quest?.questStats?.get("inv:$itemId") ?: 0
+
+        override fun stat(statId: String): Int? = quest?.questStats?.get(statId)
+
+        override fun day(): Int? = day
+
+        override fun npcName(npcId: String): String? =
+            (templateRegistry?.get(npcId) as? NpcTemplate)?.name
+
+        override fun factionName(factionId: String): String? = factionRegistry?.get(factionId)?.name
+    }
+
+    private fun resolveRich(text: String, context: PlaceholderContext): ResolvedRich {
+        val rich = RichText.fromResolved(PlaceholderResolver.resolve(text, context))
+        return ResolvedRich(
+            plain = rich.plain,
+            rich = rich.takeUnless { it.isPlainDefault }?.toRenderRichText(),
+        )
+    }
+
+    private fun RichText.toRenderRichText(): RenderRichText = RenderRichText(
+        segments = segments.map { segment ->
+            RenderTextSegment(
+                text = segment.text,
+                token = segment.token.wire,
+                bold = segment.bold,
+            )
+        },
+    )
+
+    private data class ResolvedRich(val plain: String, val rich: RenderRichText?)
 
     private fun Reward.toRenderReward(): RenderReward = RenderReward(
         credits = credits,

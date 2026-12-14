@@ -374,6 +374,27 @@ data class RenderMarketOffer(
     val sellableInstanceIds: List<String> = emptyList(),
 )
 
+/**
+ * Один сегмент rich-text с семантическим токеном.
+ *
+ * `token` — строковый контракт (`default`, `credits`, `reputation`,
+ * `reputation_negative`, `stat`, `flag`, `item`, `name`, `day`, `unknown`).
+ * Клиент сам сопоставляет токен с палитрой; неизвестный токен деградирует
+ * до обычного текста. Поля аддитивные: старые payload их не содержат.
+ */
+data class RenderTextSegment(
+    val text: String,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val token: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val bold: Boolean = false,
+)
+
+/** Готовый rich-text: сегменты в порядке отрисовки. */
+data class RenderRichText(
+    val segments: List<RenderTextSegment> = emptyList(),
+)
+
 data class RenderDialogue(
     val sessionId: String,
     val dialogueId: String,
@@ -384,9 +405,21 @@ data class RenderDialogue(
     val imageId: String? = null,
     val choices: List<RenderChoice> = emptyList(),
     val terminal: Boolean = false,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richTitle: RenderRichText? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richSpeaker: RenderRichText? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richBody: RenderRichText? = null,
 )
 
-data class RenderChoice(val id: String, val text: String, val enabled: Boolean = true)
+data class RenderChoice(
+    val id: String,
+    val text: String,
+    val enabled: Boolean = true,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richText: RenderRichText? = null,
+)
 
 enum class RenderActivityStatus { AVAILABLE, ACTIVE, READY_TO_TURN_IN }
 
@@ -404,6 +437,12 @@ data class RenderActivitySummary(
     val imageId: String? = null,
     val choices: List<RenderChoice> = emptyList(),
     val reward: RenderReward = RenderReward(),
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richTitle: RenderRichText? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richBody: RenderRichText? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richObjective: RenderRichText? = null,
 )
 
 data class RenderReward(

@@ -15,11 +15,11 @@
 
 use bytemuck::{Pod, Zeroable};
 use oncraft_client_core::{
-    BodyKind, CameraView, ContextMenuView, PreparedBody, PresentationModel, Screen, SpaceScene,
-    MAP_TO_WORLD,
+    BodyKind, CameraView, ContextMenuView, PreparedBody, PresentationModel, RichTextView, Screen,
+    SpaceScene, MAP_TO_WORLD,
 };
 
-use crate::b8::{palette, Fonts, Paint, Role};
+use crate::b8::{palette, Fonts, Paint, RichRun, Role};
 use crate::ui_kit::{draw_text_at, push_panel, push_quad, push_rect};
 
 use crate::text::{self, GlyphAtlas};
@@ -520,28 +520,29 @@ pub fn build_overlay(
     }
 
     if let Some(dialogue) = &model.dialogue {
-        painter.heading(&format!("ДИАЛОГ: {}", dialogue.title));
-        painter.line(
-            &format!("{}: {}", dialogue.speaker, dialogue.body),
-            palette::INK,
-        );
+        let title = rich_prefixed("ДИАЛОГ: ", &dialogue.rich_title);
+        painter.push_rich_text(Role::Heading, &title, palette::INK, None);
+        let separator = RichTextView::plain(": ");
+        let speech = rich_concat(&[&dialogue.rich_speaker, &separator, &dialogue.rich_body]);
+        painter.push_rich_text(Role::Body, &speech, palette::INK, None);
         for (index, choice) in dialogue.choices.iter().enumerate() {
             let color = if choice.enabled {
                 palette::INK
             } else {
                 palette::FAINT
             };
-            let text = format!("{}. {}", index + 1, choice.text);
+            let text = rich_prefixed(&format!("{}. ", index + 1), &choice.rich_text);
             if choice.enabled {
-                painter.interactive_line(
+                painter.push_rich_text(
+                    Role::Body,
                     &text,
                     color,
-                    OverlayAction::ChooseDialogue {
+                    Some(OverlayAction::ChooseDialogue {
                         choice_id: choice.id.clone(),
-                    },
+                    }),
                 );
             } else {
-                painter.line(&text, color);
+                painter.push_rich_text(Role::Body, &text, color, None);
             }
         }
         if dialogue.terminal {
@@ -558,7 +559,8 @@ pub fn build_overlay(
             } else {
                 palette::INK
             };
-            let text = format!("{} — {}", activity.title, activity_label(activity.status));
+            let suffix = RichTextView::plain(&format!(" — {}", activity_label(activity.status)));
+            let text = rich_concat(&[&activity.rich_title, &suffix]);
             // Действия активностей доступны только на станции и только когда
             // диалог не перекрывает экран: клавиатура в открытом диалоге тоже
             // не отправляет действия активностей.
@@ -577,10 +579,7 @@ pub fn build_overlay(
             } else {
                 None
             };
-            match action {
-                Some(action) => painter.interactive_line(&text, color, action),
-                None => painter.line(&text, color),
-            }
+            painter.push_rich_text(Role::Body, &text, color, action);
         }
     }
 
@@ -1123,8 +1122,15 @@ pub fn build_space_hud(
             } else {
                 palette::INK
             };
-            let title = ui.fit(Role::Small, &activity.title, vw - 120.0);
-            ui.text_middle(Role::Small, &title, vx + 12.0, top, top + 18.0, color);
+            ui.rich_text_middle_fit(
+                Role::Small,
+                &activity.rich_title,
+                vx + 12.0,
+                top,
+                top + 18.0,
+                vw - 120.0,
+                color,
+            );
             ui.text_middle_right(
                 Role::Eyebrow,
                 activity_label(activity.status),
@@ -2282,6 +2288,30 @@ fn draw_context_menu(ui: &mut Paint<'_>, menu: &ContextMenuView) {
     ui.frame.regions.splice(0..0, regions);
 }
 
+fn rich_concat(parts: &[&RichTextView]) -> RichTextView {
+    let mut segments: Vec<oncraft_client_core::RichTextSegmentView> = Vec::new();
+    for part in parts {
+        for segment in &part.segments {
+            if segment.text.is_empty() {
+                continue;
+            }
+            if let Some(last) = segments.last_mut() {
+                if last.token == segment.token && last.bold == segment.bold {
+                    last.text.push_str(&segment.text);
+                    continue;
+                }
+            }
+            segments.push(segment.clone());
+        }
+    }
+    RichTextView { segments }
+}
+
+fn rich_prefixed(prefix: &str, rich: &RichTextView) -> RichTextView {
+    let prefix = RichTextView::plain(prefix);
+    rich_concat(&[&prefix, rich])
+}
+
 struct Painter<'a> {
     fonts: Fonts<'a>,
     width: f32,
@@ -2315,6 +2345,56 @@ impl Painter<'_> {
 
     fn interactive_line(&mut self, text: &str, color: [f32; 4], action: OverlayAction) {
         self.push_text(Role::Body, text, color, Some(action));
+    }
+
+    fn push_rich_text(
+        &mut self,
+        role: Role,
+        rich: &RichTextView,
+        base: [f32; 4],
+        action: Option<OverlayAction>,
+    ) {
+        for line in crate::b8::wrap_rich(&self.fonts, role, rich, self.max_width) {
+            if line.is_empty() {
+                continue;
+            }
+            self.push_rich_line_action(role, &line, base, action.as_ref());
+        }
+    }
+
+    fn push_rich_line_action(
+        &mut self,
+        role: Role,
+        line: &[RichRun],
+        base: [f32; 4],
+        action: Option<&OverlayAction>,
+    ) {
+        let line_height = self.fonts.line_height(role);
+        if self.y + line_height > self.height - MARGIN {
+            self.frame.truncated = true;
+            return;
+        }
+        if let Some(action) = action {
+            self.frame.regions.push(HitRegion {
+                rect: [self.x, self.y, self.width - MARGIN, self.y + line_height],
+                action: action.clone(),
+            });
+        }
+        crate::b8::append_rich_line(
+            &mut self.frame,
+            &self.fonts,
+            role,
+            line,
+            [self.x, self.y],
+            base,
+            self.width,
+            self.height,
+        );
+        let gap = match role {
+            Role::Heading => 10.0,
+            _ => 6.0,
+        };
+        self.y += line_height + gap;
     }
 
     fn push_text(
@@ -2925,6 +3005,9 @@ mod tests {
             progress: 0,
             choices: Vec::new(),
             reward_credits: 0,
+            rich_title: oncraft_client_core::RichTextView::plain(id),
+            rich_body: oncraft_client_core::RichTextView::default(),
+            rich_objective: None,
         }
     }
 

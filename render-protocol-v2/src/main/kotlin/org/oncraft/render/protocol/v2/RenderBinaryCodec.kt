@@ -23,7 +23,7 @@ const val RENDER_BINARY_SCHEMA_VERSION: Int = 2
 const val RENDER_BINARY_PROTOCOL_VERSION: Int = 2
 
 val RENDER_V2_CAPABILITIES: List<String> =
-    listOf("binary", "snapshot-delta", "ack", "render-origin", "space-unit", "model-instances")
+    listOf("binary", "snapshot-delta", "ack", "render-origin", "space-unit", "model-instances", "rich-text")
 
 /**
  * Client hello carried in a binary [RenderEnvelope]. This is a small transport

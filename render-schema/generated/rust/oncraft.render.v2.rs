@@ -417,7 +417,24 @@ pub struct RenderMarketOffer {
     #[prost(string, repeated, tag = "8")]
     pub sellable_instance_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
+/// Semantic text token; clients map tokens to their own palette and degrade
+/// unknown tokens to plain text. Flat string fields on enclosing messages
+/// always carry the resolved plain text for older clients.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RenderTextSegment {
+    #[prost(string, tag = "1")]
+    pub text: ::prost::alloc::string::String,
+    #[prost(string, optional, tag = "2")]
+    pub token: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bool, tag = "3")]
+    pub bold: bool,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RenderRichText {
+    #[prost(message, repeated, tag = "1")]
+    pub segments: ::prost::alloc::vec::Vec<RenderTextSegment>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RenderChoice {
     #[prost(string, tag = "1")]
     pub id: ::prost::alloc::string::String,
@@ -427,6 +444,8 @@ pub struct RenderChoice {
     /// omit the field when enabled and readers use `enabledOrDefault()`.
     #[prost(bool, optional, tag = "3")]
     pub enabled: ::core::option::Option<bool>,
+    #[prost(message, optional, tag = "4")]
+    pub rich_text: ::core::option::Option<RenderRichText>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RenderDialogue {
@@ -448,6 +467,12 @@ pub struct RenderDialogue {
     pub choices: ::prost::alloc::vec::Vec<RenderChoice>,
     #[prost(bool, tag = "9")]
     pub terminal: bool,
+    #[prost(message, optional, tag = "10")]
+    pub rich_title: ::core::option::Option<RenderRichText>,
+    #[prost(message, optional, tag = "11")]
+    pub rich_speaker: ::core::option::Option<RenderRichText>,
+    #[prost(message, optional, tag = "12")]
+    pub rich_body: ::core::option::Option<RenderRichText>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderItemReward {
@@ -500,6 +525,12 @@ pub struct RenderActivitySummary {
     pub choices: ::prost::alloc::vec::Vec<RenderChoice>,
     #[prost(message, optional, tag = "13")]
     pub reward: ::core::option::Option<RenderReward>,
+    #[prost(message, optional, tag = "14")]
+    pub rich_title: ::core::option::Option<RenderRichText>,
+    #[prost(message, optional, tag = "15")]
+    pub rich_body: ::core::option::Option<RenderRichText>,
+    #[prost(message, optional, tag = "16")]
+    pub rich_objective: ::core::option::Option<RenderRichText>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RenderInteraction {

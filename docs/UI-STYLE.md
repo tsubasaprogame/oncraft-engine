@@ -266,6 +266,17 @@ B8 уважает `prefers-reduced-motion: reduce`: отключаются ан�
   отступов `space`, `CORNER_CUT = 8`, роли текста `Role` и `Paint` (панель со
   срезом, hairline, акцентный тик, `key_value`, `section`, `bar`, `text_action`).
   Значения берутся из CSS прототипа; `TRACK` — это `ink 7.843 %`.
+- Rich-text разрешённых плейсхолдеров приходит по проводу как сегменты с
+  семантическим токеном (`default`, `credits`, `reputation`,
+  `reputation_negative`, `stat`, `flag`, `item`, `name`, `day`, `unknown`).
+  Native маппит токен в палитру B8 и рисует жирные сегменты вторым проходом
+  со сдвигом (`b8::rich_color`/`wrap_rich`/`fit_rich`): `credits` —
+  `#FFC24D`, `reputation` — `#8CE27A`, `reputation_negative`/`unknown` —
+  `#FF6E6E`, `stat`/`name` — `#3FD8FF`, `flag`/`day` — `#B0BEC5`,
+  `item` — `#C792EA`; `default` наследует цвет места. Неизвестный токен от
+  более нового сервера деградирует до `default`, а отсутствующее rich-поле —
+  до плоского текста одним сегментом. Цвет и начертание выбирает клиент:
+  сервер не присылает ARGB.
 - Палитра хранится как sRGB-значения из CSS; `Paint` переводит их в линейное
   пространство один раз, на нижнем примитиве, потому что overlay-конвейер
   пишет в sRGB-таргет и смешивает в линейном пространстве. CPU-превью делает

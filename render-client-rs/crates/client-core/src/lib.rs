@@ -53,8 +53,8 @@ pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
 pub use motion::{pulse, HudMotionState, SmoothValue};
 pub use presentation::{
     ActivityView, CargoView, ChoiceView, CombatView, DialogueView, FacilityView, FuelView,
-    HudMotion, MarketView, ModuleView, OfferView, PresentationModel, Screen, ShipStatusView,
-    WeaponView,
+    HudMotion, MarketView, ModuleView, OfferView, PresentationModel, RichTextSegmentView,
+    RichTextToken, RichTextView, Screen, ShipStatusView, WeaponView,
 };
 pub use runtime::{ActionError, ClientRuntime, RuntimeEvent};
 pub use terrain::{

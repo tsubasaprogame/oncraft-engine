@@ -32,6 +32,8 @@ import org.oncraft.dialogue.model.DialogueChoice
 import org.oncraft.dialogue.model.DialogueNode
 import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.event.model.DialogueCompletedEvent
+import org.oncraft.faction.model.Faction
+import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.galaxy.engine.GalaxyEngine
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.inventory.model.Inventory
@@ -48,11 +50,15 @@ import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderItemReward
 import org.oncraft.render.api.RenderMarketOffer
+import org.oncraft.render.api.RenderRichText
+import org.oncraft.render.api.RenderTextSegment
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.space.model.Facility
 import org.oncraft.space.model.FacilityType
 import org.oncraft.space.model.Planet
 import org.oncraft.space.model.StarSystem
+import org.oncraft.template.model.NpcTemplate
+import org.oncraft.template.model.TemplateRegistry
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -377,6 +383,204 @@ class InteractionSnapshotProviderTest {
         }
     }
 
+    @Test
+    fun `refresh resolves placeholders into plain text and rich segments`() = runBlocking {
+        val dialogue = Dialogue(
+            id = DIALOGUE_ID,
+            title = "Диалог {name:npc:$NPC_ID} {day}",
+            startNodeId = "start",
+            nodes = mapOf(
+                "start" to DialogueNode(
+                    id = "start",
+                    speaker = "Капитан",
+                    text = "Баланс {credits}",
+                    choices = listOf(DialogueChoice(id = "go", text = "К {name:faction:rangers}")),
+                ),
+            ),
+        )
+        val step = Step(
+            id = "choice",
+            condition = Condition(ConditionType.CHOICE),
+            day = 4,
+            choices = listOf(Choice(id = "go", text = "Идти {name:npc:$NPC_ID}")),
+            objective = ObjectiveSpec(ObjectiveType.NONE, text = "Собрать {stat:trust} / день {day}"),
+        )
+        val activity = Activity(
+            id = ACTIVITY_ID,
+            kind = ActivityKind.WORK,
+            title = "Баланс {credits}",
+            description = "{if flag:lied}лгал{/if}{if flag:missing}секрет{/if} " +
+                "{rep:rangers} {rep:pirates} {item:ore} {stat:trust} {flag:lied}",
+            source = ActivitySource.STATION,
+            giverFacilityId = HUB_FACILITY_ID,
+            steps = listOf(step),
+        )
+        val player = PlayerState.Active(
+            playerId = PLAYER_ID,
+            credits = 725,
+            reputation = mapOf("rangers" to 25, "pirates" to -15),
+            flags = setOf("lied"),
+            activities = ActivityState(
+                active = mapOf(
+                    ACTIVITY_ID to ActiveActivity(
+                        ACTIVITY_ID,
+                        "choice",
+                        questStats = mapOf("inv:ore" to 2, "trust" to 7),
+                    ),
+                ),
+            ),
+        )
+        val templates = TemplateRegistry().apply {
+            register(NpcTemplate(id = NPC_ID, name = "Капитан"))
+        }
+        val factions = FactionRegistry().apply {
+            register(Faction(id = "rangers", name = "Рейнджеры"))
+        }
+        val f = fixture(activities = listOf(activity), dialogues = listOf(dialogue), player = player)
+        try {
+            val provider = f.provider(templateRegistry = templates, factionRegistry = factions)
+            provider.dispatch(
+                RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE),
+            ).getOrThrow()
+            assertNull(provider.refresh())
+
+            val projectedDialogue = kotlin.test.assertNotNull(provider.current().dialogue)
+            assertEquals("Диалог Капитан 1", projectedDialogue.title)
+            assertEquals(
+                RenderRichText(
+                    listOf(
+                        RenderTextSegment("Диалог ", token = "default"),
+                        RenderTextSegment("Капитан", token = "name", bold = true),
+                        RenderTextSegment(" ", token = "default"),
+                        RenderTextSegment("1", token = "day"),
+                    ),
+                ),
+                projectedDialogue.richTitle,
+            )
+            assertNull(projectedDialogue.richSpeaker)
+            assertEquals("Баланс 725", projectedDialogue.body)
+            assertEquals(
+                RenderRichText(
+                    listOf(
+                        RenderTextSegment("Баланс ", token = "default"),
+                        RenderTextSegment("725", token = "credits", bold = true),
+                    ),
+                ),
+                projectedDialogue.richBody,
+            )
+            val dialogueChoice = projectedDialogue.choices.single()
+            assertEquals("К Рейнджеры", dialogueChoice.text)
+            assertEquals(
+                RenderRichText(
+                    listOf(
+                        RenderTextSegment("К ", token = "default"),
+                        RenderTextSegment("Рейнджеры", token = "name", bold = true),
+                    ),
+                ),
+                dialogueChoice.richText,
+            )
+
+            val projectedActivity = provider.current().activities.single()
+            assertEquals("Баланс 725", projectedActivity.title)
+            assertEquals(
+                RenderRichText(
+                    listOf(
+                        RenderTextSegment("Баланс ", token = "default"),
+                        RenderTextSegment("725", token = "credits", bold = true),
+                    ),
+                ),
+                projectedActivity.richTitle,
+            )
+            assertEquals("лгал +25 -15 есть 7 да", projectedActivity.body)
+            assertEquals(
+                RenderRichText(
+                    listOf(
+                        RenderTextSegment("лгал ", token = "default"),
+                        RenderTextSegment("+25", token = "reputation", bold = true),
+                        RenderTextSegment(" ", token = "default"),
+                        RenderTextSegment("-15", token = "reputation_negative", bold = true),
+                        RenderTextSegment(" ", token = "default"),
+                        RenderTextSegment("есть", token = "item"),
+                        RenderTextSegment(" ", token = "default"),
+                        RenderTextSegment("7", token = "stat"),
+                        RenderTextSegment(" ", token = "default"),
+                        RenderTextSegment("да", token = "flag"),
+                    ),
+                ),
+                projectedActivity.richBody,
+            )
+            assertEquals("Собрать 7 / день 4", projectedActivity.objective)
+            assertEquals(
+                RenderRichText(
+                    listOf(
+                        RenderTextSegment("Собрать ", token = "default"),
+                        RenderTextSegment("7", token = "stat"),
+                        RenderTextSegment(" / день ", token = "default"),
+                        RenderTextSegment("4", token = "day"),
+                    ),
+                ),
+                projectedActivity.richObjective,
+            )
+            val activityChoice = projectedActivity.choices.single()
+            assertEquals("Идти Капитан", activityChoice.text)
+            assertEquals(
+                RenderRichText(
+                    listOf(
+                        RenderTextSegment("Идти ", token = "default"),
+                        RenderTextSegment("Капитан", token = "name", bold = true),
+                    ),
+                ),
+                activityChoice.richText,
+            )
+        } finally {
+            f.close()
+        }
+    }
+
+    @Test
+    fun `refresh keeps unresolved placeholders as unknown rich tokens`() = runBlocking {
+        val dialogue = Dialogue(
+            id = DIALOGUE_ID,
+            title = "Имя {name:npc:ghost}",
+            startNodeId = "start",
+            nodes = mapOf(
+                "start" to DialogueNode(
+                    id = "start",
+                    speaker = "Капитан",
+                    text = "Ты {credits}",
+                    choices = listOf(DialogueChoice(id = "go", text = "Уйти")),
+                ),
+            ),
+        )
+        val player = PlayerState.Active(playerId = PLAYER_ID, credits = 500)
+        val f = fixture(dialogues = listOf(dialogue), player = player)
+        try {
+            val provider = f.provider()
+            provider.dispatch(
+                RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE),
+            ).getOrThrow()
+            assertNull(provider.refresh())
+
+            val projected = kotlin.test.assertNotNull(provider.current().dialogue)
+            assertEquals("Имя {name:npc:ghost}", projected.title)
+            assertEquals(
+                RenderRichText(
+                    listOf(
+                        RenderTextSegment("Имя ", token = "default"),
+                        RenderTextSegment("{name:npc:ghost}", token = "unknown"),
+                    ),
+                ),
+                projected.richTitle,
+            )
+            assertEquals("Ты 500", projected.body)
+            val choice = projected.choices.single()
+            assertEquals("Уйти", choice.text)
+            assertNull(choice.richText)
+        } finally {
+            f.close()
+        }
+    }
+
     private fun fixture(
         activities: List<Activity> = emptyList(),
         dialogues: List<Dialogue> = emptyList(),
@@ -480,7 +684,10 @@ class InteractionSnapshotProviderTest {
         val activityRegistry: ActivityRegistry,
         val markets: MarketSlices,
     ) {
-        fun provider() = InteractionBoundary(
+        fun provider(
+            templateRegistry: TemplateRegistry? = null,
+            factionRegistry: FactionRegistry? = null,
+        ) = InteractionBoundary(
             interactions = interactions,
             quests = org.oncraft.app.slices.session.quest.QuestSessionImpl(
                 activities = activities,
@@ -496,6 +703,8 @@ class InteractionSnapshotProviderTest {
             galaxy = galaxy,
             activityRegistry = activityRegistry,
             markets = markets,
+            templateRegistry = templateRegistry,
+            factionRegistry = factionRegistry,
         )
 
         fun close() = activities.close()

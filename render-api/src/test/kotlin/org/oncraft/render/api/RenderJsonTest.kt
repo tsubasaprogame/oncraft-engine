@@ -3,6 +3,7 @@ package org.oncraft.render.api
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -514,6 +515,90 @@ class RenderJsonTest {
         assertEquals(snapshot, restored)
         assertEquals("Капитан", restored.interaction?.dialogue?.speaker)
         assertEquals(listOf("medkit"), restored.interaction?.activities?.single()?.reward?.items?.map { it.itemId })
+    }
+
+    @Test
+    fun `rich text survives json round trip and stays additive`() {
+        val richBody = RenderRichText(
+            segments = listOf(
+                RenderTextSegment("Баланс: "),
+                RenderTextSegment("150", token = "credits", bold = true),
+                RenderTextSegment(" кр."),
+            ),
+        )
+        val richObjective = RenderRichText(
+            segments = listOf(RenderTextSegment("День "), RenderTextSegment("3", token = "day")),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 15,
+            tick = 480,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            interaction = RenderInteraction(
+                credits = 150,
+                dialogue = RenderDialogue(
+                    sessionId = "session-1",
+                    dialogueId = "hub-dialogue",
+                    npcId = "hub-npc",
+                    title = "Разговор",
+                    speaker = "Капитан",
+                    body = "Баланс: 150 кр.",
+                    choices = listOf(
+                        RenderChoice(
+                            id = "pay",
+                            text = "Заплатить 150",
+                            richText = RenderRichText(
+                                segments = listOf(
+                                    RenderTextSegment("Заплатить "),
+                                    RenderTextSegment("150", token = "credits", bold = true),
+                                ),
+                            ),
+                        ),
+                    ),
+                    richBody = richBody,
+                ),
+                activities = listOf(
+                    RenderActivitySummary(
+                        activityId = "delivery",
+                        title = "Доставка",
+                        objective = "День 3",
+                        status = RenderActivityStatus.ACTIVE,
+                        richObjective = richObjective,
+                    ),
+                ),
+            ),
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"richBody\""), encoded)
+        assertTrue(encoded.contains("\"richObjective\""), encoded)
+        assertTrue(encoded.contains("\"richText\""), encoded)
+        assertFalse(encoded.contains("\"token\":null"), encoded)
+        assertFalse(encoded.contains("\"bold\":false"), encoded)
+        assertFalse(encoded.contains("richTitle"), encoded)
+        assertFalse(encoded.contains("richSpeaker"), encoded)
+
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(richBody, restored.interaction?.dialogue?.richBody)
+        assertEquals(richObjective, restored.interaction?.activities?.single()?.richObjective)
+
+        val plain = RenderDialogue(
+            sessionId = "s",
+            dialogueId = "d",
+            npcId = "n",
+            title = "T",
+            speaker = "S",
+            body = "B",
+            choices = listOf(RenderChoice("c", "Plain")),
+        )
+        val plainJson = RenderJson.encode(plain)
+        assertFalse(plainJson.contains("\"rich"), plainJson)
+        assertFalse(plainJson.contains("\"bold\""), plainJson)
+        assertFalse(plainJson.contains("\"token\""), plainJson)
     }
 
     @Test
