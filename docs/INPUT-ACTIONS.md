@@ -79,6 +79,7 @@ ASCII PascalCase, with dotted action ids in lower case.
 | Type | Example | `stableId` |
 |---|---|---|
 | `Key` | `Key("W")`, `Key("Space")`, `Key("Escape")` | `key:W`, `key:Space` |
+| `PhysicalKey` | `PhysicalKey("KeyW")`, `PhysicalKey("Space")` | `physical:KeyW`, `physical:Space` |
 | `MouseButton` | `MouseButton("Left")` | `mouse:Left` |
 | `GamepadButton` | `GamepadButton("South")` | `pad:South` |
 | `GamepadAxis` | `GamepadAxis("LeftTrigger")` | `axis:LeftTrigger` |
@@ -86,6 +87,11 @@ ASCII PascalCase, with dotted action ids in lower case.
 
 Names must be non-blank, must not carry surrounding whitespace and must not contain ISO control
 characters. `StickAxis` is `X` or `Y`; separate sticks are distinguished by the stick name.
+
+`PhysicalKey` uses the W3C `KeyboardEvent.code` value, so it identifies a key by position rather than
+by the layout-dependent character. Adapters that can report both layers should emit `PhysicalKey`
+alongside `Key`; a physical binding wins over a logical `Key` binding for the same action in the same
+context (see §6).
 
 ### Input signals and frames
 
@@ -136,9 +142,9 @@ Rules:
 - Context ids are equally validated; duplicate contexts are rejected with `DUPLICATE_CONTEXT`.
 - A binding targets an action that must already exist; the context may be declared before or after
   the binding and is validated on `build()` (`UNKNOWN_ACTION`, `UNKNOWN_CONTEXT`).
-- Registering the exact same context/control/scale/dead-zone/inversion tuple twice is rejected with
-  `DUPLICATE_BINDING`. Binding the same control with a different scale is allowed, as is using the
-  same control in another context.
+- Registering the exact same context/control/scale/dead-zone/inversion/ramp tuple twice is rejected
+  with `DUPLICATE_BINDING`. Binding the same control with a different scale or ramp is allowed, as
+  is using the same control in another context.
 - A control may feed several actions in the same context (fan-out); context consumption is about
   visibility to lower contexts, not exclusive use inside one context.
 - Actions with no bindings are allowed and always resolve neutral. They are useful in maps that are
@@ -178,6 +184,20 @@ val map = InputMap.builder()
 
 Neither field affects `update()` resolution, conflict detection or determinism. JSON
 representation and merge semantics are documented in [INPUT-MAP.md](INPUT-MAP.md).
+
+### Binding ramp
+
+`ActionBinding.ramp` is an optional attack rate for **button** bindings:
+
+```kotlin
+.bind("gameplay", "thrust", InputControl.Key("W"), ramp = 0.25f)
+```
+
+While the control is held, the contribution is multiplied by
+`min(1, heldTicks * ramp)`. With `ramp = 0.25f` the action reaches full value after four ticks;
+`ramp = null` (the default) keeps the instant contribution and existing maps resolve identically.
+Axes already carry an analog value, so `ramp` is ignored for axis controls. `ramp` must be finite
+and positive, and is part of the duplicate-binding tuple.
 
 ## 5. Contexts and priority
 
@@ -273,8 +293,14 @@ applied after the dead zone and before scaling. `scale` must be finite and non-z
 `-1..1` after scaling are clamped.
 
 For a button binding, `deadZone` is ignored. The contribution while held is `scale` (or `-scale` when
-inverted); while released it is `0`. A negative scale can be used instead of `invert`; both are
-supported but should not be mixed confusingly.
+inverted) multiplied by the optional `ramp` factor from §4; while released it is `0`. A negative
+scale can be used instead of `invert`; both are supported but should not be mixed confusingly.
+
+If an action has an active `PhysicalKey` binding in a context, its logical `Key` bindings for that
+same action are skipped for that tick. This keeps an adapter that emits both layers (for example
+winit's `KeyW` plus logical `W`) from producing a second, layout-dependent contribution when the
+user authored a physical binding. The preference is per action and context; other actions are
+unaffected.
 
 Combination per action:
 
@@ -479,6 +505,21 @@ controls:
 `toText()` is intended for logs and golden tests. Its layout is stable for a given build but is not a
 machine format.
 
+### Binding queries for UI/HUD
+
+Settings and HUD code can ask the immutable map instead of walking it:
+
+```kotlin
+val binding = map.currentBindingFor(InputControl.Key("W")) // highest-priority context, then action id
+val all = map.bindingsFor(InputControl.Key("W"))           // ScopedActionBinding, canonical order
+val actions = map.actionsUsing(InputControl.Key("W"))      // includes chords and chord specs
+```
+
+`bindingsFor`/`actionsUsing` return unmodifiable lists in canonical order; `actionsUsing` is
+deduplicated and lexicographically sorted. `currentBindingFor` returns only direct bindings and
+prefers the highest-priority context, so a menu rebind does not get hidden by a gameplay binding.
+All three are pure queries with no clock, RNG or hash iteration.
+
 ## 12. Adapter mapping
 
 Adapters live in their own modules and only produce `InputFrame` snapshots plus context
@@ -486,7 +527,7 @@ enable/disable calls. They must not duplicate game rules, dead zones or bufferin
 
 | Source | Mapping sketch |
 |---|---|
-| winit (Rust native client) | `PhysicalKey`/`KeyCode` → canonical `Key` names; cursor button → `MouseButton`; gilrs/winit gamepad events → `GamepadButton`/`GamepadAxis`/`GamepadStick`; axis values normalized to `-1..1`; snapshot each tick. |
+| winit (Rust native client) | `PhysicalKey`/`KeyCode` → canonical `Key` names and W3C `PhysicalKey` names; cursor button → `MouseButton`; gilrs/winit gamepad events → `GamepadButton`/`GamepadAxis`/`GamepadStick`; axis values normalized to `-1..1`; snapshot each tick. |
 | LWJGL/GLFW (`:render-lwjgl` and future clients) | `GLFW_KEY_*` → `Key("W")`, `GLFW_MOUSE_BUTTON_*`, `GLFW_GAMEPAD_BUTTON_*`, `GLFW_GAMEPAD_AXIS_*`; `glfwGetKey`/`glfwGetGamepadState` once per tick. |
 | Compose Desktop / editor | key events, pointer buttons and controller APIs → the same control names; feed one frame per game tick. |
 | Browser HUD / net-render input | keyboard/pointer state in `ui-web` → bridge message → frame on the Kotlin side. Existing `W/S/A/D/Space/R` race keys map directly to actions (`throttle`, `steer`, `brake`, `handbrake`, `reset`) instead of ad-hoc held-key structs. |

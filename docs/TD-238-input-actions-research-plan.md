@@ -1,7 +1,8 @@
 # TD-238: План развития `:input-actions` и `oncraft.ui-document` по итогам исследования
 
 Дата: 2026-12-14. Источник данных: [GITHUB-RESEARCH-UI-INPUT.md](GITHUB-RESEARCH-UI-INPUT.md)
-(19 проектов, этапы 1–4). Статус: в работе; T1, T4 и T2 выполнены.
+(19 проектов, этапы 1–4). Статус: T1–T8 выполнены в объёме ниже; per-row style classes и
+mouse acceleration остаются отдельным follow-up.
 
 ## 1. Назначение
 
@@ -13,37 +14,40 @@
 
 ## 2. Текущее состояние (проверено по коду)
 
-### `:input-actions` (16 main-классов, 10 тестов)
+### `:input-actions` (19 main-классов, 13 тестовых файлов)
 
-- Версионированный JSON: `oncraft.input-map` v1, `oncraft.input-profile` v1
+- Версионированный JSON: `oncraft.input-map` **v4**, `oncraft.input-profile` **v2**
   (sparse overrides, canonical order, stable error codes).
-- `InputControl`: логические канонические имена (`key:W`, `mouse:Left`,
-  `pad:South`, `axis:LeftTrigger`, `stick:Left:x`); адаптеры транслируют
-  winit/LWJGL/Compose. **Физического (скан-код) слоя нет.**
-- `ActionBinding`: `scale` / `deadZone` / `invert` (response curve),
-  валидация.
-- `Chord`/`ChordBinding`: **только два button-контрола**, canonical
-  порядок по `stableId`; chord активен → подавляет одиночные биндинги
-  обоих контролов в том же контексте. **N-арных аккордов и
-  модификаторной семантики нет.**
-- `InputContext`: один `priority` (GAMEPLAY=0, HUD=100, MENU=1000,
-  MODAL=2000), `enabledByDefault`, детерминированный порядок
-  (priority desc → id). **Стека состояний и предикатов нет** — только
-  `enableContext`/`disableContext`/`setContextEnabled`.
-- `InputDiagnostics`: runtime-снимок (контексты/экшены/контролы,
-  `isDown`/`wasPressed`/`wasReleased`/`value`/`bufferedTicks`).
-  **Статической детекции конфликтов нет** (`conflict` — ноль вхождений
-  в исходниках).
-- Конфигурация: `InputSettingsStore`; тесты: remap, integration,
-  fixtures.
+- `InputControl`: логические имена (`key:W`, `mouse:Left`, `pad:South`,
+  `axis:LeftTrigger`, `stick:Left:x`) плюс layout-independent
+  `physical:KeyW` (`InputControl.PhysicalKey`); адаптеры транслируют
+  winit/LWJGL/Compose.
+- `ActionBinding`: `scale` / `deadZone` / `invert` / optional `ramp`,
+  `slot`/`kind`, валидация.
+- `Chord`/`ChordBinding` и N-арные `ChordSpec` с optional `primary`;
+  canonical порядок по `stableId`; активный spec подавляет одиночные
+  биндинги своих контролов.
+- `InputContext`: `priority` (GAMEPLAY=0, HUD=100, MENU=1000, MODAL=2000),
+  `enabledByDefault`, стек `pushContexts`/`popContexts` и runtime
+  `predicate`, детерминированный порядок (priority desc → id).
+- `InputDiagnostics`: runtime-снимок; `InputMap.findConflicts()` и
+  `InputProfile.applyTo(..., ConflictResolver)` дают статическую детекцию
+  и разрешение конфликтов.
+- `InputMap.bindingsFor`/`actionsUsing`/`currentBindingFor` — запросы для
+  UI/HUD без обхода всей карты.
+- Конфигурация: `InputSettingsStore`; тесты: remap, integration, conflict,
+  context stack/predicate, chord specs, physical keys, ramp, fixtures.
 
-### `oncraft.ui-document` v1 (`docs/UI-DOCUMENT.md`)
+### `oncraft.ui-document` v2 (`docs/UI-DOCUMENT.md`)
 
-- JSON-схема: `format`/`version`/`screens[].windows[].rows[]`;
-  data-binding `{{...}}`; `action { id, payload }`; `tooltip`.
+- JSON-схема: `format`/`version`/`themes`/`screens[].theme`/
+  `screens[].windows[].rows[]`; data-binding `{{...}}`;
+  `action { id, payload }`; `tooltip`.
 - Загрузчик: `render-client-rs/crates/native/src/ui.rs`;
   примитивы: `crates/wgpu-renderer/src/overlay.rs`.
-- **Стилей/тем нет**; якоря статические (`top-right` и т.п.).
+- Palette themes v2 (ink/muted/accent/warning/raised/panel/line/imageLine/
+  tooltipBg) и `screen.theme`; per-row style classes, шрифты и отступы
+  пока не реализованы. Якоря статические (`top-right` и т.п.).
 
 ## 3. Гэпы (сводка)
 
@@ -137,8 +141,8 @@ set + primary), рантайм-матчинг в `InputActions.resolveContributi
 (`wasPressed` только при свежем нажатии primary на этом тике;
 завершение спек не-primary контролом не даёт edge). Schema: bump
 `oncraft.input-map` до **v3** (опциональное поле `chordSpecs`; v1/v2
-читаются, writer пишет v3); Rust-парсер (`input_map.rs`) принимает
-v1–v3. Отклонения от плана: вместо префиксного trie — прямой матчинг
+читаются, writer пишет v3; сейчас writer пишет v4); Rust-парсер (`input_map.rs`) принимает
+v1–v4. Отклонения от плана: вместо префиксного trie — прямой матчинг
 (спек мало, O(n·k) достаточно); вместо `modifiersFirst` — явный
 `primary`; бинарный `Chord` сохранён как частный случай с общей
 детекцией дублей. Тесты: `ChordSpecTest`, `ChordSpecActionsTest`,
@@ -170,6 +174,12 @@ v1 читается с дефолтами PRIMARY/ASSIGNABLE); FIXED-семан�
 
 ### T5 (P3). Physical + logical маппинг — G5
 
+**Статус: выполнено** (2026-12-14). Добавлен `InputControl.PhysicalKey(code)` (W3C
+`KeyboardEvent.code`), JSON device `physicalKey` в schema v4, native-парсер и
+`ActionResolver::on_physical_key`; окно передаёт физический слой вместе с логическим.
+Физическая привязка выигрывает у логической `Key` для того же action в том же контексте.
+Осталось: UI ребиндинга в native inspector и скан-коды платформ, которые не отдают W3C code.
+
 **Сейчас:** только логические имена; раскладка-зависимые биндинги
 (например, `Z`/`W` на AZERTY) ломаются.
 
@@ -185,6 +195,12 @@ Bevy — можно код.
 
 ### T6 (P3). API активных привязок для UI/HUD — G6
 
+**Статус: выполнено** (2026-12-14). `InputMap.bindingsFor(control)` возвращает
+`ScopedActionBinding` в каноническом порядке, `actionsUsing(control)` — уникальные
+action id с учётом прямых привязок, chords и chord specs, `currentBindingFor(control)` —
+первую прямую привязку (высший приоритет контекста, затем action id). Тесты:
+`InputMapQueryTest`. Осталось: подключить запросы к экрану настроек.
+
 **Сейчас:** `InputDiagnostics` — runtime-снимок; нет запроса
 «какая привязка/control сейчас под курсором/выбран в настройках».
 
@@ -198,6 +214,12 @@ Bevy — можно код.
 
 ### T7 (P3). `ui-document` v2: стили и темы — G7
 
+**Статус: выполнено в объёме palette themes** (2026-12-14). `oncraft.ui-document` v2
+принимает `themes` (ink/muted/accent/warning/raised/panel/line/imageLine/tooltipBg) и
+`screen.theme`; v1 читается с встроенной палитрой. Неизвестная тема и неверный цвет
+отклоняются. Осталось отдельным follow-up: per-row style classes, шрифты и отступы —
+это требует макета B8 и нового UI-слоя, а не только палитры.
+
 **Сейчас:** v1 без стилей; каждый window сам описывает вид.
 
 **Предложение:**
@@ -210,6 +232,13 @@ Bevy — можно код.
   `ui-web/prototypes/` (эталон B8), затем перенос.
 
 ### T8 (P3). Analog key ramp и разделение кривых accel — (Daemon, BSD)
+
+**Статус: ramp выполнен; mouse accel — follow-up** (2026-12-14). `ActionBinding.ramp`
+умножает button-вклад на `min(1, heldTicks * ramp)`, `ControlState.heldTicks` доступен
+резолверу, JSON schema v4 пишет optional `ramp`. Тесты:
+`InputPhysicalKeyTest` и `InputActionsTest`. `MouseAccelStyle`/offset пока не
+подключены: в `InputFrame` нет mouse-delta канала, поэтому это отдельная задача
+адаптера, а не поле привязки.
 
 **Сейчас:** `ActionBinding` не имеет ramp для клавиатуры и стилей
 mouse acceleration.

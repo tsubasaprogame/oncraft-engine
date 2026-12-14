@@ -1,4 +1,4 @@
-# Native input map (schema v1-v3)
+# Native input map (schema v1-v4)
 
 `oncraft-native` resolves player controls through a versioned action/binding
 JSON instead of hardcoded key checks. The document is shared with the Kotlin
@@ -14,7 +14,7 @@ described in [INPUT-MAP.md](INPUT-MAP.md).
 ```json
 {
   "format": "oncraft.input-map",
-  "version": 3,
+  "version": 4,
   "contexts": [
     {"id": "gameplay", "priority": 100, "enabledByDefault": true}
   ],
@@ -32,22 +32,29 @@ described in [INPUT-MAP.md](INPUT-MAP.md).
 
 Rules enforced by `crates/native/src/input_map.rs`:
 
-- `format` must be `oncraft.input-map` and `version` must be `1`, `2` or `3`;
-  anything else is rejected and the embedded defaults stay active. Versions 2
-  and 3 add optional `slot`/`kind` binding metadata and a `chordSpecs` array,
-  which the native parser ignores: it reads only the shared core (contexts and
+- `format` must be `oncraft.input-map` and `version` must be `1`, `2`, `3` or
+  `4`; anything else is rejected and the embedded defaults stay active. Versions
+  2 and 3 add optional `slot`/`kind` binding metadata and a `chordSpecs` array,
+  version 4 adds `physicalKey` bindings and an optional `ramp`; the native parser
+  ignores metadata it does not resolve and reads the shared core (contexts and
   action bindings).
 - Context ids must be non-blank and unique; at least one context must be
   `enabledByDefault`. Contexts are stored sorted by id.
 - Action ids must be non-blank and unique. Actions are stored sorted by id, so
   the inspector and diagnostics have a stable order.
 - A binding must reference a declared context. `scale` must be finite and
-  non-zero, `deadZone` finite and in `0.0..1.0`.
-- `device` may be `key`, `mouseButton`, `gamepadButton`, `gamepadAxis` or
-  `gamepadStick`. Keyboard, mouse-button and gamepad bindings resolve into
-  actions. `mouseButton` names are `Left`, `Right`, `Middle`, `Back`, `Forward`
-  (aliases `lmb`, `rmb`, `mmb`, `primary`, `secondary`, `x1`, `x2` are accepted);
-  an unknown button produces a warning and stays inactive.
+  non-zero, `deadZone` finite and in `0.0..1.0`, and optional `ramp` finite and
+  positive. The native vehicle resolver reads `ramp` but applies it only where a
+  tick-based held duration is available; the authoritative implementation is
+  `:input-actions`.
+- `device` may be `key`, `physicalKey`, `mouseButton`, `gamepadButton`,
+  `gamepadAxis` or `gamepadStick`. Keyboard, physical-key, mouse-button and
+  gamepad bindings resolve into actions. A physical key uses a W3C
+  `KeyboardEvent.code` value (`KeyW`, `Space`, …) and wins over a logical `key`
+  binding for the same action in the same context. `mouseButton` names are
+  `Left`, `Right`, `Middle`, `Back`, `Forward` (aliases `lmb`, `rmb`, `mmb`,
+  `primary`, `secondary`, `x1`, `x2` are accepted); an unknown button produces a
+  warning and stays inactive.
   Non-key bindings may name their control with `code`, `name` (button/axis) or
   `stick` + `axis` (stick); the shared file uses `name` for sticks. Those
   fields are preserved verbatim so a native rebind does not destroy another

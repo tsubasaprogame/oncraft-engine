@@ -33,7 +33,7 @@
 | [STEERING.md](STEERING.md) | Seek/arrive/pursue, boids, obstacle avoidance, path following, blending |
 | [TURN-SCHEDULER.md](TURN-SCHEDULER.md) | Инициатива, раунды, фазы, action points, timed effects, event log |
 | [CARD-CORE.md](CARD-CORE.md) | Card/deck/zone primitives, seeded shuffle/draw, visibility |
-| [INPUT-ACTIONS.md](INPUT-ACTIONS.md) | Device-agnostic controls, contexts, dead zones, buffering, chords |
+| [INPUT-ACTIONS.md](INPUT-ACTIONS.md) | Device-agnostic controls, physical keys, contexts, dead zones, ramp, buffering, chords |
 | [INPUT-MAP.md](INPUT-MAP.md) | Versioned `config/input-map.json`, default bindings, runtime remapping, user profiles, atomic persistence |
 
 ### AI
@@ -97,7 +97,7 @@
 |---|---|
 | [RUNNING-NATIVE.md](RUNNING-NATIVE.md) | `play-native.bat`, native wgpu client, backend/port/smoke |
 | [DEBUG-UI.md](DEBUG-UI.md) | Opt-in native egui inspector: panels, F1, hot reload, event routing |
-| [UI-DOCUMENT.md](UI-DOCUMENT.md) | Versioned `oncraft.ui-document` v1: anchored windows, nested panels, labels, lists, buttons, tooltips, clickable image placeholders, data bindings, actions, native runtime and limits |
+| [UI-DOCUMENT.md](UI-DOCUMENT.md) | Versioned `oncraft.ui-document` v2: anchored windows, nested panels, labels, lists, buttons, tooltips, clickable image placeholders, data bindings, actions, palette themes, native runtime and limits |
 | [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и benchmark-результаты |
 | [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, vegetation, water, streaming, acceptance |
 | [RENDER-POST.md](RENDER-POST.md) | SSAO, bloom, HDR-проходы и ограничения post-цепочки |

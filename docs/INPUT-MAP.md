@@ -13,7 +13,7 @@ which controls feed which actions in which context.
 | Layer | Type | Responsibility |
 |---|---|---|
 | Runtime map | `InputMap` | Immutable actions, contexts, bindings, chords and chord specs |
-| JSON document | `InputMapConfig` | Canonical `oncraft.input-map` v3 reader/writer |
+| JSON document | `InputMapConfig` | Canonical `oncraft.input-map` v4 reader/writer |
 | User overrides | `InputProfile` | Sparse, versioned action replacements |
 | Defaults + overrides | `InputSettings` | Merged config and lazily built `InputMap` |
 | Persistence | `InputSettingsStore` | Atomic user-file load/save with safe fallback |
@@ -26,12 +26,12 @@ a separate file whose path is supplied by the caller, for example
 Jackson is used only for these documents (`oncraft.jackson-library` convention); the resolver remains
 pure Kotlin/JVM with no platform input dependency.
 
-## 2. Schema v3
+## 2. Schema v4
 
 ```json
 {
   "format": "oncraft.input-map",
-  "version": 3,
+  "version": 4,
   "contexts": [
     {"id": "gameplay", "priority": 100, "enabledByDefault": true},
     {"id": "menu", "priority": 200, "enabledByDefault": false}
@@ -41,6 +41,7 @@ pure Kotlin/JVM with no platform input dependency.
       "id": "move_forward",
       "bindings": [
         {"context": "gameplay", "device": "key", "code": "W", "scale": 1.0, "deadZone": 0.0, "invert": false},
+        {"context": "gameplay", "device": "physicalKey", "code": "KeyW", "ramp": 0.25},
         {"context": "gameplay", "device": "gamepadAxis", "name": "LeftTrigger", "scale": 1.0, "deadZone": 0.1, "invert": false},
         {"context": "gameplay", "device": "gamepadStick", "name": "Left", "axis": "Y", "scale": 1.0, "deadZone": 0.15, "invert": true, "slot": "GAMEPAD"}
       ]
@@ -49,11 +50,12 @@ pure Kotlin/JVM with no platform input dependency.
 }
 ```
 
-Versions 1 and 2 documents remain readable. V1 documents are treated as v2 with
+Versions 1–3 documents remain readable. V1 documents are treated as v2 with
 `slot = PRIMARY` and `kind = ASSIGNABLE` for every binding. V2 documents are treated as v3 with
-an empty `chordSpecs` array per action. Written documents always carry the current version;
-`slot`/`kind` are omitted when they hold their defaults and `chordSpecs` is omitted when an action
-has no spec, so a plain v3 document without chords or specs is byte-for-byte the v1 shape.
+an empty `chordSpecs` array per action. V3 documents have no `physicalKey` bindings and no `ramp`
+fields. Written documents always carry the current version; `slot`/`kind`/`ramp` are omitted when
+they hold their defaults and `chordSpecs` is omitted when an action has no spec, so a plain
+v4 document without optional extensions stays close to the v1 shape.
 
 ### Contexts
 
@@ -81,6 +83,7 @@ version bump is needed for them. See [INPUT-ACTIONS.md](INPUT-ACTIONS.md) for th
 | `bindings[].scale` | Finite, non-zero; defaults to `1.0` |
 | `bindings[].deadZone` | Finite, `0.0 <= deadZone < 1.0`; defaults to `0.0` |
 | `bindings[].invert` | Applied after the dead zone and before scale; defaults to `false` |
+| `bindings[].ramp` | Optional finite positive attack rate for button bindings; omitted when `null` |
 | `bindings[].slot` | Optional role label: `PRIMARY` (default), `SECONDARY` or `GAMEPAD`; omitted when `PRIMARY` |
 | `bindings[].kind` | Optional reassignment policy: `ASSIGNABLE` (default), `FIXED` or `HIDDEN`; omitted when `ASSIGNABLE` |
 
@@ -93,18 +96,21 @@ merge](#conflict-resolution-during-merge)); `HIDDEN` bindings are runtime-equiva
 | `device` | Required fields | Runtime control |
 |---|---|---|
 | `key` | `code` | `InputControl.Key(code)` |
+| `physicalKey` | `code` (W3C `KeyboardEvent.code`) | `InputControl.PhysicalKey(code)` |
 | `mouseButton` | `name` | `InputControl.MouseButton(name)` |
 | `gamepadButton` | `name` | `InputControl.GamepadButton(name)` |
 | `gamepadAxis` | `name` | `InputControl.GamepadAxis(name)` |
 | `gamepadStick` | `name`, `axis` (`X` or `Y`) | `InputControl.GamepadStick(name, axis)` |
 
 Fields that do not belong to a device are rejected instead of ignored: a key binding may not carry
-`name`, a gamepad button may not carry `code`, and a stick requires `axis`. Unknown devices fail with
-`UNSUPPORTED_DEVICE`; malformed controls, scale or dead zones fail with `INVALID_BINDING`.
+`name`, a physical key may not carry `axis`, a gamepad button may not carry `code`, and a stick
+requires `axis`. Unknown devices fail with `UNSUPPORTED_DEVICE`; malformed controls, scale, ramp or
+dead zones fail with `INVALID_BINDING`.
 
-Bindings are flattened into the shared v1 shape. Scale/dead-zone semantics are exactly
+Bindings are flattened into the shared shape. Scale/dead-zone/ramp semantics are exactly
 `ActionBinding` semantics from [INPUT-ACTIONS.md](INPUT-ACTIONS.md): dead zones rescale outside the
-threshold, inversion happens before scaling, and the contribution is clamped to `-1..1`.
+threshold, inversion happens before scaling, ramp multiplies button contributions by held ticks, and
+the result is clamped to `-1..1`.
 
 ### Chords
 
@@ -358,9 +364,9 @@ failure.
 
 Both documents carry an explicit `format` and `version`. Unknown versions fail with
 `UNSUPPORTED_VERSION`; there is no implicit migration beyond the documented read compatibility
-(v1 input maps are read with default `slot`/`kind` values, v2 input maps with an empty
-`chordSpecs` array). A future schema bump must add a migration and a new version rather than
-reinterpreting earlier fields.
+(v1 input maps are read with default `slot`/`kind` values, v2 with an empty `chordSpecs` array, v3
+without `physicalKey`/`ramp`; profiles v1 are read as v2 without `ramp`). A future schema bump must
+add a migration and a new version rather than reinterpreting earlier fields.
 
 ## 7. Determinism
 
@@ -428,6 +434,6 @@ rather than maintaining a second key table.
 
 Tests cover JSON round-trip and canonical ordering, byte-identical serialization, default-map
 validation, duplicate/unknown/invalid schema failures, chord and chord-spec extension round-trips,
-v1/v2/v3 read compatibility, remap/add/remove and conflict behavior, immutable rebuilds, profile
+v1/v2/v3/v4 read compatibility, remap/add/remove and conflict behavior, immutable rebuilds, profile
 merge/diff/versioning, missing/corrupt files, atomic save/reload and an `InputActions` integration
 run across ticks.

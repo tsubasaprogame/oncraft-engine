@@ -77,6 +77,8 @@ ui-desktop-log.txt
 
 # Isolated agent workspaces
 .worktrees/
+.agents/
+.zcode/
 
 # Rust render client build output and local caches
 render-client-rs/target/
