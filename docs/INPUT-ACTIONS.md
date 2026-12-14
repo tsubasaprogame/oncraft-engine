@@ -33,7 +33,7 @@ input-actions/src/main/kotlin/org/oncraft/input/
   InputSignal.kt       one button/axis sample
   InputFrame.kt        immutable, ordered per-tick snapshot
   InputContext.kt      context id, priority and default enablement
-  ActionBinding.kt     ActionBinding, Chord, ChordBinding, scoped bindings
+  ActionBinding.kt     ActionBinding, Chord, ChordBinding, scoped bindings, BindingSlot/BindingKind
   InputMap.kt          immutable map + builder + toBuilder + copy-on-write rebinding + findConflicts
   InputConflict.kt     InputConflict, InputConflictKind, ConflictResolution, ConflictResolver
   InputMapConfig.kt    versioned JSON DTOs, validation and InputMap.fromConfig/toConfig
@@ -51,6 +51,7 @@ input-actions/src/test/kotlin/org/oncraft/input/
   InputMapTest.kt
   InputMapConfigTest.kt
   InputMapConflictTest.kt
+  InputBindingSlotsTest.kt
   InputMapRemapTest.kt
   InputMapIntegrationTest.kt
   InputSettingsStoreTest.kt
@@ -137,6 +138,39 @@ Rules:
   extended with `toBuilder()`.
 - The map is immutable after `build()`. Public lists are unmodifiable; later builder calls do not
   affect an already-built map. `toBuilder()` is the explicit rebuild path.
+
+### Binding slots and kinds
+
+Every `ActionBinding` carries two metadata fields:
+
+```kotlin
+val map = InputMap.builder()
+    .context("gameplay", priority = InputContext.GAMEPLAY_PRIORITY)
+    .addAction("pause")
+    .bind(
+        "gameplay",
+        "pause",
+        InputControl.Key("Escape"),
+        kind = BindingKind.FIXED,   // always keeps its default control
+    )
+    .bind(
+        "gameplay",
+        "move_forward",
+        InputControl.Key("W"),
+        slot = BindingSlot.PRIMARY,
+    )
+    .build()
+```
+
+- `BindingSlot` (`PRIMARY`, `SECONDARY`, `GAMEPAD`) labels a binding's role for settings UIs. It
+  does not change resolution and is not part of the duplicate-binding tuple.
+- `BindingKind` (`ASSIGNABLE`, `FIXED`, `HIDDEN`) controls reassignment: `FIXED` bindings survive
+  profile merges (`InputProfile.applyTo`), conflict resolution never drops them, and
+  `rebind`/`removeBinding` reject them with `FIXED_BINDING`. `HIDDEN` bindings resolve exactly like
+  `ASSIGNABLE` ones; the flag only tells settings UIs not to list them.
+
+Neither field affects `update()` resolution, conflict detection or determinism. JSON
+representation and merge semantics are documented in [INPUT-MAP.md](INPUT-MAP.md).
 
 ## 5. Contexts and priority
 
@@ -415,5 +449,6 @@ Non-goals: replacing renderer/native input code, adding platform input libraries
 Tests cover button transitions across ticks, stale controls, dead-zone rescale/invert/clamp,
 multiple-binding combination and tie-breaks, duplicate action/binding/chord handling, context
 priority and consumption, context-switch edge clearing, buffer expiry/consume, chord suppression,
-conflict detection ordering and profile conflict resolution (replace/reject), immutability,
-diagnostics order and frame-sequence determinism.
+conflict detection ordering and profile conflict resolution (replace/reject), binding slot/kind
+defaults, serialization and fixed-binding enforcement, immutability, diagnostics order and
+frame-sequence determinism.

@@ -54,6 +54,9 @@ enum class InputErrorCode {
 
     /** A profile merge or rebinding would create a binding conflict that the resolver rejected. */
     CONFLICT,
+
+    /** A fixed binding cannot be reassigned or removed; it ignores user overrides. */
+    FIXED_BINDING,
 }
 
 /**

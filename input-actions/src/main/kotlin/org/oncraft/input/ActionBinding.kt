@@ -1,6 +1,44 @@
 package org.oncraft.input
 
 /**
+ * Role slot of a binding, used by settings UIs to group and label bindings.
+ *
+ * Slots are presentation metadata: they do not change how [ActionBinding] contributes to an action
+ * and are not part of the duplicate-binding tuple. Two bindings of one action may use different
+ * slots (for example a keyboard `PRIMARY` binding and a gamepad `GAMEPAD` binding for the same
+ * action).
+ */
+enum class BindingSlot {
+    /** Main binding of the action; usually the keyboard or mouse binding. */
+    PRIMARY,
+
+    /** Alternative binding of the action, for example a second key for the same action. */
+    SECONDARY,
+
+    /** Gamepad binding of the action. */
+    GAMEPAD,
+}
+
+/**
+ * Visibility and reassignability of a binding.
+ *
+ * [FIXED] bindings ignore profile overrides: [InputProfile.applyTo] keeps them, conflict
+ * resolution never drops them, and [InputMap.rebind]/[InputMap.removeBinding] reject them.
+ * [HIDDEN] bindings are fully functional at runtime and overridable like [ASSIGNABLE]; the flag
+ * only tells settings UIs not to list them.
+ */
+enum class BindingKind {
+    /** The user may rebind or override this binding. */
+    ASSIGNABLE,
+
+    /** The binding always keeps its default control and cannot be reassigned or removed. */
+    FIXED,
+
+    /** The binding is active at runtime but must not be shown in settings UIs. */
+    HIDDEN,
+}
+
+/**
  * Binds one physical control to one action.
  *
  * Resolution for an axis control:
@@ -17,12 +55,18 @@ package org.oncraft.input
  * [scale] must be finite and non-zero. [deadZone] must be finite and in `0.0 <= deadZone < 1.0`.
  * Inversion is applied after the dead zone and before scaling. The resulting contribution is
  * clamped to `-1..1`.
+ *
+ * [slot] and [kind] are binding metadata: [slot] labels the binding's role for settings UIs and
+ * [kind] controls reassignability/visibility (see [BindingKind]). Neither affects resolution;
+ * resolution ignores them entirely.
  */
 data class ActionBinding(
     val control: InputControl,
     val scale: Float = 1f,
     val deadZone: Float = 0f,
     val invert: Boolean = false,
+    val slot: BindingSlot = BindingSlot.PRIMARY,
+    val kind: BindingKind = BindingKind.ASSIGNABLE,
 ) {
     init {
         validateBindingScale(scale)

@@ -1,6 +1,7 @@
 package org.oncraft.input
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
@@ -8,12 +9,12 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder
 /**
  * Versioned, human-editable JSON representation of an [InputMap].
  *
- * The canonical `oncraft.input-map` v1 schema is intentionally small:
+ * The canonical `oncraft.input-map` v2 schema is intentionally small:
  *
  * ```json
  * {
  *   "format": "oncraft.input-map",
- *   "version": 1,
+ *   "version": 2,
  *   "contexts": [{"id": "gameplay", "priority": 100, "enabledByDefault": true}],
  *   "actions": [
  *     {
@@ -28,9 +29,16 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder
  *
  * Supported binding devices are `key`, `mouseButton`, `gamepadButton`, `gamepadAxis` and
  * `gamepadStick`. A stick binding also needs `axis` (`X` or `Y`). Bindings carry optional
- * `scale`, `deadZone` and `invert` fields with the same validation as [ActionBinding].
+ * `scale`, `deadZone` and `invert` fields with the same validation as [ActionBinding], plus
+ * optional `slot` (`PRIMARY`, `SECONDARY`, `GAMEPAD`) and `kind` (`ASSIGNABLE`, `FIXED`,
+ * `HIDDEN`) metadata fields introduced in v2; see [BindingSlot] and [BindingKind].
  *
- * Chords are not part of the shared v1 schema. This implementation represents them in an optional
+ * Version 1 documents remain readable: they are treated as v2 with `slot = PRIMARY` and
+ * `kind = ASSIGNABLE` for every binding. Written documents always carry the current
+ * [VERSION]; `slot`/`kind` fields are omitted when they hold their defaults, so v2 documents
+ * without metadata are byte-for-byte the v1 shape.
+ *
+ * Chords are not part of the shared schema. This implementation represents them in an optional
  * per-action `chords` array that is emitted only when the action actually has a chord. Maps without
  * chords (including `config/input-map.json`) are byte-for-byte the shared schema. Native adapters
  * that reject unknown fields can ignore documents that use chords; see `docs/INPUT-MAP.md`.
@@ -48,14 +56,25 @@ data class InputMapConfig @JsonCreator constructor(
     @JsonProperty("contexts") val contexts: List<InputContextConfig> = emptyList(),
     @JsonProperty("actions") val actions: List<InputActionConfig> = emptyList(),
 ) {
-    /** Returns a copy whose arrays and fields are in canonical order. */
+    /**
+     * Returns a copy whose arrays and fields are in canonical order, with `slot`/`kind` normalized
+     * to `null` whenever they hold their default value, so an explicit `"slot": "PRIMARY"` and an
+     * omitted field serialize identically.
+     */
     fun canonicalized(): InputMapConfig = copy(
         contexts = contexts.sortedWith(CONTEXT_ORDER),
         actions = actions
             .sortedBy { it.id }
             .map { action ->
                 action.copy(
-                    bindings = action.bindings.sortedWith(BINDING_ORDER),
+                    bindings = action.bindings
+                        .sortedWith(BINDING_ORDER)
+                        .map { binding ->
+                            binding.copy(
+                                slot = binding.slot?.takeIf { it != BindingSlot.PRIMARY },
+                                kind = binding.kind?.takeIf { it != BindingKind.ASSIGNABLE },
+                            )
+                        },
                     chords = action.chords.sortedWith(CHORD_ORDER),
                 )
             },
@@ -75,10 +94,10 @@ data class InputMapConfig @JsonCreator constructor(
                 "Expected format '$FORMAT', got '$format'",
             )
         }
-        if (version != VERSION) {
+        if (version !in SUPPORTED_VERSIONS) {
             inputFailure(
                 InputErrorCode.UNSUPPORTED_VERSION,
-                "Unsupported input map version $version; this build understands $VERSION",
+                "Unsupported input map version $version; this build understands $SUPPORTED_VERSIONS",
             )
         }
 
@@ -173,6 +192,8 @@ data class InputMapConfig @JsonCreator constructor(
                     scale = binding.scale,
                     deadZone = binding.deadZone,
                     invert = binding.invert,
+                    slot = binding.resolvedSlot,
+                    kind = binding.resolvedKind,
                 )
             }
         }
@@ -206,13 +227,19 @@ data class InputMapConfig @JsonCreator constructor(
         /** Stable JSON format identifier. */
         const val FORMAT: String = "oncraft.input-map"
 
-        /** Current schema version. */
-        const val VERSION: Int = 1
+        /** Current schema version; written documents always carry it. */
+        const val VERSION: Int = 2
+
+        /**
+         * Schema versions this build can read. Version 1 documents are accepted and treated as
+         * version 2 with default `slot`/`kind` values; there is no other migration path.
+         */
+        val SUPPORTED_VERSIONS: Set<Int> = setOf(1, 2)
 
         /** Empty-but-valid document with no contexts or actions. */
         val EMPTY: InputMapConfig = InputMapConfig()
 
-        /** Captures an [InputMap] in the canonical v1 representation. */
+        /** Captures an [InputMap] in the canonical v2 representation. */
         fun from(map: InputMap): InputMapConfig {
             val contexts = map.contexts().map { context ->
                 InputContextConfig(
@@ -259,12 +286,17 @@ data class InputActionConfig @JsonCreator constructor(
 )
 
 /**
- * One flattened binding in the shared v1 schema.
+ * One flattened binding in the shared schema.
  *
  * Only the fields relevant to [device] may be present. For example a key binding uses `code` and a
  * gamepad button binding uses `name`; supplying both is rejected instead of being silently ignored.
+ *
+ * `slot` and `kind` are optional v2 metadata. A missing (or `null`) `slot` means
+ * [BindingSlot.PRIMARY]; a missing `kind` means [BindingKind.ASSIGNABLE]. They are labels for
+ * settings UIs and reassignment policy, not part of the binding's function: duplicate detection
+ * ignores them.
  */
-@JsonPropertyOrder("context", "device", "code", "name", "axis", "scale", "deadZone", "invert")
+@JsonPropertyOrder("context", "device", "code", "name", "axis", "scale", "deadZone", "invert", "slot", "kind")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class InputBindingConfig @JsonCreator constructor(
     @JsonProperty("context") val context: String,
@@ -275,15 +307,26 @@ data class InputBindingConfig @JsonCreator constructor(
     @JsonProperty("scale") val scale: Float = 1f,
     @JsonProperty("deadZone") val deadZone: Float = 0f,
     @JsonProperty("invert") val invert: Boolean = false,
+    @JsonProperty("slot") val slot: BindingSlot? = null,
+    @JsonProperty("kind") val kind: BindingKind? = null,
 ) {
+    /** Resolved slot; a missing `slot` field means [BindingSlot.PRIMARY]. */
+    @get:JsonIgnore
+    val resolvedSlot: BindingSlot get() = slot ?: BindingSlot.PRIMARY
+
+    /** Resolved kind; a missing `kind` field means [BindingKind.ASSIGNABLE]. */
+    @get:JsonIgnore
+    val resolvedKind: BindingKind get() = kind ?: BindingKind.ASSIGNABLE
+
     /** Converts this binding to a runtime control, validating device-specific fields. */
     fun toControl(): InputControl = InputControlConfig(device, code, name, axis).toControl()
 
     /** Converts this binding to the runtime tuple, including scale/dead-zone validation. */
-    fun toBinding(): ActionBinding = ActionBinding(toControl(), scale, deadZone, invert)
+    fun toBinding(): ActionBinding =
+        ActionBinding(toControl(), scale, deadZone, invert, resolvedSlot, resolvedKind)
 
     companion object {
-        /** Flattens a runtime binding into the canonical v1 shape. */
+        /** Flattens a runtime binding into the canonical shape, omitting default slot/kind. */
         fun from(context: String, binding: ActionBinding): InputBindingConfig {
             val control = InputControlConfig.from(binding.control)
             return InputBindingConfig(
@@ -295,6 +338,8 @@ data class InputBindingConfig @JsonCreator constructor(
                 scale = binding.scale,
                 deadZone = binding.deadZone,
                 invert = binding.invert,
+                slot = binding.slot.takeIf { it != BindingSlot.PRIMARY },
+                kind = binding.kind.takeIf { it != BindingKind.ASSIGNABLE },
             )
         }
     }

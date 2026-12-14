@@ -26,12 +26,12 @@ a separate file whose path is supplied by the caller, for example
 Jackson is used only for these documents (`oncraft.jackson-library` convention); the resolver remains
 pure Kotlin/JVM with no platform input dependency.
 
-## 2. Schema v1
+## 2. Schema v2
 
 ```json
 {
   "format": "oncraft.input-map",
-  "version": 1,
+  "version": 2,
   "contexts": [
     {"id": "gameplay", "priority": 100, "enabledByDefault": true},
     {"id": "menu", "priority": 200, "enabledByDefault": false}
@@ -42,12 +42,17 @@ pure Kotlin/JVM with no platform input dependency.
       "bindings": [
         {"context": "gameplay", "device": "key", "code": "W", "scale": 1.0, "deadZone": 0.0, "invert": false},
         {"context": "gameplay", "device": "gamepadAxis", "name": "LeftTrigger", "scale": 1.0, "deadZone": 0.1, "invert": false},
-        {"context": "gameplay", "device": "gamepadStick", "name": "Left", "axis": "Y", "scale": 1.0, "deadZone": 0.15, "invert": true}
+        {"context": "gameplay", "device": "gamepadStick", "name": "Left", "axis": "Y", "scale": 1.0, "deadZone": 0.15, "invert": true, "slot": "GAMEPAD"}
       ]
     }
   ]
 }
 ```
+
+Version 1 documents remain readable: they are treated as v2 with `slot = PRIMARY` and
+`kind = ASSIGNABLE` for every binding. Written documents always carry the current version;
+`slot`/`kind` are omitted when they hold their defaults, so a metadata-free v2 document is
+byte-for-byte the v1 shape.
 
 ### Contexts
 
@@ -70,6 +75,14 @@ Profiles cannot change context priority or enablement. Contexts always come from
 | `bindings[].scale` | Finite, non-zero; defaults to `1.0` |
 | `bindings[].deadZone` | Finite, `0.0 <= deadZone < 1.0`; defaults to `0.0` |
 | `bindings[].invert` | Applied after the dead zone and before scale; defaults to `false` |
+| `bindings[].slot` | Optional role label: `PRIMARY` (default), `SECONDARY` or `GAMEPAD`; omitted when `PRIMARY` |
+| `bindings[].kind` | Optional reassignment policy: `ASSIGNABLE` (default), `FIXED` or `HIDDEN`; omitted when `ASSIGNABLE` |
+
+`slot` and `kind` are binding metadata introduced in v2. They do not change how a binding
+contributes to its action and are not part of duplicate detection. `FIXED` bindings ignore
+profile overrides and cannot be reassigned or removed (see [Conflict resolution during
+merge](#conflict-resolution-during-merge)); `HIDDEN` bindings are runtime-equivalent to
+`ASSIGNABLE` and only tell settings UIs not to list them. Chords carry no `slot`/`kind`.
 
 | `device` | Required fields | Runtime control |
 |---|---|---|
@@ -89,7 +102,7 @@ threshold, inversion happens before scaling, and the contribution is clamped to 
 
 ### Chords
 
-The shared v1 schema carries bindings only. Chords are represented by an optional per-action
+The shared schema carries bindings only. Chords are represented by an optional per-action
 extension that is emitted only when an action actually has a chord:
 
 ```json
@@ -134,7 +147,8 @@ stable `InputException` code for:
 - invalid controls, scale or dead zones (`INVALID_BINDING`);
 - invalid chords such as two identical or non-button controls (`INVALID_CHORD`);
 - a profile merge that cannot resolve an override conflict (`CONFLICT`, with the `REJECT`
-  strategy or two overridden actions involved).
+  strategy or two overridden actions involved);
+- a rebind or removal that targets a fixed binding (`FIXED_BINDING`).
 
 Action and context duplicates are rejected even when they would otherwise be harmless, so a typo is
 always visible in the source document.
@@ -253,6 +267,9 @@ Merge rules:
 - duplicate overrides fail with `DUPLICATE_ACTION`;
 - an override with an empty `bindings` array intentionally unbinds that action;
 - profiles never add new actions or change context priorities/enablement;
+- `FIXED` bindings of the default map survive an override of their action and are never
+  auto-resolved away; an override binding that duplicates a retained fixed binding is
+  filtered out instead of failing with `DUPLICATE_BINDING`;
 - conflicts introduced by an override are resolved automatically, see below.
 
 ### Conflict resolution during merge
@@ -298,8 +315,9 @@ to a normal `REPLACE_EXISTING` move. Failed writes delete the temporary file and
 failure.
 
 Both documents carry an explicit `format` and `version`. Unknown versions fail with
-`UNSUPPORTED_VERSION`; there is no implicit migration in v1. A future schema bump must add a
-migration and a new version rather than reinterpreting v1 fields.
+`UNSUPPORTED_VERSION`; there is no implicit migration beyond the documented v1→v2 read
+compatibility (v1 input maps are read with default `slot`/`kind` values). A future schema bump
+must add a migration and a new version rather than reinterpreting v1/v2 fields.
 
 ## 7. Determinism
 

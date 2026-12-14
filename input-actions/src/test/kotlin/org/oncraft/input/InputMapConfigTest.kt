@@ -247,7 +247,7 @@ class InputMapConfigTest {
         }
         assertInputError(InputErrorCode.UNSUPPORTED_VERSION) {
             InputMapConfig.fromJson(
-                """{"format":"oncraft.input-map","version":2,"contexts":[],"actions":[]}""",
+                """{"format":"oncraft.input-map","version":3,"contexts":[],"actions":[]}""",
             )
         }
         assertInputError(InputErrorCode.INVALID_CONFIG) {
@@ -255,6 +255,47 @@ class InputMapConfigTest {
                 """{"format":"oncraft.input-map","version":1,"contexts":[],"actions":[],"extra":1}""",
             )
         }
+    }
+
+    @Test
+    fun `version 1 documents load with default slot and kind`() {
+        val config = InputMapConfig.fromJson(
+            """{"format":"oncraft.input-map","version":1,"contexts":[{"id":"gameplay","priority":100,"enabledByDefault":true}],"actions":[{"id":"jump","bindings":[{"context":"gameplay","device":"key","code":"Space"}]}]}""",
+        )
+
+        assertEquals(1, config.version)
+        val binding = config.actions.single().bindings.single()
+        kotlin.test.assertNull(binding.slot)
+        kotlin.test.assertNull(binding.kind)
+
+        val runtime = binding.toBinding()
+        assertEquals(BindingSlot.PRIMARY, runtime.slot)
+        assertEquals(BindingKind.ASSIGNABLE, runtime.kind)
+    }
+
+    @Test
+    fun `explicit default slot and kind serialize identically to omitted fields`() {
+        val context = listOf(InputContextConfig("gameplay", priority = 100))
+        val explicit = InputMapConfig(
+            contexts = context,
+            actions = listOf(
+                InputActionConfig(
+                    "jump",
+                    listOf(
+                        testBinding(code = "Space").copy(
+                            slot = BindingSlot.PRIMARY,
+                            kind = BindingKind.ASSIGNABLE,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val implicit = InputMapConfig(
+            contexts = context,
+            actions = listOf(InputActionConfig("jump", listOf(testBinding(code = "Space")))),
+        )
+
+        assertEquals(InputMapJson.write(explicit), InputMapJson.write(implicit))
     }
 
     @Test

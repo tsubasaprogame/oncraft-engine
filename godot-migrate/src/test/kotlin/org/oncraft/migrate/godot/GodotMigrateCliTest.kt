@@ -171,7 +171,7 @@ class GodotMigrateCliTest {
 
         assertEquals(0, result.exitCode, result.stderr)
         val config = InputMapConfig.fromJson(Files.readString(output, Charsets.UTF_8))
-        assertEquals(26, config.actions.size)
+        assertEquals(28, config.actions.size)
         assertTrue(config.actions.any { it.id == "move_forward" })
         assertTrue(config.actions.any { it.id == "jump" })
         config.toInputMap()

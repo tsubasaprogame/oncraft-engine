@@ -1,6 +1,6 @@
 {
   "format" : "oncraft.input-map",
-  "version" : 1,
+  "version" : 2,
   "contexts" : [
     {
       "id" : "menu",

@@ -24,6 +24,11 @@ import java.util.TreeSet
  * context is rejected. The same control may feed several actions (fan-out) and may be bound in
  * several contexts; context priority decides which one sees it.
  *
+ * Bindings carry optional [BindingSlot]/[BindingKind] metadata. Slots label bindings for settings
+ * UIs; kinds control reassignment: [BindingKind.FIXED] bindings survive profile merges and are
+ * rejected by [rebind]/[removeBinding], while [BindingKind.HIDDEN] bindings are runtime-equivalent
+ * to [BindingKind.ASSIGNABLE] and only hidden from UIs.
+ *
  * The map is immutable after [Builder.build]. [toBuilder] performs an explicit copy-on-rebuild.
  * Public collections are unmodifiable copies, and builder changes after a build never affect an
  * already-built map.
@@ -105,14 +110,15 @@ class InputMap private constructor(
     /** Returns the context or `null`. */
     fun context(id: String): InputContext? = contextsById[id]
 
-    /** Captures this map in the canonical `oncraft.input-map` v1 representation. */
+    /** Captures this map in the canonical `oncraft.input-map` v2 representation. */
     fun toConfig(): InputMapConfig = InputMapConfig.from(this)
 
     /**
      * Returns a copy with [control] added to [action] in [context].
      *
      * The action and context must already exist. Adding the exact same tuple twice fails with
-     * [InputErrorCode.DUPLICATE_BINDING]. The receiver is never modified.
+     * [InputErrorCode.DUPLICATE_BINDING]; [slot] and [kind] are metadata and do not distinguish
+     * tuples. The receiver is never modified.
      */
     fun addBinding(
         context: String,
@@ -121,11 +127,15 @@ class InputMap private constructor(
         scale: Float = 1f,
         deadZone: Float = 0f,
         invert: Boolean = false,
+        slot: BindingSlot = BindingSlot.PRIMARY,
+        kind: BindingKind = BindingKind.ASSIGNABLE,
     ): InputMap {
         if (!contextsById.containsKey(context)) {
             inputFailure(InputErrorCode.UNKNOWN_CONTEXT, "Unknown context '$context'")
         }
-        return toBuilder().bind(context, action, control, scale, deadZone, invert).build()
+        return toBuilder()
+            .bind(context, action, control, scale, deadZone, invert, slot, kind)
+            .build()
     }
 
     fun addBinding(
@@ -135,19 +145,41 @@ class InputMap private constructor(
         scale: Float = 1f,
         deadZone: Float = 0f,
         invert: Boolean = false,
-    ): InputMap = addBinding(context, ActionId(action), control, scale, deadZone, invert)
+        slot: BindingSlot = BindingSlot.PRIMARY,
+        kind: BindingKind = BindingKind.ASSIGNABLE,
+    ): InputMap = addBinding(
+        context,
+        ActionId(action),
+        control,
+        scale,
+        deadZone,
+        invert,
+        slot,
+        kind,
+    )
 
     /** Copy-on-write alias for [addBinding] with an already-built [ActionBinding]. */
     fun withBinding(context: String, action: ActionId, binding: ActionBinding): InputMap =
-        addBinding(context, action, binding.control, binding.scale, binding.deadZone, binding.invert)
+        addBinding(
+            context = context,
+            action = action,
+            control = binding.control,
+            scale = binding.scale,
+            deadZone = binding.deadZone,
+            invert = binding.invert,
+            slot = binding.slot,
+            kind = binding.kind,
+        )
 
     /**
      * Returns a copy with [oldControl] replaced by [newControl] on [action] in [context].
      *
-     * Existing `scale`, `deadZone` and `invert` are preserved unless the corresponding argument is
-     * non-null. Exactly one binding of [oldControl] must exist in that context; rebinding an
-     * ambiguous multi-sensitivity tuple is rejected. A replacement that duplicates another binding
-     * fails with [InputErrorCode.DUPLICATE_BINDING]. The receiver is never modified.
+     * Existing `scale`, `deadZone`, `invert`, `slot` and `kind` are preserved unless the
+     * corresponding argument is non-null. Exactly one binding of [oldControl] must exist in that
+     * context; rebinding an ambiguous multi-sensitivity tuple is rejected. A replacement that
+     * duplicates another binding fails with [InputErrorCode.DUPLICATE_BINDING]. A [BindingKind.FIXED]
+     * binding cannot be reassigned and fails with [InputErrorCode.FIXED_BINDING]. The receiver is
+     * never modified.
      */
     fun rebind(
         action: ActionId,
@@ -180,11 +212,20 @@ class InputMap private constructor(
             )
         }
         val existing = matches.single().binding
+        if (existing.kind == BindingKind.FIXED) {
+            inputFailure(
+                InputErrorCode.FIXED_BINDING,
+                "Binding '$oldControl' of action '$action' in context '$context' is fixed " +
+                    "and cannot be reassigned",
+            )
+        }
         val replacement = ActionBinding(
             control = newControl,
             scale = scale ?: existing.scale,
             deadZone = deadZone ?: existing.deadZone,
             invert = invert ?: existing.invert,
+            slot = existing.slot,
+            kind = existing.kind,
         )
         val target = matches.single()
         val duplicate = definition.bindings.any { candidate ->
@@ -232,7 +273,8 @@ class InputMap private constructor(
      * Returns a copy with every binding of [control] removed from [action] in [context].
      *
      * Multiple sensitivity variants for the same control are removed together. At least one binding
-     * must match. The receiver is never modified.
+     * must match. A [BindingKind.FIXED] binding cannot be removed and fails with
+     * [InputErrorCode.FIXED_BINDING]. The receiver is never modified.
      */
     fun removeBinding(context: String, action: ActionId, control: InputControl): InputMap {
         if (!contextsById.containsKey(context)) {
@@ -240,6 +282,17 @@ class InputMap private constructor(
         }
         if (!actionsById.containsKey(action)) {
             inputFailure(InputErrorCode.UNKNOWN_ACTION, "Unknown action '$action'")
+        }
+        val definition = actionsById[action]!!
+        if (definition.bindings.any {
+                it.contextId == context && it.binding.control == control && it.binding.kind == BindingKind.FIXED
+            }
+        ) {
+            inputFailure(
+                InputErrorCode.FIXED_BINDING,
+                "Binding '$control' of action '$action' in context '$context' is fixed " +
+                    "and cannot be removed",
+            )
         }
         var removed = false
         val updatedActions = actionList.map { current ->
@@ -285,6 +338,8 @@ class InputMap private constructor(
                     scale = scoped.binding.scale,
                     deadZone = scoped.binding.deadZone,
                     invert = scoped.binding.invert,
+                    slot = scoped.binding.slot,
+                    kind = scoped.binding.kind,
                 )
             }
             for (scoped in action.chords) {
@@ -429,7 +484,8 @@ class InputMap private constructor(
          *
          * The action must already be added. The context may be added later but must exist at
          * [build]. The exact same context/control/scale/dead-zone/inversion tuple is rejected with
-         * [InputErrorCode.DUPLICATE_BINDING].
+         * [InputErrorCode.DUPLICATE_BINDING]; [slot] and [kind] are labels, not part of that
+         * tuple, so the same functional binding cannot be registered twice under different slots.
          */
         fun bind(
             context: String,
@@ -438,13 +494,15 @@ class InputMap private constructor(
             scale: Float = 1f,
             deadZone: Float = 0f,
             invert: Boolean = false,
+            slot: BindingSlot = BindingSlot.PRIMARY,
+            kind: BindingKind = BindingKind.ASSIGNABLE,
         ): Builder {
             val target = actions[action]
                 ?: inputFailure(
                     InputErrorCode.UNKNOWN_ACTION,
                     "Cannot bind control '$control' to unknown action '$action'",
                 )
-            val binding = ActionBinding(control, scale, deadZone, invert)
+            val binding = ActionBinding(control, scale, deadZone, invert, slot, kind)
             val key = BindingKey(context, control, scale, deadZone, invert)
             if (!target.bindingKeys.add(key)) {
                 inputFailure(
@@ -463,7 +521,9 @@ class InputMap private constructor(
             scale: Float = 1f,
             deadZone: Float = 0f,
             invert: Boolean = false,
-        ): Builder = bind(context, ActionId(action), control, scale, deadZone, invert)
+            slot: BindingSlot = BindingSlot.PRIMARY,
+            kind: BindingKind = BindingKind.ASSIGNABLE,
+        ): Builder = bind(context, ActionId(action), control, scale, deadZone, invert, slot, kind)
 
         /**
          * Binds the two-button [first]+[second] chord to [action] inside [context].

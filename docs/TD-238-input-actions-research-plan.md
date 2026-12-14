@@ -1,7 +1,7 @@
 # TD-238: План развития `:input-actions` и `oncraft.ui-document` по итогам исследования
 
 Дата: 2026-12-14. Источник данных: [GITHUB-RESEARCH-UI-INPUT.md](GITHUB-RESEARCH-UI-INPUT.md)
-(19 проектов, этапы 1–4). Статус: в работе; T1 выполнен.
+(19 проектов, этапы 1–4). Статус: в работе; T1 и T4 выполнены.
 
 ## 1. Назначение
 
@@ -121,6 +121,13 @@ meta+input+action); Bevy §18 (`clear_just_pressed` — явный API для
 «одна система реагирует»). **Лицензия:** clean-room; Bevy — можно код.
 
 ### T4 (P2). Слоты и типы привязок — G4
+
+**Статус: выполнено** (2026-12-14). Реализовано: `BindingSlot`/`BindingKind`
+в `ActionBinding`; schema `oncraft.input-map` v2 (nullable `slot`/`kind`,
+v1 читается с дефолтами PRIMARY/ASSIGNABLE); FIXED-семантика в
+`InputProfile.applyTo`/`InputMap.rebind`/`removeBinding` (код
+`InputErrorCode.FIXED_BINDING`); HIDDEN — метаданные для UI. Тесты —
+`InputBindingSlotsTest`. Документация: INPUT-ACTIONS.md, INPUT-MAP.md.
 
 **Сейчас:** профиль заменяет весь набор привязок экшена; нет понятий
 «нельзя переназначить» (например, `Escape` всегда закрывает модал).

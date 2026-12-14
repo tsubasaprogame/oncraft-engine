@@ -81,12 +81,15 @@ data class InputProfile @JsonCreator constructor(
     /**
      * Merges these overrides into [defaultConfig], resolving conflicts introduced by the overrides.
      *
-     * After the plain merge, conflicts involving an action overridden by this profile are
-     * resolved through [resolve]:
+     * [BindingKind.FIXED] bindings of the default map are never replaced or dropped: an override
+     * keeps them and an override binding that duplicates a retained fixed binding is filtered out
+     * instead of creating a duplicate. After the plain merge, conflicts involving an action
+     * overridden by this profile are resolved through [resolve]:
      *
      * - [ConflictResolution.REPLACE] drops the conflicting bindings of the *other* action in that
      *   context, so the overridden action owns the contested control (the behaviour mature
-     *   remappers use when a key is reassigned away from an occupied binding);
+     *   remappers use when a key is reassigned away from an occupied binding). Fixed bindings of
+     *   the other action are never dropped; if nothing else is contestable the merge fails;
      * - [ConflictResolution.REJECT] fails the merge with [InputErrorCode.CONFLICT].
      *
      * A conflict between two actions that are both overridden cannot be resolved by dropping a
@@ -115,7 +118,17 @@ data class InputProfile @JsonCreator constructor(
             }
         }
         var merged = base.copy(
-            actions = base.actions.map { overridesById[it.id] ?: it },
+            actions = base.actions.map { action ->
+                val override = overridesById[action.id] ?: return@map action
+                val fixedBindings = action.bindings.filter { it.kind == BindingKind.FIXED }
+                val overriddenBindings = override.bindings.filterNot { candidate ->
+                    fixedBindings.any { retained -> sameFunctionTuple(retained, candidate) }
+                }
+                action.copy(
+                    bindings = fixedBindings + overriddenBindings,
+                    chords = override.chords,
+                )
+            },
         ).canonicalized().validate()
 
         val overriddenNames = overridesById.keys
@@ -140,6 +153,14 @@ data class InputProfile @JsonCreator constructor(
                             )
                         }
                         val other = conflict.actions.first { it.name !in overriddenNames }
+                        if (!hasDroppableBindings(merged, other.name, conflict)) {
+                            inputFailure(
+                                InputErrorCode.CONFLICT,
+                                "Cannot auto-resolve conflict: every contested binding of action " +
+                                    "'$other' in context '${conflict.contextId}' is fixed: " +
+                                    "${conflict.message}",
+                            )
+                        }
                         merged = withoutBindings(merged, other.name, conflict.contextId, conflict.controls)
                         removed = true
                     }
@@ -155,6 +176,34 @@ data class InputProfile @JsonCreator constructor(
             conflict.actions.any { it.name in overriddenNames }
         }
 
+    /**
+     * True when [action] still has at least one non-fixed binding or chord on the controls
+     * contested by [conflict] in the conflict's context. Fixed bindings are never droppable, so a
+     * conflict whose every contested binding is fixed cannot be auto-resolved.
+     */
+    private fun hasDroppableBindings(config: InputMapConfig, actionId: String, conflict: InputConflict): Boolean {
+        val action = config.actions.first { it.id == actionId }
+        val contested = conflict.controls.map { it.stableId }.toSet()
+        val hasDroppableBinding = action.bindings.any { binding ->
+            binding.kind != BindingKind.FIXED &&
+                binding.context == conflict.contextId &&
+                binding.toControl().stableId in contested
+        }
+        val hasDroppableChord = action.chords.any { chord ->
+            chord.context == conflict.contextId &&
+                (chord.first.toControl().stableId in contested || chord.second.toControl().stableId in contested)
+        }
+        return hasDroppableBinding || hasDroppableChord
+    }
+
+    /** Equality on the functional binding tuple; slot/kind are labels and are ignored. */
+    private fun sameFunctionTuple(a: InputBindingConfig, b: InputBindingConfig): Boolean =
+        a.context == b.context &&
+            a.toControl().stableId == b.toControl().stableId &&
+            a.scale == b.scale &&
+            a.deadZone == b.deadZone &&
+            a.invert == b.invert
+
     private fun withoutBindings(
         config: InputMapConfig,
         actionId: String,
@@ -168,7 +217,9 @@ data class InputProfile @JsonCreator constructor(
             } else {
                 action.copy(
                     bindings = action.bindings.filterNot { binding ->
-                        binding.context == contextId && binding.toControl().stableId in contested
+                        binding.kind != BindingKind.FIXED &&
+                            binding.context == contextId &&
+                            binding.toControl().stableId in contested
                     },
                     chords = action.chords.filterNot { chord ->
                         chord.context == contextId &&
