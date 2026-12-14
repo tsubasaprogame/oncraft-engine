@@ -84,6 +84,9 @@ enum class NetErrorCode {
 
     /** A heartbeat timed out: no frame arrived within the configured liveness window. */
     HEARTBEAT_TIMEOUT,
+
+    /** A spectator connection sent input; observers are read-only. */
+    SPECTATOR_READ_ONLY,
 }
 
 /**

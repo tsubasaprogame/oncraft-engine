@@ -148,6 +148,7 @@ object NetJson {
             playerName = node.requiredText("playerName"),
             authToken = node.optionalText("authToken"),
             capabilityToken = node.optionalText("capabilityToken"),
+            spectator = node.optionalBoolean("spectator"),
         )
         NetPayloadType.SERVER_WELCOME -> ServerWelcome(
             sessionId = node.requiredText("sessionId"),
@@ -468,6 +469,7 @@ object NetJson {
                 node.put("playerName", payload.playerName)
                 payload.authToken?.let { node.put("authToken", it) }
                 payload.capabilityToken?.let { node.put("capabilityToken", it) }
+                if (payload.spectator) node.put("spectator", true)
             }
             is ServerWelcome -> {
                 node.put("sessionId", payload.sessionId)
@@ -548,6 +550,15 @@ object NetJson {
             throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be a string or null")
         }
         return node.textValue()
+    }
+
+    private fun ObjectNode.optionalBoolean(field: String): Boolean {
+        val node = get(field) ?: return false
+        if (node.isNull) return false
+        if (!node.isBoolean) {
+            throw error(NetErrorCode.INVALID_FIELD, "Net field '$field' must be a boolean")
+        }
+        return node.booleanValue()
     }
 
     private fun ObjectNode.requiredLong(field: String): Long {

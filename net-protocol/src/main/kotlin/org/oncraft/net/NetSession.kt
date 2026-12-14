@@ -70,6 +70,7 @@ class NetSession(
     private val sessionIdPrefix: String = "session",
     private val authToken: String? = null,
     private val capabilityToken: String? = null,
+    private val spectatorClaim: Boolean = false,
 ) {
     init {
         require(playerId.isNotBlank()) { "playerId must not be blank" }
@@ -98,6 +99,16 @@ class NetSession(
      * handshake.
      */
     var peerCapabilityToken: String? = null
+        private set
+
+    /**
+     * True when the peer declared itself a spectator in `clientHello`.
+     *
+     * A spectator claim can only reduce what a connection may do: the host keeps the connection
+     * for snapshots and refuses every input frame. Like [peerCapabilityToken] it is cleared on
+     * reconnect, so a claim never leaks into a new handshake.
+     */
+    var peerSpectator: Boolean = false
         private set
 
     private var nextOutgoingSequence: Long = 0L
@@ -292,7 +303,13 @@ class NetSession(
             playerId = playerId,
             sequence = sequence,
             tick = tick,
-            payload = ClientHello(protocolVersion, playerName, authToken, capabilityToken),
+            payload = ClientHello(
+                protocolVersion = protocolVersion,
+                playerName = playerName,
+                authToken = authToken,
+                capabilityToken = capabilityToken,
+                spectator = spectatorClaim,
+            ),
         )
         val validation = NetJson.validate(envelope)
         if (validation is Result.Failure) return validation
@@ -326,6 +343,7 @@ class NetSession(
         // Every hello starts a fresh session, which is also the reconnect path.
         resetConnection()
         peerCapabilityToken = hello.capabilityToken
+        peerSpectator = hello.spectator
         state = NetSessionState.LISTENING
 
         inboundSequenceError(envelope.sequence)?.let { return Result.Failure(it) }
@@ -504,6 +522,7 @@ class NetSession(
         nextOutgoingSequence = 0L
         lastInboundSequence = -1L
         peerCapabilityToken = null
+        peerSpectator = false
     }
 
     private fun unexpected(type: NetPayloadType): Result<NetEvent> = failure(
@@ -578,6 +597,7 @@ class LoopbackSession private constructor(
             serverAuthToken: String? = null,
             clientAuthToken: String? = null,
             clientCapabilityToken: String? = null,
+            clientSpectator: Boolean = false,
         ): LoopbackPair {
             val (clientTransport, serverTransport) = LoopbackTransport.pair()
             val client = NetSession(
@@ -589,6 +609,7 @@ class LoopbackSession private constructor(
                 baseSeed = seed,
                 authToken = clientAuthToken,
                 capabilityToken = clientCapabilityToken,
+                spectatorClaim = clientSpectator,
             )
             val server = NetSession(
                 transport = serverTransport,
