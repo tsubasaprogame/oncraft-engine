@@ -432,6 +432,20 @@ mod tests {
         );
     }
 
+    /// Space HUD at 1×: the two-line free-flight hint has room left of the dock.
+    #[test]
+    fn renders_the_space_hud() {
+        let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
+        let frame = crate::overlay::build_overlay(&space_model(), [1280, 720], &atlas);
+        let path = super::save(&frame, &atlas, 1280, 720, "space-hud");
+        assert!(path.exists());
+        assert!(
+            frame.missing_glyphs.is_empty(),
+            "{:?}",
+            frame.missing_glyphs
+        );
+    }
+
     /// The space HUD is laid out in logical pixels and rasterized into a
     /// physical surface, so a 125 % desktop must not shrink its type. Building
     /// at 1024×576 and rasterizing into 1280×720 is what the GPU does there.
@@ -466,8 +480,7 @@ mod tests {
         );
     }
 
-    /// Right-click menu (legacy `Cockpit`): baseline before moving it onto
-    /// `b8::Paint`.
+    /// Right-click menu on the B8 design system: panel, accent border, rows.
     #[test]
     fn renders_the_context_menu() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
