@@ -480,7 +480,8 @@ mod tests {
         );
     }
 
-    /// Space HUD at 1×: the two-line free-flight hint has room left of the dock.
+    /// Space HUD at 1×: vitals, activities, target card and weapon dock; no
+    /// keyboard hints.
     #[test]
     fn renders_the_space_hud() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
@@ -496,7 +497,7 @@ mod tests {
             &atlas,
             1280,
             720,
-            0x7399_913d_accd_d632,
+            0x6b9a_4018_9549_a934,
         );
     }
 
@@ -519,7 +520,7 @@ mod tests {
             &atlas,
             1280,
             720,
-            0x80ea_a13f_49dd_0e65,
+            0xb4b4_051c_2f81_1f58,
         );
     }
 
@@ -580,7 +581,34 @@ mod tests {
             &atlas,
             1280,
             720,
-            0xbc36_1be4_7079_4b9c,
+            0x9cf9_70c4_9b20_5dd2,
+        );
+    }
+
+    /// Hover tooltip next to the cursor: B8 panel, kind eyebrow, title, facts.
+    #[test]
+    fn renders_the_hover_tooltip() {
+        let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
+        let mut model = space_model();
+        model.hover = Some(oncraft_client_core::HoverTargetView {
+            anchor: [620.0, 300.0],
+            kind: oncraft_client_core::HoverKind::Ship,
+            title: "raider".to_string(),
+            lines: vec!["КОРПУС 80/100".to_string(), "ЩИТ 40/60 · 25%".to_string()],
+        });
+        let frame = crate::overlay::build_overlay(&model, [1280, 720], &atlas);
+        assert!(
+            frame.missing_glyphs.is_empty(),
+            "{:?}",
+            frame.missing_glyphs
+        );
+        golden(
+            "hover-tooltip",
+            &frame,
+            &atlas,
+            1280,
+            720,
+            0xc3eb_c571_84ff_cff9,
         );
     }
 

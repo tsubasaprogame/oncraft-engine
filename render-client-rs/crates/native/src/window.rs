@@ -29,9 +29,9 @@ use std::time::{Duration, Instant};
 
 use glam::{Mat4, Vec2, Vec3};
 use oncraft_client_core::{
-    menu_items, AudioCommand, AudioScene, BackendCapabilities, CameraFrame, ContextMenuView,
-    FloatingOrigin, HudMotionState, OrbitCamera, PresentationModel, SnapshotState, ViewDescription,
-    WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
+    hover_target_at, menu_items, AudioCommand, AudioScene, BackendCapabilities, CameraFrame,
+    ContextMenuView, FloatingOrigin, HudMotionState, OrbitCamera, PresentationModel, Screen,
+    SnapshotState, SpaceScene, ViewDescription, WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
 };
 use oncraft_wgpu_renderer::ui_kit::{push_line, push_rect};
 use oncraft_wgpu_renderer::{
@@ -3307,17 +3307,17 @@ impl WindowApp {
     }
 
     /// Открытое контекстное меню — в presentation, чтобы overlay нарисовал и
-    /// проверил его пункты тем же кодом, что и остальной HUD.
+    /// проверил его пункты тем же кодом, что и остальной HUD. ПКМ приходит в
+    /// физических пикселях окна, а меню рисуется в логических единицах HUD.
     fn with_context_menu(&self, mut model: PresentationModel) -> PresentationModel {
-        model.context_menu = self
-            .input
-            .context_menu
-            .as_ref()
-            .map(|menu| ContextMenuView {
-                x: menu.x,
-                y: menu.y,
+        model.context_menu = self.input.context_menu.as_ref().map(|menu| {
+            let (x, y) = oncraft_wgpu_renderer::b8::layout_point((menu.x, menu.y), self.ui_scale);
+            ContextMenuView {
+                x,
+                y,
                 items: menu_items(&menu.options),
-            });
+            }
+        });
         model.market_screen_open = self.input.market_screen;
         model.market_selected = self.input.market_selected;
         model.market_quantity = self.input.market_quantity.max(1);
@@ -3479,7 +3479,7 @@ impl WindowApp {
             model.motion = self.hud_motion.advance(&model, dt_seconds, elapsed_seconds);
             model
         });
-        let presentation = presentation.map(|model| self.with_context_menu(model));
+        let mut presentation = presentation.map(|model| self.with_context_menu(model));
 
         let mut view = ViewDescription::new(camera, self.size[0], self.size[1]);
         view.elapsed_seconds = elapsed_seconds;
@@ -3502,6 +3502,30 @@ impl WindowApp {
             }
         }
         self.last_view = Some(view);
+        // Цель под курсором: только в свободном космосе, когда не открыто
+        // контекстное меню или полноэкранный экран. Проекция та же, что у
+        // рендерера (`SpaceScene` с плавающим началом и активной единицей).
+        presentation = presentation.map(|mut model| {
+            let active = model.context_menu.is_none()
+                && model.screen == Screen::Space
+                && !model.ship_screen_open
+                && !model.market_screen_open;
+            model.hover = match (active, &state) {
+                (true, Some(state)) => SpaceScene::new(view.render_origin, view.space_unit_meters)
+                    .ok()
+                    .and_then(|scene| {
+                        hover_target_at(
+                            &state.snapshot,
+                            &camera,
+                            Some(&scene),
+                            self.hud_size(),
+                            self.hud_cursor(),
+                        )
+                    }),
+                _ => None,
+            };
+            model
+        });
         let ui_frame = self.ui_frame(&view);
         let mut pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
         if self.options.fps {

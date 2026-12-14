@@ -19,6 +19,7 @@ pub mod commands;
 pub mod context;
 pub mod entities;
 pub mod frame;
+pub mod hover;
 pub mod input;
 pub mod interpolation;
 pub mod motion;
@@ -48,6 +49,7 @@ pub use frame::{
     prepare_frame, BodyKind, CullingMode, FrameInput, FrameTimings, PreparedBody, PreparedFrame,
     PreparedShip, SubmissionMode, ViewDescription, VisualBody,
 };
+pub use hover::{hover_target_at, HoverKind, HoverTargetView, HOVER_RADIUS_PX};
 pub use input::{command_for, Action, InputError};
 pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
 pub use motion::{pulse, HudMotionState, SmoothValue};

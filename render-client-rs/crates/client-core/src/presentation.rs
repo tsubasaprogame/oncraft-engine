@@ -19,6 +19,7 @@ use oncraft_protocol::{
 };
 
 use crate::context::ContextMenuView;
+use crate::hover::HoverTargetView;
 use crate::interpolation::SnapshotState;
 
 /// Какой экран показывает состояние.
@@ -73,6 +74,8 @@ pub struct PresentationModel {
     pub motion: HudMotion,
     /// Открытое контекстное меню; заполняет клиент по ПКМ.
     pub context_menu: Option<ContextMenuView>,
+    /// Цель под курсором; заполняет клиент в космосе, когда меню закрыто.
+    pub hover: Option<HoverTargetView>,
     /// Трюм: занято и вместимость; `None`, если ядро не прислало.
     pub cargo: Option<CargoView>,
     /// Станции текущей локации для нижнего дока.
@@ -476,6 +479,7 @@ impl PresentationModel {
                 }),
             motion: HudMotion::default(),
             context_menu: None,
+            hover: None,
             cargo: interaction
                 .and_then(|interaction| interaction.cargo)
                 .map(|cargo| CargoView {

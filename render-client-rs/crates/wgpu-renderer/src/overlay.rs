@@ -15,8 +15,8 @@
 
 use bytemuck::{Pod, Zeroable};
 use oncraft_client_core::{
-    BodyKind, CameraView, ContextMenuView, PreparedBody, PresentationModel, RichTextView, Screen,
-    SpaceScene, MAP_TO_WORLD,
+    BodyKind, CameraView, ContextMenuView, HoverTargetView, PreparedBody, PresentationModel,
+    RichTextView, Screen, SpaceScene, MAP_TO_WORLD,
 };
 
 use crate::b8::{palette, Fonts, Paint, RichRun, Role};
@@ -914,26 +914,8 @@ fn shield_color(ship: &oncraft_client_core::ShipStatusView) -> [f32; 4] {
     }
 }
 
-/// Where the free-flight hint goes: `(rect, two_lines)`.
-///
-/// On a wide window it sits left of the weapon dock in two lines. When the dock
-/// leaves no room, it collapses to one line above the dock so it never covers
-/// the weapon list.
-fn free_flight_hint(dx: f32, dy: f32, margin: f32, height: f32) -> ([f32; 4], bool) {
-    const HINT_W: f32 = 270.0;
-    const BOTTOM_H: f32 = 46.0;
-    let wide = margin + HINT_W <= dx - 10.0;
-    let hint_h = if wide { 54.0 } else { 30.0 };
-    let y = if wide {
-        height - BOTTOM_H - 10.0 - hint_h
-    } else {
-        dy - 10.0 - hint_h
-    };
-    ([margin, y, margin + HINT_W, y + hint_h], wide)
-}
-
 /// B8-кокпит космоса: верхняя строка, корпус/щит, активности, цель,
-/// оружие и нижняя панель. Все числа — из снапшота, без макетных значений.
+/// оружие. Все числа — из снапшота, без макетных значений.
 pub fn build_space_hud(
     model: &PresentationModel,
     size: [u32; 2],
@@ -1155,7 +1137,7 @@ pub fn build_space_hud(
     let tw = 240.0;
     let tx = width - margin - tw;
     let ty = TOP_H + 10.0;
-    let th = 92.0;
+    let th = if model.combat.is_some() { 92.0 } else { 56.0 };
     ui.panel([tx, ty, tx + tw, ty + th], palette::PANEL);
     ui.text(Role::Eyebrow, "ЦЕЛЬ", tx + 12.0, ty + 8.0, palette::ACCENT);
     if let Some(combat) = &model.combat {
@@ -1189,13 +1171,6 @@ pub fn build_space_hud(
             ty + 28.0,
             palette::MUTED,
         );
-        ui.text(
-            Role::Eyebrow,
-            "ЛКМ ПО КОРАБЛЮ — ВЫБОР",
-            tx + 12.0,
-            ty + 48.0,
-            palette::MUTED,
-        );
     }
 
     // Док оружия.
@@ -1215,20 +1190,11 @@ pub fn build_space_hud(
         dy + 8.0,
         palette::ACCENT,
     );
-    let action = "A — ВСЁ";
-    let action_w = fonts.measure(Role::Eyebrow, action);
-    ui.text(
-        Role::Eyebrow,
-        action,
-        dx + dock_w - 14.0 - action_w,
-        dy + 10.0,
-        palette::MUTED,
-    );
     if model.weapons.len() > 8 {
         ui.text_right(
             Role::Eyebrow,
             &format!("+{}", model.weapons.len() - 8),
-            dx + dock_w - 14.0 - action_w - 12.0,
+            dx + dock_w - 14.0,
             dy + 10.0,
             palette::MUTED,
         );
@@ -1275,77 +1241,10 @@ pub fn build_space_hud(
         }
     }
 
-    // Свободный полёт: короткая подсказка слева. На узком окне между доком
-    // оружия и панелью активностей две строки не помещаются, поэтому подсказка
-    // сжимается в одну строку и садится под активности, не перекрывая док.
-    if model.combat.is_none() {
-        let (rect, wide) = free_flight_hint(dx, dy, margin, height);
-        let my = rect[1];
-        ui.panel(rect, palette::PANEL);
-        if wide {
-            ui.text(
-                Role::Small,
-                "СВОБОДНЫЙ ПОЛЁТ",
-                margin + 12.0,
-                my + 8.0,
-                palette::ACCENT,
-            );
-            ui.text(
-                Role::Eyebrow,
-                "ЛКМ ПО ПРОСТРАНСТВУ — КУРС",
-                margin + 12.0,
-                my + 32.0,
-                palette::MUTED,
-            );
-        } else {
-            let title_w = ui.text(
-                Role::Eyebrow,
-                "СВОБОДНЫЙ ПОЛЁТ",
-                margin + 12.0,
-                my + 9.0,
-                palette::ACCENT,
-            );
-            ui.text(
-                Role::Eyebrow,
-                " · ЛКМ — КУРС",
-                margin + 12.0 + title_w,
-                my + 9.0,
-                palette::MUTED,
-            );
-        }
-    }
-
-    // Нижняя панель.
-    let by = height - BOTTOM_H;
-    ui.rect([0.0, by, width, height], palette::PANEL);
-    ui.rect([0.0, by, width, by + 2.0], palette::ACCENT);
-    ui.text_middle(
-        Role::Small,
-        "МЕНЮ  ESC",
-        margin,
-        by + 2.0,
-        height,
-        palette::INK,
-    );
-    let center_y = by + 2.0 + ((BOTTOM_H - 2.0) - fonts.line_height(Role::Eyebrow)) * 0.5;
-    ui.text_center(
-        Role::Eyebrow,
-        "ЛКМ КУРС  •  ПКМ МЕНЮ  •  TAB ЦЕЛЬ  •  A ОРУЖИЕ  •  L ПОСАДКА",
-        width * 0.5,
-        center_y,
-        palette::MUTED,
-    );
-    ui.text_middle_right(
-        Role::Small,
-        "ЗАВЕРШИТЬ ХОД  SPACE",
-        width - margin,
-        by + 2.0,
-        height,
-        palette::ACCENT,
-    );
-
     if let Some(menu) = &model.context_menu {
         draw_context_menu(&mut ui, menu);
+    } else if let Some(hover) = &model.hover {
+        draw_hover_tooltip(&mut ui, hover);
     }
 
     ui.frame
@@ -2288,6 +2187,65 @@ fn draw_context_menu(ui: &mut Paint<'_>, menu: &ContextMenuView) {
     ui.frame.regions.splice(0..0, regions);
 }
 
+const HOVER_W: f32 = 228.0;
+const HOVER_PAD: f32 = 10.0;
+const HOVER_HEAD_H: f32 = 12.0;
+const HOVER_TITLE_H: f32 = 20.0;
+const HOVER_LINE_H: f32 = 15.0;
+const HOVER_GAP_X: f32 = 12.0;
+const HOVER_GAP_Y: f32 = 14.0;
+
+/// Прямоугольник попапа вокруг `anchor`: справа-снизу от курсора; у края
+/// окна переворачивается влево/вверх, затем прижимается с полем 8 px.
+fn hover_tooltip_rect(anchor: [f32; 2], lines: usize, width: f32, height: f32) -> [f32; 4] {
+    let h = HOVER_PAD * 2.0 + HOVER_HEAD_H + HOVER_TITLE_H + lines as f32 * HOVER_LINE_H;
+    let mut x = anchor[0] + HOVER_GAP_X;
+    if x + HOVER_W > width - 8.0 {
+        x = anchor[0] - HOVER_GAP_X - HOVER_W;
+    }
+    let x = x.min(width - HOVER_W - 8.0).max(8.0);
+    let mut y = anchor[1] + HOVER_GAP_Y;
+    if y + h > height - 8.0 {
+        y = anchor[1] - HOVER_GAP_Y - h;
+    }
+    let y = y.min(height - h - 8.0).max(8.0);
+    [x, y, x + HOVER_W, y + h]
+}
+
+/// Всплывающая карточка цели у курсора. В отличие от контекстного меню она
+/// не ловит клики — областей нет.
+fn draw_hover_tooltip(ui: &mut Paint<'_>, hover: &HoverTargetView) {
+    let (width, height) = (ui.width(), ui.height());
+    let [x, y, x1, y1] = hover_tooltip_rect(hover.anchor, hover.lines.len(), width, height);
+    ui.panel([x, y, x1, y1], palette::PANEL);
+    ui.accent_tick(x + 8.0, y, HOVER_W - 16.0);
+    ui.text(
+        Role::Eyebrow,
+        hover.kind.label(),
+        x + HOVER_PAD,
+        y + HOVER_PAD,
+        palette::ACCENT,
+    );
+    let title = ui.fit(Role::Heading, &hover.title, HOVER_W - HOVER_PAD * 2.0);
+    ui.text(
+        Role::Heading,
+        &title,
+        x + HOVER_PAD,
+        y + HOVER_PAD + HOVER_HEAD_H,
+        palette::INK,
+    );
+    for (index, line) in hover.lines.iter().enumerate() {
+        let line = ui.fit(Role::Small, line, HOVER_W - HOVER_PAD * 2.0);
+        ui.text(
+            Role::Small,
+            &line,
+            x + HOVER_PAD,
+            y + HOVER_PAD + HOVER_HEAD_H + HOVER_TITLE_H + index as f32 * HOVER_LINE_H,
+            palette::MUTED,
+        );
+    }
+}
+
 fn rich_concat(parts: &[&RichTextView]) -> RichTextView {
     let mut segments: Vec<oncraft_client_core::RichTextSegmentView> = Vec::new();
     for part in parts {
@@ -2621,37 +2579,54 @@ mod tests {
     }
 
     #[test]
-    fn free_flight_hint_does_not_cover_the_weapon_dock() {
-        // На узком окне подсказка слева попала бы на док оружия. Она должна
-        // сжиматься в одну строку и садиться между активностями и доком.
-        let frame = build_space_hud(&model(FUEL_IN_SPACE), [1024, 576], &atlas());
-        assert!(frame.lines.iter().any(|line| line == "СВОБОДНЫЙ ПОЛЁТ"));
-        assert!(frame.lines.iter().any(|line| line.contains("ЛКМ — КУРС")));
+    fn hover_tooltip_sits_by_the_cursor_without_stealing_clicks() {
+        let rect = hover_tooltip_rect([400.0, 300.0], 2, 900.0, 600.0);
+        assert_eq!([412.0, 314.0, 640.0, 396.0], rect);
 
-        // Геометрия панелей на 1024×576: док 680×100 по центру, активности
-        // 300×142 под корпусом. Подсказка обязана лежать выше дока и ниже
-        // активностей, не заходя ни в одну из них.
-        let dock = [172.0, 420.0, 852.0, 520.0];
-        let activities = [18.0, 202.0, 318.0, 344.0];
-        let (hint, wide) = free_flight_hint(172.0, 420.0, 18.0, 576.0);
-        assert!(!wide, "на узком окне подсказка занимает одну строку");
-        assert_eq!([18.0, 380.0, 288.0, 410.0], hint);
-        assert!(
-            !overlaps(hint, dock),
-            "подсказка {hint:?} перекрывает док {dock:?}"
-        );
-        assert!(
-            !overlaps(hint, activities),
-            "подсказка {hint:?} перекрывает активности {activities:?}"
-        );
+        // У правого нижнего края попап переворачивается влево и вверх.
+        let flipped = hover_tooltip_rect([880.0, 580.0], 2, 900.0, 600.0);
+        assert_eq!([640.0, 484.0, 868.0, 566.0], flipped);
 
-        // На широком окне места хватает на две строки слева от дока.
-        let (wide_hint, wide) = free_flight_hint(300.0, 564.0, 18.0, 720.0);
-        assert!(wide, "на широком окне подсказка двухстрочная");
-        assert_eq!([18.0, 610.0, 288.0, 664.0], wide_hint);
+        let mut model = model(FUEL_IN_SPACE);
+        model.hover = Some(oncraft_client_core::HoverTargetView {
+            anchor: [400.0, 300.0],
+            kind: oncraft_client_core::HoverKind::Ship,
+            title: "raider".to_string(),
+            lines: vec!["КОРПУС 80/100".to_string(), "ЩИТ 40/60 · 25%".to_string()],
+        });
+        let frame = build_space_hud(&model, [900, 600], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "КОРАБЛЬ"));
+        assert!(frame.lines.iter().any(|line| line == "raider"));
+        assert!(frame.lines.iter().any(|line| line == "КОРПУС 80/100"));
         assert!(
-            !overlaps(wide_hint, [300.0, 564.0, 980.0, 664.0]),
-            "двухстрочная подсказка не перекрывает док"
+            frame.regions.is_empty(),
+            "попап не должен перехватывать клики: {:?}",
+            frame.regions
+        );
+    }
+
+    #[test]
+    fn context_menu_replaces_the_hover_tooltip() {
+        let mut model = model(FUEL_IN_SPACE);
+        model.hover = Some(oncraft_client_core::HoverTargetView {
+            anchor: [400.0, 300.0],
+            kind: oncraft_client_core::HoverKind::Body,
+            title: "haven".to_string(),
+            lines: vec!["ПЛАНЕТА".to_string(), "ПОСАДКА ДОСТУПНА".to_string()],
+        });
+        model.context_menu = Some(oncraft_client_core::ContextMenuView {
+            x: 400.0,
+            y: 300.0,
+            items: vec![oncraft_client_core::ContextItemView {
+                label: "Курс".to_string(),
+                enabled: true,
+            }],
+        });
+        let frame = build_space_hud(&model, [900, 600], &atlas());
+        assert!(
+            !frame.lines.iter().any(|line| line == "ПОСАДКА ДОСТУПНА"),
+            "под открытым меню попап скрыт: {:?}",
+            frame.lines
         );
     }
 
