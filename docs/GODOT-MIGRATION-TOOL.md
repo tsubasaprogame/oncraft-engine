@@ -1,7 +1,7 @@
 # Godot → OnCraft migration tool
 
 `oncraft-godot-migrate` makes a Godot project importable in one command. It parses a real
-`project.godot`, converts the `[input]` action map into a canonical `oncraft.input-map` v1
+`project.godot`, converts the `[input]` action map into a canonical `oncraft.input-map`
 document, inventories the text `.tscn` scene files and writes a deterministic migration report with
 concrete next steps.
 

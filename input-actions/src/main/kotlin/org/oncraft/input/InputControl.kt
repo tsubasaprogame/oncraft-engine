@@ -38,6 +38,24 @@ sealed class InputControl : Comparable<InputControl> {
         override val isButton: Boolean get() = true
     }
 
+    /**
+     * Layout-independent physical key, named by its W3C `KeyboardEvent.code` value.
+     *
+     * Examples: `PhysicalKey("KeyW")`, `PhysicalKey("Space")`, `PhysicalKey("ArrowUp")`. Unlike
+     * [Key], this identifies a key by position, so an AZERTY user pressing the key at the QWERTY
+     * `W` position still matches `PhysicalKey("KeyW")`. Adapters that can report both layers should
+     * emit the physical control in addition to the logical [Key]; a physical binding wins over a
+     * logical `Key` binding for the same action in the same context (see `docs/INPUT-ACTIONS.md`).
+     */
+    data class PhysicalKey(val code: String) : InputControl() {
+        init {
+            validateControlToken(code, "physical key code")
+        }
+
+        override val stableId: String get() = "physical:$code"
+        override val isButton: Boolean get() = true
+    }
+
     /** Mouse button, for example `"Left"`, `"Right"` or `"Middle"`. */
     data class MouseButton(val name: String) : InputControl() {
         init {

@@ -62,7 +62,7 @@ use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click, FpsInput,
     FpsKeyState, InputState, Key, PointerButton, RaceInput,
 };
-use crate::input_map::{key_code_name, InputMapCommand, InputMapStore};
+use crate::input_map::{key_code_name, physical_key_name, InputMapCommand, InputMapStore};
 use crate::model_animation::{AnimationPlayback, ModelAnimation};
 use crate::model_scene::{
     animated_instances_frame, attachment_frame, merge_skinned_frames, without_skinned_instances,
@@ -2798,7 +2798,10 @@ impl WindowApp {
         let Some(name) = key_code_name(code) else {
             return;
         };
-        if !self.input_map.on_key(name, pressed) {
+        let physical = physical_key_name(code);
+        let logical_changed = self.input_map.on_key(name, pressed);
+        let physical_changed = self.input_map.on_physical_key(&physical, pressed);
+        if !logical_changed && !physical_changed {
             return;
         }
         let intent = self.input_map.vehicle_intent();

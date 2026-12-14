@@ -9,6 +9,13 @@ package org.oncraft.input
  *
  * [enabledByDefault] only seeds [InputActions]; it does not make a context unchangeable.
  *
+ * [predicate] is an optional runtime activation rule: on every [InputActions.update] a context is
+ * also treated as active when it is not explicitly enabled and `predicate(frame)` returns `true`.
+ * Explicit enablement always takes precedence over a predicate. This is the "priority condition"
+ * pattern (e.g. a radar overlay that only listens while a toggle control is held) without a full
+ * mode switch. Predicates are pure functions of the frame and must be deterministic and
+ * side-effect free; they are runtime metadata and are never serialized to JSON.
+ *
  * Recommended priorities are deliberately spread out so an overlay can sit between gameplay and a
  * modal: `GAMEPLAY = 0`, `HUD = 100`, `MENU = 1000`, `MODAL = 2000`. Any integer is accepted.
  */
@@ -16,6 +23,7 @@ data class InputContext(
     val id: String,
     val priority: Int = GAMEPLAY_PRIORITY,
     val enabledByDefault: Boolean = true,
+    val predicate: ((InputFrame) -> Boolean)? = null,
 ) : Comparable<InputContext> {
     init {
         require(id.isNotBlank()) { "context id must not be blank" }

@@ -61,7 +61,8 @@ NON-NEGOTIABLE RULES
 - Structural changes go through EcsCommands and are applied once per tick at
   world.flush(commands).
 - Versioned contracts: RenderSnapshot schemaVersion 1 (render-api/), GameSave
-  formatVersion 1 (save-model/), ecs-save oncraft.ecs v1, SceneDocument v1, input-map v1.
+  formatVersion 1 (save-model/), ecs-save oncraft.ecs v1, SceneDocument v1, input-map (read v1-v3,
+  write current).
   Do not bump a version, rename a JSON field, or change field meaning without doing the
   migration/channel work in the same change and saying so explicitly.
 - Do not add gameplay fields to RenderSnapshot. The renderer draws what it draws; extend the
@@ -90,7 +91,7 @@ settings.gradle.kts                      module list; add include(":{{MODULE}}")
 AGENTS.md                                engineering rules; read before editing
 content/                                 JSON content: galaxy, systems, hulls, modules,
                                          items, markets, dialogues, activities, factions
-config/input-map.json                    default action map (schema v1)
+config/input-map.json                    default action map (schema v1-v3, write current)
 template-demo/                           copyable ECS + save + render + launcher slice
 ecs-core/ ecs-save/ mode-runtime/        ECS, snapshots, scoped modes
 engine-core/                             plugins, phases, typed services
@@ -233,7 +234,7 @@ Report per the working agreement, plus the plan file path.
 ### (b) Convert the input map
 
 ```text
-TASK: convert the Godot InputMap to config/input-map.json (schema v1).
+TASK: convert the Godot InputMap to config/input-map.json (current oncraft.input-map schema).
 
 Input: the [input] section of {{GODOT}}/project.godot, plus {{GODOT}}/project.godot
 autoloads only if they touch input.

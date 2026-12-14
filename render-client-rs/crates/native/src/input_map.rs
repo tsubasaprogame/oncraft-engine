@@ -1,4 +1,5 @@
-//! Configurable native input map: schema v1 actions and keyboard bindings.
+//! Configurable native input map: shared action/binding JSON (schema v1-v3)
+//! and keyboard bindings.
 //!
 //! ## Scope
 //!
@@ -11,7 +12,7 @@
 //! ```json
 //! {
 //!   "format": "oncraft.input-map",
-//!   "version": 1,
+//!   "version": 3,
 //!   "contexts": [{"id": "gameplay", "priority": 100, "enabledByDefault": true}],
 //!   "actions": [
 //!     {
@@ -52,8 +53,13 @@ use crate::input::RaceInput;
 
 /// Document format tag shared with the Kotlin input map.
 pub const FORMAT: &str = "oncraft.input-map";
-/// Supported schema version.
-pub const VERSION: u32 = 1;
+/// Current schema version written by the native client.
+pub const VERSION: u32 = 4;
+/// Schema versions accepted by the native parser. The parser reads only the
+/// shared core (format, version, contexts, actions[].bindings); optional
+/// later metadata fields (`slot`, `kind`, `chords`, `chordSpecs`, `ramp`) are
+/// ignored by serde.
+pub const SUPPORTED_VERSIONS: &[u32] = &[1, 2, 3, 4];
 /// Default map path, relative to the process working directory.
 pub const DEFAULT_PATH: &str = "config/input-map.json";
 
@@ -96,6 +102,11 @@ pub struct Binding {
     pub dead_zone: f32,
     #[serde(default)]
     pub invert: bool,
+    /// Optional per-tick attack rate for button bindings (v4). The native
+    /// vehicle resolver applies it only to tick-based inputs; the authoritative
+    /// `:input-actions` resolver owns the full semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp: Option<f32>,
 }
 
 impl Binding {
@@ -293,6 +304,7 @@ impl InputMap {
             scale: 1.0,
             dead_zone: 0.0,
             invert: false,
+            ramp: None,
         });
         true
     }
@@ -307,9 +319,9 @@ impl InputMap {
                 document.format
             ));
         }
-        if document.version != VERSION {
+        if !SUPPORTED_VERSIONS.contains(&document.version) {
             return Err(format!(
-                "unsupported input map version {} (expected {VERSION})",
+                "unsupported input map version {} (supported {SUPPORTED_VERSIONS:?})",
                 document.version
             ));
         }
@@ -496,6 +508,7 @@ impl InputMap {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Control {
     Key(String),
+    PhysicalKey(String),
     MouseButton(String),
     GamepadButton(GamepadButton),
     GamepadAxis(GamepadAxis),
@@ -566,6 +579,7 @@ fn canonical_mouse_button(name: &str) -> Option<&'static str> {
 fn binding_control(binding: &Binding) -> Option<Control> {
     match binding.device.as_str() {
         "key" => Some(Control::Key(binding.code.clone())),
+        "physicalKey" => Some(Control::PhysicalKey(binding.code.clone())),
         "gamepadButton" => binding_gamepad_button(binding).map(Control::GamepadButton),
         "gamepadAxis" => binding_gamepad_axis(binding).map(Control::GamepadAxis),
         "gamepadStick" => binding_stick_axis(binding).map(Control::GamepadAxis),
@@ -644,8 +658,10 @@ pub struct ActionResolver {
     states: Vec<ActionState>,
     index: BTreeMap<String, usize>,
     key_actions: BTreeMap<String, Vec<usize>>,
+    physical_key_actions: BTreeMap<String, Vec<usize>>,
     mouse_actions: BTreeMap<String, Vec<usize>>,
     held_keys: BTreeSet<String>,
+    held_physical_keys: BTreeSet<String>,
     held_mouse_buttons: BTreeSet<String>,
     gamepad: GamepadSnapshot,
     ticks: u64,
@@ -663,6 +679,7 @@ impl ActionResolver {
         let mut actions = Vec::with_capacity(map.actions.len());
         let mut index = BTreeMap::new();
         let mut key_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut physical_key_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         let mut mouse_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for action in &map.actions {
             let mut contributions = Vec::new();
@@ -676,6 +693,12 @@ impl ActionResolver {
                 match &control {
                     Control::Key(key) => {
                         key_actions
+                            .entry(key.clone())
+                            .or_default()
+                            .push(actions.len());
+                    }
+                    Control::PhysicalKey(key) => {
+                        physical_key_actions
                             .entry(key.clone())
                             .or_default()
                             .push(actions.len());
@@ -708,8 +731,10 @@ impl ActionResolver {
             states,
             index,
             key_actions,
+            physical_key_actions,
             mouse_actions,
             held_keys: BTreeSet::new(),
+            held_physical_keys: BTreeSet::new(),
             held_mouse_buttons: BTreeSet::new(),
             gamepad: GamepadSnapshot::default(),
             ticks: 0,
@@ -752,6 +777,22 @@ impl ActionResolver {
         true
     }
 
+    /// Feed one physical-key transition. `key` is a W3C `KeyboardEvent.code`
+    /// value such as `KeyW` or `Space`. Returns false when the control is not
+    /// bound to any action in an enabled context.
+    pub fn on_physical_key(&mut self, key: &str, pressed: bool) -> bool {
+        if !self.physical_key_actions.contains_key(key) {
+            return false;
+        }
+        if pressed {
+            self.held_physical_keys.insert(key.to_string());
+        } else {
+            self.held_physical_keys.remove(key);
+        }
+        self.update();
+        true
+    }
+
     /// Feed one mouse-button transition. Returns false when the button is not
     /// bound to any action in an enabled context.
     pub fn on_mouse_button(&mut self, button: &str, pressed: bool) -> bool {
@@ -785,12 +826,14 @@ impl ActionResolver {
     /// reported on the next update so no action stays stuck.
     pub fn clear_held(&mut self) {
         if self.held_keys.is_empty()
+            && self.held_physical_keys.is_empty()
             && self.held_mouse_buttons.is_empty()
             && self.gamepad.is_neutral()
         {
             return;
         }
         self.held_keys.clear();
+        self.held_physical_keys.clear();
         self.held_mouse_buttons.clear();
         self.gamepad = GamepadSnapshot::default();
         self.update();
@@ -822,10 +865,25 @@ impl ActionResolver {
             let previous = self.states[index];
             let mut value = 0.0f32;
             let mut down = false;
+            let physical_active = action.contributions.iter().any(|contribution| {
+                matches!(
+                    &contribution.control,
+                    Control::PhysicalKey(key) if self.held_physical_keys.contains(key)
+                )
+            });
             for contribution in &action.contributions {
                 let (active, candidate) = match &contribution.control {
                     Control::Key(key) => {
-                        if !self.held_keys.contains(key) {
+                        if physical_active || !self.held_keys.contains(key) {
+                            continue;
+                        }
+                        (
+                            true,
+                            button_contribution(contribution.invert, contribution.scale),
+                        )
+                    }
+                    Control::PhysicalKey(key) => {
+                        if !self.held_physical_keys.contains(key) {
                             continue;
                         }
                         (
@@ -1098,6 +1156,11 @@ impl InputMapStore {
 
     pub fn on_key(&mut self, key: &str, pressed: bool) -> bool {
         self.resolver.on_key(key, pressed)
+    }
+
+    /// Feed a physical-key transition using a W3C `KeyboardEvent.code` value.
+    pub fn on_physical_key(&mut self, key: &str, pressed: bool) -> bool {
+        self.resolver.on_physical_key(key, pressed)
     }
 
     /// Feed a mouse-button transition. Names are `Left`, `Right`, `Middle`,
@@ -1448,10 +1511,17 @@ pub fn key_code_name(code: KeyCode) -> Option<&'static str> {
     }
 }
 
+/// W3C `KeyboardEvent.code` name for a winit physical key. The `KeyCode`
+/// variants are defined to follow that table; `Debug` is the stable derived
+/// spelling already used by the renderer's key table.
+pub fn physical_key_name(code: KeyCode) -> String {
+    format!("{code:?}")
+}
+
 /// Default map. Every entry goes through the validator at load time.
 const DEFAULT_MAP_JSON: &str = r#"{
   "format": "oncraft.input-map",
-  "version": 1,
+  "version": 4,
   "contexts": [
     {"id": "gameplay", "priority": 100, "enabledByDefault": true}
   ],
@@ -1609,6 +1679,30 @@ mod tests {
     }
 
     #[test]
+    fn physical_key_bindings_resolve_and_win_over_logical() {
+        let text = custom_map(
+            r#"{"id": "move_forward", "bindings": [
+                {"context": "gameplay", "device": "key", "code": "W", "scale": 1.0},
+                {"context": "gameplay", "device": "physicalKey", "code": "KeyW", "scale": 0.5}
+            ]}"#,
+        );
+        let map = InputMap::parse(&text).unwrap();
+        let mut resolver = ActionResolver::new(&map);
+
+        assert!(resolver.on_key("W", true));
+        assert!(resolver.on_physical_key("KeyW", true));
+        assert_eq!(
+            0.5,
+            resolver.action("move_forward").unwrap().value,
+            "physical binding wins over the logical key for the same action"
+        );
+
+        assert!(resolver.on_physical_key("KeyW", false));
+        assert_eq!(1.0, resolver.action("move_forward").unwrap().value);
+        assert_eq!("KeyW", physical_key_name(KeyCode::KeyW));
+    }
+
+    #[test]
     fn embedded_defaults_cover_the_documented_actions_in_stable_order() {
         let map = InputMap::embedded_default();
         let ids: Vec<&str> = map.action_ids().collect();
@@ -1685,7 +1779,7 @@ mod tests {
         assert!(InputMap::parse(&wrong_format)
             .unwrap_err()
             .contains("format must be"));
-        let wrong_version = custom_map("").replace(r#""version": 1"#, r#""version": 2"#);
+        let wrong_version = custom_map("").replace(r#""version": 1"#, r#""version": 99"#);
         assert!(InputMap::parse(&wrong_version)
             .unwrap_err()
             .contains("unsupported input map version"));
@@ -2046,7 +2140,7 @@ mod tests {
         let map = InputMap::embedded_default();
         let text = map.to_json_pretty();
         assert!(text.contains(r#""format": "oncraft.input-map""#));
-        assert!(text.contains(r#""version": 1"#));
+        assert!(text.contains(r#""version": 4"#));
         assert!(text.contains(r#""enabledByDefault": true"#));
         assert!(text.contains(r#""deadZone""#));
     }

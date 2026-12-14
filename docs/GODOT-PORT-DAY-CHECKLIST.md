@@ -25,7 +25,7 @@ cargo --version
 Что произойдёт:
 
 - `project.godot` (Godot 3.x или 4.x) разбирается без запуска Godot;
-- keyboard, gamepad button/axis и mouse-события превращаются в `oncraft.input-map` v1;
+- keyboard, gamepad button/axis и mouse-события превращаются в `oncraft.input-map`;
 - `ui_*`, `pause`, `cancel` уходят в контекст `menu`, остальное — в `gameplay`;
 - отчёт перечисляет actions/events/warnings, файлы проекта и рекомендации под
   thrust/yaw/pitch/roll/fire/target/dock/map;

@@ -29,7 +29,10 @@ use oncraft_wgpu_renderer::GlyphAtlas;
 use serde::Deserialize;
 
 pub const FORMAT: &str = "oncraft.ui-document";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+/// Schema versions accepted by the loader. Version 2 adds document-level themes;
+/// version 1 documents keep the built-in palette.
+pub const SUPPORTED_VERSIONS: &[u32] = &[1, 2];
 /// Built-in selection screen. External documents can replace it with
 /// `--ui-document`; the same data keys remain available.
 pub const SELECTION_SCREEN: &str = "selection";
@@ -61,12 +64,103 @@ const IMAGE_LINE: [f32; 4] = [0.10, 0.22, 0.36, 1.0];
 const LINE: [f32; 4] = [0.665, 0.807, 0.913, 0.16];
 const TOOLTIP_BG: [f32; 4] = [0.005, 0.012, 0.022, 0.98];
 
+/// Resolved palette used by one screen. Defaults are the built-in v1 colors.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct UiPalette {
+    ink: [f32; 4],
+    muted: [f32; 4],
+    accent: [f32; 4],
+    warning: [f32; 4],
+    raised: [f32; 4],
+    panel: [f32; 4],
+    line: [f32; 4],
+    image_line: [f32; 4],
+    tooltip_bg: [f32; 4],
+}
+
+impl Default for UiPalette {
+    fn default() -> Self {
+        Self {
+            ink: INK,
+            muted: MUTED,
+            accent: ACCENT,
+            warning: WARNING,
+            raised: RAISED,
+            panel: PANEL,
+            line: LINE,
+            image_line: IMAGE_LINE,
+            tooltip_bg: TOOLTIP_BG,
+        }
+    }
+}
+
+impl UiTheme {
+    fn resolve(&self) -> Result<UiPalette, UiDocumentError> {
+        let mut palette = UiPalette::default();
+        if let Some(value) = &self.ink {
+            palette.ink = parse_hex_color(value)?;
+        }
+        if let Some(value) = &self.muted {
+            palette.muted = parse_hex_color(value)?;
+        }
+        if let Some(value) = &self.accent {
+            palette.accent = parse_hex_color(value)?;
+        }
+        if let Some(value) = &self.warning {
+            palette.warning = parse_hex_color(value)?;
+        }
+        if let Some(value) = &self.raised {
+            palette.raised = parse_hex_color(value)?;
+        }
+        if let Some(value) = &self.panel {
+            palette.panel = parse_hex_color(value)?;
+        }
+        if let Some(value) = &self.line {
+            palette.line = parse_hex_color(value)?;
+        }
+        if let Some(value) = &self.image_line {
+            palette.image_line = parse_hex_color(value)?;
+        }
+        if let Some(value) = &self.tooltip_bg {
+            palette.tooltip_bg = parse_hex_color(value)?;
+        }
+        Ok(palette)
+    }
+}
+
+fn parse_hex_color(value: &str) -> Result<[f32; 4], UiDocumentError> {
+    let hex = value.strip_prefix('#').ok_or_else(|| {
+        UiDocumentError::Invalid(format!("theme color '{value}' must start with '#'"))
+    })?;
+    if hex.len() != 6 && hex.len() != 8 {
+        return Err(UiDocumentError::Invalid(format!(
+            "theme color '{value}' must be #RRGGBB or #RRGGBBAA"
+        )));
+    }
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(UiDocumentError::Invalid(format!(
+            "theme color '{value}' contains non-hex characters"
+        )));
+    }
+    let channel = |index: usize| -> Result<f32, UiDocumentError> {
+        let start = index * 2;
+        u8::from_str_radix(&hex[start..start + 2], 16)
+            .map(|value| f32::from(value) / 255.0)
+            .map_err(|_| UiDocumentError::Invalid(format!("theme color '{value}' is invalid")))
+    };
+    let alpha = if hex.len() == 8 { channel(3)? } else { 1.0 };
+    Ok([channel(0)?, channel(1)?, channel(2)?, alpha])
+}
+
 /// Parsed UI document. `format`/`version` are part of the file, not implicit.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UiDocument {
     pub format: String,
     pub version: u32,
+    /// Optional v2 palette themes, keyed by id. A screen references one with `theme`.
+    #[serde(default)]
+    pub themes: BTreeMap<String, UiTheme>,
     pub screens: Vec<UiScreen>,
 }
 
@@ -74,7 +168,38 @@ pub struct UiDocument {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UiScreen {
     pub id: String,
+    /// Optional theme id from [UiDocument::themes]; absent keeps the built-in palette.
+    #[serde(default)]
+    pub theme: Option<String>,
     pub windows: Vec<UiWindow>,
+}
+
+/// Optional v2 palette overrides for one screen.
+///
+/// Every field is a `#RRGGBB` or `#RRGGBBAA` color; an omitted field keeps the built-in native
+/// palette. This is deliberately a palette, not a per-row style language: row `style` remains the
+/// semantic v1 selector (`normal`/`title`/`muted`/`accent`/`warning`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UiTheme {
+    #[serde(default)]
+    pub ink: Option<String>,
+    #[serde(default)]
+    pub muted: Option<String>,
+    #[serde(default)]
+    pub accent: Option<String>,
+    #[serde(default)]
+    pub warning: Option<String>,
+    #[serde(default)]
+    pub raised: Option<String>,
+    #[serde(default)]
+    pub panel: Option<String>,
+    #[serde(default)]
+    pub line: Option<String>,
+    #[serde(default)]
+    pub image_line: Option<String>,
+    #[serde(default)]
+    pub tooltip_bg: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -359,11 +484,21 @@ impl UiDocument {
                 self.format
             )));
         }
-        if self.version != VERSION {
+        if !SUPPORTED_VERSIONS.contains(&self.version) {
             return Err(UiDocumentError::Unsupported(format!(
-                "schema version {}, expected {VERSION}",
+                "schema version {}, supported {SUPPORTED_VERSIONS:?}",
                 self.version
             )));
+        }
+        if self.themes.len() > 32 {
+            return Err(UiDocumentError::Invalid(format!(
+                "{} themes, max 32",
+                self.themes.len()
+            )));
+        }
+        for (id, theme) in &self.themes {
+            validate_id("theme", id)?;
+            theme.resolve()?;
         }
         if self.screens.is_empty() {
             return Err(UiDocumentError::Invalid(
@@ -386,6 +521,14 @@ impl UiDocument {
                     screen.windows.len()
                 )));
             }
+            if let Some(theme) = &screen.theme {
+                if !self.themes.contains_key(theme) {
+                    return Err(UiDocumentError::Invalid(format!(
+                        "screen '{}' references unknown theme '{theme}'",
+                        screen.id
+                    )));
+                }
+            }
             let mut window_ids = std::collections::BTreeSet::new();
             for window in &screen.windows {
                 if !window_ids.insert(window.id.as_str()) {
@@ -402,6 +545,22 @@ impl UiDocument {
 
     pub fn screen(&self, id: &str) -> Option<&UiScreen> {
         self.screens.iter().find(|screen| screen.id == id)
+    }
+
+    fn palette_for(&self, screen: &UiScreen) -> Result<UiPalette, UiDocumentError> {
+        match &screen.theme {
+            Some(id) => self
+                .themes
+                .get(id)
+                .ok_or_else(|| {
+                    UiDocumentError::Invalid(format!(
+                        "screen '{}' references unknown theme '{id}'",
+                        screen.id
+                    ))
+                })?
+                .resolve(),
+            None => Ok(UiPalette::default()),
+        }
     }
 
     /// Default screen: the explicit id when it exists, otherwise the first.
@@ -654,6 +813,7 @@ pub fn build_overlay(
     let screen = document.screen(options.screen).ok_or_else(|| {
         UiDocumentError::Invalid(format!("screen '{}' is not present", options.screen))
     })?;
+    let theme = document.palette_for(screen)?;
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
     let mut frame = OverlayFrame::default();
@@ -685,6 +845,7 @@ pub fn build_overlay(
             data: options.data,
             cursor: options.cursor,
             frame: &mut frame,
+            theme,
         };
         rows.window(
             window,
@@ -796,6 +957,7 @@ struct RowLayout<'a> {
     data: &'a UiData,
     cursor: Option<(f32, f32)>,
     frame: &'a mut OverlayFrame,
+    theme: UiPalette,
 }
 
 impl RowLayout<'_> {
@@ -816,8 +978,8 @@ impl RowLayout<'_> {
             self.width_screen,
             self.height_screen,
             [x, y, x + width, y + height],
-            PANEL,
-            LINE,
+            self.theme.panel,
+            self.theme.line,
         );
         draw_text_at(
             self.frame,
@@ -826,7 +988,7 @@ impl RowLayout<'_> {
             self.x,
             y + 8.0,
             0.8,
-            INK,
+            self.theme.ink,
             self.width_screen,
             self.height_screen,
         );
@@ -840,7 +1002,7 @@ impl RowLayout<'_> {
                 self.x + self.width,
                 y + TITLE_HEIGHT,
             ],
-            LINE,
+            self.theme.line,
         );
         let mut cursor_y = y + TITLE_HEIGHT + ROW_GAP;
         for row in rows {
@@ -869,7 +1031,7 @@ impl RowLayout<'_> {
             } => {
                 let text = bind(text, self.data);
                 let scale = style_scale(*style);
-                let color = style_color(*style);
+                let color = style_color(*style, self.theme);
                 let mut row_y = y;
                 for line in wrap_text(self.atlas, &text, width, scale) {
                     draw_text_at(
@@ -903,7 +1065,11 @@ impl RowLayout<'_> {
                     self.width_screen,
                     self.height_screen,
                     rect,
-                    if hovered { ACCENT } else { RAISED },
+                    if hovered {
+                        self.theme.accent
+                    } else {
+                        self.theme.raised
+                    },
                 );
                 draw_text_at(
                     self.frame,
@@ -912,7 +1078,7 @@ impl RowLayout<'_> {
                     x + 8.0,
                     y + 6.0,
                     0.6,
-                    INK,
+                    self.theme.ink,
                     self.width_screen,
                     self.height_screen,
                 );
@@ -954,7 +1120,7 @@ impl RowLayout<'_> {
                         x,
                         row_y,
                         0.6,
-                        INK,
+                        self.theme.ink,
                         self.width_screen,
                         self.height_screen,
                     );
@@ -971,7 +1137,7 @@ impl RowLayout<'_> {
                             x,
                             row_y,
                             0.6,
-                            MUTED,
+                            self.theme.muted,
                             self.width_screen,
                             self.height_screen,
                         );
@@ -986,7 +1152,7 @@ impl RowLayout<'_> {
                         x,
                         row_y,
                         0.55,
-                        MUTED,
+                        self.theme.muted,
                         self.width_screen,
                         self.height_screen,
                     );
@@ -1001,7 +1167,7 @@ impl RowLayout<'_> {
                     self.width_screen,
                     self.height_screen,
                     [x, y + 4.0, x + width, y + 5.0],
-                    LINE,
+                    self.theme.line,
                 );
                 y + SEPARATOR_HEIGHT
             }
@@ -1020,7 +1186,7 @@ impl RowLayout<'_> {
                     self.height_screen,
                     rect,
                     IMAGE_BG,
-                    IMAGE_LINE,
+                    self.theme.image_line,
                 );
                 // The 1 px panel border stays visible around the bitmap.
                 let source_label = source.as_str();
@@ -1060,7 +1226,7 @@ impl RowLayout<'_> {
                     x + 8.0,
                     y + height * 0.5 - 8.0,
                     0.6,
-                    MUTED,
+                    self.theme.muted,
                     self.width_screen,
                     self.height_screen,
                 );
@@ -1095,8 +1261,8 @@ impl RowLayout<'_> {
                     self.width_screen,
                     self.height_screen,
                     rect,
-                    RAISED,
-                    LINE,
+                    self.theme.raised,
+                    self.theme.line,
                 );
                 let mut inner_y = y + 8.0;
                 if let Some(title) = title {
@@ -1108,7 +1274,7 @@ impl RowLayout<'_> {
                         x + PADDING,
                         inner_y,
                         0.6,
-                        INK,
+                        self.theme.ink,
                         self.width_screen,
                         self.height_screen,
                     );
@@ -1123,6 +1289,7 @@ impl RowLayout<'_> {
                     data: self.data,
                     cursor: self.cursor,
                     frame: self.frame,
+                    theme: self.theme,
                 };
                 for row in rows {
                     inner_y = nested.widget(row, inner_y, nested.x, nested.width, depth + 1);
@@ -1148,8 +1315,8 @@ impl RowLayout<'_> {
             self.width_screen,
             self.height_screen,
             [x, y, x + width, y + 24.0],
-            TOOLTIP_BG,
-            LINE,
+            self.theme.tooltip_bg,
+            self.theme.line,
         );
         draw_text_at(
             self.frame,
@@ -1158,7 +1325,7 @@ impl RowLayout<'_> {
             x + 6.0,
             y + 4.0,
             0.55,
-            INK,
+            self.theme.ink,
             self.width_screen,
             self.height_screen,
         );
@@ -1192,12 +1359,12 @@ fn contains(rect: [f32; 4], point: (f32, f32)) -> bool {
     point.0 >= rect[0] && point.0 <= rect[2] && point.1 >= rect[1] && point.1 <= rect[3]
 }
 
-fn style_color(style: UiStyle) -> [f32; 4] {
+fn style_color(style: UiStyle, theme: UiPalette) -> [f32; 4] {
     match style {
-        UiStyle::Title | UiStyle::Normal => INK,
-        UiStyle::Muted => MUTED,
-        UiStyle::Accent => ACCENT,
-        UiStyle::Warning => WARNING,
+        UiStyle::Title | UiStyle::Normal => theme.ink,
+        UiStyle::Muted => theme.muted,
+        UiStyle::Accent => theme.accent,
+        UiStyle::Warning => theme.warning,
     }
 }
 
@@ -1382,6 +1549,82 @@ mod tests {
             .regions
             .iter()
             .any(|region| matches!(&region.action, OverlayAction::UiAction { id, .. } if id == "close-selection")));
+    }
+
+    #[test]
+    fn v2_theme_recolors_labels_window_chrome_and_borders() {
+        let document: UiDocument = serde_json::from_str(
+            r##"{
+              "format": "oncraft.ui-document",
+              "version": 2,
+              "themes": {
+                "night": {"ink": "#FF0000", "line": "#00FF00", "accent": "#0000FF"}
+              },
+              "screens": [{
+                "id": "main",
+                "theme": "night",
+                "windows": [{
+                  "id": "w",
+                  "title": "Title",
+                  "rows": [
+                    {"type": "label", "text": "Accent", "style": "accent"},
+                    {"type": "separator"}
+                  ]
+                }]
+              }]
+            }"##,
+        )
+        .expect("document");
+        document.validate().expect("valid theme");
+        let frame = build_overlay(
+            &document,
+            &UiFrameOptions {
+                screen: "main",
+                data: &UiData::new(),
+                cursor: None,
+                marker: None,
+            },
+            [1280, 720],
+            &atlas(),
+        )
+        .expect("frame");
+
+        assert!(frame
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == [1.0, 0.0, 0.0, 1.0]));
+        assert!(frame
+            .solid
+            .iter()
+            .any(|vertex| vertex.color == [0.0, 1.0, 0.0, 1.0]));
+        assert!(frame
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == [0.0, 0.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn v2_rejects_unknown_themes_and_bad_colors() {
+        let unknown: UiDocument = serde_json::from_str(
+            r#"{
+              "format": "oncraft.ui-document",
+              "version": 2,
+              "screens": [{"id": "main", "theme": "missing", "windows": [{"id": "w", "title": "T", "rows": []}]}]
+            }"#,
+        )
+        .expect("document");
+        assert!(unknown.validate().is_err());
+
+        let bad_color: UiDocument = serde_json::from_str(
+            r#"{
+              "format": "oncraft.ui-document",
+              "version": 2,
+              "themes": {"broken": {"ink": "red"}},
+              "screens": [{"id": "main", "theme": "broken", "windows": [{"id": "w", "title": "T", "rows": []}]}]
+            }"#,
+        )
+        .expect("document");
+        assert!(bad_color.validate().is_err());
     }
 
     #[test]
@@ -1676,7 +1919,7 @@ mod tests {
     #[test]
     fn validation_rejects_bad_versions_and_empty_sources() {
         let mut document = UiDocument::selection();
-        document.version = 2;
+        document.version = 3;
         assert!(document.validate().is_err());
         let mut document = UiDocument::selection();
         document.screens[0].windows[0].rows.push(UiWidget::Image {
