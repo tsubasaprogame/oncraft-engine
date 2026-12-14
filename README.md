@@ -152,7 +152,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   resolve keyboard + gamepad through `gilrs`.
 - `godot-migrate` - one-command Godot 3.x/4.x `project.godot` import: converts
   keyboard, gamepad button/axis and mouse actions into the canonical
-  `oncraft.input-map` v1 document, validates it through `InputMap`, and writes a
+  `oncraft.input-map` v4 document, validates it through `InputMap`, and writes a
   deterministic migration report with an asset inventory, a `.tscn` scene/node
   inventory (`--no-scenes` to skip) and space-RPG action suggestions. CLI:
   `oncraft-godot-migrate`.
