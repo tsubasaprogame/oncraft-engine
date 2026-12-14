@@ -69,7 +69,14 @@
 
 **Проверки:** `./gradlew :ui-control:test`.
 
-### A2. Идемпотентность, бюджеты, аудит — `[ ]`
+### A2. Идемпотентность, бюджеты, аудит — `[x]` 2026-12-14, `8660877a`
+
+Сделано: `DirectorLedger` (решение `Apply`/`Replayed`/`Reject`), окно идемпотентности
+«principal+commandId» на 4096 записей с вытеснением старых, бюджеты `perTick`/`perSession`
+(8/256 по умолчанию) без расхода на отклонённых командах, append-only `AuditEntry`
+(`sequence`, `tick`, principal, role, `commandId`, `wireId`, `outcome`, `error`),
+`EffectBudget`, `AuditOutcome`, код `stale_tick` для команд из прошлого тика.
+25 тестов `:ui-control:test` зелёные (11 новых).
 
 - `IdempotencyStore` (bounded, детерминированный): ключ `principal+commandId` →
   результат; повтор возвращает прежний результат и **не** применяет эффект;

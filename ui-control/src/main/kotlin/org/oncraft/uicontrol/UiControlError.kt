@@ -22,4 +22,7 @@ enum class UiControlError(val code: String) {
 
     /** Повтор `commandId`; эффект не применяется второй раз. */
     Duplicate("duplicate"),
+
+    /** Тик меньше уже обработанного; команда отбрасывается. */
+    StaleTick("stale_tick"),
 }
