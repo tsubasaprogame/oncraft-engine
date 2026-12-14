@@ -15,6 +15,7 @@ tasks.named<JavaExec>("run") {
 dependencies {
     implementation(project(":net-protocol"))
     implementation(project(":core"))
+    implementation(project(":ui-control"))
     implementation(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
 

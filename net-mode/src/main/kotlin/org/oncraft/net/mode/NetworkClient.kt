@@ -482,6 +482,7 @@ class NetworkClient private constructor(
         val maxFrameBytes: Int,
         val transportFactory: NetClientTransportFactory,
         val sharedSecret: String?,
+        val capabilityToken: String? = null,
     )
 
     companion object {
@@ -494,7 +495,9 @@ class NetworkClient private constructor(
          *
          * [transportFactory] defaults to plaintext loopback TCP. Pass `TlsClientTransportFactory`
          * from `:net-tls` for an encrypted connection. [sharedSecret] is sent as the additive
-         * `clientHello.authToken` field; `null` sends no token.
+         * `clientHello.authToken` field; `null` sends no token. [capabilityToken] is sent as the
+         * separate additive `clientHello.capabilityToken` claim; the host alone decides what it
+         * grants, and an unknown token is refused.
          *
          * [reconnect] `null` preserves the historical behaviour: a transport failure closes the
          * client. A [ReconnectPolicy] enables background retries under the same [playerId].
@@ -511,6 +514,7 @@ class NetworkClient private constructor(
             maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
             transportFactory: NetClientTransportFactory = PlaintextNetTransportFactory,
             sharedSecret: String? = null,
+            capabilityToken: String? = null,
             reconnect: ReconnectPolicy? = null,
             heartbeat: HeartbeatOptions? = null,
             clockMillis: () -> Long = System::currentTimeMillis,
@@ -542,6 +546,12 @@ class NetworkClient private constructor(
                     is Result.Success -> Unit
                 }
             }
+            if (capabilityToken != null) {
+                when (val token = NetAuth.validateRequiredToken(capabilityToken)) {
+                    is Result.Failure -> return token
+                    is Result.Success -> Unit
+                }
+            }
             val spec = ConnectionSpec(
                 playerId = playerId,
                 host = host,
@@ -551,6 +561,7 @@ class NetworkClient private constructor(
                 maxFrameBytes = maxFrameBytes,
                 transportFactory = transportFactory,
                 sharedSecret = sharedSecret,
+                capabilityToken = capabilityToken,
             )
             val opened = openConnection(spec, connectTimeoutMillis)
             return when (opened) {
@@ -593,6 +604,7 @@ class NetworkClient private constructor(
                 baseSeed = 0L,
                 sessionIdPrefix = "client",
                 authToken = spec.sharedSecret,
+                capabilityToken = spec.capabilityToken,
             )
             val hello = session.connect(spec.protocolVersion)
             if (hello is Result.Failure) {

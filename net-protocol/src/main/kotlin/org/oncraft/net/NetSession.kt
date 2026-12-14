@@ -89,6 +89,17 @@ class NetSession(
     var state: NetSessionState = NetSessionState.NEW
         private set
 
+    /**
+     * Capability bearer presented by the peer in `clientHello`, or `null`.
+     *
+     * Server-side only. The protocol never interprets the value: it is a claim the host resolves
+     * against its own token table after the handshake. It is not part of any event, error message
+     * or snapshot, and the session clears it on reconnect so a stale claim cannot survive a new
+     * handshake.
+     */
+    var peerCapabilityToken: String? = null
+        private set
+
     private var nextOutgoingSequence: Long = 0L
     private var lastInboundSequence: Long = -1L
     private var handshakes: Long = 0L
@@ -314,6 +325,7 @@ class NetSession(
         }
         // Every hello starts a fresh session, which is also the reconnect path.
         resetConnection()
+        peerCapabilityToken = hello.capabilityToken
         state = NetSessionState.LISTENING
 
         inboundSequenceError(envelope.sequence)?.let { return Result.Failure(it) }
@@ -491,6 +503,7 @@ class NetSession(
         tick = 0L
         nextOutgoingSequence = 0L
         lastInboundSequence = -1L
+        peerCapabilityToken = null
     }
 
     private fun unexpected(type: NetPayloadType): Result<NetEvent> = failure(
