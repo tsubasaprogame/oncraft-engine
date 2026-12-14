@@ -24,8 +24,8 @@ glTF/GLB
   └─ oncraft-gltf-import --out scene.json / --ocpk scene.ocpk
        └─ ImportedScene v1 (format=oncraft.gltf, version=1)
             └─ native loader: node TRS hierarchy → world matrices,
-               base primitive 0 → ModelMesh, material factors → ModelMaterial,
-               base-colour RGBA8 blob → ModelTexture,
+               base primitive 0 → ModelMesh, material factors and texture
+               slots → ModelMaterial, RGBA8 texture blobs → ModelTexture,
                skins/clips → ModelAnimation (GPU skinning path)
                  └─ WgpuRenderer::set_model_scene(ModelScene)
                       ├─ validate on CPU (indices, finite values, size limits)
@@ -47,8 +47,9 @@ oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\
 ```
 
 Cooking to OCPK remains the recommended shipping path: in-memory import decodes
-all buffers and textures on every launch, and KTX2 textures are only supported
-by the cooked path.
+all buffers and textures on every launch, and the runtime uploads RGBA8 blobs
+only — a scene containing KTX2 textures must be cooked with
+`--texture-format rgba8` first.
 
 `set_model_scene` is a one-shot upload. Per frame only the camera/light uniform
 is refreshed; no vertex, index or texture upload happens per frame. Clearing the
@@ -194,10 +195,10 @@ duplicate ids, unknown ids, non-finite transforms and the headless diagnostics;
 |---|---|
 | Node hierarchy | TRS (`translation`, `rotation` quaternion, `scale`) composed as `parent_world * local`; cycles and missing parents fail with a clear error |
 | Meshes/primitives | Base geometry only (`geometry`), one draw per `node × primitive`; shared meshes are uploaded once |
-| Materials | Base-colour factor, metallic/roughness factors, emissive factor × strength, glTF alpha mode (opaque/mask/blend), mask cutoff and a `KHR_materials_transmission` alpha approximation |
-| Textures | Base-colour texture only, RGBA8 blobs, content-addressed; CPU box-filter mip chain |
+| Materials | Base-colour/metallic/roughness/emissive factors, `emissiveStrength`, glTF alpha mode (opaque/mask/blend) with cutoff, a `KHR_materials_transmission` alpha approximation, `doubleSided`, `normalScale` and `occlusionStrength` |
+| Textures | All five glTF PBR slots (baseColor, metallicRoughness, normal, occlusion, emissive); RGBA8 blobs only, content-addressed; per-material bind group with 5 textures + 5 samplers; CPU box-filter mip chain; base-colour/emissive upload as sRGB (`Rgba8UnormSrgb`), normal/metallic-roughness/occlusion as linear (`Rgba8Unorm`); a texture referenced by both an sRGB and a linear slot uploads linear |
 | Samplers | Wrap modes (repeat/clamp/mirror) and nearest/linear filters mapped to wgpu |
-| Faces | Back-face culling is disabled because imported assets disagree about winding |
+| Faces | Pipeline back-face culling is disabled because imported assets disagree about winding; single-sided materials discard back faces in the shader and double-sided materials flip the normal on back faces (see Shading) |
 | Skins/clips | glTF skins become `SkinnedFrame`; the palette is evaluated on the CPU per frame, clips switch with `[`/`]` (0.18 s crossfade) |
 | Bone attachments | `--attach <bone>=<file>` places a registered model at the posed node matrix; the renderer applies the camera's scene translation |
 | Depth | Shared frame depth buffer; opaque/mask draws write depth, blend draws depth-test without writing and are sorted far-to-near |
@@ -208,6 +209,26 @@ The scene is drawn immediately after the existing PBR node inside the PBR
 render pass. This keeps the frame graph unchanged and gives imported geometry the
 same colour target, depth buffer, HDR/FXAA/TAA selection and camera as the rest
 of the frame.
+
+### Shading
+
+The model-scene shader is a directional-lit metallic/roughness approximation of
+the glTF material graph, extended with all five PBR texture slots:
+
+- Normal mapping builds a derivative-based cotangent frame (`dpdx`/`dpdy`) in the
+  fragment stage, so the shared vertex layout carries no tangent attribute.
+  `normalScale` scales the XY components of the tangent-space normal before the
+  frame transform.
+- The metallic-roughness texture multiplies the factor roughness (G) and
+  metallic (B).
+- The occlusion texture darkens ambient light via `occlusionStrength`, clamped to
+  `0..1`.
+- The emissive texture multiplies the emissive factor × `emissiveStrength`.
+- Single-sided materials discard back faces; double-sided materials disable
+  back-face discard and flip the normal on back faces.
+- `opaque`/`mask` fragments write alpha `1.0`; `blend` uses source-over blending.
+- Empty texture slots fall back to white (sRGB/linear) and a flat normal
+  `[128, 128, 255, 255]`.
 
 ## 4. CLI and native window
 
@@ -467,7 +488,16 @@ oncraft-native.exe --window --model-scene build\frigate.ocpk ^
   "version": 1,
   "materials": [
     { "index": 0, "patch": { "roughness": 0.35, "metallic": 0.8 } },
-    { "name": "Hull", "patch": { "alphaMode": "mask", "alphaCutoff": 0.4 } }
+    {
+      "name": "Hull",
+      "patch": {
+        "alphaMode": "mask",
+        "alphaCutoff": 0.4,
+        "normalScale": 0.5,
+        "occlusionStrength": 0.8,
+        "doubleSided": true
+      }
+    }
   ],
   "objects": [
     {
@@ -483,8 +513,9 @@ oncraft-native.exe --window --model-scene build\frigate.ocpk ^
   clones that node's material, so modifying one object never changes its
   siblings. Unknown or ambiguous names fail with the list of available entries.
 - `patch` accepts `baseColor` (RGBA), `metallic`, `roughness`, `emissive` (RGB),
-  `alphaMode` (`opaque`, `mask`, `blend`) and `alphaCutoff`. Missing fields keep
-  the imported value; an empty patch is an error.
+  `alphaMode` (`opaque`, `mask`, `blend`), `alphaCutoff`, `normalScale` (finite),
+  `occlusionStrength` (finite, clamped to `0..1`) and `doubleSided` (bool).
+  Missing fields keep the imported value; an empty patch is an error.
 - Switching to `mask` without a cutoff uses the glTF default `0.5`. A cutoff on
   `opaque` or `blend` is ignored.
 - Overrides are applied once at load time, before GPU upload, and re-validated
@@ -673,10 +704,18 @@ oncraft-native.exe --window --model-scene export\hero.glb ^
 
 Current skinned-path limits:
 
-- Material factors only (base colour, metallic/roughness, emissive, alpha-mask
-  cutoff). Imported base-colour textures are used by the static path but not by
-  the skinned path yet. `BLEND` materials are also static-path only: skinned
-  draws are opaque and always write alpha `1.0`.
+- The skinned path applies material factors only: base colour, metallic/
+  roughness, emissive × strength and the alpha-mask cutoff. It does not apply
+  texture slots (base-colour, metallic-roughness, normal, occlusion, emissive),
+  `alphaMode=blend` (skinned draws are opaque and always write alpha `1.0`) or
+  `doubleSided`. On load the native client prints one stderr warning per skinned
+  material with unsupported features and stores them in
+  `LoadedModelScene.warnings`:
+  `skinned material <index> ['<name>']: <features> not applied by the skinned path
+  (factors and alpha-mask cutoff only); use the static model-scene path for the
+  full material`, where `<features>` is a comma-separated list drawn from
+  `baseColorTexture`, `metallicRoughnessTexture`, `normalTexture`,
+  `occlusionTexture`, `emissiveTexture`, `alphaMode=blend`, `doubleSided`.
 - Morph-target `weights` channels are parsed but skipped, and there is no
   blending between clips.
 - At most 128 joints per skin and four vertex influences, matching the GPU
@@ -695,17 +734,22 @@ Supported today is deliberately bounded:
   rejects those at cook time.
 - **LOD 0 only.** `lods[].geometry` is ignored; the runtime always draws the
   base primitive.
-- **Base-colour texture only.** Normal, metallic/roughness, occlusion and
-  emissive textures are not sampled. The shader is a directional-lit
-  metallic/roughness approximation, not the full glTF material graph.
+- **Full material graph on the static path.** All five texture slots (base
+  colour, metallic-roughness, normal, occlusion, emissive) are sampled. The
+  shader is still a directional-lit metallic/roughness approximation, not the
+  full glTF material graph: there is no clearcoat, sheen, transmission texture
+  or refraction, and no anisotropy beyond metallic-roughness.
 - **Alpha blending is sorted per draw, not per triangle.** Blend draws are
   ordered far-to-near by their mesh bounds centre and never write depth. This is
   adequate for glass canopies and holograms; it cannot resolve intersecting
   transparent surfaces inside one draw.
-- **RGBA8 textures only in the runtime.** A KTX2 base-colour texture is
-  rejected with an actionable message; re-cook with `--texture-format rgba8`.
-  The importer's KTX2/BC7 path remains available for a future compressed
-  sampler.
+- **KTX2 is rejected for any referenced texture slot.** The runtime uploads RGBA8
+  blobs only; a KTX2 texture in any of the five slots is rejected with an
+  actionable message to re-cook with `--texture-format rgba8`. The importer's
+  KTX2/BC7 path remains available for a future compressed sampler.
+- **Skinned draws keep factor-only materials.** The skinned path applies factors
+  and the alpha-mask cutoff only and warns about unsupported texture slots,
+  `alphaMode=blend` and `doubleSided`; see the skinned-path limits in section 5.
 - **No CSM shadows from imported meshes yet.** They receive the existing
   directional light but do not cast into the shared cascade map.
 - **Model-scene camera is bounds-derived.** The bridge-free viewer uses an
@@ -720,9 +764,9 @@ Supported today is deliberately bounded:
   per-instance clip/time, morph target, LOD selection or scene-graph update.
 - **One material per primitive, no per-instance material overrides beyond tint
   and emissive.** Runtime `--material-overrides` patches the static imported
-  scene at load time and is not applied per `modelInstances` entry. Normal/
-  metallic-roughness/occlusion/emissive textures are not sampled, and the shader
-  remains the directional-lit approximation described above.
+  scene at load time (including `normalScale`, `occlusionStrength` and
+  `doubleSided` patches) and is not applied per `modelInstances` entry. The
+  shader remains the directional-lit approximation described above.
 - **No CSM shadow casting from imported models.** Static and dynamic imported
   meshes receive the directional light but do not cast into the shared cascade
   map.
@@ -746,7 +790,9 @@ The loader validates every cross-reference it uses and rejects:
 - unknown `format`/`version`;
 - missing node parents, parent cycles, missing meshes/materials/textures;
 - missing or wrong-sized RGBA8 blobs;
-- unsupported sampler modes and non-RGBA8 base-colour textures;
+- unsupported sampler modes and non-RGBA8 textures in any of the five material
+  texture slots;
+- non-finite `emissiveStrength`, `normalScale` or `occlusionStrength` values;
 - empty scenes, zero-length meshes/indices, out-of-range indices, non-finite
   transforms/vertices/materials;
 - malformed material overrides: wrong format/version, unknown fields, empty

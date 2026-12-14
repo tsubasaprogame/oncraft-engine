@@ -30,6 +30,14 @@ fn json_fixture_loads_with_hierarchy_and_texture() {
     assert_eq!(24, loaded.summary.vertices, "one shared cube mesh");
     assert_eq!(16, loaded.summary.texture_bytes);
     assert_eq!(1, loaded.scene.textures.len());
+    // Older cooked JSON without normal_scale/occlusion_strength loads with
+    // glTF defaults; base colour is uploaded as sRGB.
+    let material = &loaded.scene.materials[0];
+    assert_eq!(1.0, material.normal_scale);
+    assert_eq!(1.0, material.occlusion_strength);
+    assert!(!material.double_sided);
+    assert_eq!(Some(0), material.base_color_texture);
+    assert!(loaded.scene.textures[0].srgb);
     assert_eq!(24, loaded.scene.meshes[0].vertices.len());
     // The child is translated by +2.4 on X, so the conservative AABB grows to
     // the right while the root cube keeps [-1, 1] on X.

@@ -211,7 +211,12 @@ fn headless_binary_reports_glb_clips_and_attachments() {
         "{stdout}"
     );
     assert!(stdout.contains("alpha=opaque"), "{stdout}");
-    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    // The fixture material is double-sided; the skinned path reports that it
+    // only applies factors and alpha-mask cutoff.
+    assert!(
+        stderr.contains("skinned material 0 'skin-mat': doubleSided not applied"),
+        "unexpected stderr: {stderr}"
+    );
 
     let bad_clip = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
         .arg("--model-scene")

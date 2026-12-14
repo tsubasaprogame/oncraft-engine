@@ -854,12 +854,13 @@ fn load_json(path: &Path, bytes: &[u8]) -> Result<LoadedModelScene, ModelSceneLo
     build_scene(path, imported, SceneSource::Json, &textures)
 }
 
-/// Base-colour texture indices referenced by any material, sorted and unique.
+/// Texture indices referenced by any material slot, sorted and unique.
 fn used_texture_indices(scene: &ImportedScene) -> Result<Vec<u32>, ModelSceneLoadError> {
     let mut used: Vec<u32> = scene
         .materials
         .iter()
-        .filter_map(|material| material.base_color_texture.map(|texture| texture.texture))
+        .flat_map(material_texture_refs)
+        .map(|reference| reference.texture)
         .collect();
     used.sort_unstable();
     used.dedup();
@@ -870,7 +871,7 @@ fn used_texture_indices(scene: &ImportedScene) -> Result<Vec<u32>, ModelSceneLoa
             .find(|texture| texture.index == *index)
             .ok_or_else(|| ModelSceneLoadError::Invalid {
                 what: "material",
-                detail: format!("base-colour texture {index} is missing from the texture list"),
+                detail: format!("texture {index} is missing from the texture list"),
             })?;
         if texture.format != TextureFormat::Rgba8 {
             return Err(ModelSceneLoadError::Unsupported(format!(
@@ -884,6 +885,45 @@ fn used_texture_indices(scene: &ImportedScene) -> Result<Vec<u32>, ModelSceneLoa
         }
     }
     Ok(used)
+}
+
+/// Every non-empty texture slot of a material in source order.
+fn material_texture_refs(
+    material: &ImportedMaterial,
+) -> impl Iterator<Item = oncraft_render_import::schema::TextureRef> + '_ {
+    [
+        material.base_color_texture,
+        material.metallic_roughness_texture,
+        material.normal_texture,
+        material.occlusion_texture,
+        material.emissive_texture,
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// Whether a referenced texture is sampled as sRGB. Base-colour and emissive
+/// maps are sRGB; normal, metallic-roughness and occlusion maps are linear.
+/// A texture used by both kinds follows the importer rule: normal wins.
+fn texture_srgb_flags(scene: &ImportedScene) -> BTreeMap<u32, bool> {
+    let mut flags: BTreeMap<u32, bool> = BTreeMap::new();
+    for material in &scene.materials {
+        for (reference, srgb) in [
+            (material.base_color_texture, true),
+            (material.emissive_texture, true),
+            (material.metallic_roughness_texture, false),
+            (material.normal_texture, false),
+            (material.occlusion_texture, false),
+        ] {
+            if let Some(reference) = reference {
+                flags
+                    .entry(reference.texture)
+                    .and_modify(|value| *value &= srgb)
+                    .or_insert(srgb);
+            }
+        }
+    }
+    flags
 }
 
 fn ensure_unique(
@@ -952,6 +992,7 @@ fn build_scene(
         scene.meshes.iter().map(|mesh| (mesh.index, mesh)).collect();
 
     // Textures first, in source-index order so the result is deterministic.
+    let srgb_flags = texture_srgb_flags(&scene);
     let mut textures = Vec::new();
     let mut texture_map: BTreeMap<u32, usize> = BTreeMap::new();
     for (index, payload) in texture_payloads {
@@ -963,7 +1004,8 @@ fn build_scene(
                 what: "texture",
                 detail: format!("texture {index} disappeared during conversion"),
             })?;
-        let texture = convert_texture(imported, payload)?;
+        let srgb = srgb_flags.get(index).copied().unwrap_or(true);
+        let texture = convert_texture(imported, payload, srgb)?;
         texture_map.insert(*index, textures.len());
         textures.push(texture);
     }
@@ -989,6 +1031,7 @@ fn build_scene(
     let mut draws = Vec::new();
     let mut draw_names = Vec::new();
     let mut skinned_draws = Vec::new();
+    let mut skinned_materials = BTreeSet::new();
     let mut node_cache: BTreeMap<u32, Mat4> = BTreeMap::new();
     let mut summary = ModelSceneSummary {
         source_nodes: scene.nodes.len() as u32,
@@ -1052,6 +1095,9 @@ fn build_scene(
             };
             if node.skin.is_some() {
                 skinned_draws.push(draws.len());
+                if let Some(index) = primitive.material {
+                    skinned_materials.insert(index);
+                }
             }
             draws.push(ModelDraw {
                 mesh: mesh_slot,
@@ -1099,6 +1145,7 @@ fn build_scene(
         .sum();
     summary.primitives = model_scene.meshes.len() as u32;
 
+    let warnings = skinned_material_warnings(&scene, &skinned_materials);
     let mut loaded = LoadedModelScene {
         scene: model_scene,
         material_names,
@@ -1113,13 +1160,74 @@ fn build_scene(
         source,
         path: path.to_path_buf(),
         base_path: path.to_path_buf(),
-        warnings: Vec::new(),
+        warnings,
     };
     // Frame the camera on what the playback path actually draws. Static
     // bind-pose copies of skinned nodes are excluded, and the skinned bind
     // pose contributes its own conservative bounds.
     loaded.recompute_bounds();
     Ok(loaded)
+}
+
+/// Material features the GPU skinning path does not implement yet. Returned
+/// names are stable, user-readable and ordered; an empty list means the skinned
+/// renderer reproduces the material.
+fn skinned_material_limitations(material: &ImportedMaterial) -> Vec<&'static str> {
+    let mut features = Vec::new();
+    if material.base_color_texture.is_some() {
+        features.push("baseColorTexture");
+    }
+    if material.metallic_roughness_texture.is_some() {
+        features.push("metallicRoughnessTexture");
+    }
+    if material.normal_texture.is_some() {
+        features.push("normalTexture");
+    }
+    if material.occlusion_texture.is_some() {
+        features.push("occlusionTexture");
+    }
+    if material.emissive_texture.is_some() {
+        features.push("emissiveTexture");
+    }
+    if material.alpha_mode == AlphaMode::Blend {
+        features.push("alphaMode=blend");
+    }
+    if material.double_sided {
+        features.push("doubleSided");
+    }
+    features
+}
+
+fn skinned_material_warnings(
+    scene: &ImportedScene,
+    skinned_materials: &BTreeSet<u32>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for index in skinned_materials {
+        let Some(material) = scene
+            .materials
+            .iter()
+            .find(|material| material.index == *index)
+        else {
+            continue;
+        };
+        let features = skinned_material_limitations(material);
+        if features.is_empty() {
+            continue;
+        }
+        let name = material
+            .name
+            .as_deref()
+            .map(|name| format!(" '{name}'"))
+            .unwrap_or_default();
+        warnings.push(format!(
+            "skinned material {index}{name}: {} not applied by the skinned path \
+             (factors and alpha-mask cutoff only); use the static model-scene path \
+             for the full material",
+            features.join(", ")
+        ));
+    }
+    warnings
 }
 
 fn union_bounds(bounds: &mut ModelSceneBounds, min: [f32; 3], max: [f32; 3]) {
@@ -1135,6 +1243,7 @@ fn union_bounds(bounds: &mut ModelSceneBounds, min: [f32; 3], max: [f32; 3]) {
 fn convert_texture(
     texture: &ImportedTexture,
     payload: &[u8],
+    srgb: bool,
 ) -> Result<ModelTexture, ModelSceneLoadError> {
     if texture.format != TextureFormat::Rgba8 {
         return Err(ModelSceneLoadError::Unsupported(format!(
@@ -1169,6 +1278,7 @@ fn convert_texture(
         wrap_t: wrap_mode(&texture.sampler.wrap_t, texture.index)?,
         mag_filter: filter_mode(&texture.sampler.mag_filter, texture.index)?,
         min_filter: filter_mode(&texture.sampler.min_filter, texture.index)?,
+        srgb,
     })
 }
 
@@ -1200,24 +1310,53 @@ fn convert_material(
     material: &ImportedMaterial,
     texture_map: &BTreeMap<u32, usize>,
 ) -> Result<ModelMaterial, ModelSceneLoadError> {
-    let base_color_texture = match material.base_color_texture {
-        Some(reference) => Some(*texture_map.get(&reference.texture).ok_or_else(|| {
-            ModelSceneLoadError::Invalid {
-                what: "material",
-                detail: format!(
-                    "material {} references base-colour texture {} without a loaded blob",
-                    material.index, reference.texture
-                ),
-            }
-        })?),
-        None => None,
+    let texture_slot = |reference: Option<oncraft_render_import::schema::TextureRef>,
+                        what: &str|
+     -> Result<Option<usize>, ModelSceneLoadError> {
+        match reference {
+            Some(reference) => texture_map
+                .get(&reference.texture)
+                .copied()
+                .map(Some)
+                .ok_or_else(|| ModelSceneLoadError::Invalid {
+                    what: "material",
+                    detail: format!(
+                        "material {} references {what} texture {} without a loaded blob",
+                        material.index, reference.texture
+                    ),
+                }),
+            None => Ok(None),
+        }
     };
+    let base_color_texture = texture_slot(material.base_color_texture, "base-colour")?;
+    let metallic_roughness_texture =
+        texture_slot(material.metallic_roughness_texture, "metallic-roughness")?;
+    let normal_texture = texture_slot(material.normal_texture, "normal")?;
+    let occlusion_texture = texture_slot(material.occlusion_texture, "occlusion")?;
+    let emissive_texture = texture_slot(material.emissive_texture, "emissive")?;
     let emissive_strength = material.emissive_strength.unwrap_or(1.0);
     if !emissive_strength.is_finite() {
         return Err(ModelSceneLoadError::Invalid {
             what: "material",
             detail: format!(
                 "material {} has a non-finite emissive strength",
+                material.index
+            ),
+        });
+    }
+    let normal_scale = material.normal_scale.unwrap_or(1.0);
+    if !normal_scale.is_finite() {
+        return Err(ModelSceneLoadError::Invalid {
+            what: "material",
+            detail: format!("material {} has a non-finite normal scale", material.index),
+        });
+    }
+    let occlusion_strength = material.occlusion_strength.unwrap_or(1.0);
+    if !occlusion_strength.is_finite() {
+        return Err(ModelSceneLoadError::Invalid {
+            what: "material",
+            detail: format!(
+                "material {} has a non-finite occlusion strength",
                 material.index
             ),
         });
@@ -1242,8 +1381,15 @@ fn convert_material(
             material.emissive_factor[2].max(0.0) * emissive_strength,
         ],
         base_color_texture,
+        metallic_roughness_texture,
+        normal_texture,
+        normal_scale,
+        occlusion_texture,
+        occlusion_strength: occlusion_strength.clamp(0.0, 1.0),
+        emissive_texture,
         alpha_cutoff,
         alpha_mode,
+        double_sided: material.double_sided,
     })
 }
 
@@ -1501,7 +1647,7 @@ mod tests {
         ImportedAnimationChannel, ImportedAnimationSampler, ImportedBounds, ImportedCamera,
         ImportedGeometry, ImportedLight, ImportedMesh, ImportedPrimitive, ImportedSkin,
         ImportedSource, ImportedTexture, Interpolation, PrimitiveMode, SourceContainer,
-        TextureFormat,
+        TextureFormat, TextureRef,
     };
 
     fn source() -> ImportedSource {
@@ -1561,7 +1707,9 @@ mod tests {
             }),
             metallic_roughness_texture: None,
             normal_texture: None,
+            normal_scale: None,
             occlusion_texture: None,
+            occlusion_strength: None,
             emissive_texture: None,
         };
         // `ImportedTexture::raw` is crate-private, so the fixture constructs
@@ -1733,6 +1881,17 @@ mod tests {
         assert_eq!(1, loaded.summary.animation_clips);
         assert_eq!(1, animation.clips().len());
         assert_eq!("slide", animation.clips()[0].name);
+        assert_eq!(1, loaded.warnings.len());
+        assert!(
+            loaded.warnings[0].contains("skinned material 0 'red'"),
+            "{}",
+            loaded.warnings[0]
+        );
+        assert!(
+            loaded.warnings[0].contains("baseColorTexture, doubleSided"),
+            "{}",
+            loaded.warnings[0]
+        );
 
         let frame = animation.frame(Some(0), 0.5, true);
         assert_eq!(1, frame.draws.len());
@@ -1782,6 +1941,150 @@ mod tests {
         scene.textures[0].format = TextureFormat::Ktx2;
         let error = used_texture_indices(&scene).expect_err("ktx2 must be rejected");
         assert!(error.to_string().contains("rgba8"), "{error}");
+    }
+
+    fn texture_with_index(index: u32) -> ImportedTexture {
+        serde_json::from_value(serde_json::json!({
+            "index": index,
+            "name": null,
+            "source_image": index,
+            "source_mime": "image/png",
+            "format": "rgba8",
+            "width": 2,
+            "height": 2,
+            "byte_length": 16,
+            "sha256": "",
+            "blob": format!("textures/{index}.rgba8"),
+            "sampler": {
+                "mag_filter": "linear",
+                "min_filter": "linear_mipmap_linear",
+                "wrap_s": "repeat",
+                "wrap_t": "clamp_to_edge"
+            }
+        }))
+        .expect("texture fixture JSON")
+    }
+
+    #[test]
+    fn converts_all_material_texture_slots_and_strengths() {
+        let mut scene = tiny_scene();
+        scene.textures = (0u32..5).map(texture_with_index).collect();
+        let material = &mut scene.materials[0];
+        material.base_color_texture = Some(oncraft_render_import::schema::TextureRef {
+            texture: 0,
+            tex_coord: 0,
+        });
+        material.normal_texture = Some(oncraft_render_import::schema::TextureRef {
+            texture: 1,
+            tex_coord: 0,
+        });
+        material.metallic_roughness_texture = Some(oncraft_render_import::schema::TextureRef {
+            texture: 2,
+            tex_coord: 0,
+        });
+        material.occlusion_texture = Some(oncraft_render_import::schema::TextureRef {
+            texture: 3,
+            tex_coord: 0,
+        });
+        material.emissive_texture = Some(oncraft_render_import::schema::TextureRef {
+            texture: 4,
+            tex_coord: 0,
+        });
+        material.normal_scale = Some(0.5);
+        material.occlusion_strength = Some(0.25);
+        material.double_sided = true;
+        material.emissive_strength = Some(2.0);
+        let payloads: BTreeMap<u32, Vec<u8>> =
+            (0u32..5).map(|index| (index, texture_payload())).collect();
+        let loaded = build_scene(
+            Path::new("materials.json"),
+            scene,
+            SceneSource::Json,
+            &payloads,
+        )
+        .expect("material scene builds");
+        assert_eq!(5, loaded.scene.textures.len());
+        let srgb: Vec<bool> = loaded
+            .scene
+            .textures
+            .iter()
+            .map(|texture| texture.srgb)
+            .collect();
+        // Base colour and emissive are sRGB; normal, metallic-roughness and
+        // occlusion are linear.
+        assert_eq!(vec![true, false, false, false, true], srgb);
+        let material = &loaded.scene.materials[0];
+        assert_eq!(Some(0), material.base_color_texture);
+        assert_eq!(Some(2), material.metallic_roughness_texture);
+        assert_eq!(Some(1), material.normal_texture);
+        assert_eq!(Some(3), material.occlusion_texture);
+        assert_eq!(Some(4), material.emissive_texture);
+        assert_eq!(0.5, material.normal_scale);
+        assert_eq!(0.25, material.occlusion_strength);
+        assert!(material.double_sided);
+        assert!((material.emissive[0] - 0.2).abs() < 1e-6);
+        assert!((material.emissive[1] - 0.4).abs() < 1e-6);
+        assert!((material.emissive[2] - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn texture_shared_between_srgb_and_linear_slots_is_uploaded_linear() {
+        let mut scene = tiny_scene();
+        scene.materials[0].normal_texture = Some(TextureRef {
+            texture: 0,
+            tex_coord: 0,
+        });
+        let mut payloads = BTreeMap::new();
+        payloads.insert(0u32, texture_payload());
+        let loaded = build_scene(
+            Path::new("shared-texture.json"),
+            scene,
+            SceneSource::Json,
+            &payloads,
+        )
+        .expect("shared texture scene builds");
+        assert!(!loaded.scene.textures[0].srgb);
+    }
+
+    #[test]
+    fn material_texture_without_blob_and_non_finite_strengths_are_rejected() {
+        let mut scene = tiny_scene();
+        scene.textures.push(texture_with_index(1));
+        scene.materials[0].normal_texture = Some(TextureRef {
+            texture: 1,
+            tex_coord: 0,
+        });
+        let mut payloads = BTreeMap::new();
+        payloads.insert(0u32, texture_payload());
+        let error = build_scene(
+            Path::new("missing-blob.json"),
+            scene,
+            SceneSource::Json,
+            &payloads,
+        )
+        .expect_err("texture without a blob must fail");
+        assert!(
+            error.to_string().contains("without a loaded blob"),
+            "{error}"
+        );
+
+        let mut scene = tiny_scene();
+        scene.materials[0].base_color_texture = None;
+        scene.materials[0].normal_scale = Some(f32::NAN);
+        let error = convert_material(&scene.materials[0], &BTreeMap::new())
+            .expect_err("non-finite normal scale must fail");
+        assert!(
+            error.to_string().contains("non-finite normal scale"),
+            "{error}"
+        );
+        scene.materials[0].normal_scale = None;
+        scene.materials[0].occlusion_strength = Some(f32::INFINITY);
+        let error = convert_material(&scene.materials[0], &BTreeMap::new())
+            .expect_err("non-finite occlusion strength must fail");
+        assert!(
+            error.to_string().contains("non-finite occlusion strength"),
+            "{error}"
+        );
     }
 
     #[test]

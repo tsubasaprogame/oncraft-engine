@@ -11,6 +11,14 @@
 > `WgpuRenderer::pbr_gpu_culling_stats`). Раздел «Ограничения baseline» ниже
 > описывает исходный срез и не перечисляет эти более поздние возможности.
 
+> 14.12.2026: материалы импортированных model-scene сцен расширили baseline
+> (см. [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md)): все пять PBR-слотов
+> текстур glTF, normal mapping на производных (`dpdx`/`dpdy`) без vertex
+> tangents, normal scale, occlusion strength, двусторонний рендеринг и alpha
+> blend. Процедурный PBR baseline-пайплайн не изменился; skinned-путь
+> импортированных сцен по-прежнему использует только факторы плюс alpha-mask
+> cutoff и предупреждает о неподдерживаемых возможностях.
+
 - `wgpu-renderer/src/pbr.rs`:
   - `Material` — линейный baseColor RGBA, metallic, roughness, emissive;
     безопасные defaults. `Material::from_srgb` декодирует sRGB один раз на

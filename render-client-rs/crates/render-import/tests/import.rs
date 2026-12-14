@@ -56,6 +56,54 @@ fn imports_minimal_triangle_glb() {
 }
 
 #[test]
+fn material_texture_strengths_round_trip_and_defaults_are_omitted() {
+    let scene = import(
+        &support::full_glb_with_material(serde_json::json!({
+            "normalTexture": { "index": 0, "scale": 0.5 },
+            "occlusionTexture": { "index": 0, "strength": 0.25 }
+        })),
+        &options(),
+    );
+    let material = &scene.materials[0];
+    assert_eq!(
+        material.normal_texture,
+        Some(TextureRef {
+            texture: 0,
+            tex_coord: 0
+        })
+    );
+    assert_eq!(material.normal_scale, Some(0.5));
+    assert_eq!(
+        material.occlusion_texture,
+        Some(TextureRef {
+            texture: 0,
+            tex_coord: 0
+        })
+    );
+    assert_eq!(material.occlusion_strength, Some(0.25));
+    let value: serde_json::Value =
+        serde_json::from_slice(&pretty(&scene)).expect("cooked scene JSON");
+    assert_eq!(value["materials"][0]["normal_scale"], 0.5);
+    assert_eq!(value["materials"][0]["occlusion_strength"], 0.25);
+
+    // glTF defaults of 1.0 are omitted so older cooked JSON stays byte-compatible.
+    let default_scene = import(
+        &support::full_glb_with_material(serde_json::json!({
+            "normalTexture": { "index": 0 },
+            "occlusionTexture": { "index": 0 }
+        })),
+        &options(),
+    );
+    let material = &default_scene.materials[0];
+    assert_eq!(material.normal_scale, None);
+    assert_eq!(material.occlusion_strength, None);
+    let value: serde_json::Value =
+        serde_json::from_slice(&pretty(&default_scene)).expect("cooked scene JSON");
+    assert!(value["materials"][0].get("normal_scale").is_none());
+    assert!(value["materials"][0].get("occlusion_strength").is_none());
+}
+
+#[test]
 fn imports_material_texture_skin_animation_camera_and_light() {
     let scene = import(&support::full_glb(), &options());
     assert_eq!(scene.stats.node_count, 3);

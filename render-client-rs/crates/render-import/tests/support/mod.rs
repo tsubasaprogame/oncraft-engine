@@ -238,6 +238,11 @@ pub fn webp_2x2() -> Vec<u8> {
 
 /// Triangle with material, PNG texture, skin, animation, camera and light.
 pub fn full_glb() -> Vec<u8> {
+    full_glb_with_material(json!({}))
+}
+
+/// `full_glb` with extra top-level fields merged into material 0.
+pub fn full_glb_with_material(extra: serde_json::Value) -> Vec<u8> {
     let mut builder = Builder::new();
     let positions = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
     let normals = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
@@ -297,7 +302,7 @@ pub fn full_glb() -> Vec<u8> {
     );
     let translation = builder.accessor(translation_view, 5126, 2, "VEC3", None, None);
 
-    let root = json!({
+    let mut root = json!({
         "asset": {
             "version": "2.0",
             "generator": "oncraft-fixture",
@@ -402,6 +407,11 @@ pub fn full_glb() -> Vec<u8> {
             }
         }
     });
+    if let Some(extra) = extra.as_object() {
+        for (key, value) in extra {
+            root["materials"][0][key] = value.clone();
+        }
+    }
     let json = serde_json::to_string(&root).expect("fixture JSON");
     glb(&json, &builder.bin)
 }

@@ -35,7 +35,7 @@ contains no `unsafe` blocks.
 | `TEXCOORD_0..3` | Preserved; sets must be contiguous from 0 |
 | `COLOR_0..1` | Preserved as RGBA f32 |
 | `JOINTS_0` / `WEIGHTS_0` | Preserved as `[u16; 4]` / `[f32; 4]` |
-| Materials | Base color, metallic/roughness, emissive, alpha mode/cutoff, double-sided, `KHR_materials_transmission` → alpha blend approximation |
+| Materials | Base color, metallic/roughness, emissive, alpha mode/cutoff, double-sided, `normalTexture.scale` → `normal_scale`, `occlusionTexture.strength` → `occlusion_strength`, `KHR_materials_transmission` → alpha blend approximation |
 | PBR texture slots | Base color, metallic/roughness, normal, occlusion, emissive |
 | Samplers | Mag/min filter and wrap modes |
 | Skins | Joint node indices, skeleton root, inverse bind matrices |
@@ -194,7 +194,12 @@ nodes, meshes, materials, textures, skins, animations, cameras, lights, stats
   always describe a triangle list.
 - `lods`: `level` (1..N), requested `ratio`, relative simplifier error, and a
   complete `geometry` snapshot with the same attribute sets as the base.
-- `materials`: factors, alpha mode/cutoff, double-sided, and texture refs.
+- `materials`: factors, alpha mode/cutoff, double-sided, texture refs, and the
+  optional `normal_scale` (glTF `normalTexture.scale`) and `occlusion_strength`
+  (glTF `occlusionTexture.strength`) fields. Both are snake_case and are emitted
+  only when they differ from the glTF default `1.0`; on load they default to
+  `1.0`, so older cooked JSON stays compatible. Values must be finite —
+  non-finite scales/strengths fail the import.
 - `textures`: source image index, MIME, `format` (`rgba8` or `ktx2`), width,
   height, byte length, SHA-256, relative blob path, optional `encoding`
   metadata (encoder/version/basis format/output format/VkFormat/mips/colour
@@ -333,18 +338,19 @@ render-client-rs\target\release\oncraft-native.exe --window --model-scene hero.g
   --model-clip wave --no-audio
 ```
 
-The runtime resolves the node TRS hierarchy, uploads base geometry and RGBA8
-base-colour textures once, and reuses the main camera/depth pass. glTF skins and
-clips become GPU `SkinnedFrame` draws; `--model-clip` selects a startup clip,
-`[`/`]` switch at runtime, and `--attach <bone>=<file>` places a model on a
-posed bone. The committed demo pair is
+The runtime resolves the node TRS hierarchy, uploads base geometry and all
+referenced RGBA8 PBR texture slots once, and reuses the main camera/depth pass.
+glTF skins and clips become GPU `SkinnedFrame` draws; `--model-clip` selects a
+startup clip, `[`/`]` switch at runtime, and `--attach <bone>=<file>` places a
+model on a posed bone. The committed demo pair is
 `fixtures/model-scene/skinned-hero.glb` (raw GLB) and `skinned-hero.json`
 (cooked); both load into the same runtime scene. Morph targets, LOD switching,
-normal/metallic textures, the full material graph and per-instance clip time are
-not implemented yet; see [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md) for the
-exact supported subset, errors and limits. KTX2 textures are currently outside
-that runtime subset; cook with `--texture-format rgba8` when a scene is meant for
-the native model-scene flag.
+the full glTF material graph (clearcoat, sheen, transmission/refraction,
+anisotropy) and per-instance clip time are not implemented yet; see
+[MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md) for the exact supported subset,
+errors and limits. KTX2 textures are currently outside that runtime subset; cook
+with `--texture-format rgba8` when a scene is meant for the native model-scene
+flag.
 
 ## 11. Limitations and next steps
 

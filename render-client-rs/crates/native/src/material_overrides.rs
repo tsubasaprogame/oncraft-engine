@@ -1,8 +1,9 @@
 //! Versioned runtime material overrides for an imported model scene.
 //!
 //! Cooking a GLB is expensive and often owned by another machine. This module
-//! lets a run tweak material factors, alpha mode and alpha cutoff without
-//! touching the source asset. Overrides match either a source material
+//! lets a run tweak material factors, alpha mode, alpha cutoff, texture
+//! strengths and sidedness without touching the source asset. Overrides match
+//! either a source material
 //! (`index` or exact `name`) or every draw of a source node (`objects[].name`);
 //! node overrides clone the material so one object can differ from its
 //! siblings.
@@ -77,6 +78,16 @@ pub struct MaterialPatch {
     pub alpha_mode: Option<AlphaMode>,
     #[serde(default)]
     pub alpha_cutoff: Option<f32>,
+    /// glTF `normalTexture.scale`; applied when the material samples a normal
+    /// map.
+    #[serde(default)]
+    pub normal_scale: Option<f32>,
+    /// Ambient-occlusion strength in `0..=1`.
+    #[serde(default)]
+    pub occlusion_strength: Option<f32>,
+    /// Render both faces of the material.
+    #[serde(default)]
+    pub double_sided: Option<bool>,
 }
 
 impl MaterialPatch {
@@ -87,6 +98,9 @@ impl MaterialPatch {
             && self.emissive.is_none()
             && self.alpha_mode.is_none()
             && self.alpha_cutoff.is_none()
+            && self.normal_scale.is_none()
+            && self.occlusion_strength.is_none()
+            && self.double_sided.is_none()
     }
 
     fn validate(&self, context: &str) -> Result<(), MaterialOverrideError> {
@@ -113,6 +127,8 @@ impl MaterialPatch {
             ("metallic", self.metallic),
             ("roughness", self.roughness),
             ("alphaCutoff", self.alpha_cutoff),
+            ("normalScale", self.normal_scale),
+            ("occlusionStrength", self.occlusion_strength),
         ] {
             if let Some(value) = value {
                 if !value.is_finite() {
@@ -163,6 +179,15 @@ impl MaterialPatch {
         }
         if let Some(cutoff) = self.alpha_cutoff {
             material.alpha_cutoff = cutoff.clamp(0.0, 1.0);
+        }
+        if let Some(scale) = self.normal_scale {
+            material.normal_scale = scale;
+        }
+        if let Some(strength) = self.occlusion_strength {
+            material.occlusion_strength = strength.clamp(0.0, 1.0);
+        }
+        if let Some(double_sided) = self.double_sided {
+            material.double_sided = double_sided;
         }
     }
 }
@@ -510,6 +535,42 @@ mod tests {
         assert_eq!(0.2, loaded.scene.materials[0].roughness);
         assert_eq!(ModelAlphaMode::Blend, loaded.scene.materials[1].alpha_mode);
         assert_eq!([0.3, 0.6, 1.0, 0.25], loaded.scene.materials[1].base_color);
+    }
+
+    #[test]
+    fn applies_extended_texture_strength_and_sidedness_patches() {
+        let mut loaded = loaded_scene();
+        let overrides = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [
+                {
+                  "index": 0,
+                  "patch": {
+                    "normalScale": 0.25,
+                    "occlusionStrength": 2.5,
+                    "doubleSided": true
+                  }
+                }
+              ]
+            }"#,
+        );
+        overrides.apply(&mut loaded).expect("applies");
+        let material = loaded.scene.materials[0];
+        assert_eq!(0.25, material.normal_scale);
+        assert_eq!(1.0, material.occlusion_strength);
+        assert!(material.double_sided);
+        let bad = MaterialPatch {
+            normal_scale: Some(f32::INFINITY),
+            ..MaterialPatch::default()
+        };
+        assert!(bad.validate("test").is_err());
+        let bad = MaterialPatch {
+            occlusion_strength: Some(f32::NAN),
+            ..MaterialPatch::default()
+        };
+        assert!(bad.validate("test").is_err());
     }
 
     #[test]

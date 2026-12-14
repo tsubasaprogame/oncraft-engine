@@ -56,6 +56,7 @@ fn scene_with_texture() -> ModelScene {
             wrap_t: ModelWrap::Repeat,
             mag_filter: ModelFilter::Linear,
             min_filter: ModelFilter::Linear,
+            srgb: true,
         }],
         draws: vec![
             ModelDraw {

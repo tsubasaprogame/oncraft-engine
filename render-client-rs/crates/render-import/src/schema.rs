@@ -139,7 +139,14 @@ pub struct ImportedMaterial {
     pub base_color_texture: Option<TextureRef>,
     pub metallic_roughness_texture: Option<TextureRef>,
     pub normal_texture: Option<TextureRef>,
+    /// glTF `normalTexture.scale`; omitted when absent or `1.0` so default
+    /// cooked JSON stays byte-compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_scale: Option<f32>,
     pub occlusion_texture: Option<TextureRef>,
+    /// glTF `occlusionTexture.strength`; omitted when absent or `1.0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occlusion_strength: Option<f32>,
     pub emissive_texture: Option<TextureRef>,
 }
 

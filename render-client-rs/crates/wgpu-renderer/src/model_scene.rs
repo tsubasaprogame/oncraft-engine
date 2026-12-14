@@ -7,10 +7,11 @@
 //! wgpu once. Nothing is uploaded per frame; `prepare` only refreshes the frame
 //! uniform.
 //!
-//! The dedicated pipeline is deliberately narrow:
+//! The dedicated pipeline covers the core glTF metallic-roughness material:
 //!
-//! * one directional light, metallic/roughness factors and optional base-colour
-//!   texture — a simple PBR-ish path, not the full glTF material graph;
+//! * one directional light, base-colour / metallic-roughness / normal /
+//!   occlusion / emissive textures, normal scale, occlusion strength,
+//!   double-sided rendering and opaque / mask / blend alpha modes;
 //! * camera and depth come from the main renderer (`view_proj` and the shared
 //!   depth attachment), so imported meshes depth-test against ships and
 //!   terrain;
@@ -94,6 +95,10 @@ pub struct ModelTexture {
     pub wrap_t: ModelWrap,
     pub mag_filter: ModelFilter,
     pub min_filter: ModelFilter,
+    /// `true` uploads as `Rgba8UnormSrgb` and decodes on sample (base colour,
+    /// emissive); `false` keeps raw linear values (normal, metallic-roughness,
+    /// occlusion).
+    pub srgb: bool,
 }
 
 /// How imported geometry treats the base-colour alpha channel.
@@ -126,10 +131,24 @@ pub struct ModelMaterial {
     pub emissive: [f32; 3],
     /// Index into [`ModelScene::textures`]; `None` uses the white fallback.
     pub base_color_texture: Option<usize>,
+    /// glTF metallic-roughness texture: `G` roughness, `B` metallic.
+    pub metallic_roughness_texture: Option<usize>,
+    /// Tangent-space normal map; sampled with a derivative cotangent frame.
+    pub normal_texture: Option<usize>,
+    /// Multiplier for the normal map `X`/`Y` components (glTF default `1.0`).
+    pub normal_scale: f32,
+    /// Ambient-occlusion texture (`R` channel).
+    pub occlusion_texture: Option<usize>,
+    /// How strongly occlusion darkens ambient light (`0..=1`, default `1.0`).
+    pub occlusion_strength: f32,
+    /// Emissive texture, multiplied by `emissive`.
+    pub emissive_texture: Option<usize>,
     /// Mask cutoff in `0..=1`. Only consulted when `alpha_mode` is
     /// [`ModelAlphaMode::Mask`].
     pub alpha_cutoff: f32,
     pub alpha_mode: ModelAlphaMode,
+    /// Render back faces and flip their shading normal.
+    pub double_sided: bool,
 }
 
 impl Default for ModelMaterial {
@@ -140,8 +159,15 @@ impl Default for ModelMaterial {
             roughness: 0.55,
             emissive: [0.0; 3],
             base_color_texture: None,
+            metallic_roughness_texture: None,
+            normal_texture: None,
+            normal_scale: 1.0,
+            occlusion_texture: None,
+            occlusion_strength: 1.0,
+            emissive_texture: None,
             alpha_cutoff: 0.0,
             alpha_mode: ModelAlphaMode::Opaque,
+            double_sided: false,
         }
     }
 }
@@ -376,11 +402,20 @@ impl ModelScene {
             }
         }
         for (index, material) in self.materials.iter().enumerate() {
-            if let Some(texture) = material.base_color_texture {
-                if texture >= self.textures.len() {
+            for slot in [
+                material.base_color_texture,
+                material.metallic_roughness_texture,
+                material.normal_texture,
+                material.occlusion_texture,
+                material.emissive_texture,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if slot >= self.textures.len() {
                     return Err(ModelSceneError::InvalidMaterialTexture {
                         material: index,
-                        texture,
+                        texture: slot,
                         textures: self.textures.len(),
                     });
                 }
@@ -390,6 +425,8 @@ impl ModelScene {
                 || !material.metallic.is_finite()
                 || !material.roughness.is_finite()
                 || !material.alpha_cutoff.is_finite()
+                || !material.normal_scale.is_finite()
+                || !material.occlusion_strength.is_finite()
             {
                 return Err(ModelSceneError::NonFiniteMaterial(index));
             }
@@ -592,10 +629,16 @@ struct ModelInstance {
     model: [[f32; 4]; 4],
     normal: [[f32; 4]; 3],
     base_color: [f32; 4],
-    /// Linear RGB emissive, `w` is `1.0` when the material samples a texture.
+    /// Linear RGB emissive, `w` is `1.0` when an emissive texture is sampled.
     emissive_flags: [f32; 4],
     /// `x` metallic, `y` roughness, `z` alpha cutoff, `w` `1.0` for blend.
     params: [f32; 4],
+    /// Texture presence flags: `x` base, `y` normal, `z` metallic-roughness,
+    /// `w` occlusion.
+    texture_flags: [f32; 4],
+    /// `x` normal scale, `y` occlusion strength, `z` double-sided flag,
+    /// `w` reserved.
+    material_params: [f32; 4],
 }
 
 const MODEL_INSTANCE_BYTES: usize = std::mem::size_of::<ModelInstance>();
@@ -652,7 +695,7 @@ impl ModelInstance {
                 material.emissive[0].max(0.0) + emissive[0].max(0.0),
                 material.emissive[1].max(0.0) + emissive[1].max(0.0),
                 material.emissive[2].max(0.0) + emissive[2].max(0.0),
-                if material.base_color_texture.is_some() {
+                if material.emissive_texture.is_some() {
                     1.0
                 } else {
                     0.0
@@ -673,6 +716,18 @@ impl ModelInstance {
                 } else {
                     0.0
                 },
+            ],
+            texture_flags: [
+                flag(material.base_color_texture.is_some()),
+                flag(material.normal_texture.is_some()),
+                flag(material.metallic_roughness_texture.is_some()),
+                flag(material.occlusion_texture.is_some()),
+            ],
+            material_params: [
+                material.normal_scale,
+                material.occlusion_strength.clamp(0.0, 1.0),
+                flag(material.double_sided),
+                0.0,
             ],
         }
     }
@@ -741,7 +796,15 @@ const MODEL_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     },
 ];
 
-const MODEL_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
+fn flag(value: bool) -> f32 {
+    if value {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+const MODEL_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 12] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 0,
@@ -792,6 +855,16 @@ const MODEL_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
         offset: 144,
         shader_location: 13,
     },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 160,
+        shader_location: 14,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 176,
+        shader_location: 15,
+    },
 ];
 
 fn model_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -817,8 +890,9 @@ struct GpuModelMesh {
 }
 
 struct GpuModelTexture {
-    bind_group: wgpu::BindGroup,
-    /// Kept alive with the bind group.
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    /// Kept alive while the view is referenced by a material bind group.
     _texture: wgpu::Texture,
 }
 
@@ -834,13 +908,18 @@ struct GpuModelDraw {
 }
 
 struct FallbackTexture {
-    bind_group: wgpu::BindGroup,
-    _texture: wgpu::Texture,
-    _view: wgpu::TextureView,
+    _white_srgb: wgpu::Texture,
+    white_srgb_view: wgpu::TextureView,
+    _white_linear: wgpu::Texture,
+    white_linear_view: wgpu::TextureView,
+    _normal: wgpu::Texture,
+    normal_view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
 }
 
 struct RegisteredModelDraw {
     mesh: u32,
+    /// Index into the model's `material_bind_groups`.
     bind_group: u32,
     model: Mat4,
     material: ModelMaterial,
@@ -852,7 +931,8 @@ struct RegisteredModelDraw {
 /// One named model uploaded once and reused by every dynamic instance.
 struct RegisteredModel {
     meshes: Vec<GpuModelMesh>,
-    textures: Vec<GpuModelTexture>,
+    _textures: Vec<GpuModelTexture>,
+    material_bind_groups: Vec<wgpu::BindGroup>,
     draws: Vec<RegisteredModelDraw>,
 }
 
@@ -879,6 +959,7 @@ pub(crate) struct ModelSceneRenderer {
     fallback: FallbackTexture,
     meshes: Vec<GpuModelMesh>,
     textures: Vec<GpuModelTexture>,
+    material_bind_groups: Vec<wgpu::BindGroup>,
     draws: Vec<GpuModelDraw>,
     /// Static blend draws ordered far-to-near for the current camera.
     blend_order: Vec<u32>,
@@ -944,24 +1025,7 @@ impl ModelSceneRenderer {
         });
         let texture_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("oncraft-model-texture-bgl"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+            entries: &model_texture_bgl_entries(),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-model-layout"),
@@ -1004,28 +1068,7 @@ impl ModelSceneRenderer {
             "oncraft-model-hdr-blend-pipeline",
             true,
         );
-        let (fallback_texture, fallback_view) = create_fallback_texture(device, queue);
-        let fallback_sampler = create_sampler(
-            device,
-            ModelWrap::Repeat,
-            ModelWrap::Repeat,
-            ModelFilter::Linear,
-            ModelFilter::Linear,
-        );
-        let fallback_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("oncraft-model-fallback-bg"),
-            layout: &texture_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&fallback_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&fallback_sampler),
-                },
-            ],
-        });
+        let fallback = create_fallback_textures(device, queue);
         let instances = create_instance_buffer(device, 1);
         let dynamic_instances = create_instance_buffer(device, 1);
         Self {
@@ -1036,13 +1079,10 @@ impl ModelSceneRenderer {
             frame_uniform,
             frame_bind_group,
             texture_bgl,
-            fallback: FallbackTexture {
-                bind_group: fallback_bind_group,
-                _texture: fallback_texture,
-                _view: fallback_view,
-            },
+            fallback,
             meshes: Vec::new(),
             textures: Vec::new(),
+            material_bind_groups: Vec::new(),
             draws: Vec::new(),
             blend_order: Vec::new(),
             instances,
@@ -1086,6 +1126,7 @@ impl ModelSceneRenderer {
     pub(crate) fn clear(&mut self) {
         self.meshes.clear();
         self.textures.clear();
+        self.material_bind_groups.clear();
         self.draws.clear();
         self.blend_order.clear();
         self.instance_data.clear();
@@ -1195,6 +1236,19 @@ impl ModelSceneRenderer {
         for texture in &scene.textures {
             textures.push(self.upload_texture(device, queue, texture)?);
         }
+        let material_bind_groups: Vec<wgpu::BindGroup> = scene
+            .materials
+            .iter()
+            .map(|material| {
+                create_material_bind_group(
+                    device,
+                    &self.texture_bgl,
+                    material,
+                    &textures,
+                    &self.fallback,
+                )
+            })
+            .collect();
         let mut meshes = Vec::with_capacity(scene.meshes.len());
         for mesh in &scene.meshes {
             meshes.push(upload_mesh(device, queue, mesh)?);
@@ -1206,10 +1260,8 @@ impl ModelSceneRenderer {
             draws.push(RegisteredModelDraw {
                 mesh: u32::try_from(draw.mesh)
                     .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
-                bind_group: match material.base_color_texture {
-                    Some(texture) => (texture + 1) as u32,
-                    None => 0,
-                },
+                bind_group: u32::try_from(draw.material)
+                    .map_err(|_| ModelSceneError::ArithmeticOverflow("material index"))?,
                 model: draw.model,
                 material,
                 triangles: scene.meshes[draw.mesh].triangle_count(),
@@ -1224,7 +1276,8 @@ impl ModelSceneRenderer {
             id.to_string(),
             RegisteredModel {
                 meshes,
-                textures,
+                _textures: textures,
+                material_bind_groups,
                 draws,
             },
         );
@@ -1406,11 +1459,25 @@ impl ModelSceneRenderer {
         )?;
 
         // Textures first: material bind groups reference them.
-        self.textures.reserve_exact(scene.textures.len().max(1));
+        let mut textures = Vec::with_capacity(scene.textures.len());
         for texture in &scene.textures {
-            self.textures
-                .push(self.upload_texture(device, queue, texture)?);
+            textures.push(self.upload_texture(device, queue, texture)?);
         }
+        let material_bind_groups: Vec<wgpu::BindGroup> = scene
+            .materials
+            .iter()
+            .map(|material| {
+                create_material_bind_group(
+                    device,
+                    &self.texture_bgl,
+                    material,
+                    &textures,
+                    &self.fallback,
+                )
+            })
+            .collect();
+        self.textures = textures;
+        self.material_bind_groups = material_bind_groups;
 
         for mesh in &scene.meshes {
             self.meshes.push(upload_mesh(device, queue, mesh)?);
@@ -1424,10 +1491,8 @@ impl ModelSceneRenderer {
         let mut draws = Vec::with_capacity(scene.draws.len());
         for (index, draw) in scene.draws.iter().enumerate() {
             let material = &scene.materials[draw.material];
-            let bind_group = match material.base_color_texture {
-                Some(texture) => (texture + 1) as u32,
-                None => 0,
-            };
+            let bind_group = u32::try_from(draw.material)
+                .map_err(|_| ModelSceneError::ArithmeticOverflow("material index"))?;
             let (min, max) = scene.meshes[draw.mesh].bounds();
             let local_center = Vec3::new(
                 (min[0] + max[0]) * 0.5,
@@ -1487,7 +1552,11 @@ impl ModelSceneRenderer {
             mip_level_count: mip_levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format: if texture.srgb {
+                wgpu::TextureFormat::Rgba8UnormSrgb
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            },
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -1520,22 +1589,9 @@ impl ModelSceneRenderer {
             texture.mag_filter,
             texture.min_filter,
         );
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("oncraft-model-texture-bg"),
-            layout: &self.texture_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
         Ok(GpuModelTexture {
-            bind_group,
+            view,
+            sampler,
             _texture: gpu_texture,
         })
     }
@@ -1654,10 +1710,8 @@ impl ModelSceneRenderer {
 
     fn encode_static_draw(&self, pass: &mut wgpu::RenderPass<'_>, draw: &GpuModelDraw) {
         let mesh = &self.meshes[draw.mesh as usize];
-        let bind_group = if draw.bind_group == 0 {
-            &self.fallback.bind_group
-        } else {
-            &self.textures[(draw.bind_group - 1) as usize].bind_group
+        let Some(bind_group) = self.material_bind_groups.get(draw.bind_group as usize) else {
+            return;
         };
         pass.set_bind_group(1, bind_group, &[]);
         let instance_start = draw.instance;
@@ -1675,10 +1729,8 @@ impl ModelSceneRenderer {
             return;
         };
         let mesh = &asset.meshes[draw.mesh as usize];
-        let bind_group = if draw.bind_group == 0 {
-            &self.fallback.bind_group
-        } else {
-            &asset.textures[(draw.bind_group - 1) as usize].bind_group
+        let Some(bind_group) = asset.material_bind_groups.get(draw.bind_group as usize) else {
+            return;
         };
         if draw.instance_end > self.dynamic_instance_count {
             return;
@@ -1765,12 +1817,171 @@ fn create_sampler(
     })
 }
 
-fn create_fallback_texture(
+/// Layout for the five glTF material texture slots, each paired with its own
+/// sampler: bindings `2n` = texture, `2n + 1` = sampler for base colour,
+/// normal, metallic-roughness, occlusion and emissive respectively.
+fn model_texture_bgl_entries() -> [wgpu::BindGroupLayoutEntry; 10] {
+    let texture = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let sampler = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
+    [
+        texture(0),
+        sampler(1),
+        texture(2),
+        sampler(3),
+        texture(4),
+        sampler(5),
+        texture(6),
+        sampler(7),
+        texture(8),
+        sampler(9),
+    ]
+}
+
+fn create_material_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    material: &ModelMaterial,
+    textures: &[GpuModelTexture],
+    fallback: &FallbackTexture,
+) -> wgpu::BindGroup {
+    let slot = |index: Option<usize>| index.and_then(|index| textures.get(index));
+    let base = slot(material.base_color_texture);
+    let normal = slot(material.normal_texture);
+    let metallic_roughness = slot(material.metallic_roughness_texture);
+    let occlusion = slot(material.occlusion_texture);
+    let emissive = slot(material.emissive_texture);
+    let entries = [
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(
+                base.map_or(&fallback.white_srgb_view, |texture| &texture.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::Sampler(
+                base.map_or(&fallback.sampler, |texture| &texture.sampler),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::TextureView(
+                normal.map_or(&fallback.normal_view, |texture| &texture.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::Sampler(
+                normal.map_or(&fallback.sampler, |texture| &texture.sampler),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 4,
+            resource: wgpu::BindingResource::TextureView(
+                metallic_roughness.map_or(&fallback.white_linear_view, |texture| &texture.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 5,
+            resource: wgpu::BindingResource::Sampler(
+                metallic_roughness.map_or(&fallback.sampler, |texture| &texture.sampler),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 6,
+            resource: wgpu::BindingResource::TextureView(
+                occlusion.map_or(&fallback.white_linear_view, |texture| &texture.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 7,
+            resource: wgpu::BindingResource::Sampler(
+                occlusion.map_or(&fallback.sampler, |texture| &texture.sampler),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 8,
+            resource: wgpu::BindingResource::TextureView(
+                emissive.map_or(&fallback.white_srgb_view, |texture| &texture.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 9,
+            resource: wgpu::BindingResource::Sampler(
+                emissive.map_or(&fallback.sampler, |texture| &texture.sampler),
+            ),
+        },
+    ];
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-model-material-bg"),
+        layout,
+        entries: &entries,
+    })
+}
+
+fn create_fallback_textures(device: &wgpu::Device, queue: &wgpu::Queue) -> FallbackTexture {
+    let (white_srgb, white_srgb_view) = create_solid_texture(
+        device,
+        queue,
+        "oncraft-model-white-srgb",
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        [255, 255, 255, 255],
+    );
+    let (white_linear, white_linear_view) = create_solid_texture(
+        device,
+        queue,
+        "oncraft-model-white-linear",
+        wgpu::TextureFormat::Rgba8Unorm,
+        [255, 255, 255, 255],
+    );
+    let (normal, normal_view) = create_solid_texture(
+        device,
+        queue,
+        "oncraft-model-normal",
+        wgpu::TextureFormat::Rgba8Unorm,
+        [128, 128, 255, 255],
+    );
+    let sampler = create_sampler(
+        device,
+        ModelWrap::Repeat,
+        ModelWrap::Repeat,
+        ModelFilter::Linear,
+        ModelFilter::Linear,
+    );
+    FallbackTexture {
+        _white_srgb: white_srgb,
+        white_srgb_view,
+        _white_linear: white_linear,
+        white_linear_view,
+        _normal: normal,
+        normal_view,
+        sampler,
+    }
+}
+
+fn create_solid_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    label: &str,
+    format: wgpu::TextureFormat,
+    pixel: [u8; 4],
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("oncraft-model-white"),
+        label: Some(label),
         size: wgpu::Extent3d {
             width: 1,
             height: 1,
@@ -1779,7 +1990,7 @@ fn create_fallback_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -1790,7 +2001,7 @@ fn create_fallback_texture(
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        &[255, 255, 255, 255],
+        &pixel,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(4),
@@ -1826,8 +2037,9 @@ fn create_model_pipeline(
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
             strip_index_format: None,
-            // Imported assets disagree about winding. Culling is disabled so a
-            // scene never loses half its surfaces; opacity remains depth-tested.
+            // Culling stays disabled so double-sided materials render both
+            // faces; the fragment shader discards back faces of single-sided
+            // materials and flips the shading normal on double-sided backs.
             front_face: wgpu::FrontFace::Ccw,
             cull_mode: None,
             ..Default::default()
@@ -1933,7 +2145,73 @@ mod tests {
         assert_eq!(original.base_color, updated.base_color);
         assert_eq!(original.emissive_flags, updated.emissive_flags);
         assert_eq!(original.params, updated.params);
+        assert_eq!(original.texture_flags, updated.texture_flags);
+        assert_eq!(original.material_params, updated.material_params);
         assert_eq!(normal_rows(scaled), updated.normal);
+    }
+
+    #[test]
+    fn instance_packs_texture_flags_strengths_and_double_sided() {
+        let material = ModelMaterial {
+            base_color_texture: Some(0),
+            metallic_roughness_texture: Some(1),
+            normal_texture: Some(2),
+            normal_scale: 0.5,
+            occlusion_texture: Some(3),
+            occlusion_strength: 1.5,
+            emissive_texture: Some(4),
+            double_sided: true,
+            alpha_mode: ModelAlphaMode::Blend,
+            ..ModelMaterial::default()
+        };
+        let instance = ModelInstance::with_override(Mat4::IDENTITY, &material, [1.0; 4], [0.0; 3]);
+        assert_eq!([1.0, 1.0, 1.0, 1.0], instance.texture_flags);
+        assert_eq!([0.5, 1.0, 1.0, 0.0], instance.material_params);
+        assert_eq!(1.0, instance.emissive_flags[3]);
+        assert_eq!(1.0, instance.params[3]);
+        let opaque = ModelInstance::with_override(
+            Mat4::IDENTITY,
+            &ModelMaterial::default(),
+            [1.0; 4],
+            [0.0; 3],
+        );
+        assert_eq!([0.0; 4], opaque.texture_flags);
+        assert_eq!([1.0, 1.0, 0.0, 0.0], opaque.material_params);
+        assert_eq!(0.0, opaque.emissive_flags[3]);
+        assert_eq!(0.0, opaque.params[3]);
+        let last = MODEL_INSTANCE_ATTRIBUTES[MODEL_INSTANCE_ATTRIBUTES.len() - 1];
+        assert_eq!(
+            MODEL_INSTANCE_BYTES,
+            last.offset as usize + std::mem::size_of::<[f32; 4]>()
+        );
+    }
+
+    #[test]
+    fn validate_rejects_bad_material_textures_and_non_finite_strengths() {
+        let mut scene = triangle_scene();
+        scene.materials[0].normal_texture = Some(0);
+        assert!(matches!(
+            scene.validate(),
+            Err(ModelSceneError::InvalidMaterialTexture {
+                material: 0,
+                texture: 0,
+                textures: 0
+            })
+        ));
+
+        let mut scene = triangle_scene();
+        scene.materials[0].normal_scale = f32::NAN;
+        assert!(matches!(
+            scene.validate(),
+            Err(ModelSceneError::NonFiniteMaterial(0))
+        ));
+
+        let mut scene = triangle_scene();
+        scene.materials[0].occlusion_strength = f32::INFINITY;
+        assert!(matches!(
+            scene.validate(),
+            Err(ModelSceneError::NonFiniteMaterial(0))
+        ));
     }
 
     #[test]
@@ -1976,6 +2254,7 @@ mod tests {
             wrap_t: ModelWrap::Repeat,
             mag_filter: ModelFilter::Linear,
             min_filter: ModelFilter::Linear,
+            srgb: true,
         });
         assert!(matches!(
             scene.validate(),
