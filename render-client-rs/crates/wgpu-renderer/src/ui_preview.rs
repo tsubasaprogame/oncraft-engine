@@ -449,6 +449,57 @@ mod tests {
         );
     }
 
+    /// Facility fallback list (legacy `Painter`): the baseline for the
+    /// migration to `b8::Paint`.
+    #[test]
+    fn renders_the_facility_screen() {
+        let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
+        let mut model = market_model();
+        model.market_screen_open = false;
+        let frame = crate::overlay::build_overlay(&model, [1280, 720], &atlas);
+        let path = super::save(&frame, &atlas, 1280, 720, "facility-screen");
+        assert!(path.exists());
+        assert!(
+            frame.missing_glyphs.is_empty(),
+            "{:?}",
+            frame.missing_glyphs
+        );
+    }
+
+    /// Right-click menu (legacy `Cockpit`): baseline before moving it onto
+    /// `b8::Paint`.
+    #[test]
+    fn renders_the_context_menu() {
+        let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
+        let mut model = space_model();
+        model.context_menu = Some(oncraft_client_core::ContextMenuView {
+            x: 320.0,
+            y: 140.0,
+            items: vec![
+                oncraft_client_core::ContextItemView {
+                    label: "Курс сюда".to_string(),
+                    enabled: true,
+                },
+                oncraft_client_core::ContextItemView {
+                    label: "Атаковать".to_string(),
+                    enabled: false,
+                },
+                oncraft_client_core::ContextItemView {
+                    label: "Прыжок в sol".to_string(),
+                    enabled: true,
+                },
+            ],
+        });
+        let frame = crate::overlay::build_overlay(&model, [1280, 720], &atlas);
+        let path = super::save(&frame, &atlas, 1280, 720, "context-menu");
+        assert!(path.exists());
+        assert!(
+            frame.missing_glyphs.is_empty(),
+            "{:?}",
+            frame.missing_glyphs
+        );
+    }
+
     #[test]
     fn renders_the_font_sheet() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
