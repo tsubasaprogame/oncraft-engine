@@ -96,6 +96,7 @@ private tooling are not part of this export.
 - [Input actions and UI document plan](TD-238-input-actions-research-plan.md) - T1-T8 gaps, decisions and status for `:input-actions` and `oncraft.ui-document`.
 - [UI/input research](GITHUB-RESEARCH-UI-INPUT.md) - 19 projects surveyed for input and UI patterns.
 - [Game UI research](GITHUB-RESEARCH-GAME-UI.md) - 30+ open games and 25+ UI libraries across genres, with stars, licenses and permissive references (2026-12-14).
+- [UI agency plan](PLAN-UI-AGENCY.md) - stages A0-A8 for agent UI control, observation and director effects: invariants, acceptance checks and blockers.
 
 ## Working rules
 
