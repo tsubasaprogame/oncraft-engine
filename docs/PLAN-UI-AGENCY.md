@@ -113,7 +113,7 @@ capability-токен. `:net-protocol:test` — 41 тест, `:net-mode:test` �
 
 **Проверки:** `./gradlew :net-protocol:test :net-mode:test`.
 
-### A4. `:net-mode` DirectorHost — `[ ]`
+### A4. `:net-mode` DirectorHost — `[x]` 2026-12-14, `a79732f0`
 
 - На сервере: резолв capability-токена → principal; отказ без токена;
 - Применение `effect` на границе тика через существующий `CommandGate`, ровно один раз;
@@ -127,6 +127,19 @@ spectator — нет, повтор команды не меняет мир вт�
 применённых эффектов.
 
 **Проверки:** `./gradlew :net-mode:test :net-render-demo:test`.
+
+Сделано: `CapabilityRegistry` (token → `Principal`, проверка формы `NetAuth`, без выдачи
+токенов наружу) и `DirectorControl` (реестр + `DirectorLedger` + sink) в `:net-mode`.
+`NetworkHost` резолвит токен на handshake, неизвестный токен закрывает соединение с
+`AUTH_FAILED` без эха значения. Effect-кадры принимаются только целиком, ставятся в
+очередь и применяются на границе тика в стабильном порядке `(principalId, sequence)`;
+смешанный кадр эффектов и мировых команд, кадр без capability и кадр без включённого
+director отклоняются, мир не меняется. Применяется только `EffectDecision.Apply`;
+`not_permitted` / `unknown_effect` / `budget_exceeded` и идемпотентный повтор
+(`Replayed`, без применения) остаются в аудите хоста, доступном read-only через
+`directorAudit()`. `NetworkClient.connect` получил аддитивный `capabilityToken`.
+`DirectorHostTest` — 7 интеграционных сценариев host↔client. `:net-mode:test` — 52 теста,
+`:net-render-demo:test` — без падений; `:net-protocol:test` — 41, падений нет.
 
 ### A5. Наблюдение (spectator) — `[ ]`
 

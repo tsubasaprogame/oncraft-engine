@@ -4,6 +4,7 @@ import org.oncraft.core.errors.Result
 import org.oncraft.net.Ack
 import org.oncraft.net.InputFrame
 import org.oncraft.net.NetAuth
+import org.oncraft.net.NetCommand
 import org.oncraft.net.NetErrorCode
 import org.oncraft.net.NetEvent
 import org.oncraft.net.NetProtocol
@@ -12,6 +13,10 @@ import org.oncraft.net.NetRole
 import org.oncraft.net.NetSession
 import org.oncraft.net.NetSessionState
 import org.oncraft.net.Snapshot
+import org.oncraft.uicontrol.AuditEntry
+import org.oncraft.uicontrol.Effect
+import org.oncraft.uicontrol.EffectDecision
+import org.oncraft.uicontrol.Principal
 import java.net.InetAddress
 import java.util.ArrayDeque
 import java.util.TreeMap
@@ -65,6 +70,7 @@ class NetworkHost private constructor(
     private val reconnectGraceTicks: Int,
     private val heartbeatTimeoutTicks: Int,
     private val rateLimiterFactory: InboundRateLimiterFactory,
+    private val director: DirectorControl? = null,
 ) : AutoCloseable {
     private class ClientConnection(
         val session: NetSession,
@@ -75,7 +81,17 @@ class NetworkHost private constructor(
         var playerId: String? = null
         var ready: Boolean = false
         var closed: Boolean = false
+
+        /** Principal resolved from the hello's capability token, if any. */
+        var principal: Principal? = null
     }
+
+    private class PendingEffect(
+        val connection: ClientConnection,
+        val principal: Principal,
+        val commands: List<NetCommand>,
+        val sequence: Long,
+    )
 
     private data class PendingInput(
         val connection: ClientConnection,
@@ -86,6 +102,7 @@ class NetworkHost private constructor(
     private val connections = mutableListOf<ClientConnection>()
     private val acceptedTransports = ConcurrentLinkedQueue<FramedNetTransport>()
     private val pendingInputs = mutableListOf<PendingInput>()
+    private val pendingEffects = mutableListOf<PendingEffect>()
     private val disconnectedSince = TreeMap<String, Long>()
     private val rejectionLog = ArrayDeque<HostRejection>()
     private val accepting = AtomicBoolean(true)
@@ -119,6 +136,16 @@ class NetworkHost private constructor(
 
     /** Accepted input frames waiting for the next [tick]. */
     val pendingInputCount: Int get() = pendingInputs.size
+
+    /** Accepted effect commands waiting for the next [tick]. */
+    val pendingEffectCount: Int get() = pendingEffects.size
+
+    /** Append-only director audit, including refusals. Empty when no control is configured. */
+    fun directorAudit(): List<AuditEntry> = director?.audit() ?: emptyList()
+
+    /** Effects that reached the director sink, in application order. */
+    fun appliedDirectorEffects(): List<Effect> =
+        director?.appliedEffects()?.map(AppliedEffect::effect) ?: emptyList()
 
     /** Players currently present in the authoritative world, connected or in grace. */
     val playerCount: Int get() = world.playerCount
@@ -178,6 +205,8 @@ class NetworkHost private constructor(
         poll()
         expireIdleConnections()
         expireDisconnectedPlayers()
+
+        applyPendingEffects()
 
         val accepted = pendingInputs.toList()
         pendingInputs.clear()
@@ -363,7 +392,7 @@ class NetworkHost private constructor(
     private fun handleEvent(connection: ClientConnection, event: NetEvent): Boolean = when (event) {
         is NetEvent.Connected -> {
             connection.sessionId = event.sessionId
-            true
+            bindPrincipal(connection)
         }
         is NetEvent.Ready -> handleReady(connection, event.playerId)
         is NetEvent.InputReceived -> handleInput(connection, event.playerId, event.frame)
@@ -445,6 +474,9 @@ class NetworkHost private constructor(
         playerId: String,
         frame: InputFrame,
     ): Boolean {
+        if (frame.commands.any(NetCommand::isEffect)) {
+            return handleEffectInput(connection, frame)
+        }
         if (!connection.ready || connection.playerId != playerId) {
             record(
                 connection,
@@ -458,6 +490,121 @@ class NetworkHost private constructor(
             return false
         }
         pendingInputs += PendingInput(connection, playerId, frame)
+        return true
+    }
+
+    /**
+     * Accepts an effect-only frame from a connection holding a resolved principal.
+     *
+     * Effects are never applied here: the frame is queued and submitted at the next [tick], so an
+     * effect cannot interleave with a partially applied world frame. A frame that mixes effect and
+     * world commands is rejected as a whole; a connection without a capability principal is
+     * refused and nothing changes in the world.
+     */
+    private fun handleEffectInput(connection: ClientConnection, frame: InputFrame): Boolean {
+        if (frame.commands.any { !it.isEffect }) {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "A frame must not mix effect and world commands",
+                ),
+                connection.playerId,
+            )
+            return true
+        }
+        if (frame.commands.size > MAX_EFFECTS_PER_FRAME) {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.INVALID_FIELD,
+                    "Effect frame has ${frame.commands.size} commands, limit is $MAX_EFFECTS_PER_FRAME",
+                ),
+                connection.playerId,
+            )
+            return true
+        }
+        if (director == null) {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "Director effects are not enabled on this host",
+                ),
+                connection.playerId,
+            )
+            return true
+        }
+        val principal = connection.principal
+        if (principal == null) {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.AUTH_REQUIRED,
+                    "Effect command requires a capability token",
+                ),
+                connection.playerId,
+            )
+            return true
+        }
+        pendingEffects += PendingEffect(
+            connection = connection,
+            principal = principal,
+            commands = frame.commands.toList(),
+            sequence = frame.sequence,
+        )
+        return true
+    }
+
+    /**
+     * Submits queued effect frames at the tick boundary in stable `(principalId, sequence)` order.
+     *
+     * Only [EffectDecision.Apply] reaches the sink; a duplicate `commandId` replays the recorded
+     * result and a refusal stays in the director audit. The frame is acknowledged once, whether
+     * or not its effects were permitted — the acknowledgement is transport-level.
+     */
+    private fun applyPendingEffects() {
+        if (pendingEffects.isEmpty()) return
+        val frames = pendingEffects.toList()
+        pendingEffects.clear()
+        val control = director ?: return
+        frames
+            .sortedWith(compareBy({ it.principal.id }, { it.sequence }))
+            .forEach { pending ->
+                if (pending.connection.closed) return@forEach
+                pending.commands.forEach { command ->
+                    control.submit(pending.principal, command, world.tick)
+                }
+                when (val acked = pending.connection.session.send(Ack(pending.sequence))) {
+                    is Result.Failure -> {
+                        record(pending.connection, acked.error, pending.connection.playerId)
+                        closeConnection(pending.connection)
+                    }
+                    is Result.Success -> Unit
+                }
+            }
+    }
+
+    /**
+     * Resolves the hello's capability claim into a principal. An unknown token closes the
+     * connection with [NetErrorCode.AUTH_FAILED]; the token itself never appears in diagnostics.
+     */
+    private fun bindPrincipal(connection: ClientConnection): Boolean {
+        val token = connection.session.peerCapabilityToken ?: return true
+        val principal = director?.resolve(token)
+        if (principal == null) {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.AUTH_FAILED,
+                    "Capability token was not recognised by this host",
+                ),
+                null,
+            )
+            closeConnection(connection)
+            return false
+        }
+        connection.principal = principal
         return true
     }
 
@@ -566,6 +713,7 @@ class NetworkHost private constructor(
     companion object {
         private const val MAX_REJECTIONS = 128
         private const val ACCEPT_JOIN_MILLIS = 500L
+        private const val MAX_EFFECTS_PER_FRAME = 8
 
         /** Default reconnect window: 600 ticks, ten seconds at the demo's 60 Hz cadence. */
         const val DEFAULT_RECONNECT_GRACE_TICKS: Int = 600
@@ -606,6 +754,7 @@ class NetworkHost private constructor(
             reconnectGraceTicks: Int = DEFAULT_RECONNECT_GRACE_TICKS,
             heartbeatTimeoutTicks: Int = 0,
             rateLimiterFactory: InboundRateLimiterFactory = InboundRateLimiterFactory.UNLIMITED,
+            director: DirectorControl? = null,
         ): Result<NetworkHost> {
             if (hostId.isBlank()) {
                 return Result.Failure(
@@ -658,6 +807,7 @@ class NetworkHost private constructor(
                     reconnectGraceTicks = reconnectGraceTicks,
                     heartbeatTimeoutTicks = heartbeatTimeoutTicks,
                     rateLimiterFactory = rateLimiterFactory,
+                    director = director,
                 ),
             )
         }
