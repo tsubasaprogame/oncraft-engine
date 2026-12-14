@@ -443,6 +443,13 @@ class NetworkHost private constructor(
             closeConnection(connection)
             return false
         }
+        if (connection.session.peerSpectator) {
+            // An observer never becomes a world player. It still binds the session id and
+            // receives every snapshot, but no player is created or replaced.
+            connection.playerId = playerId
+            connection.ready = true
+            return true
+        }
         val added = world.addPlayer(playerId)
         if (added is Result.Failure) {
             record(connection, added.error, playerId)
@@ -474,6 +481,19 @@ class NetworkHost private constructor(
         playerId: String,
         frame: InputFrame,
     ): Boolean {
+        if (connection.session.peerSpectator) {
+            // Observations are read-only in every plane: world commands and director effects
+            // are both refused, and the connection stays open so the observer keeps its stream.
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.SPECTATOR_READ_ONLY,
+                    "Spectator input from '$playerId' was refused; spectators cannot change the world",
+                ),
+                playerId,
+            )
+            return true
+        }
         if (frame.commands.any(NetCommand::isEffect)) {
             return handleEffectInput(connection, frame)
         }
@@ -634,6 +654,7 @@ class NetworkHost private constructor(
     private fun noteDisconnected(connection: ClientConnection) {
         val playerId = connection.playerId ?: return
         if (!connection.ready) return
+        if (connection.session.peerSpectator) return
         disconnectedSince[playerId] = world.tick
     }
 

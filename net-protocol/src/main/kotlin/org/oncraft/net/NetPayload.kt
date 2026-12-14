@@ -58,6 +58,7 @@ data class ClientHello @JsonCreator constructor(
     @JsonProperty("playerName") val playerName: String = "",
     @JsonProperty("authToken") val authToken: String? = null,
     @JsonProperty("capabilityToken") val capabilityToken: String? = null,
+    @JsonProperty("spectator") val spectator: Boolean = false,
 ) : NetPayload {
     override val type: NetPayloadType get() = NetPayloadType.CLIENT_HELLO
 }
