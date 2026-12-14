@@ -256,7 +256,39 @@ B8 уважает `prefers-reduced-motion: reduce`: отключаются ан�
 
 ---
 
-## 9. Где это в коде
+## 9. Native HUD (Rust, `oncraft-native`)
+
+Язык B8 перенесён в код как дизайн-система, а не как набор локальных координат:
+
+- `render-client-rs/crates/wgpu-renderer/src/b8.rs` — палитра (`BG`, `PANEL`,
+  `PANEL_RAISED`, `SCENE_SHADE`, `INK`, `MUTED`, `SOFT`, `FAINT`, `LINE`, `TRACK`,
+  `ACCENT`, `ACCENT_STRONG`, `DANGER`, `ACCENT_FILL`, `ACCENT_HOVER`), шкала
+  отступов `space`, `CORNER_CUT = 8`, роли текста `Role` и `Paint` (панель со
+  срезом, hairline, акцентный тик, `key_value`, `section`, `bar`, `text_action`).
+  Значения берутся из CSS прототипа; `TRACK` — это `ink 7.843 %`.
+- Шрифт: один атлас `text::GlyphAtlas` на несколько кеглей
+  (`b8::SIZES = [30, 25, 24, 16, 13, 11, 9]`), текстура 2048². Старые экраны
+  остаются на кегле 24 px (`text::DEFAULT_FONT_PX`); при отсутствии нужного
+  кегля `Fonts` берёт ближайший и масштабирует — однокегельные атласы в
+  `native/src/ui.rs` и `native/src/window.rs` продолжают работать.
+- Экран корабля (`build_ship_screen` в `overlay.rs`) собран из этих токенов:
+  eyebrow-крошка и заголовок, три колонки, секции «Вооружение»/«Система»,
+  выбранный слот — заливка 3.1 % с акцентной рамкой и левым тиком. Числа —
+  только из `PresentationModel`.
+- `ui_preview.rs` (`#![cfg(test)]`) — CPU-растеризатор `OverlayFrame` → RGBA8
+  → PNG. Нужен там, где живой GPU-прогон запрещён: тесты
+  `ui_preview::tests::renders_the_ship_screen` и `renders_the_font_sheet`
+  пишут PNG в `ONCRAFT_UI_PREVIEW_DIR` (иначе во временный каталог).
+- Рынок, космический HUD, док и верхняя полоса пока на старых константах
+  `B8_*` — они темнее прототипа. Это открытый долг, а не второй эталон.
+
+Правила те же, что для Compose: один акцент, hairline вместо теней, срез
+углов вместо радиусов, uppercase только у eyebrow. Панели, которые можно
+описать `oncraft.ui-document`, не хардкодить в Rust.
+
+---
+
+## 10. Где это в коде
 
 | Что | Файл |
 |---|---|
@@ -267,5 +299,8 @@ B8 уважает `prefers-reduced-motion: reduce`: отключаются ан�
 | Слот и его состояния | `ui-desktop/src/main/kotlin/org/oncraft/ui/desktop/theme/ItemSlot.kt` |
 | Кнопка со звуком | `ui-desktop/src/main/kotlin/org/oncraft/ui/desktop/SoundButton.kt` |
 | Тема и `appColors` | `ui-desktop/src/main/kotlin/org/oncraft/ui/desktop/theme/OnCraftTheme.kt` |
+| B8-токены и `Paint` (native) | `render-client-rs/crates/wgpu-renderer/src/b8.rs` |
+| Атлас шрифтов | `render-client-rs/crates/wgpu-renderer/src/text.rs` |
+| CPU-превью экранов | `render-client-rs/crates/wgpu-renderer/src/ui_preview.rs` |
 | Документ нативного overlay | [UI-DOCUMENT.md](UI-DOCUMENT.md) |
 | Ранний дизайн-док магазина | [UI-DESIGN-MARKET.md](UI-DESIGN-MARKET.md) |
