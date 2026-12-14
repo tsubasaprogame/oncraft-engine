@@ -70,13 +70,18 @@ pub struct GlyphInfo {
     pub v0: f32,
     pub u1: f32,
     pub v1: f32,
-    /// Размер битмапа в пикселях.
-    pub width: u16,
-    pub height: u16,
+    /// Размер битмапа в логических пикселях.
+    ///
+    /// Дробный: битмап в атласе растрирован с запасом, и деление на этот запас
+    /// не обязано давать целое число. Округление здесь было ошибкой — каждый
+    /// глиф получал свой коэффициент масштаба, поэтому соседние буквы выглядели
+    /// то шире, то уже, то выше, то ниже.
+    pub width: f32,
+    pub height: f32,
     /// Смещение от пера до левого края битмапа.
-    pub xmin: i32,
+    pub xmin: f32,
     /// Смещение от базовой линии до нижнего края битмапа (вверх положительно).
-    pub ymin: i32,
+    pub ymin: f32,
     /// Ширина продвижения пера.
     pub advance: f32,
 }
@@ -179,10 +184,10 @@ impl GlyphAtlas {
                             v0: 0.0,
                             u1: 0.0,
                             v1: 0.0,
-                            width: 0,
-                            height: 0,
-                            xmin: (metrics.xmin as f32 / supersample).round() as i32,
-                            ymin: (metrics.ymin as f32 / supersample).round() as i32,
+                            width: 0.0,
+                            height: 0.0,
+                            xmin: metrics.xmin as f32 / supersample,
+                            ymin: metrics.ymin as f32 / supersample,
                             advance: advance / supersample,
                         },
                     );
@@ -212,10 +217,10 @@ impl GlyphAtlas {
                         v0: pen_y as f32 / ATLAS_SIZE as f32,
                         u1: (pen_x + glyph_width) as f32 / ATLAS_SIZE as f32,
                         v1: (pen_y + glyph_height) as f32 / ATLAS_SIZE as f32,
-                        width: (metrics.width as f32 / supersample).round() as u16,
-                        height: (metrics.height as f32 / supersample).round() as u16,
-                        xmin: (metrics.xmin as f32 / supersample).round() as i32,
-                        ymin: (metrics.ymin as f32 / supersample).round() as i32,
+                        width: metrics.width as f32 / supersample,
+                        height: metrics.height as f32 / supersample,
+                        xmin: metrics.xmin as f32 / supersample,
+                        ymin: metrics.ymin as f32 / supersample,
                         advance: advance / supersample,
                     },
                 );
@@ -418,18 +423,17 @@ pub fn layout(atlas: &GlyphAtlas, text: &str, origin: [f32; 2], scale: f32) -> V
         let Some(glyph) = glyph else {
             continue;
         };
-        if glyph.width > 0 && glyph.height > 0 {
+        if glyph.width > 0.0 && glyph.height > 0.0 {
             let baseline = origin[1] + (atlas.ascent + atlas.line_height * line) * scale;
             quads.push(TextQuad {
-                // Pixel snap: the glyph atlas is sampled with a linear filter,
-                // so a fractional destination puts every letter on a different
-                // subpixel phase. That reads as letters jumping in width and
-                // weight. Advancing the pen fractionally keeps spacing natural;
-                // each glyph still starts on the pixel grid.
-                x: (pen_x + glyph.xmin as f32 * scale).round(),
-                y: (baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * scale).round(),
-                width: f32::from(glyph.width) * scale,
-                height: f32::from(glyph.height) * scale,
+                // Positions stay fractional: the logical metrics are exact
+                // halves of the supersampled bitmaps, so every glyph is drawn
+                // at the same scale and subpixel placement only shifts the
+                // coverage, it no longer changes the letter's size.
+                x: pen_x + glyph.xmin * scale,
+                y: baseline - (glyph.ymin + glyph.height) * scale,
+                width: glyph.width * scale,
+                height: glyph.height * scale,
                 u0: glyph.u0,
                 v0: glyph.v0,
                 u1: glyph.u1,
@@ -474,15 +478,14 @@ pub fn layout_at(
         let Some(glyph) = glyph else {
             continue;
         };
-        if glyph.width > 0 && glyph.height > 0 {
+        if glyph.width > 0.0 && glyph.height > 0.0 {
             let baseline = origin[1] + (cut.ascent + cut.line_height * line) * scale;
             quads.push(TextQuad {
-                // See `layout`: glyph origins sit on whole pixels so a
-                // fractional pen does not make letters change weight.
-                x: (pen_x + glyph.xmin as f32 * scale).round(),
-                y: (baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * scale).round(),
-                width: f32::from(glyph.width) * scale,
-                height: f32::from(glyph.height) * scale,
+                // See `layout`: exact metrics, fractional position.
+                x: pen_x + glyph.xmin * scale,
+                y: baseline - (glyph.ymin + glyph.height) * scale,
+                width: glyph.width * scale,
+                height: glyph.height * scale,
                 u0: glyph.u0,
                 v0: glyph.v0,
                 u1: glyph.u1,
@@ -576,6 +579,51 @@ mod tests {
             "the third glyph starts a new line at the left edge"
         );
         assert!(quads[2].y > quads[0].y, "the new line is lower");
+    }
+
+    #[test]
+    fn glyph_metrics_stay_fractional() {
+        let atlas = atlas();
+        // The atlas rasterizes glyphs at 2x and divides the metrics back.
+        // Rounding those halves gave each glyph its own scale factor, so
+        // neighbouring letters visibly differed in width and height.
+        let fractional = charset()
+            .into_iter()
+            .filter_map(|character| atlas.glyph(character).copied())
+            .any(|glyph| {
+                glyph.width.fract().abs() > 0.01
+                    || glyph.height.fract().abs() > 0.01
+                    || glyph.ymin.fract().abs() > 0.01
+            });
+        assert!(fractional, "glyph metrics were rounded to whole pixels");
+    }
+
+    #[test]
+    fn glyphs_in_a_line_share_one_baseline() {
+        let atlas = atlas();
+        let text = "Ауф.";
+        let quads = layout(&atlas, text, [0.0, 0.0], 1.0);
+        assert_eq!(text.chars().count(), quads.len());
+        for (character, quad) in text.chars().zip(quads) {
+            let glyph = atlas.glyph(character).expect("glyph is in the atlas");
+            let baseline = quad.y + glyph.ymin + glyph.height;
+            assert!(
+                (baseline - atlas.ascent).abs() < 0.01,
+                "{character:?} sits on {baseline}, expected {}",
+                atlas.ascent
+            );
+        }
+    }
+
+    #[test]
+    fn fractional_origin_is_preserved() {
+        let atlas = atlas();
+        let whole = layout(&atlas, "AB", [10.0, 0.0], 1.0)[0].x;
+        let quarter = layout(&atlas, "AB", [10.25, 0.0], 1.0)[0].x;
+        assert!(
+            (quarter - whole - 0.25).abs() < 0.001,
+            "text placement rounded the origin to a whole pixel"
+        );
     }
 
     #[test]
