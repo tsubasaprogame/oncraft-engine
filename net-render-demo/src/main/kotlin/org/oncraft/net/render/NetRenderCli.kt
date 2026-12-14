@@ -3,6 +3,7 @@ package org.oncraft.net.render
 import org.oncraft.core.errors.Result
 import org.oncraft.net.NetAuth
 import org.oncraft.net.NetCommand
+import org.oncraft.net.NetErrorCode
 import org.oncraft.net.discovery.LanBeacon
 import org.oncraft.net.discovery.RoomAdvertisement
 import org.oncraft.net.mode.HeartbeatOptions
@@ -146,7 +147,12 @@ class NetRenderCli(
             val localClient = if (config.mode == RunMode.HOST) {
                 null
             } else {
-                val connected = connectWithRetry(config.playerId, hostPort, config)
+                val connected = connectWithRetry(
+                    config.playerId,
+                    hostPort,
+                    config,
+                    spectator = config.spectator,
+                )
                     ?: return EXIT_IO
                 clients += connected
                 connected
@@ -197,6 +203,7 @@ class NetRenderCli(
                 }
                 append(" host-heartbeat-ticks=").append(config.hostHeartbeatTicks)
             }
+            val spectatorInfo = if (config.spectator) " spectator=on" else ""
             when (config.mode) {
                 RunMode.HOST -> out.println(
                     "net-render-demo: mode=host host=${config.bindAddress.hostAddress}:" +
@@ -206,13 +213,15 @@ class NetRenderCli(
                 RunMode.CLIENT -> out.println(
                     "net-render-demo: mode=client host=${config.connectHost}:$hostPort " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}$predictionInfo$securityInfo$livenessInfo",
+                        "bots=${config.bots}$predictionInfo$securityInfo$livenessInfo" +
+                        spectatorInfo,
                 )
                 RunMode.SOLO -> out.println(
                     "net-render-demo: mode=solo host=${config.bindAddress.hostAddress}:" +
                         "${host?.port} " +
                         "render=127.0.0.1:${render?.localPort} player=${config.playerId} " +
-                        "bots=${config.bots}$predictionInfo$securityInfo$announceInfo$livenessInfo",
+                        "bots=${config.bots}$predictionInfo$securityInfo$announceInfo$livenessInfo" +
+                        spectatorInfo,
                 )
             }
 
@@ -235,7 +244,8 @@ class NetRenderCli(
                 localClient = localClient,
                 automatedClients = automatedClients,
                 render = render,
-                automateLocal = config.mode == RunMode.SOLO && !config.netInput,
+                automateLocal = config.mode == RunMode.SOLO && !config.netInput &&
+                    !config.spectator,
                 netInput = config.netInput,
                 prediction = prediction,
                 ticks = config.ticks,
@@ -326,6 +336,7 @@ class NetRenderCli(
                 var inputsSent = 0
                 val localFrame = when {
                     localClient == null -> null
+                    localClient.spectator -> null
                     netInput -> render?.latestInput()?.commands()
                     automateLocal -> script(automatedClients.size, tick)
                     else -> null
@@ -441,6 +452,9 @@ class NetRenderCli(
 
                 if (tick == 1L || tick % LOG_EVERY_TICKS == 0L) {
                     logTick(mode, tick, host, localClient, lastEntities, lastCamera, published)
+                    if (localClient?.spectator == true) {
+                        logSpectator(host, localClient)
+                    }
                     prediction?.let {
                         out.println("net-render-demo: prediction ${it.diagnosticText()}")
                     }
@@ -474,6 +488,7 @@ class NetRenderCli(
                 out.println(
                     "net-render-demo: smoke ok ticks=$tick published=$published " +
                         "entities=$lastEntities camera=$lastCamera mode=${mode.label}" +
+                        (localClient?.takeIf { it.spectator }?.let { " spectator=on" } ?: "") +
                         (prediction?.let {
                             " prediction=${if (it.isInitialized) "on" else "off"}" +
                                 " interpolation=${if (it.interpolation != null) "on" else "off"}"
@@ -522,10 +537,30 @@ class NetRenderCli(
         )
     }
 
+    private fun logSpectator(host: NetworkHost?, client: NetworkClient) {
+        val snapshot = client.latestSnapshot
+        // Lag is only knowable when the authoritative host runs in this process; for a remote
+        // host we print "-" instead of inventing a number.
+        val lag = if (host != null && snapshot != null) {
+            (host.worldSnapshot().tick - snapshot.tick).coerceAtLeast(0)
+        } else {
+            null
+        }
+        val refusals = host?.rejections?.count { it.code == NetErrorCode.SPECTATOR_READ_ONLY }
+        out.println(
+            "net-render-demo: spectator lag=${lag ?: "-"} refusals=${refusals ?: "-"}",
+        )
+    }
+
     private fun NetworkClient.canSendInput(): Boolean =
         ready && !reconnecting && !closed
 
-    private fun connectWithRetry(playerId: String, port: Int, config: Config): NetworkClient? {
+    private fun connectWithRetry(
+        playerId: String,
+        port: Int,
+        config: Config,
+        spectator: Boolean = false,
+    ): NetworkClient? {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MILLIS)
         var lastError: Throwable? = null
         val transportFactory = config.tls?.let { TlsClientTransportFactory(it) }
@@ -538,6 +573,7 @@ class NetRenderCli(
                     host = config.connectHost,
                     transportFactory = transportFactory,
                     sharedSecret = config.authToken,
+                    spectator = spectator,
                     reconnect = config.reconnect,
                     heartbeat = config.heartbeat,
                 )
@@ -633,6 +669,13 @@ class NetRenderCli(
         if (netInput && mode == RunMode.HOST) {
             throw IllegalArgumentException("--net-input requires --solo or --client")
         }
+        val spectator = options.containsKey("spectator")
+        if (spectator && mode == RunMode.HOST) {
+            throw IllegalArgumentException("--spectator requires --solo or --client")
+        }
+        if (spectator && netInput) {
+            throw IllegalArgumentException("--spectator cannot be combined with --net-input")
+        }
         val interpolationRequested = options.containsKey("interpolation-delay-ticks")
         if (interpolationRequested && mode == RunMode.HOST) {
             throw IllegalArgumentException(
@@ -644,6 +687,9 @@ class NetRenderCli(
         val prediction = options.containsKey("prediction") || interpolationRequested
         if (options.containsKey("prediction") && mode == RunMode.HOST) {
             throw IllegalArgumentException("--prediction requires --solo or --client")
+        }
+        if (spectator && prediction) {
+            throw IllegalArgumentException("--spectator cannot be combined with --prediction")
         }
         if (!prediction && options.containsKey("prediction-delay-ticks")) {
             throw IllegalArgumentException("--prediction-delay-ticks requires --prediction")
@@ -838,6 +884,7 @@ class NetRenderCli(
             ticks = ticks,
             smoke = smoke,
             netInput = netInput,
+            spectator = spectator,
             prediction = prediction,
             predictionDelayTicks = predictionDelayTicks,
             interpolationDelayTicks = interpolationDelayTicks,
@@ -995,6 +1042,7 @@ class NetRenderCli(
         val ticks: Long?,
         val smoke: Boolean,
         val netInput: Boolean,
+        val spectator: Boolean,
         val prediction: Boolean,
         val predictionDelayTicks: Int,
         val interpolationDelayTicks: Int?,
@@ -1058,6 +1106,7 @@ class NetRenderCli(
             "announce",
             "no-reconnect",
             "no-heartbeat",
+            "spectator",
         )
         private val VALUE_OPTIONS = setOf(
             "bots",
@@ -1088,15 +1137,16 @@ class NetRenderCli(
 
         const val USAGE: String = """usage:
   oncraft-net-render-demo --host [--bots N] [--host-port P]
-  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]] [--no-reconnect] [--no-heartbeat]
-  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]] [--no-reconnect] [--no-heartbeat]
-  oncraft-net-render-demo --solo --smoke [--bots N] [--ticks N] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]]
+  oncraft-net-render-demo --client --host-port P [--render-port P] [--player-id ID] [--bots N] [--spectator] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]] [--no-reconnect] [--no-heartbeat]
+  oncraft-net-render-demo --solo [--render-port P] [--player-id ID] [--bots N] [--spectator] [--net-input] [--prediction [--prediction-delay-ticks N] [--interpolation-delay-ticks N]] [--no-reconnect] [--no-heartbeat]
+  oncraft-net-render-demo --solo --spectator --smoke [--bots N] [--ticks N]
 
 Modes:
   --host                 headless host-authoritative NetworkWorld fixed-step loop
   --client               connect to a host, map WorldSnapshot to RenderSnapshot and serve it
   --solo                 host + one local client + render server in one process
   --net-input            drive the local client from coalesced native SET_VEHICLE_INPUT commands
+  --spectator            join as a read-only observer: snapshots only, no input accepted
   --prediction           predict the local player locally and reconcile against server snapshots
   --smoke                bounded run; exit 0 after at least one snapshot with entities
   --announce             host/solo: broadcast a LAN room announcement every two seconds
@@ -1146,6 +1196,12 @@ Render mapping: players are sorted by id, world x/y map to render x/z at a fixed
 heading maps to yaw, and the camera chases the local player (ORBIT when that player is unknown).
 Without --net-input solo mode keeps sending its deterministic local script. With --net-input
 the local client sends at most one coalesced input frame per host tick.
+
+Spectator (--solo or --client): the local client declares a read-only claim in clientHello,
+is not added to the world and never sends input, so the camera stays in ORBIT. The host refuses
+any frame from that connection with SPECTATOR_READ_ONLY and the window keeps rendering the
+authoritative world. Diagnostics report the snapshot lag (host tick minus snapshot tick) and the
+number of refused spectator frames; both are "-" when the host runs remotely.
 
 Prediction (--solo or --client only): the local client applies each input frame to a local
 prediction world immediately and reconciles against buffered server snapshots. The render

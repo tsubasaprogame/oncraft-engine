@@ -201,6 +201,62 @@ class NetRenderSoloSmokeTest {
     }
 
     @Test
+    fun `solo spectator smoke observes the world without local input`() {
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val exit = PrintStream(out, true, Charsets.UTF_8).use { stdout ->
+            PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                NetRenderCli(out = stdout, err = stderr).run(
+                    arrayOf(
+                        "--solo",
+                        "--spectator",
+                        "--smoke",
+                        "--bots", "1",
+                        "--ticks", "24",
+                        "--render-port", "0",
+                    ),
+                )
+            }
+        }
+
+        val text = out.toString(Charsets.UTF_8)
+        assertEquals(0, exit, "stderr=${err.toString(Charsets.UTF_8)}\nstdout=$text")
+        assertTrue(text.contains("spectator=on"), text)
+        assertTrue(text.contains("net-render-demo: spectator lag="), text)
+        assertTrue(text.contains("refusals=0"), text)
+        assertTrue(text.contains("camera=ORBIT"), text)
+        assertTrue(Regex("entities=[1-9]\\d*").containsMatchIn(text), text)
+        assertTrue(text.contains("net-render-demo: smoke ok"), text)
+    }
+
+    @Test
+    fun `spectator requires a local client and refuses input modes`() {
+        fun usageError(args: Array<String>): String {
+            val err = ByteArrayOutputStream()
+            val exit = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8).use { stdout ->
+                PrintStream(err, true, Charsets.UTF_8).use { stderr ->
+                    NetRenderCli(out = stdout, err = stderr).run(args)
+                }
+            }
+            assertEquals(NetRenderCli.EXIT_USAGE, exit, err.toString(Charsets.UTF_8))
+            return err.toString(Charsets.UTF_8)
+        }
+
+        assertTrue(
+            usageError(arrayOf("--host", "--spectator"))
+                .contains("--spectator requires --solo or --client"),
+        )
+        assertTrue(
+            usageError(arrayOf("--solo", "--spectator", "--net-input"))
+                .contains("--spectator cannot be combined with --net-input"),
+        )
+        assertTrue(
+            usageError(arrayOf("--solo", "--spectator", "--prediction"))
+                .contains("--spectator cannot be combined with --prediction"),
+        )
+    }
+
+    @Test
     fun `solo smoke runs with tls and a shared secret without echoing them`() {
         val keystore = Paths.get(
             requireNotNull(javaClass.getResource("/tls/test-keystore.p12")).toURI(),
