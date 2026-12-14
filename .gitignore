@@ -33,6 +33,10 @@ saves/
 !render-schema/generate.ps1
 !render-client-rs/run-gpu-probes.ps1
 !packaging/src/main/resources/org/oncraft/packaging/Start-OnCraftPortable.ps1
+!dist.ps1
+
+# Native distribution output (dist.ps1 -OutDir)
+/dist/
 
 # Browser HUD dependencies and generated output
 ui-web/node_modules/

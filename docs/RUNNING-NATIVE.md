@@ -238,6 +238,21 @@ modes and GPU-skinned clips with one directional light. LOD switching and the
 full material graph remain future work. See
 [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md).
 
+## Native distribution (dist.ps1)
+
+From the repo root, `.\dist.bat` (or `pwsh -NoProfile -File .\dist.ps1`) builds
+the release `oncraft-native.exe` and stages a self-contained folder:
+
+- copies the exe with `content/assets/audio/`, `config/input-map.json`,
+  `render-client-rs/fixtures` (as `examples/`), and
+  `LICENSE`/`NOTICE`/`docs/THIRD-PARTY.md`/`docs/ASSET-LICENSES.md` (as
+  `licenses/`);
+- writes `dist/run.bat` and `dist/README.md` from `packaging/README.template.md`.
+
+Flags: `-OutDir <dir>` (default `dist`), `-SkipBuild`, `-Profile <name>`
+(default `release`), `-DryRun` (prints the plan, changes nothing). A missing
+expected path fails with `missing: <path>`. `dist/` is gitignored.
+
 ## Logs
 
 ```

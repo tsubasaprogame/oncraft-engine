@@ -95,7 +95,7 @@
 
 | Документ | Содержание |
 |---|---|
-| [RUNNING-NATIVE.md](RUNNING-NATIVE.md) | `play-native.bat`, native wgpu client, backend/port/smoke |
+| [RUNNING-NATIVE.md](RUNNING-NATIVE.md) | `play-native.bat`, native wgpu client, backend/port/smoke (native distribution: dist.ps1) |
 | [DEBUG-UI.md](DEBUG-UI.md) | Opt-in native egui inspector: panels, F1, hot reload, event routing |
 | [UI-DOCUMENT.md](UI-DOCUMENT.md) | Versioned `oncraft.ui-document` v2: anchored windows, nested panels, labels, lists, buttons, tooltips, clickable image placeholders, data bindings, actions, palette themes, native runtime and limits |
 | [UI-STYLE.md](UI-STYLE.md) | Как сделан UI: палитра B8 и Compose, шрифты, срез углов, состояния hover/нажатия, клавиатура, звук, семантические id для автоматизации |
