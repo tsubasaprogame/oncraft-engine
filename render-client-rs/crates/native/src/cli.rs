@@ -149,6 +149,36 @@ fn protocol_from_env() -> Result<ProtocolMode, CliError> {
     }
 }
 
+/// Environment fallback for the UI-control token.
+const UI_CONTROL_TOKEN_ENV: &str = "ONCRAFT_UI_CONTROL_TOKEN";
+
+/// Resolve the UI-control token: an explicit flag always wins, otherwise a
+/// non-empty environment variable is accepted.
+fn resolve_ui_control_token(flag: Option<String>, env: Option<String>) -> Result<String, CliError> {
+    if let Some(token) = flag {
+        return Ok(token);
+    }
+    match env {
+        Some(token) if !token.is_empty() => Ok(token),
+        _ => Err(CliError::Conflict(format!(
+            "--ui-control needs --ui-control-token or a non-empty {UI_CONTROL_TOKEN_ENV}"
+        ))),
+    }
+}
+
+/// Whether the bridge host points back at this machine.
+fn host_is_loopback(host: &str) -> bool {
+    let host = host.trim();
+    let host = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host);
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
 /// Параметры запуска.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Args {
@@ -221,6 +251,13 @@ pub struct Args {
     pub ui_document: Option<PathBuf>,
     /// Screen id inside `ui_document`; defaults to the first screen.
     pub ui_screen: Option<String>,
+    /// Opt-in loopback UI-control endpoint for agents and tests.
+    pub ui_control: bool,
+    /// Loopback port for `--ui-control`; `0` asks for an ephemeral port.
+    pub ui_control_port: Option<u16>,
+    /// Shared token for `--ui-control`; env `ONCRAFT_UI_CONTROL_TOKEN` is the
+    /// fallback so the secret does not have to be on the command line.
+    pub ui_control_token: Option<String>,
     /// Repeatable `--model <id>=<path>` assets used by snapshot
     /// `modelInstances`. Each model is uploaded once and cached by id.
     pub models: Vec<NamedModelSpec>,
@@ -279,6 +316,9 @@ impl Default for Args {
             attachments: Vec::new(),
             ui_document: None,
             ui_screen: None,
+            ui_control: false,
+            ui_control_port: None,
+            ui_control_token: None,
             models: Vec::new(),
             model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
@@ -351,6 +391,9 @@ Window (winit + wgpu):
   --ignore-scene-hash      load an edit even when its base asset hash changed
   --ui-document <FILE>     v1 JSON UI document rendered by the native overlay
   --ui-screen <ID>         screen inside --ui-document (default: first)
+  --ui-control             opt-in loopback UI-control endpoint for local agents
+  --ui-control-port <PORT> control port, default 4750 (0 = ephemeral)
+  --ui-control-token <T>   shared token; env ONCRAFT_UI_CONTROL_TOKEN also works
   --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
@@ -482,6 +525,18 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--ui-screen" => {
                 parsed.ui_screen = Some(take_value(&mut iter, &flag)?);
+            }
+            "--ui-control" => parsed.ui_control = true,
+            "--ui-control-port" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.ui_control_port =
+                    Some(value.parse().map_err(|_| CliError::InvalidValue {
+                        flag: flag.clone(),
+                        value,
+                    })?);
+            }
+            "--ui-control-token" => {
+                parsed.ui_control_token = Some(take_value(&mut iter, &flag)?);
             }
             "--model" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -687,6 +742,46 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         return Err(CliError::Conflict(
             "--ui-screen requires --ui-document".to_string(),
         ));
+    }
+    if parsed.ui_control && !parsed.window {
+        return Err(CliError::Conflict(
+            "--ui-control requires --window".to_string(),
+        ));
+    }
+    if parsed.ui_control_port.is_some() && !parsed.ui_control {
+        return Err(CliError::Conflict(
+            "--ui-control-port requires --ui-control".to_string(),
+        ));
+    }
+    if parsed.ui_control_token.is_some() && !parsed.ui_control {
+        return Err(CliError::Conflict(
+            "--ui-control-token requires --ui-control".to_string(),
+        ));
+    }
+    if parsed.ui_control {
+        let token = resolve_ui_control_token(
+            parsed.ui_control_token.take(),
+            std::env::var_os(UI_CONTROL_TOKEN_ENV)
+                .map(|value| value.to_string_lossy().into_owned()),
+        )?;
+        let port = parsed
+            .ui_control_port
+            .unwrap_or(crate::ui_control::DEFAULT_PORT);
+        let options = crate::ui_control::UiControlOptions {
+            port,
+            token: token.clone(),
+        };
+        options.validate().map_err(|_| CliError::InvalidValue {
+            flag: "--ui-control-token".to_string(),
+            value: "invalid token (8..=128 bytes, no whitespace)".to_string(),
+        })?;
+        if port != 0 && parsed.port == port && host_is_loopback(&parsed.host) {
+            return Err(CliError::Conflict(format!(
+                "--ui-control-port {port} collides with the loopback bridge --port {port}; \
+                 pick another port"
+            )));
+        }
+        parsed.ui_control_token = Some(options.token);
     }
     let mut clip_targets = std::collections::BTreeSet::new();
     for spec in &parsed.clips {
@@ -1631,6 +1726,101 @@ mod tests {
                 "{items:?} must be a conflict"
             );
         }
+    }
+
+    #[test]
+    fn ui_control_flags_parse_and_require_a_window_token_and_distinct_ports() {
+        const TOKEN: &str = "control-token-123";
+        let args = run_args(&[
+            "--window",
+            "--demo",
+            "--ui-control",
+            "--ui-control-port",
+            "4760",
+            "--ui-control-token",
+            TOKEN,
+        ]);
+        assert!(args.ui_control);
+        assert_eq!(Some(4760), args.ui_control_port);
+        assert_eq!(Some(TOKEN.to_string()), args.ui_control_token);
+        assert!(USAGE.contains("--ui-control"));
+        assert!(USAGE.contains("--ui-control-port"));
+        assert!(USAGE.contains("--ui-control-token"));
+
+        let ephemeral = run_args(&[
+            "--window",
+            "--demo",
+            "--ui-control",
+            "--ui-control-port",
+            "0",
+            "--ui-control-token",
+            TOKEN,
+        ]);
+        assert_eq!(Some(0), ephemeral.ui_control_port);
+
+        let remote_bridge = run_args(&[
+            "--window",
+            "--demo",
+            "--host",
+            "10.0.0.5",
+            "--ui-control",
+            "--ui-control-port",
+            "4747",
+            "--ui-control-token",
+            TOKEN,
+        ]);
+        assert_eq!(Some(4747), remote_bridge.ui_control_port);
+
+        for items in [
+            vec!["--ui-control", "--ui-control-token", TOKEN],
+            vec!["--window", "--demo", "--ui-control-port", "4760"],
+            vec!["--window", "--demo", "--ui-control-token", TOKEN],
+            vec![
+                "--window",
+                "--demo",
+                "--ui-control",
+                "--ui-control-port",
+                "4747",
+                "--ui-control-token",
+                TOKEN,
+            ],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must be a conflict"
+            );
+        }
+
+        assert!(matches!(
+            parse_args(&[
+                "--window",
+                "--demo",
+                "--ui-control",
+                "--ui-control-token",
+                "short",
+            ]),
+            Err(CliError::InvalidValue { .. })
+        ));
+
+        // The token requirement and the env fallback are tested on the pure
+        // resolver so the test never depends on the ambient environment.
+        assert!(matches!(
+            resolve_ui_control_token(None, None),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            resolve_ui_control_token(None, Some(String::new())),
+            Err(CliError::Conflict(_))
+        ));
+        assert_eq!(
+            TOKEN.to_string(),
+            resolve_ui_control_token(None, Some(TOKEN.to_string())).unwrap()
+        );
+        assert_eq!(
+            "flag-token-123".to_string(),
+            resolve_ui_control_token(Some("flag-token-123".to_string()), Some(TOKEN.to_string()))
+                .unwrap()
+        );
     }
 
     #[test]

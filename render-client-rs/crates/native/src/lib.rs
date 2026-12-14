@@ -28,6 +28,7 @@ pub mod render_loop;
 pub mod scene_edit;
 pub mod screenshot;
 pub mod ui;
+pub mod ui_control;
 pub mod window;
 
 pub use bake::{bake_scene, BakeError, BakeFormat, BakeStats};
@@ -66,4 +67,9 @@ pub use ui::{
     build_overlay as build_ui_overlay, UiAction, UiAnchor, UiData, UiDocument, UiDocumentError,
     UiFrameOptions, UiScreen, UiStyle, UiWidget, UiWindow, FORMAT as UI_FORMAT,
     SELECTION_SCREEN as UI_SELECTION_SCREEN, VERSION as UI_VERSION,
+};
+pub use ui_control::{
+    ActionSource, ClientState, ControlAction, ControlError, ControlListing, ControlRequest,
+    UiControlOptions, UiControlServer, DEFAULT_PORT as UI_CONTROL_DEFAULT_PORT,
+    MAX_LINE_BYTES as UI_CONTROL_MAX_LINE_BYTES,
 };

@@ -23,6 +23,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -35,8 +36,8 @@ use oncraft_client_core::{
 use oncraft_wgpu_renderer::ui_kit::{push_line, push_rect};
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
-    GlyphAtlas, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayFrame, OverlayImage,
-    OverlayTarget, RenderError, RendererOptions, WgpuRenderer,
+    GlyphAtlas, HitRegion, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayFrame,
+    OverlayImage, OverlayTarget, RenderError, RendererOptions, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -78,6 +79,20 @@ use crate::ui::{
     build_overlay as build_ui_overlay, UiAssets, UiData, UiDocument, UiFrameOptions,
     SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
 };
+use crate::ui_control::{
+    ActionExpectation, ActionSource, ClientState, ControlAction, ControlError, ControlListing,
+    ControlRequest, UiControlOptions, UiControlServer, MAX_PENDING_REQUESTS,
+};
+
+/// User event used only to wake the winit loop after a UI-control request.
+#[derive(Debug, Clone, Copy)]
+struct ControlWake;
+
+/// Receiver and listener for the opt-in UI-control endpoint.
+struct ControlLink {
+    requests: Receiver<ControlRequest>,
+    _server: UiControlServer,
+}
 
 /// Пауза перед повторным подключением.
 const RECONNECT_DELAY: Duration = Duration::from_millis(500);
@@ -144,6 +159,8 @@ pub struct WindowOptions {
     pub benchmark: Option<BenchmarkOptions>,
     /// Render transport: JSON Lines, binary schema v2 or auto.
     pub protocol: ProtocolMode,
+    /// Opt-in loopback UI-control endpoint for agents and tests.
+    pub ui_control: Option<UiControlOptions>,
 }
 
 impl Default for WindowOptions {
@@ -174,6 +191,7 @@ impl Default for WindowOptions {
             input_map: None,
             benchmark: None,
             protocol: ProtocolMode::Json,
+            ui_control: None,
         }
     }
 }
@@ -203,6 +221,7 @@ pub enum WindowError {
     ModelScene(String),
     UiDocument(String),
     Benchmark(String),
+    Control(String),
 }
 
 impl std::fmt::Display for WindowError {
@@ -215,6 +234,7 @@ impl std::fmt::Display for WindowError {
             Self::ModelScene(detail) => write!(f, "model scene failed: {detail}"),
             Self::UiDocument(detail) => write!(f, "ui document failed: {detail}"),
             Self::Benchmark(detail) => write!(f, "benchmark failed: {detail}"),
+            Self::Control(detail) => write!(f, "ui-control failed: {detail}"),
         }
     }
 }
@@ -232,9 +252,32 @@ impl From<RenderError> for WindowError {
 /// Возвращается только после закрытия окна (или `exit_after`). Ошибка
 /// создания окна/рендерера возвращается сразу, а не теряется в event loop.
 pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSummary, WindowError> {
-    let event_loop = EventLoop::new().map_err(|error| WindowError::EventLoop(error.to_string()))?;
+    let event_loop = EventLoop::<ControlWake>::with_user_event()
+        .build()
+        .map_err(|error| WindowError::EventLoop(error.to_string()))?;
     event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + FRAME_INTERVAL));
-    let mut app = WindowApp::new(options, host, port);
+    let control = match options.ui_control.clone() {
+        Some(control_options) => {
+            control_options
+                .validate()
+                .map_err(|error| WindowError::Control(error.to_string()))?;
+            let proxy = event_loop.create_proxy();
+            let (sender, requests) = std::sync::mpsc::sync_channel(MAX_PENDING_REQUESTS);
+            let wake = Arc::new(move || proxy.send_event(ControlWake).is_ok());
+            let server = UiControlServer::spawn(control_options, sender, wake)
+                .map_err(|error| WindowError::Control(error.to_string()))?;
+            println!(
+                "ui-control: 127.0.0.1:{} protocol 1 (token required)",
+                server.port()
+            );
+            Some(ControlLink {
+                requests,
+                _server: server,
+            })
+        }
+        None => None,
+    };
+    let mut app = WindowApp::new(options, host, port, control);
     print_audio_status(app.audio.status());
     let run_result = event_loop.run_app(&mut app);
     if let Some(error) = app.startup_error.take() {
@@ -478,6 +521,14 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         ui_document,
         ui_screen: args.ui_screen.clone(),
         ui_images,
+        ui_control: args
+            .ui_control
+            .then(|| crate::ui_control::UiControlOptions {
+                port: args
+                    .ui_control_port
+                    .unwrap_or(crate::ui_control::DEFAULT_PORT),
+                token: args.ui_control_token.clone().unwrap_or_default(),
+            }),
         scene_export: args.export_scene.clone(),
         model_camera: args.model_camera,
         race: args.race,
@@ -1314,6 +1365,8 @@ struct WindowApp {
     /// simulation or renderer state.
     debug: DebugUi,
     debug_frame_clock: Option<Instant>,
+    /// Opt-in loopback control endpoint; requests are drained on this thread.
+    control: Option<ControlLink>,
 }
 
 /// Camera matrix and eye used for screen-ray construction and marker projection.
@@ -1606,6 +1659,183 @@ impl WindowApp {
         }
     }
 
+    /// Drain queued UI-control requests on the main thread. Called from
+    /// `user_event`, so the endpoint never touches window state from its own
+    /// threads.
+    fn drain_control_requests(&mut self) {
+        let Some(control) = self.control.as_ref() else {
+            return;
+        };
+        let requests = control.requests.try_iter().collect::<Vec<_>>();
+        for request in requests {
+            self.handle_control_request(request);
+        }
+    }
+
+    fn handle_control_request(&mut self, request: ControlRequest) {
+        match request {
+            ControlRequest::List { reply } => {
+                let _ = reply.send(self.control_listing());
+            }
+            ControlRequest::State { reply } => {
+                let _ = reply.send(Ok(self.control_state()));
+            }
+            ControlRequest::Invoke {
+                index,
+                expected,
+                reply,
+            } => {
+                let _ = reply.send(self.control_invoke(index, &expected));
+            }
+        }
+    }
+
+    /// Actions currently reachable by a click on the UI-document overlay.
+    ///
+    /// Only `UiAction` and `close-selection` are exposed. Gameplay actions
+    /// (`BuyItem`, `ChooseDialogue`, …) are intentionally absent: this endpoint
+    /// must not become a game channel.
+    fn control_listing(&self) -> Result<ControlListing, ControlError> {
+        let view = self.last_view.as_ref().ok_or(ControlError::UiNotReady)?;
+        if self.hud_atlas.is_none() {
+            return Err(ControlError::UiNotReady);
+        }
+        let frame = self.ui_frame(view).ok_or(ControlError::UiNotReady)?;
+        Ok(ControlListing {
+            frame: self.frames,
+            actions: frame
+                .regions
+                .iter()
+                .filter_map(control_action_from_region)
+                .collect(),
+        })
+    }
+
+    fn control_state(&self) -> ClientState {
+        let ready = self.last_view.is_some();
+        ClientState {
+            connected: self.connected() || self.demo.is_some(),
+            frames: self.frames,
+            screen: self.ui_screen.clone(),
+            external_ui: self.ui_external,
+            selection: self.selection.as_ref().map(|selection| match selection {
+                Selection::SceneDraw { .. } => "scene-draw".to_string(),
+                Selection::ModelInstance { .. } => "model-instance".to_string(),
+            }),
+            ready,
+            actions: if ready {
+                self.control_listing()
+                    .map(|listing| listing.actions.len())
+                    .unwrap_or(0)
+            } else {
+                0
+            },
+        }
+    }
+
+    fn control_invoke(
+        &mut self,
+        index: usize,
+        expected: &ActionExpectation,
+    ) -> Result<(), ControlError> {
+        let listing = self.control_listing()?;
+        let action = listing
+            .actions
+            .get(index)
+            .ok_or(ControlError::StaleAction)?
+            .clone();
+        if let Some(id) = &expected.id {
+            if id != &action.id {
+                return Err(ControlError::StaleAction);
+            }
+        }
+        match &expected.payload {
+            None => {}
+            Some(None) if action.payload.is_some() => return Err(ControlError::StaleAction),
+            Some(Some(payload)) if action.payload.as_deref() != Some(payload.as_str()) => {
+                return Err(ControlError::StaleAction);
+            }
+            _ => {}
+        }
+        match action.source {
+            ActionSource::Document => {
+                self.apply_document_ui_action(&action.id, action.payload.as_deref());
+            }
+            ActionSource::Builtin if action.id == "close-selection" => {
+                self.clear_selection();
+            }
+            ActionSource::Builtin => return Err(ControlError::NotAllowed),
+        }
+        self.request_redraw();
+        Ok(())
+    }
+
+    /// Shared dispatcher for UI-document actions. A mouse click and the local
+    /// control endpoint both land here, so the two paths cannot drift.
+    fn apply_document_ui_action(&mut self, id: &str, payload: Option<&str>) {
+        match id {
+            "close-selection" => self.clear_selection(),
+            "nudge" => {
+                if let Some(axis) = payload.and_then(editor_axis) {
+                    self.nudge_selected_draw(axis, 1.0);
+                }
+            }
+            "reset-draw" => {
+                self.reset_selected_draw();
+            }
+            "focus-selection" => {
+                self.focus_selected_draw();
+            }
+            "save-scene" => {
+                self.save_scene();
+            }
+            "gizmo-mode" => {
+                let mode = payload.and_then(|payload| {
+                    if payload.eq_ignore_ascii_case("cycle") {
+                        Some(self.gizmo_mode.next())
+                    } else {
+                        GizmoMode::parse(payload)
+                    }
+                });
+                if let Some(mode) = mode {
+                    self.set_gizmo_mode(mode);
+                }
+            }
+            "anim-next" => {
+                self.handle_animation_ui_action("next", payload);
+            }
+            "anim-prev" => {
+                self.handle_animation_ui_action("previous", payload);
+            }
+            "anim-pause" => {
+                self.handle_animation_ui_action("pause", payload);
+            }
+            "anim-restart" => {
+                self.handle_animation_ui_action("restart", payload);
+            }
+            "anim-loop" => {
+                self.handle_animation_ui_action("loop", payload);
+            }
+            "anim-speed" => {
+                self.handle_animation_ui_action("speed", payload);
+            }
+            "cam-frame" => {
+                self.frame_model_scene();
+            }
+            "cam-reset" => {
+                if let Some(orbit) = self.model_orbit.as_mut() {
+                    orbit.reset();
+                }
+                println!("camera: reset");
+            }
+            "cam-focus" => {
+                self.focus_selected_draw();
+            }
+            "ui-panel" => {}
+            other => println!("ui-action: id={other} payload={}", payload.unwrap_or("-")),
+        }
+    }
+
     fn ui_action_at_cursor(&self) -> Option<OverlayAction> {
         let view = self.last_view.as_ref()?;
         let frame = self.ui_frame(view)?;
@@ -1617,70 +1847,7 @@ impl WindowApp {
     fn handle_ui_click(&mut self) -> bool {
         match self.ui_action_at_cursor() {
             Some(OverlayAction::UiAction { id, payload }) => {
-                match id.as_str() {
-                    "close-selection" => self.clear_selection(),
-                    "nudge" => {
-                        if let Some(axis) = payload.as_deref().and_then(editor_axis) {
-                            self.nudge_selected_draw(axis, 1.0);
-                        }
-                    }
-                    "reset-draw" => {
-                        self.reset_selected_draw();
-                    }
-                    "focus-selection" => {
-                        self.focus_selected_draw();
-                    }
-                    "save-scene" => {
-                        self.save_scene();
-                    }
-                    "gizmo-mode" => {
-                        let mode = payload.as_deref().and_then(|payload| {
-                            if payload.eq_ignore_ascii_case("cycle") {
-                                Some(self.gizmo_mode.next())
-                            } else {
-                                GizmoMode::parse(payload)
-                            }
-                        });
-                        if let Some(mode) = mode {
-                            self.set_gizmo_mode(mode);
-                        }
-                    }
-                    "anim-next" => {
-                        self.handle_animation_ui_action("next", payload.as_deref());
-                    }
-                    "anim-prev" => {
-                        self.handle_animation_ui_action("previous", payload.as_deref());
-                    }
-                    "anim-pause" => {
-                        self.handle_animation_ui_action("pause", payload.as_deref());
-                    }
-                    "anim-restart" => {
-                        self.handle_animation_ui_action("restart", payload.as_deref());
-                    }
-                    "anim-loop" => {
-                        self.handle_animation_ui_action("loop", payload.as_deref());
-                    }
-                    "anim-speed" => {
-                        self.handle_animation_ui_action("speed", payload.as_deref());
-                    }
-                    "cam-frame" => {
-                        self.frame_model_scene();
-                    }
-                    "cam-reset" => {
-                        if let Some(orbit) = self.model_orbit.as_mut() {
-                            orbit.reset();
-                        }
-                        println!("camera: reset");
-                    }
-                    "cam-focus" => {
-                        self.focus_selected_draw();
-                    }
-                    "ui-panel" => {}
-                    other => println!(
-                        "ui-action: id={other} payload={}",
-                        payload.as_deref().unwrap_or("-")
-                    ),
-                }
+                self.apply_document_ui_action(&id, payload.as_deref());
                 self.request_redraw();
                 true
             }
@@ -1759,7 +1926,7 @@ impl WindowApp {
 }
 
 impl WindowApp {
-    fn new(options: WindowOptions, host: String, port: u16) -> Self {
+    fn new(options: WindowOptions, host: String, port: u16, control: Option<ControlLink>) -> Self {
         let started = Instant::now();
         let benchmark = options
             .benchmark
@@ -1925,6 +2092,7 @@ impl WindowApp {
             benchmark_written: None,
             debug: DebugUi::new(debug_ui, debug_ui_possible),
             debug_frame_clock: None,
+            control,
         }
     }
 
@@ -3537,7 +3705,11 @@ impl WindowApp {
     }
 }
 
-impl ApplicationHandler for WindowApp {
+impl ApplicationHandler<ControlWake> for WindowApp {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ControlWake) {
+        self.drain_control_requests();
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -4032,6 +4204,27 @@ fn buy_quantity(presentation: &PresentationModel, template_id: &str, shift: bool
     quantity.max(1)
 }
 
+/// Map a rendered hit region to the narrow set exposed by the control endpoint.
+///
+/// Gameplay actions are ignored on purpose; see [`WindowApp::control_listing`].
+fn control_action_from_region(region: &HitRegion) -> Option<ControlAction> {
+    match &region.action {
+        OverlayAction::UiAction { id, payload } => Some(ControlAction {
+            id: id.clone(),
+            payload: payload.clone(),
+            rect: region.rect,
+            source: ActionSource::Document,
+        }),
+        OverlayAction::CloseSelection => Some(ControlAction {
+            id: "close-selection".to_string(),
+            payload: None,
+            rect: region.rect,
+            source: ActionSource::Builtin,
+        }),
+        _ => None,
+    }
+}
+
 /// winit-клавиша в независимый [`Key`].
 fn action_label(action: &oncraft_client_core::Action) -> String {
     use oncraft_client_core::Action;
@@ -4140,6 +4333,40 @@ mod tests {
         };
         assert!(options.net_input);
         assert!(!options.race, "net-input must not enable race assumptions");
+    }
+
+    #[test]
+    fn control_action_mapping_exposes_document_actions_and_builtin_close_only() {
+        let document = HitRegion {
+            rect: [1.0, 2.0, 3.0, 4.0],
+            action: OverlayAction::UiAction {
+                id: "nudge".to_string(),
+                payload: Some("x".to_string()),
+            },
+        };
+        let action = control_action_from_region(&document).expect("document action");
+        assert_eq!("nudge", action.id);
+        assert_eq!(Some("x".to_string()), action.payload);
+        assert_eq!([1.0, 2.0, 3.0, 4.0], action.rect);
+        assert_eq!(ActionSource::Document, action.source);
+
+        let close = HitRegion {
+            rect: [5.0, 6.0, 7.0, 8.0],
+            action: OverlayAction::CloseSelection,
+        };
+        let action = control_action_from_region(&close).expect("builtin close action");
+        assert_eq!("close-selection", action.id);
+        assert_eq!(None, action.payload);
+        assert_eq!([5.0, 6.0, 7.0, 8.0], action.rect);
+        assert_eq!(ActionSource::Builtin, action.source);
+
+        let buy = HitRegion {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            action: OverlayAction::BuyItem {
+                template_id: "laser".to_string(),
+            },
+        };
+        assert!(control_action_from_region(&buy).is_none());
     }
 
     #[test]

@@ -61,6 +61,7 @@ private tooling are not part of this export.
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
 - [Model scene runtime](MODEL-SCENE-RUNTIME.md) - imported glTF/GLB/OCPK scenes, GPU-skinned clips, bone attachments, material overrides, the play-in-editor, `oncraft.scene-edit` v2 and standalone baking.
 - [UI Document](UI-DOCUMENT.md) - versioned native overlay document v2: anchored windows, nested panels, lists, buttons, tooltips, PNG image widgets and palette themes.
+- [UI Control](UI-CONTROL.md) - opt-in loopback control endpoint for the native client: line-JSON v1, mandatory token, action listing and invoke through the click dispatcher; UI-document actions only, no gameplay authority.
 - [Asset pack](ASSET-PACK.md) - OCPK v1 container, reader/registry and streaming.
 - [KTX2](KTX2.md) - KTX2 formats, upload, BC7 encoding and feature gating.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
