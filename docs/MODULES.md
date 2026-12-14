@@ -36,7 +36,7 @@
 | `:steering` | Локальное движение: seek/flee/arrive/pursue/evade, boids, obstacle avoidance, path following |
 | `:turn-scheduler` | Turn/round scheduler: initiative, фазы, action points, timed effects, skip/delay/stun, event log |
 | `:card-core` | Карты, зоны, seeded shuffle/draw/reshuffle, visibility и события |
-| `:input-actions` | Device-agnostic controls, action map, контексты/приоритеты, dead zones, buffering, chords и N-ary chord specs; versioned `config/input-map.json`, runtime remapping и atomic user profiles |
+| `:input-actions` | Device-agnostic controls, action map, контексты со стеком и предикатами, dead zones, ramp, buffering, physical keys, N-арные chord specs, детекция конфликтов и запросы привязок; versioned `config/input-map.json` v4, runtime remapping и atomic user profiles v2 |
 | `:lua-scripting` | Sandboxed LuaJ: deterministic RNG/tick, instruction budget, typed host snapshot и allowlisted commands |
 | `:lua-game-bridge` | Детерминированный мост Lua → `NetworkWorld`: read-only snapshot, allowlist `thrust`/`turn`/`brake`, caller-owned tick loop, checksum/versioning и headless demo |
 | `:world-streaming` | Детерминированный координатор ячеек: LOD/hysteresis, бюджеты, prediction, pinning, retry/cancel и `CellSource` |
