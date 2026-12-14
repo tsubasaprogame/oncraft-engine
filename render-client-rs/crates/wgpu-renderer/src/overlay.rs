@@ -1270,19 +1270,38 @@ pub fn build_space_hud(
         }
     }
 
-    // Свободный полёт: короткая подсказка слева над доком.
+    // Свободный полёт: короткая подсказка слева. На узком окне между доком
+    // оружия и панелью активностей две строки не помещаются, поэтому подсказка
+    // сжимается в одну строку и садится под активности, не перекрывая док.
     if model.combat.is_none() {
-        let mh = 54.0;
-        let my = height - BOTTOM_H - 10.0 - mh;
-        hud.panel(margin, my, 270.0, mh, B8_PANEL, B8_LINE);
-        hud.text("СВОБОДНЫЙ ПОЛЁТ", margin + 12.0, my + 9.0, 0.42, B8_ACCENT);
-        hud.text(
-            "ЛКМ ПО ПРОСТРАНСТВУ — КУРС",
-            margin + 12.0,
-            my + 30.0,
-            0.34,
-            B8_MUTED,
-        );
+        const HINT_W: f32 = 270.0;
+        let wide = margin + HINT_W <= dx - 10.0;
+        let mh = if wide { 54.0 } else { 30.0 };
+        let my = if wide {
+            height - BOTTOM_H - 10.0 - mh
+        } else {
+            dy - 10.0 - mh
+        };
+        hud.panel(margin, my, HINT_W, mh, B8_PANEL, B8_LINE);
+        if wide {
+            hud.text("СВОБОДНЫЙ ПОЛЁТ", margin + 12.0, my + 9.0, 0.42, B8_ACCENT);
+            hud.text(
+                "ЛКМ ПО ПРОСТРАНСТВУ — КУРС",
+                margin + 12.0,
+                my + 30.0,
+                0.34,
+                B8_MUTED,
+            );
+        } else {
+            let width = hud.text("СВОБОДНЫЙ ПОЛЁТ", margin + 12.0, my + 9.0, 0.38, B8_ACCENT);
+            hud.text(
+                " · ЛКМ — КУРС",
+                margin + 12.0 + width,
+                my + 9.0,
+                0.34,
+                B8_MUTED,
+            );
+        }
     }
 
     // Нижняя панель.
@@ -2454,6 +2473,70 @@ mod tests {
         assert!(
             !frame.solid.is_empty(),
             "B8-панели должны рисоваться отдельными квадами"
+        );
+    }
+
+    #[test]
+    fn free_flight_hint_does_not_cover_the_weapon_dock() {
+        // На узком окне подсказка слева попала бы на док оружия. Она должна
+        // сжиматься в одну строку и садиться между активностями и доком.
+        let frame = build_space_hud(&model(FUEL_IN_SPACE), [1024, 576], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "СВОБОДНЫЙ ПОЛЁТ"));
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line.contains("ЛКМ — КУРС") || line.contains("ЛКМ ПО ПРОСТРАНСТВУ")));
+
+        // Каждая панель кладётся как заливка и четыре рамки; группы по 6
+        // сплошных вершин, цвет первой — цвет заливки. Пиксельные координаты
+        // восстанавливаем из клип-пространства обратно.
+        let mut fills: Vec<([f32; 4], [f32; 4])> = Vec::new();
+        for group in frame.solid.as_chunks::<6>().0 {
+            let points: Vec<[f32; 2]> = group
+                .iter()
+                .map(|vertex| {
+                    [
+                        (vertex.position[0] + 1.0) * 0.5 * 1024.0,
+                        (1.0 - vertex.position[1]) * 0.5 * 576.0,
+                    ]
+                })
+                .collect();
+            let x0 = points.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+            let x1 = points.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+            let y0 = points.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            let y1 = points.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+            fills.push(([x0, y0, x1, y1], group[0].color));
+        }
+
+        let hint = fills
+            .iter()
+            .find(|(rect, color)| {
+                *color == B8_PANEL
+                    && (rect[2] - rect[0] - 270.0).abs() < 1.0
+                    && (rect[3] - rect[1] - 30.0).abs() < 1.0
+            })
+            .expect("подсказка свободного полёта нарисована");
+        let dock = fills
+            .iter()
+            .find(|(_, color)| *color == B8_RAISED)
+            .expect("док оружия нарисован");
+        let activities = fills
+            .iter()
+            .find(|(rect, _)| {
+                (rect[2] - rect[0] - 300.0).abs() < 1.0 && (rect[3] - rect[1] - 142.0).abs() < 1.0
+            })
+            .expect("панель активностей нарисована");
+        assert!(
+            !overlaps(hint.0, dock.0),
+            "подсказка {:?} перекрывает док {:?}",
+            hint,
+            dock
+        );
+        assert!(
+            !overlaps(hint.0, activities.0),
+            "подсказка {:?} перекрывает активности {:?}",
+            hint,
+            activities
         );
     }
 
