@@ -26,7 +26,7 @@ use oncraft_wgpu_renderer::overlay::{
 use oncraft_wgpu_renderer::text::TextQuad;
 use oncraft_wgpu_renderer::ui_kit::{draw_text_at, push_panel, push_quad, push_rect};
 use oncraft_wgpu_renderer::GlyphAtlas;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "oncraft.ui-document";
 pub const VERSION: u32 = 2;
@@ -227,6 +227,19 @@ pub enum UiAnchor {
     Center,
 }
 
+impl UiAnchor {
+    /// Stable kebab-case name used by both the document and the overlay snapshot.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TopLeft => "top-left",
+            Self::TopRight => "top-right",
+            Self::BottomLeft => "bottom-left",
+            Self::BottomRight => "bottom-right",
+            Self::Center => "center",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum UiWidget {
@@ -283,6 +296,19 @@ pub enum UiStyle {
     Muted,
     Accent,
     Warning,
+}
+
+impl UiStyle {
+    /// Stable kebab-case selector used by both the document and the overlay snapshot.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Title => "title",
+            Self::Muted => "muted",
+            Self::Accent => "accent",
+            Self::Warning => "warning",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -801,6 +827,159 @@ fn default_window_width() -> f32 {
 
 fn default_image_height() -> f32 {
     64.0
+}
+
+/// Machine-readable description of one document screen, with `{{key}}` values resolved.
+///
+/// The overlay frame itself is pixels and hit regions. This snapshot is the semantic view an
+/// observing agent needs to read the frame without a window: document format/version, the active
+/// screen, every window and row in render order, and the opaque actions the rows dispatch. It is
+/// derived from the same parsed document as [`build_overlay`], so text and actions cannot drift.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiScreenSnapshot {
+    pub format: String,
+    pub version: u32,
+    pub screen: String,
+    /// Every screen id in the document, in document order.
+    pub screens: Vec<String>,
+    pub windows: Vec<UiWindowSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiWindowSnapshot {
+    pub id: String,
+    pub title: String,
+    pub anchor: &'static str,
+    pub width: f32,
+    pub offset: [f32; 2],
+    pub rows: Vec<UiWidgetSnapshot>,
+}
+
+/// One row of a window. Only fields meaningful for `kind` are serialized.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiWidgetSnapshot {
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<UiActionSnapshot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<UiWidgetSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiActionSnapshot {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload: Option<String>,
+}
+
+impl UiDocument {
+    /// Describe one screen with bindings resolved, without touching any state.
+    ///
+    /// Rows beyond [`MAX_DEPTH`] are omitted exactly like [`build_overlay`] omits them, so the
+    /// snapshot never advertises a row that is not rendered.
+    pub fn snapshot(
+        &self,
+        screen: &str,
+        data: &UiData,
+    ) -> Result<UiScreenSnapshot, UiDocumentError> {
+        let screen_ref = self
+            .screen(screen)
+            .ok_or_else(|| UiDocumentError::Invalid(format!("screen '{screen}' is not present")))?;
+        Ok(UiScreenSnapshot {
+            format: self.format.clone(),
+            version: self.version,
+            screen: screen_ref.id.clone(),
+            screens: self
+                .screens
+                .iter()
+                .map(|screen| screen.id.clone())
+                .collect(),
+            windows: screen_ref
+                .windows
+                .iter()
+                .map(|window| UiWindowSnapshot {
+                    id: window.id.clone(),
+                    title: bind(&window.title, data),
+                    anchor: window.anchor.as_str(),
+                    width: window.width,
+                    offset: window.offset,
+                    rows: window
+                        .rows
+                        .iter()
+                        .filter_map(|row| widget_snapshot(row, data, 0))
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+}
+
+fn widget_snapshot(widget: &UiWidget, data: &UiData, depth: usize) -> Option<UiWidgetSnapshot> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let snapshot = match widget {
+        UiWidget::Label { text, style, .. } => UiWidgetSnapshot {
+            kind: "label",
+            text: Some(bind(text, data)),
+            style: Some(style.as_str()),
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::Button { text, action, .. } => UiWidgetSnapshot {
+            kind: "button",
+            text: Some(bind(text, data)),
+            action: Some(action_snapshot(action)),
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::List { items, .. } => UiWidgetSnapshot {
+            kind: "list",
+            items: items.iter().map(|item| bind(item, data)).collect(),
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::Separator => UiWidgetSnapshot {
+            kind: "separator",
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::Spacer { .. } => UiWidgetSnapshot {
+            kind: "spacer",
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::Image {
+            caption, action, ..
+        } => UiWidgetSnapshot {
+            kind: "image",
+            text: Some(bind(caption, data)),
+            action: action.as_ref().map(action_snapshot),
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::Panel { title, rows, .. } => UiWidgetSnapshot {
+            kind: "panel",
+            text: title.as_ref().map(|title| bind(title, data)),
+            rows: rows
+                .iter()
+                .filter_map(|row| widget_snapshot(row, data, depth + 1))
+                .collect(),
+            ..UiWidgetSnapshot::default()
+        },
+    };
+    Some(snapshot)
+}
+
+fn action_snapshot(action: &UiAction) -> UiActionSnapshot {
+    UiActionSnapshot {
+        id: action.id.clone(),
+        payload: action.payload.clone(),
+    }
 }
 
 /// Build the final overlay frame for one screen.
@@ -1632,6 +1811,86 @@ mod tests {
         let data = UiData::new().with("name", "OnCraft");
         assert_eq!("OnCraft / ", bind("{{name}} / {{missing}}", &data));
         assert_eq!("plain", bind("plain", &data));
+    }
+
+    #[test]
+    fn snapshot_describes_rows_with_bindings_and_actions() {
+        let document: UiDocument = serde_json::from_str(
+            r##"{
+              "format":"oncraft.ui-document","version":2,
+              "themes":{"amber":{"accent":"#ffcc00"}},
+              "screens":[{"id":"hud","theme":"amber","windows":[{
+                "id":"panel","title":"{{name}}","anchor":"bottom-left","width":300,"offset":[0,0],
+                "rows":[
+                  {"type":"label","text":"Hull {{hull}}","style":"warning"},
+                  {"type":"button","text":"Nudge {{name}}","action":{"id":"nudge","payload":"x"}},
+                  {"type":"list","items":["{{a}}","b"]},
+                  {"type":"panel","title":"Nested","rows":[{"type":"separator"}]}
+                ]
+              }]},
+              {"id":"other","windows":[]}]
+            }"##,
+        )
+        .expect("document");
+        document.validate().expect("valid");
+        let data = UiData::new()
+            .with("name", "OnCraft")
+            .with("hull", "42%")
+            .with("a", "first");
+        let snapshot = document.snapshot("hud", &data).expect("snapshot");
+        assert_eq!("oncraft.ui-document", snapshot.format);
+        assert_eq!(2, snapshot.version);
+        assert_eq!("hud", snapshot.screen);
+        assert_eq!(vec!["hud", "other"], snapshot.screens);
+        let window = &snapshot.windows[0];
+        assert_eq!("panel", window.id);
+        assert_eq!("OnCraft", window.title);
+        assert_eq!("bottom-left", window.anchor);
+        let rows = &window.rows;
+        assert_eq!("label", rows[0].kind);
+        assert_eq!(Some("Hull 42%"), rows[0].text.as_deref());
+        assert_eq!(Some("warning"), rows[0].style);
+        assert_eq!(None, rows[0].action);
+        assert_eq!("button", rows[1].kind);
+        assert_eq!(Some("Nudge OnCraft"), rows[1].text.as_deref());
+        assert_eq!(
+            Some(UiActionSnapshot {
+                id: "nudge".to_string(),
+                payload: Some("x".to_string()),
+            }),
+            rows[1].action
+        );
+        assert_eq!(["first", "b"], rows[2].items.as_slice());
+        assert_eq!("panel", rows[3].kind);
+        assert_eq!(Some("Nested"), rows[3].text.as_deref());
+        assert_eq!("separator", rows[3].rows[0].kind);
+
+        // The snapshot never advertises a screen the document does not have.
+        assert!(document.snapshot("missing", &data).is_err());
+    }
+
+    #[test]
+    fn snapshot_describes_rows_at_the_maximum_valid_depth() {
+        let mut nested = r#"{"type":"label","text":"deep"}"#.to_string();
+        for _ in 0..MAX_DEPTH {
+            nested = format!(r#"{{"type":"panel","rows":[{nested}]}}"#);
+        }
+        let document: UiDocument = serde_json::from_str(&format!(
+            r#"{{"format":"oncraft.ui-document","version":1,
+                "screens":[{{"id":"demo","windows":[{{"id":"w","title":"W","rows":[{nested}]}}]}}]}}"#
+        ))
+        .expect("document");
+        document.validate().expect("valid at the depth limit");
+        let snapshot = document.snapshot("demo", &UiData::new()).expect("snapshot");
+        let mut depth = 0;
+        let mut row = &snapshot.windows[0].rows[0];
+        while let Some(next) = row.rows.first() {
+            depth += 1;
+            row = next;
+        }
+        assert_eq!(MAX_DEPTH, depth);
+        assert_eq!("label", row.kind);
+        assert_eq!(Some("deep"), row.text.as_deref());
     }
 
     #[test]

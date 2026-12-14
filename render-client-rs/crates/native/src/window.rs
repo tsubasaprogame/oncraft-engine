@@ -80,8 +80,9 @@ use crate::ui::{
     SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
 };
 use crate::ui_control::{
-    ActionExpectation, ActionSource, ClientState, ControlAction, ControlError, ControlListing,
-    ControlRequest, UiControlOptions, UiControlServer, MAX_PENDING_REQUESTS,
+    resolve_action, ActionExpectation, ActionSource, ClientState, ControlAction, ControlError,
+    ControlListing, ControlRequest, OverlaySnapshot, UiControlOptions, UiControlServer,
+    MAX_PENDING_REQUESTS,
 };
 
 /// User event used only to wake the winit loop after a UI-control request.
@@ -1558,12 +1559,7 @@ impl WindowApp {
         if selection.is_none() && !self.ui_external {
             return None;
         }
-        let (mut data, marker) = match &selection {
-            Some(selection) => (selection.ui_data(), selection.marker),
-            None => (UiData::new(), None),
-        };
-        self.insert_animation_bindings(&mut data);
-        self.insert_scene_bindings(&mut data);
+        let (data, marker) = self.ui_document_data(selection);
         let atlas = self.hud_atlas.as_ref()?;
         let mut frame = match build_ui_overlay(
             &self.ui_document,
@@ -1590,6 +1586,20 @@ impl WindowApp {
             frame.solid = solid;
         }
         Some(frame)
+    }
+
+    /// Bindings visible to the active UI document: selection text plus animation/scene data.
+    ///
+    /// `ui_frame` and the read-only `overlay` op share this so an agent reads exactly the text
+    /// the frame was drawn with.
+    fn ui_document_data(&self, selection: Option<SelectionData>) -> (UiData, Option<[f32; 4]>) {
+        let (mut data, marker) = match &selection {
+            Some(selection) => (selection.ui_data(), selection.marker),
+            None => (UiData::new(), None),
+        };
+        self.insert_animation_bindings(&mut data);
+        self.insert_scene_bindings(&mut data);
+        (data, marker)
     }
 
     /// Expose the imported-animation state to UI-document bindings
@@ -1677,15 +1687,19 @@ impl WindowApp {
             ControlRequest::List { reply } => {
                 let _ = reply.send(self.control_listing());
             }
+            ControlRequest::Overlay { reply } => {
+                let _ = reply.send(self.control_overlay());
+            }
             ControlRequest::State { reply } => {
                 let _ = reply.send(Ok(self.control_state()));
             }
             ControlRequest::Invoke {
                 index,
+                screen,
                 expected,
                 reply,
             } => {
-                let _ = reply.send(self.control_invoke(index, &expected));
+                let _ = reply.send(self.control_invoke(index, screen, &expected));
             }
         }
     }
@@ -1730,33 +1744,59 @@ impl WindowApp {
             } else {
                 0
             },
+            document_version: self.ui_document.version,
         }
+    }
+
+    /// Read-only semantic view of the frame currently on screen.
+    ///
+    /// The document snapshot and the hit regions are built from the same selection bindings as
+    /// [`WindowApp::ui_frame`], so an agent sees the drawn text and the real click targets. The op
+    /// cannot change anything: it only describes.
+    fn control_overlay(&self) -> Result<OverlaySnapshot, ControlError> {
+        let view = self.last_view.as_ref().ok_or(ControlError::UiNotReady)?;
+        if self.hud_atlas.is_none() {
+            return Err(ControlError::UiNotReady);
+        }
+        let selection = self.selection_data(view);
+        if selection.is_none() && !self.ui_external {
+            return Err(ControlError::UiNotReady);
+        }
+        let (data, _) = self.ui_document_data(selection);
+        let document = self
+            .ui_document
+            .snapshot(&self.ui_screen, &data)
+            .map_err(|error| {
+                eprintln!("ui-document: {error}");
+                ControlError::UiNotReady
+            })?;
+        let frame = self.ui_frame(view).ok_or(ControlError::UiNotReady)?;
+        Ok(OverlaySnapshot {
+            frame: self.frames,
+            screen: self.ui_screen.clone(),
+            document,
+            actions: frame
+                .regions
+                .iter()
+                .filter_map(control_action_from_region)
+                .collect(),
+        })
     }
 
     fn control_invoke(
         &mut self,
-        index: usize,
+        index: Option<usize>,
+        screen: Option<String>,
         expected: &ActionExpectation,
     ) -> Result<(), ControlError> {
         let listing = self.control_listing()?;
-        let action = listing
-            .actions
-            .get(index)
-            .ok_or(ControlError::StaleAction)?
-            .clone();
-        if let Some(id) = &expected.id {
-            if id != &action.id {
-                return Err(ControlError::StaleAction);
-            }
-        }
-        match &expected.payload {
-            None => {}
-            Some(None) if action.payload.is_some() => return Err(ControlError::StaleAction),
-            Some(Some(payload)) if action.payload.as_deref() != Some(payload.as_str()) => {
-                return Err(ControlError::StaleAction);
-            }
-            _ => {}
-        }
+        let action = resolve_action(
+            &listing.actions,
+            index,
+            expected,
+            screen.as_deref(),
+            &self.ui_screen,
+        )?;
         match action.source {
             ActionSource::Document => {
                 self.apply_document_ui_action(&action.id, action.payload.as_deref());
