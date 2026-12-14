@@ -32,18 +32,25 @@ pub fn render(frame: &OverlayFrame, atlas: &GlyphAtlas, width: u32, height: u32)
             clip_to_pixels(triangle[2].position, samples_w, samples_h),
         ];
         let colors = [triangle[0].color, triangle[1].color, triangle[2].color];
-        raster(
-            &mut pixels,
-            samples_w,
-            samples_h,
-            points,
-            colors,
-            None,
-            None,
-        );
+        raster(&mut pixels, samples_w, samples_h, points, colors, None);
     }
 
     for quad in frame.vertices.as_chunks::<6>().0 {
+        let first = quad[0];
+        let last = quad[2];
+        // The quad is axis aligned, so the derivative along each axis is the
+        // texel density in that axis. `fwidth` reports the larger component;
+        // clip-space Y grows upwards while pixels grow downwards, hence `abs`.
+        let quad_width = ((last.position[0] - first.position[0]) * 0.5 * width as f32).abs();
+        let quad_height = ((last.position[1] - first.position[1]) * 0.5 * height as f32).abs();
+        let density_x =
+            (last.uv[0] - first.uv[0]).abs() * atlas.width as f32 / quad_width.max(1.0e-3);
+        let density_y =
+            (last.uv[1] - first.uv[1]).abs() * atlas.height as f32 / quad_height.max(1.0e-3);
+        let texels_per_pixel = density_x.max(density_y);
+        // Same quantity the shader gets from `fwidth`: how much of the stored
+        // distance range one screen pixel covers.
+        let gradient = texels_per_pixel / (2.0 * atlas.sdf_spread.max(1.0e-3));
         for indices in [[0usize, 1, 2], [3, 4, 5]] {
             let vertices = [quad[indices[0]], quad[indices[1]], quad[indices[2]]];
             let points = [
@@ -52,15 +59,17 @@ pub fn render(frame: &OverlayFrame, atlas: &GlyphAtlas, width: u32, height: u32)
                 clip_to_pixels(vertices[2].position, samples_w, samples_h),
             ];
             let colors = [vertices[0].color, vertices[1].color, vertices[2].color];
-            let uvs = [vertices[0].uv, vertices[1].uv, vertices[2].uv];
             raster(
                 &mut pixels,
                 samples_w,
                 samples_h,
                 points,
                 colors,
-                Some(uvs),
-                Some(atlas),
+                Some(GlyphSample {
+                    uvs: [vertices[0].uv, vertices[1].uv, vertices[2].uv],
+                    atlas,
+                    gradient,
+                }),
             );
         }
     }
@@ -109,14 +118,23 @@ fn clip_to_pixels(position: [f32; 2], width: u32, height: u32) -> [f32; 2] {
     ]
 }
 
+/// Glyph quads sample the distance-field atlas instead of using vertex colour
+/// coverage. `gradient` is texels per screen pixel over `2 * spread`, the same
+/// quantity the overlay shader derives from `fwidth`.
+#[derive(Clone, Copy)]
+struct GlyphSample<'a> {
+    uvs: [[f32; 2]; 3],
+    atlas: &'a GlyphAtlas,
+    gradient: f32,
+}
+
 fn raster(
     pixels: &mut [u8],
     width: u32,
     height: u32,
     points: [[f32; 2]; 3],
     colors: [[f32; 4]; 3],
-    uvs: Option<[[f32; 2]; 3]>,
-    coverage: Option<&GlyphAtlas>,
+    glyph: Option<GlyphSample<'_>>,
 ) {
     let min_x = points
         .iter()
@@ -155,7 +173,7 @@ fn raster(
             // is what the GPU sampler does at 1x: with pixel-snapped origins
             // that reads the glyph bitmap 1:1 instead of smearing every
             // letter across neighbouring texels.
-            let sample = if coverage.is_some() {
+            let sample = if glyph.is_some() {
                 let step = f32::from(SUPERSAMPLE as u16);
                 let center = step * 0.5;
                 [
@@ -177,10 +195,12 @@ fn raster(
                 colors[0][2] * w0 + colors[1][2] * w1 + colors[2][2] * w2,
                 colors[0][3] * w0 + colors[1][3] * w1 + colors[2][3] * w2,
             ];
-            if let (Some(uvs), Some(atlas)) = (uvs, coverage) {
-                let u = uvs[0][0] * w0 + uvs[1][0] * w1 + uvs[2][0] * w2;
-                let v = uvs[0][1] * w0 + uvs[1][1] * w1 + uvs[2][1] * w2;
-                color[3] *= sample_atlas(atlas, u, v);
+            if let Some(glyph) = glyph {
+                let u = glyph.uvs[0][0] * w0 + glyph.uvs[1][0] * w1 + glyph.uvs[2][0] * w2;
+                let v = glyph.uvs[0][1] * w0 + glyph.uvs[1][1] * w1 + glyph.uvs[2][1] * w2;
+                let distance = sample_atlas(glyph.atlas, u, v);
+                let edge = 0.5 * glyph.gradient.max(1.0e-4);
+                color[3] *= smoothstep(0.5 - edge, 0.5 + edge, distance);
             }
             blend(pixels, width, x, y, color);
         }
@@ -240,6 +260,13 @@ fn linear_to_srgb(value: f32) -> f32 {
     } else {
         1.055 * value.powf(1.0 / 2.4) - 0.055
     }
+}
+
+/// Hermite ramp, the WGSL `smoothstep` the overlay shader uses for the glyph
+/// distance field.
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn srgb_to_linear(value: f32) -> f32 {
@@ -408,5 +435,36 @@ mod tests {
         let frame = super::font_sheet(&fonts, 640, 360);
         let path = super::save(&frame, &atlas, 640, 360, "font-sheet");
         assert!(path.exists());
+    }
+
+    /// A glyph must keep its shape after the distance-field threshold: a
+    /// gradient bug once made the whole quad a flat half-transparent block.
+    #[test]
+    fn sdf_glyph_keeps_a_hollow_centre() {
+        let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
+        let fonts = crate::b8::Fonts::new(&atlas);
+        let mut paint = crate::b8::Paint::new(&fonts, 120.0, 70.0);
+        paint.text(
+            crate::b8::Role::Display,
+            "О",
+            20.0,
+            20.0,
+            crate::b8::palette::INK,
+        );
+        let pixels = super::render(&paint.frame, &atlas, 120, 70);
+        let inked = |x: u32, y: u32| pixels[((y * 120 + x) * 4) as usize] > 90;
+        let columns: Vec<u32> = (0..120).filter(|x| (0..70).any(|y| inked(*x, y))).collect();
+        let rows: Vec<u32> = (0..70).filter(|y| (0..120).any(|x| inked(x, *y))).collect();
+        assert!(!columns.is_empty() && !rows.is_empty(), "no glyph drawn");
+        let box_area = (columns.len() * rows.len()) as f32;
+        let ink_count = (0..70)
+            .flat_map(|y| (0..120).map(move |x| (x, y)))
+            .filter(|(x, y)| inked(*x, *y))
+            .count() as f32;
+        // A filled quad would cover the whole box; О is a ring around a counter.
+        assert!(
+            ink_count / box_area < 0.7,
+            "glyph looks filled: {ink_count} of {box_area}"
+        );
     }
 }

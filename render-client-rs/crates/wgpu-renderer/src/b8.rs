@@ -849,12 +849,13 @@ mod tests {
             .map(|vertex| vertex.position[0])
             .fold(f32::MIN, f32::max);
         let right_clip = clip_x(180.0, 200.0);
-        // Right side bearing of the last glyph may overhang the advance width
-        // by up to one pixel; anything more means the alignment is wrong.
-        let one_pixel = 2.0 / 200.0;
+        // The quad includes the transparent distance-field margin, so the
+        // rightmost vertex may sit past the edge even when the ink does not.
+        // Allow that margin plus one pixel of right side bearing.
+        let allowed = (atlas.ink_margin() + 1.0) * 2.0 / 200.0;
         assert!(
-            max_x <= right_clip + one_pixel + 1.0e-3,
-            "{max_x} <= {right_clip} + {one_pixel}"
+            max_x <= right_clip + allowed + 1.0e-3,
+            "{max_x} <= {right_clip} + {allowed}"
         );
     }
 }

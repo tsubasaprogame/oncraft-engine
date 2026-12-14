@@ -37,6 +37,11 @@ pub const DEFAULT_FONT_PX: f32 = 24.0;
 /// Во столько раз атлас растрируется крупнее логического размера шрифта.
 const SUPERSAMPLE: f32 = 2.0;
 
+/// Радиус distance field вокруг глифа в текселях атласа. Поле шире пикселя
+/// сглаживания на всех кеглях, поэтому край остаётся ровным, а не зависит от
+/// субпиксельной фазы растра.
+const SDF_RADIUS: u32 = 4;
+
 /// Отступ между глифами в атласе, пиксели.
 const GLYPH_PADDING: u32 = 1;
 
@@ -114,6 +119,9 @@ pub struct GlyphAtlas {
     pub height: u32,
     /// Альфа-канал `ATLAS_SIZE`², построчно.
     pub pixels: Vec<u8>,
+    /// Полуширина distance field в текселях атласа. Значение в `pixels`
+    /// закодировано как `0.5 + distance / (2 * sdf_spread)`.
+    pub sdf_spread: f32,
     /// Метрики кегля по умолчанию ([`DEFAULT_FONT_PX`] или первый из списка).
     pub ascent: f32,
     pub line_height: f32,
@@ -171,11 +179,11 @@ impl GlyphAtlas {
 
             for character in charset() {
                 let (metrics, bitmap) = font.rasterize(character, raster_px);
-                let glyph_width = metrics.width as u32;
-                let glyph_height = metrics.height as u32;
+                let coverage_width = metrics.width as u32;
+                let coverage_height = metrics.height as u32;
                 let advance = metrics.advance_width;
 
-                if glyph_width == 0 || glyph_height == 0 {
+                if coverage_width == 0 || coverage_height == 0 {
                     // Пробелы и другие нулевые глифы: только продвижение.
                     glyphs.insert(
                         character,
@@ -194,6 +202,18 @@ impl GlyphAtlas {
                     continue;
                 }
 
+                // Distance field с полем вокруг глифа: край можно сглаживать
+                // по производной, поэтому он не зависит от того, попал ли
+                // глиф на целый пиксель.
+                let field = sdf_field(
+                    &bitmap,
+                    coverage_width as usize,
+                    coverage_height as usize,
+                    SDF_RADIUS as usize,
+                );
+                let glyph_width = coverage_width + SDF_RADIUS * 2;
+                let glyph_height = coverage_height + SDF_RADIUS * 2;
+
                 if pen_x + glyph_width + GLYPH_PADDING > ATLAS_SIZE {
                     pen_x = 0;
                     pen_y += row_height + GLYPH_PADDING;
@@ -207,7 +227,7 @@ impl GlyphAtlas {
                     let source = (row * glyph_width) as usize;
                     let target = ((pen_y + row) * ATLAS_SIZE + pen_x) as usize;
                     pixels[target..target + glyph_width as usize]
-                        .copy_from_slice(&bitmap[source..source + glyph_width as usize]);
+                        .copy_from_slice(&field[source..source + glyph_width as usize]);
                 }
 
                 glyphs.insert(
@@ -217,10 +237,12 @@ impl GlyphAtlas {
                         v0: pen_y as f32 / ATLAS_SIZE as f32,
                         u1: (pen_x + glyph_width) as f32 / ATLAS_SIZE as f32,
                         v1: (pen_y + glyph_height) as f32 / ATLAS_SIZE as f32,
-                        width: metrics.width as f32 / supersample,
-                        height: metrics.height as f32 / supersample,
-                        xmin: metrics.xmin as f32 / supersample,
-                        ymin: metrics.ymin as f32 / supersample,
+                        // Квад включает поле SDF, поэтому ширина больше
+                        // покрытия на два радиуса, а смещение сдвинуто назад.
+                        width: glyph_width as f32 / supersample,
+                        height: glyph_height as f32 / supersample,
+                        xmin: (metrics.xmin as f32 - SDF_RADIUS as f32) / supersample,
+                        ymin: (metrics.ymin as f32 - SDF_RADIUS as f32) / supersample,
                         advance: advance / supersample,
                     },
                 );
@@ -257,6 +279,7 @@ impl GlyphAtlas {
             width: ATLAS_SIZE,
             height: ATLAS_SIZE,
             pixels,
+            sdf_spread: SDF_RADIUS as f32,
             ascent: default.ascent,
             line_height: default.line_height,
             default_px: default.px,
@@ -305,6 +328,11 @@ impl GlyphAtlas {
         } else {
             1.0
         }
+    }
+
+    /// Логический запас вокруг глифа, который добавляет distance field.
+    pub fn ink_margin(&self) -> f32 {
+        self.sdf_spread / SUPERSAMPLE
     }
 
     /// Ascent кегля, ближайшего к `px`, в логических пикселях этого кегля.
@@ -525,6 +553,120 @@ fn key(px: f32) -> u16 {
     px.round().clamp(0.0, f32::from(u16::MAX)) as u16
 }
 
+/// Signed distance field вокруг покрытия глифа.
+///
+/// `bitmap` — `width × height` покрытие из `fontdue`; результат — поле
+/// `(width + 2 * radius) × (height + 2 * radius)`, закодированное как
+/// `0.5 + distance / (2 * radius)`, где расстояние положительно внутри буквы.
+/// Пиксельное поле нужно обеим сторонам конвейера: шейдеру — чтобы сгладить
+/// край по производной, CPU-превью — чтобы показать то же самое.
+fn sdf_field(bitmap: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let padded_width = width + radius * 2;
+    let padded_height = height + radius * 2;
+    let mut inside = vec![false; padded_width * padded_height];
+    for row in 0..height {
+        for column in 0..width {
+            inside[(row + radius) * padded_width + column + radius] =
+                bitmap[row * width + column] >= 128;
+        }
+    }
+    if !inside.iter().any(|filled| *filled) {
+        return vec![0u8; padded_width * padded_height];
+    }
+
+    // Расстояние до противоположной стороны контура в текселях. 0.5 — половина
+    // текселя: центры пикселей стоят на полпикселя от математического края.
+    let outside = squared_distance(&inside, padded_width, padded_height, false);
+    let nearest_inside = squared_distance(&inside, padded_width, padded_height, true);
+    let boundary = radius as f32;
+    let mut field = vec![0u8; padded_width * padded_height];
+    for index in 0..field.len() {
+        let distance = if inside[index] {
+            outside[index].sqrt() - 0.5
+        } else {
+            -(nearest_inside[index].sqrt() - 0.5)
+        };
+        let value = 0.5 + distance / (2.0 * boundary);
+        field[index] = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+    field
+}
+
+/// Квадрат евклидова расстояния до ближайшего пикселя, равного `seed`.
+///
+/// Двухпроходный exact distance transform (Felzenszwalb–Huttenlocher): сначала
+/// каждая строка, затем каждый столбец. Атлас строится один раз, но тесты
+/// вызывают его часто, поэтому O(n) на глиф важнее простоты перебора.
+fn squared_distance(mask: &[bool], width: usize, height: usize, seed: bool) -> Vec<f32> {
+    const FAR: f32 = 1.0e9;
+    let mut values = vec![0.0f32; width * height];
+    for row in 0..height {
+        for column in 0..width {
+            values[row * width + column] = if mask[row * width + column] == seed {
+                0.0
+            } else {
+                FAR
+            };
+        }
+        distance_1d(&mut values[row * width..(row + 1) * width]);
+    }
+
+    let mut column = vec![0.0f32; height];
+    for x in 0..width {
+        for y in 0..height {
+            column[y] = values[y * width + x];
+        }
+        distance_1d(&mut column);
+        for y in 0..height {
+            values[y * width + x] = column[y];
+        }
+    }
+    values
+}
+
+/// Одномерный exact distance transform; `values` уже содержит 0 у seed-пикселей
+/// и большое число у остальных. Строка без seed остаётся нетронутой.
+fn distance_1d(values: &mut [f32]) {
+    const FAR: f32 = 1.0e9;
+    if values.iter().all(|value| *value >= FAR * 0.5) {
+        return;
+    }
+    let count = values.len();
+    let mut result = vec![0.0f32; count];
+    let mut sites = vec![0usize; count];
+    let mut breaks = vec![0.0f32; count + 1];
+    let mut last = 0usize;
+    sites[0] = 0;
+    breaks[0] = f32::NEG_INFINITY;
+    breaks[1] = f32::INFINITY;
+
+    for q in 1..count {
+        let mut intersection = ((values[q] + (q * q) as f32)
+            - (values[sites[last]] + (sites[last] * sites[last]) as f32))
+            / (2.0 * q as f32 - 2.0 * sites[last] as f32);
+        while intersection <= breaks[last] {
+            last -= 1;
+            intersection = ((values[q] + (q * q) as f32)
+                - (values[sites[last]] + (sites[last] * sites[last]) as f32))
+                / (2.0 * q as f32 - 2.0 * sites[last] as f32);
+        }
+        last += 1;
+        sites[last] = q;
+        breaks[last] = intersection;
+        breaks[last + 1] = f32::INFINITY;
+    }
+
+    last = 0;
+    for (q, slot) in result.iter_mut().enumerate() {
+        while breaks[last + 1] < q as f32 {
+            last += 1;
+        }
+        let offset = q as f32 - sites[last] as f32;
+        *slot = offset * offset + values[sites[last]];
+    }
+    values.copy_from_slice(&result);
+}
+
 /// Набор символов интерфейса: ASCII, кириллица и типографские знаки.
 pub fn charset() -> Vec<char> {
     let mut characters: Vec<char> = (32u8..=126u8).map(char::from).collect();
@@ -652,6 +794,23 @@ mod tests {
     fn non_empty_glyphs_leave_ink_in_the_atlas() {
         let atlas = atlas();
         assert!(atlas.pixels.iter().any(|pixel| *pixel > 0));
+    }
+
+    #[test]
+    fn distance_field_is_high_inside_and_low_outside() {
+        let field = sdf_field(&[255; 9], 3, 3, 2);
+        let width = 7;
+        for row in 0..width {
+            eprintln!("{:?}", &field[row * width..(row + 1) * width]);
+        }
+        let center = field[3 * width + 3];
+        assert!(center > 200, "center is {center}, expected inside ink");
+        assert!(field[0] < 40, "outside is {}", field[0]);
+        let edge = field[3 * width + 2];
+        assert!(
+            (60..=200).contains(&edge),
+            "the pixel next to the edge should be on the ramp, got {edge}"
+        );
     }
 
     #[test]
