@@ -99,7 +99,8 @@
 | [DEBUG-UI.md](DEBUG-UI.md) | Opt-in native egui inspector: panels, F1, hot reload, event routing |
 | [UI-DOCUMENT.md](UI-DOCUMENT.md) | Versioned `oncraft.ui-document` v2: anchored windows, nested panels, labels, lists, buttons, tooltips, clickable image placeholders, data bindings, actions, palette themes, native runtime and limits |
 | [UI-STYLE.md](UI-STYLE.md) | Как сделан UI: палитра B8 и Compose, шрифты, срез углов, состояния hover/нажатия, клавиатура, звук, семантические id для автоматизации |
-| [UI-CONTROL.md](UI-CONTROL.md) | Локальный loopback-контур управления Rust thin client: `--ui-control`, line-JSON v1 (`auth`/`list`/`state`/`invoke`), модель угроз, лимиты и границы (только действия UI-документа, без игровых команд) |
+| [UI-CONTROL.md](UI-CONTROL.md) | Локальный loopback-контур управления Rust thin client: `--ui-control`, line-JSON v1 (`auth`/`list`/`overlay`/`state`/`invoke`), модель угроз, лимиты и границы (только действия UI-документа, без игровых команд) |
+| [AGENT-AGENCY.md](AGENT-AGENCY.md) | Контракт трёх агентских плоскостей: spectator (read-only снапшоты), UI-автоматизация thin client, director-эффекты по capability-токену; роли/права, allowlist, бюджеты, аудит, античит-ревью и чек-лист приёмки |
 | [PLAN-UI-AGENCY.md](PLAN-UI-AGENCY.md) | План фронта «агентское управление UI, наблюдение, director-эффекты»: этапы A0–A8, инварианты, проверки, блокеры и порядок работ |
 | [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и benchmark-результаты |
 | [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md) | PBR, CSM, HDR/post, terrain, vegetation, water, streaming, acceptance |
