@@ -1842,7 +1842,11 @@ fn build_ship_screen(
     ui.frame
 }
 
-/// Экран рынка B8: список товаров, заказ и кнопки покупки/продажи.
+/// Экран рынка B8: список товаров, заказ и действия покупки/продажи.
+///
+/// Как и экран корабля, собран из [`crate::b8`]: eyebrow-заголовки с линейкой,
+/// строки «подпись → значение», выбранный товар — акцентная заливка с рамкой.
+/// Цены, склад и доступность берутся из `PresentationModel`.
 fn build_market_screen(
     model: &PresentationModel,
     size: [u32; 2],
@@ -1850,173 +1854,278 @@ fn build_market_screen(
 ) -> OverlayFrame {
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
-    let margin = 18.0;
-    let mut hud = Cockpit {
-        atlas,
-        width,
-        height,
-        frame: OverlayFrame::default(),
-    };
-    hud.rect([0.0, 0.0, width, height], [0.004, 0.007, 0.012, 0.90]);
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
+    let margin = 22.0;
+    let pad = 14.0;
 
-    const TOP_H: f32 = 52.0;
-    hud.panel(0.0, 0.0, width, TOP_H, B8_PANEL, B8_LINE);
-    hud.rect([0.0, TOP_H - 2.0, width, TOP_H], B8_ACCENT);
-    hud.text("РЫНОК", margin, 8.0, 0.58, B8_INK);
-    hud.text("M / ESC — ЗАКРЫТЬ", margin, 28.0, 0.36, B8_MUTED);
+    ui.rect([0.0, 0.0, width, height], [0.027, 0.063, 0.106, 0.86]);
+
+    // Верхняя строка: станция, заголовок, ресурсы и подсказка клавиш.
+    const TOP_H: f32 = 58.0;
+    ui.panel([0.0, 0.0, width, TOP_H], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Станция · Рынок",
+        margin,
+        10.0,
+        palette::MUTED,
+    );
+    let title_width = ui.text(Role::Page, "Рынок", margin, 21.0, palette::INK);
+    ui.accent_tick(margin, TOP_H - 8.0, title_width.max(48.0));
     let resources = resource_line(model);
-    let resources_width = atlas.measure(&resources) * 0.46;
-    hud.text(
-        &resources,
-        width - margin - resources_width,
-        12.0,
-        0.46,
-        B8_INK,
+    ui.text_right(Role::Body, &resources, width - margin, 14.0, palette::INK);
+    ui.text_right(
+        Role::Small,
+        "M / ESC — закрыть",
+        width - margin,
+        35.0,
+        palette::FAINT,
     );
 
-    let top = 62.0;
-    let bottom = (height - margin).max(top + 80.0);
-    let left_w = 560.0;
+    let top = TOP_H + 14.0;
+    let bottom = (height - margin).max(top + 120.0);
+    let usable = (width - margin * 2.0 - 12.0).max(0.0);
+    let left_w = 600.0f32.min(usable * 0.62);
     let right_x = margin + left_w + 12.0;
-    let right_w = width - margin - right_x;
+    let right_w = (width - margin - right_x).max(220.0);
+    let left_right = margin + left_w;
 
-    hud.panel(margin, top, left_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("ТОВАРЫ", margin + 12.0, top + 10.0, 0.4, B8_MUTED);
-
+    // Левая панель: предложения станции.
+    ui.panel([margin, top, left_right, bottom], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Товары",
+        margin + pad,
+        top + 14.0,
+        palette::MUTED,
+    );
     let Some(market) = &model.market else {
-        hud.text(
-            "РЫНОК НЕДОСТУПЕН",
-            margin + 12.0,
-            top + 40.0,
-            0.44,
-            B8_MUTED,
+        ui.text(
+            Role::Body,
+            "Рынок недоступен",
+            margin + pad,
+            top + 44.0,
+            palette::MUTED,
         );
-        return hud.frame;
+        return ui.frame;
     };
+    ui.text_right(
+        Role::Small,
+        &market.offers.len().to_string(),
+        left_right - pad,
+        top + 14.0,
+        palette::FAINT,
+    );
+    ui.hairline(margin + pad, top + 32.0, left_w - pad * 2.0, palette::LINE);
     if market.offers.is_empty() {
-        hud.text("ПРЕДЛОЖЕНИЙ НЕТ", margin + 12.0, top + 40.0, 0.44, B8_MUTED);
+        ui.text(
+            Role::Body,
+            "Предложений нет",
+            margin + pad,
+            top + 44.0,
+            palette::MUTED,
+        );
     }
-    let mut row_y = top + 36.0;
+
+    let mut row_y = top + 42.0;
     for (index, offer) in market.offers.iter().enumerate() {
-        if row_y + 44.0 > bottom - 12.0 {
+        if row_y + 44.0 > bottom - 40.0 {
             break;
         }
         let selected = model.market_selected == index;
+        let row = [margin + 8.0, row_y, left_right - 8.0, row_y + 42.0];
         if selected {
-            hud.panel(
-                margin + 8.0,
-                row_y - 4.0,
-                left_w - 16.0,
-                44.0,
-                B8_RAISED,
-                B8_ACCENT,
+            ui.cut_panel(row, palette::ACCENT_FILL, palette::ACCENT);
+            ui.rect(
+                [row[0], row[1] + 1.0, row[0] + 2.0, row[3] - 1.0],
+                palette::ACCENT,
             );
         }
-        let color = if selected { B8_ACCENT } else { B8_INK };
-        hud.text(&offer.template_id, margin + 16.0, row_y, 0.46, color);
+        let name_color = if selected {
+            palette::ACCENT_STRONG
+        } else {
+            palette::INK
+        };
+        ui.text(
+            Role::Body,
+            &offer.template_id,
+            row[0] + 12.0,
+            row_y + 5.0,
+            name_color,
+        );
         let stock = offer
             .stock
             .map(|stock| stock.to_string())
-            .unwrap_or_else(|| "∞".to_string());
-        hud.text_right(
+            .unwrap_or_else(|| "—".to_string());
+        ui.text(
+            Role::Small,
+            &format!(
+                "{} · есть {} · склад {}",
+                offer.kind, offer.owned_count, stock
+            ),
+            row[0] + 12.0,
+            row_y + 23.0,
+            palette::MUTED,
+        );
+        ui.text_right(
+            Role::Body,
             &format!("{} ₡", offer.price),
-            margin + left_w - 16.0,
-            row_y,
-            0.46,
-            color,
+            row[2] - 12.0,
+            row_y + 5.0,
+            name_color,
         );
-        hud.text(
-            &format!("есть {} · склад {}", offer.owned_count, stock),
-            margin + 16.0,
-            row_y + 20.0,
-            0.34,
-            B8_MUTED,
-        );
-        hud.frame.regions.push(HitRegion {
-            rect: [
-                margin + 8.0,
-                row_y - 4.0,
-                margin + left_w - 8.0,
-                row_y + 40.0,
-            ],
+        ui.frame.regions.push(HitRegion {
+            rect: row,
             action: OverlayAction::SelectMarketRow { index },
         });
-        row_y += 50.0;
+        row_y += 46.0;
     }
 
-    hud.panel(right_x, top, right_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("ЗАКАЗ", right_x + 12.0, top + 10.0, 0.4, B8_MUTED);
-    let Some(offer) = market.offers.get(model.market_selected) else {
-        hud.text("ВЫБЕРИТЕ ТОВАР", right_x + 12.0, top + 40.0, 0.42, B8_MUTED);
-        return hud.frame;
-    };
-    hud.text(&offer.template_id, right_x + 12.0, top + 40.0, 0.5, B8_INK);
-    hud.text(
-        &format!("ЦЕНА {} ₡", offer.price),
-        right_x + 12.0,
-        top + 66.0,
-        0.4,
-        B8_MUTED,
+    // Правая панель: заказ выбранного товара.
+    ui.panel([right_x, top, right_x + right_w, bottom], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Заказ",
+        right_x + pad,
+        top + 14.0,
+        palette::MUTED,
     );
-    hud.text("КОЛИЧЕСТВО", right_x + 12.0, top + 98.0, 0.36, B8_MUTED);
-    let minus_rect = [right_x + 12.0, top + 116.0, right_x + 44.0, top + 148.0];
-    hud.panel(minus_rect[0], minus_rect[1], 32.0, 32.0, B8_RAISED, B8_LINE);
-    hud.text("−", right_x + 24.0, top + 122.0, 0.5, B8_INK);
-    hud.frame.regions.push(HitRegion {
+    ui.hairline(
+        right_x + pad,
+        top + 32.0,
+        right_w - pad * 2.0,
+        palette::LINE,
+    );
+    let Some(offer) = market.offers.get(model.market_selected) else {
+        ui.text(
+            Role::Body,
+            "Выберите товар",
+            right_x + pad,
+            top + 44.0,
+            palette::MUTED,
+        );
+        return ui.frame;
+    };
+    ui.text(
+        Role::Heading,
+        &offer.template_id,
+        right_x + pad,
+        top + 44.0,
+        palette::INK,
+    );
+    let row_h = 22.0;
+    ui.key_value(
+        "Цена",
+        &format!("{} ₡", offer.price),
+        right_x + pad,
+        right_x + right_w - pad,
+        top + 72.0,
+        top + 72.0 + row_h,
+        palette::INK,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "Количество",
+        right_x + pad,
+        top + 106.0,
+        palette::MUTED,
+    );
+    let button_y = top + 124.0;
+    let minus_rect = [
+        right_x + pad,
+        button_y,
+        right_x + pad + 32.0,
+        button_y + 32.0,
+    ];
+    ui.cut_panel(minus_rect, palette::PANEL_RAISED, palette::LINE);
+    ui.text_center(
+        Role::Body,
+        "−",
+        minus_rect[0] + 16.0,
+        button_y + 8.0,
+        palette::INK,
+    );
+    ui.frame.regions.push(HitRegion {
         rect: minus_rect,
         action: OverlayAction::MarketQuantity { delta: -1 },
     });
-    hud.text(
+    ui.text_center(
+        Role::Body,
         &model.market_quantity.to_string(),
-        right_x + 70.0,
-        top + 122.0,
-        0.5,
-        B8_INK,
+        right_x + pad + 72.0,
+        button_y + 8.0,
+        palette::INK,
     );
-    let plus_rect = [right_x + 100.0, top + 116.0, right_x + 132.0, top + 148.0];
-    hud.panel(plus_rect[0], plus_rect[1], 32.0, 32.0, B8_RAISED, B8_LINE);
-    hud.text("+", right_x + 112.0, top + 122.0, 0.5, B8_INK);
-    hud.frame.regions.push(HitRegion {
+    let plus_rect = [
+        right_x + pad + 112.0,
+        button_y,
+        right_x + pad + 144.0,
+        button_y + 32.0,
+    ];
+    ui.cut_panel(plus_rect, palette::PANEL_RAISED, palette::LINE);
+    ui.text_center(
+        Role::Body,
+        "+",
+        plus_rect[0] + 16.0,
+        button_y + 8.0,
+        palette::INK,
+    );
+    ui.frame.regions.push(HitRegion {
         rect: plus_rect,
         action: OverlayAction::MarketQuantity { delta: 1 },
     });
 
     let quantity = model.market_quantity.max(1);
     let total = offer.price.saturating_mul(i64::from(quantity));
-    hud.text(
-        &format!("ИТОГО {total} ₡"),
-        right_x + 12.0,
-        top + 168.0,
-        0.44,
-        B8_INK,
+    ui.hairline(
+        right_x + pad,
+        top + 174.0,
+        right_w - pad * 2.0,
+        palette::LINE,
     );
+    ui.key_value(
+        "Итого",
+        &format!("{total} ₡"),
+        right_x + pad,
+        right_x + right_w - pad,
+        top + 182.0,
+        top + 182.0 + row_h,
+        palette::INK,
+    );
+
     let in_stock = offer.stock.is_none_or(|stock| stock >= quantity);
     let affordable = model.credits.is_none_or(|credits| credits >= total);
     let can_buy = offer.can_buy && in_stock && affordable;
-    let buy_y = top + 200.0;
-    hud.panel(
-        right_x + 12.0,
-        buy_y,
-        right_w - 24.0,
-        34.0,
-        if can_buy { B8_RAISED } else { B8_PANEL },
-        if can_buy { B8_ACCENT } else { B8_LINE },
+    let buy_y = top + 214.0;
+    let buy_rect = [right_x + pad, buy_y, right_x + right_w - pad, buy_y + 34.0];
+    ui.cut_panel(
+        buy_rect,
+        if can_buy {
+            palette::ACCENT_FILL
+        } else {
+            palette::PANEL
+        },
+        if can_buy {
+            palette::ACCENT
+        } else {
+            palette::LINE
+        },
     );
-    hud.text(
-        &format!("КУПИТЬ · {total} ₡"),
-        right_x + 24.0,
-        buy_y + 8.0,
-        0.42,
-        if can_buy { B8_ACCENT } else { B8_MUTED },
+    ui.text_center(
+        Role::Small,
+        &format!("Купить · {total} ₡"),
+        (buy_rect[0] + buy_rect[2]) * 0.5,
+        buy_y + 9.0,
+        if can_buy {
+            palette::ACCENT_STRONG
+        } else {
+            palette::MUTED
+        },
     );
     if can_buy {
-        hud.frame.regions.push(HitRegion {
-            rect: [
-                right_x + 12.0,
-                buy_y,
-                right_x + right_w - 12.0,
-                buy_y + 34.0,
-            ],
+        ui.frame.regions.push(HitRegion {
+            rect: buy_rect,
             action: OverlayAction::BuyItem {
                 template_id: offer.template_id.clone(),
             },
@@ -2024,28 +2133,22 @@ fn build_market_screen(
     }
     if let Some(instance_id) = offer.sellable_instance_ids.first() {
         let sell_y = buy_y + 44.0;
-        hud.panel(
-            right_x + 12.0,
+        let sell_rect = [
+            right_x + pad,
             sell_y,
-            right_w - 24.0,
-            34.0,
-            B8_RAISED,
-            B8_LINE,
+            right_x + right_w - pad,
+            sell_y + 34.0,
+        ];
+        ui.cut_panel(sell_rect, palette::PANEL_RAISED, palette::LINE);
+        ui.text_center(
+            Role::Small,
+            &format!("Продать · {} ₡", offer.sell_price),
+            (sell_rect[0] + sell_rect[2]) * 0.5,
+            sell_y + 9.0,
+            palette::INK,
         );
-        hud.text(
-            &format!("ПРОДАТЬ · {} ₡", offer.sell_price),
-            right_x + 24.0,
-            sell_y + 8.0,
-            0.42,
-            B8_INK,
-        );
-        hud.frame.regions.push(HitRegion {
-            rect: [
-                right_x + 12.0,
-                sell_y,
-                right_x + right_w - 12.0,
-                sell_y + 34.0,
-            ],
+        ui.frame.regions.push(HitRegion {
+            rect: sell_rect,
             action: OverlayAction::SellItem {
                 instance_id: instance_id.clone(),
             },
@@ -2053,16 +2156,22 @@ fn build_market_screen(
     }
     if !can_buy {
         let reason = if !in_stock {
-            "НЕДОСТАТОЧНО НА СКЛАДЕ"
+            "Недостаточно на складе"
         } else if !affordable {
-            "НЕ ХВАТАЕТ КРЕДИТОВ"
+            "Не хватает кредитов"
         } else {
-            "ПОКУПКА НЕДОСТУПНА"
+            "Покупка недоступна"
         };
-        hud.text(reason, right_x + 12.0, top + 292.0, 0.36, B8_WARN);
+        ui.text(
+            Role::Small,
+            reason,
+            right_x + pad,
+            buy_y + 44.0,
+            palette::DANGER,
+        );
     }
 
-    hud.frame
+    ui.frame
 }
 
 /// Нижний док B8: вкладки станций текущей локации и выход на орбиту.
@@ -2517,7 +2626,8 @@ mod tests {
 
         assert!(frame.lines.iter().any(|line| line == "ТОВАРЫ"));
         assert!(frame.lines.iter().any(|line| line == "laser_mk1"));
-        assert!(frame.lines.iter().any(|line| line == "ИТОГО 100 ₡"));
+        assert!(frame.lines.iter().any(|line| line == "Итого"));
+        assert!(frame.lines.iter().any(|line| line == "100 ₡"));
         assert!(frame
             .regions
             .iter()

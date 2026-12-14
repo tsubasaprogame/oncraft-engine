@@ -273,6 +273,46 @@ mod tests {
         );
     }
 
+    const MARKET: &str = r#"{
+        "schemaVersion":1,"type":"SNAPSHOT","sequence":15,"tick":150,"systemId":"sol",
+        "worldPhase":"PLANNING","bodies":[],"ships":[],
+        "location":{"kind":"FACILITY","systemId":"sol","facilityId":"market"},
+        "interaction":{"credits":12480,"market":{"offers":[
+            {"templateId":"laser_mk1","kind":"module","price":120,"stock":6,
+             "ownedCount":1,"canBuy":true,"sellPrice":70,
+             "sellableInstanceIds":["inst-1"]},
+            {"templateId":"shield_mk1","kind":"module","price":340,"stock":2,
+             "ownedCount":0,"canBuy":true,"sellPrice":180},
+            {"templateId":"fuel_cell","kind":"consumable","price":45,"stock":null,
+             "ownedCount":3,"canBuy":false,"sellPrice":20}
+        ]}}
+    }"#;
+
+    fn market_model() -> PresentationModel {
+        let snapshot = match decode_server_line(MARKET).expect("snapshot") {
+            RenderServerMessage::Snapshot(snapshot) => snapshot,
+            other => panic!("expected snapshot, got {other:?}"),
+        };
+        let mut model = PresentationModel::from_snapshot(&snapshot);
+        model.market_screen_open = true;
+        model.market_selected = 0;
+        model.market_quantity = 2;
+        model
+    }
+
+    #[test]
+    fn renders_the_market_screen() {
+        let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
+        let frame = crate::overlay::build_overlay(&market_model(), [1280, 720], &atlas);
+        let path = super::save(&frame, &atlas, 1280, 720, "market-screen");
+        assert!(path.exists());
+        assert!(
+            frame.missing_glyphs.is_empty(),
+            "{:?}",
+            frame.missing_glyphs
+        );
+    }
+
     #[test]
     fn renders_the_font_sheet() {
         let atlas = crate::text::GlyphAtlas::embedded_cuts(&crate::b8::SIZES).expect("fonts");
