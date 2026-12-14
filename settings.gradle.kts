@@ -16,6 +16,11 @@ include(":core")
 // Device-agnostic, deterministic action/input mapping (no native, UI or clock dependency).
 include(":input-actions")
 
+// Server-authoritative capability model for agent UI control, observation and
+// director effects: roles, capability matrix, effect allowlist and stable codes.
+// Pure JVM; no Compose, net, Jackson or clock dependency.
+include(":ui-control")
+
 // Godot project/input migration: parses project.godot, emits oncraft.input-map v1
 // and a deterministic migration report. Depends on :input-actions; no game content.
 include(":godot-migrate")
