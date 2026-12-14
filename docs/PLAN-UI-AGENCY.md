@@ -90,7 +90,16 @@
 
 **Проверки:** `./gradlew :ui-control:test`.
 
-### A3. Протокол: capability-claims и `effect` — `[ ]`
+### A3. Протокол: capability-claims и `effect` — `[x]` 2026-12-14, `c17589b8`
+
+Сделано: `ClientHello.capabilityToken` (аддитивное непрозрачное поле, та же проверка
+`NetAuth`: ≤512 символов, без control-символов, пустая строка отклоняется, значение не
+попадает в диагностику); `NetCommand.effectId` / `commandId` / `params` для
+`type="effect"` с ограничениями shape (id ≤64, params ≤16 записей ×512, плоские строки);
+эффект-поля на неэффектной команде отклоняются, неизвестный `effectId` протокол
+пропускает — его решает контрольный слой. Канонический JSON старой команды и hello без
+токена не изменился (golden-тест). `NetSession`/`LoopbackSession.pair` принимают
+capability-токен. `:net-protocol:test` — 41 тест, `:net-mode:test` — 45, падений нет.
 
 - В handshake (`:net-protocol`) аддитивно: `capabilityToken` (opaque bearer);
   сервер сам резолвит `Principal`/роль, клиентская роль игнорируется;
