@@ -15,7 +15,16 @@ import org.oncraft.race.rules.RaceTicks
 private const val DEFAULT_PORT = 4747
 private const val TICKS_PER_SECOND = 60L
 private const val TICK_NANOS = 1_000_000_000L / TICKS_PER_SECOND
-private const val LOG_EVERY_TICKS = 300L
+internal const val LOG_EVERY_TICKS = 300L
+
+/**
+ * Whether the periodic diagnostic line is due at [tick], given the [lastLogTick]
+ * that was already reported. A race reset rewinds `simulation.tick`; without the
+ * rewind branch a `lastLogTick` ahead of the new tick would suppress diagnostics
+ * until the old tick value is reached again.
+ */
+internal fun shouldLogDiagnostic(tick: Long, lastLogTick: Long): Boolean =
+    tick < lastLogTick || tick - lastLogTick >= LOG_EVERY_TICKS
 
 /**
  * Runnable vertical slice: Jolt race simulation -> [org.oncraft.render.api.RenderSnapshot] ->
@@ -181,7 +190,7 @@ private fun runSimulationLoop(
                 println("race-demo: standings ${formatStandings(simulation)}")
             }
         }
-        if (simulation.tick - lastLogTick >= LOG_EVERY_TICKS) {
+        if (shouldLogDiagnostic(simulation.tick, lastLogTick)) {
             lastLogTick = simulation.tick
             val input = simulation.currentInput
             val applied = simulation.appliedInput
