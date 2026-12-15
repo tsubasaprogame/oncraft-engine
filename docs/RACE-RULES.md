@@ -148,6 +148,9 @@ cars**: they neither push, block nor draft each other. They are rendered as dist
 entities with stable blue/amber/green colours; the player keeps the existing red `car` entity and
 the chase camera stays on the player.
 
+Pressing `R` restarts the demo race: the player and every bot simulation are reset to their grid
+poses with zeroed checkpoints, laps, accumulator and physics tick, the `RaceSession` is restarted
+to a fresh countdown (pending race events are cleared), and the grid is re-registered at tick zero.
 The demo logs race events (`phase`, `lap`, `finish`, standings), the player's last/best lap and the
 current phase at the usual 300-tick diagnostic line. `RaceDemoSimulation` also exposes `racePhase`,
 `countdownRemainingTicks`, `lastLapTicks`, `bestLapTicks`, `playerFinished`, `standings`,

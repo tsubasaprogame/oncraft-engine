@@ -3,12 +3,21 @@ package org.oncraft.race.demo
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.oncraft.physics.jolt.JoltRuntime
+import org.oncraft.physics.jolt.PhysicsTransform3
+import org.oncraft.physics.jolt.RaceCheckpoint
+import org.oncraft.physics.jolt.RaceCheckpointTrigger
+import org.oncraft.physics.jolt.RaceTrack
+import org.oncraft.physics.jolt.Vec3
 import org.oncraft.race.rules.RacePhase
 import org.oncraft.race.rules.RaceRulesConfig
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
+import org.oncraft.render.api.RenderRacePhase
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RaceDemoRulesTest {
@@ -54,6 +63,136 @@ class RaceDemoRulesTest {
                 "throttle should apply after countdown: $start -> ${later.carTransform.position}",
             )
             assertTrue(later.speed > 1f, "speed after countdown=${later.speed}")
+        }
+    }
+
+    @Test
+    fun `reset restarts the race session and both car simulations`() {
+        assumeJolt()
+        val startPose = PhysicsTransform3(Vec3(0f, 1.15f, 0f))
+        // Both checkpoints cover the whole starting grid, so every physics step advances one
+        // checkpoint for the player and the bot regardless of driving.
+        val checkpoints = listOf(
+            RaceCheckpoint(
+                "c0",
+                startPose.position,
+                order = 0,
+                trigger = RaceCheckpointTrigger.Sphere(10f),
+            ),
+            RaceCheckpoint(
+                "c1",
+                startPose.position,
+                order = 1,
+                trigger = RaceCheckpointTrigger.Sphere(10f),
+            ),
+        )
+        val track = RaceTrack(
+            name = "reset-test",
+            startPose = startPose,
+            arenaHalfExtentX = 100f,
+            arenaHalfExtentZ = 100f,
+            checkpoints = checkpoints,
+        )
+        RaceDemoSimulation(
+            track = track,
+            botCount = 1,
+            rulesConfig = RaceRulesConfig(lapCount = 2, checkpointCount = 2, countdownTicks = 0),
+            skinnedEnabled = false,
+        ).use { simulation ->
+            val botId = simulation.botIds.single()
+            repeat(4) { simulation.stepTick() }
+            assertEquals(RacePhase.FINISHED, simulation.racePhase)
+            assertTrue(simulation.playerFinished)
+            assertEquals(2, simulation.lapsCompleted)
+            assertEquals(2L, simulation.lastLapTicks)
+            assertTrue(simulation.drainRaceEvents().isNotEmpty())
+
+            assertTrue(
+                simulation.handleCommand(
+                    RenderCommand(
+                        commandId = "reset",
+                        kind = RenderCommandKind.SET_VEHICLE_INPUT,
+                        throttle = 0.0,
+                        steer = 0.0,
+                        brake = 0.0,
+                        handbrake = false,
+                        reset = true,
+                    ),
+                ).accepted,
+            )
+            simulation.stepTick()
+
+            assertEquals(RacePhase.RACING, simulation.racePhase)
+            assertFalse(simulation.playerFinished)
+            assertEquals(0, simulation.lapsCompleted)
+            assertNull(simulation.lastLapTicks)
+            assertNull(simulation.bestLapTicks)
+            assertEquals("c1", simulation.nextCheckpointId)
+            assertEquals(1L, simulation.tick)
+            assertTrue(
+                simulation.drainRaceEvents().isEmpty(),
+                "reset must clear stale race events",
+            )
+
+            val standings = simulation.standings
+            assertEquals(2, standings.size)
+            assertTrue(
+                standings.all {
+                    it.lapsCompleted == 0 &&
+                        it.nextCheckpointIndex == 1 &&
+                        !it.finished &&
+                        it.lastLapTicks == null
+                },
+                "standings must restart from the grid: $standings",
+            )
+
+            val bot = simulation.botRaceSnapshots().getValue(botId)
+            assertEquals(1L, bot.tick, "bot physics tick must restart at zero")
+            assertEquals(0, bot.lapsCompleted)
+            assertEquals(1, bot.nextCheckpointIndex)
+            val botStart = startPose.position + Vec3(-4f, 0f, -4f)
+            assertTrue(
+                (bot.carTransform.position - botStart).length() < 1f,
+                "bot should return to its grid slot: ${bot.carTransform.position}",
+            )
+
+            val hud = assertNotNull(simulation.initialSnapshot().raceHud)
+            assertEquals(RenderRacePhase.RACING, hud.phase)
+            assertEquals(0, hud.lapsCompleted)
+            assertEquals("c1", hud.nextCheckpointId)
+            assertNull(hud.lastLapTicks)
+            assertNull(hud.bestLapTicks)
+            assertFalse(hud.playerFinished)
+        }
+    }
+
+    @Test
+    fun `reset during racing rewinds the countdown`() {
+        assumeJolt()
+        RaceDemoSimulation(
+            rulesConfig = RaceRulesConfig(lapCount = 1, checkpointCount = 4, countdownTicks = 30),
+        ).use { simulation ->
+            repeat(35) { simulation.stepTick() }
+            assertEquals(RacePhase.RACING, simulation.racePhase)
+
+            assertTrue(
+                simulation.handleCommand(
+                    RenderCommand(
+                        commandId = "reset",
+                        kind = RenderCommandKind.SET_VEHICLE_INPUT,
+                        reset = true,
+                    ),
+                ).accepted,
+            )
+            simulation.stepTick()
+            assertEquals(RacePhase.COUNTDOWN, simulation.racePhase)
+            assertEquals(28L, simulation.countdownRemainingTicks)
+            assertEquals(1L, simulation.tick)
+
+            repeat(28) { simulation.stepTick() }
+            assertEquals(RacePhase.COUNTDOWN, simulation.racePhase, "the full countdown must replay")
+            simulation.stepTick()
+            assertEquals(RacePhase.RACING, simulation.racePhase)
         }
     }
 

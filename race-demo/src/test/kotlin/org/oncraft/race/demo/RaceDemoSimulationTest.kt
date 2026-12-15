@@ -210,6 +210,48 @@ class RaceDemoSimulationTest {
     }
 
     @Test
+    fun `reset with held throttle re-applies input and returns the car to the start grid`() {
+        assumeJolt()
+        RaceDemoSimulation().use { simulation ->
+            val startPose = simulation.track.startPose
+            val drive = RenderCommand(
+                commandId = "hold-throttle",
+                kind = RenderCommandKind.SET_VEHICLE_INPUT,
+                throttle = 1.0,
+                steer = 0.0,
+                brake = 0.0,
+                handbrake = false,
+            )
+            assertTrue(simulation.handleCommand(drive).accepted)
+            repeat(60) { simulation.stepTick() }
+            assertTrue(simulation.currentRaceSnapshot().speed > 1f)
+
+            // Holding throttle while pressing R: reset clears the world driver input, and the
+            // next step must re-apply the still-held desired input instead of staying idle.
+            assertTrue(
+                simulation.handleCommand(
+                    drive.copy(commandId = "reset-while-driving", reset = true),
+                ).accepted,
+            )
+            simulation.stepTick()
+            val reset = simulation.currentRaceSnapshot()
+            assertTrue(
+                (reset.carTransform.position - startPose.position).length() < 0.5f,
+                "reset position=${reset.carTransform.position}",
+            )
+            assertEquals(simulation.currentInput, simulation.appliedInput)
+
+            repeat(60) { simulation.stepTick() }
+            val resumed = simulation.currentRaceSnapshot()
+            assertTrue(resumed.speed > 1f, "held throttle must resume after reset: speed=${resumed.speed}")
+            assertTrue(
+                resumed.carTransform.position.z > startPose.position.z + 1f,
+                "car should drive again after reset: ${resumed.carTransform.position}",
+            )
+        }
+    }
+
+    @Test
     fun `skinned mode adds exactly one valid bar and normal mode adds none`() {
         assumeJolt()
         RaceDemoSimulation(skinnedEnabled = false).use { simulation ->

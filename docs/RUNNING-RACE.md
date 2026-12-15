@@ -421,7 +421,7 @@ Model asset conventions (metres, right-handed, authoring contract):
 | `S` | Throttle reverse / brake. |
 | `A` / `D` | Steer left / right. |
 | `Space` | Handbrake. |
-| `R` | Reset the car to the start pose. |
+| `R` | Reset the race: player and opponents return to the start grid, lap progress and timers restart, and the countdown replays when configured. |
 
 The native client sends `SET_VEHICLE_INPUT` when a key changes and repeats the
 current input as a 15 Hz heartbeat. Space HUD actions are not reachable in

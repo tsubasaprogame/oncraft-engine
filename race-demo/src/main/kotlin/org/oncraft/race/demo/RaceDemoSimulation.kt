@@ -89,7 +89,7 @@ class RaceDemoSimulation(
     init {
         // Register the initial grid at tick zero. With countdownTicks = 0 this also starts the
         // race clock; with a countdown it only establishes the COUNTDOWN phase.
-        raceSession.step(0L, progressList())
+        registerGrid()
     }
 
     val tick: Long
@@ -356,12 +356,21 @@ class RaceDemoSimulation(
     }
 
     private fun resetCars() {
-        simulation.vehicle.reset(track.startPose)
+        simulation.reset(track.startPose)
         wheelSpinRadians.fill(0.0)
         for (bot in bots) {
-            bot.simulation.vehicle.reset(bot.startPose)
+            bot.simulation.reset(bot.startPose)
             bot.driver.reset()
         }
+        raceSession.restart()
+        rulesTick = 0L
+        pendingRaceEvents.clear()
+        registerGrid()
+    }
+
+    /** Registers the starting grid at rules tick zero on a fresh session. */
+    private fun registerGrid() {
+        raceSession.step(0L, progressList())
     }
 
     private fun createBots(vehicleConfig: JoltVehicleConfig): List<BotCar> {

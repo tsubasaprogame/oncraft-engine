@@ -133,8 +133,10 @@ drops excess backlog instead of spiralling. `snapshot()` returns:
 * `lapsCompleted` and `lapProgress` (passed checkpoints in the current lap divided by the
   checkpoint count).
 
-`groundContact()` casts a short ray straight down from the chassis centre and `isGrounded`
-reports whether the ray hits the ground or an obstacle.
+`reset(transform)` teleports the car (the track start pose by default), clears its velocity,
+driver input and controller state, discards buffered accumulator time and restarts the tick
+counter, checkpoint progress and lap count. `groundContact()` casts a short ray straight down
+from the chassis centre and `isGrounded` reports whether the ray hits the ground or an obstacle.
 
 ### Collision layers
 
