@@ -65,10 +65,11 @@ pub use render_loop::{
     pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities, visual_ships,
 };
 pub use ui::{
-    build_overlay as build_ui_overlay, UiAction, UiAnchor, UiData, UiDocument, UiDocumentError,
-    UiFrameOptions, UiScreen, UiScreenSnapshot, UiStyle, UiWidget, UiWidgetSnapshot, UiWindow,
-    UiWindowSnapshot, FORMAT as UI_FORMAT, SELECTION_SCREEN as UI_SELECTION_SCREEN,
-    VERSION as UI_VERSION,
+    build_overlay as build_ui_overlay, build_overlay_with_state as build_ui_overlay_with_state,
+    UiAction, UiAnchor, UiClickResult, UiData, UiDocument, UiDocumentError, UiFrameOptions,
+    UiInteractionState, UiOverlay, UiScreen, UiScreenSnapshot, UiStyle, UiWidget, UiWidgetSnapshot,
+    UiWindow, UiWindowSnapshot, FORMAT as UI_FORMAT, SELECTION_SCREEN as UI_SELECTION_SCREEN,
+    SUPPORTED_VERSIONS as UI_SUPPORTED_VERSIONS, VERSION as UI_VERSION,
 };
 pub use ui_control::{
     resolve_action as resolve_ui_action, ActionExpectation, ActionSource, ClientState,

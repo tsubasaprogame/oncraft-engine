@@ -1111,7 +1111,10 @@ mod tests {
             Some("selection"),
             overlay.get("screen").and_then(Value::as_str)
         );
-        assert_eq!(Some(2), overlay["document"]["version"].as_u64());
+        assert_eq!(
+            Some(u64::from(crate::ui::VERSION)),
+            overlay["document"]["version"].as_u64()
+        );
         assert_eq!(
             Some("selection"),
             overlay["document"]["screens"][0].as_str()
@@ -1197,6 +1200,7 @@ mod tests {
                     }),
                     ..UiWidgetSnapshot::default()
                 }],
+                ..UiWindowSnapshot::default()
             }],
         }
     }

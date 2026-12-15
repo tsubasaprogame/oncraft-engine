@@ -1,0 +1,69 @@
+{
+  "format": "oncraft.ui-document",
+  "version": 3,
+  "themes": {
+    "slate": {
+      "ink": "#E6EDF3",
+      "muted": "#9AA7B4",
+      "accent": "#6CB6FF",
+      "raised": "#141B24F2",
+      "panel": "#0B1017F5",
+      "line": "#6CB6FF33"
+    }
+  },
+  "screens": [
+    {
+      "id": "inventory",
+      "theme": "slate",
+      "windows": [
+        {
+          "id": "backpack",
+          "title": "Backpack - {{owner}}",
+          "anchor": "top-left",
+          "width": 320,
+          "maxHeight": 190,
+          "scrollable": true,
+          "collapsible": true,
+          "rows": [
+            {
+              "type": "label",
+              "text": "Carrying {{count}} items",
+              "style": "accent"
+            },
+            {
+              "type": "panel",
+              "title": "Consumables",
+              "maxHeight": 112,
+              "scrollable": true,
+              "collapsible": true,
+              "rows": [
+                { "type": "button", "text": "Use potion 1", "action": { "id": "use-potion", "payload": "1" } },
+                { "type": "button", "text": "Use potion 2", "action": { "id": "use-potion", "payload": "2" } },
+                { "type": "button", "text": "Use potion 3", "action": { "id": "use-potion", "payload": "3" } },
+                { "type": "button", "text": "Use potion 4", "action": { "id": "use-potion", "payload": "4" } },
+                { "type": "button", "text": "Use potion 5", "action": { "id": "use-potion", "payload": "5" } },
+                { "type": "button", "text": "Use potion 6", "action": { "id": "use-potion", "payload": "6" } }
+              ]
+            },
+            { "type": "spacer", "height": 24 },
+            { "type": "button", "text": "Sort backpack", "action": { "id": "sort-backpack" } },
+            { "type": "button", "text": "Drop all", "action": { "id": "drop-all" } }
+          ]
+        },
+        {
+          "id": "confirm",
+          "title": "Confirm",
+          "anchor": "center",
+          "width": 280,
+          "modal": true,
+          "zIndex": 10,
+          "rows": [
+            { "type": "label", "text": "Drop every item?" },
+            { "type": "button", "text": "Drop all", "action": { "id": "confirm-drop" } },
+            { "type": "button", "text": "Cancel", "action": { "id": "confirm-cancel" } }
+          ]
+        }
+      ]
+    }
+  ]
+}

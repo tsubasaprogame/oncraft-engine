@@ -128,6 +128,8 @@ pub enum OverlayAction {
     SelectionPanel,
     /// Close the current 3D selection.
     CloseSelection,
+    /// A modal UI-document window swallowed the pointer over its backdrop.
+    ModalBackdrop,
     /// Generic UI-document action. The document owns the id/payload; the native
     /// window routes known ids and logs the rest.
     UiAction {

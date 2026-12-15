@@ -255,7 +255,7 @@ pub struct Args {
     pub clips: Vec<ClipSpec>,
     /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
     pub attachments: Vec<BoneAttachmentSpec>,
-    /// Optional v1 UI document rendered by the native overlay.
+    /// Optional `oncraft.ui-document` JSON (schema v1-v3) rendered by the native overlay.
     pub ui_document: Option<PathBuf>,
     /// Screen id inside `ui_document`; defaults to the first screen.
     pub ui_screen: Option<String>,
@@ -430,7 +430,7 @@ Window (winit + wgpu):
   --export-scene <FILE>    save target for the play-in-editor (window + model-scene)
   --bake-scene <FILE>      write a standalone baked scene (.json or .ocpk) and exit
   --ignore-scene-hash      load an edit even when its base asset hash changed
-  --ui-document <FILE>     v1 JSON UI document rendered by the native overlay
+  --ui-document <FILE>     oncraft.ui-document JSON (v1-v3) rendered by the overlay
   --ui-screen <ID>         screen inside --ui-document (default: first)
   --ui-control             opt-in loopback UI-control endpoint for local agents
   --ui-control-port <PORT> control port, default 4750 (0 = ephemeral)

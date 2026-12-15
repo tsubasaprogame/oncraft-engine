@@ -76,8 +76,9 @@ use crate::render_loop::{
 };
 use crate::scene_edit;
 use crate::ui::{
-    build_overlay as build_ui_overlay, UiAssets, UiData, UiDocument, UiFrameOptions,
-    SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
+    build_overlay_with_state as build_ui_overlay_with_state, UiAssets, UiClickResult, UiData,
+    UiDocument, UiFrameOptions, UiInteractionState, UiOverlay, SELECTION_EDIT_SCREEN,
+    SELECTION_SCREEN,
 };
 use crate::ui_control::{
     resolve_action, ActionExpectation, ActionSource, ClientState, ControlAction, ControlError,
@@ -1323,6 +1324,9 @@ struct WindowApp {
     ui_document: UiDocument,
     ui_screen: String,
     ui_external: bool,
+    /// Per-screen document interaction state: scroll offsets, collapsed
+    /// containers, closed windows and focused window.
+    ui_interaction: UiInteractionState,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
     /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
@@ -1570,32 +1574,11 @@ impl WindowApp {
         }
     }
 
-    /// Build the active UI document, or `None` when the built-in selection
-    /// screen has nothing to show.
+    /// Build the active UI document read-only from the interaction state, or
+    /// `None` when the built-in selection screen has nothing to show.
     fn ui_frame(&self, view: &ViewDescription) -> Option<OverlayFrame> {
-        let selection = self.selection_data(view);
-        if selection.is_none() && !self.ui_external {
-            return None;
-        }
-        let (data, marker) = self.ui_document_data(selection);
-        let atlas = self.hud_atlas.as_ref()?;
-        let mut frame = match build_ui_overlay(
-            &self.ui_document,
-            &UiFrameOptions {
-                screen: &self.ui_screen,
-                data: &data,
-                cursor: Some(self.hud_cursor()),
-                marker,
-            },
-            self.hud_size(),
-            atlas,
-        ) {
-            Ok(frame) => frame,
-            Err(error) => {
-                eprintln!("ui-document: {error}");
-                return None;
-            }
-        };
+        let overlay = self.ui_overlay_for(view)?;
+        let mut frame = overlay.into_frame();
         if let Some(gizmo) = self.gizmo_overlay(view) {
             // Gizmo under the marker and panels, so clicks on the panel still
             // win in `hit_test`.
@@ -1604,6 +1587,71 @@ impl WindowApp {
             frame.solid = solid;
         }
         Some(frame)
+    }
+
+    fn ui_overlay_for(&self, view: &ViewDescription) -> Option<UiOverlay> {
+        let selection = self.selection_data(view);
+        if selection.is_none() && !self.ui_external {
+            return None;
+        }
+        let (data, marker) = self.ui_document_data(selection);
+        let atlas = self.hud_atlas.as_ref()?;
+        let size = self.hud_size();
+        let cursor = self.hud_cursor();
+        let mut state = self.ui_interaction.clone();
+        match build_ui_overlay_with_state(
+            &self.ui_document,
+            &UiFrameOptions {
+                screen: &self.ui_screen,
+                data: &data,
+                cursor: Some(cursor),
+                marker,
+            },
+            size,
+            atlas,
+            &mut state,
+        ) {
+            Ok(overlay) => Some(overlay),
+            Err(error) => {
+                eprintln!("ui-document: {error}");
+                None
+            }
+        }
+    }
+
+    /// Build the active UI document against the live interaction state so
+    /// clicks, wheel scrolling and Escape mutate the same geometry that is
+    /// drawn.
+    fn ui_overlay_mut(&mut self) -> Option<UiOverlay> {
+        let (data, marker) = {
+            let view = self.last_view.as_ref()?;
+            let selection = self.selection_data(view);
+            if selection.is_none() && !self.ui_external {
+                return None;
+            }
+            self.ui_document_data(selection)
+        };
+        let atlas = self.hud_atlas.as_ref()?;
+        let size = self.hud_size();
+        let cursor = self.hud_cursor();
+        match build_ui_overlay_with_state(
+            &self.ui_document,
+            &UiFrameOptions {
+                screen: &self.ui_screen,
+                data: &data,
+                cursor: Some(cursor),
+                marker,
+            },
+            size,
+            atlas,
+            &mut self.ui_interaction,
+        ) {
+            Ok(overlay) => Some(overlay),
+            Err(error) => {
+                eprintln!("ui-document: {error}");
+                None
+            }
+        }
     }
 
     /// Bindings visible to the active UI document: selection text plus animation/scene data.
@@ -1894,29 +1942,68 @@ impl WindowApp {
         }
     }
 
-    fn ui_action_at_cursor(&self) -> Option<OverlayAction> {
-        let view = self.last_view.as_ref()?;
-        let frame = self.ui_frame(view)?;
-        let (x, y) = self.hud_cursor();
-        hit_test(&frame, x, y).cloned()
-    }
-
     /// Consume a click that landed on a UI window or action. Returns true when
     /// the event must not reach 3D picking or space input.
+    ///
+    /// Focus changes, collapse toggles and modal backdrop clicks are applied by
+    /// the document interaction layer; actions go through the shared dispatcher.
     fn handle_ui_click(&mut self) -> bool {
-        match self.ui_action_at_cursor() {
-            Some(OverlayAction::UiAction { id, payload }) => {
+        let Some(overlay) = self.ui_overlay_mut() else {
+            return false;
+        };
+        let cursor = self.hud_cursor();
+        match overlay.click(&mut self.ui_interaction, cursor) {
+            UiClickResult::Ignored => false,
+            UiClickResult::Consumed => {
+                self.request_redraw();
+                true
+            }
+            UiClickResult::Action(OverlayAction::UiAction { id, payload }) => {
                 self.apply_document_ui_action(&id, payload.as_deref());
                 self.request_redraw();
                 true
             }
-            Some(OverlayAction::CloseSelection) => {
+            UiClickResult::Action(OverlayAction::CloseSelection) => {
                 self.clear_selection();
                 self.request_redraw();
                 true
             }
-            Some(OverlayAction::SelectionPanel) => true,
-            _ => false,
+            UiClickResult::Action(OverlayAction::SelectionPanel | OverlayAction::ModalBackdrop) => {
+                true
+            }
+            UiClickResult::Action(_) => false,
+        }
+    }
+
+    /// Wheel scrolling over a scrollable document area. Returns true when the
+    /// document consumed the wheel, so camera zoom must not run.
+    fn scroll_ui(&mut self, lines: f32) -> bool {
+        let Some(overlay) = self.ui_overlay_mut() else {
+            return false;
+        };
+        let cursor = self.hud_cursor();
+        let consumed = overlay.scroll(&mut self.ui_interaction, cursor, lines);
+        if consumed {
+            self.request_redraw();
+        }
+        consumed
+    }
+
+    /// Escape closes the topmost window on schema v3 documents. Older
+    /// documents return false so existing selection/camera Escape handling is
+    /// preserved.
+    fn handle_ui_escape(&mut self, code: KeyCode) -> bool {
+        if code != KeyCode::Escape {
+            return false;
+        }
+        let Some(overlay) = self.ui_overlay_mut() else {
+            return false;
+        };
+        if overlay.escape(&mut self.ui_interaction) {
+            self.request_redraw();
+            true
+        } else {
+            false
         }
     }
 
@@ -2114,6 +2201,7 @@ impl WindowApp {
             ui_document,
             ui_screen,
             ui_external,
+            ui_interaction: UiInteractionState::new(),
             input: {
                 let mut input = InputState::default();
                 // Диагностика и захваты: открыть экран корабля при старте.
@@ -3238,6 +3326,7 @@ impl WindowApp {
             | OverlayAction::MarketQuantity { .. }
             | OverlayAction::SelectionPanel
             | OverlayAction::CloseSelection
+            | OverlayAction::ModalBackdrop
             | OverlayAction::UiAction { .. } => None,
         }
     }
@@ -4198,6 +4287,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 50.0,
                 };
+                if self.scroll_ui(lines) {
+                    return;
+                }
                 self.zoom(lines);
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -4282,6 +4374,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     } else if pressed
                         && !self.handle_editor_key(code)
                         && !self.handle_camera_key(code)
+                        && !self.handle_ui_escape(code)
                         && !self.handle_animation_key(code)
                     {
                         self.handle_key(code);

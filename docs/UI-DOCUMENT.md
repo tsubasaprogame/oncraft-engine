@@ -1,4 +1,4 @@
-# UI Document v2 (`oncraft.ui-document`)
+# UI Document v3 (`oncraft.ui-document`)
 
 A small, versioned, data-bound UI format for the native overlay. It is the
 public alternative to hard-coding every panel in Rust: one JSON document
@@ -6,9 +6,15 @@ describes anchored windows, rows, lists, buttons, tooltips, clickable image
 regions and actions. The same schema is intended for the web HUD; the native
 renderer is implemented first.
 
+The document model, layout and input rules are **game-agnostic**. The built-in
+palette and the B8 HUD are only defaults/one game's theme built on the same
+overlay primitives; a document defines its own screens, theme and nested modal
+windows without depending on B8 ids or panel layout.
+
 - Loader/runtime: `render-client-rs/crates/native/src/ui.rs`
 - Overlay primitives: `render-client-rs/crates/wgpu-renderer/src/overlay.rs`
-- Example: `render-client-rs/fixtures/ui/selection-panel.json`
+- Examples: `render-client-rs/fixtures/ui/selection-panel.json` (v1),
+  `render-client-rs/fixtures/ui/v3-overlay-demo.json` (v3)
 - CLI: `oncraft-native --window --ui-document <FILE> [--ui-screen <ID>]`
 - Tests: `cargo test -p oncraft-native --lib ui::`
 
@@ -57,9 +63,13 @@ renderer is implemented first.
 }
 ```
 
-- `format` must be `oncraft.ui-document`; `version` is `1` or `2`. Documents
-  written for the current native loader use `2`; version 1 remains fully
-  readable and uses the built-in palette (the example above is v1 on purpose).
+- `format` must be `oncraft.ui-document`; `version` is `1`, `2` or `3`.
+  Documents written for the current loader use `3`; v1 and v2 remain fully
+  readable and keep their old behavior (the example above is v1 on purpose).
+  Version 1 uses the built-in palette; v2 adds themes; v3 adds `maxHeight`,
+  `scrollable`, `collapsible`, `modal` and `zIndex`.
+- Schema fields are camelCase (`maxHeight`, `maxRows`, `scrollable`,
+  `collapsible`, `modal`, `zIndex`) and unknown fields are rejected.
 - Screen and window ids are 1–64 portable ASCII characters
   (`A-Z`, `a-z`, `0-9`, `_`, `-`, `.`, `:`); screen ids are unique.
 - A document needs at least one screen and at most 8 windows per screen.
@@ -68,12 +78,14 @@ renderer is implemented first.
   (CSS-like points scaled by the display scale, same units as the B8 HUD).
   Native callers pass `hud_size()`/`hud_cursor()`; the renderer converts to
   clip space against the same logical size.
-- Windows are auto-height. `anchor` is `top-left`, `top-right` (default),
-  `bottom-left`, `bottom-right` or `center`. Multiple windows on the same edge
-  stack with a small gap. `offset` shifts one window.
-- The window width is clamped to the viewport with 24 px margins. Text is
-  wrapped or truncated; lists report `+N more` and set `truncated` instead of
-  silently dropping rows.
+- Windows are auto-height unless `maxHeight` caps them. `anchor` is
+  `top-left`, `top-right` (default), `bottom-left`, `bottom-right` or `center`.
+  Multiple windows on the same edge stack with a small gap. `offset` shifts
+  one window.
+- The window width and height are clamped to the viewport with 24 px margins
+  (the height clamp also applies without `maxHeight`). Text is wrapped or
+  truncated; lists report `+N more` and set `truncated` instead of silently
+  dropping rows.
 
 ### Themes (v2)
 
@@ -110,8 +122,47 @@ accent/warning labels, separators, image borders and tooltips. They do not
 change layout, font sizes or per-row semantics: row `style` remains the v1
 selector `normal`/`title`/`muted`/`accent`/`warning`. A screen may reference
 only a declared theme; unknown ids and malformed colors fail validation.
-Per-row style classes and padding/font overrides are a future v2 extension,
-not part of this loader.
+Per-row style classes and padding/font overrides are not part of this loader.
+
+### Layout, scrolling, focus and modals (v3)
+
+Version 3 adds optional window fields (all default to off/zero, so v1/v2
+documents parse identically):
+
+| Field | Meaning |
+|---|---|
+| `maxHeight` | Cap on total window height including the title bar; finite and in `(0, 4096]`. The effective height also respects the viewport margins. Overflowing rows are clipped for both drawing and hit-testing. |
+| `scrollable` | The mouse wheel over the clipped window body scrolls its rows instead of zooming the camera. Scroll offsets are clamped to `[0, maxScroll]` on every layout, including after viewport resize or collapse. |
+| `collapsible` | Clicking the title bar folds the window down to a short title strip; clicking it again restores the previous rows/scroll. |
+| `modal` | While visible, this window blocks lower windows: only the topmost modal receives clicks/actions and the rest of the viewport returns `OverlayAction::ModalBackdrop`. Clicks, wheel and `Esc` are swallowed by the modal layer. |
+| `zIndex` | Signed integer paint/hit priority (default `0`). Higher values draw above lower ones; the focused window raises within its layer, and every modal stacks above non-modals. |
+
+Interaction rules:
+
+- **Paint order** is bottom-to-top by `(modal, focused, zIndex, document
+  order)`; hit regions are exposed in the reverse topmost-first order, so
+  overlapping windows, nested panels and clipped rows resolve to the visible
+  top surface. Clicking a window focuses it; a click outside all windows is
+  ignored by the document.
+- **Clipping** applies to every primitive in a scrollable/clamped container
+  (rectangles, panel borders, text, images, separators, hover tooltips and hit
+  regions). A row scrolled or clipped out of view has no clickable region, even
+  at the coordinates it would occupy unclipped.
+- **Wheel** uses the innermost scrollable area under the cursor (nested panel
+  over window). One wheel line scrolls 48 logical pixels; positive delta
+  scrolls up, negative down. Wheel events outside scrollable UI are not
+  consumed, so camera zoom keeps working. A visible modal consumes wheel events
+  everywhere, scrolling its own area under the cursor or swallowing the
+  backdrop.
+- **Escape** on a v3 document closes the topmost visible window (modal windows
+  are naturally topmost) and consumes the key. On v1/v2 documents `Esc` is left
+  to the host, preserving selection clearing.
+- State lives in `UiInteractionState` (`render-client-rs/crates/native/src/ui.rs`):
+  scroll offsets, collapsed containers, closed windows and focused window id,
+  keyed deterministically by window id or `<window>/<row index>/...` path.
+  `build_overlay_with_state` returns a `UiOverlay` whose `click`, `scroll` and
+  `escape` methods apply exactly the geometry that was built. The stateless
+  `build_overlay` wrapper remains for callers that only draw.
 
 ## 2. Widgets
 
@@ -123,11 +174,19 @@ not part of this loader.
 | `separator` | — | One-pixel divider |
 | `spacer` | `height` | Fixed vertical gap, `0..=512` |
 | `image` | `source`, `caption`, `height`, `action`, `tooltip` | PNG loaded relative to the document, drawn inside a clickable region |
-| `panel` | `title`, `rows`, `height` | Nested panel with its own row stack |
+| `panel` | `title`, `rows`, `height`, `maxHeight`, `scrollable`, `collapsible` | Nested panel with its own row stack (see below) |
 
 Rows are laid out top-to-bottom. A `panel` can contain the same widgets,
 including another panel, up to four levels. Lists and windows are capped so a
 malformed document cannot create unbounded overlay geometry.
+
+Panels support the same v3 container features as windows: `maxHeight` (finite,
+in `(0, 2048]`, title and padding included) clips content and hit regions;
+`scrollable` scrolls overflowing rows with the wheel when hovered; `collapsible`
+folds the panel to a 36 px title strip and requires `title`. Panel state paths
+are derived from their position (`window/2`, `window/2/1`, ...), so nested
+panels collapse and scroll independently. `height` remains an explicit fixed
+panel height.
 
 ### Image widgets
 
@@ -220,7 +279,15 @@ sets the Ctrl+S target for built-in or external editor documents.
 
 ## 6. Limits
 
-- Vertical row layout only; no flex/grid, scrolling or drag-and-drop yet.
+- Vertical row layout only; no flex/grid engine (Taffy is not used), no
+  horizontal scrolling, scrollbar thumb/drag, scroll-into-view or drag-and-drop
+  yet. `maxHeight`, viewport clamping, wheel scrolling and collapse cover the
+  responsive containers currently supported.
+- Focus is pointer-driven: clicking raises a window and `Esc` closes the
+  topmost one. There is no keyboard focus traversal, text input, per-window
+  close button, `visibleWhen` condition or multiple focus scopes yet.
+- Modal windows block input and expose a full-viewport `ModalBackdrop` region,
+  but do not add a dimming/blur pass or animation.
 - UI image textures have no mip chain; a large PNG shown in a much smaller
   widget can alias. Aspect ratio is not preserved.
 - No visual document editor or live reload yet; edit JSON and restart.
@@ -232,5 +299,3 @@ sets the Ctrl+S target for built-in or external editor documents.
 - No localization/resource lookup; bindings provide strings.
 - The web HUD does not consume this schema yet. It remains a separate React
   implementation until a shared renderer lands.
-- Context priority/modal focus is not part of the document; a future
-  `UiDocument` version can add `visibleWhen` and focus scopes.
