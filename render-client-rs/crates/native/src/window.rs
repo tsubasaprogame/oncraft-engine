@@ -3125,13 +3125,16 @@ impl WindowApp {
         let input = self
             .fps_keys
             .input(f64::from(self.fps_look_dx), -f64::from(self.fps_look_dy));
-        let reset = self.fps_keys.take_reset();
+        let reset = self.fps_keys.reset_pending();
         let result = self
             .client
             .as_mut()
             .map(|client| client.send_fps_input(&input, reset));
         match result {
             Some(Ok(_)) => {
+                if reset {
+                    self.fps_keys.take_reset();
+                }
                 self.fps_last_sent = Some(Instant::now());
                 self.fps_last_input = input;
                 self.fps_look_dx = 0.0;
@@ -4119,6 +4122,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
             // Focus loss must not leave a held key feeding the car forever.
             WindowEvent::Focused(false) => {
                 self.input_map.clear_held();
+                self.fps_keys.clear_held();
                 self.shift = false;
                 self.alt = false;
                 self.ctrl = false;
@@ -4128,6 +4132,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.last_cursor_x = None;
                 self.last_cursor_y = None;
                 self.send_race_input(true);
+                self.send_fps_input(true);
             }
             WindowEvent::Resized(size) => {
                 let width = size.width.max(1);
