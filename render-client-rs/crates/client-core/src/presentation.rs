@@ -328,7 +328,7 @@ impl RichTextView {
         let Some(rich) = rich else {
             return Self::plain(plain);
         };
-        if rich.segments.is_empty() {
+        if rich.segments.is_empty() || rich.segments.iter().all(|segment| segment.text.is_empty()) {
             return Self::plain(plain);
         }
         Self {
@@ -1056,6 +1056,17 @@ mod tests {
         assert_eq!(
             RichTextView::plain("Позже"),
             RichTextView::from_wire(Some(&empty), "Позже")
+        );
+        let blank_segments = RenderRichText {
+            segments: vec![oncraft_protocol::RenderTextSegment {
+                text: String::new(),
+                token: Some("credits".to_string()),
+                bold: false,
+            }],
+        };
+        assert_eq!(
+            RichTextView::plain("Позже"),
+            RichTextView::from_wire(Some(&blank_segments), "Позже")
         );
     }
 }
