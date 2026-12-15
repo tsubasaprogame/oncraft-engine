@@ -519,9 +519,12 @@ function Invoke-NativeBuild {
     $stdout = Join-Path $LogDirectory 'build.out.log'
     $stderr = Join-Path $LogDirectory 'build.err.log'
     Write-Host 'Building the native client in release (first run can take several minutes)...'
+    # Start-Process joins an array with plain spaces, so quote the manifest path
+    # explicitly; repositories under a path with spaces would otherwise split it.
+    $buildArguments = Join-ProcessArguments @('build', '--manifest-path', $manifest, '-p', 'oncraft-native', '--release')
     $build = Start-Process `
         -FilePath $cargoPath `
-        -ArgumentList @('build', '--manifest-path', $manifest, '-p', 'oncraft-native', '--release') `
+        -ArgumentList $buildArguments `
         -WorkingDirectory $root `
         -WindowStyle Hidden `
         -RedirectStandardOutput $stdout `
@@ -626,6 +629,23 @@ try {
     $null = New-Item -ItemType Directory -Path $logDir -Force
     Write-Host "OnCraft native logs: $logDir"
 
+    if ($NetRender) {
+        # Do not inherit stale ORG_GRADLE_PROJECT_netRender* variables from the
+        # parent shell: only the switches passed to this launch may enable
+        # prediction, discovery, TLS or auth.
+        foreach ($name in @(
+            'netRenderPort', 'netRenderSmoke', 'netRenderTicks', 'netRenderInput',
+            'netRenderPrediction', 'netRenderPredictionDelayTicks',
+            'netRenderInterpolationDelayTicks', 'netRenderAnnounce',
+            'netRenderRoomName', 'netRenderTls', 'netRenderTlsKeystore',
+            'netRenderTlsPassword', 'netRenderTlsTruststore',
+            'netRenderTlsTrustPassword', 'netRenderTlsClientAuth',
+            'netRenderTlsServerName', 'netRenderAuthToken'
+        )) {
+            Remove-Item "Env:ORG_GRADLE_PROJECT_$name" -ErrorAction SilentlyContinue
+        }
+    }
+
     # Fail fast on the one TLS mistake the demo host always rejects: --tls on a
     # host/solo requires a keystore and its password.
     if ($NetRender -and $Tls -and ([string]::IsNullOrWhiteSpace($TlsKeystore) -or [string]::IsNullOrWhiteSpace($TlsPassword))) {
@@ -710,7 +730,8 @@ try {
     else {
         $bridgeExtra = "-Doncraft.render.port=$Port"
         if ($Race -and -not [string]::IsNullOrWhiteSpace($Preset)) {
-            $bridgeExtra = "$bridgeExtra -Doncraft.race.preset=$Preset"
+            $presetArgument = Join-ProcessArguments @("-Doncraft.race.preset=$Preset")
+            $bridgeExtra = "$bridgeExtra $presetArgument"
         }
         if ($Skinned) {
             $bridgeExtra = "$bridgeExtra -Doncraft.race.skinned=true"
