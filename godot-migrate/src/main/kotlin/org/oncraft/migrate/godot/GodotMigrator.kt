@@ -35,7 +35,11 @@ data class GodotMigrateOptions(
     val godot: Path? = null,
     /** Destination for exported `.glb` files and `manifest.json`. */
     val exportDirectory: Path? = null,
-    /** Injectable Godot process runner; tests substitute a fake. */
+    /** Optional GDScript analysis through external gdtoolkit (analysis only, no transpilation). */
+    val analyzeScripts: Boolean = false,
+    /** Optional Python executable with gdtoolkit installed; defaults to `python`. */
+    val gdtoolkitPython: Path? = null,
+    /** Injectable process runner for optional Godot and Python invocations; tests substitute a fake. */
     val processRunner: GodotProcessRunner = DefaultGodotProcessRunner,
 )
 
@@ -68,6 +72,12 @@ object GodotMigrator {
             throw GodotMigrationException(
                 GodotMigrateExitCode.USAGE,
                 "--export-dir requires --godot",
+            )
+        }
+        if (!options.analyzeScripts && options.gdtoolkitPython != null) {
+            throw GodotMigrationException(
+                GodotMigrateExitCode.USAGE,
+                "--gdtoolkit-python requires --analyze-scripts",
             )
         }
         if (!Files.isDirectory(projectDirectory)) {
@@ -157,6 +167,15 @@ object GodotMigrator {
             SceneInventoryReport.disabled()
         }
         val godotExport = exportScenesIfRequested(options, inventory, projectDirectory)
+        val gdscriptAnalysis = if (options.analyzeScripts) {
+            GdscriptAnalyzer.analyze(
+                projectDirectory = projectDirectory,
+                python = options.gdtoolkitPython,
+                runner = options.processRunner,
+            )
+        } else {
+            null
+        }
         val report = GodotMigrationReportBuilder.build(
             project = project,
             conversion = conversion,
@@ -166,6 +185,7 @@ object GodotMigrator {
             includeScenes = options.scenes,
             sceneInventory = inventory,
             godotExport = godotExport,
+            gdscriptAnalysis = gdscriptAnalysis,
         )
         return GodotMigrationResult(
             project = project,

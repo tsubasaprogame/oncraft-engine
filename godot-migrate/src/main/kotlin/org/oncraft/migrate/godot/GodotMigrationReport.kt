@@ -1,5 +1,6 @@
 package org.oncraft.migrate.godot
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
 import com.fasterxml.jackson.core.util.DefaultIndenter
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter
@@ -104,6 +105,7 @@ data class MappingRecommendation(
     "sourceFiles",
     "scenes",
     "godotExport",
+    "gdscriptAnalysis",
     "spaceRpgSuggestions",
     "warnings",
     "mappingRecommendations",
@@ -117,6 +119,9 @@ data class GodotMigrationReport(
     val sourceFiles: SourceFileReport,
     val scenes: SceneInventoryReport,
     val godotExport: SceneExportReport = SceneExportReport.disabled(),
+    /** Present only when `--analyze-scripts` was requested, preserving old report bytes otherwise. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val gdscriptAnalysis: GdscriptAnalysisReport? = null,
     val spaceRpgSuggestions: List<SpaceRpgSuggestion>,
     val warnings: List<MigrationWarning>,
     val mappingRecommendations: List<MappingRecommendation>,
@@ -204,6 +209,7 @@ object GodotMigrationReportBuilder {
         includeScenes: Boolean = true,
         sceneInventory: SceneInventoryReport? = null,
         godotExport: SceneExportReport = SceneExportReport.disabled(),
+        gdscriptAnalysis: GdscriptAnalysisReport? = null,
     ): GodotMigrationReport {
         val sources = scanSources(projectDirectory)
         val scenes = sceneInventory
@@ -226,7 +232,7 @@ object GodotMigrationReportBuilder {
             )
         }
         val suggestions = spaceRpgSuggestions(conversion.actions.map { it.name })
-        val nextSteps = nextSteps(conversion, outputPath, godotExport)
+        val nextSteps = nextSteps(conversion, outputPath, godotExport, gdscriptAnalysis)
 
         return GodotMigrationReport(
             project = ProjectReport(
@@ -254,6 +260,7 @@ object GodotMigrationReportBuilder {
             sourceFiles = sources,
             scenes = scenes,
             godotExport = godotExport,
+            gdscriptAnalysis = gdscriptAnalysis,
             spaceRpgSuggestions = suggestions,
             warnings = conversion.warnings.sortedWith(
                 compareBy({ it.code }, { it.action.orEmpty() }, { it.line ?: 0 }, { it.message }),
@@ -511,6 +518,7 @@ object GodotMigrationReportBuilder {
         }
 
         text.godotExportSection(report.godotExport)
+        report.gdscriptAnalysis?.let { text.gdscriptAnalysisSection(it) }
 
         text.line("## Space RPG action suggestions")
         text.line()
@@ -702,6 +710,7 @@ object GodotMigrationReportBuilder {
         conversion: GodotInputConversion,
         outputPath: Path?,
         godotExport: SceneExportReport,
+        gdscriptAnalysis: GdscriptAnalysisReport?,
     ): List<String> {
         val steps = ArrayList<String>()
         if (outputPath != null) {
@@ -722,6 +731,29 @@ object GodotMigrationReportBuilder {
             } else {
                 steps += "Godot scene export status is ${godotExport.status}$location; the .tscn " +
                     "inventory remains the fallback and no scene conversion was completed."
+            }
+        }
+        if (gdscriptAnalysis != null) {
+            when {
+                gdscriptAnalysis.scriptsAnalyzed > 0 -> {
+                    steps += "Review the GDScript analysis inventory " +
+                        "(${gdscriptAnalysis.scriptsAnalyzed} script(s), " +
+                        "${gdscriptAnalysis.totalFunctions} function(s), " +
+                        "${gdscriptAnalysis.totalDynamicConstructs} dynamic construct(s), " +
+                        "roughly ${formatHours(gdscriptAnalysis.estimatedManualPortHours)} h manual " +
+                        "port); this is analysis only, not transpilation."
+                }
+
+                gdscriptAnalysis.status == GdscriptAnalysisStatus.UNAVAILABLE -> {
+                    steps += "GDScript analysis is unavailable: " +
+                        (gdscriptAnalysis.message ?: "gdtoolkit was not found") +
+                        "; port scripts manually or install gdtoolkit externally and rerun."
+                }
+
+                gdscriptAnalysis.status == GdscriptAnalysisStatus.FAILED -> {
+                    steps += "GDScript analysis failed for all scripts; see the report warnings " +
+                        "and port scripts manually."
+                }
             }
         }
         steps += "Port GDScript to Kotlin systems or :lua-scripting and translate signals to :event."
@@ -1023,6 +1055,175 @@ object GodotMigrationReportBuilder {
         )
     }
 
+    private fun StringBuilder.gdscriptAnalysisSection(analysis: GdscriptAnalysisReport) {
+        line("## GDScript analysis")
+        line()
+        if (!analysis.enabled) {
+            line("GDScript analysis disabled (`--analyze-scripts` was not used).")
+            line()
+            return
+        }
+        line("| Metric | Value |")
+        line("|---|---|")
+        line("| Status | ${cell(analysis.status)} |")
+        analysis.message?.let { line("| Message | ${cell(it)} |") }
+        line("| Analyzer | ${cell(analysis.analyzer)} |")
+        analysis.analyzerVersion?.let { line("| Analyzer version | ${cell(it)} |") }
+        line("| Scripts scanned | ${analysis.scriptsScanned} |")
+        line("| Scripts analyzed | ${analysis.scriptsAnalyzed} |")
+        line("| Scripts failed | ${analysis.scriptsFailed} |")
+        line("| Scripts skipped | ${analysis.scriptsSkipped} |")
+        line("| Lines / code lines | ${analysis.totalLines} / ${analysis.totalCodeLines} |")
+        line("| Functions | ${analysis.totalFunctions} |")
+        line("| Signals | ${analysis.totalSignals} |")
+        line("| @export members | ${analysis.totalExports} |")
+        line("| Constants | ${analysis.totalConstants} |")
+        line("| Node path references | ${analysis.totalNodePaths} |")
+        line("| Dynamic constructs | ${analysis.totalDynamicConstructs} |")
+        line(
+            "| Rough manual port estimate | " +
+                "${formatHours(analysis.estimatedManualPortHours)} h (heuristic, not a schedule) |",
+        )
+        line()
+        line(
+            "Analysis only: scripts are not transpiled to Kotlin or Lua; " +
+                "dynamic/unusual GDScript requires manual porting.",
+        )
+        line()
+
+        if (analysis.scripts.isNotEmpty()) {
+            line("### Analyzed scripts")
+            line()
+            line(
+                "| Script | Status | Extends | Class | Lines | Code | Functions | Signals | " +
+                    "Exports | Constants | Node paths | Dynamic | Estimate h | Complexity |",
+            )
+            line("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+            val shown = analysis.scripts.take(MAX_MARKDOWN_SCENE_ROWS)
+            for (script in shown) {
+                line(
+                    "| `${cell(script.path)}` | ${cell(script.status)} | " +
+                        "${cell(script.extends ?: "")} | ${cell(script.className ?: "")} | " +
+                        "${script.lineCount} | ${script.codeLineCount} | " +
+                        "${script.functions.size} | ${script.signals.size} | " +
+                        "${script.exports.size} | ${script.constants.size} | " +
+                        "${script.nodePaths.size} | ${script.dynamicConstructs.size} | " +
+                        "${formatHours(script.estimatedManualPortHours)} | " +
+                        "${cell(script.portComplexity)} |",
+                )
+            }
+            line()
+            if (analysis.scripts.size > shown.size) {
+                line(
+                    "Showing ${shown.size} of ${analysis.scripts.size} scripts; " +
+                        "the JSON report lists every script.",
+                )
+                line()
+            }
+        }
+
+        detailTable(
+            title = "Extracted constants (simple literals only)",
+            headers = listOf("Script", "Constant", "Type", "Value", "Line"),
+            rows = analysis.scripts.flatMap { script ->
+                script.constants.filter { it.value != null }.map { constant ->
+                    listOf(
+                        script.path,
+                        constant.name,
+                        constant.type ?: "",
+                        constant.value ?: "",
+                        constant.line.toString(),
+                    )
+                }
+            },
+            noun = "constants",
+        )
+
+        detailTable(
+            title = "Exported members and simple defaults",
+            headers = listOf("Script", "Member", "Type", "Annotations", "Default value", "Line"),
+            rows = analysis.scripts.flatMap { script ->
+                script.exports.map { export ->
+                    listOf(
+                        script.path,
+                        export.name,
+                        export.type ?: "",
+                        export.annotations.joinToString(", "),
+                        export.defaultValue ?: "",
+                        export.line.toString(),
+                    )
+                }
+            },
+            noun = "exports",
+        )
+
+        detailTable(
+            title = "Node path references",
+            headers = listOf("Script", "Line", "Kind", "Path"),
+            rows = analysis.scripts.flatMap { script ->
+                script.nodePaths.map { reference ->
+                    listOf(
+                        script.path,
+                        reference.line.toString(),
+                        reference.kind,
+                        reference.path,
+                    )
+                }
+            },
+            noun = "node path references",
+        )
+
+        detailTable(
+            title = "Engine API usage",
+            headers = listOf("Script", "API", "Count", "Lines"),
+            rows = analysis.scripts.flatMap { script ->
+                script.engineApis.map { api ->
+                    listOf(
+                        script.path,
+                        api.name,
+                        api.count.toString(),
+                        api.lines.joinToString(", "),
+                    )
+                }
+            },
+            noun = "API usages",
+        )
+
+        detailTable(
+            title = "Dynamic / unsupported constructs (manual port)",
+            headers = listOf("Script", "Line", "Kind", "Detail"),
+            rows = analysis.scripts.flatMap { script ->
+                script.dynamicConstructs.map { construct ->
+                    listOf(
+                        script.path,
+                        construct.line.toString(),
+                        construct.kind,
+                        construct.detail,
+                    )
+                }
+            },
+            noun = "dynamic constructs",
+        )
+
+        detailTable(
+            title = "Script analysis errors",
+            headers = listOf("Script", "Error"),
+            rows = analysis.scripts.filter { it.status == "failed" }.map { script ->
+                listOf(script.path, script.error ?: "")
+            },
+            noun = "errors",
+        )
+
+        detailTable(
+            title = "GDScript analysis warnings",
+            headers = listOf("Code", "File", "Message"),
+            rows = analysis.warnings.map { warning ->
+                listOf(warning.code, warning.file ?: "", warning.message)
+            },
+            noun = "warnings",
+        )
+    }
+
     private fun StringBuilder.detailTable(
         title: String,
         headers: List<String>,
@@ -1042,6 +1243,12 @@ object GodotMigrationReportBuilder {
             line("Showing $MAX_MARKDOWN_TABLE_ROWS of ${rows.size} $noun; the JSON report lists all.")
             line()
         }
+    }
+
+    private fun formatHours(value: Double): String {
+        if (value.isNaN() || value.isInfinite()) return value.toString()
+        val rounded = Math.round(value * 10.0) / 10.0
+        return if (rounded == Math.floor(rounded)) rounded.toInt().toString() else rounded.toString()
     }
 
     private fun formatNumber(value: Double?): String {

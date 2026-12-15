@@ -5,12 +5,15 @@
 document, inventories the text `.tscn` scene files and writes a deterministic migration report with
 concrete next steps. With the optional `--godot <exe>` flag it also runs an installed Godot 4.x
 executable headlessly with a bundled GDScript `GLTFDocument` helper and exports each `.tscn` to
-`.glb` plus a deterministic manifest.
+`.glb` plus a deterministic manifest. With `--analyze-scripts` it can additionally produce an
+analysis-only GDScript inventory using an externally installed Python + `gdtoolkit`.
 
 The tool understands the same input model as a space RPG built in Godot 3.x or 4.x: keyboard,
 gamepad buttons, sticks/triggers and mouse buttons. It does not open a window, poll a device or read
 a clock. Scene inventory is analysis only; the optional export delegates scene conversion to your
-installed Godot executable and never bundles or downloads a Godot binary.
+installed Godot executable and never bundles or downloads a Godot binary. GDScript analysis is also
+optional and analysis-only: it never transpiles or executes scripts, and never installs or downloads
+Python or `gdtoolkit`.
 
 ## 1. Quick start
 
@@ -56,6 +59,9 @@ oncraft-godot-migrate --project . --out build\input-map.json --merge-default
 
 :: Choose the export output directory (default: godot-export next to --out)
 ... --godot godot --export-dir build\godot-export
+
+:: Optional analysis-only GDScript inventory via installed Python 3.11+ and gdtoolkit
+... --analyze-scripts --gdtoolkit-python C:\Python311\python.exe
 ```
 
 Scene inventory is on by default and bounded to 1000 files. Use `--no-scenes` to skip it on large
@@ -76,7 +82,9 @@ and `--no-scenes` cannot be combined.
 | `--no-scenes` | Skip `.tscn` files entirely; no scene counter or scene tables. Not compatible with `--godot`. |
 | `--godot EXE` | Export `.tscn` scenes to `.glb` via an installed Godot 4.x executable (headless `GLTFDocument`). No binary is bundled. |
 | `--export-dir DIR` | Output directory for exported `.glb` files and `manifest.json`. Requires `--godot`; default `<parent of --out>/godot-export`. |
-| `--dry-run` | Full parse/convert/validate; no files written. With `--godot`, the export is reported as `skipped`. |
+| `--analyze-scripts` | Analyze `.gd` scripts with an external Python + `gdtoolkit` installation (analysis inventory only; never transpiles). Default off. |
+| `--gdtoolkit-python EXE` | Python 3.11+ executable with `gdtoolkit` installed (default: `python` on `PATH`). Requires `--analyze-scripts`. |
+| `--dry-run` | Full parse/convert/validate; no files written. With `--godot`, the export is reported as `skipped`. With `--analyze-scripts`, scripts are still analyzed into stdout/report state without persistent files. |
 | `--help`, `-h` | Print usage and exit `0`. |
 
 ### Exit codes
@@ -87,6 +95,10 @@ and `--no-scenes` cannot be combined.
 | `2` | Usage error: unknown/duplicate option, missing `--project`/`--out`, blank context. |
 | `3` | Parse/validation error: invalid generated map, invalid `--defaults`, bad default context. |
 | `4` | IO error: project path missing, `project.godot` unreadable, output cannot be written, or optional Godot scene export ended `failed`/`partial` (the input map and report are still written with the `.tscn` inventory fallback). |
+
+Optional GDScript analysis is advisory: a missing Python/`gdtoolkit`, analyzer process/result
+errors or per-script failures never change the exit code or suppress the input map; they are
+reported in `gdscriptAnalysis` and on stdout.
 
 ## 2. Godot 3.x and 4.x support
 
@@ -342,7 +354,86 @@ unconverted resources, unsupported nodes and export warnings. In JSON these live
 `godotExport`; the standalone `<export-dir>/manifest.json` uses the same
 `oncraft.godot-scene-export` v1 schema with `format`, `version`, `godotVersion` and `scenes`.
 
-## 5. Supported events and control mapping
+## 5. Optional GDScript analysis (`--analyze-scripts`)
+
+`--analyze-scripts` walks the project in sorted path order (bounded to the first 1000 `.gd` files;
+`.godot`, `.git`, `node_modules` and `build` are skipped and symlinks ignored) and runs a bundled
+Python helper through an **externally installed** Python 3.11+ interpreter with the `gdtoolkit`
+package (MIT, `gdtoolkit.parser`). Nothing is bundled, downloaded, installed or added as a Gradle
+dependency; `--gdtoolkit-python EXE` selects the interpreter and the default is `python` on `PATH`.
+Analysis uses a private temporary workspace that is removed afterwards. The input map and report
+are still written when Python or `gdtoolkit` is unavailable or analysis fails.
+
+This is **analysis only, never transpilation**: no Kotlin or Lua is generated, scripts are not
+executed, and dynamic/unsupported constructs are listed honestly for manual porting. The helper
+calls `gdtoolkit.parser.parse(source, gather_metadata=True)` and extracts:
+
+- path, `extends`, `class_name`, and total/code/comment/blank line counts;
+- functions/methods (owner class, `static`, parameters, return type, line);
+- signals with parameters;
+- `@export` members (type, simple default literal, annotations, line) and constants (type and
+  simple literal value when it is a number, string, boolean or `null`);
+- node path references (`$Node`, `$%UniqueNode`, literal `get_node`/`get_node_or_null` calls);
+- notable engine API usage (`Input.*`, `FileAccess.*`, `get_tree`, `preload`/`load`,
+  `emit_signal`, common node classes, and similar);
+- dynamic or unusual constructs that need manual porting (`await`, `yield`,
+  `call`/`callv`/`call_deferred`, lambdas, `@rpc`, `ClassDB`/`Expression`/`GDScript`, dynamic
+  property access/set, `get_script`/`set_script`);
+- heuristic `portComplexity` (`low`/`medium`/`high`) and `estimatedManualPortHours` computed
+  deterministically from the counts (rounded to half hours; a rough triage estimate, not a
+  schedule).
+
+The analyzer first probes the interpreter with `-c "import gdtoolkit.parser"`, then runs:
+
+```text
+EXE <workspace>/gdscript_analyze.py --request <workspace>/request.json --output <workspace>/result.json
+```
+
+The helper reads an `oncraft.gdscript-analysis-request` v1 JSON file listing project-relative
+forward-slash script paths and writes an `oncraft.gdscript-analysis` v1 result. Unsafe or unexpected
+paths, duplicate entries and missing per-script results are rejected or reported as warnings;
+process details are sanitized to replace absolute project and workspace paths. Script entries,
+warnings and all nested lists are sorted deterministically, so identical inputs produce identical
+JSON and Markdown bytes.
+
+### `gdscriptAnalysis` report block
+
+`gdscriptAnalysis` is additive to `oncraft.godot-migration-report` v1 and appears **only** when
+`--analyze-scripts` is enabled. Without the flag, JSON and Markdown reports are byte-identical to
+earlier versions and no `## GDScript analysis` section is emitted.
+
+Top-level fields: `enabled`, `status`, `message`, `analyzer`, `analyzerVersion`,
+`scriptsScanned`, `scriptsAnalyzed`, `scriptsFailed`, `scriptsSkipped`, `totalLines`,
+`totalCodeLines`, `totalFunctions`, `totalSignals`, `totalExports`, `totalConstants`,
+`totalNodePaths`, `totalDynamicConstructs`, `estimatedManualPortHours`, `scripts` and `warnings`.
+Each entry in `scripts` has `path`, `status` (`analyzed`/`failed`), `error`, `extends`,
+`className`, `lineCount`, `codeLineCount`, `commentLineCount`, `blankLineCount`, `functions`,
+`signals`, `exports`, `constants`, `nodePaths`, `engineApis`, `dynamicConstructs`,
+`portComplexity` and `estimatedManualPortHours`.
+
+`status` is one of:
+
+| Status | Meaning |
+|---|---|
+| `succeeded` | Every inventoried script was analyzed. |
+| `partial` | At least one script was analyzed and at least one failed, or files were skipped by the 1000-script limit. |
+| `failed` | The analyzer process/result failed or no script was analyzed successfully. Migration still succeeds; the report records warnings. |
+| `unavailable` | The Python executable (`GDSCRIPT_PYTHON_NOT_FOUND`) or `gdtoolkit.parser` (`GDSCRIPT_ANALYZER_UNAVAILABLE`) is not available. Migration still succeeds; the report records an explicit note and install hint. |
+| `skipped` | The project has no `.gd` scripts (or none selected); Python is not invoked. |
+
+Warning codes in `gdscriptAnalysis.warnings`: `GDSCRIPT_ANALYZER_UNAVAILABLE`,
+`GDSCRIPT_PYTHON_NOT_FOUND`, `GDSCRIPT_ANALYSIS_EXECUTION_FAILED`, `GDSCRIPT_ANALYSIS_EXIT_NONZERO`,
+`GDSCRIPT_ANALYSIS_OUTPUT_MISSING`, `GDSCRIPT_ANALYSIS_OUTPUT_INVALID`,
+`GDSCRIPT_SCRIPT_LIMIT_REACHED`, `GDSCRIPT_SCRIPT_READ_FAILED`, `GDSCRIPT_SCRIPT_PARSE_FAILED`,
+`GDSCRIPT_SCRIPT_RESULT_MISSING` and `GDSCRIPT_SCRIPT_UNSAFE_PATH`. The CLI prints an analysis
+summary to stdout; analysis never changes the exit code.
+
+In Markdown, the `## GDScript analysis` section contains a summary metric table, a script table
+(bounded to 50 rows; the JSON report lists every script) and detail tables for extracted constants,
+exported members/simple defaults, node path references, engine API usage, dynamic/unsupported
+constructs, script errors and analysis warnings.
+
+## 6. Supported events and control mapping
 
 ### Keyboard
 
@@ -449,7 +540,7 @@ Action names are preserved exactly (`move_left`, `ui_accept`, …).
 This mirrors the engine default map: `pause` and `ui_cancel` can both use physical `Escape` because
 they live in different contexts and context priority resolves them.
 
-## 6. `--merge-default`
+## 7. `--merge-default`
 
 The merge adds actions from `config/input-map.json` that are missing from the converted project.
 Existing converted actions are never replaced, so a project's own bindings win. Missing default
@@ -459,7 +550,7 @@ non-merged one.
 If `--defaults` is omitted, the tool walks up from the working directory looking for
 `config/input-map.json`. In a repository checkout this is the project default map.
 
-## 7. Report contents
+## 8. Report contents
 
 `--report` writes a deterministic document with no timestamp or hash-ordered collections. Identical
 inputs produce identical bytes.
@@ -561,9 +652,11 @@ JSON report (`oncraft.godot-migration-report` v1):
 ```
 
 The Markdown report contains the same information as tables plus `## Scenes`,
-`## Godot scene export` and `## Next steps` sections. Scene tables are bounded for readability;
-the JSON report is authoritative. The JSON report always contains the additive `godotExport` block
-(`disabled` unless `--godot` was used; see section 4).
+`## Godot scene export`, `## GDScript analysis` (only with `--analyze-scripts`) and `## Next steps`
+sections. Scene tables are bounded for readability; the JSON report is authoritative. The JSON
+report always contains the additive `godotExport` block (`disabled` unless `--godot` was used; see
+section 4). The `gdscriptAnalysis` block is present only when `--analyze-scripts` was used; reports
+without the flag remain byte-identical to earlier versions.
 
 ### Scene inventory
 
@@ -604,7 +697,7 @@ audio formats (`.ogg`, `.wav`, `.mp3`, `.flac`). `.godot`, `.git`, `node_modules
 directories are skipped. Paths are relative and use `/`. Scene *contents* are summarised separately
 in `scenes`; the source file inventory only counts files.
 
-## 8. Limitations
+## 9. Limitations
 
 - **No OnCraft scene import.** `.tscn` files are parsed for the inventory only: headers, resources,
   node types, instances and attached scripts. Optional `--godot` export produces `.glb` plus a
@@ -628,7 +721,15 @@ in `scenes`; the source file inventory only counts files.
   load what it can for glTF export and reports remaining resources as unconverted.
 - **No GDScript conversion.** `.gd` files are counted and attached scripts are listed. There is no
   GDScript VM, transpiler or automatic Kotlin/Lua rewrite; export never transpiles scripts or runs a
-  gameplay loop.
+  gameplay loop. `--analyze-scripts` produces an analysis inventory only.
+- **GDScript analysis is optional and external.** `--analyze-scripts` requires a separately installed
+  Python 3.11+ with `gdtoolkit` (`gdtoolkit.parser`); nothing is bundled, downloaded or installed,
+  and no package is added as a build dependency. If Python or `gdtoolkit` is missing, the report
+  records `unavailable` and migration still succeeds. Automated tests use an injected fake process
+  runner and do not execute Python/`gdtoolkit`; a live run requires a local installation. Results
+  are a structural extraction (functions, signals, exports, constants, node paths, notable APIs,
+  dynamic constructs) plus a rough heuristic port estimate — there is no full semantic/type
+  analysis, scene-node binding resolution or code generation.
 - **No resource conversion.** `.tres`/`.res`, materials, animations and imported binary assets are
   reported, not converted by Kotlin. `--godot` carries only what Godot's glTF exporter can write;
   anything else must be ported manually to JSON content, OCPK and `:animation-core`.
@@ -644,7 +745,7 @@ in `scenes`; the source file inventory only counts files.
 - **Godot 3 coverage** is based on the `config_version=4`, `scancode`/`physical_scancode` format.
   Unusual custom engine forks or hand-written files may still produce warnings.
 
-## 9. Recommended porting order
+## 10. Recommended porting order
 
 1. Run the converter and commit the generated input map.
 2. Review every warning. Rebind skipped controls manually; decide what to do with modified keys.
@@ -657,12 +758,15 @@ in `scenes`; the source file inventory only counts files.
    `ScenePrefab`.
 5. Port GDScript to Kotlin systems or `:lua-scripting`; translate signals to `:event`. The inventory's
    `attachedScripts` list and the export manifest's `scripts` list are the shortest path to scripts
-   that actually drive scenes.
+   that actually drive scenes. If Python 3.11+ with `gdtoolkit` is installed, run with
+   `--analyze-scripts --gdtoolkit-python <python.exe>` to rank scripts by size, functions, node
+   paths, engine API usage, dynamic constructs and the rough manual-port estimate; rewrite the
+   scripts manually from the inventory.
 6. Move resources to JSON/OCPK, AnimationPlayer clips to `:animation-core`, collision hints and ship
    collisions to `:physics-jolt`, and Control/CanvasLayer UI to Compose Desktop or `ui-web`.
 7. Keep the generated map under version control and re-run the tool after each Godot input change.
 
-## 10. Verification
+## 11. Verification
 
 ```bat
 .\gradlew.bat :godot-migrate:test :godot-migrate:check --console=plain
@@ -690,4 +794,16 @@ with a real executable is still recommended before relying on a specific Godot 4
 
 ```bat
 oncraft-godot-migrate --project C:\path\to\godot-game --out build\input-map.json --report build\report.md --godot C:\Tools\Godot\Godot_v4.3-stable_win64.exe
+```
+
+GDScript analysis tests also use an injected fake `GodotProcessRunner` and fixture `.gd` files:
+they cover the bundled helper resource/invocation contract, missing Python and missing `gdtoolkit`
+fallbacks, no-script skip, fixture analysis through the fake runner, deterministic JSON/Markdown
+output regardless of helper ordering, partial results, unsafe/duplicate/missing entries, the
+1000-script limit, process/result failures, CLI flag validation, dry-run behavior and byte-identical
+legacy reports without `--analyze-scripts`. A live run requires a real Python + `gdtoolkit`
+installation:
+
+```bat
+oncraft-godot-migrate --project C:\path\to\godot-game --out build\input-map.json --report build\report.md --analyze-scripts --gdtoolkit-python C:\Python311\python.exe
 ```

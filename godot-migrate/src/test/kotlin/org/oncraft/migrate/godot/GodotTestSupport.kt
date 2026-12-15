@@ -45,6 +45,15 @@ internal fun copySceneFixtures(target: Path, vararg names: String) {
     }
 }
 
+/** Copies `fixtures/scripts/<name>` into `<target>/scripts/<name>`. */
+internal fun copyScriptFixtures(target: Path, vararg names: String) {
+    for (name in names) {
+        val path = target.resolve("scripts").resolve(name)
+        Files.createDirectories(path.parent)
+        Files.writeString(path, fixtureText("scripts/$name"), Charsets.UTF_8)
+    }
+}
+
 internal data class CliResult(
     val exitCode: Int,
     val stdout: String,

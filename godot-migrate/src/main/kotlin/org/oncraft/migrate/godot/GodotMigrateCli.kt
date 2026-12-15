@@ -67,6 +67,8 @@ class GodotMigrateCli(
                     scenes = options.scenes,
                     godot = options.godot,
                     exportDirectory = options.exportDirectory,
+                    analyzeScripts = options.analyzeScripts,
+                    gdtoolkitPython = options.gdtoolkitPython,
                     processRunner = processRunner,
                 ),
             )
@@ -127,6 +129,41 @@ class GodotMigrateCli(
                                     "warning(s); see the migration report",
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        result.report.gdscriptAnalysis?.let { analysis ->
+            when (analysis.status) {
+                GdscriptAnalysisStatus.SKIPPED -> out.println(
+                    "oncraft-godot-migrate: GDScript analysis skipped: " +
+                        (analysis.message ?: "skipped"),
+                )
+
+                GdscriptAnalysisStatus.UNAVAILABLE -> out.println(
+                    "oncraft-godot-migrate: GDScript analysis unavailable: " +
+                        (analysis.message ?: "gdtoolkit is not available"),
+                )
+
+                GdscriptAnalysisStatus.FAILED -> {
+                    out.println(
+                        "oncraft-godot-migrate: GDScript analysis failed: " +
+                            "${analysis.scriptsFailed}/${analysis.scriptsScanned} scripts failed",
+                    )
+                    analysis.message?.let { message ->
+                        out.println("oncraft-godot-migrate: GDScript analysis note: $message")
+                    }
+                }
+
+                else -> {
+                    out.println(
+                        "oncraft-godot-migrate: GDScript analysis ${analysis.status}: " +
+                            "${analysis.scriptsAnalyzed}/${analysis.scriptsScanned} scripts, " +
+                            "roughly ${analysis.estimatedManualPortHours} h manual port",
+                    )
+                    analysis.message?.let { message ->
+                        out.println("oncraft-godot-migrate: GDScript analysis note: $message")
                     }
                 }
             }
@@ -243,6 +280,20 @@ class GodotMigrateCli(
         if (godot != null && !(scenesFlag ?: !noScenes)) {
             throw UsageException("--godot requires the scene inventory; do not combine it with --no-scenes")
         }
+        val analyzeScripts = raw["analyze-scripts"] == "true"
+        val gdtoolkitPython = raw["gdtoolkit-python"]?.let { value ->
+            if (value.isBlank()) {
+                throw UsageException("--gdtoolkit-python must not be blank")
+            }
+            try {
+                Path.of(value)
+            } catch (_: java.nio.file.InvalidPathException) {
+                throw UsageException("--gdtoolkit-python is not a valid path")
+            }
+        }
+        if (gdtoolkitPython != null && !analyzeScripts) {
+            throw UsageException("--gdtoolkit-python requires --analyze-scripts")
+        }
         return CliOptions(
             help = false,
             project = project,
@@ -255,6 +306,8 @@ class GodotMigrateCli(
             scenes = scenesFlag ?: !noScenes,
             godot = godot,
             exportDirectory = exportDirectory,
+            analyzeScripts = analyzeScripts,
+            gdtoolkitPython = gdtoolkitPython,
         )
     }
 
@@ -270,12 +323,21 @@ class GodotMigrateCli(
         val scenes: Boolean = true,
         val godot: Path? = null,
         val exportDirectory: Path? = null,
+        val analyzeScripts: Boolean = false,
+        val gdtoolkitPython: Path? = null,
     )
 
     private class UsageException(message: String) : IllegalArgumentException(message)
 
     companion object {
-        private val FLAG_OPTIONS = setOf("help", "merge-default", "dry-run", "scenes", "no-scenes")
+        private val FLAG_OPTIONS = setOf(
+            "help",
+            "merge-default",
+            "dry-run",
+            "scenes",
+            "no-scenes",
+            "analyze-scripts",
+        )
         private val OPTION_NAMES = FLAG_OPTIONS + setOf(
             "project",
             "out",
@@ -284,6 +346,7 @@ class GodotMigrateCli(
             "default-context",
             "godot",
             "export-dir",
+            "gdtoolkit-python",
         )
 
         const val USAGE: String = """usage:
@@ -306,6 +369,8 @@ Options:
   --no-scenes            skip .tscn parsing entirely (not compatible with --godot)
   --godot EXE            export .tscn scenes via installed Godot 4.x (GLTFDocument)
   --export-dir DIR       .glb + manifest.json output (default: godot-export next to --out)
+  --analyze-scripts      analyze .gd scripts via external Python gdtoolkit (analysis only)
+  --gdtoolkit-python EXE Python executable with gdtoolkit (default: python; requires --analyze-scripts)
   --dry-run              parse, convert and validate without writing files
   --help, -h             show this help
 
@@ -314,6 +379,13 @@ Scene inventory is bounded to 1000 files; if only the input map matters, use
 Godot 4.x installation; scripts, shaders, animations, UI and collision shapes
 are still reported as unconverted. Missing or failing Godot falls back to the
 inventory report and exits 4 after writing the input map and report.
+
+GDScript analysis is optional and requires an externally installed Python 3.11+
+and gdtoolkit package; nothing is installed or downloaded automatically. It
+reports functions, signals, @export/constants, node paths, notable engine APIs,
+dynamic constructs and a rough manual-port estimate; it never transpiles
+GDScript. If Python or gdtoolkit is unavailable, migration still succeeds and
+the report records an explicit unavailable note.
 
 Exit codes: 0 success, 2 usage, 3 parse/validation, 4 IO."""
     }
