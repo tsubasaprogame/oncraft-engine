@@ -39,6 +39,7 @@ internal object AtomicTextFile {
 class GodotMigrateCli(
     private val out: PrintStream = System.out,
     private val err: PrintStream = System.err,
+    private val processRunner: GodotProcessRunner = DefaultGodotProcessRunner,
 ) {
     fun run(args: Array<String>): Int {
         val options = try {
@@ -64,6 +65,9 @@ class GodotMigrateCli(
                     defaultContext = options.defaultContext,
                     dryRun = options.dryRun,
                     scenes = options.scenes,
+                    godot = options.godot,
+                    exportDirectory = options.exportDirectory,
+                    processRunner = processRunner,
                 ),
             )
         } catch (error: GodotMigrationException) {
@@ -81,6 +85,52 @@ class GodotMigrateCli(
                 "${result.report.scenes.scanned} scenes, " +
                 "${result.report.warnings.size} warnings",
         )
+
+        val export = result.report.godotExport
+        val exportFailed = export.enabled &&
+            (export.status == SceneExportStatus.FAILED || export.status == SceneExportStatus.PARTIAL)
+        if (export.enabled) {
+            when (export.status) {
+                SceneExportStatus.SKIPPED -> out.println(
+                    "oncraft-godot-migrate: Godot scene export skipped: " +
+                        (export.message ?: "skipped"),
+                )
+
+                else -> {
+                    out.println(
+                        "oncraft-godot-migrate: Godot scene export ${export.status}: " +
+                            "${export.scenesExported}/${export.scenesRequested} scenes -> " +
+                            "${export.outputDirectory ?: ""}",
+                    )
+                    export.manifest?.let { manifest ->
+                        val directory = export.outputDirectory
+                        val manifestLocation = if (directory.isNullOrEmpty()) {
+                            manifest
+                        } else {
+                            "${directory.trimEnd('/')}/$manifest"
+                        }
+                        out.println("oncraft-godot-migrate: manifest -> $manifestLocation")
+                    }
+                    if (exportFailed) {
+                        val detail = export.message?.let { ": $it" } ?: ""
+                        err.println(
+                            "oncraft-godot-migrate: Godot scene export ${export.status}$detail",
+                        )
+                        val shown = export.warnings.take(5)
+                        for (warning in shown) {
+                            err.println("oncraft-godot-migrate: ${warning.code}: ${warning.message}")
+                        }
+                        if (export.warnings.size > shown.size) {
+                            err.println(
+                                "oncraft-godot-migrate: ... and " +
+                                    "${export.warnings.size - shown.size} more scene export " +
+                                    "warning(s); see the migration report",
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         if (options.dryRun) {
             out.println("oncraft-godot-migrate: dry run; no files written")
@@ -110,6 +160,13 @@ class GodotMigrateCli(
         } catch (error: IOException) {
             err.println(
                 "oncraft-godot-migrate: cannot write output: ${error.message ?: error::class.simpleName}",
+            )
+            return GodotMigrateExitCode.IO
+        }
+        if (exportFailed) {
+            err.println(
+                "oncraft-godot-migrate: Godot scene export did not complete; migration outputs " +
+                    "were still written with the .tscn inventory fallback",
             )
             return GodotMigrateExitCode.IO
         }
@@ -178,6 +235,14 @@ class GodotMigrateCli(
         if (scenesFlag != null && noScenes) {
             throw UsageException("--scenes and --no-scenes are mutually exclusive")
         }
+        val godot = raw["godot"]?.let(Path::of)
+        val exportDirectory = raw["export-dir"]?.let(Path::of)
+        if (godot == null && exportDirectory != null) {
+            throw UsageException("--export-dir requires --godot")
+        }
+        if (godot != null && !(scenesFlag ?: !noScenes)) {
+            throw UsageException("--godot requires the scene inventory; do not combine it with --no-scenes")
+        }
         return CliOptions(
             help = false,
             project = project,
@@ -188,6 +253,8 @@ class GodotMigrateCli(
             defaultContext = defaultContext,
             dryRun = dryRun,
             scenes = scenesFlag ?: !noScenes,
+            godot = godot,
+            exportDirectory = exportDirectory,
         )
     }
 
@@ -201,6 +268,8 @@ class GodotMigrateCli(
         val defaultContext: String = "gameplay",
         val dryRun: Boolean = false,
         val scenes: Boolean = true,
+        val godot: Path? = null,
+        val exportDirectory: Path? = null,
     )
 
     private class UsageException(message: String) : IllegalArgumentException(message)
@@ -213,6 +282,8 @@ class GodotMigrateCli(
             "report",
             "defaults",
             "default-context",
+            "godot",
+            "export-dir",
         )
 
         const val USAGE: String = """usage:
@@ -220,7 +291,9 @@ class GodotMigrateCli(
 
 Parse a Godot 3.x/4.x project.godot and .tscn scene inventory, convert the
 [input] actions into oncraft.input-map v1 and optionally write a deterministic
-migration report.
+migration report. With --godot, an installed Godot 4.x executable is invoked
+headlessly with a bundled GDScript using GLTFDocument to export .tscn scenes
+to .glb plus a deterministic manifest (no Godot binary is bundled).
 
 Options:
   --project DIR          Godot project directory containing project.godot (required)
@@ -230,12 +303,17 @@ Options:
   --defaults FILE        default map for --merge-default (default: config/input-map.json)
   --default-context ID   context for non-UI actions (default: gameplay)
   --scenes               inventory .tscn scene files (default)
-  --no-scenes            skip .tscn parsing entirely
+  --no-scenes            skip .tscn parsing entirely (not compatible with --godot)
+  --godot EXE            export .tscn scenes via installed Godot 4.x (GLTFDocument)
+  --export-dir DIR       .glb + manifest.json output (default: godot-export next to --out)
   --dry-run              parse, convert and validate without writing files
   --help, -h             show this help
 
 Scene inventory is bounded to 1000 files; if only the input map matters, use
---no-scenes to avoid reading scene files.
+--no-scenes to avoid reading scene files. Scene export requires an external
+Godot 4.x installation; scripts, shaders, animations, UI and collision shapes
+are still reported as unconverted. Missing or failing Godot falls back to the
+inventory report and exits 4 after writing the input map and report.
 
 Exit codes: 0 success, 2 usage, 3 parse/validation, 4 IO."""
     }

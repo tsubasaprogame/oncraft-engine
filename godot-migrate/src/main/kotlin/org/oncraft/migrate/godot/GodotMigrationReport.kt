@@ -103,6 +103,7 @@ data class MappingRecommendation(
     "input",
     "sourceFiles",
     "scenes",
+    "godotExport",
     "spaceRpgSuggestions",
     "warnings",
     "mappingRecommendations",
@@ -115,6 +116,7 @@ data class GodotMigrationReport(
     val input: InputReport,
     val sourceFiles: SourceFileReport,
     val scenes: SceneInventoryReport,
+    val godotExport: SceneExportReport = SceneExportReport.disabled(),
     val spaceRpgSuggestions: List<SpaceRpgSuggestion>,
     val warnings: List<MigrationWarning>,
     val mappingRecommendations: List<MappingRecommendation>,
@@ -200,9 +202,12 @@ object GodotMigrationReportBuilder {
         projectDirectory: Path,
         outputPath: Path? = null,
         includeScenes: Boolean = true,
+        sceneInventory: SceneInventoryReport? = null,
+        godotExport: SceneExportReport = SceneExportReport.disabled(),
     ): GodotMigrationReport {
         val sources = scanSources(projectDirectory)
-        val scenes = GodotSceneInventoryBuilder.build(projectDirectory, enabled = includeScenes)
+        val scenes = sceneInventory
+            ?: GodotSceneInventoryBuilder.build(projectDirectory, enabled = includeScenes)
         val canonical = config.canonicalized()
         val contexts = canonical.contexts.map { it.id }
         val convertedByName = conversion.actions.associateBy { it.name }
@@ -221,7 +226,7 @@ object GodotMigrationReportBuilder {
             )
         }
         val suggestions = spaceRpgSuggestions(conversion.actions.map { it.name })
-        val nextSteps = nextSteps(conversion, outputPath)
+        val nextSteps = nextSteps(conversion, outputPath, godotExport)
 
         return GodotMigrationReport(
             project = ProjectReport(
@@ -248,6 +253,7 @@ object GodotMigrationReportBuilder {
             ),
             sourceFiles = sources,
             scenes = scenes,
+            godotExport = godotExport,
             spaceRpgSuggestions = suggestions,
             warnings = conversion.warnings.sortedWith(
                 compareBy({ it.code }, { it.action.orEmpty() }, { it.line ?: 0 }, { it.message }),
@@ -504,6 +510,8 @@ object GodotMigrationReportBuilder {
             }
         }
 
+        text.godotExportSection(report.godotExport)
+
         text.line("## Space RPG action suggestions")
         text.line()
         text.line("| OnCraft action | Intent | Matched Godot actions | Note |")
@@ -693,6 +701,7 @@ object GodotMigrationReportBuilder {
     private fun nextSteps(
         conversion: GodotInputConversion,
         outputPath: Path?,
+        godotExport: SceneExportReport,
     ): List<String> {
         val steps = ArrayList<String>()
         if (outputPath != null) {
@@ -705,6 +714,16 @@ object GodotMigrationReportBuilder {
         steps += "Port .tscn scenes manually: use the scene inventory to rank scenes, then map " +
             "MeshInstance3D to glTF/OCPK, AnimationPlayer to :animation-core, Control to " +
             "Compose and instanced scenes to ScenePrefab. Automatic conversion is not implemented."
+        if (godotExport.enabled) {
+            val location = godotExport.outputDirectory?.let { " in '$it'" }.orEmpty()
+            if (godotExport.scenesExported > 0) {
+                steps += "Review exported glTF scenes$location (status ${godotExport.status}); " +
+                    "scripts, shaders, animations, UI and collision hints still require manual porting."
+            } else {
+                steps += "Godot scene export status is ${godotExport.status}$location; the .tscn " +
+                    "inventory remains the fallback and no scene conversion was completed."
+            }
+        }
         steps += "Port GDScript to Kotlin systems or :lua-scripting and translate signals to :event."
         steps += "Move .tres resources to JSON/OCPK, AnimationPlayer clips to :animation-core, " +
             "physics bodies to :physics-jolt and Control UI to Compose/HUD."
@@ -747,6 +766,301 @@ object GodotMigrationReportBuilder {
             line("Showing $MAX_MARKDOWN_TABLE_ROWS of ${rows.size} $noun.")
             line()
         }
+    }
+
+    private fun StringBuilder.godotExportSection(export: SceneExportReport) {
+        line("## Godot scene export")
+        line()
+        if (!export.enabled) {
+            line("Godot scene export disabled (`--godot` was not used).")
+            line()
+            return
+        }
+        line("| Metric | Value |")
+        line("|---|---|")
+        line("| Status | ${cell(export.status)} |")
+        export.message?.let { line("| Message | ${cell(it)} |") }
+        line("| Output directory | ${cell(export.outputDirectory ?: "")} |")
+        line("| Manifest | ${cell(export.manifest ?: "")} |")
+        line("| Godot version | ${cell(export.godotVersion ?: "")} |")
+        line("| Scenes requested | ${export.scenesRequested} |")
+        line("| Scenes exported | ${export.scenesExported} |")
+        line("| Scenes failed | ${export.scenesFailed} |")
+        line("| Nodes | ${export.totalNodes} |")
+        line("| Lights | ${export.totalLights} |")
+        line("| Cameras | ${export.totalCameras} |")
+        line("| Script attachments (not converted) | ${export.totalScripts} |")
+        line("| Collision hints | ${export.totalCollisionHints} |")
+        line("| glTF materials | ${export.totalMaterials} |")
+        line("| glTF images | ${export.totalImages} |")
+        line()
+
+        countTable(
+            title = "Exported node types",
+            firstHeader = "Node type",
+            secondHeader = "Nodes",
+            rows = export.nodeTypes.map { it.type to it.count },
+            noun = "node types",
+        )
+
+        if (export.scenes.isNotEmpty()) {
+            line("### Exported scenes")
+            line()
+            line(
+                "| Scene | Status | GLB | Nodes | Lights | Cameras | Scripts | " +
+                    "Collision hints | Materials | Images | Warnings |",
+            )
+            line("|---|---|---|---|---|---|---|---|---|---|---|")
+            val shown = export.scenes.take(MAX_MARKDOWN_SCENE_ROWS)
+            for (scene in shown) {
+                line(
+                    "| `${cell(scene.path)}` | ${cell(scene.status)} | " +
+                        "${cell(scene.glb ?: "")} | ${scene.nodeCount} | ${scene.lights.size} | " +
+                        "${scene.cameras.size} | ${scene.scripts.size} | ${scene.collisionHints.size} | " +
+                        "${scene.gltf?.materialCount ?: 0} | ${scene.gltf?.imageCount ?: 0} | " +
+                        "${scene.warnings.size + scene.unsupportedResources.size} |",
+                )
+            }
+            line()
+            if (export.scenes.size > shown.size) {
+                line(
+                    "Showing ${shown.size} of ${export.scenes.size} exported scenes; " +
+                        "the JSON report lists every scene.",
+                )
+                line()
+            }
+        }
+
+        detailTable(
+            title = "Scene export failures",
+            headers = listOf("Scene", "Status", "Error"),
+            rows = export.scenes
+                .filter { it.status != "exported" }
+                .map { listOf(it.path, it.status, it.error ?: "") },
+            noun = "failed scenes",
+        )
+
+        detailTable(
+            title = "glTF materials",
+            headers = listOf(
+                "Scene",
+                "Material",
+                "Alpha mode",
+                "Double sided",
+                "Base color texture",
+                "Metallic roughness texture",
+                "Normal texture",
+                "Emissive texture",
+                "Extensions",
+            ),
+            rows = export.scenes.flatMap { scene ->
+                scene.gltf?.materials.orEmpty().map { material ->
+                    listOf(
+                        scene.path,
+                        material.name ?: "",
+                        material.alphaMode ?: "",
+                        material.doubleSided.toString(),
+                        material.hasBaseColorTexture.toString(),
+                        material.hasMetallicRoughnessTexture.toString(),
+                        material.hasNormalTexture.toString(),
+                        material.hasEmissiveTexture.toString(),
+                        material.extensions.joinToString(", "),
+                    )
+                }
+            },
+            noun = "materials",
+        )
+
+        detailTable(
+            title = "glTF images",
+            headers = listOf("Scene", "Image", "MIME type", "Embedded", "URI", "Bytes"),
+            rows = export.scenes.flatMap { scene ->
+                scene.gltf?.images.orEmpty().map { image ->
+                    listOf(
+                        scene.path,
+                        image.name ?: "",
+                        image.mimeType ?: "",
+                        image.embedded.toString(),
+                        image.uri ?: "",
+                        image.bytes?.toString() ?: "",
+                    )
+                }
+            },
+            noun = "images",
+        )
+
+        detailTable(
+            title = "Script attachments (not converted; port manually)",
+            headers = listOf("Scene", "Node", "Script", "Type"),
+            rows = export.scenes.flatMap { scene ->
+                scene.scripts.map { script ->
+                    listOf(scene.path, script.node, script.path, script.type ?: "")
+                }
+            },
+            noun = "script attachments",
+        )
+
+        detailTable(
+            title = "Exported lights",
+            headers = listOf("Scene", "Node", "Type", "Color", "Energy", "Shadow", "Range", "Angle"),
+            rows = export.scenes.flatMap { scene ->
+                scene.lights.map { light ->
+                    listOf(
+                        scene.path,
+                        light.path,
+                        light.type,
+                        light.color.joinToString(", ") { formatNumber(it) },
+                        formatNumber(light.energy),
+                        light.shadow?.toString() ?: "",
+                        formatNumber(light.range),
+                        formatNumber(light.angle),
+                    )
+                }
+            },
+            noun = "lights",
+        )
+
+        detailTable(
+            title = "Exported cameras",
+            headers = listOf(
+                "Scene",
+                "Node",
+                "Type",
+                "Projection",
+                "FOV",
+                "Near",
+                "Far",
+                "Current",
+                "Size",
+            ),
+            rows = export.scenes.flatMap { scene ->
+                scene.cameras.map { camera ->
+                    listOf(
+                        scene.path,
+                        camera.path,
+                        camera.type,
+                        camera.projection ?: "",
+                        formatNumber(camera.fov),
+                        formatNumber(camera.near),
+                        formatNumber(camera.far),
+                        camera.current?.toString() ?: "",
+                        formatNumber(camera.size),
+                    )
+                }
+            },
+            noun = "cameras",
+        )
+
+        detailTable(
+            title = "Collision hints (recreate manually in Jolt)",
+            headers = listOf(
+                "Scene",
+                "Node",
+                "Body",
+                "Body type",
+                "Shape",
+                "Supported",
+                "Disabled",
+                "Parameters",
+                "Note",
+            ),
+            rows = export.scenes.flatMap { scene ->
+                scene.collisionHints.map { hint ->
+                    listOf(
+                        scene.path,
+                        hint.node,
+                        hint.body ?: "",
+                        hint.bodyType ?: "",
+                        hint.shape,
+                        hint.supported.toString(),
+                        hint.disabled?.toString() ?: "",
+                        hint.parameters.entries.joinToString(", ", "{", "}") { (key, value) ->
+                            "$key=${formatParameterValue(value)}"
+                        },
+                        hint.note ?: "",
+                    )
+                }
+            },
+            noun = "collision hints",
+        )
+
+        detailTable(
+            title = "Unconverted resources",
+            headers = listOf("Scene", "Resource id", "Type", "Path", "External", "Reason"),
+            rows = export.scenes.flatMap { scene ->
+                scene.unsupportedResources.map { resource ->
+                    listOf(
+                        scene.path,
+                        resource.id,
+                        resource.type,
+                        resource.path ?: "",
+                        resource.external.toString(),
+                        resource.reason,
+                    )
+                }
+            },
+            noun = "unconverted resources",
+        )
+
+        detailTable(
+            title = "Unsupported scene nodes",
+            headers = listOf("Scene", "Node path", "Type", "Reason"),
+            rows = export.scenes.flatMap { scene ->
+                scene.unsupportedNodes.map { node ->
+                    listOf(scene.path, node.path, node.type, node.reason)
+                }
+            },
+            noun = "nodes",
+        )
+
+        detailTable(
+            title = "Scene export warnings",
+            headers = listOf("Code", "File", "Message"),
+            rows = export.warnings.map { warning ->
+                listOf(warning.code, warning.file ?: "", warning.message)
+            },
+            noun = "warnings",
+        )
+    }
+
+    private fun StringBuilder.detailTable(
+        title: String,
+        headers: List<String>,
+        rows: List<List<String>>,
+        noun: String,
+    ) {
+        if (rows.isEmpty()) return
+        line("### $title")
+        line()
+        line("| ${headers.joinToString(" | ")} |")
+        line("|${headers.joinToString("|") { "---" }}|")
+        for (row in rows.take(MAX_MARKDOWN_TABLE_ROWS)) {
+            line("| ${row.joinToString(" | ") { cell(it) }} |")
+        }
+        line()
+        if (rows.size > MAX_MARKDOWN_TABLE_ROWS) {
+            line("Showing $MAX_MARKDOWN_TABLE_ROWS of ${rows.size} $noun; the JSON report lists all.")
+            line()
+        }
+    }
+
+    private fun formatNumber(value: Double?): String {
+        if (value == null) return ""
+        if (value.isNaN()) return "NaN"
+        if (value == Double.POSITIVE_INFINITY) return "Infinity"
+        if (value == Double.NEGATIVE_INFINITY) return "-Infinity"
+        return value.toString()
+    }
+
+    private fun formatParameterValue(value: Any?): String = when (value) {
+        null -> "null"
+        is Map<*, *> -> value.entries.joinToString(", ", "{", "}") { (key, nested) ->
+            "$key=${formatParameterValue(nested)}"
+        }
+
+        is List<*> -> value.joinToString(", ", "[", "]") { formatParameterValue(it) }
+        is Double -> formatNumber(value)
+        else -> value.toString()
     }
 
     private fun StringBuilder.line(text: String = ""): StringBuilder =

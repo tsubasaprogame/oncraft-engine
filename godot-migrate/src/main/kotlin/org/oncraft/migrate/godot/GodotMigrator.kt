@@ -31,6 +31,12 @@ data class GodotMigrateOptions(
     val defaultContext: String = "gameplay",
     val dryRun: Boolean = false,
     val scenes: Boolean = true,
+    /** Installed Godot 4.x executable (or command name on PATH) for optional `.tscn` export. */
+    val godot: Path? = null,
+    /** Destination for exported `.glb` files and `manifest.json`. */
+    val exportDirectory: Path? = null,
+    /** Injectable Godot process runner; tests substitute a fake. */
+    val processRunner: GodotProcessRunner = DefaultGodotProcessRunner,
 )
 
 data class GodotMigrationResult(
@@ -48,9 +54,22 @@ data class GodotMigrationResult(
  */
 object GodotMigrator {
     private val DEFAULT_MAP_RELATIVE = Path.of("config", "input-map.json")
+    const val DEFAULT_EXPORT_DIRECTORY: String = "godot-export"
 
     fun migrate(options: GodotMigrateOptions): GodotMigrationResult {
         val projectDirectory = options.projectDirectory
+        if (options.godot != null && !options.scenes) {
+            throw GodotMigrationException(
+                GodotMigrateExitCode.USAGE,
+                "--godot requires the .tscn scene inventory; do not combine it with --no-scenes",
+            )
+        }
+        if (options.godot == null && options.exportDirectory != null) {
+            throw GodotMigrationException(
+                GodotMigrateExitCode.USAGE,
+                "--export-dir requires --godot",
+            )
+        }
         if (!Files.isDirectory(projectDirectory)) {
             throw GodotMigrationException(
                 GodotMigrateExitCode.IO,
@@ -132,6 +151,12 @@ object GodotMigrator {
             )
         }
 
+        val inventory = if (options.scenes) {
+            GodotSceneInventoryBuilder.build(projectDirectory)
+        } else {
+            SceneInventoryReport.disabled()
+        }
+        val godotExport = exportScenesIfRequested(options, inventory, projectDirectory)
         val report = GodotMigrationReportBuilder.build(
             project = project,
             conversion = conversion,
@@ -139,6 +164,8 @@ object GodotMigrator {
             projectDirectory = projectDirectory,
             outputPath = options.output,
             includeScenes = options.scenes,
+            sceneInventory = inventory,
+            godotExport = godotExport,
         )
         return GodotMigrationResult(
             project = project,
@@ -147,6 +174,43 @@ object GodotMigrator {
             configJson = configJson,
             report = report,
         )
+    }
+
+    /** Default export directory sits next to the generated input map. */
+    fun defaultExportDirectory(output: Path?): Path {
+        if (output == null) return Path.of(DEFAULT_EXPORT_DIRECTORY)
+        val parent = output.parent
+        return if (parent != null) parent.resolve(DEFAULT_EXPORT_DIRECTORY) else Path.of(DEFAULT_EXPORT_DIRECTORY)
+    }
+
+    private fun exportScenesIfRequested(
+        options: GodotMigrateOptions,
+        inventory: SceneInventoryReport,
+        projectDirectory: Path,
+    ): SceneExportReport {
+        val executable = options.godot ?: return SceneExportReport.disabled()
+        val exportDirectory = options.exportDirectory ?: defaultExportDirectory(options.output)
+        val displayDirectory = exportDirectory.toString().replace('\\', '/')
+        if (options.dryRun) {
+            return SceneExportReport.skipped(
+                message = "dry run; no files written",
+                outputDirectory = displayDirectory,
+            )
+        }
+        if (inventory.scenes.isEmpty()) {
+            return SceneExportReport.skipped(
+                message = "no .tscn scenes to export",
+                outputDirectory = displayDirectory,
+            )
+        }
+        return GodotSceneExporter.export(
+            projectDirectory = projectDirectory,
+            scenePaths = inventory.scenes.map { it.path },
+            executable = executable,
+            outputDirectory = exportDirectory,
+            displayOutputDirectory = displayDirectory,
+            runner = options.processRunner,
+        ).report
     }
 
     /**
