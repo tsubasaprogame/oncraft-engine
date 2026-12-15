@@ -259,10 +259,25 @@ pub enum RenderCameraMode {
     FirstPerson,
 }
 
+/// Projection model requested for a frame. Additive schema-v1 field.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderCameraProjection {
+    #[default]
+    Perspective,
+    Orthographic,
+}
+
+fn is_default_projection(projection: &RenderCameraProjection) -> bool {
+    *projection == RenderCameraProjection::Perspective
+}
+
 /// Optional per-frame camera. `ORBIT` keeps the existing space behaviour;
 /// `CHASE` follows `target_id` with the supplied lens and offsets.
 /// `FIRST_PERSON` places the eye at `target_id + eye_height` and looks along
-/// `yaw`/`pitch` (radians, positive pitch looks up).
+/// `yaw`/`pitch` (radians, positive pitch looks up). `projection` selects
+/// perspective or orthographic; `ortho_half_height` is the vertical half-extent
+/// in world metres for orthographic frames.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderCamera {
@@ -288,6 +303,10 @@ pub struct RenderCamera {
     pub pitch: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eye_height: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_default_projection")]
+    pub projection: RenderCameraProjection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ortho_half_height: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -15,12 +15,12 @@ use glam::{EulerRot, Mat4, Quat, Vec3};
 use oncraft_client_core::{
     chase_camera_frame, orbit_camera_frame, prepare_entities, prepare_frame, BodyKind, CameraFrame,
     CameraView, ChaseCameraSpec, EntityMesh, FrameInput, PreparedEntity, PreparedFrame,
-    RenderOrigin, SnapshotState, ViewDescription, VisualBody, VisualEntity, VisualShip,
-    WorldPosition, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
+    ProjectionKind, RenderOrigin, SnapshotState, ViewDescription, VisualBody, VisualEntity,
+    VisualShip, WorldPosition, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR, DEFAULT_ORTHO_HALF_HEIGHT,
 };
 use oncraft_protocol::{
-    RenderBodyKind, RenderCamera, RenderCameraMode, RenderEntity, RenderMeshKind,
-    RenderModelInstance, RenderSkinnedEntity, RenderSkinnedMeshKind,
+    RenderBodyKind, RenderCamera, RenderCameraMode, RenderCameraProjection, RenderEntity,
+    RenderMeshKind, RenderModelInstance, RenderSkinnedEntity, RenderSkinnedMeshKind,
 };
 use oncraft_wgpu_renderer::{
     bar_mesh, capsule_mesh, srgb_to_linear_channel, DirectionalLight, Material, ModelInstanceDraw,
@@ -164,6 +164,24 @@ fn chase_spec(camera: &RenderCamera, target: &RenderEntity) -> ChaseCameraSpec {
     )
 }
 
+/// Resolve the protocol projection fields into a client-core projection.
+///
+/// Perspective ignores `orthoHalfHeight`. Orthographic uses a positive finite
+/// half-height or falls back to [`DEFAULT_ORTHO_HALF_HEIGHT`], matching the
+/// deterministic fallback used for invalid optional lens fields.
+fn projection_from_camera(camera: &RenderCamera) -> (ProjectionKind, Option<f32>) {
+    match camera.projection {
+        RenderCameraProjection::Perspective => (ProjectionKind::Perspective, None),
+        RenderCameraProjection::Orthographic => {
+            let half_height = camera
+                .ortho_half_height
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .unwrap_or(DEFAULT_ORTHO_HALF_HEIGHT);
+            (ProjectionKind::Orthographic, Some(half_height))
+        }
+    }
+}
+
 /// Camera-relative chase frame for the snapshot, if it asks for one.
 ///
 /// Returns `None` for ORBIT, for a missing target id, or for an unknown target
@@ -187,6 +205,8 @@ pub fn chase_frame_for(
     let mut spec = chase_spec(camera, target);
     spec.view_width = view_width;
     spec.view_height = view_height;
+    let (projection, ortho_half_height) = projection_from_camera(camera);
+    spec = spec.with_projection(projection, ortho_half_height);
     chase_camera_frame(origin, entity_world_position(target), &spec).ok()
 }
 
@@ -268,9 +288,12 @@ pub fn first_person_frame_for(
         .fov
         .filter(|value| value.is_finite() && *value > 0.0)
         .unwrap_or(CAMERA_FOV_Y);
-    CameraFrame::from_look_at(
+    let (projection, ortho_half_height) = projection_from_camera(camera);
+    CameraFrame::from_look_at_with_projection(
         eye,
         eye + forward,
+        projection,
+        ortho_half_height,
         fov,
         CAMERA_NEAR,
         CAMERA_FAR,
@@ -972,6 +995,67 @@ mod tests {
         let orbit = entity_snapshot(RenderCameraMode::Orbit);
         assert!(scene_camera_frame_for(&orbit, 800.0, 600.0, RenderOrigin::ZERO).is_none());
         assert!(scene_camera_eye_world(&orbit).is_none());
+    }
+
+    #[test]
+    fn chase_camera_propagates_orthographic_projection() {
+        let mut state = entity_snapshot(RenderCameraMode::Chase);
+        {
+            let camera = state.snapshot.camera.as_mut().expect("camera");
+            camera.projection = RenderCameraProjection::Orthographic;
+            camera.ortho_half_height = Some(7.5);
+        }
+        let frame =
+            chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).expect("ortho chase");
+        assert_eq!(ProjectionKind::Orthographic, frame.projection);
+        assert_eq!(Some(7.5), frame.ortho_half_height);
+        assert!(frame.is_orthographic());
+        assert!(frame.validate().is_ok());
+        let clip = frame.view_proj * (frame.forward * 5.0).extend(1.0);
+        assert!((clip.w - 1.0).abs() < 1e-5, "ortho clip w {}", clip.w);
+        let ndc = clip.truncate() / clip.w;
+        assert!(ndc.x.abs() < 1e-4 && ndc.y.abs() < 1e-4);
+        assert!((0.0..=1.0).contains(&ndc.z));
+    }
+
+    #[test]
+    fn first_person_camera_propagates_orthographic_and_defaults_half_height() {
+        let mut state = entity_snapshot(RenderCameraMode::FirstPerson);
+        {
+            let camera = state.snapshot.camera.as_mut().expect("camera");
+            camera.projection = RenderCameraProjection::Orthographic;
+            camera.ortho_half_height = None;
+        }
+        let frame = scene_camera_frame_for(&state, 800.0, 600.0, RenderOrigin::ZERO)
+            .expect("ortho first person");
+        assert_eq!(ProjectionKind::Orthographic, frame.projection);
+        assert_eq!(Some(DEFAULT_ORTHO_HALF_HEIGHT), frame.ortho_half_height);
+        assert!(frame.validate().is_ok());
+
+        // Invalid explicit half-heights fall back to the deterministic default.
+        for bad in [Some(0.0), Some(-2.0), Some(f32::NAN), Some(f32::INFINITY)] {
+            let camera = state.snapshot.camera.as_mut().expect("camera");
+            camera.ortho_half_height = bad;
+            let frame = scene_camera_frame_for(&state, 800.0, 600.0, RenderOrigin::ZERO)
+                .expect("ortho first person");
+            assert_eq!(Some(DEFAULT_ORTHO_HALF_HEIGHT), frame.ortho_half_height);
+        }
+    }
+
+    #[test]
+    fn perspective_camera_ignores_ortho_half_height() {
+        let mut state = entity_snapshot(RenderCameraMode::Chase);
+        state
+            .snapshot
+            .camera
+            .as_mut()
+            .expect("camera")
+            .ortho_half_height = Some(12.0);
+        let frame =
+            chase_frame_for(&state, 1280.0, 720.0, RenderOrigin::ZERO).expect("perspective chase");
+        assert_eq!(ProjectionKind::Perspective, frame.projection);
+        assert_eq!(None, frame.ortho_half_height);
+        assert!(frame.validate().is_ok());
     }
 
     #[test]

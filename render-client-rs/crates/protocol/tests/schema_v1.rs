@@ -120,6 +120,57 @@ fn generic_entities_and_camera_are_additive_schema_one_fields() {
 }
 
 #[test]
+fn camera_projection_is_additive_and_ortho_round_trips() {
+    let legacy = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":32,"tick":7,
+        "systemId":"race","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "camera":{"mode":"CHASE","targetId":"car"}
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(legacy).unwrap() else {
+        panic!("fixture must decode as SNAPSHOT");
+    };
+    let camera = snapshot.camera.as_ref().expect("camera");
+    assert_eq!(
+        camera.projection,
+        oncraft_protocol::RenderCameraProjection::Perspective
+    );
+    assert_eq!(camera.ortho_half_height, None);
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(
+        !encoded.contains("projection"),
+        "default projection leaked into {encoded}"
+    );
+    assert!(
+        !encoded.contains("orthoHalfHeight"),
+        "missing half-height leaked into {encoded}"
+    );
+
+    let ortho = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":33,"tick":7,
+        "systemId":"race","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "camera":{"mode":"CHASE","targetId":"car","projection":"ORTHOGRAPHIC",
+                  "orthoHalfHeight":12.5}
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(ortho).unwrap() else {
+        panic!("fixture must decode as SNAPSHOT");
+    };
+    let camera = snapshot.camera.as_ref().expect("camera");
+    assert_eq!(
+        camera.projection,
+        oncraft_protocol::RenderCameraProjection::Orthographic
+    );
+    assert_eq!(camera.ortho_half_height, Some(12.5));
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(
+        encoded.contains(r#""projection":"ORTHOGRAPHIC""#),
+        "{encoded}"
+    );
+    assert!(encoded.contains(r#""orthoHalfHeight":12.5"#), "{encoded}");
+    let decoded = decode_server_line(&encoded).unwrap();
+    assert_eq!(decoded, RenderServerMessage::Snapshot(snapshot));
+}
+
+#[test]
 fn command_fixture_round_trips() {
     let line = fixture("command-v1.json");
     let command = decode_command_line(&line).unwrap();

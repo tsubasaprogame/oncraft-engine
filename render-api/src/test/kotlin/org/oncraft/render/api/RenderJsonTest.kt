@@ -1098,4 +1098,47 @@ class RenderJsonTest {
         assertEquals(null, instance.emissive)
         assertEquals(null, instance.layer)
     }
+
+    @Test
+    fun `camera projection is an additive schema one field`() {
+        val plainCamera = RenderCamera(mode = RenderCameraMode.CHASE, targetId = "car")
+        val plainEncoded = RenderJson.encode(plainCamera)
+        assertFalse(plainEncoded.contains("projection"), plainEncoded)
+        assertFalse(plainEncoded.contains("orthoHalfHeight"), plainEncoded)
+
+        val legacySnapshot = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":3,"tick":0,
+                 "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+                 "camera":{"mode":"CHASE","targetId":"car"}}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(legacySnapshot)
+        val legacyCamera = legacySnapshot.camera!!
+        assertEquals(RenderCameraProjection.PERSPECTIVE, legacyCamera.projection)
+        assertEquals(null, legacyCamera.orthoHalfHeight)
+
+        val orthoSnapshot = RenderSnapshot(
+            sequence = 4,
+            tick = 1,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            camera = RenderCamera(
+                mode = RenderCameraMode.CHASE,
+                targetId = "car",
+                projection = RenderCameraProjection.ORTHOGRAPHIC,
+                orthoHalfHeight = 12.5f,
+            ),
+        )
+        val orthoEncoded = RenderJson.encode(orthoSnapshot)
+        assertTrue(orthoEncoded.contains("\"projection\":\"ORTHOGRAPHIC\""), orthoEncoded)
+        assertTrue(orthoEncoded.contains("\"orthoHalfHeight\":12.5"), orthoEncoded)
+        val restored = RenderJson.decodeServerMessage(orthoEncoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(orthoSnapshot, restored)
+        assertEquals(RenderCameraProjection.ORTHOGRAPHIC, restored.camera!!.projection)
+        assertEquals(12.5f, restored.camera!!.orthoHalfHeight)
+    }
 }

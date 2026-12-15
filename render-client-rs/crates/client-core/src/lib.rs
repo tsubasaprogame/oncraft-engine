@@ -36,9 +36,10 @@ pub use audio::{
 };
 pub use camera::{
     chase_camera_frame, map_from_world, orbit_camera_frame, world_from_map, CameraFrame,
-    CameraFrameError, CameraFrameKind, CameraView, ChaseCameraSpec, OrbitCamera,
-    BASE_CAMERA_DISTANCE, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR, DEFAULT_CHASE_DISTANCE,
-    DEFAULT_CHASE_HEIGHT, MAP_TO_WORLD, MAX_CAMERA_DISTANCE, MIN_CAMERA_DISTANCE, SHIP_WORLD_Y,
+    CameraFrameError, CameraFrameKind, CameraView, ChaseCameraSpec, Map2dCamera, OrbitCamera,
+    ProjectionKind, BASE_CAMERA_DISTANCE, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
+    DEFAULT_CHASE_DISTANCE, DEFAULT_CHASE_HEIGHT, DEFAULT_ORTHO_HALF_HEIGHT, MAP_TO_WORLD,
+    MAX_CAMERA_DISTANCE, MAX_ZOOM, MIN_CAMERA_DISTANCE, MIN_ZOOM, SHIP_WORLD_Y,
 };
 pub use capabilities::BackendCapabilities;
 pub use commands::{CommandRuntime, PendingCommand, SubmitError, MAX_PENDING_COMMANDS};

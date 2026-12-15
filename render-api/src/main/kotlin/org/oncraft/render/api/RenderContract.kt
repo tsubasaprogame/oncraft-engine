@@ -189,6 +189,16 @@ data class RenderSkinnedEntity(
 /** Режим камеры для не space-сцен. */
 enum class RenderCameraMode { ORBIT, CHASE, FIRST_PERSON }
 
+/** Проекция кадра: перспектива по умолчанию или ортографическая (2D/изометрия). */
+enum class RenderCameraProjection { PERSPECTIVE, ORTHOGRAPHIC }
+
+/** Jackson value filter: omits the default `PERSPECTIVE` projection from JSON. */
+internal class DefaultProjectionFilter {
+    override fun equals(other: Any?): Boolean = other == RenderCameraProjection.PERSPECTIVE
+
+    override fun hashCode(): Int = 0
+}
+
 /**
  * Необязательная камера кадра.
  *
@@ -226,6 +236,21 @@ data class RenderCamera(
     /** First-person eye offset above the target entity origin, in metres. */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val eyeHeight: Double? = null,
+    /**
+     * Projection model for the frame; additive schema-v1 field. Default
+     * `PERSPECTIVE` is omitted from JSON so legacy payloads stay byte-identical.
+     */
+    @get:JsonInclude(
+        value = JsonInclude.Include.CUSTOM,
+        valueFilter = DefaultProjectionFilter::class,
+    )
+    val projection: RenderCameraProjection = RenderCameraProjection.PERSPECTIVE,
+    /**
+     * Vertical half-extent of the orthographic frustum in world metres;
+     * additive schema-v1 field, omitted when unset.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val orthoHalfHeight: Float? = null,
 )
 
 data class RenderModuleState(

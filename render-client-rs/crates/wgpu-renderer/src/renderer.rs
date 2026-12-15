@@ -2320,6 +2320,14 @@ impl WgpuRenderer {
         let camera_fov_y = custom_frame
             .map(|frame| frame.fov_y_radians)
             .unwrap_or(CAMERA_FOV_Y);
+        // Orthographic frames are opt-in through `CameraFrame`; every legacy
+        // space/scene/terrain path stays perspective.
+        let camera_is_ortho = custom_frame.is_some_and(|frame| frame.is_orthographic());
+        let camera_ortho_half_height = if camera_is_ortho {
+            custom_frame.and_then(|frame| frame.ortho_half_height)
+        } else {
+            None
+        };
         let fxaa_active = options.fxaa && self.fxaa.is_some();
         // Camera-only TAA: pick this frame's Halton jitter and resolve state
         // before any 3D uniform is written. `render_view_proj` is the only
@@ -2751,6 +2759,7 @@ impl WgpuRenderer {
                 projection,
                 projection.inverse(),
                 self.lifecycle.size(),
+                camera_is_ortho,
             );
             self.bloom.prepare(&self.queue, settings.bloom);
         }
@@ -3092,6 +3101,7 @@ impl WgpuRenderer {
             camera_far,
             camera_fov_y,
             camera_aspect,
+            camera_ortho_half_height,
             self.lifecycle.size(),
             &self.depth.view,
         );

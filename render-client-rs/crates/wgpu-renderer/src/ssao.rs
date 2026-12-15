@@ -154,7 +154,35 @@ struct SsaoUniform {
     params: [f32; 4],
     /// `x` width, `y` height, `z` 1/width, `w` 1/height (full frame).
     screen: [f32; 4],
+    /// `x` is `1.0` for orthographic frames, `0.0` for perspective.
+    flags: [f32; 4],
     kernel: [[f32; 4]; SSAO_KERNEL_SAMPLES],
+}
+
+fn ssao_uniform(
+    settings: SsaoSettings,
+    projection: Mat4,
+    inv_projection: Mat4,
+    size: [u32; 2],
+    kernel: [[f32; 4]; SSAO_KERNEL_SAMPLES],
+    is_ortho: bool,
+) -> SsaoUniform {
+    let settings = settings.sanitized();
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    SsaoUniform {
+        projection: projection.to_cols_array_2d(),
+        inv_projection: inv_projection.to_cols_array_2d(),
+        params: [
+            settings.radius,
+            settings.bias,
+            settings.intensity,
+            settings.power,
+        ],
+        screen: [width, height, 1.0 / width, 1.0 / height],
+        flags: [if is_ortho { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+        kernel,
+    }
 }
 
 #[repr(C, align(16))]
@@ -450,6 +478,7 @@ impl SsaoRenderer {
         projection: Mat4,
         inv_projection: Mat4,
         size: [u32; 2],
+        is_ortho: bool,
     ) {
         let settings = settings.sanitized();
         self.enabled = settings.enabled;
@@ -458,18 +487,14 @@ impl SsaoRenderer {
         }
         let width = size[0].max(1) as f32;
         let height = size[1].max(1) as f32;
-        let uniform = SsaoUniform {
-            projection: projection.to_cols_array_2d(),
-            inv_projection: inv_projection.to_cols_array_2d(),
-            params: [
-                settings.radius,
-                settings.bias,
-                settings.intensity,
-                settings.power,
-            ],
-            screen: [width, height, 1.0 / width, 1.0 / height],
-            kernel: self.kernel,
-        };
+        let uniform = ssao_uniform(
+            settings,
+            projection,
+            inv_projection,
+            size,
+            self.kernel,
+            is_ortho,
+        );
         queue.write_buffer(&self.raw_uniform, 0, bytemuck::bytes_of(&uniform));
         queue.write_buffer(
             &self.blur_h_uniform,
@@ -799,14 +824,108 @@ mod tests {
 
     #[test]
     fn uniform_matches_the_wgsl_layout() {
-        assert_eq!(544, std::mem::size_of::<SsaoUniform>());
+        assert_eq!(560, std::mem::size_of::<SsaoUniform>());
         assert_eq!(16, std::mem::align_of::<SsaoUniform>());
         assert_eq!(0, std::mem::offset_of!(SsaoUniform, projection));
         assert_eq!(64, std::mem::offset_of!(SsaoUniform, inv_projection));
         assert_eq!(128, std::mem::offset_of!(SsaoUniform, params));
         assert_eq!(144, std::mem::offset_of!(SsaoUniform, screen));
-        assert_eq!(160, std::mem::offset_of!(SsaoUniform, kernel));
+        assert_eq!(160, std::mem::offset_of!(SsaoUniform, flags));
+        assert_eq!(176, std::mem::offset_of!(SsaoUniform, kernel));
         assert_eq!(16, std::mem::size_of::<BlurUniform>());
+    }
+
+    #[test]
+    fn uniform_carries_the_ortho_flag_only_for_ortho_frames() {
+        let projection = Mat4::IDENTITY;
+        let settings = SsaoSettings::default();
+        let kernel = ssao_kernel();
+
+        let perspective = ssao_uniform(
+            settings,
+            projection,
+            projection.inverse(),
+            [640, 480],
+            kernel,
+            false,
+        );
+        assert_eq!([0.0, 0.0, 0.0, 0.0], perspective.flags);
+        assert_eq!([640.0, 480.0, 1.0 / 640.0, 1.0 / 480.0], perspective.screen);
+
+        let ortho = ssao_uniform(
+            settings,
+            projection,
+            projection.inverse(),
+            [640, 480],
+            kernel,
+            true,
+        );
+        assert_eq!([1.0, 0.0, 0.0, 0.0], ortho.flags);
+        assert_eq!(perspective.kernel, ortho.kernel);
+        assert_eq!(perspective.params, ortho.params);
+    }
+
+    #[test]
+    fn depth_reconstruction_round_trips_for_ortho_and_perspective() {
+        let aspect = 16.0 / 9.0;
+        let near = 0.5;
+        let far = 250.0;
+        let half_height = 10.0;
+        let half_width = half_height * aspect;
+        let ortho = glam::camera::rh::proj::directx::orthographic(
+            -half_width,
+            half_width,
+            -half_height,
+            half_height,
+            near,
+            far,
+        );
+        let inv_ortho = ortho.inverse();
+        // Same math as `view_position` in ssao.wgsl: clip = (ndc, depth, 1).
+        let reconstruct = |uv: [f32; 2], depth: f32| -> Vec3 {
+            let ndc = Vec3::new(uv[0] * 2.0 - 1.0, 1.0 - uv[1] * 2.0, depth);
+            let view = inv_ortho * ndc.extend(1.0);
+            view.truncate() / view.w
+        };
+        for uv in [[0.0, 0.0], [0.25, 0.75], [0.5, 0.5], [1.0, 1.0]] {
+            let at_near = reconstruct(uv, 0.0);
+            let at_far = reconstruct(uv, 1.0);
+            assert!((at_near.z + near).abs() < 1e-4, "near depth: {at_near:?}");
+            assert!((at_far.z + far).abs() < 1e-4, "far depth: {at_far:?}");
+            // Orthographic rays are parallel: the same uv keeps view x/y.
+            assert!((at_near.x - at_far.x).abs() < 1e-4);
+            assert!((at_near.y - at_far.y).abs() < 1e-4);
+            let expected_x = (uv[0] * 2.0 - 1.0) * half_width;
+            let expected_y = (1.0 - uv[1] * 2.0) * half_height;
+            assert!((at_near.x - expected_x).abs() < 1e-4);
+            assert!((at_near.y - expected_y).abs() < 1e-4);
+            // Projecting a reconstructed sample returns the same uv.
+            let clip = ortho * at_near.extend(1.0);
+            assert!((clip.w - 1.0).abs() < 1e-6);
+            let round_uv = [clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5];
+            assert!((round_uv[0] - uv[0]).abs() < 1e-4);
+            assert!((round_uv[1] - uv[1]).abs() < 1e-4);
+        }
+
+        // Perspective depth unprojects to the reciprocal view distance and
+        // keeps its existing distance-dependent bias, which the shader skips
+        // only when `flags.x` marks an orthographic frame.
+        let perspective = glam::camera::rh::proj::directx::perspective(
+            std::f32::consts::FRAC_PI_3,
+            aspect,
+            near,
+            far,
+        );
+        let inv_perspective = perspective.inverse();
+        let depth = 0.25;
+        let ndc = Vec3::new(0.0, 0.0, depth);
+        let view = inv_perspective * ndc.extend(1.0);
+        let view = view.truncate() / view.w;
+        assert!(view.z < -near && view.z > -far);
+        let perspective_bias = |view_depth: f32| (view_depth - 50.0).max(0.0) * 0.004;
+        assert_eq!(0.0, perspective_bias(20.0));
+        assert!(perspective_bias(1_000.0) > 3.0);
+        assert_eq!(0.0, (1_000.0_f32 - 50.0).max(0.0) * 0.0);
     }
 
     #[test]

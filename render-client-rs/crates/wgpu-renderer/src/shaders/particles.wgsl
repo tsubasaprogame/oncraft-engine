@@ -15,6 +15,8 @@ struct ParticleUniform {
     camera: vec4<f32>,
     // x viewport width, y viewport height.
     params: vec4<f32>,
+    // x is 1.0 for orthographic frames, 0.0 for perspective.
+    flags: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: ParticleUniform;
@@ -46,6 +48,11 @@ fn linear_depth(depth: f32) -> f32 {
     let near = max(frame.camera.x, 0.0001);
     let far = max(frame.camera.y, near + 0.001);
     let clamped = clamp(depth, 0.0, 1.0);
+    // Orthographic DirectX-style [0, 1] depth is already linear in view
+    // distance; perspective depth needs the reciprocal unprojection.
+    if (frame.flags.x > 0.5) {
+        return near + clamped * (far - near);
+    }
     // DirectX-style [0, 1] depth (glam `perspective_rh` / client-core
     // `directx::perspective`), inverted to a positive view distance.
     return (near * far) / max(far - clamped * (far - near), 0.0001);
@@ -59,8 +66,10 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     let view_depth = max(center.w, 0.0001);
 
     // Rotate the unit quad in the billboard plane, then scale by the world
-    // diameter and the perspective projection. `frame.camera.zw` already
-    // includes the viewport aspect, so the quad stays circular in metres.
+    // diameter and the projection. `frame.camera.zw` already includes the
+    // viewport aspect (and the orthographic half-height when `flags.x` is
+    // set), so the quad stays circular in metres. Orthographic clip-w is 1,
+    // which makes the perspective divide below a no-op.
     let angle = input.params.x;
     let c = cos(angle);
     let s = sin(angle);
