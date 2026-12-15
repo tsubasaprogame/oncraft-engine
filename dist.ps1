@@ -50,7 +50,16 @@ function Copy-Asset {
         New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
     }
     if (Test-Path $Source -PathType Container) {
-        Copy-Item -Path $Source -Destination $Destination -Recurse -Force
+        if (Test-Path $Destination -PathType Container) {
+            # Copy-Item would nest the source folder inside an existing
+            # destination, so copy its children to keep re-runs idempotent.
+            Get-ChildItem -LiteralPath $Source -Force | ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination $Destination -Recurse -Force
+            }
+        }
+        else {
+            Copy-Item -Path $Source -Destination $Destination -Recurse -Force
+        }
     }
     else {
         Copy-Item -Path $Source -Destination $Destination -Force
