@@ -223,13 +223,19 @@ impl AnimationPlayer {
     /// становится новый клип, а веса пересчитываются от текущего прогресса.
     pub fn crossfade_index(&mut self, index: usize, seconds: f32) -> Result<(), AnimationError> {
         self.check_index(index)?;
+        // From bind pose there is no outgoing clip to blend from. Starting the
+        // target directly also keeps `sample`/`advance` from returning early on
+        // the missing current clip and leaving the fade stuck forever.
+        if self.current_index().is_none() {
+            return self.play_index(index);
+        }
         if self.next == Some(index) {
             return Ok(());
         }
         if self.current == Some(index) && self.next.is_none() {
             return Ok(());
         }
-        if seconds.is_nan() || seconds <= 0.0 {
+        if !seconds.is_finite() || seconds <= 0.0 {
             return self.play_index(index);
         }
         // Веса не должны прыгнуть: стартуем новый фейд с уже набранного
@@ -507,6 +513,48 @@ mod tests {
             player.current().map(|clip| clip.name.as_str()),
             Some("engine")
         );
+    }
+
+    #[test]
+    fn crossfade_with_non_finite_seconds_is_instant() {
+        for seconds in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            let mut player = player();
+            player.crossfade("engine", seconds).expect("engine clip");
+            assert!(!player.is_fading(), "seconds = {seconds}");
+            let sample = player.sample();
+            assert_eq!(sample.clip, Some(1));
+            assert_eq!(sample.weight, 1.0);
+            assert_eq!(sample.next_weight, 0.0);
+            player.advance(0.1);
+            assert!(player.time().is_finite());
+            assert!(player.time() > 0.0);
+        }
+    }
+
+    #[test]
+    fn crossfade_from_bind_pose_starts_the_target_clip() {
+        let mut player = AnimationPlayer::bind_pose(player().clips().to_vec());
+        player.cycle(0.18).expect("cycle starts first clip");
+        assert_eq!(player.current_index(), Some(0));
+        assert!(!player.is_fading());
+        assert_eq!(player.sample().clip, Some(0));
+
+        player.advance(0.1);
+        assert!((player.time() - 0.1).abs() < 1e-6);
+        player.cycle(0.18).expect("next clip crossfades");
+        assert_eq!(player.current_index(), Some(0));
+        assert_eq!(player.next_index(), Some(1));
+        player.advance(0.2);
+        assert_eq!(player.current_index(), Some(1));
+        assert!(!player.is_fading());
+    }
+
+    #[test]
+    fn crossfade_from_bind_pose_to_explicit_index_is_immediate() {
+        let mut player = AnimationPlayer::bind_pose(player().clips().to_vec());
+        player.crossfade_index(2, 0.5).expect("land clip");
+        assert_eq!(player.current_index(), Some(2));
+        assert!(!player.is_fading());
     }
 
     #[test]
