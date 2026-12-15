@@ -25,8 +25,12 @@ pub use scene::{
     SCENE_FORMAT_VERSION,
 };
 pub use session::{
-    run_session, run_session_with, GpuSessionBackend, SessionBackend, SessionResponse,
-    MAX_INLINE_DIMENSION, MAX_INLINE_PNG_BYTES, SESSION_PROTOCOL_VERSION,
+    run_session, run_session_with, GpuSessionBackend, SessionBackend, SessionCancelAck,
+    SessionOutput, SessionResponse, SessionV2Ok, CODE_CANCELLED, CODE_INVALID_JSON,
+    CODE_INVALID_REQUEST, CODE_OUTPUT_ERROR, CODE_RENDER_ERROR, CODE_SCENE_ERROR,
+    CODE_UNSUPPORTED_VERSION, MAX_INLINE_DIMENSION, MAX_INLINE_PNG_BYTES, MAX_RAW_FRAME_BYTES,
+    MAX_SESSION_DIMENSION, MAX_SESSION_FPS, RAW_RGBA8_FORMAT, SESSION_PROTOCOL_VERSION,
+    SESSION_PROTOCOL_VERSION_V1, SESSION_PROTOCOL_VERSION_V2,
 };
 
 /// `--scene`/`--out`/`--width`/`--height` usage error.

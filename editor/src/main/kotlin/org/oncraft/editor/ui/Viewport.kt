@@ -542,11 +542,16 @@ private fun ScenePreviewViewport(
         val renderHeight = with(density) { maxHeight.roundToPx() }
             .coerceIn(MIN_PREVIEW_SIZE_PX, MAX_PREVIEW_SIZE_PX)
 
-        fun requestRender(next: PreviewCamera) {
+        fun requestRender(next: PreviewCamera, cameraUpdate: Boolean = false) {
             if (document == null) {
                 controller.clear()
             } else {
-                controller.request(document, next, renderWidth, renderHeight)
+                val debounce = if (cameraUpdate) CAMERA_PREVIEW_DEBOUNCE_MILLIS else null
+                if (debounce != null) {
+                    controller.request(document, next, renderWidth, renderHeight, debounce)
+                } else {
+                    controller.request(document, next, renderWidth, renderHeight)
+                }
             }
         }
 
@@ -563,9 +568,11 @@ private fun ScenePreviewViewport(
             )
         }
 
-        // Drag orbits the camera visually; the render is requested on release so
-        // mouse movement never spawns one process per pixel. The wheel zooms and
-        // relies on the controller debounce for repeated ticks.
+        // Drag orbits the camera visually and requests one camera-only render
+        // on release; the wheel zooms and streams through the same short
+        // camera debounce, coalescing rapid ticks and never queueing stale
+        // revisions. Scene edits and resizes keep the controller's longer
+        // debounce.
         Box(
             Modifier
                 .fillMaxSize()
@@ -579,7 +586,7 @@ private fun ScenePreviewViewport(
                                 deltaPitchDeg = -drag.y * PreviewCamera.DRAG_DEGREES_PER_PIXEL,
                             )
                         },
-                        onDragEnd = { requestRender(camera) },
+                        onDragEnd = { requestRender(camera, cameraUpdate = true) },
                     )
                 }
                 .pointerInput(document, renderWidth, renderHeight) {
@@ -590,7 +597,7 @@ private fun ScenePreviewViewport(
                             val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
                             if (delta == 0f) continue
                             camera = camera.zoomBy(if (delta > 0f) WHEEL_ZOOM_OUT else WHEEL_ZOOM_IN)
-                            requestRender(camera)
+                            requestRender(camera, cameraUpdate = true)
                             event.changes.forEach { it.consume() }
                         }
                     }
@@ -680,6 +687,7 @@ private fun cameraSummary(camera: PreviewCamera): String = String.format(
 
 private const val MIN_PREVIEW_SIZE_PX = 32
 private const val MAX_PREVIEW_SIZE_PX = 1920
+private const val CAMERA_PREVIEW_DEBOUNCE_MILLIS = 48L
 private const val WHEEL_ZOOM_IN = 0.9f
 private const val WHEEL_ZOOM_OUT = 1.1f
 

@@ -48,6 +48,22 @@ interface ScenePreviewRenderer {
     ): Result<PreviewImage>
 
     /**
+     * Revision-aware variant used by [PreviewController].
+     *
+     * [revision] is a monotonically increasing request revision; session
+     * protocol v2 forwards it so stale frames can be cancelled by revision.
+     * Renderers without revision support keep the original four-argument
+     * behaviour.
+     */
+    fun render(
+        document: SceneDocument,
+        camera: PreviewCamera,
+        width: Int,
+        height: Int,
+        revision: Long,
+    ): Result<PreviewImage> = render(document, camera, width, height)
+
+    /**
      * Best-effort cancellation of a render that is currently in flight.
      *
      * A cancelled render returns [Result.Failure] with

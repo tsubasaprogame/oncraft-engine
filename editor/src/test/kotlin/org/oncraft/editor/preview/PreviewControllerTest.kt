@@ -103,6 +103,122 @@ class PreviewControllerTest {
         }
     }
 
+    @Test
+    fun `monotonic request revisions reach the revision-aware renderer`() {
+        val revisions = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        val renderer = object : ScenePreviewRenderer {
+            override fun render(
+                document: SceneDocument,
+                camera: PreviewCamera,
+                width: Int,
+                height: Int,
+            ): Result<PreviewImage> = error("controller must use the revision-aware overload")
+
+            override fun render(
+                document: SceneDocument,
+                camera: PreviewCamera,
+                width: Int,
+                height: Int,
+                revision: Long,
+            ): Result<PreviewImage> {
+                revisions += revision
+                return Result.Success(testPreviewImage())
+            }
+        }
+        val controller = PreviewController(renderer, debounceMillis = 1)
+        try {
+            repeat(3) { index ->
+                controller.request(document, PreviewCamera(yawDeg = index * 10f), 64, 64)
+                assertTrue(
+                    waitUntil { revisions.size == index + 1 },
+                    "expected revision ${index + 1}, got $revisions",
+                )
+                assertTrue(waitUntil { controller.state.value is PreviewState.Ready })
+            }
+            assertEquals(listOf(1L, 2L, 3L), revisions)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `rapid edits coalesce and only render the latest revision`() {
+        val revisions = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        val renderer = object : ScenePreviewRenderer {
+            override fun render(
+                document: SceneDocument,
+                camera: PreviewCamera,
+                width: Int,
+                height: Int,
+            ): Result<PreviewImage> = error("controller must use the revision-aware overload")
+
+            override fun render(
+                document: SceneDocument,
+                camera: PreviewCamera,
+                width: Int,
+                height: Int,
+                revision: Long,
+            ): Result<PreviewImage> {
+                revisions += revision
+                return Result.Success(testPreviewImage())
+            }
+        }
+        val controller = PreviewController(renderer, debounceMillis = 100)
+        try {
+            repeat(8) {
+                controller.request(document, PreviewCamera(yawDeg = it * 5f), 64, 64)
+            }
+            assertTrue(waitUntil { controller.state.value is PreviewState.Ready })
+            Thread.sleep(150)
+            assertEquals(listOf(8L), revisions)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `per-request debounce overrides the controller default for camera updates`() {
+        val renderer = FakeScenePreviewRenderer()
+        val controller = PreviewController(renderer, debounceMillis = 500)
+        try {
+            controller.request(
+                document,
+                PreviewCamera(yawDeg = 20f),
+                64,
+                64,
+                debounceMillis = 1,
+            )
+            assertTrue(waitUntil { controller.state.value is PreviewState.Ready })
+            assertEquals(1, renderer.calls)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `request, clear and close cancel active work`() {
+        val cancels = java.util.concurrent.atomic.AtomicInteger(0)
+        val renderer = object : ScenePreviewRenderer {
+            override fun render(
+                document: SceneDocument,
+                camera: PreviewCamera,
+                width: Int,
+                height: Int,
+            ): Result<PreviewImage> = Result.Success(testPreviewImage())
+
+            override fun cancelActive() {
+                cancels.incrementAndGet()
+            }
+        }
+        val controller = PreviewController(renderer, debounceMillis = 200)
+        controller.request(document, PreviewCamera.DEFAULT, 64, 64)
+        assertEquals(1, cancels.get())
+        controller.clear()
+        assertEquals(2, cancels.get())
+        controller.close()
+        assertEquals(3, cancels.get())
+    }
+
     private fun waitUntil(timeoutMillis: Long = 5_000, condition: () -> Boolean): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMillis
         while (System.currentTimeMillis() < deadline) {

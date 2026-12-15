@@ -52,6 +52,7 @@ class PreviewController(
         val camera: PreviewCamera,
         val width: Int,
         val height: Int,
+        val debounceMillis: Long,
     )
 
     private val _state = MutableStateFlow<PreviewState>(PreviewState.Idle)
@@ -61,12 +62,18 @@ class PreviewController(
     private val requests = Channel<Request>(Channel.CONFLATED)
     private val worker = scope.launch { consume() }
 
-    /** Queue a render for [document]; repeated calls collapse into one. */
+    /**
+     * Queue a render for [document]; repeated calls collapse into one.
+     *
+     * [debounceMillis] overrides the controller default for this request, so
+     * interactive camera updates can use a shorter window than scene edits.
+     */
     fun request(
         document: SceneDocument,
         camera: PreviewCamera,
         width: Int,
         height: Int,
+        debounceMillis: Long = this.debounceMillis,
     ) {
         val next = revision.incrementAndGet()
         _state.value = PreviewState.Rendering
@@ -78,6 +85,7 @@ class PreviewController(
                 camera = camera.clamp,
                 width = width,
                 height = height,
+                debounceMillis = debounceMillis,
             ),
         )
     }
@@ -99,7 +107,7 @@ class PreviewController(
 
     private suspend fun consume() {
         for (request in requests) {
-            if (debounceMillis > 0) delay(debounceMillis)
+            if (request.debounceMillis > 0) delay(request.debounceMillis)
             if (revision.get() != request.revision) continue
 
             _state.value = PreviewState.Rendering
@@ -109,6 +117,7 @@ class PreviewController(
                     camera = request.camera,
                     width = request.width,
                     height = request.height,
+                    revision = request.revision,
                 )
             }
             if (revision.get() != request.revision) continue

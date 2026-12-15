@@ -5,17 +5,21 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ArrayNode
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.ArrayDeque
 import java.util.Base64
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.math.cos
 import kotlin.math.sin
@@ -24,8 +28,11 @@ import org.oncraft.scene.model.SceneDocument
 import org.oncraft.scene.model.SceneDocumentService
 import org.oncraft.scene.model.SceneJson
 
-/** Raised by a [PreviewSessionTransport] when no response line arrived in time. */
+/** Raised by a [PreviewSessionTransport] when no response arrived in time. */
 class PreviewSessionTimeoutException : Exception("scene preview session response timed out")
+
+/** Internal signal for a malformed binary/session framing sequence. */
+private class PreviewSessionProtocolException(message: String) : Exception(message)
 
 /**
  * Byte transport for the persistent preview protocol. Production uses a child
@@ -36,7 +43,7 @@ interface PreviewSessionTransport : AutoCloseable {
     fun writeLine(line: String)
 
     /**
-     * Read the next non-empty response line.
+     * Read the next complete response line.
      *
      * @return the line, or `null` on EOF.
      * @throws PreviewSessionTimeoutException when no line arrives within
@@ -44,6 +51,17 @@ interface PreviewSessionTransport : AutoCloseable {
      */
     @Throws(PreviewSessionTimeoutException::class)
     fun readLine(timeoutMillis: Long): String?
+
+    /**
+     * Read exactly [count] raw bytes, used for protocol v2 RGBA8 frames.
+     *
+     * @return exactly [count] bytes, or `null` on EOF before all bytes arrived.
+     * @throws PreviewSessionTimeoutException when the bytes do not arrive within
+     *   [timeoutMillis].
+     */
+    @Throws(PreviewSessionTimeoutException::class)
+    fun readBytes(count: Int, timeoutMillis: Long): ByteArray? =
+        throw UnsupportedOperationException("session transport does not support raw frames")
 
     fun isAlive(): Boolean
 
@@ -60,29 +78,52 @@ fun interface PreviewSessionTransportFactory {
 }
 
 /**
- * Child-process transport. A daemon thread drains stdout into a queue so the
- * renderer can apply a deadline without relying on blocking reads, and another
+ * Child-process transport. A daemon thread reads raw stdout bytes into a
+ * chunked buffer so the renderer can apply deadlines to both JSON lines and
+ * protocol v2 binary payloads without relying on blocking reads, and another
  * drains stderr so diagnostics never mix with the protocol stream.
  */
 internal class ProcessPreviewSessionTransport(private val process: Process) : PreviewSessionTransport {
 
     private val stdin = BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
-    private val lines = LinkedBlockingQueue<Any>()
-    private val eof = Any()
+    private val stdout: InputStream = process.inputStream
     private val stderrText = StringBuilder()
 
+    private val lock = ReentrantLock()
+    private val hasData = lock.newCondition()
+    private val chunks = ArrayDeque<ByteArray>()
+    private var headOffset = 0
+    private var available = 0
+    private var eof = false
+    private val lineBuffer = ByteArrayOutputStream()
+
     private val stdoutReader = thread(isDaemon = true, name = "scene-preview-session-stdout") {
+        val buffer = ByteArray(16 * 1024)
         try {
-            BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    lines.put(line)
+            while (true) {
+                val read = stdout.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                val copy = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                lock.lock()
+                try {
+                    chunks.addLast(copy)
+                    available += read
+                    hasData.signalAll()
+                } finally {
+                    lock.unlock()
                 }
             }
         } catch (_: Exception) {
             // Process killed or pipe closed; EOF is signalled below.
         } finally {
-            lines.put(eof)
+            lock.lock()
+            try {
+                eof = true
+                hasData.signalAll()
+            } finally {
+                lock.unlock()
+            }
         }
     }
 
@@ -111,10 +152,106 @@ internal class ProcessPreviewSessionTransport(private val process: Process) : Pr
     }
 
     override fun readLine(timeoutMillis: Long): String? {
-        val item = lines.poll(timeoutMillis, TimeUnit.MILLISECONDS)
-            ?: throw PreviewSessionTimeoutException()
-        if (item === eof) return null
-        return item as String
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        lock.lock()
+        try {
+            while (true) {
+                while (available > 0) {
+                    val chunk = chunks.peekFirst() ?: break
+                    val newlineIndex = findNewline(chunk, headOffset)
+                    if (newlineIndex >= 0) {
+                        val textBytes = newlineIndex - headOffset
+                        if (textBytes > 0) {
+                            lineBuffer.write(chunk, headOffset, textBytes)
+                        }
+                        val consumed = textBytes + 1
+                        available -= consumed
+                        headOffset = newlineIndex + 1
+                        if (headOffset >= chunk.size) {
+                            chunks.removeFirst()
+                            headOffset = 0
+                        }
+                        return takeBufferedLine()
+                    }
+                    val remainingBytes = chunk.size - headOffset
+                    if (remainingBytes > 0) {
+                        lineBuffer.write(chunk, headOffset, remainingBytes)
+                    }
+                    available -= remainingBytes
+                    chunks.removeFirst()
+                    headOffset = 0
+                }
+                if (eof) {
+                    return if (lineBuffer.size() > 0) takeBufferedLine() else null
+                }
+                val remainingNanos = deadline - System.nanoTime()
+                if (remainingNanos <= 0L) throw PreviewSessionTimeoutException()
+                try {
+                    hasData.awaitNanos(remainingNanos)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw PreviewSessionTimeoutException()
+                }
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    override fun readBytes(count: Int, timeoutMillis: Long): ByteArray? {
+        if (count == 0) return ByteArray(0)
+        require(count > 0) { "count must not be negative" }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        lock.lock()
+        try {
+            check(lineBuffer.size() == 0) { "cannot read raw bytes with a partial response line buffered" }
+            val result = ByteArray(count)
+            var offset = 0
+            while (offset < count) {
+                while (offset < count && available > 0) {
+                    val chunk = chunks.peekFirst() ?: break
+                    val take = minOf(count - offset, chunk.size - headOffset)
+                    System.arraycopy(chunk, headOffset, result, offset, take)
+                    offset += take
+                    headOffset += take
+                    available -= take
+                    if (headOffset >= chunk.size) {
+                        chunks.removeFirst()
+                        headOffset = 0
+                    }
+                }
+                if (offset == count) return result
+                if (eof) return null
+                val remainingNanos = deadline - System.nanoTime()
+                if (remainingNanos <= 0L) throw PreviewSessionTimeoutException()
+                try {
+                    hasData.awaitNanos(remainingNanos)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw PreviewSessionTimeoutException()
+                }
+            }
+            return result
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun findNewline(chunk: ByteArray, start: Int): Int {
+        var index = start
+        while (index < chunk.size) {
+            if (chunk[index] == NEWLINE) return index
+            index += 1
+        }
+        return -1
+    }
+
+    private fun takeBufferedLine(): String {
+        val bytes = lineBuffer.toByteArray()
+        lineBuffer.reset()
+        var length = bytes.size
+        if (length > 0 && bytes[length - 1] == CARRIAGE_RETURN) length -= 1
+        return String(bytes, 0, length, StandardCharsets.UTF_8)
     }
 
     override fun isAlive(): Boolean = process.isAlive
@@ -127,6 +264,7 @@ internal class ProcessPreviewSessionTransport(private val process: Process) : Pr
 
     override fun close() {
         runCatching { stdin.close() }
+        runCatching { stdout.close() }
         kill()
         stdoutReader.join(CLOSE_JOIN_MILLIS)
         stderrReader.join(CLOSE_JOIN_MILLIS)
@@ -135,27 +273,24 @@ internal class ProcessPreviewSessionTransport(private val process: Process) : Pr
     private companion object {
         const val STDERR_LIMIT = 8 * 1024
         const val CLOSE_JOIN_MILLIS = 2_000L
+        const val NEWLINE: Byte = '\n'.code.toByte()
+        const val CARRIAGE_RETURN: Byte = '\r'.code.toByte()
     }
 }
 
 /**
  * Persistent scene preview renderer.
  *
- * Starts `oncraft-scene-preview --session` once, sends one request line per
- * [render] call and correlates the response by `id`. The Rust side keeps a
- * single wgpu device across requests. Requests use the inline (`inlinePng`)
- * protocol by default: the PNG travels as base64 in the response, so no
- * temporary file is created. If the binary predates inline mode, the renderer
- * retries once through the original `outputPath` contract and remembers the
- * downgrade. If the session cannot start at all (for example an older binary
- * without `--session`), this renderer reports the reason through
+ * Starts `oncraft-scene-preview --session` once and keeps the child process and
+ * its wgpu device alive across requests. Protocol v2 is preferred: camera-only
+ * updates omit the scene payload, frames travel as raw top-down RGBA8 bytes
+ * instead of base64 PNG, and cancellation is sent by revision. If the child
+ * rejects v2 with `UNSUPPORTED_VERSION`, the renderer permanently falls back to
+ * v1 (`inlinePng` with base64 PNG, then legacy `outputPath` for older binaries)
+ * on the same process. If the session cannot start at all (for example an older
+ * binary without `--session`), this renderer reports the reason through
  * [sessionDegradedReason] and delegates to the existing one-shot
  * [ProcessScenePreviewRenderer].
- *
- * Cancellation cannot abort a frame already executing inside the child. It is
- * observed after the response arrives, and the controller already discards that
- * result by revision. Timeouts kill the child so the next request can restart
- * it; normal EOF and [close] always terminate it.
  */
 class SessionScenePreviewRenderer(
     private val binaryPath: Path? = null,
@@ -164,6 +299,7 @@ class SessionScenePreviewRenderer(
     private val tempDirectory: Path? = null,
     private val maxInlinePngBytes: Int = MAX_INLINE_PNG_BYTES,
     private val decoder: (ByteArray) -> Result<PreviewImage> = PreviewImageDecoder::decode,
+    private val rawDecoder: (Int, Int, ByteArray) -> Result<PreviewImage> = PreviewImageDecoder::decodeRgba,
     private val resolveBinary: () -> Path? = { PreviewBinaryResolver.resolve(explicit = binaryPath) },
     private val describeBinary: () -> String = {
         PreviewBinaryResolver.describe(explicit = binaryPath)
@@ -196,14 +332,40 @@ class SessionScenePreviewRenderer(
     private enum class Outcome {
         RENDERED,
         STARTUP_FAILED,
+        UNSUPPORTED_VERSION,
+    }
+
+    private enum class ProtocolMode {
+        AUTO,
+        V1,
+    }
+
+    private data class ActiveV2Request(
+        val id: String,
+        val revision: Long,
+        val transport: PreviewSessionTransport,
+    )
+
+    private sealed interface V2Await {
+        data class Message(val node: JsonNode, val payload: ByteArray?) : V2Await
+        data object Eof : V2Await
     }
 
     private val lock = Any()
     private val nextId = AtomicLong(0)
+    private val localRevision = AtomicLong(0)
     private val cancelled = AtomicBoolean(false)
+    private val cancelSent = AtomicBoolean(false)
+    private val activeV2 = AtomicReference<ActiveV2Request?>(null)
     private var transport: PreviewSessionTransport? = null
     private var fallbackRenderer: ScenePreviewRenderer? = null
     private var sessionServed = false
+    private var lastSceneJson: String? = null
+    private var sceneRevision: Long = 0L
+    private var cachedSceneRevision: Long? = null
+
+    @Volatile
+    private var protocolMode = ProtocolMode.AUTO
 
     @Volatile
     private var closed = false
@@ -211,6 +373,22 @@ class SessionScenePreviewRenderer(
     /** Non-null once the persistent session has been permanently degraded. */
     @Volatile
     var sessionDegradedReason: String? = null
+        private set
+
+    /**
+     * Non-null once the child rejected v2 and the renderer downgraded to the
+     * v1 PNG session protocol.
+     */
+    @Volatile
+    var v2FallbackReason: String? = null
+        private set
+
+    /**
+     * Negotiated session protocol version: `2` after a raw RGBA8 frame, `1`
+     * after a fallback to v1, or `null` before the first successful frame.
+     */
+    @Volatile
+    var sessionProtocolVersion: Int? = null
         private set
 
     /**
@@ -225,9 +403,20 @@ class SessionScenePreviewRenderer(
     private var inlineUnsupported = false
 
     override fun cancelActive() {
-        // A child frame cannot be aborted mid-render; the caller's revision
-        // check discards the result. Never kill the shared session here.
         cancelled.set(true)
+        // A v2 cancel is a normal request line; write it without taking the
+        // render lock (the render thread holds that lock while waiting).
+        val active = activeV2.get() ?: return
+        if (cancelSent.compareAndSet(false, true)) {
+            val cancelLine = try {
+                cancelRequestLine(active.revision)
+            } catch (_: Exception) {
+                null
+            }
+            if (cancelLine != null) {
+                runCatching { active.transport.writeLine(cancelLine) }
+            }
+        }
     }
 
     override fun render(
@@ -235,6 +424,34 @@ class SessionScenePreviewRenderer(
         camera: PreviewCamera,
         width: Int,
         height: Int,
+    ): Result<PreviewImage> = renderWithRevision(
+        document = document,
+        camera = camera,
+        width = width,
+        height = height,
+        revision = localRevision.incrementAndGet(),
+    )
+
+    override fun render(
+        document: SceneDocument,
+        camera: PreviewCamera,
+        width: Int,
+        height: Int,
+        revision: Long,
+    ): Result<PreviewImage> = renderWithRevision(
+        document = document,
+        camera = camera,
+        width = width,
+        height = height,
+        revision = revision,
+    )
+
+    private fun renderWithRevision(
+        document: SceneDocument,
+        camera: PreviewCamera,
+        width: Int,
+        height: Int,
+        revision: Long,
     ): Result<PreviewImage> {
         if (width <= 0 || height <= 0) {
             return failure(
@@ -246,7 +463,7 @@ class SessionScenePreviewRenderer(
             return failure(PreviewErrorKind.PROCESS, "scene preview session is closed")
         }
         sessionDegradedReason?.let {
-            return fallback().render(document, camera, width, height)
+            return fallback().render(document, camera, width, height, revision)
         }
 
         val binary = resolveBinary()
@@ -263,6 +480,29 @@ class SessionScenePreviewRenderer(
             )
         }
 
+        if (protocolMode != ProtocolMode.V1 && supportsV2(width, height)) {
+            val v2Attempt = attemptV2(binary, document, camera, width, height, revision)
+            if (v2Attempt.outcome == Outcome.STARTUP_FAILED) {
+                degrade(v2Attempt.reason)
+                return fallback().render(document, camera, width, height, revision)
+            }
+            if (v2Attempt.outcome == Outcome.RENDERED) {
+                return v2Attempt.result
+            }
+            // UNSUPPORTED_VERSION: protocolMode is now V1, retry this render
+            // through the legacy v1 PNG path on the same process.
+        }
+        return renderV1(binary, document, camera, width, height, revision)
+    }
+
+    private fun renderV1(
+        binary: Path,
+        document: SceneDocument,
+        camera: PreviewCamera,
+        width: Int,
+        height: Int,
+        revision: Long,
+    ): Result<PreviewImage> {
         val useInline = !inlineUnsupported &&
             width <= MAX_INLINE_DIMENSION &&
             height <= MAX_INLINE_DIMENSION
@@ -270,7 +510,7 @@ class SessionScenePreviewRenderer(
             val inlineAttempt = attempt(binary, document, camera, width, height, inline = true)
             if (inlineAttempt.outcome == Outcome.STARTUP_FAILED) {
                 degrade(inlineAttempt.reason)
-                return fallback().render(document, camera, width, height)
+                return fallback().render(document, camera, width, height, revision)
             }
             val inline = inlineAttempt.result
             if (inline.isSuccess() || !isInlineContractRejection(inline)) return inline
@@ -282,7 +522,7 @@ class SessionScenePreviewRenderer(
             val retry = attempt(binary, document, camera, width, height, inline = false)
             if (retry.outcome == Outcome.STARTUP_FAILED) {
                 degrade(retry.reason)
-                return fallback().render(document, camera, width, height)
+                return fallback().render(document, camera, width, height, revision)
             }
             if (retry.result.isSuccess()) {
                 markInlineUnsupported()
@@ -294,9 +534,15 @@ class SessionScenePreviewRenderer(
         val fileAttempt = attempt(binary, document, camera, width, height, inline = false)
         if (fileAttempt.outcome == Outcome.STARTUP_FAILED) {
             degrade(fileAttempt.reason)
-            return fallback().render(document, camera, width, height)
+            return fallback().render(document, camera, width, height, revision)
         }
         return fileAttempt.result
+    }
+
+    private fun supportsV2(width: Int, height: Int): Boolean {
+        if (width > MAX_SESSION_DIMENSION || height > MAX_SESSION_DIMENSION) return false
+        val bytes = width.toLong() * height.toLong() * 4L
+        return bytes <= MAX_RAW_FRAME_BYTES.toLong()
     }
 
     /**
@@ -315,7 +561,11 @@ class SessionScenePreviewRenderer(
             null
         } else {
             try {
-                Files.createTempFile(tempDirectory, TEMP_PREFIX, TEMP_SUFFIX)
+                if (tempDirectory != null) {
+                    Files.createTempFile(tempDirectory, TEMP_PREFIX, TEMP_SUFFIX)
+                } else {
+                    Files.createTempFile(TEMP_PREFIX, TEMP_SUFFIX)
+                }
             } catch (error: Exception) {
                 return Attempt(
                     outcome = Outcome.RENDERED,
@@ -346,25 +596,53 @@ class SessionScenePreviewRenderer(
         }
     }
 
+    private fun attemptV2(
+        binary: Path,
+        document: SceneDocument,
+        camera: PreviewCamera,
+        width: Int,
+        height: Int,
+        revision: Long,
+    ): Attempt = synchronized(lock) {
+        if (closed) {
+            Attempt(
+                outcome = Outcome.RENDERED,
+                result = failure(PreviewErrorKind.PROCESS, "scene preview session is closed"),
+            )
+        } else {
+            runV2Session(binary, document, camera, width, height, revision)
+        }
+    }
+
     private fun isInlineContractRejection(result: Result<PreviewImage>): Boolean =
         ((result as? Result.Failure)?.error as? PreviewException)?.kind ==
             PreviewErrorKind.INVALID_REQUEST
 
     private fun markInlineUnsupported() {
-        synchronized(lock) {
-            inlineUnsupported = true
-            if (inlineUnsupportedReason == null) {
-                inlineUnsupportedReason =
-                    "scene preview session rejected inlinePng; using the outputPath fallback"
-                System.err.println("oncraft-editor: $inlineUnsupportedReason")
-            }
+        if (inlineUnsupportedReason == null) {
+            inlineUnsupportedReason =
+                "scene preview session rejected inlinePng; using the outputPath fallback"
+            System.err.println("oncraft-editor: $inlineUnsupportedReason")
         }
+        inlineUnsupported = true
+    }
+
+    private fun markV2Unsupported(message: String) {
+        cachedSceneRevision = null
+        if (v2FallbackReason == null) {
+            v2FallbackReason =
+                "scene preview session rejected protocol v2: $message; using v1 PNG fallback"
+            System.err.println("oncraft-editor: $v2FallbackReason")
+        }
+        protocolMode = ProtocolMode.V1
+        sessionProtocolVersion = 1
     }
 
     override fun close() {
         closed = true
         cancelled.set(true)
         synchronized(lock) {
+            activeV2.set(null)
             resetTransport()
             val fallback = fallbackRenderer
             fallbackRenderer = null
@@ -380,6 +658,236 @@ class SessionScenePreviewRenderer(
         val reason: String = "",
     )
 
+    private fun runV2Session(
+        binary: Path,
+        document: SceneDocument,
+        camera: PreviewCamera,
+        width: Int,
+        height: Int,
+        requestRevision: Long,
+    ): Attempt {
+        val sceneJson = try {
+            service.encode(document)
+        } catch (error: Exception) {
+            return Attempt(
+                outcome = Outcome.RENDERED,
+                result = Result.Failure(
+                    PreviewException(
+                        PreviewErrorKind.ENCODE,
+                        "scene document could not be encoded: ${error.message ?: error.javaClass.simpleName}",
+                        error,
+                    ),
+                ),
+            )
+        }
+
+        if (lastSceneJson != sceneJson) {
+            lastSceneJson = sceneJson
+            sceneRevision = if (sceneRevision == Long.MAX_VALUE) Long.MAX_VALUE else sceneRevision + 1
+        }
+        val currentSceneRevision = sceneRevision
+
+        val session = try {
+            ensureTransport(binary)
+        } catch (error: Exception) {
+            resetTransport()
+            return Attempt(
+                outcome = Outcome.STARTUP_FAILED,
+                result = failure(PreviewErrorKind.PROCESS, "session startup failed"),
+                reason = "cannot start '$binary --session': ${error.message ?: error.javaClass.simpleName}",
+            )
+        }
+        // Resolve after ensureTransport(): a restarted transport has no cached
+        // scene plan, so the request must resend the scene.
+        val includeScene = cachedSceneRevision != currentSceneRevision
+
+        val id = "preview-${nextId.incrementAndGet()}"
+        val request = try {
+            v2RequestLine(
+                id = id,
+                sceneJson = sceneJson,
+                includeScene = includeScene,
+                camera = camera,
+                width = width,
+                height = height,
+                sceneRevision = currentSceneRevision,
+                requestRevision = requestRevision,
+            )
+        } catch (error: Exception) {
+            return Attempt(
+                outcome = Outcome.RENDERED,
+                result = Result.Failure(
+                    PreviewException(
+                        PreviewErrorKind.ENCODE,
+                        "scene document could not be encoded: ${error.message ?: error.javaClass.simpleName}",
+                        error,
+                    ),
+                ),
+            )
+        }
+
+        cancelled.set(false)
+        cancelSent.set(false)
+        try {
+            session.writeLine(request)
+        } catch (error: Exception) {
+            val reason = "scene preview session write failed: ${error.message ?: error.javaClass.simpleName}"
+            resetTransport()
+            return if (!sessionServed) {
+                Attempt(
+                    outcome = Outcome.STARTUP_FAILED,
+                    result = failure(PreviewErrorKind.PROCESS, reason),
+                    reason = reason,
+                )
+            } else {
+                Attempt(
+                    outcome = Outcome.RENDERED,
+                    result = failure(PreviewErrorKind.PROCESS, reason),
+                )
+            }
+        }
+
+        val active = ActiveV2Request(id, requestRevision, session)
+        activeV2.set(active)
+        try {
+            if (cancelled.get()) {
+                if (cancelSent.compareAndSet(false, true)) {
+                    runCatching { session.writeLine(cancelRequestLine(requestRevision)) }
+                }
+            }
+
+            val awaited = try {
+                awaitV2Response(session, id)
+            } catch (_: PreviewSessionTimeoutException) {
+                val diagnostics = diagnosticsSuffix(session)
+                session.kill()
+                resetTransport()
+                return Attempt(
+                    outcome = Outcome.RENDERED,
+                    result = failure(
+                        PreviewErrorKind.TIMEOUT,
+                        "scene preview session timed out after $timeoutMillis ms$diagnostics",
+                    ),
+                )
+            } catch (error: PreviewSessionProtocolException) {
+                resetTransport()
+                return Attempt(
+                    outcome = Outcome.RENDERED,
+                    result = failure(
+                        PreviewErrorKind.PROCESS,
+                        "scene preview session protocol error: ${error.message ?: "malformed response"}",
+                        error,
+                    ),
+                )
+            } catch (error: Exception) {
+                val reason = "scene preview session read failed: ${error.message ?: error.javaClass.simpleName}"
+                resetTransport()
+                return if (!sessionServed) {
+                    Attempt(
+                        outcome = Outcome.STARTUP_FAILED,
+                        result = failure(PreviewErrorKind.PROCESS, reason),
+                        reason = reason,
+                    )
+                } else {
+                    Attempt(
+                        outcome = Outcome.RENDERED,
+                        result = failure(PreviewErrorKind.PROCESS, reason),
+                    )
+                }
+            }
+
+            if (awaited is V2Await.Eof) {
+                val reason = "scene preview session ended before responding" + diagnosticsSuffix(session)
+                resetTransport()
+                return if (!sessionServed) {
+                    Attempt(
+                        outcome = Outcome.STARTUP_FAILED,
+                        result = failure(PreviewErrorKind.PROCESS, reason),
+                        reason = "$reason (is this binary built with --session?)",
+                    )
+                } else {
+                    Attempt(
+                        outcome = Outcome.RENDERED,
+                        result = failure(PreviewErrorKind.PROCESS, reason),
+                    )
+                }
+            }
+
+            sessionServed = true
+            val message = awaited as V2Await.Message
+            val node = message.node
+            val version = node.path("version").asInt(-1)
+            val ok = node.path("ok").asBoolean(false)
+            if (!ok) {
+                val code = node.path("error").path("code").asText("")
+                val errorMessage =
+                    node.path("error").path("message").asText("preview session reported an error")
+                if (code == CODE_UNSUPPORTED_VERSION) {
+                    markV2Unsupported(errorMessage)
+                    return Attempt(
+                        outcome = Outcome.UNSUPPORTED_VERSION,
+                        result = failure(PreviewErrorKind.USAGE, errorMessage),
+                    )
+                }
+                if (cancelled.get()) {
+                    return Attempt(
+                        outcome = Outcome.RENDERED,
+                        result = failure(PreviewErrorKind.CANCELLED, "preview render was cancelled"),
+                    )
+                }
+                if (version != PROTOCOL_VERSION_V2) {
+                    return Attempt(
+                        outcome = Outcome.RENDERED,
+                        result = failure(
+                            PreviewErrorKind.PROCESS,
+                            "unsupported preview session protocol version $version (expected $PROTOCOL_VERSION_V2)",
+                        ),
+                    )
+                }
+                val detail = if (code.isBlank()) errorMessage else "$errorMessage (code: $code)"
+                return Attempt(
+                    outcome = Outcome.RENDERED,
+                    result = failure(errorKind(code), detail),
+                )
+            }
+
+            if (cancelled.get()) {
+                return Attempt(
+                    outcome = Outcome.RENDERED,
+                    result = failure(PreviewErrorKind.CANCELLED, "preview render was cancelled"),
+                )
+            }
+            if (version != PROTOCOL_VERSION_V2) {
+                return Attempt(
+                    outcome = Outcome.RENDERED,
+                    result = failure(
+                        PreviewErrorKind.PROCESS,
+                        "unsupported preview session protocol version $version (expected $PROTOCOL_VERSION_V2)",
+                    ),
+                )
+            }
+            val payload = message.payload ?: ByteArray(0)
+            val result = v2FrameToResult(
+                node = node,
+                payload = payload,
+                requestedWidth = width,
+                requestedHeight = height,
+                expectedSceneRevision = currentSceneRevision,
+                expectedRequestRevision = requestRevision,
+            )
+            if (result.isSuccess()) {
+                cachedSceneRevision = currentSceneRevision
+                sessionProtocolVersion = PROTOCOL_VERSION_V2
+            }
+            return Attempt(
+                outcome = Outcome.RENDERED,
+                result = result,
+            )
+        } finally {
+            activeV2.compareAndSet(active, null)
+        }
+    }
+
     private fun runSession(
         binary: Path,
         document: SceneDocument,
@@ -389,6 +897,9 @@ class SessionScenePreviewRenderer(
         output: Path?,
         inline: Boolean,
     ): Attempt {
+        // A v1 request may rebuild the child's cached plan without a v2
+        // revision; force the next v2 request to include the scene payload.
+        cachedSceneRevision = null
         val session = try {
             ensureTransport(binary)
         } catch (error: Exception) {
@@ -483,16 +994,17 @@ class SessionScenePreviewRenderer(
     private fun ensureTransport(binary: Path): PreviewSessionTransport {
         val existing = transport
         if (existing != null && existing.isAlive()) return existing
-        existing?.close()
-        transport = null
+        resetTransport()
         val started = transportFactory.start(binary)
         transport = started
+        cachedSceneRevision = null
         return started
     }
 
     private fun resetTransport() {
         val current = transport
         transport = null
+        cachedSceneRevision = null
         runCatching { current?.close() }
     }
 
@@ -527,6 +1039,178 @@ class SessionScenePreviewRenderer(
             if (node.path("id").asText("") == id) return node
             // A late response to a cancelled request: skip it and keep waiting
             // for the id that belongs to this render.
+        }
+    }
+
+    private fun awaitV2Response(session: PreviewSessionTransport, id: String): V2Await {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (true) {
+            val remainingMillis = remainingMillis(deadline)
+            val slice = minOf(remainingMillis, CANCEL_POLL_MILLIS)
+            val line = try {
+                session.readLine(slice)
+            } catch (_: PreviewSessionTimeoutException) {
+                continue
+            } ?: return V2Await.Eof
+            val node = runCatching { protocolMapper.readTree(line) }.getOrNull() ?: continue
+            if (!node.isObject) continue
+            if (node.path("type").asText("") == CANCEL_ACK_TYPE) continue
+
+            val responseId = node.path("id").asText("")
+            val ok = node.path("ok").asBoolean(false)
+            val version = node.path("version").asInt(-1)
+            if (responseId != id) {
+                val code = node.path("error").path("code").asText("")
+                if (!ok && code == CODE_UNSUPPORTED_VERSION && responseId.isBlank()) {
+                    return V2Await.Message(node, null)
+                }
+                // A stale v2 success frame is followed by its raw payload;
+                // consume it so the stream stays framed for the next line.
+                if (ok && version == PROTOCOL_VERSION_V2) {
+                    val staleLength = rawPayloadLengthOrThrow(node)
+                    if (staleLength > 0) {
+                        val stalePayload = readExactBytes(session, staleLength, deadline)
+                            ?: return V2Await.Eof
+                        if (stalePayload.size != staleLength) {
+                            throw PreviewSessionProtocolException(
+                                "truncated stale preview frame: expected $staleLength bytes, got ${stalePayload.size}",
+                            )
+                        }
+                    }
+                }
+                continue
+            }
+
+            if (ok && version == PROTOCOL_VERSION_V2) {
+                val length = rawPayloadLengthOrThrow(node)
+                val payload = if (length == 0) {
+                    ByteArray(0)
+                } else {
+                    readExactBytes(session, length, deadline) ?: return V2Await.Eof
+                }
+                if (payload.size != length) {
+                    throw PreviewSessionProtocolException(
+                        "truncated preview frame: expected $length bytes, got ${payload.size}",
+                    )
+                }
+                return V2Await.Message(node, payload)
+            }
+            return V2Await.Message(node, null)
+        }
+    }
+
+    private fun remainingMillis(deadline: Long): Long {
+        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        if (remaining <= 0) throw PreviewSessionTimeoutException()
+        return remaining
+    }
+
+    private fun rawPayloadLengthOrThrow(node: JsonNode): Int {
+        val lengthNode = node.path("byteLength")
+        if (!lengthNode.isIntegralNumber) {
+            throw PreviewSessionProtocolException("preview session v2 frame has no integer byteLength")
+        }
+        val length = lengthNode.asLong(-1L)
+        if (length < 0L || length > MAX_RAW_FRAME_BYTES.toLong() || length > Int.MAX_VALUE) {
+            throw PreviewSessionProtocolException(
+                "preview session v2 frame byteLength $length is outside the $MAX_RAW_FRAME_BYTES byte limit",
+            )
+        }
+        return length.toInt()
+    }
+
+    private fun readExactBytes(
+        session: PreviewSessionTransport,
+        count: Int,
+        deadline: Long,
+    ): ByteArray? {
+        val remaining = remainingMillis(deadline)
+        return session.readBytes(count, remaining)
+    }
+
+    private fun v2FrameToResult(
+        node: JsonNode,
+        payload: ByteArray,
+        requestedWidth: Int,
+        requestedHeight: Int,
+        expectedSceneRevision: Long,
+        expectedRequestRevision: Long,
+    ): Result<PreviewImage> {
+        val format = node.path("format").asText("")
+        if (format != RAW_RGBA8_FORMAT) {
+            return failure(
+                PreviewErrorKind.PROCESS,
+                "preview session v2 response has unsupported format '$format' (expected $RAW_RGBA8_FORMAT)",
+            )
+        }
+        val responseWidth = node.path("width").asInt(-1)
+        val responseHeight = node.path("height").asInt(-1)
+        if (responseWidth != requestedWidth || responseHeight != requestedHeight) {
+            return failure(
+                PreviewErrorKind.PROCESS,
+                "preview session v2 response dimensions ${responseWidth}x$responseHeight " +
+                    "do not match requested ${requestedWidth}x$requestedHeight",
+            )
+        }
+        val reportedSceneRevision = node.path("sceneRevision").asLong(-1L)
+        if (reportedSceneRevision != expectedSceneRevision) {
+            return failure(
+                PreviewErrorKind.PROCESS,
+                "preview session v2 response sceneRevision $reportedSceneRevision " +
+                    "does not match requested $expectedSceneRevision",
+            )
+        }
+        val reportedRequestRevision = node.path("requestRevision").asLong(-1L)
+        if (reportedRequestRevision != expectedRequestRevision) {
+            return failure(
+                PreviewErrorKind.PROCESS,
+                "preview session v2 response requestRevision $reportedRequestRevision " +
+                    "does not match requested $expectedRequestRevision",
+            )
+        }
+        val expectedBytes = responseWidth.toLong() * responseHeight.toLong() * 4L
+        val byteLength = node.path("byteLength").asLong(-1L)
+        if (expectedBytes > MAX_RAW_FRAME_BYTES.toLong() || byteLength != expectedBytes) {
+            return failure(
+                PreviewErrorKind.PROCESS,
+                "preview session v2 byteLength $byteLength does not match " +
+                    "${responseWidth}x$responseHeight RGBA8 ($expectedBytes bytes)",
+            )
+        }
+        if (payload.size.toLong() != expectedBytes) {
+            return failure(
+                PreviewErrorKind.PROCESS,
+                "preview session v2 frame carried ${payload.size} bytes, expected $expectedBytes",
+            )
+        }
+        if (payload.size > MAX_RAW_FRAME_BYTES) {
+            return failure(
+                PreviewErrorKind.INVALID_REQUEST,
+                "preview session v2 frame is ${payload.size} bytes, exceeding the " +
+                    "$MAX_RAW_FRAME_BYTES byte raw frame limit",
+            )
+        }
+        val expectedSha = node.path("sha256").asText("")
+        if (expectedSha.isBlank()) {
+            return failure(PreviewErrorKind.PROCESS, "preview session v2 response has no sha256")
+        }
+        val actualSha = sha256Hex(payload)
+        if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+            return failure(
+                PreviewErrorKind.RENDER_IO,
+                "preview raw frame checksum mismatch: expected $expectedSha, got $actualSha",
+            )
+        }
+        return try {
+            rawDecoder(responseWidth, responseHeight, payload)
+        } catch (error: Exception) {
+            Result.Failure(
+                PreviewException(
+                    PreviewErrorKind.DECODE,
+                    "preview raw frame could not be decoded: ${error.message ?: error.javaClass.simpleName}",
+                    error,
+                ),
+            )
         }
     }
 
@@ -631,6 +1315,40 @@ class SessionScenePreviewRenderer(
         return decoder(bytes)
     }
 
+    private fun v2RequestLine(
+        id: String,
+        sceneJson: String,
+        includeScene: Boolean,
+        camera: PreviewCamera,
+        width: Int,
+        height: Int,
+        sceneRevision: Long,
+        requestRevision: Long,
+    ): String {
+        val root = protocolMapper.createObjectNode()
+        root.put("version", PROTOCOL_VERSION_V2)
+        root.put("id", id)
+        if (includeScene) {
+            val sceneNode = SceneJson.mapper.readTree(sceneJson)
+                ?: error("scene document encoded to an empty JSON tree")
+            root.set<JsonNode>("scene", sceneNode)
+        }
+        root.put("sceneRevision", sceneRevision)
+        root.put("revision", requestRevision)
+        putCamera(root, camera)
+        root.put("width", width)
+        root.put("height", height)
+        return protocolMapper.writeValueAsString(root)
+    }
+
+    private fun cancelRequestLine(revision: Long): String {
+        val root = protocolMapper.createObjectNode()
+        root.put("version", PROTOCOL_VERSION_V2)
+        root.put("type", "cancel")
+        root.put("revision", revision)
+        return protocolMapper.writeValueAsString(root)
+    }
+
     private fun requestLine(
         id: String,
         document: SceneDocument,
@@ -647,7 +1365,19 @@ class SessionScenePreviewRenderer(
         root.put("version", PROTOCOL_VERSION)
         root.put("id", id)
         root.set<JsonNode>("scene", sceneNode)
+        putCamera(root, camera)
 
+        if (inline) {
+            root.put("inlinePng", true)
+        } else {
+            root.put("outputPath", requireNotNull(output) { "file mode requires an output path" }.toString())
+        }
+        root.put("width", width)
+        root.put("height", height)
+        return protocolMapper.writeValueAsString(root)
+    }
+
+    private fun putCamera(root: com.fasterxml.jackson.databind.node.ObjectNode, camera: PreviewCamera) {
         val clamped = camera.clamp
         val eye = orbitEye(clamped)
         val cameraNode = root.putObject("camera")
@@ -663,15 +1393,6 @@ class SessionScenePreviewRenderer(
                 .add(clamped.target.z),
         )
         cameraNode.put("fovY", DEFAULT_FOV_Y_DEGREES)
-
-        if (inline) {
-            root.put("inlinePng", true)
-        } else {
-            root.put("outputPath", requireNotNull(output) { "file mode requires an output path" }.toString())
-        }
-        root.put("width", width)
-        root.put("height", height)
-        return protocolMapper.writeValueAsString(root)
     }
 
     private data class OrbitEye(val x: Double, val y: Double, val z: Double)
@@ -700,6 +1421,7 @@ class SessionScenePreviewRenderer(
         "INVALID_JSON", "INVALID_REQUEST" -> PreviewErrorKind.INVALID_REQUEST
         "SCENE_ERROR" -> PreviewErrorKind.SCENE
         "RENDER_ERROR", "OUTPUT_ERROR" -> PreviewErrorKind.RENDER_IO
+        "CANCELLED" -> PreviewErrorKind.CANCELLED
         else -> PreviewErrorKind.PROCESS
     }
 
@@ -714,11 +1436,18 @@ class SessionScenePreviewRenderer(
     private companion object {
         const val SESSION_FLAG = "--session"
         const val PROTOCOL_VERSION = 1
+        const val PROTOCOL_VERSION_V2 = 2
+        const val CANCEL_ACK_TYPE = "cancelAck"
+        const val CODE_UNSUPPORTED_VERSION = "UNSUPPORTED_VERSION"
+        const val RAW_RGBA8_FORMAT = "rawRgba8"
         /** Mirrors `MAX_INLINE_PNG_BYTES` in the Rust session protocol. */
         const val MAX_INLINE_PNG_BYTES: Int = 32 * 1024 * 1024
 
         /** Mirrors `MAX_INLINE_DIMENSION`; larger frames use `outputPath`. */
         const val MAX_INLINE_DIMENSION: Int = 4_096
+        /** Mirrors `MAX_SESSION_DIMENSION` / `MAX_RAW_FRAME_BYTES` in v2. */
+        const val MAX_SESSION_DIMENSION: Int = 4_096
+        const val MAX_RAW_FRAME_BYTES: Int = 64 * 1024 * 1024
         const val DEFAULT_FOV_Y_DEGREES = 60.0
         const val CANCEL_POLL_MILLIS = 100L
         const val TEMP_PREFIX = "oncraft-scene-preview-session-"
