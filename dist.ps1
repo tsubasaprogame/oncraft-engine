@@ -28,7 +28,12 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $renderRoot = Join-Path $repoRoot 'render-client-rs'
-$profileDir = if ($Profile -eq 'release') { 'release' } else { $Profile }
+# Cargo puts the built-in `dev` profile into target/debug; custom profiles use
+# their own name as the directory.
+$profileDir = switch ($Profile) {
+    'dev' { 'debug' }
+    default { $Profile }
+}
 $exeName = 'oncraft-native.exe'
 $exePath = Join-Path $renderRoot "target\$profileDir\$exeName"
 
