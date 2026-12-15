@@ -68,8 +68,12 @@ HDR:  sky → scene → clouds → ships → [terrain] → pbr
   `render_with_terrain_options`, `render_with_pbr_and_terrain_options`,
   `render_with_pbr_hdr_options`, `render_with_terrain_hdr_options`,
   `render_with_pbr_and_terrain_hdr_options`; HUD-варианты —
-  `render_with_presentation_options` и
-  `render_with_presentation_and_pbr_hdr_options`.
+  `render_with_presentation_options`,
+  `render_with_presentation_and_pbr_options`,
+  `render_with_presentation_and_pbr_and_skinned_options`,
+  `render_with_presentation_and_pbr_and_skinned_and_overlay_options` и
+  `render_with_presentation_and_pbr_hdr_options`. Оконный native-клиент
+  включает FXAA по умолчанию; `--no-fxaa` возвращает путь без сглаживания.
 - `fxaa` — отдельный узел графа с одним fullscreen triangle. Он читает
   `ldr-color` (offscreen текстура формата кадра) и пишет `frame-color`.
   В sRGB-варианте 3D-проходы пишут `ldr-color` напрямую; в HDR-варианте туда

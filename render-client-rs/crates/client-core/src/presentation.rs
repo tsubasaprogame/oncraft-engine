@@ -94,6 +94,62 @@ pub struct PresentationModel {
     pub market_selected: usize,
     /// Количество для покупки.
     pub market_quantity: i32,
+    /// Гоночный HUD из аддитивного `raceHud` снапшота; `None` — не гонка.
+    pub race_hud: Option<RaceHudView>,
+}
+
+/// Фаза заезда для гоночного HUD.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RacePhaseView {
+    #[default]
+    Countdown,
+    Racing,
+    Finished,
+}
+
+/// Гоночный HUD: только отображаемые значения из `raceHud` снапшота.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RaceHudView {
+    /// Скорость игрока в метрах в секунду.
+    pub speed_mps: f64,
+    pub next_checkpoint_id: Option<String>,
+    pub laps_completed: i32,
+    pub lap_count: i32,
+    pub phase: RacePhaseView,
+    pub countdown_remaining_ticks: i64,
+    pub last_lap_ticks: Option<i64>,
+    pub best_lap_ticks: Option<i64>,
+    pub player_finished: bool,
+    pub position: i32,
+    pub total_cars: i32,
+}
+
+impl RaceHudView {
+    fn from_wire(hud: &oncraft_protocol::RenderRaceHud) -> Self {
+        let phase = match hud.phase {
+            oncraft_protocol::RenderRacePhase::Countdown => RacePhaseView::Countdown,
+            oncraft_protocol::RenderRacePhase::Racing => RacePhaseView::Racing,
+            oncraft_protocol::RenderRacePhase::Finished => RacePhaseView::Finished,
+        };
+        Self {
+            speed_mps: hud.speed,
+            next_checkpoint_id: hud.next_checkpoint_id.clone(),
+            laps_completed: hud.laps_completed,
+            lap_count: hud.lap_count,
+            phase,
+            countdown_remaining_ticks: hud.countdown_remaining_ticks,
+            last_lap_ticks: hud.last_lap_ticks,
+            best_lap_ticks: hud.best_lap_ticks,
+            player_finished: hud.player_finished,
+            position: hud.position,
+            total_cars: hud.total_cars,
+        }
+    }
+
+    /// Скорость в км/ч для спидометра (магнитуда, без знака заднего хода).
+    pub fn speed_kmh(&self) -> f64 {
+        (self.speed_mps * 3.6).abs()
+    }
 }
 
 /// Слот корабля игрока — только для показа.
@@ -519,6 +575,7 @@ impl PresentationModel {
             market_screen_open: false,
             market_selected: 0,
             market_quantity: 1,
+            race_hud: snapshot.race_hud.as_ref().map(RaceHudView::from_wire),
         }
     }
 
@@ -730,6 +787,39 @@ mod tests {
                 .all(|weapon| weapon.target_id.is_none()),
             "невыбранные слоты не должны получать чужую цель"
         );
+    }
+
+    #[test]
+    fn race_hud_is_mapped_from_the_optional_snapshot_channel() {
+        assert!(PresentationModel::from_snapshot(&fixture())
+            .race_hud
+            .is_none());
+
+        let snapshot = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":5,"tick":120,"systemId":"race-demo",
+                "worldPhase":"RESOLVING","ships":[],"bodies":[],
+                "raceHud":{"speed":10.0,"nextCheckpointId":"cp-2","lapsCompleted":1,
+                    "lapCount":3,"phase":"RACING","countdownRemainingTicks":0,
+                    "lastLapTicks":5400,"bestLapTicks":5100,"playerFinished":false,
+                    "position":2,"totalCars":3}
+            }"#,
+        );
+        let hud = PresentationModel::from_snapshot(&snapshot)
+            .race_hud
+            .expect("race hud");
+        assert_eq!(10.0, hud.speed_mps);
+        assert_eq!(36.0, hud.speed_kmh());
+        assert_eq!(Some("cp-2"), hud.next_checkpoint_id.as_deref());
+        assert_eq!(1, hud.laps_completed);
+        assert_eq!(3, hud.lap_count);
+        assert_eq!(RacePhaseView::Racing, hud.phase);
+        assert_eq!(0, hud.countdown_remaining_ticks);
+        assert_eq!(Some(5400), hud.last_lap_ticks);
+        assert_eq!(Some(5100), hud.best_lap_ticks);
+        assert!(!hud.player_finished);
+        assert_eq!(2, hud.position);
+        assert_eq!(3, hud.total_cars);
     }
 
     #[test]

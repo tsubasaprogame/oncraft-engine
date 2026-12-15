@@ -441,6 +441,67 @@ fn model_instances_round_trip_and_stay_additive() {
 }
 
 #[test]
+fn race_hud_round_trips_and_stays_additive() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":5,"tick":120,
+        "systemId":"race-demo","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "raceHud":{
+            "speed":23.5,"nextCheckpointId":"cp-2","lapsCompleted":1,"lapCount":3,
+            "phase":"RACING","countdownRemainingTicks":0,"lastLapTicks":5400,
+            "bestLapTicks":5100,"playerFinished":false,"position":2,"totalCars":3
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("race-hud snapshot must decode as SNAPSHOT");
+    };
+    let hud = snapshot.race_hud.as_ref().expect("race hud");
+    assert_eq!(23.5, hud.speed);
+    assert_eq!(Some("cp-2"), hud.next_checkpoint_id.as_deref());
+    assert_eq!(1, hud.laps_completed);
+    assert_eq!(3, hud.lap_count);
+    assert_eq!(oncraft_protocol::RenderRacePhase::Racing, hud.phase);
+    assert_eq!(0, hud.countdown_remaining_ticks);
+    assert_eq!(Some(5400), hud.last_lap_ticks);
+    assert_eq!(Some(5100), hud.best_lap_ticks);
+    assert!(!hud.player_finished);
+    assert_eq!(2, hud.position);
+    assert_eq!(3, hud.total_cars);
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""raceHud""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded race-hud snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Absent channel decodes as None and stays omitted on encode.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.race_hud.is_none());
+    assert!(!serde_json::to_string(&plain).unwrap().contains("raceHud"));
+
+    // Minimal payload relies on defaults and ignores unknown future fields.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"race-demo","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "raceHud":{"speed":1.5,"futureField":42}
+    }"#;
+    let RenderServerMessage::Snapshot(minimal) = decode_server_line(minimal).unwrap() else {
+        panic!("minimal race-hud snapshot must decode");
+    };
+    let hud = minimal.race_hud.as_ref().expect("race hud");
+    assert_eq!(1.5, hud.speed);
+    assert_eq!(oncraft_protocol::RenderRacePhase::Countdown, hud.phase);
+    assert_eq!(0, hud.lap_count);
+    assert!(hud.next_checkpoint_id.is_none());
+    assert!(hud.last_lap_ticks.is_none());
+    assert!(hud.best_lap_ticks.is_none());
+}
+
+#[test]
 fn rich_text_round_trips_and_stays_additive() {
     let line = r#"{
         "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,

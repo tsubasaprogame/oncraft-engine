@@ -67,7 +67,7 @@ pub use culling::{
 };
 pub use device::{
     backend_name, capabilities_from, create_instance, AdapterChoice, BackendSelection,
-    NativeBackend, RendererOptions,
+    NativeBackend, RendererOptions, SkyMode,
 };
 pub use error::{is_surface_recoverable, RenderError};
 pub use fxaa::{fxaa_format_supported, FrameOptions};

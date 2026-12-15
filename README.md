@@ -140,6 +140,8 @@ OnCraft — детерминированное игровое ядро и игр
 
 - `play-race.bat` — Jolt-машина, трасса, checkpoints, lap timing, standings.
 - `-Doncraft.race.bots=0..3` — ghost-AI-соперники без car-vs-car коллизий.
+- `play-race.bat -TruckBody <path> -TruckWheel <path>` (и опционально `-TruckWheelFront` / `-TruckWheelFrontRight` / `-TruckWheelRear` / `-TruckWheelRearRight` / `-TruckManifest <path>`) — опциональные локальные GLB/GLTF/JSON/OCPK-модели грузовика через `RenderSnapshot.modelInstances` и локальный JSON-манифест размещения колёс; `-TruckCar <race-car.json>` (`-TruckLivery`, `-TruckHealth`) подключает пакет `oncraft.race-car` v1, включая оригинальные `race-assets/cars/derby_banger` и `vandal_coupe`; без моделей остаётся прежний placeholder `car`. Пути, схема манифеста и контракт координат — в [docs/RUNNING-RACE.md](docs/RUNNING-RACE.md#optional-imported-truck-models).
+- `play-race.bat -WorldModel <path>` / `-WorldManifest <path>` (`-WorldPosition`, `-WorldYaw`, `-WorldScale`) — опциональное локальное окружение мира как статический `world` model instance вместо placeholder-арены; Jolt-физика, чекпоинты и гоночные правила не меняются. Формат манифеста и размещение — в [docs/RUNNING-RACE.md](docs/RUNNING-RACE.md#optional-local-world-environment).
 - `play-skinned.bat` — opt-in анимированный skinned `BAR`.
 - `play-forza.bat` — пресет из Forza telemetry.
 - Документация: [docs/RUNNING-RACE.md](docs/RUNNING-RACE.md), [docs/RACE-PHYSICS.md](docs/RACE-PHYSICS.md), [docs/RACE-RULES.md](docs/RACE-RULES.md).

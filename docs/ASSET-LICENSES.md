@@ -70,3 +70,9 @@ SHA-256 PNG: `029f990a80248098b99718491e4b75f74a93ce78bfa5749bb6e803e34098e025`.
 
 Права на исходный JPEG в репозитории не задокументированы. Это ассет проекта из макета B8; перед внешним распространением необходимо подтвердить права или заменить его ресурсом с известной лицензией, как и для модели Земли.
 
+## Гоночные ассеты `race-assets`
+
+Пакет `race-assets/cars/derby_banger/` — оригинальные процедурные ресурсы, созданные скриптом `tools/blender/build_derby_banger.py` в Blender 5.x без сторонних моделей, текстур и звуков (в том числе без ассетов FlatOut 2). Скрипт генерирует `wheel.glb`, пять чистых раскрасок `body_<id>.glb`, пять повреждённых вариантов `body_<id>_damaged.glb`, `truck_manifest.json` и `derby_banger.race-car.json`; `.blend` в репозиторий не входит. Ресурсы распространяются под CC0-1.0. OCPK-копии в `cooked/` получаются локально через `tools/blender/cook_race_assets.py` и в git не хранятся.
+
+Пакет `race-assets/cars/vandal_coupe/` — оригинальные процедурные ресурсы, созданные скриптами `tools/baku/vandal_coupe/` через Baku (Blender 5.x, bpy-style JavaScript) без сторонних моделей, изображений, текстур и звуков; FlatOut 2 использовалась только как общий референс уровня качества, его файлы не распаковывались и не конвертировались. Скрипты генерируют `wheel.glb`, четыре чистых раскраски `body_<id>.glb`, четыре повреждённых варианта `body_<id>_damaged.glb`, `truck_manifest.json` и `vandal_coupe.race-car.json`; материалы процедурные, без текстур. Ресурсы распространяются под CC0-1.0. OCPK-копии в `cooked/` получаются локально через `python tools/blender/cook_race_assets.py --car-dir race-assets/cars/vandal_coupe` и в git не хранятся.
+

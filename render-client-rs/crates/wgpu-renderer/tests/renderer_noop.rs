@@ -164,6 +164,30 @@ fn noop_renderer_constructs_fxaa_and_keeps_the_default_path_disabled() {
         .expect("FXAA-enabled sRGB frame");
     assert_eq!(320 * 200, enabled.fxaa_pixels);
 
+    let presentation_pbr = renderer
+        .render_with_presentation_and_pbr_options(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            None,
+            Some(&pbr),
+            FrameOptions::FXAA,
+        )
+        .expect("FXAA-enabled presentation + PBR frame");
+    assert_eq!(320 * 200, presentation_pbr.fxaa_pixels);
+
+    let overlay_options = renderer
+        .render_with_presentation_and_pbr_and_skinned_and_overlay_options(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(320, 200),
+            None,
+            Some(&pbr),
+            None,
+            FrameOptions::FXAA,
+            None,
+        )
+        .expect("FXAA-enabled presentation + PBR + overlay frame");
+    assert_eq!(320 * 200, overlay_options.fxaa_pixels);
+
     // The HDR graph also supports the node, and the default HDR call must not
     // report any FXAA pixels.
     let hdr_plain = renderer
@@ -308,6 +332,48 @@ fn noop_renderer_draws_the_text_overlay() {
     renderer
         .render(&frame(vec![]), &view(640, 360))
         .expect("frame without overlay");
+}
+
+#[test]
+fn noop_renderer_draws_the_race_hud_overlay_without_space_cockpit() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 640, 360)
+        .expect("noop renderer");
+    let model = PresentationModel {
+        screen: oncraft_client_core::Screen::Space,
+        system_id: "race-demo".to_string(),
+        race_hud: Some(oncraft_client_core::RaceHudView {
+            speed_mps: 10.0,
+            next_checkpoint_id: Some("cp-2".to_string()),
+            laps_completed: 1,
+            lap_count: 3,
+            phase: oncraft_client_core::RacePhaseView::Racing,
+            countdown_remaining_ticks: 0,
+            last_lap_ticks: Some(5400),
+            best_lap_ticks: Some(5100),
+            player_finished: false,
+            position: 2,
+            total_cars: 3,
+        }),
+        ..Default::default()
+    };
+    let timings = renderer
+        .render_with_presentation(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(640, 360),
+            Some(&model),
+        )
+        .expect("race HUD overlay frame");
+    assert!(timings.cpu_submit_ms >= 0.0);
+    let overlay = oncraft_wgpu_renderer::overlay::build_overlay(
+        &model,
+        [640, 360],
+        &oncraft_wgpu_renderer::text::GlyphAtlas::embedded(
+            oncraft_wgpu_renderer::text::DEFAULT_FONT_PX,
+        )
+        .expect("atlas"),
+    );
+    assert!(overlay.lines.iter().any(|line| line == "36"));
+    assert!(!overlay.lines.iter().any(|line| line == "КОРПУС"));
 }
 
 #[test]

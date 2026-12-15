@@ -4,3 +4,6 @@ asset-pipeline/src/test/fixtures/asset-pack/cooked/** binary
 render-client-rs/crates/oncraft-asset/tests/fixtures/*.ocpk binary
 render-client-rs/fixtures/*.bin binary
 animation-format/src/test/resources/fixtures/** text eol=lf
+
+# Generated original race car assets (GLB is binary).
+race-assets/**/*.glb binary

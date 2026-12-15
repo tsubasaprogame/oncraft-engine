@@ -506,10 +506,6 @@ impl AtmosphereRenderer {
         self.active
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.active = false;
-    }
-
     pub(crate) fn active(&self) -> bool {
         self.active
     }

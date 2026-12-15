@@ -898,6 +898,7 @@ mod tests {
             }),
             skinned_entities: Vec::new(),
             model_instances: Vec::new(),
+            race_hud: None,
         };
         SnapshotState::from_full(snapshot)
     }

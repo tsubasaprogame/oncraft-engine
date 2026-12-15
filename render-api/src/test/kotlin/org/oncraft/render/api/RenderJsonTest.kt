@@ -199,6 +199,50 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `race hud is an additive snapshot payload`() {
+        val hud = RenderRaceHud(
+            speed = 23.5,
+            nextCheckpointId = "cp-2",
+            lapsCompleted = 1,
+            lapCount = 3,
+            phase = RenderRacePhase.RACING,
+            countdownRemainingTicks = 0,
+            lastLapTicks = 5400,
+            bestLapTicks = 5100,
+            playerFinished = false,
+            position = 2,
+            totalCars = 3,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 5,
+            tick = 120,
+            systemId = "race-demo",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            raceHud = hud,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"raceHud\""))
+        assertTrue(encoded.contains("\"nextCheckpointId\":\"cp-2\""))
+        assertTrue(encoded.contains("\"phase\":\"RACING\""))
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(hud, restored.raceHud)
+
+        // Old snapshots without the field stay valid and omit it when encoded.
+        val legacy = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"race-demo","worldPhase":"RESOLVING","ships":[],"bodies":[]}""",
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(null, legacy.raceHud)
+        assertFalse(RenderJson.encode(legacy).contains("raceHud"))
+    }
+
+    @Test
     fun `protocol errors decode and invalid message directions are rejected`() {
         // Arrange
         val error = RenderProtocolError(code = "INVALID_MESSAGE", message = "Rejected")

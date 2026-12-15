@@ -36,8 +36,8 @@ use oncraft_client_core::{
 use oncraft_wgpu_renderer::ui_kit::{push_line, push_rect};
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
-    GlyphAtlas, HitRegion, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayFrame,
-    OverlayImage, OverlayTarget, RenderError, RendererOptions, WgpuRenderer,
+    FrameOptions, GlyphAtlas, HitRegion, ModelInstanceFrame, NativeBackend, OverlayAction,
+    OverlayFrame, OverlayImage, OverlayTarget, RenderError, RendererOptions, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -141,6 +141,11 @@ pub struct WindowOptions {
     pub model_camera: ModelCameraMode,
     /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
     pub race: bool,
+    /// Draw the built-in space HUD overlay (`PresentationModel`). Race mode
+    /// turns it off; explicit `--ui-document` overlays are independent.
+    pub hud: bool,
+    /// Per-frame renderer options (FXAA is on by default in the window).
+    pub frame_options: FrameOptions,
     /// Network render input layout: the same vehicle keys, but for any entity/camera snapshot
     /// served by the network demo. Never assumes race-only snapshot fields.
     pub net_input: bool,
@@ -183,6 +188,8 @@ impl Default for WindowOptions {
             scene_export: None,
             model_camera: ModelCameraMode::Orbit,
             race: false,
+            hud: true,
+            frame_options: FrameOptions::FXAA,
             net_input: false,
             fps: false,
             camera_yaw: None,
@@ -507,6 +514,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             force_fallback_adapter,
             model_dir: oncraft_wgpu_renderer::default_models_dir(),
             sky_dir: oncraft_wgpu_renderer::default_layered_sky_dir(),
+            sky_mode: args.effective_sky_mode(),
             ..RendererOptions::default()
         },
         audio: AudioOptions {
@@ -533,6 +541,8 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         scene_export: args.export_scene.clone(),
         model_camera: args.model_camera,
         race: args.race,
+        hud: args.hud_enabled(),
+        frame_options: args.frame_options(),
         net_input: args.net_input,
         fps: args.fps,
         camera_yaw: args.camera_yaw,
@@ -3527,6 +3537,17 @@ impl WindowApp {
             model
         });
         let ui_frame = self.ui_frame(&view);
+        // The built-in HUD is optional; input/context state in `presentation`
+        // stays live so race actions and overlays keep working. In `--race`
+        // only the race HUD (`raceHud` in the snapshot) may draw: an older
+        // snapshot without it must never fall back to the spacecraft cockpit.
+        let render_presentation = if self.options.hud {
+            presentation
+                .as_ref()
+                .filter(|model| !self.options.race || model.race_hud.is_some())
+        } else {
+            None
+        };
         let mut pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
         if self.options.fps {
             if let (Some(pbr), Some(frame)) = (pbr.as_mut(), chase) {
@@ -3609,6 +3630,7 @@ impl WindowApp {
             }
             _ => false,
         };
+        let frame_options = self.options.frame_options;
 
         let render_result = {
             let Some(renderer) = self.renderer.as_mut() else {
@@ -3641,32 +3663,40 @@ impl WindowApp {
                 let mut paint = |target: OverlayTarget<'_>| {
                     overlay.paint(target);
                 };
-                renderer.render_with_presentation_and_pbr_and_skinned_and_overlay(
+                renderer.render_with_presentation_and_pbr_and_skinned_and_overlay_options(
                     &frame,
                     &view,
-                    presentation.as_ref(),
+                    render_presentation,
                     pbr.as_ref(),
                     skinned.as_ref(),
+                    frame_options,
                     Some(&mut paint),
                 )
             } else if skinned.is_some() {
-                renderer.render_with_presentation_and_pbr_and_skinned(
+                renderer.render_with_presentation_and_pbr_and_skinned_options(
                     &frame,
                     &view,
-                    presentation.as_ref(),
+                    render_presentation,
                     pbr.as_ref(),
                     skinned.as_ref(),
+                    frame_options,
                 )
             } else {
                 match pbr.as_ref() {
                     // An empty entity channel keeps the original call and image.
-                    Some(pbr) => renderer.render_with_presentation_and_pbr(
+                    Some(pbr) => renderer.render_with_presentation_and_pbr_options(
                         &frame,
                         &view,
-                        presentation.as_ref(),
+                        render_presentation,
                         Some(pbr),
+                        frame_options,
                     ),
-                    None => renderer.render_with_presentation(&frame, &view, presentation.as_ref()),
+                    None => renderer.render_with_presentation_options(
+                        &frame,
+                        &view,
+                        render_presentation,
+                        frame_options,
+                    ),
                 }
             }
         };
@@ -4419,6 +4449,12 @@ mod tests {
         assert!(!options.renderer.force_fallback_adapter);
         assert!(options.demo.is_none());
         assert!(!options.race);
+        assert!(options.hud);
+        assert_eq!(FrameOptions::FXAA, options.frame_options);
+        assert_eq!(
+            oncraft_wgpu_renderer::SkyMode::Space,
+            options.renderer.sky_mode
+        );
         assert!(!options.net_input);
         assert!(!options.hidden);
         assert!(options.exit_after.is_none());

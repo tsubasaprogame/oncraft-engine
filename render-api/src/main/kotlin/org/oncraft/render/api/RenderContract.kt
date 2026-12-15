@@ -134,6 +134,35 @@ data class RenderModelInstance(
     val layer: String? = null,
 )
 
+/** Фаза заезда в необязательном гоночном HUD. */
+enum class RenderRacePhase { COUNTDOWN, RACING, FINISHED }
+
+/**
+ * Необязательный гоночный HUD (скорость, круг, позиция, чекпоинт, времена кругов).
+ *
+ * Аддитивное поле schema v1: `raceHud` не сериализуется при `null`, поэтому
+ * космические и старые гоночные снапшоты остаются байт-в-байт прежними.
+ * Времена заданы в тиках симуляции 60 Гц; `null` — круг ещё не завершён.
+ */
+data class RenderRaceHud(
+    /** Скорость игрока в метрах в секунду. */
+    val speed: Double = 0.0,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextCheckpointId: String? = null,
+    val lapsCompleted: Int = 0,
+    val lapCount: Int = 1,
+    val phase: RenderRacePhase = RenderRacePhase.COUNTDOWN,
+    val countdownRemainingTicks: Long = 0,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val lastLapTicks: Long? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val bestLapTicks: Long? = null,
+    val playerFinished: Boolean = false,
+    /** Позиция игрока в классификации, с единицы. */
+    val position: Int = 1,
+    val totalCars: Int = 1,
+)
+
 /** Примитив для GPU-скиннинга: двухкостный `BAR` или двухкостный `CAPSULE`. */
 enum class RenderSkinnedMeshKind { BAR, CAPSULE }
 
@@ -520,6 +549,14 @@ data class RenderSnapshot(
      */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val modelInstances: List<RenderModelInstance> = emptyList(),
+    /**
+     * Необязательный гоночный HUD. Аддитивное поле schema v1: `null` — HUD
+     * не выводится (космический режим или старый снапшот). Binary schema v2
+     * пока не знает об этом поле и теряет его при перекодировании; JSON Lines
+     * schema v1 — полный канал.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val raceHud: RenderRaceHud? = null,
 ) : RenderServerMessage
 
 data class RenderCommand(

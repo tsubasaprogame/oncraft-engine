@@ -74,6 +74,9 @@ class SnapshotDeltaBuilder(
         // клиент навсегда покажет устаревшую сцену.
         if (base.entities != current.entities) return null
         if (base.camera != current.camera) return null
+        // Гоночный HUD тоже приходит только полным снапшотом: устаревшие
+        // скорость/круг/время хуже, чем лишний полный кадр.
+        if (base.raceHud != current.raceHud) return null
         // Полный снапшот с тем же sequence — повтор; дельты не будет.
         if (base.sequence == current.sequence) return null
 

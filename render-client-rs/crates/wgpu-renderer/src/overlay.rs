@@ -16,7 +16,7 @@
 use bytemuck::{Pod, Zeroable};
 use oncraft_client_core::{
     BodyKind, CameraView, ContextMenuView, HoverTargetView, PreparedBody, PresentationModel,
-    RichTextView, Screen, SpaceScene, MAP_TO_WORLD,
+    RacePhaseView, RichTextView, Screen, SpaceScene, MAP_TO_WORLD,
 };
 
 use crate::b8::{palette, Fonts, Paint, RichRun, Role};
@@ -381,6 +381,9 @@ pub fn build_overlay(
         return build_ship_screen(model, size, atlas);
     }
     if model.screen == Screen::Space {
+        if model.race_hud.is_some() {
+            return build_race_hud(model, size, atlas);
+        }
         return build_space_hud(model, size, atlas);
     }
     let width = size[0].max(1) as f32;
@@ -911,6 +914,193 @@ fn shield_color(ship: &oncraft_client_core::ShipStatusView) -> [f32; 4] {
         palette::ACCENT_STRONG
     } else {
         palette::MUTED
+    }
+}
+
+/// Компактный гоночный HUD поверх сцены: круг и позиция, чекпоинт, времена
+/// кругов, спидометр и баннер обратного отсчёта/финиша. Все значения — из
+/// `raceHud` снапшота, без космических панелей и макетных чисел.
+pub fn build_race_hud(
+    model: &PresentationModel,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+) -> OverlayFrame {
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let margin = 18.0;
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
+    let Some(hud) = model.race_hud.as_ref() else {
+        return ui.frame;
+    };
+
+    // Верхний левый блок: круг, позиция, следующий чекпоинт.
+    let info_w = 252.0;
+    let info_h = 84.0;
+    let info = [margin, margin, margin + info_w, margin + info_h];
+    ui.panel(info, palette::PANEL);
+    let lap_count = hud.lap_count.max(1);
+    let current_lap = if hud.player_finished || hud.phase == RacePhaseView::Finished {
+        lap_count
+    } else {
+        (hud.laps_completed + 1).clamp(1, lap_count)
+    };
+    ui.text(
+        Role::Eyebrow,
+        "КРУГ",
+        info[0] + 12.0,
+        info[1] + 10.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Body,
+        &format!("{current_lap}/{lap_count}"),
+        info[2] - 12.0,
+        info[1] + 8.0,
+        palette::INK,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "ПОЗИЦИЯ",
+        info[0] + 12.0,
+        info[1] + 34.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Body,
+        &format!("{}/{}", hud.position.max(1), hud.total_cars.max(1)),
+        info[2] - 12.0,
+        info[1] + 32.0,
+        palette::ACCENT_STRONG,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "ЧЕКПОИНТ",
+        info[0] + 12.0,
+        info[1] + 58.0,
+        palette::MUTED,
+    );
+    let checkpoint = hud.next_checkpoint_id.as_deref().unwrap_or("—");
+    let checkpoint = ui.fit(Role::Small, checkpoint, info_w - 96.0);
+    ui.text_right(
+        Role::Small,
+        &checkpoint,
+        info[2] - 12.0,
+        info[1] + 58.0,
+        palette::INK,
+    );
+
+    // Верхний правый блок: времена кругов.
+    let time_w = 236.0;
+    let time_h = 66.0;
+    let times = [
+        width - margin - time_w,
+        margin,
+        width - margin,
+        margin + time_h,
+    ];
+    ui.panel(times, palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "ЛУЧШИЙ КРУГ",
+        times[0] + 12.0,
+        times[1] + 10.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Body,
+        &format_lap_ticks(hud.best_lap_ticks),
+        times[2] - 12.0,
+        times[1] + 8.0,
+        palette::INK,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "ПОСЛЕДНИЙ КРУГ",
+        times[0] + 12.0,
+        times[1] + 36.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Body,
+        &format_lap_ticks(hud.last_lap_ticks),
+        times[2] - 12.0,
+        times[1] + 34.0,
+        palette::INK,
+    );
+
+    // Нижний правый блок: спидометр.
+    let speed_w = 196.0;
+    let speed_h = 94.0;
+    let speed = [
+        width - margin - speed_w,
+        height - margin - speed_h,
+        width - margin,
+        height - margin,
+    ];
+    ui.cut_panel(speed, palette::PANEL_RAISED, palette::LINE);
+    ui.text(
+        Role::Eyebrow,
+        "СКОРОСТЬ",
+        speed[0] + 14.0,
+        speed[1] + 10.0,
+        palette::MUTED,
+    );
+    ui.text(
+        Role::Display,
+        &format!("{:.0}", hud.speed_kmh()),
+        speed[0] + 14.0,
+        speed[1] + 30.0,
+        palette::INK,
+    );
+    ui.text_right(
+        Role::Small,
+        "КМ/Ч",
+        speed[2] - 14.0,
+        speed[1] + 58.0,
+        palette::ACCENT,
+    );
+
+    // Центральный баннер: обратный отсчёт или финиш.
+    let center_x = width * 0.5;
+    if hud.phase == RacePhaseView::Countdown {
+        let seconds = ((hud.countdown_remaining_ticks + 59) / 60).max(0);
+        let banner = [center_x - 90.0, 120.0, center_x + 90.0, 220.0];
+        ui.cut_panel(banner, palette::PANEL, palette::ACCENT);
+        ui.text_center(
+            Role::Eyebrow,
+            "СТАРТ ЧЕРЕЗ",
+            center_x,
+            banner[1] + 18.0,
+            palette::MUTED,
+        );
+        ui.text_center(
+            Role::Display,
+            &seconds.to_string(),
+            center_x,
+            banner[1] + 48.0,
+            palette::ACCENT_STRONG,
+        );
+    } else if hud.player_finished || hud.phase == RacePhaseView::Finished {
+        let banner = [center_x - 130.0, 132.0, center_x + 130.0, 196.0];
+        ui.cut_panel(banner, palette::PANEL, palette::ACCENT);
+        ui.text_center(
+            Role::Display,
+            "ФИНИШ",
+            center_x,
+            banner[1] + 24.0,
+            palette::ACCENT_STRONG,
+        );
+    }
+
+    ui.frame
+}
+
+/// Время круга в секундах (тики 60 Гц) с тремя знаками, `—` без результата.
+fn format_lap_ticks(ticks: Option<i64>) -> String {
+    match ticks {
+        Some(ticks) => format!("{:.3}", ticks as f64 / 60.0),
+        None => "—".to_string(),
     }
 }
 
@@ -2541,6 +2731,68 @@ mod tests {
             "market":{"offers":[{"templateId":"laser","kind":"module","price":50,
                 "ownedCount":0,"canBuy":true}]}}
     }"#;
+
+    const RACE_HUD: &str = r#"{
+        "type":"SNAPSHOT","sequence":5,"tick":120,"systemId":"race-demo",
+        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "raceHud":{"speed":10.0,"nextCheckpointId":"cp-2","lapsCompleted":1,
+            "lapCount":3,"phase":"RACING","countdownRemainingTicks":0,
+            "lastLapTicks":5400,"bestLapTicks":5100,"playerFinished":false,
+            "position":2,"totalCars":3}
+    }"#;
+
+    #[test]
+    fn race_hud_replaces_the_space_cockpit_and_shows_snapshot_values() {
+        let frame = build_overlay(&model(RACE_HUD), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "КРУГ"));
+        assert!(frame.lines.iter().any(|line| line == "ПОЗИЦИЯ"));
+        assert_eq!(
+            2,
+            frame.lines.iter().filter(|line| *line == "2/3").count(),
+            "lap 2/3 and position 2/3 are both shown: {:?}",
+            frame.lines
+        );
+        assert!(frame.lines.iter().any(|line| line == "ЧЕКПОИНТ"));
+        assert!(frame.lines.iter().any(|line| line == "cp-2"));
+        assert!(frame.lines.iter().any(|line| line == "36"));
+        assert!(frame.lines.iter().any(|line| line == "КМ/Ч"));
+        assert!(frame.lines.iter().any(|line| line == "85.000"));
+        assert!(frame.lines.iter().any(|line| line == "90.000"));
+        assert!(frame.regions.is_empty());
+        for legacy in ["КОРПУС", "ОРУЖИЕ", "АКТИВНОСТИ", "ТОПЛИВО"] {
+            assert!(
+                !frame.lines.iter().any(|line| line == legacy),
+                "space cockpit leaked into race HUD: {legacy}: {:?}",
+                frame.lines
+            );
+        }
+    }
+
+    #[test]
+    fn race_hud_shows_countdown_and_finish_banners() {
+        let countdown = RACE_HUD
+            .replace("\"phase\":\"RACING\"", "\"phase\":\"COUNTDOWN\"")
+            .replace(
+                "\"countdownRemainingTicks\":0",
+                "\"countdownRemainingTicks\":125",
+            );
+        let frame = build_overlay(&model(&countdown), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "СТАРТ ЧЕРЕЗ"));
+        assert!(frame.lines.iter().any(|line| line == "3"));
+
+        let finished = RACE_HUD
+            .replace("\"phase\":\"RACING\"", "\"phase\":\"FINISHED\"")
+            .replace("\"playerFinished\":false", "\"playerFinished\":true");
+        let frame = build_overlay(&model(&finished), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "ФИНИШ"));
+    }
+
+    #[test]
+    fn snapshot_without_race_hud_keeps_the_space_cockpit() {
+        let frame = build_overlay(&fixture(), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "КОРПУС"));
+        assert!(!frame.lines.iter().any(|line| line == "СКОРОСТЬ"));
+    }
 
     #[test]
     fn fixture_overlay_shows_system_vitals_weapons_and_activity() {

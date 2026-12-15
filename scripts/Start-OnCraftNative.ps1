@@ -10,6 +10,29 @@ param(
     [switch]$Destruction,
     [switch]$Template,
     [string]$Preset = '',
+    # Optional local truck model assets for -Race (native `--model` ids) and
+    # an optional local-only wheel placement manifest (host-side only).
+    # Value-bearing paths are also carried to the host through
+    # ORG_GRADLE_PROJECT_raceModel* environment variables so spaces survive.
+    [string]$TruckBody = '',
+    [string]$TruckWheel = '',
+    [string]$TruckWheelFront = '',
+    [string]$TruckWheelRear = '',
+    [string]$TruckWheelFrontRight = '',
+    [string]$TruckWheelRearRight = '',
+    [string]$TruckManifest = '',
+    # Optional oncraft.race-car v1 spec: fills unset body/wheel/manifest slots
+    # from its package directory; livery and health pick the body stage.
+    [string]$TruckCar = '',
+    [string]$TruckLivery = '',
+    [string]$TruckHealth = '',
+    # Optional local world environment for -Race (native --model world=... plus
+    # host-side manifest/placement). Paths travel through ORG_GRADLE_PROJECT_raceWorld*.
+    [string]$WorldModel = '',
+    [string]$WorldManifest = '',
+    [string]$WorldPosition = '',
+    [string]$WorldYaw = '',
+    [string]$WorldScale = '',
     [int]$Port = 4747,
     [ValidateSet('auto', 'dx12', 'vulkan', 'gl')]
     [string]$Backend = 'auto',
@@ -133,6 +156,119 @@ else {
     ':render-bridge:classes'
 }
 $hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } elseif ($Template) { 'Template demo' } elseif ($Fps) { 'FPS demo' } else { 'Render bridge' }
+
+# Native `--model <id>=<path>` specs for the optional imported truck models.
+$raceModelSpecs = @()
+$raceCarSpecPath = ''
+if ($Race) {
+    # `-TruckCar <race-car.json>` resolves unset body/wheel/manifest slots from
+    # the oncraft.race-car v1 package so the native client receives matching
+    # --model paths. Explicit -TruckBody/-TruckWheel/-TruckManifest still win.
+    if (-not [string]::IsNullOrWhiteSpace($TruckCar)) {
+        $raceCarSpecPath = if ([System.IO.Path]::IsPathRooted($TruckCar)) {
+            $TruckCar
+        }
+        else {
+            Join-Path $root $TruckCar
+        }
+        if (-not (Test-Path -LiteralPath $raceCarSpecPath -PathType Leaf)) {
+            throw "Race car spec not found: $raceCarSpecPath"
+        }
+        $carSpecDir = Split-Path -Parent $raceCarSpecPath
+        $carSpec = Get-Content -LiteralPath $raceCarSpecPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $carVisual = $carSpec.visual
+        $liveryId = if (-not [string]::IsNullOrWhiteSpace($TruckLivery)) {
+            $TruckLivery
+        }
+        else {
+            [string]$carVisual.defaultLivery
+        }
+        $livery = @($carVisual.liveries) |
+            Where-Object { $_.id -eq $liveryId } |
+            Select-Object -First 1
+        if ($null -eq $livery) {
+            $known = (@($carVisual.liveries) | ForEach-Object { $_.id }) -join ', '
+            throw "Unknown livery '$liveryId' for race car '$($carSpec.id)'; expected one of $known"
+        }
+        $health = 1.0
+        if (-not [string]::IsNullOrWhiteSpace($TruckHealth)) {
+            $parsedHealth = 0.0
+            $parsedOk = [double]::TryParse(
+                $TruckHealth.Trim(),
+                [System.Globalization.NumberStyles]::Float,
+                [System.Globalization.CultureInfo]::InvariantCulture,
+                [ref]$parsedHealth)
+            if (-not $parsedOk -or [double]::IsNaN($parsedHealth) -or
+                [double]::IsInfinity($parsedHealth) -or
+                $parsedHealth -lt 0.0 -or $parsedHealth -gt 1.0) {
+                throw "-TruckHealth must be a finite number in 0..1, got '$TruckHealth'"
+            }
+            $health = $parsedHealth
+        }
+        $stage = @($carSpec.damage.stages) |
+            Where-Object { $health -ge [double]$_.healthRatioMin } |
+            Sort-Object { [double]$_.healthRatioMin } -Descending |
+            Select-Object -First 1
+        $modelField = if ($null -ne $stage) { [string]$stage.modelField } else { 'bodyModel' }
+        $bodyFile = if ($modelField -eq 'bodyModelDamaged') {
+            [string]$livery.bodyModelDamaged
+        }
+        else {
+            [string]$livery.bodyModel
+        }
+        if ([string]::IsNullOrWhiteSpace($TruckBody)) {
+            $TruckBody = Join-Path $carSpecDir $bodyFile
+        }
+        if ([string]::IsNullOrWhiteSpace($TruckWheel)) {
+            $TruckWheel = Join-Path $carSpecDir ([string]$carVisual.wheelModel)
+        }
+        if ([string]::IsNullOrWhiteSpace($TruckManifest)) {
+            $TruckManifest = Join-Path $carSpecDir ([string]$carVisual.manifest)
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($TruckBody)) { $raceModelSpecs += "truck_body=$TruckBody" }
+    if (-not [string]::IsNullOrWhiteSpace($TruckWheel)) { $raceModelSpecs += "truck_wheel=$TruckWheel" }
+    if (-not [string]::IsNullOrWhiteSpace($TruckWheelFront)) { $raceModelSpecs += "truck_wheel_front=$TruckWheelFront" }
+    if (-not [string]::IsNullOrWhiteSpace($TruckWheelRear)) { $raceModelSpecs += "truck_wheel_rear=$TruckWheelRear" }
+    if (-not [string]::IsNullOrWhiteSpace($TruckWheelFrontRight)) { $raceModelSpecs += "truck_wheel_front_right=$TruckWheelFrontRight" }
+    if (-not [string]::IsNullOrWhiteSpace($TruckWheelRearRight)) { $raceModelSpecs += "truck_wheel_rear_right=$TruckWheelRearRight" }
+    if (-not [string]::IsNullOrWhiteSpace($WorldManifest)) {
+        if (-not [System.IO.Path]::IsPathRooted($WorldManifest)) {
+            $WorldManifest = Join-Path $root $WorldManifest
+        }
+        if (-not (Test-Path -LiteralPath $WorldManifest -PathType Leaf)) {
+            throw "World manifest not found: $WorldManifest"
+        }
+        if ([string]::IsNullOrWhiteSpace($WorldModel)) {
+            $worldManifestData = $null
+            try {
+                $worldManifestData = Get-Content -LiteralPath $WorldManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            }
+            catch {
+                throw "Invalid world manifest JSON '$WorldManifest': $($_.Exception.Message)"
+            }
+            $worldFile = [string]$worldManifestData.file
+            if ([string]::IsNullOrWhiteSpace($worldFile)) {
+                throw "World manifest '$WorldManifest' is missing a non-empty 'file' field."
+            }
+            $worldManifestDir = Split-Path -Parent $WorldManifest
+            $worldFileName = [System.IO.Path]::GetFileName($worldFile)
+            $worldStem = [System.IO.Path]::GetFileNameWithoutExtension($worldFileName)
+            $worldCooked = Join-Path $worldManifestDir ($worldStem + '.ocpk')
+            $worldRaw = Join-Path $worldManifestDir $worldFile
+            if (Test-Path -LiteralPath $worldCooked -PathType Leaf) {
+                $WorldModel = $worldCooked
+            }
+            elseif (Test-Path -LiteralPath $worldRaw -PathType Leaf) {
+                $WorldModel = $worldRaw
+            }
+            else {
+                throw "World model for manifest '$WorldManifest' not found: expected '$worldCooked' or '$worldRaw'"
+            }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($WorldModel)) { $raceModelSpecs += "world=$WorldModel" }
+}
 
 $bridge = $null
 $client = $null
@@ -418,6 +554,20 @@ function Ensure-NativeClient {
     }
 }
 
+function Join-ProcessArguments {
+    param([string[]]$Arguments)
+
+    $quoted = foreach ($argument in $Arguments) {
+        if ($argument -match '[\s"]') {
+            '"' + ($argument -replace '"', '\"') + '"'
+        }
+        else {
+            $argument
+        }
+    }
+    return ($quoted -join ' ')
+}
+
 function New-ClientArguments {
     param([switch]$Headless)
 
@@ -437,6 +587,9 @@ function New-ClientArguments {
     }
     if ($Race) {
         $clientArgs += '--race'
+        foreach ($modelSpec in $raceModelSpecs) {
+            $clientArgs += @('--model', $modelSpec)
+        }
     }
     if ($NetRender -and -not $Headless) {
         # The network demo is playable: the normal window owns the vehicle input keys and
@@ -562,6 +715,27 @@ try {
         if ($Skinned) {
             $bridgeExtra = "$bridgeExtra -Doncraft.race.skinned=true"
         }
+        if ($Race) {
+            # Paths reach :race-demo:run as Gradle properties (ORG_GRADLE_PROJECT_*),
+            # which build.gradle.kts forwards as oncraft.race.model.* system properties.
+            # Synchronize all slots so a stale variable from the parent shell is never
+            # forwarded when this invocation omits that model/manifest.
+            if (-not [string]::IsNullOrWhiteSpace($TruckBody)) { $env:ORG_GRADLE_PROJECT_raceModelBody = $TruckBody } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelBody -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($TruckWheel)) { $env:ORG_GRADLE_PROJECT_raceModelWheel = $TruckWheel } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelWheel -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($TruckWheelFront)) { $env:ORG_GRADLE_PROJECT_raceModelWheelFront = $TruckWheelFront } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelWheelFront -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($TruckWheelRear)) { $env:ORG_GRADLE_PROJECT_raceModelWheelRear = $TruckWheelRear } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelWheelRear -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($TruckWheelFrontRight)) { $env:ORG_GRADLE_PROJECT_raceModelWheelFrontRight = $TruckWheelFrontRight } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelWheelFrontRight -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($TruckWheelRearRight)) { $env:ORG_GRADLE_PROJECT_raceModelWheelRearRight = $TruckWheelRearRight } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelWheelRearRight -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($TruckManifest)) { $env:ORG_GRADLE_PROJECT_raceModelManifest = $TruckManifest } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelManifest -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($raceCarSpecPath)) { $env:ORG_GRADLE_PROJECT_raceModelCar = $raceCarSpecPath } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelCar -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($TruckLivery)) { $env:ORG_GRADLE_PROJECT_raceModelLivery = $TruckLivery } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelLivery -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($TruckHealth)) { $env:ORG_GRADLE_PROJECT_raceModelHealth = $TruckHealth } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceModelHealth -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($WorldModel)) { $env:ORG_GRADLE_PROJECT_raceWorldModel = $WorldModel } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldModel -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($WorldManifest)) { $env:ORG_GRADLE_PROJECT_raceWorldManifest = $WorldManifest } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldManifest -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($WorldPosition)) { $env:ORG_GRADLE_PROJECT_raceWorldPosition = $WorldPosition } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldPosition -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($WorldYaw)) { $env:ORG_GRADLE_PROJECT_raceWorldYaw = $WorldYaw } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldYaw -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($WorldScale)) { $env:ORG_GRADLE_PROJECT_raceWorldScale = $WorldScale } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldScale -ErrorAction SilentlyContinue }
+        }
         if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template -and -not $Fps) {
             $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
         }
@@ -593,7 +767,7 @@ try {
         Write-Host "Smoke test: $exe $($smokeArgs -join ' ')"
         $smoke = Start-Process `
             -FilePath $exe `
-            -ArgumentList $smokeArgs `
+            -ArgumentList (Join-ProcessArguments $smokeArgs) `
             -WorkingDirectory $root `
             -WindowStyle Hidden `
             -RedirectStandardOutput $smokeOut `
@@ -646,6 +820,9 @@ try {
             if ($Skinned -and $smokeText -notmatch '(?m)^(state|final):.*\bskinnedEntities=[1-9]\d*') {
                 throw "SMOKE FAIL: the race snapshot has no skinned entities. See $smokeOut"
             }
+            if ($raceModelSpecs.Count -gt 0 -and $smokeText -notmatch '(?m)^(state|final):.*\bmodelInstances=[1-9]\d*') {
+                throw "SMOKE FAIL: the race snapshot has no model instances despite configured truck models. See $smokeOut"
+            }
             Write-Host "SMOKE PASS: race snapshot for system=race-demo with entities received. Logs: $logDir"
         }
         elseif ($Destruction) {
@@ -694,7 +871,7 @@ try {
         Write-Host "Starting the native window: $exe $($clientArgs -join ' ')"
         $client = Start-Process `
             -FilePath $exe `
-            -ArgumentList $clientArgs `
+            -ArgumentList (Join-ProcessArguments $clientArgs) `
             -WorkingDirectory $root `
             -WindowStyle Hidden `
             -RedirectStandardOutput (Join-Path $logDir 'client.out.log') `

@@ -633,6 +633,51 @@ pub struct RenderItemReward {
     pub count: i32,
 }
 
+/// Race phase of the optional [`RenderRaceHud`] channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderRacePhase {
+    #[default]
+    Countdown,
+    Racing,
+    Finished,
+}
+
+/// Optional race HUD payload: speed, lap, position, checkpoint and lap times.
+///
+/// Additive schema-v1 JSON field of [`RenderSnapshot`]: absent decodes as
+/// `None` and `None` serializes without the key. Times are simulation ticks at
+/// 60 Hz; `None` means the lap has not been completed yet. Binary schema v2
+/// does not carry this channel yet.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderRaceHud {
+    /// Player speed in metres per second.
+    #[serde(default)]
+    pub speed: f64,
+    #[serde(default)]
+    pub next_checkpoint_id: Option<String>,
+    #[serde(default)]
+    pub laps_completed: i32,
+    #[serde(default)]
+    pub lap_count: i32,
+    #[serde(default)]
+    pub phase: RenderRacePhase,
+    #[serde(default)]
+    pub countdown_remaining_ticks: i64,
+    #[serde(default)]
+    pub last_lap_ticks: Option<i64>,
+    #[serde(default)]
+    pub best_lap_ticks: Option<i64>,
+    #[serde(default)]
+    pub player_finished: bool,
+    /// One-based position of the player in the classification.
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub total_cars: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderSnapshot {
@@ -686,6 +731,11 @@ pub struct RenderSnapshot {
     /// `RenderModelInstance`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_instances: Vec<RenderModelInstance>,
+    /// Optional race HUD. Additive schema-v1 field: absent decodes as `None`
+    /// and `None` serializes without the key. Binary schema v2 does not know
+    /// this channel yet, so a v2 round-trip drops it; JSON Lines keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub race_hud: Option<RenderRaceHud>,
 }
 
 fn default_schema_version() -> u32 {

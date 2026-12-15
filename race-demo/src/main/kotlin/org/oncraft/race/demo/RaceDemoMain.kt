@@ -8,6 +8,7 @@ import java.util.concurrent.locks.LockSupport
 import kotlin.system.exitProcess
 import org.oncraft.forza.telemetry.ForzaPresetJson
 import org.oncraft.forza.telemetry.JoltPresetMapper
+import org.oncraft.physics.jolt.JoltVehicleConfig
 import org.oncraft.race.rules.RaceEvent
 import org.oncraft.race.rules.RaceTicks
 
@@ -24,12 +25,25 @@ private const val LOG_EVERY_TICKS = 300L
  * simulation through the shutdown hook; closing the native window stops this process through the
  * launcher.
  */
-fun main() {
+fun main(args: Array<String>) {
+    val modelConfig = try {
+        RaceModelConfigParser.parse(args.toList())
+    } catch (error: RaceModelConfigException) {
+        System.err.println("race-demo: ${error.message}")
+        exitProcess(2)
+    }
     val port = configuredPort()
     val presetPath = configuredPresetPath()
     val botCount = configuredBotCount()
     val simulation = if (presetPath == null) {
-        RaceDemoSimulation(botCount = botCount)
+        // An `oncraft.race-car` spec supplies the vehicle physics when no
+        // telemetry preset overrides it; without both, defaults are unchanged.
+        val vehicleConfig = modelConfig.car?.toJoltVehicleConfig() ?: JoltVehicleConfig()
+        RaceDemoSimulation(
+            vehicleConfig = vehicleConfig,
+            botCount = botCount,
+            modelConfig = modelConfig,
+        )
     } else {
         try {
             val preset = ForzaPresetJson.read(presetPath)
@@ -39,7 +53,11 @@ fun main() {
                     "${preset.massAndDrag.mass.unit} power=${preset.engine.maxPower.value} " +
                     "${preset.engine.maxPower.unit} gears=${preset.drivetrain.gearRatios.size}",
             )
-            RaceDemoSimulation(vehicleConfig = vehicle, botCount = botCount)
+            RaceDemoSimulation(
+                vehicleConfig = vehicle,
+                botCount = botCount,
+                modelConfig = modelConfig,
+            )
         } catch (error: Exception) {
             System.err.println("race-demo: cannot load preset '$presetPath': ${error.message}")
             exitProcess(2)
@@ -67,6 +85,56 @@ fun main() {
             "physics=${TICKS_PER_SECOND}Hz snapshots=${TICKS_PER_SECOND / RaceDemoSimulation.PUBLISH_EVERY_TICKS}Hz " +
             "laps=${simulation.rulesConfig.lapCount} bots=${simulation.botIds.size}",
     )
+    if (!modelConfig.isEmpty) {
+        val registrations = modelConfig.registrations()
+        if (registrations.isNotEmpty()) {
+            println(
+                "race-demo: models " + registrations.joinToString(" ") { registration ->
+                    "${registration.id}=${registration.path}"
+                },
+            )
+            println(
+                "race-demo: native model args " +
+                    modelConfig.nativeModelArguments().joinToString(" "),
+            )
+        }
+        modelConfig.manifest?.let { manifest ->
+            println(
+                "race-demo: manifest=${manifest.sourcePath ?: "<memory>"} " +
+                    "manifestWheels=${manifest.wheels.size} " +
+                    "manifestWheelModels=${manifest.wheelModels.size}",
+            )
+        }
+        modelConfig.car?.let { car ->
+            val stage = car.damageStageFor(modelConfig.healthRatio)
+            println(
+                "race-demo: car=${car.id} livery=${modelConfig.liveryId ?: car.defaultLivery} " +
+                    "health=${"%.2f".format(java.util.Locale.ROOT, modelConfig.healthRatio)} " +
+                    "stage=${stage.id}",
+            )
+        }
+        modelConfig.world.takeUnless { it.isEmpty }?.let { world ->
+            world.manifest?.let { manifest ->
+                val bounds = manifest.bounds?.let { box ->
+                    "[${box.min.x},${box.min.y},${box.min.z}].." +
+                        "[${box.max.x},${box.max.y},${box.max.z}]"
+                }
+                println(
+                    "race-demo: worldManifest=${manifest.sourcePath ?: "<memory>"} " +
+                        "file=${manifest.file} name=${manifest.name ?: "?"} " +
+                        "origin=${manifest.origin} bounds=${bounds ?: "?"} " +
+                        "draws=${manifest.draws ?: "?"} triangles=${manifest.triangles ?: "?"}",
+                )
+            }
+            world.model?.let { path ->
+                println(
+                    "race-demo: world model=$path " +
+                        "position=${world.position.x},${world.position.y},${world.position.z} " +
+                        "yawDegrees=${world.yawDegrees} scale=${world.scale}",
+                )
+            }
+        }
+    }
     println("race-demo: controls W/S throttle, A/D steer, Space handbrake, R reset")
 
     val running = AtomicBoolean(true)

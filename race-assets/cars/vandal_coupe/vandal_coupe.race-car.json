@@ -1,0 +1,312 @@
+{
+  "schema": "oncraft.race-car",
+  "version": 1,
+  "id": "vandal_coupe",
+  "name": "Vandal Coupe",
+  "class": "muscle",
+  "description": "Two-door fastback muscle coupe built for street derbies.",
+  "license": "Original procedural asset generated with Baku (tools/baku/vandal_coupe) (CC0-1.0)",
+  "physics": {
+    "massKg": 1120,
+    "chassisHalfExtents": [
+      0.86,
+      0.36,
+      2.02
+    ],
+    "wheelbaseM": 2.7,
+    "trackWidthM": 1.62,
+    "wheelRadiusM": 0.335,
+    "wheelWidthM": 0.27,
+    "driveMode": "REAR_WHEEL_DRIVE",
+    "engineMaxTorqueNm": 560,
+    "engineMaxRpm": 6200,
+    "engineMinRpm": 1100,
+    "gearRatios": [
+      2.9,
+      1.85,
+      1.32,
+      1,
+      0.78
+    ],
+    "differentialRatio": 3.55
+  },
+  "visual": {
+    "modelFrame": {
+      "forward": "-Z",
+      "up": "+Y",
+      "right": "+X",
+      "units": "m"
+    },
+    "manifest": "truck_manifest.json",
+    "wheelModel": "wheel.glb",
+    "defaultLivery": "sunset_rebel",
+    "liveries": [
+      {
+        "id": "sunset_rebel",
+        "name": "Sunset Rebel",
+        "primaryColor": "#D8461C",
+        "secondaryColor": "#F3ECD8",
+        "bodyModel": "body_sunset_rebel.glb",
+        "bodyModelDamaged": "body_sunset_rebel_damaged.glb"
+      },
+      {
+        "id": "midnight_viper",
+        "name": "Midnight Viper",
+        "primaryColor": "#1C2C4F",
+        "secondaryColor": "#E2B23C",
+        "bodyModel": "body_midnight_viper.glb",
+        "bodyModelDamaged": "body_midnight_viper_damaged.glb"
+      },
+      {
+        "id": "toxic_fury",
+        "name": "Toxic Fury",
+        "primaryColor": "#93B21E",
+        "secondaryColor": "#1B1C20",
+        "bodyModel": "body_toxic_fury.glb",
+        "bodyModelDamaged": "body_toxic_fury_damaged.glb"
+      },
+      {
+        "id": "crimson_widow",
+        "name": "Crimson Widow",
+        "primaryColor": "#8E1630",
+        "secondaryColor": "#D5D8DC",
+        "bodyModel": "body_crimson_widow.glb",
+        "bodyModelDamaged": "body_crimson_widow_damaged.glb"
+      }
+    ],
+    "parts": [
+      {
+        "id": "body_shell",
+        "node": "body_shell",
+        "massKg": 1120,
+        "kind": "structural",
+        "detachable": false
+      },
+      {
+        "id": "underbody",
+        "node": "underbody",
+        "massKg": 150,
+        "kind": "structural",
+        "detachable": false
+      },
+      {
+        "id": "engine",
+        "node": "engine",
+        "massKg": 230,
+        "kind": "engine",
+        "detachable": true
+      },
+      {
+        "id": "rocker_l",
+        "node": "rocker_l",
+        "massKg": 18,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "rocker_r",
+        "node": "rocker_r",
+        "massKg": 18,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "hood",
+        "node": "hood",
+        "massKg": 95,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "trunk",
+        "node": "trunk",
+        "massKg": 80,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "roof",
+        "node": "roof",
+        "massKg": 70,
+        "kind": "panel",
+        "detachable": false
+      },
+      {
+        "id": "door_fl",
+        "node": "door_fl",
+        "massKg": 95,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "door_fr",
+        "node": "door_fr",
+        "massKg": 95,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "fender_fl",
+        "node": "fender_fl",
+        "massKg": 55,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "fender_fr",
+        "node": "fender_fr",
+        "massKg": 55,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "fender_rl",
+        "node": "fender_rl",
+        "massKg": 55,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "fender_rr",
+        "node": "fender_rr",
+        "massKg": 55,
+        "kind": "panel",
+        "detachable": true
+      },
+      {
+        "id": "bumper_front",
+        "node": "bumper_front",
+        "massKg": 90,
+        "kind": "bumper",
+        "detachable": true
+      },
+      {
+        "id": "bumper_rear",
+        "node": "bumper_rear",
+        "massKg": 85,
+        "kind": "bumper",
+        "detachable": true
+      },
+      {
+        "id": "glass_windshield",
+        "node": "glass_windshield",
+        "massKg": 32,
+        "kind": "glass",
+        "detachable": true
+      },
+      {
+        "id": "glass_rear",
+        "node": "glass_rear",
+        "massKg": 32,
+        "kind": "glass",
+        "detachable": true
+      },
+      {
+        "id": "glass_side_l",
+        "node": "glass_side_l",
+        "massKg": 18,
+        "kind": "glass",
+        "detachable": true
+      },
+      {
+        "id": "glass_side_r",
+        "node": "glass_side_r",
+        "massKg": 18,
+        "kind": "glass",
+        "detachable": true
+      },
+      {
+        "id": "cabin_frame",
+        "node": "cabin_frame",
+        "massKg": 140,
+        "kind": "structural",
+        "detachable": false
+      },
+      {
+        "id": "interior",
+        "node": "interior",
+        "massKg": 85,
+        "kind": "cosmetic",
+        "detachable": false
+      },
+      {
+        "id": "grille",
+        "node": "grille",
+        "massKg": 22,
+        "kind": "cosmetic",
+        "detachable": false
+      },
+      {
+        "id": "headlight_l",
+        "node": "headlight_l",
+        "massKg": 16,
+        "kind": "light",
+        "detachable": false
+      },
+      {
+        "id": "headlight_r",
+        "node": "headlight_r",
+        "massKg": 16,
+        "kind": "light",
+        "detachable": false
+      },
+      {
+        "id": "taillight_l",
+        "node": "taillight_l",
+        "massKg": 12,
+        "kind": "light",
+        "detachable": false
+      },
+      {
+        "id": "taillight_r",
+        "node": "taillight_r",
+        "massKg": 12,
+        "kind": "light",
+        "detachable": false
+      },
+      {
+        "id": "exhaust",
+        "node": "exhaust",
+        "massKg": 32,
+        "kind": "cosmetic",
+        "detachable": false
+      },
+      {
+        "id": "mirror_l",
+        "node": "mirror_l",
+        "massKg": 8,
+        "kind": "cosmetic",
+        "detachable": true
+      },
+      {
+        "id": "mirror_r",
+        "node": "mirror_r",
+        "massKg": 8,
+        "kind": "cosmetic",
+        "detachable": true
+      },
+      {
+        "id": "spoiler",
+        "node": "spoiler",
+        "massKg": 24,
+        "kind": "cosmetic",
+        "detachable": false
+      }
+    ]
+  },
+  "damage": {
+    "stages": [
+      {
+        "id": "clean",
+        "healthRatioMin": 0.5,
+        "modelField": "bodyModel"
+      },
+      {
+        "id": "damaged",
+        "healthRatioMin": 0,
+        "modelField": "bodyModelDamaged"
+      }
+    ],
+    "defaultImpactThresholdJ": 180
+  }
+}
