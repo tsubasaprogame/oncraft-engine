@@ -13,6 +13,12 @@
       4. copy LICENSE, NOTICE, docs/THIRD-PARTY.md, docs/ASSET-LICENSES.md
       5. write run.bat and README.md (from packaging/README.template.md)
 
+    Optional bundled runtime (additive, off by default):
+      -RuntimeImage <dir> copies a prebuilt jlink image to runtime\ and its
+      GPLv2+CE notice summary to licenses\OPENJDK-RUNTIME-NOTICE.txt.
+      -BundleRuntime uses packaging\build\runtime-image (build it first with
+      gradlew.bat :race-demo:installDist :packaging:buildRuntimeImage).
+
     Any expected path that is missing fails fast with "missing: <path>".
     -DryRun prints every planned action and changes nothing.
 #>
@@ -21,6 +27,8 @@ param(
     [string]$OutDir = 'dist',
     [switch]$SkipBuild,
     [string]$Profile = 'release',
+    [string]$RuntimeImage = '',
+    [switch]$BundleRuntime,
     [switch]$DryRun
 )
 
@@ -41,6 +49,16 @@ if (-not [System.IO.Path]::IsPathRooted($OutDir)) {
     $OutDir = Join-Path $repoRoot $OutDir
 }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
+
+if ($BundleRuntime -and -not $RuntimeImage) {
+    $RuntimeImage = Join-Path $repoRoot 'packaging\build\runtime-image'
+}
+if ($RuntimeImage -and -not [System.IO.Path]::IsPathRooted($RuntimeImage)) {
+    $RuntimeImage = Join-Path $repoRoot $RuntimeImage
+}
+if ($RuntimeImage) {
+    $RuntimeImage = [System.IO.Path]::GetFullPath($RuntimeImage)
+}
 
 function Write-Step { param([string]$Message) Write-Host "== $Message" }
 function Write-Missing { param([string]$Path) Write-Host "missing: $Path" -ForegroundColor Red; exit 1 }
@@ -199,6 +217,24 @@ else {
     Set-Content -Path (Join-Path $OutDir 'README.md') -Value $readme -Encoding UTF8
     Write-Host "  wrote: $runBatPath"
     Write-Host ("  wrote: {0}" -f (Join-Path $OutDir 'README.md'))
+}
+if ($RuntimeImage) {
+    Write-Host ''
+    Write-Step 'Optional: bundle Java runtime'
+    $runtimeNotice = Join-Path $repoRoot 'packaging\src\main\resources\org\oncraft\packaging\OPENJDK-RUNTIME-NOTICE.txt'
+    if ($DryRun -and -not (Test-Path $RuntimeImage)) {
+        Write-Host "  runtime image: $RuntimeImage (not built yet; run gradlew.bat :race-demo:installDist :packaging:buildRuntimeImage)"
+        Write-Host ("  copy: {0} -> {1}" -f $RuntimeImage, (Join-Path $OutDir 'runtime'))
+        Write-Host ("  copy: {0} -> {1}" -f $runtimeNotice, (Join-Path $OutDir 'licenses\OPENJDK-RUNTIME-NOTICE.txt'))
+    }
+    else {
+        Assert-Source $RuntimeImage
+        Assert-Source (Join-Path $RuntimeImage 'bin\java.exe')
+        Assert-Source (Join-Path $RuntimeImage 'legal\java.base\LICENSE')
+        Copy-Asset $RuntimeImage (Join-Path $OutDir 'runtime')
+        Assert-Source $runtimeNotice
+        Copy-Asset $runtimeNotice (Join-Path $OutDir 'licenses\OPENJDK-RUNTIME-NOTICE.txt')
+    }
 }
 Write-Host ''
 Write-Host $(if ($DryRun) { 'Dry run complete: no files were changed.' } else { "Distribution ready in: $OutDir" })

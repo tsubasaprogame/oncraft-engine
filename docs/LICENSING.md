@@ -23,7 +23,11 @@ and any artifact we publish. Asset provenance is covered separately in
    permissive-only: WAV/OGG plus the native minimp3/claxon decoders. LGPL-2.1
    JLayer/jFLAC live only in the optional, non-default `:audio-codecs-lgpl`
    module, which must be omitted from public exports (see
-   [AUDIO-CODECS.md](AUDIO-CODECS.md) and THIRD-PARTY.md).
+   [AUDIO-CODECS.md](AUDIO-CODECS.md) and THIRD-PARTY.md). The only GPL-licensed
+   payload permitted in a public artifact is the unmodified OpenJDK runtime
+   image bundled as `runtime/` in the portable race-demo package; this is a
+   scoped exception with its own notices and is not a library dependency (see
+   below).
 3. **MPL-2.0 only case by case.** It is never added to the global allow-list.
    A new MPL crate needs an entry in `[licenses.exceptions]` and a written
    justification. The files must remain unmodified or their modifications must
@@ -74,6 +78,38 @@ part of the default runtime classpath.
   LGPL entries in `config/allowed-licenses.json` exist only for opt-in private
   builds. Verify the default runtime with
   `:audio-openal:verifyPermissiveRuntimeClasspath`.
+
+## Bundled OpenJDK runtime (portable race-demo package only)
+
+The portable Windows race-demo zip (`:packaging:distZip`) contains a reduced
+Java runtime image generated at build time with `jlink` and stored in
+`runtime/`. The image is an unmodified OpenJDK build from the host JDK
+(typically Eclipse Temurin) and is licensed under the **GNU General Public
+License, version 2, with the Classpath Exception** (SPDX:
+`GPL-2.0-only WITH Classpath-exception-2.0`). It is a separate program, not
+part of the Apache-2.0 OnCraft source code, and must not be described as
+Apache-2.0.
+
+- This is a **scoped exception** for the bundled `runtime/` directory only.
+  `config/allowed-licenses.json` contains one synthetic scoped entry for it
+  (`org.oncraft.packaging:bundled-openjdk-runtime`); the global allow-list
+  remains permissive-only. No GPL/LGPL library may be added to OnCraft code or
+  Gradle module dependencies through this exception.
+- The archive keeps the upstream license and notice texts: `runtime/NOTICE`
+  (copied from the JDK root, Eclipse Temurin NOTICE), the per-module
+  `runtime/legal/<module>/LICENSE`, `ASSEMBLY_EXCEPTION` and
+  `ADDITIONAL_LICENSE_INFO` files produced by `jlink`, and a human-readable
+  summary at `licenses/OPENJDK-RUNTIME-NOTICE.txt` (source:
+  `packaging/src/main/resources/org/oncraft/packaging/OPENJDK-RUNTIME-NOTICE.txt`).
+- `runtime/release` records the exact `JAVA_VERSION` and included modules.
+  Corresponding source for the OpenJDK/Temurin release is available from
+  `https://github.com/adoptium/temurin-build` and `https://openjdk.org/`.
+  Redistributors must keep the notices with the image and preserve source
+  availability as required by GPLv2+CE.
+- If the package is redistributed without `runtime/`, the launcher falls back
+  to a host JDK 17+; that fallback does not bundle or distribute OpenJDK.
+- The jlink image is generated, not checked in. Do not add a JDK or OpenJDK
+  JAR to Gradle dependencies to implement this packaging step.
 
 ## Permissive native audio codecs
 

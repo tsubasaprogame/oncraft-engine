@@ -19,6 +19,11 @@ object PortableLayout {
     const val NATIVE_EXE = "oncraft-native.exe"
     const val PRESET = "config/forza-superbee.preset.json"
     const val APP_DIR = "app"
+    const val RUNTIME_DIR = "runtime"
+    const val RUNTIME_JAVA = "runtime/bin/java.exe"
+    const val RUNTIME_LICENSE = "runtime/legal/java.base/LICENSE"
+    const val RUNTIME_NOTICE = "runtime/NOTICE"
+    const val RUNTIME_NOTICE_SUMMARY = "licenses/OPENJDK-RUNTIME-NOTICE.txt"
 
     /**
      * Fixed DOS timestamp for every entry (the earliest value the ZIP format can represent).

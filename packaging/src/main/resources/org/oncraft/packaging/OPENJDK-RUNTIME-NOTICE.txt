@@ -1,0 +1,28 @@
+Bundled OpenJDK runtime (runtime\)
+==================================
+
+The portable OnCraft race-demo package bundles a reduced Java runtime image
+generated with jlink from the host JDK (Eclipse Temurin / OpenJDK). The
+runtime image is a separate, unmodified program: it is NOT part of the
+Apache-2.0 OnCraft source code and is NOT covered by the OnCraft LICENSE.
+
+License: GNU General Public License, version 2, with the Classpath Exception.
+SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+
+This is the single scoped exception to the permissive-dependency policy in
+docs/LICENSING.md. It applies only to the bundled runtime\ directory of the
+portable package. No GPL/LGPL library is added to OnCraft code or Gradle
+module dependencies.
+
+License and notice copies shipped in this archive:
+  runtime\NOTICE                              Eclipse Temurin NOTICE
+  runtime\legal\java.base\LICENSE             GNU GPL version 2 text
+  runtime\legal\java.base\ASSEMBLY_EXCEPTION  OpenJDK Assembly Exception
+  runtime\legal\java.base\ADDITIONAL_LICENSE_INFO
+  runtime\legal\<module>\...                  per-module notices for included modules
+
+Corresponding source: the OpenJDK and Eclipse Temurin build sources for the
+release recorded in runtime\release (JAVA_VERSION) are available from
+https://github.com/adoptium/temurin-build and https://openjdk.org/.
+Redistributing the runtime image requires keeping these notices and license
+texts with it; see docs/LICENSING.md and docs/THIRD-PARTY.md in the project.

@@ -567,8 +567,10 @@ contains one top-level directory:
 play-forza.bat                       launcher (uses the bundled preset)
 scripts\Start-OnCraftPortable.ps1    portable launcher implementation
 app\bin\, app\lib\                   :race-demo installDist output and jars
+runtime\                             bundled minimal OpenJDK jlink image
 oncraft-native.exe                   release cargo build of oncraft-native
 config\forza-superbee.preset.json    Forza telemetry preset
+licenses\OPENJDK-RUNTIME-NOTICE.txt  bundled runtime GPLv2+CE notice summary
 README.txt                           requirements, controls, preset notes
 manifest.sha256                      sorted SHA-256 of every packaged file
 ```
@@ -579,24 +581,42 @@ Task graph:
 :packaging:distZip
   -> :race-demo:installDist          (bin scripts + lib jars, including Jolt)
   -> :packaging:cargoBuildNative     (cargo build --release -p oncraft-native)
+  -> :packaging:buildRuntimeImage    (jdeps module scan + jlink runtime image)
   -> :packaging:classes
 ```
+
+`:packaging:buildRuntimeImage` resolves a full JDK 17+ from `JAVA_HOME` (then
+the Gradle JVM's `java.home`), fails clearly if `jlink` or `jdeps` is missing,
+runs `jdeps --print-module-deps` over the installed `:race-demo` jars and
+builds `runtime/` with `jlink --strip-debug --no-header-files --no-man-pages`.
+The image includes the JDK `NOTICE` and the generated `legal/` files.
 
 Extract anywhere and run `play-forza.bat`; the launcher resolves everything
 from `%~dp0`/`$PSScriptRoot` and accepts the same switches as the repository
 launcher (`-SmokeTest`, `-Port`, `-Backend`, `-Adapter`, `-NoVsync`,
-`-NoAudio`, `-Preset`). A JDK 17+ must be installed on the host: the package
-does not bundle a Java runtime. Logs go to `.run\logs\<stamp>-<pid>\` inside
-the extracted directory.
+`-NoAudio`, `-Preset`). It runs `runtime\bin\java.exe` from the package, so no
+system JDK is required; if `runtime\` is removed it falls back to JDK 17+ from
+`JAVA_HOME`, `PATH` or the usual install locations. Logs go to
+`.run\logs\<stamp>-<pid>\` inside the extracted directory.
+
+The bundled runtime is an unmodified OpenJDK/Temurin image under GPLv2 with
+the Classpath Exception; it is not part of the Apache-2.0 OnCraft code. This is
+a scoped licensing exception documented in `docs/LICENSING.md` and
+`docs/THIRD-PARTY.md`; keep `runtime\NOTICE`, `runtime\legal\` and
+`licenses\OPENJDK-RUNTIME-NOTICE.txt` with the package. `dist.ps1` accepts an
+optional `-RuntimeImage <dir>` (or `-BundleRuntime` for
+`packaging\build\runtime-image`) to copy the same image into a native
+distribution.
 
 The archive is deterministic where the JDK zip API allows it: entries are
 written in sorted order with a fixed 1980-01-01 DOS timestamp, a fixed DEFLATE
 level and no extra fields; `manifest.sha256` is generated from the actual bytes.
 The file set and hashes are stable, but the compressed byte stream depends on
-the zlib implementation of the JDK that built the archive, so compare extracted
-contents rather than raw zip bytes across JDKs. The package is Windows x86-64
-only and uses the host JDK; unit tests for the layout, launcher, manifest and
-duplicate rejection run without a GPU via `gradlew.bat :packaging:test`.
+the zlib implementation of the JDK that built the archive and the runtime image
+depends on the host JDK build, so compare extracted contents rather than raw
+zip bytes across JDKs. The package is Windows x86-64 only; unit tests for the
+layout, launcher, runtime tooling, manifest and duplicate rejection run without
+a GPU via `gradlew.bat :packaging:test`.
 
 ## Troubleshooting
 

@@ -17,7 +17,8 @@ object PortableLauncher {
         """
         @echo off
         rem OnCraft race demo - Forza Super Bee telemetry preset.
-        rem Run from the extracted package. Requires JDK 17+ (JAVA_HOME or PATH).
+        rem Run from the extracted package. Uses the bundled runtime\bin\java.exe;
+        rem falls back to JDK 17+ (JAVA_HOME or PATH) only if runtime\ is absent.
         rem
         rem Examples:
         rem   play-forza.bat
@@ -45,11 +46,4 @@ object PortableLauncher {
             ?: error("Packaging resource is missing: $SCRIPT_RESOURCE")
         return stream.use { it.readBytes().toString(StandardCharsets.UTF_8) }
     }
-
-    /** Normalizes to CRLF so the generated scripts are byte-identical on every checkout. */
-    private fun windowsLines(text: String): String =
-        text.replace("\r\n", "\n")
-            .replace('\r', '\n')
-            .trimEnd('\n')
-            .replace("\n", "\r\n") + "\r\n"
 }

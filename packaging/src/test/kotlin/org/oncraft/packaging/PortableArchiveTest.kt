@@ -55,6 +55,31 @@ class PortableArchiveTest {
     }
 
     @Test
+    fun `archive includes bundled runtime and GPL notice with hashes`(@TempDir temp: Path) {
+        val plan = packagePlan(temp)
+        val result = PortableArchive.build(plan.rootName, plan.entries, temp.resolve("dist/game.zip"))
+
+        ZipFile(result.path.toFile()).use { zip ->
+            val root = plan.rootName
+            val notice = zip.getInputStream(zip.getEntry("$root/${PortableLayout.RUNTIME_NOTICE_SUMMARY}"))
+                .use { it.readBytes().toString(StandardCharsets.UTF_8) }
+            assertTrue(notice.contains("GNU General Public License"), notice)
+            assertTrue(notice.contains("Classpath Exception"), notice)
+            val license = zip.getInputStream(zip.getEntry("$root/${PortableLayout.RUNTIME_LICENSE}"))
+                .use { it.readBytes().toString(StandardCharsets.UTF_8) }
+            assertTrue(license.contains("GENERAL PUBLIC LICENSE"), license)
+            assertTrue(zip.getEntry("$root/${PortableLayout.RUNTIME_JAVA}") != null)
+            assertTrue(zip.getEntry("$root/${PortableLayout.RUNTIME_NOTICE}") != null)
+            val manifest = zip.getInputStream(zip.getEntry("$root/${PortableLayout.MANIFEST}"))
+                .use { it.readBytes().toString(StandardCharsets.UTF_8) }
+            val manifestPaths = PortableManifest.parse(manifest).map { it.path }.toSet()
+            assertTrue(PortableLayout.RUNTIME_JAVA in manifestPaths)
+            assertTrue(PortableLayout.RUNTIME_LICENSE in manifestPaths)
+            assertTrue(PortableLayout.RUNTIME_NOTICE_SUMMARY in manifestPaths)
+        }
+    }
+
+    @Test
     fun `same inputs produce identical archive bytes`(@TempDir temp: Path) {
         val plan = packagePlan(temp)
         val first = temp.resolve("dist/first.zip")
@@ -153,6 +178,16 @@ class PortableArchiveTest {
         Files.writeString(install.resolve("lib/kotlin-stdlib.jar"), "kotlin-jar")
         Files.writeString(install.resolve("lib/nested/resource.txt"), "resource")
 
+        val runtime = temp.resolve("runtime-image")
+        Files.createDirectories(runtime.resolve("bin"))
+        Files.createDirectories(runtime.resolve("legal/java.base"))
+        Files.createDirectories(runtime.resolve("lib"))
+        Files.writeString(runtime.resolve("bin/java.exe"), "fake-java")
+        Files.writeString(runtime.resolve("lib/modules"), "fake-modules")
+        Files.writeString(runtime.resolve("release"), "JAVA_VERSION=\"21.0.12.1\"\n")
+        Files.writeString(runtime.resolve("legal/java.base/LICENSE"), "THE GNU GENERAL PUBLIC LICENSE Version 2")
+        Files.writeString(runtime.resolve("NOTICE"), "Notices for Eclipse Temurin")
+
         val nativeExe = temp.resolve("oncraft-native.exe")
         Files.write(nativeExe, ByteArray(4096) { (it % 251).toByte() })
         val preset = temp.resolve("forza-superbee.preset.json")
@@ -163,6 +198,7 @@ class PortableArchiveTest {
             raceDemoInstall = install,
             nativeExe = nativeExe,
             preset = preset,
+            runtimeImage = runtime,
         )
     }
 }

@@ -18,9 +18,11 @@ object PortableReadme {
             Requirements
             ------------
             - Windows 10 or 11 on x86-64.
-            - A JDK 17 or newer. No Java runtime is bundled: set JAVA_HOME or put
-              java.exe on PATH. The launcher also scans the usual JDK install
-              locations under Program Files and %LOCALAPPDATA%\Java.
+            - A self-contained OpenJDK runtime is bundled in runtime\ and used
+              through runtime\bin\java.exe. See licenses\OPENJDK-RUNTIME-NOTICE.txt
+              and runtime\legal\ for the GPLv2 with Classpath Exception notices.
+              If runtime\ is removed, the launcher falls back to a system JDK 17+
+              from JAVA_HOME, PATH or the usual JDK install locations.
             - A GPU driver that exposes DX12, Vulkan or OpenGL through wgpu.
             - The Jolt physics DLL is extracted from the bundled jolt-jni jar on
               first run; no separate install is required.
@@ -78,8 +80,10 @@ object PortableReadme {
                 play-forza.bat                       launcher
                 scripts\Start-OnCraftPortable.ps1    launcher implementation
                 app\bin\, app\lib\                   race-demo distribution and jars
+                runtime\                             bundled OpenJDK runtime image
                 oncraft-native.exe                   Rust/wgpu native client
                 config\forza-superbee.preset.json    vehicle preset
+                licenses\OPENJDK-RUNTIME-NOTICE.txt  bundled runtime license notice
                 manifest.sha256                      hashes of every packaged file
 
             Integrity
@@ -97,17 +101,18 @@ object PortableReadme {
             metadata are reproducible; the compressed byte stream still depends on
             the zlib implementation of the JDK that produced the archive, so
             compare extracted contents rather than raw zip bytes across JDKs.
+            The bundled runtime image is generated from the host JDK; use the same
+            JDK build to reproduce its contents byte for byte.
 
             Limitations
             -----------
             - Windows x86-64 only (Jolt JNI and the native client are not portable).
-            - The package uses a JDK from the host; it is not a bundled runtime.
+            - The bundled runtime is an unmodified OpenJDK image under GPLv2 with
+              Classpath Exception; it is a scoped exception and is not part of the
+              Apache-2.0 OnCraft code. See licenses\OPENJDK-RUNTIME-NOTICE.txt.
             - One local player, loopback transport only; not multiplayer.
             - No save/load, menus, HUD or audio assets are included.
         """.trimIndent()
-        return text.replace("\r\n", "\n")
-            .replace('\r', '\n')
-            .trimEnd('\n')
-            .replace("\n", "\r\n") + "\r\n"
+        return windowsLines(text)
     }
 }
