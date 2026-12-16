@@ -75,13 +75,35 @@ fn run_with(args: Args) -> i32 {
     }
     if let Some(path) = &args.snapshot {
         if !args.models.is_empty() {
-            let models = match oncraft_native::load_named_models(&args.models) {
+            let mut models = match oncraft_native::load_named_models(&args.models) {
                 Ok(models) => models,
                 Err(error) => {
                     eprintln!("{error}");
                     return 2;
                 }
             };
+            if let Some(overrides_path) = args.material_overrides.as_deref() {
+                let overrides = match oncraft_native::load_material_overrides(overrides_path) {
+                    Ok(overrides) => overrides,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return 2;
+                    }
+                };
+                match overrides.apply_many(None, &mut models, &mut []) {
+                    Ok(report) => println!(
+                        "material-overrides: path={} materials={} objects={} draw_materials={}",
+                        overrides_path.display(),
+                        report.materials,
+                        report.objects,
+                        report.draw_materials
+                    ),
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return 2;
+                    }
+                }
+            }
             for model in &models {
                 println!(
                     "model-asset: id={} path={} source={} draws={} meshes={} materials={} textures={} animated_draws={} clips={}",
@@ -291,6 +313,14 @@ fn run_model_scene_headless(
     for warning in &loaded.warnings {
         eprintln!("warning: {warning}");
     }
+    let mut attachments =
+        match oncraft_native::load_bone_attachments(attachments, loaded.animation.as_ref()) {
+            Ok(attachments) => attachments,
+            Err(error) => {
+                eprintln!("{error}");
+                return 2;
+            }
+        };
     if let Some(overrides_path) = overrides_path {
         let overrides = match oncraft_native::load_material_overrides(overrides_path) {
             Ok(overrides) => overrides,
@@ -299,7 +329,7 @@ fn run_model_scene_headless(
                 return 2;
             }
         };
-        match overrides.apply(&mut loaded) {
+        match overrides.apply_many(Some(&mut loaded), &mut [], &mut attachments) {
             Ok(report) => println!(
                 "material-overrides: path={} materials={} objects={} draw_materials={}",
                 overrides_path.display(),
@@ -319,14 +349,6 @@ fn run_model_scene_headless(
             return 2;
         }
     }
-    let attachments =
-        match oncraft_native::load_bone_attachments(attachments, loaded.animation.as_ref()) {
-            Ok(attachments) => attachments,
-            Err(error) => {
-                eprintln!("{error}");
-                return 2;
-            }
-        };
     for attachment in &attachments {
         println!(
             "attachment: bone={} model={} path={} draws={} meshes={}",

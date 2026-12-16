@@ -23,7 +23,7 @@ impl Builder {
         }
     }
 
-    fn push_view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
+    pub fn push_view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
         while !self.bin.len().is_multiple_of(4) {
             self.bin.push(0);
         }
@@ -211,6 +211,124 @@ fn attach_skinned_parts(root: &mut Value, parts: &Value) {
     for key in ["materials", "meshes", "skins", "nodes", "scenes", "scene"] {
         root[key] = parts[key].clone();
     }
+}
+
+/// Encode a deterministic 2x2 RGBA PNG with distinct texels per corner.
+pub fn png_2x2() -> Vec<u8> {
+    let pixels = [
+        255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 128,
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("PNG header");
+        writer.write_image_data(&pixels).expect("PNG image data");
+    }
+    bytes
+}
+
+/// Skinned triangle with a full-PBR material: two embedded PNG textures shared
+/// across the five slots (texture 0 = base colour + emissive, texture 1 =
+/// normal + metallic-roughness + occlusion), `normalTexture.scale`,
+/// `occlusionTexture.strength`, double-sided rendering and the requested alpha
+/// mode.
+fn textured_skinned_glb_with(alpha_mode: &str, alpha_cutoff: Option<f32>) -> Vec<u8> {
+    let mut builder = Builder::new();
+    let geo = skinned_geometry(&mut builder);
+    let png = png_2x2();
+    let albedo_view = builder.push_view(&png, None);
+    let orm_view = builder.push_view(&png, None);
+    let mut material = json!({
+        "name": "skin-pbr",
+        "pbrMetallicRoughness": {
+            "baseColorFactor": [0.8, 0.6, 0.4, 1.0],
+            "baseColorTexture": { "index": 0, "texCoord": 0 },
+            "metallicFactor": 0.1,
+            "roughnessFactor": 0.6,
+            "metallicRoughnessTexture": { "index": 1, "texCoord": 0 }
+        },
+        "normalTexture": { "index": 1, "texCoord": 0, "scale": 0.5 },
+        "occlusionTexture": { "index": 1, "texCoord": 0, "strength": 0.4 },
+        "emissiveFactor": [0.1, 0.2, 0.3],
+        "emissiveTexture": { "index": 0, "texCoord": 0 },
+        "alphaMode": alpha_mode,
+        "doubleSided": true
+    });
+    if let Some(cutoff) = alpha_cutoff {
+        material["alphaCutoff"] = json!(cutoff);
+    }
+
+    let parts = json!({
+        "images": [
+            { "name": "albedo", "bufferView": albedo_view, "mimeType": "image/png" },
+            { "name": "orm", "bufferView": orm_view, "mimeType": "image/png" }
+        ],
+        "samplers": [{
+            "magFilter": 9729,
+            "minFilter": 9987,
+            "wrapS": 33071,
+            "wrapT": 33648
+        }],
+        "textures": [
+            { "name": "albedo-texture", "sampler": 0, "source": 0 },
+            { "name": "orm-texture", "sampler": 0, "source": 1 }
+        ],
+        "materials": [material],
+        "meshes": [{
+            "name": "hero-mesh",
+            "primitives": [{
+                "attributes": {
+                    "POSITION": geo.position,
+                    "NORMAL": geo.normal,
+                    "TEXCOORD_0": geo.uv,
+                    "JOINTS_0": geo.joint,
+                    "WEIGHTS_0": geo.weight
+                },
+                "indices": geo.index,
+                "material": 0,
+                "mode": 4
+            }]
+        }],
+        "skins": [{
+            "name": "rig",
+            "joints": [1, 2],
+            "skeleton": 1,
+            "inverseBindMatrices": geo.inverse_bind
+        }],
+        "nodes": [
+            { "name": "hero", "mesh": 0, "skin": 0, "children": [1] },
+            { "name": "root", "children": [2] },
+            { "name": "hand" }
+        ],
+        "scenes": [{ "nodes": [0] }],
+        "scene": 0
+    });
+    let mut root = json!({
+        "asset": {
+            "version": "2.0",
+            "generator": "oncraft-native-textured-skinned-fixture"
+        },
+        "buffers": [{ "byteLength": builder.bin.len() }],
+        "bufferViews": builder.views,
+        "accessors": builder.accessors
+    });
+    for (key, value) in parts.as_object().expect("parts object") {
+        root[key] = value.clone();
+    }
+    let json = serde_json::to_string(&root).expect("fixture JSON");
+    glb(&json, &builder.bin)
+}
+
+/// Textured alpha-masked skinned triangle (`MASK`, cutoff 0.3).
+pub fn textured_skinned_glb() -> Vec<u8> {
+    textured_skinned_glb_with("MASK", Some(0.3))
+}
+
+/// Textured alpha-blended skinned triangle (`BLEND`).
+pub fn blend_skinned_glb() -> Vec<u8> {
+    textured_skinned_glb_with("BLEND", None)
 }
 
 /// A two-joint skinned triangle with one `wave` clip.

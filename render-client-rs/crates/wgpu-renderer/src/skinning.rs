@@ -27,13 +27,16 @@
 //! * Vertex buffer 1 — [`SkinnedInstance`] (`model`, normal matrix, material,
 //!   palette offset). Each draw uploads one instance.
 //!
-//! The colour path reuses the PBR metallic/roughness material and directional
-//! light conventions. It is depth-tested and supports the sRGB and HDR colour
-//! targets. A frame may opt into the shared PBR/terrain/vegetation CSM: its
-//! draws then cast alpha-tested depth into the existing layers and sample the
-//! same map for direct-sun visibility. With shadows disabled, or when the
-//! renderer has no active shared CSM, the original unshadowed pipeline and
-//! colour arithmetic are used unchanged.
+//! The colour path implements the same core glTF metallic-roughness
+//! material as the static model-scene path: base-colour, normal,
+//! metallic-roughness, occlusion and emissive textures, normal scale,
+//! occlusion strength, double-sided rendering and opaque/mask/blend alpha
+//! modes. It is depth-tested and supports the sRGB and HDR colour targets.
+//! A frame may opt into the shared PBR/terrain/vegetation CSM: its draws then
+//! cast alpha-tested depth into the existing layers and sample the same map
+//! for direct-sun visibility. With shadows disabled, or when the renderer has
+//! no active shared CSM, the original unshadowed pipeline and colour
+//! arithmetic are used unchanged.
 //!
 //! ## Temporal and prepass integration
 //!
@@ -52,11 +55,17 @@
 //! no cached id, or reuses an id with a different mesh/palette length gets
 //! `previous = current`, which yields a zero object velocity.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
+use crate::model_scene::{
+    create_fallback_textures, model_texture_bgl_entries, pack_model_material_lanes,
+    sorted_blend_order, upload_texture, FallbackTexture, GpuModelTexture, ModelAlphaMode,
+    ModelMaterial, ModelTexture, PackedModelMaterial,
+};
 use crate::pbr::{DirectionalLight, Material, MaterialUniform, PbrFrameUniform};
 use crate::renderer::DEPTH_FORMAT;
 use crate::shadow::{CsmFrame, ShadowRenderer};
@@ -370,6 +379,42 @@ impl SkinnedMeshHandle {
     }
 }
 
+/// Optional full glTF PBR material extension for one skinned draw.
+///
+/// The base factors stay on [`SkinnedDraw::material`] so existing callers and
+/// tests keep their source-compatible factor path. When this extension is
+/// present the skinned shaders sample the five texture slots, apply normal and
+/// occlusion strengths, honour `alpha_mode` (including transparent blend draws)
+/// and render both faces of a `double_sided` material.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkinnedPbrMaterial {
+    pub base_color_texture: Option<Arc<ModelTexture>>,
+    pub metallic_roughness_texture: Option<Arc<ModelTexture>>,
+    pub normal_texture: Option<Arc<ModelTexture>>,
+    pub occlusion_texture: Option<Arc<ModelTexture>>,
+    pub emissive_texture: Option<Arc<ModelTexture>>,
+    pub normal_scale: f32,
+    pub occlusion_strength: f32,
+    pub alpha_mode: ModelAlphaMode,
+    pub double_sided: bool,
+}
+
+impl Default for SkinnedPbrMaterial {
+    fn default() -> Self {
+        Self {
+            base_color_texture: None,
+            metallic_roughness_texture: None,
+            normal_texture: None,
+            occlusion_texture: None,
+            emissive_texture: None,
+            normal_scale: 1.0,
+            occlusion_strength: 1.0,
+            alpha_mode: ModelAlphaMode::Opaque,
+            double_sided: false,
+        }
+    }
+}
+
 /// One draw of a skinned mesh. The palette is the complete bone palette for
 /// this draw, in joint-index order.
 ///
@@ -385,6 +430,10 @@ pub struct SkinnedDraw {
     pub model: Mat4,
     pub material: Material,
     pub bone_palette: Vec<Mat4>,
+    /// Optional full-PBR material extension. `None` keeps the legacy factor
+    /// path (no textures, alpha mask when `material.alpha_cutoff > 0`,
+    /// single-sided).
+    pub pbr: Option<SkinnedPbrMaterial>,
 }
 
 impl SkinnedDraw {
@@ -401,8 +450,132 @@ impl SkinnedDraw {
             model,
             material,
             bone_palette,
+            pbr: None,
         }
     }
+
+    /// Attach (or clear) the full-PBR material extension.
+    pub fn with_pbr(mut self, pbr: Option<SkinnedPbrMaterial>) -> Self {
+        self.pbr = pbr;
+        self
+    }
+}
+
+fn srgb_to_linear_channel(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value > 0.04045 {
+        ((value + 0.055) / 1.055).powf(2.4)
+    } else {
+        value / 12.92
+    }
+}
+
+fn srgb_to_linear_rgb(rgb: [f32; 3]) -> [f32; 3] {
+    [
+        srgb_to_linear_channel(rgb[0]),
+        srgb_to_linear_channel(rgb[1]),
+        srgb_to_linear_channel(rgb[2]),
+    ]
+}
+
+/// Pack one skinned draw's legacy factors plus optional PBR extension into the
+/// shared static/skinned material lanes.
+fn packed_draw_material(draw: &SkinnedDraw) -> (PackedModelMaterial, ModelAlphaMode) {
+    let pbr = draw.pbr.as_ref();
+    let base_color = if draw.material.base_color_is_srgb {
+        let linear = srgb_to_linear_rgb([
+            draw.material.base_color[0],
+            draw.material.base_color[1],
+            draw.material.base_color[2],
+        ]);
+        [linear[0], linear[1], linear[2], draw.material.base_color[3]]
+    } else {
+        draw.material.base_color
+    };
+    let alpha_mode = match pbr {
+        Some(pbr) => pbr.alpha_mode,
+        None if draw.material.alpha_cutoff > 0.0 => ModelAlphaMode::Mask,
+        None => ModelAlphaMode::Opaque,
+    };
+    let slot_flag = |slot: Option<&Arc<ModelTexture>>| slot.map(|_| 0);
+    let material = ModelMaterial {
+        base_color,
+        metallic: draw.material.metallic,
+        roughness: draw.material.roughness,
+        emissive: draw.material.emissive,
+        base_color_texture: pbr.and_then(|pbr| slot_flag(pbr.base_color_texture.as_ref())),
+        metallic_roughness_texture: pbr
+            .and_then(|pbr| slot_flag(pbr.metallic_roughness_texture.as_ref())),
+        normal_texture: pbr.and_then(|pbr| slot_flag(pbr.normal_texture.as_ref())),
+        normal_scale: pbr.map_or(1.0, |pbr| pbr.normal_scale),
+        occlusion_texture: pbr.and_then(|pbr| slot_flag(pbr.occlusion_texture.as_ref())),
+        occlusion_strength: pbr.map_or(1.0, |pbr| pbr.occlusion_strength),
+        emissive_texture: pbr.and_then(|pbr| slot_flag(pbr.emissive_texture.as_ref())),
+        alpha_cutoff: draw.material.alpha_cutoff,
+        alpha_mode,
+        double_sided: pbr.is_some_and(|pbr| pbr.double_sided),
+    };
+    (
+        pack_model_material_lanes(&material, [1.0; 4], [0.0; 3]),
+        alpha_mode,
+    )
+}
+
+fn validate_draw_material(draw_index: usize, draw: &SkinnedDraw) -> Result<(), SkinningError> {
+    let material = &draw.material;
+    if !material.base_color.iter().all(|value| value.is_finite())
+        || !material.emissive.iter().all(|value| value.is_finite())
+        || !material.metallic.is_finite()
+        || !material.roughness.is_finite()
+        || !material.alpha_cutoff.is_finite()
+    {
+        return Err(SkinningError::InvalidMaterial {
+            draw: draw_index,
+            reason: "material factors must be finite",
+        });
+    }
+    let Some(pbr) = &draw.pbr else {
+        return Ok(());
+    };
+    if !pbr.normal_scale.is_finite() {
+        return Err(SkinningError::InvalidMaterial {
+            draw: draw_index,
+            reason: "normal scale must be finite",
+        });
+    }
+    if !pbr.occlusion_strength.is_finite() {
+        return Err(SkinningError::InvalidMaterial {
+            draw: draw_index,
+            reason: "occlusion strength must be finite",
+        });
+    }
+    for texture in [
+        &pbr.base_color_texture,
+        &pbr.metallic_roughness_texture,
+        &pbr.normal_texture,
+        &pbr.occlusion_texture,
+        &pbr.emissive_texture,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if texture.width == 0 || texture.height == 0 {
+            return Err(SkinningError::InvalidMaterial {
+                draw: draw_index,
+                reason: "texture dimensions must be non-zero",
+            });
+        }
+        let expected = u64::from(texture.width)
+            .checked_mul(u64::from(texture.height))
+            .and_then(|pixels| pixels.checked_mul(4));
+        if expected != Some(texture.rgba.len() as u64) {
+            return Err(SkinningError::InvalidMaterial {
+                draw: draw_index,
+                reason: "texture RGBA length must equal width * height * 4",
+            });
+        }
+    }
+    Ok(())
 }
 
 /// One frame of skinned content. An empty frame is a no-op, exactly like an
@@ -511,6 +684,7 @@ impl SkinnedFrame {
                     });
                 }
             }
+            validate_draw_material(draw_index, draw)?;
         }
         Ok(())
     }
@@ -1057,6 +1231,7 @@ enum SkinningDepthMode {
     EqualNoWrite,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -1065,6 +1240,7 @@ fn create_pipeline(
     label: &str,
     fragment_entry: &str,
     depth_mode: SkinningDepthMode,
+    alpha_blend: bool,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -1081,13 +1257,17 @@ fn create_pipeline(
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
             strip_index_format: None,
+            // Culling stays disabled so double-sided materials render both
+            // faces; the fragment shader discards back faces of single-sided
+            // materials and flips the shading normal on double-sided backs.
             front_face: wgpu::FrontFace::Ccw,
-            cull_mode: Some(wgpu::Face::Back),
+            cull_mode: None,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: Some(depth_mode == SkinningDepthMode::Write),
+            // Transparent draws must not occlude each other or later geometry.
+            depth_write_enabled: Some(!alpha_blend && depth_mode == SkinningDepthMode::Write),
             depth_compare: Some(match depth_mode {
                 SkinningDepthMode::Write => wgpu::CompareFunction::LessEqual,
                 SkinningDepthMode::EqualNoWrite => wgpu::CompareFunction::Equal,
@@ -1102,7 +1282,7 @@ fn create_pipeline(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: color_format,
-                blend: None,
+                blend: alpha_blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -1135,7 +1315,7 @@ fn create_depth_pipeline(
             topology: wgpu::PrimitiveTopology::TriangleList,
             strip_index_format: None,
             front_face: wgpu::FrontFace::Ccw,
-            cull_mode: Some(wgpu::Face::Back),
+            cull_mode: None,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -1189,7 +1369,10 @@ fn create_shadow_caster_pipeline(
             topology: wgpu::PrimitiveTopology::TriangleList,
             strip_index_format: None,
             front_face: wgpu::FrontFace::Ccw,
-            cull_mode: Some(wgpu::Face::Front),
+            // Both faces are rasterised; the shader discards back faces of
+            // single-sided materials so opaque double-sided materials cast
+            // their true shape.
+            cull_mode: None,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -1220,6 +1403,13 @@ struct GpuSkinnedMesh {
     indices: wgpu::Buffer,
 }
 
+/// Uploaded texture cached across frames by `Arc` identity. The `Arc` stays in
+/// the cache so its address cannot be reused while the entry exists.
+struct CachedSkinnedTexture {
+    _source: Arc<ModelTexture>,
+    gpu: GpuModelTexture,
+}
+
 impl GpuSkinnedMesh {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, mesh: &SkinnedMesh) -> Self {
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1247,6 +1437,16 @@ struct PreparedDraw {
     mesh_index: usize,
     instance_index: u32,
     index_count: u32,
+    /// Per-draw material bind group (textures and fallback views).
+    material_bind_group: wgpu::BindGroup,
+    /// Dynamic offset of this draw's `PackedModelMaterial` in the uniform buffer.
+    material_offset: u32,
+    /// Index into the velocity instance buffer; `None` for skipped blend draws.
+    velocity_instance: Option<u32>,
+    /// Whether the draw uses the transparent blend pipeline.
+    blend: bool,
+    /// World-space sorting center used for far-to-near blend ordering.
+    world_center: Vec3,
 }
 
 /// Standalone skinned forward renderer.
@@ -1266,6 +1466,17 @@ pub struct SkinningRenderer {
     palette_buffer: wgpu::Buffer,
     palette_capacity: usize,
     frame_bind_group: wgpu::BindGroup,
+    /// Full-PBR material group: the five texture/sampler pairs plus the
+    /// dynamic `PackedModelMaterial` uniform at binding 10.
+    material_bind_group_layout: wgpu::BindGroupLayout,
+    /// White/normal fallback views used when a texture slot is absent.
+    fallback: Option<FallbackTexture>,
+    /// One aligned `PackedModelMaterial` slot per draw.
+    material_uniform: wgpu::Buffer,
+    material_uniform_capacity: usize,
+    material_uniform_stride: u64,
+    /// Uploaded skinned textures kept alive by their `Arc` address.
+    skinned_textures: BTreeMap<usize, CachedSkinnedTexture>,
     /// Created lazily for the first non-empty shadowed frame. It binds the
     /// renderer's existing shared CSM view/sampler; without an attached map
     /// the frame falls back to `frame_bind_group`.
@@ -1275,20 +1486,28 @@ pub struct SkinningRenderer {
     shadow_cascade_layout: Option<wgpu::BindGroupLayout>,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
+    /// Transparent `alphaMode=blend` colour pipelines: no depth writes,
+    /// `LessEqual` depth test and source-over alpha blending.
+    blend_pipeline: wgpu::RenderPipeline,
+    hdr_blend_pipeline: wgpu::RenderPipeline,
     /// `Equal`/no-write colour variants used after the skinned depth prepass.
     /// Created on the first non-empty frame that opts into the prepass.
     equal_pipeline: Option<wgpu::RenderPipeline>,
     hdr_equal_pipeline: Option<wgpu::RenderPipeline>,
     /// Depth-only alpha-tested prepass pipeline, created with the variants
-    /// above.
+    /// above. Blend draws are skipped by the prepass.
     depth_pipeline: Option<wgpu::RenderPipeline>,
     shadow_pipeline: Option<wgpu::RenderPipeline>,
     shadow_hdr_pipeline: Option<wgpu::RenderPipeline>,
+    shadow_blend_pipeline: Option<wgpu::RenderPipeline>,
+    shadow_hdr_blend_pipeline: Option<wgpu::RenderPipeline>,
     /// `Equal`/no-write shadow-receiver variants used when a skinned prepass
     /// and an active shared CSM are combined. Created lazily with the prepass.
     shadow_equal_pipeline: Option<wgpu::RenderPipeline>,
     shadow_hdr_equal_pipeline: Option<wgpu::RenderPipeline>,
     shadow_caster_pipeline: Option<wgpu::RenderPipeline>,
+    /// Far-to-near blend draw indices into `prepared`.
+    blend_order: Vec<u32>,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     meshes: Vec<GpuSkinnedMesh>,
@@ -1403,9 +1622,43 @@ impl SkinningRenderer {
             &palette_buffer,
         );
 
+        let mut material_entries: Vec<wgpu::BindGroupLayoutEntry> =
+            model_texture_bgl_entries().into_iter().collect();
+        material_entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 10,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: wgpu::BufferSize::new(
+                    std::mem::size_of::<PackedModelMaterial>() as u64
+                ),
+            },
+            count: None,
+        });
+        let material_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-skinning-material-bgl"),
+                entries: &material_entries,
+            });
+        let material_alignment = device.limits().min_uniform_buffer_offset_alignment.max(1) as u64;
+        let material_uniform_stride = align_up(
+            std::mem::size_of::<PackedModelMaterial>() as u64,
+            material_alignment,
+        );
+        let material_uniform_capacity = 64;
+        let material_uniform = create_material_uniform_buffer(
+            device,
+            material_uniform_capacity,
+            material_uniform_stride,
+        );
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-skinning-layout"),
-            bind_group_layouts: &[Some(&frame_bind_group_layout)],
+            bind_group_layouts: &[
+                Some(&frame_bind_group_layout),
+                Some(&material_bind_group_layout),
+            ],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1420,6 +1673,7 @@ impl SkinningRenderer {
             "oncraft-skinning-pipeline",
             "fs_main",
             SkinningDepthMode::Write,
+            false,
         );
         let hdr_pipeline = create_pipeline(
             device,
@@ -1429,6 +1683,27 @@ impl SkinningRenderer {
             "oncraft-skinning-hdr-pipeline",
             "fs_main",
             SkinningDepthMode::Write,
+            false,
+        );
+        let blend_pipeline = create_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            color_format,
+            "oncraft-skinning-blend-pipeline",
+            "fs_main",
+            SkinningDepthMode::Write,
+            true,
+        );
+        let hdr_blend_pipeline = create_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            hdr_color_format,
+            "oncraft-skinning-hdr-blend-pipeline",
+            "fs_main",
+            SkinningDepthMode::Write,
+            true,
         );
 
         let instance_capacity = 64;
@@ -1443,20 +1718,31 @@ impl SkinningRenderer {
             palette_buffer,
             palette_capacity,
             frame_bind_group,
+            material_bind_group_layout,
+            fallback: None,
+            material_uniform,
+            material_uniform_capacity,
+            material_uniform_stride,
+            skinned_textures: BTreeMap::new(),
             shadow_frame_bind_group: None,
             shadow_view: None,
             shadow_sampler: None,
             shadow_cascade_layout: None,
             pipeline,
             hdr_pipeline,
+            blend_pipeline,
+            hdr_blend_pipeline,
             equal_pipeline: None,
             hdr_equal_pipeline: None,
             depth_pipeline: None,
             shadow_pipeline: None,
             shadow_hdr_pipeline: None,
+            shadow_blend_pipeline: None,
+            shadow_hdr_blend_pipeline: None,
             shadow_equal_pipeline: None,
             shadow_hdr_equal_pipeline: None,
             shadow_caster_pipeline: None,
+            blend_order: Vec::new(),
             instance_buffer,
             instance_capacity,
             meshes: Vec::new(),
@@ -1553,6 +1839,7 @@ impl SkinningRenderer {
         frame.validate()?;
         self.meshes.clear();
         self.prepared.clear();
+        self.blend_order.clear();
         self.draw_count = 0;
         self.palette_joint_count = 0;
         self.shadow_active = false;
@@ -1566,6 +1853,10 @@ impl SkinningRenderer {
         if options.depth_prepass {
             self.ensure_prepass_pipelines(device);
         }
+        if self.fallback.is_none() {
+            self.fallback = Some(create_fallback_textures(device, queue));
+        }
+        self.ensure_material_uniform_capacity(device, frame.draws.len());
 
         let use_shadows = frame.shadows
             && csm.is_some_and(CsmFrame::is_enabled)
@@ -1594,20 +1885,95 @@ impl SkinningRenderer {
         let mut palette =
             Vec::with_capacity(frame.draws.iter().map(|draw| draw.bone_palette.len()).sum());
         let mut instances = Vec::with_capacity(frame.draws.len());
-        self.prepared.reserve(frame.draws.len());
-        for draw in &frame.draws {
+        let mut prepared = Vec::with_capacity(frame.draws.len());
+        let material_stride = self.material_uniform_stride as usize;
+        let mut material_data = vec![0u8; frame.draws.len() * material_stride];
+        let mut used_textures = BTreeSet::new();
+        let mut texture_cache = std::mem::take(&mut self.skinned_textures);
+        let fallback = self
+            .fallback
+            .as_ref()
+            .expect("fallback textures were created above");
+        let material_layout = &self.material_bind_group_layout;
+        let material_uniform = &self.material_uniform;
+        for (draw_index, draw) in frame.draws.iter().enumerate() {
             let mesh_index = draw.mesh.index() as usize;
             let mesh = &frame.meshes[mesh_index];
             let palette_offset = palette.len() as u32;
             palette.extend(draw.bone_palette.iter().copied().map(GpuBoneMatrix::from));
             let instance_index = instances.len() as u32;
             instances.push(SkinnedInstance::from_draw(draw, palette_offset));
-            self.prepared.push(PreparedDraw {
+
+            let (packed, alpha_mode) = packed_draw_material(draw);
+            let start = draw_index * material_stride;
+            material_data[start..start + std::mem::size_of::<PackedModelMaterial>()]
+                .copy_from_slice(bytemuck::bytes_of(&packed));
+            let pbr = draw.pbr.as_ref();
+            let keys = [
+                cache_skinned_texture(
+                    device,
+                    queue,
+                    draw_index,
+                    &mut texture_cache,
+                    &mut used_textures,
+                    pbr.and_then(|pbr| pbr.base_color_texture.as_ref()),
+                )?,
+                cache_skinned_texture(
+                    device,
+                    queue,
+                    draw_index,
+                    &mut texture_cache,
+                    &mut used_textures,
+                    pbr.and_then(|pbr| pbr.normal_texture.as_ref()),
+                )?,
+                cache_skinned_texture(
+                    device,
+                    queue,
+                    draw_index,
+                    &mut texture_cache,
+                    &mut used_textures,
+                    pbr.and_then(|pbr| pbr.metallic_roughness_texture.as_ref()),
+                )?,
+                cache_skinned_texture(
+                    device,
+                    queue,
+                    draw_index,
+                    &mut texture_cache,
+                    &mut used_textures,
+                    pbr.and_then(|pbr| pbr.occlusion_texture.as_ref()),
+                )?,
+                cache_skinned_texture(
+                    device,
+                    queue,
+                    draw_index,
+                    &mut texture_cache,
+                    &mut used_textures,
+                    pbr.and_then(|pbr| pbr.emissive_texture.as_ref()),
+                )?,
+            ];
+            let textures = keys.map(|key| key.map(|key| &texture_cache[&key].gpu));
+            let material_bind_group = create_skinned_material_bind_group(
+                device,
+                material_layout,
+                textures,
+                fallback,
+                material_uniform,
+            );
+            let world_center = draw.model.transform_point3(skinned_mesh_center(mesh));
+            prepared.push(PreparedDraw {
                 mesh_index,
                 instance_index,
                 index_count: mesh.indices.len() as u32,
+                material_bind_group,
+                material_offset: start as u32,
+                velocity_instance: None,
+                blend: alpha_mode == ModelAlphaMode::Blend,
+                world_center,
             });
         }
+        texture_cache.retain(|key, _| used_textures.contains(key));
+        self.skinned_textures = texture_cache;
+        queue.write_buffer(material_uniform, 0, &material_data);
         let current_palette_joints = palette.len() as u32;
 
         let mut velocity_instances = Vec::new();
@@ -1615,8 +1981,12 @@ impl SkinningRenderer {
             velocity_instances.reserve(frame.draws.len());
             // Append the previous palettes after every current palette. The
             // absolute offsets are stable for this frame and let the velocity
-            // shader bind the same storage buffer twice.
+            // shader bind the same storage buffer twice. Blend draws are
+            // skipped consistently with prepass and shadow casting.
             for (index, (draw, sample)) in frame.draws.iter().zip(&samples).enumerate() {
+                if prepared[index].blend {
+                    continue;
+                }
                 let previous_offset = palette.len() as u32;
                 palette.extend(
                     sample
@@ -1627,6 +1997,7 @@ impl SkinningRenderer {
                 );
                 let current_offset = instances[index].skin[0];
                 let material = draw.material.uniform();
+                let velocity_index = velocity_instances.len() as u32;
                 velocity_instances.push(SkinnedVelocityInstance::new(
                     draw.model,
                     sample.previous_model,
@@ -1636,6 +2007,7 @@ impl SkinningRenderer {
                     previous_offset,
                     draw.bone_palette.len() as u32,
                 ));
+                prepared[index].velocity_instance = Some(velocity_index);
             }
         }
 
@@ -1644,7 +2016,7 @@ impl SkinningRenderer {
         self.ensure_instance_capacity(device, instances.len());
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
 
-        if options.motion_vectors {
+        if options.motion_vectors && !velocity_instances.is_empty() {
             self.ensure_velocity_resources(device);
             if let Some(buffer) = &self.velocity_uniform {
                 let velocity = SkinningVelocityUniform {
@@ -1662,6 +2034,14 @@ impl SkinningRenderer {
 
         self.draw_count = instances.len() as u32;
         self.palette_joint_count = current_palette_joints;
+        self.blend_order = sorted_blend_order(
+            prepared
+                .iter()
+                .enumerate()
+                .filter_map(|(index, draw)| draw.blend.then_some((index, draw.world_center))),
+            eye,
+        );
+        self.prepared = prepared;
         Ok(())
     }
 
@@ -1702,28 +2082,39 @@ impl SkinningRenderer {
             }),
             ..Default::default()
         });
-        let shadowed = self
+        let shadowed_group = self
             .shadow_active
-            .then(|| {
-                let pipeline = match (hdr, depth_prepass) {
-                    (false, true) => self
-                        .shadow_equal_pipeline
-                        .as_ref()
-                        .or(self.shadow_pipeline.as_ref()),
-                    (true, true) => self
-                        .shadow_hdr_equal_pipeline
-                        .as_ref()
-                        .or(self.shadow_hdr_pipeline.as_ref()),
-                    (false, false) => self.shadow_pipeline.as_ref(),
-                    (true, false) => self.shadow_hdr_pipeline.as_ref(),
-                };
-                let bind_group = self.shadow_frame_bind_group.as_ref();
-                pipeline.zip(bind_group)
-            })
+            .then_some(self.shadow_frame_bind_group.as_ref())
             .flatten();
-        let (pipeline, bind_group) = match shadowed {
-            Some(pair) => pair,
-            None => {
+        let (opaque_pipeline, blend_pipeline, frame_group) =
+            if let Some(shadow_group) = shadowed_group {
+                let equal = if depth_prepass {
+                    if hdr {
+                        self.shadow_hdr_equal_pipeline.as_ref()
+                    } else {
+                        self.shadow_equal_pipeline.as_ref()
+                    }
+                } else {
+                    None
+                };
+                let opaque = equal.unwrap_or_else(|| {
+                    if hdr {
+                        self.shadow_hdr_pipeline
+                            .as_ref()
+                            .expect("shadow pipeline prepared")
+                    } else {
+                        self.shadow_pipeline
+                            .as_ref()
+                            .expect("shadow pipeline prepared")
+                    }
+                });
+                let blend = if hdr {
+                    self.shadow_hdr_blend_pipeline.as_ref()
+                } else {
+                    self.shadow_blend_pipeline.as_ref()
+                };
+                (opaque, blend, shadow_group)
+            } else {
                 let equal = if depth_prepass {
                     if hdr {
                         self.hdr_equal_pipeline.as_ref()
@@ -1733,27 +2124,32 @@ impl SkinningRenderer {
                 } else {
                     None
                 };
-                let pipeline = equal.unwrap_or(if hdr {
+                let opaque = equal.unwrap_or(if hdr {
                     &self.hdr_pipeline
                 } else {
                     &self.pipeline
                 });
-                (pipeline, &self.frame_bind_group)
+                let blend = Some(if hdr {
+                    &self.hdr_blend_pipeline
+                } else {
+                    &self.blend_pipeline
+                });
+                (opaque, blend, &self.frame_bind_group)
+            };
+        pass.set_pipeline(opaque_pipeline);
+        pass.set_bind_group(0, frame_group, &[]);
+        for draw in self.prepared.iter().filter(|draw| !draw.blend) {
+            self.encode_draw(&mut pass, draw);
+        }
+        if let Some(blend_pipeline) = blend_pipeline {
+            if !self.blend_order.is_empty() {
+                pass.set_pipeline(blend_pipeline);
+                for index in &self.blend_order {
+                    if let Some(draw) = self.prepared.get(*index as usize) {
+                        self.encode_draw(&mut pass, draw);
+                    }
+                }
             }
-        };
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, bind_group, &[]);
-        for draw in &self.prepared {
-            let mesh = &self.meshes[draw.mesh_index];
-            let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_vertex_buffer(
-                1,
-                self.instance_buffer
-                    .slice(start..start + SKINNED_INSTANCE_BYTES as u64),
-            );
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..draw.index_count, 0, 0..1);
         }
     }
 
@@ -1777,9 +2173,10 @@ impl SkinningRenderer {
         };
         pass.set_pipeline(pipeline);
         pass.set_bind_group(1, &self.frame_bind_group, &[]);
-        for draw in &self.prepared {
+        for draw in self.prepared.iter().filter(|draw| !draw.blend) {
             let mesh = &self.meshes[draw.mesh_index];
             let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
+            pass.set_bind_group(2, &draw.material_bind_group, &[draw.material_offset]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_vertex_buffer(
                 1,
@@ -1821,7 +2218,9 @@ impl SkinningRenderer {
         });
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
-        self.draw_prepared(&mut pass);
+        for draw in self.prepared.iter().filter(|draw| !draw.blend) {
+            self.encode_draw(&mut pass, draw);
+        }
     }
 
     /// Draw the prepared skinned motion vectors into an already-open velocity
@@ -1842,8 +2241,12 @@ impl SkinningRenderer {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         for draw in &self.prepared {
+            let Some(velocity_index) = draw.velocity_instance else {
+                continue;
+            };
             let mesh = &self.meshes[draw.mesh_index];
-            let start = draw.instance_index as u64 * SKINNED_VELOCITY_INSTANCE_BYTES as u64;
+            let start = velocity_index as u64 * SKINNED_VELOCITY_INSTANCE_BYTES as u64;
+            pass.set_bind_group(1, &draw.material_bind_group, &[draw.material_offset]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_vertex_buffer(
                 1,
@@ -1854,19 +2257,18 @@ impl SkinningRenderer {
         }
     }
 
-    fn draw_prepared(&self, pass: &mut wgpu::RenderPass<'_>) {
-        for draw in &self.prepared {
-            let mesh = &self.meshes[draw.mesh_index];
-            let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_vertex_buffer(
-                1,
-                self.instance_buffer
-                    .slice(start..start + SKINNED_INSTANCE_BYTES as u64),
-            );
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..draw.index_count, 0, 0..1);
-        }
+    fn encode_draw(&self, pass: &mut wgpu::RenderPass<'_>, draw: &PreparedDraw) {
+        let mesh = &self.meshes[draw.mesh_index];
+        let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
+        pass.set_bind_group(1, &draw.material_bind_group, &[draw.material_offset]);
+        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+        pass.set_vertex_buffer(
+            1,
+            self.instance_buffer
+                .slice(start..start + SKINNED_INSTANCE_BYTES as u64),
+        );
+        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..draw.index_count, 0, 0..1);
     }
 
     /// Draws prepared by the last [`Self::prepare`] call.
@@ -1877,7 +2279,7 @@ impl SkinningRenderer {
     /// Whether the last prepared skinned frame has a depth prepass pipeline and
     /// will encode depth in [`Self::encode_depth_prepass`].
     pub fn depth_prepass_active(&self) -> bool {
-        self.depth_pipeline.is_some() && self.draw_count > 0
+        self.depth_pipeline.is_some() && self.opaque_draw_count() > 0
     }
 
     /// Whether the last prepared skinned frame uploaded motion-vector history
@@ -1890,7 +2292,7 @@ impl SkinningRenderer {
     /// vectors are off or the frame is empty.
     pub fn velocity_draw_count(&self) -> u32 {
         if self.velocity_prepared {
-            self.draw_count
+            self.opaque_draw_count()
         } else {
             0
         }
@@ -1906,10 +2308,14 @@ impl SkinningRenderer {
     /// CSM was attached.
     pub fn shadow_caster_count(&self) -> u32 {
         if self.shadow_active {
-            self.draw_count
+            self.opaque_draw_count()
         } else {
             0
         }
+    }
+
+    fn opaque_draw_count(&self) -> u32 {
+        self.prepared.iter().filter(|draw| !draw.blend).count() as u32
     }
 
     /// Whether the last prepared frame casts into and samples the shared CSM.
@@ -1954,11 +2360,16 @@ impl SkinningRenderer {
             && (self.shadow_equal_pipeline.is_none() || self.shadow_hdr_equal_pipeline.is_none());
         if self.shadow_pipeline.is_none()
             || self.shadow_hdr_pipeline.is_none()
+            || self.shadow_blend_pipeline.is_none()
+            || self.shadow_hdr_blend_pipeline.is_none()
             || needs_prepass_shadow
         {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("oncraft-skinning-shadow-layout"),
-                bind_group_layouts: &[Some(&self.shadow_frame_bind_group_layout)],
+                bind_group_layouts: &[
+                    Some(&self.shadow_frame_bind_group_layout),
+                    Some(&self.material_bind_group_layout),
+                ],
                 immediate_size: 0,
             });
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1974,6 +2385,7 @@ impl SkinningRenderer {
                     "oncraft-skinning-shadow-pipeline",
                     "fs_main_shadow",
                     SkinningDepthMode::Write,
+                    false,
                 ));
             }
             if self.shadow_hdr_pipeline.is_none() {
@@ -1985,6 +2397,31 @@ impl SkinningRenderer {
                     "oncraft-skinning-shadow-hdr-pipeline",
                     "fs_main_shadow",
                     SkinningDepthMode::Write,
+                    false,
+                ));
+            }
+            if self.shadow_blend_pipeline.is_none() {
+                self.shadow_blend_pipeline = Some(create_pipeline(
+                    device,
+                    &shader,
+                    &layout,
+                    self.color_format,
+                    "oncraft-skinning-shadow-blend-pipeline",
+                    "fs_main_shadow",
+                    SkinningDepthMode::Write,
+                    true,
+                ));
+            }
+            if self.shadow_hdr_blend_pipeline.is_none() {
+                self.shadow_hdr_blend_pipeline = Some(create_pipeline(
+                    device,
+                    &shader,
+                    &layout,
+                    self.hdr_color_format,
+                    "oncraft-skinning-shadow-hdr-blend-pipeline",
+                    "fs_main_shadow",
+                    SkinningDepthMode::Write,
+                    true,
                 ));
             }
             if self.depth_pipeline.is_some() {
@@ -1997,6 +2434,7 @@ impl SkinningRenderer {
                         "oncraft-skinning-shadow-prepass-pipeline",
                         "fs_main_shadow",
                         SkinningDepthMode::EqualNoWrite,
+                        false,
                     ));
                 }
                 if self.shadow_hdr_equal_pipeline.is_none() {
@@ -2008,6 +2446,7 @@ impl SkinningRenderer {
                         "oncraft-skinning-shadow-hdr-prepass-pipeline",
                         "fs_main_shadow",
                         SkinningDepthMode::EqualNoWrite,
+                        false,
                     ));
                 }
             }
@@ -2019,6 +2458,7 @@ impl SkinningRenderer {
                     bind_group_layouts: &[
                         Some(&cascade_layout),
                         Some(&self.frame_bind_group_layout),
+                        Some(&self.material_bind_group_layout),
                     ],
                     immediate_size: 0,
                 });
@@ -2040,7 +2480,10 @@ impl SkinningRenderer {
         }
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-skinning-prepass-layout"),
-            bind_group_layouts: &[Some(&self.frame_bind_group_layout)],
+            bind_group_layouts: &[
+                Some(&self.frame_bind_group_layout),
+                Some(&self.material_bind_group_layout),
+            ],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2056,6 +2499,7 @@ impl SkinningRenderer {
                 "oncraft-skinning-prepass-pipeline",
                 "fs_main",
                 SkinningDepthMode::EqualNoWrite,
+                false,
             ));
         }
         if self.hdr_equal_pipeline.is_none() {
@@ -2067,6 +2511,7 @@ impl SkinningRenderer {
                 "oncraft-skinning-hdr-prepass-pipeline",
                 "fs_main",
                 SkinningDepthMode::EqualNoWrite,
+                false,
             ));
         }
         if self.depth_pipeline.is_none() {
@@ -2090,7 +2535,7 @@ impl SkinningRenderer {
                 .expect("velocity layout was created above");
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("oncraft-skinning-velocity-layout"),
-                bind_group_layouts: &[Some(layout)],
+                bind_group_layouts: &[Some(layout), Some(&self.material_bind_group_layout)],
                 immediate_size: 0,
             });
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2116,7 +2561,7 @@ impl SkinningRenderer {
                         topology: wgpu::PrimitiveTopology::TriangleList,
                         strip_index_format: None,
                         front_face: wgpu::FrontFace::Ccw,
-                        cull_mode: Some(wgpu::Face::Back),
+                        cull_mode: None,
                         ..Default::default()
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
@@ -2219,6 +2664,18 @@ impl SkinningRenderer {
         }
     }
 
+    fn ensure_material_uniform_capacity(&mut self, device: &wgpu::Device, needed: usize) {
+        if needed <= self.material_uniform_capacity {
+            return;
+        }
+        self.material_uniform_capacity = needed.next_power_of_two().max(64);
+        self.material_uniform = create_material_uniform_buffer(
+            device,
+            self.material_uniform_capacity,
+            self.material_uniform_stride,
+        );
+    }
+
     fn ensure_instance_capacity(&mut self, device: &wgpu::Device, needed: usize) {
         if needed <= self.instance_capacity {
             return;
@@ -2226,6 +2683,120 @@ impl SkinningRenderer {
         self.instance_capacity = needed.next_power_of_two().max(64);
         self.instance_buffer = create_instance_buffer(device, self.instance_capacity);
     }
+}
+
+fn align_up(value: u64, alignment: u64) -> u64 {
+    let alignment = alignment.max(1);
+    value.div_ceil(alignment) * alignment
+}
+
+fn create_material_uniform_buffer(
+    device: &wgpu::Device,
+    slots: usize,
+    stride: u64,
+) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-material-uniform"),
+        size: (slots.max(1) as u64) * stride.max(1),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn skinned_mesh_center(mesh: &SkinnedMesh) -> Vec3 {
+    let mut center = Vec3::ZERO;
+    for vertex in &mesh.vertices {
+        center += Vec3::from_array(vertex.position);
+    }
+    center / mesh.vertices.len().max(1) as f32
+}
+
+fn cache_skinned_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    draw_index: usize,
+    cache: &mut BTreeMap<usize, CachedSkinnedTexture>,
+    used: &mut BTreeSet<usize>,
+    texture: Option<&Arc<ModelTexture>>,
+) -> Result<Option<usize>, SkinningError> {
+    let Some(texture) = texture else {
+        return Ok(None);
+    };
+    let key = Arc::as_ptr(texture) as usize;
+    used.insert(key);
+    if let std::collections::btree_map::Entry::Vacant(entry) = cache.entry(key) {
+        let gpu =
+            upload_texture(device, queue, texture).map_err(|_| SkinningError::InvalidMaterial {
+                draw: draw_index,
+                reason: "texture upload failed",
+            })?;
+        entry.insert(CachedSkinnedTexture {
+            _source: Arc::clone(texture),
+            gpu,
+        });
+    }
+    Ok(Some(key))
+}
+
+fn skinned_texture_entry<'a>(
+    binding: u32,
+    slot: Option<&'a GpuModelTexture>,
+    fallback_view: &'a wgpu::TextureView,
+) -> wgpu::BindGroupEntry<'a> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(
+            slot.map_or(fallback_view, |texture| &texture.view),
+        ),
+    }
+}
+
+fn skinned_sampler_entry<'a>(
+    binding: u32,
+    slot: Option<&'a GpuModelTexture>,
+    fallback_sampler: &'a wgpu::Sampler,
+) -> wgpu::BindGroupEntry<'a> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::Sampler(
+            slot.map_or(fallback_sampler, |texture| &texture.sampler),
+        ),
+    }
+}
+
+fn create_skinned_material_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    textures: [Option<&GpuModelTexture>; 5],
+    fallback: &FallbackTexture,
+    uniform: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    let [base, normal, metallic_roughness, occlusion, emissive] = textures;
+    let entries = [
+        skinned_texture_entry(0, base, &fallback.white_srgb_view),
+        skinned_sampler_entry(1, base, &fallback.sampler),
+        skinned_texture_entry(2, normal, &fallback.normal_view),
+        skinned_sampler_entry(3, normal, &fallback.sampler),
+        skinned_texture_entry(4, metallic_roughness, &fallback.white_linear_view),
+        skinned_sampler_entry(5, metallic_roughness, &fallback.sampler),
+        skinned_texture_entry(6, occlusion, &fallback.white_linear_view),
+        skinned_sampler_entry(7, occlusion, &fallback.sampler),
+        skinned_texture_entry(8, emissive, &fallback.white_srgb_view),
+        skinned_sampler_entry(9, emissive, &fallback.sampler),
+        wgpu::BindGroupEntry {
+            binding: 10,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: uniform,
+                offset: 0,
+                size: wgpu::BufferSize::new(std::mem::size_of::<PackedModelMaterial>() as u64),
+            }),
+        },
+    ];
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-skinning-material-bg"),
+        layout,
+        entries: &entries,
+    })
 }
 
 fn create_palette_buffer(device: &wgpu::Device, joints: usize) -> wgpu::Buffer {
@@ -2410,6 +2981,8 @@ pub enum SkinningError {
     NonFiniteModel { draw: usize },
     /// A draw palette matrix contains NaN or infinity.
     NonFinitePalette { draw: usize, joint: usize },
+    /// A draw's material factors or optional PBR material extension is invalid.
+    InvalidMaterial { draw: usize, reason: &'static str },
 }
 
 impl std::fmt::Display for SkinningError {
@@ -2468,6 +3041,9 @@ impl std::fmt::Display for SkinningError {
             Self::NonFiniteModel { draw } => write!(formatter, "draw {draw} model is not finite"),
             Self::NonFinitePalette { draw, joint } => {
                 write!(formatter, "draw {draw} palette joint {joint} is not finite")
+            }
+            Self::InvalidMaterial { draw, reason } => {
+                write!(formatter, "draw {draw} material: {reason}")
             }
         }
     }
@@ -2604,5 +3180,111 @@ mod tests {
         history.clear();
         assert_eq!(0, history.len());
         assert!(history.ids().is_empty());
+    }
+
+    #[test]
+    fn blend_draws_are_not_counted_as_shadow_casters() {
+        use crate::shadow::CsmSettings;
+        use wgpu::{
+            DeviceDescriptor, ExperimentalFeatures, Features, Limits, MemoryHints,
+            RequestAdapterOptions, Trace,
+        };
+
+        let instance = crate::device::create_instance(crate::device::NativeBackend::Noop);
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("NOOP adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("oncraft-skinning-shadow-count-test"),
+            required_features: Features::empty(),
+            required_limits: Limits::default(),
+            experimental_features: ExperimentalFeatures::disabled(),
+            memory_hints: MemoryHints::Performance,
+            trace: Trace::Off,
+        }))
+        .expect("NOOP device");
+
+        let shadow = ShadowRenderer::new(
+            &device,
+            CsmSettings {
+                resolution: 64,
+                ..CsmSettings::default()
+            },
+        );
+        let mut renderer = SkinningRenderer::new(
+            &device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::Rgba16Float,
+        );
+        renderer.set_shadow_resources(&shadow);
+
+        let mesh = crate::skinning::bar_mesh();
+        let mut mask = draw("mask", 0, Mat4::IDENTITY, vec![Mat4::IDENTITY; 2]);
+        mask.material.alpha_cutoff = 0.5;
+        let blend = draw("blend", 0, Mat4::IDENTITY, vec![Mat4::IDENTITY; 2]).with_pbr(Some(
+            crate::skinning::SkinnedPbrMaterial {
+                alpha_mode: crate::model_scene::ModelAlphaMode::Blend,
+                ..crate::skinning::SkinnedPbrMaterial::default()
+            },
+        ));
+        let frame = SkinnedFrame::with_content(
+            DirectionalLight::default(),
+            vec![mesh],
+            vec![
+                draw("opaque", 0, Mat4::IDENTITY, vec![Mat4::IDENTITY; 2]),
+                mask,
+                blend,
+            ],
+        );
+        let csm = CsmFrame {
+            cascade_count: 1,
+            ..CsmFrame::default()
+        };
+        renderer
+            .prepare_with_shadow(
+                &device,
+                &queue,
+                Mat4::IDENTITY,
+                Vec3::new(0.0, 0.0, 4.0),
+                &frame,
+                Some(&csm),
+            )
+            .expect("prepare with shared CSM");
+        assert!(renderer.shadow_active());
+        assert_eq!(3, renderer.draw_count());
+        assert_eq!(
+            2,
+            renderer.shadow_caster_count(),
+            "only opaque and masked draws cast shadows"
+        );
+
+        let blend_only = SkinnedFrame::with_content(
+            DirectionalLight::default(),
+            vec![crate::skinning::bar_mesh()],
+            vec![
+                draw("blend", 0, Mat4::IDENTITY, vec![Mat4::IDENTITY; 2]).with_pbr(Some(
+                    crate::skinning::SkinnedPbrMaterial {
+                        alpha_mode: crate::model_scene::ModelAlphaMode::Blend,
+                        ..crate::skinning::SkinnedPbrMaterial::default()
+                    },
+                )),
+            ],
+        );
+        renderer
+            .prepare_with_shadow(
+                &device,
+                &queue,
+                Mat4::IDENTITY,
+                Vec3::new(0.0, 0.0, 4.0),
+                &blend_only,
+                Some(&csm),
+            )
+            .expect("prepare blend-only CSM frame");
+        assert!(renderer.shadow_active());
+        assert_eq!(0, renderer.shadow_caster_count());
     }
 }

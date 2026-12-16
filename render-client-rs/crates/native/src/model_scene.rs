@@ -7,15 +7,13 @@
 //! * an OCPK v1 pack written with `--ocpk`; the scene entry is
 //!   `scene/imported.json` and texture entries are `textures/<sha256>.<ext>`.
 //!
-//! The loader consumes base geometry (LOD 0), the node TRS hierarchy,
-//! base-colour factor, metallic/roughness, emissive factor and the base-colour
-//! texture. Skinned nodes are converted through
+//! The loader consumes base geometry (LOD 0), the node TRS hierarchy and the
+//! full glTF PBR material (five texture slots, normal/occlusion strengths,
+//! `alphaMode` and `doubleSided`). Skinned nodes are converted through
 //! [`crate::model_animation::ModelAnimation`] and drawn by the GPU skinning
-//! path; [`LoadedModelScene::playback_scene`] removes their static bind-pose
-//! copies so geometry is not drawn twice. LOD, normal, occlusion and
-//! metallic/roughness texture data are still parsed by the importer but
-//! intentionally ignored here; limitation counters are reported instead of
-//! panicking or silently mis-rendering.
+//! path with the same material semantics; [`LoadedModelScene::playback_scene`]
+//! removes their static bind-pose copies so geometry is not drawn twice. LOD
+//! data is still parsed by the importer but intentionally ignored here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -981,7 +979,7 @@ fn build_scene(
         scene.animations.iter().map(|animation| animation.index),
         "animation",
     )?;
-    let animation =
+    let mut animation =
         ModelAnimation::from_imported(&scene).map_err(|error| ModelSceneLoadError::Invalid {
             what: "animation",
             detail: error.to_string(),
@@ -1031,7 +1029,6 @@ fn build_scene(
     let mut draws = Vec::new();
     let mut draw_names = Vec::new();
     let mut skinned_draws = Vec::new();
-    let mut skinned_materials = BTreeSet::new();
     let mut node_cache: BTreeMap<u32, Mat4> = BTreeMap::new();
     let mut summary = ModelSceneSummary {
         source_nodes: scene.nodes.len() as u32,
@@ -1095,9 +1092,6 @@ fn build_scene(
             };
             if node.skin.is_some() {
                 skinned_draws.push(draws.len());
-                if let Some(index) = primitive.material {
-                    skinned_materials.insert(index);
-                }
             }
             draws.push(ModelDraw {
                 mesh: mesh_slot,
@@ -1126,6 +1120,14 @@ fn build_scene(
             what: "geometry",
             detail: error.to_string(),
         })?;
+    if let Some(animation) = animation.as_mut() {
+        animation
+            .sync_materials(&model_scene, &skinned_draws)
+            .map_err(|error| ModelSceneLoadError::Invalid {
+                what: "animation",
+                detail: error.to_string(),
+            })?;
+    }
 
     summary.draws = model_scene.draws.len() as u32;
     summary.vertices = model_scene
@@ -1145,7 +1147,6 @@ fn build_scene(
         .sum();
     summary.primitives = model_scene.meshes.len() as u32;
 
-    let warnings = skinned_material_warnings(&scene, &skinned_materials);
     let mut loaded = LoadedModelScene {
         scene: model_scene,
         material_names,
@@ -1160,74 +1161,13 @@ fn build_scene(
         source,
         path: path.to_path_buf(),
         base_path: path.to_path_buf(),
-        warnings,
+        warnings: Vec::new(),
     };
     // Frame the camera on what the playback path actually draws. Static
     // bind-pose copies of skinned nodes are excluded, and the skinned bind
     // pose contributes its own conservative bounds.
     loaded.recompute_bounds();
     Ok(loaded)
-}
-
-/// Material features the GPU skinning path does not implement yet. Returned
-/// names are stable, user-readable and ordered; an empty list means the skinned
-/// renderer reproduces the material.
-fn skinned_material_limitations(material: &ImportedMaterial) -> Vec<&'static str> {
-    let mut features = Vec::new();
-    if material.base_color_texture.is_some() {
-        features.push("baseColorTexture");
-    }
-    if material.metallic_roughness_texture.is_some() {
-        features.push("metallicRoughnessTexture");
-    }
-    if material.normal_texture.is_some() {
-        features.push("normalTexture");
-    }
-    if material.occlusion_texture.is_some() {
-        features.push("occlusionTexture");
-    }
-    if material.emissive_texture.is_some() {
-        features.push("emissiveTexture");
-    }
-    if material.alpha_mode == AlphaMode::Blend {
-        features.push("alphaMode=blend");
-    }
-    if material.double_sided {
-        features.push("doubleSided");
-    }
-    features
-}
-
-fn skinned_material_warnings(
-    scene: &ImportedScene,
-    skinned_materials: &BTreeSet<u32>,
-) -> Vec<String> {
-    let mut warnings = Vec::new();
-    for index in skinned_materials {
-        let Some(material) = scene
-            .materials
-            .iter()
-            .find(|material| material.index == *index)
-        else {
-            continue;
-        };
-        let features = skinned_material_limitations(material);
-        if features.is_empty() {
-            continue;
-        }
-        let name = material
-            .name
-            .as_deref()
-            .map(|name| format!(" '{name}'"))
-            .unwrap_or_default();
-        warnings.push(format!(
-            "skinned material {index}{name}: {} not applied by the skinned path \
-             (factors and alpha-mask cutoff only); use the static model-scene path \
-             for the full material",
-            features.join(", ")
-        ));
-    }
-    warnings
 }
 
 fn union_bounds(bounds: &mut ModelSceneBounds, min: [f32; 3], max: [f32; 3]) {
@@ -1881,21 +1821,24 @@ mod tests {
         assert_eq!(1, loaded.summary.animation_clips);
         assert_eq!(1, animation.clips().len());
         assert_eq!("slide", animation.clips()[0].name);
-        assert_eq!(1, loaded.warnings.len());
-        assert!(
-            loaded.warnings[0].contains("skinned material 0 'red'"),
-            "{}",
-            loaded.warnings[0]
-        );
-        assert!(
-            loaded.warnings[0].contains("baseColorTexture, doubleSided"),
-            "{}",
-            loaded.warnings[0]
-        );
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
         let frame = animation.frame(Some(0), 0.5, true);
         assert_eq!(1, frame.draws.len());
         assert!((frame.draws[0].bone_palette[0].w_axis.x - 0.5).abs() < 1e-6);
+        let pbr = frame.draws[0]
+            .pbr
+            .as_ref()
+            .expect("skinned draw carries the full PBR material");
+        assert_eq!(Some(2), pbr.base_color_texture.as_ref().map(|t| t.width));
+        assert!(pbr.metallic_roughness_texture.is_none());
+        assert!(pbr.normal_texture.is_none());
+        assert!(pbr.occlusion_texture.is_none());
+        assert!(pbr.emissive_texture.is_none());
+        assert!(pbr.double_sided);
+        assert_eq!(ModelAlphaMode::Opaque, pbr.alpha_mode);
+        assert_eq!(frame.draws[0].material.base_color, [0.8, 0.2, 0.1, 1.0]);
+        assert_eq!(frame.draws[0].material.emissive, [0.2, 0.4, 0.6]);
         // Camera framing covers the bind pose even though the static scene no
         // longer owns the skinned draw.
         assert!((loaded.bounds.min[0] - 0.0).abs() < 1e-6);

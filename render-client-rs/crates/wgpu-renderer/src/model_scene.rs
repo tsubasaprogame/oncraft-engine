@@ -641,11 +641,30 @@ struct ModelInstance {
     material_params: [f32; 4],
 }
 
-const MODEL_INSTANCE_BYTES: usize = std::mem::size_of::<ModelInstance>();
+pub(crate) const MODEL_INSTANCE_BYTES: usize = std::mem::size_of::<ModelInstance>();
+
+/// Material lanes shared by the static model-scene instance block and the
+/// skinned PBR material uniform. The five `vec4` lanes mirror the static
+/// `ModelInstance` material attributes and must keep the same packing order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct PackedModelMaterial {
+    pub base_color: [f32; 4],
+    /// Linear RGB emissive, `w` is `1.0` when an emissive texture is sampled.
+    pub emissive_flags: [f32; 4],
+    /// `x` metallic, `y` roughness, `z` alpha cutoff, `w` `1.0` for blend.
+    pub params: [f32; 4],
+    /// Texture presence flags: `x` base, `y` normal, `z` metallic-roughness,
+    /// `w` occlusion.
+    pub texture_flags: [f32; 4],
+    /// `x` normal scale, `y` occlusion strength, `z` double-sided flag,
+    /// `w` reserved.
+    pub material_params: [f32; 4],
+}
 
 /// Normal matrix rows used by the instance vertex layout. A singular model
 /// falls back to identity instead of producing NaNs.
-fn normal_rows(model: Mat4) -> [[f32; 4]; 3] {
+pub(crate) fn normal_rows(model: Mat4) -> [[f32; 4]; 3] {
     let linear = Mat3::from_mat4(model);
     let normal = if linear.determinant().abs() > 1e-8 {
         linear.inverse().transpose()
@@ -682,54 +701,72 @@ impl ModelInstance {
         tint: [f32; 4],
         emissive: [f32; 3],
     ) -> Self {
+        let lanes = pack_model_material_lanes(material, tint, emissive);
         Self {
             model: model.to_cols_array_2d(),
             normal: normal_rows(model),
-            base_color: [
-                material.base_color[0] * tint[0],
-                material.base_color[1] * tint[1],
-                material.base_color[2] * tint[2],
-                material.base_color[3] * tint[3],
-            ],
-            emissive_flags: [
-                material.emissive[0].max(0.0) + emissive[0].max(0.0),
-                material.emissive[1].max(0.0) + emissive[1].max(0.0),
-                material.emissive[2].max(0.0) + emissive[2].max(0.0),
-                if material.emissive_texture.is_some() {
-                    1.0
-                } else {
-                    0.0
-                },
-            ],
-            params: [
-                material.metallic.clamp(0.0, 1.0),
-                material.roughness.clamp(0.04, 1.0),
-                if material.alpha_mode == ModelAlphaMode::Mask {
-                    material.alpha_cutoff.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                },
-                // Opaque and masked surfaces must write alpha 1.0 so the
-                // colour target never inherits a stray source alpha.
-                if material.alpha_mode == ModelAlphaMode::Blend {
-                    1.0
-                } else {
-                    0.0
-                },
-            ],
-            texture_flags: [
-                flag(material.base_color_texture.is_some()),
-                flag(material.normal_texture.is_some()),
-                flag(material.metallic_roughness_texture.is_some()),
-                flag(material.occlusion_texture.is_some()),
-            ],
-            material_params: [
-                material.normal_scale,
-                material.occlusion_strength.clamp(0.0, 1.0),
-                flag(material.double_sided),
-                0.0,
-            ],
+            base_color: lanes.base_color,
+            emissive_flags: lanes.emissive_flags,
+            params: lanes.params,
+            texture_flags: lanes.texture_flags,
+            material_params: lanes.material_params,
         }
+    }
+}
+
+/// Pack a material into the shared lanes, applying content-scale tint and
+/// additive emissive. Both the static model-scene path and the skinned PBR
+/// uniform use this function so their material semantics stay identical.
+pub(crate) fn pack_model_material_lanes(
+    material: &ModelMaterial,
+    tint: [f32; 4],
+    emissive: [f32; 3],
+) -> PackedModelMaterial {
+    PackedModelMaterial {
+        base_color: [
+            material.base_color[0] * tint[0],
+            material.base_color[1] * tint[1],
+            material.base_color[2] * tint[2],
+            material.base_color[3] * tint[3],
+        ],
+        emissive_flags: [
+            material.emissive[0].max(0.0) + emissive[0].max(0.0),
+            material.emissive[1].max(0.0) + emissive[1].max(0.0),
+            material.emissive[2].max(0.0) + emissive[2].max(0.0),
+            if material.emissive_texture.is_some() {
+                1.0
+            } else {
+                0.0
+            },
+        ],
+        params: [
+            material.metallic.clamp(0.0, 1.0),
+            material.roughness.clamp(0.04, 1.0),
+            if material.alpha_mode == ModelAlphaMode::Mask {
+                material.alpha_cutoff.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            // Opaque and masked surfaces must write alpha 1.0 so the colour
+            // target never inherits a stray source alpha.
+            if material.alpha_mode == ModelAlphaMode::Blend {
+                1.0
+            } else {
+                0.0
+            },
+        ],
+        texture_flags: [
+            flag(material.base_color_texture.is_some()),
+            flag(material.normal_texture.is_some()),
+            flag(material.metallic_roughness_texture.is_some()),
+            flag(material.occlusion_texture.is_some()),
+        ],
+        material_params: [
+            material.normal_scale,
+            material.occlusion_strength.clamp(0.0, 1.0),
+            flag(material.double_sided),
+            0.0,
+        ],
     }
 }
 
@@ -796,7 +833,7 @@ const MODEL_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     },
 ];
 
-fn flag(value: bool) -> f32 {
+pub(crate) fn flag(value: bool) -> f32 {
     if value {
         1.0
     } else {
@@ -867,7 +904,7 @@ const MODEL_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 12] = [
     },
 ];
 
-fn model_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+pub(crate) fn model_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: VERTEX_BYTES as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -875,7 +912,7 @@ fn model_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
-fn model_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+pub(crate) fn model_instance_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: MODEL_INSTANCE_BYTES as u64,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -883,17 +920,17 @@ fn model_instance_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
-struct GpuModelMesh {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    index_count: u32,
+pub(crate) struct GpuModelMesh {
+    pub(crate) vertices: wgpu::Buffer,
+    pub(crate) indices: wgpu::Buffer,
+    pub(crate) index_count: u32,
 }
 
-struct GpuModelTexture {
-    view: wgpu::TextureView,
-    sampler: wgpu::Sampler,
+pub(crate) struct GpuModelTexture {
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) sampler: wgpu::Sampler,
     /// Kept alive while the view is referenced by a material bind group.
-    _texture: wgpu::Texture,
+    pub(crate) _texture: wgpu::Texture,
 }
 
 struct GpuModelDraw {
@@ -907,14 +944,14 @@ struct GpuModelDraw {
     blend: bool,
 }
 
-struct FallbackTexture {
-    _white_srgb: wgpu::Texture,
-    white_srgb_view: wgpu::TextureView,
-    _white_linear: wgpu::Texture,
-    white_linear_view: wgpu::TextureView,
-    _normal: wgpu::Texture,
-    normal_view: wgpu::TextureView,
-    sampler: wgpu::Sampler,
+pub(crate) struct FallbackTexture {
+    pub(crate) _white_srgb: wgpu::Texture,
+    pub(crate) white_srgb_view: wgpu::TextureView,
+    pub(crate) _white_linear: wgpu::Texture,
+    pub(crate) white_linear_view: wgpu::TextureView,
+    pub(crate) _normal: wgpu::Texture,
+    pub(crate) normal_view: wgpu::TextureView,
+    pub(crate) sampler: wgpu::Sampler,
 }
 
 struct RegisteredModelDraw {
@@ -1534,66 +1571,7 @@ impl ModelSceneRenderer {
         queue: &wgpu::Queue,
         texture: &ModelTexture,
     ) -> Result<GpuModelTexture, ModelSceneError> {
-        let asset = TextureAsset {
-            width: texture.width,
-            height: texture.height,
-            rgba: texture.rgba.clone(),
-        };
-        let mips = generate_mip_chain(&asset);
-        let mip_levels = u32::try_from(mips.len())
-            .map_err(|_| ModelSceneError::ArithmeticOverflow("texture mips"))?;
-        let gpu_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("oncraft-model-texture"),
-            size: wgpu::Extent3d {
-                width: texture.width,
-                height: texture.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: mip_levels,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: if texture.srgb {
-                wgpu::TextureFormat::Rgba8UnormSrgb
-            } else {
-                wgpu::TextureFormat::Rgba8Unorm
-            },
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        for (level, mip) in mips.iter().enumerate() {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &gpu_texture,
-                    mip_level: level as u32,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &mip.rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(mip.width * 4),
-                    rows_per_image: Some(mip.height),
-                },
-                wgpu::Extent3d {
-                    width: mip.width,
-                    height: mip.height,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-        let view = gpu_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sampler = create_sampler(
-            device,
-            texture.wrap_s,
-            texture.wrap_t,
-            texture.mag_filter,
-            texture.min_filter,
-        );
-        Ok(GpuModelTexture {
-            view,
-            sampler,
-            _texture: gpu_texture,
-        })
+        upload_texture(device, queue, texture)
     }
 
     /// Refresh the camera/light uniform. Runs once per frame; geometry,
@@ -1748,7 +1726,10 @@ impl ModelSceneRenderer {
 
 /// Far-to-near order for transparent draws, with the draw index as a stable
 /// tie-breaker. Distances are squared world-space distances from the camera.
-fn sorted_blend_order(draws: impl Iterator<Item = (usize, Vec3)>, eye: Vec3) -> Vec<u32> {
+pub(crate) fn sorted_blend_order(
+    draws: impl Iterator<Item = (usize, Vec3)>,
+    eye: Vec3,
+) -> Vec<u32> {
     let mut order: Vec<(f32, u32)> = draws
         .map(|(index, center)| ((center - eye).length_squared(), index as u32))
         .collect();
@@ -1756,13 +1737,17 @@ fn sorted_blend_order(draws: impl Iterator<Item = (usize, Vec3)>, eye: Vec3) -> 
     order.into_iter().map(|(_, index)| index).collect()
 }
 
-fn check_buffer_size(what: &'static str, size: u64, max: u64) -> Result<(), ModelSceneError> {
+pub(crate) fn check_buffer_size(
+    what: &'static str,
+    size: u64,
+    max: u64,
+) -> Result<(), ModelSceneError> {
     if size > max {
         return Err(ModelSceneError::BufferTooLarge { what, size, max });
     }
     Ok(())
 }
-fn create_instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+pub(crate) fn create_instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("oncraft-model-instances"),
         size: (count.max(1) * MODEL_INSTANCE_BYTES) as u64,
@@ -1771,7 +1756,7 @@ fn create_instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     })
 }
 
-fn upload_mesh(
+pub(crate) fn upload_mesh(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     mesh: &ModelMesh,
@@ -1798,7 +1783,75 @@ fn upload_mesh(
     })
 }
 
-fn create_sampler(
+/// Upload one RGBA8 texture with a generated mip chain and its sampler.
+pub(crate) fn upload_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &ModelTexture,
+) -> Result<GpuModelTexture, ModelSceneError> {
+    let asset = TextureAsset {
+        width: texture.width,
+        height: texture.height,
+        rgba: texture.rgba.clone(),
+    };
+    let mips = generate_mip_chain(&asset);
+    let mip_levels = u32::try_from(mips.len())
+        .map_err(|_| ModelSceneError::ArithmeticOverflow("texture mips"))?;
+    let gpu_texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-model-texture"),
+        size: wgpu::Extent3d {
+            width: texture.width,
+            height: texture.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: mip_levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: if texture.srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        },
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, mip) in mips.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &gpu_texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &mip.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(mip.width * 4),
+                rows_per_image: Some(mip.height),
+            },
+            wgpu::Extent3d {
+                width: mip.width,
+                height: mip.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    let view = gpu_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = create_sampler(
+        device,
+        texture.wrap_s,
+        texture.wrap_t,
+        texture.mag_filter,
+        texture.min_filter,
+    );
+    Ok(GpuModelTexture {
+        view,
+        sampler,
+        _texture: gpu_texture,
+    })
+}
+
+pub(crate) fn create_sampler(
     device: &wgpu::Device,
     wrap_s: ModelWrap,
     wrap_t: ModelWrap,
@@ -1820,7 +1873,7 @@ fn create_sampler(
 /// Layout for the five glTF material texture slots, each paired with its own
 /// sampler: bindings `2n` = texture, `2n + 1` = sampler for base colour,
 /// normal, metallic-roughness, occlusion and emissive respectively.
-fn model_texture_bgl_entries() -> [wgpu::BindGroupLayoutEntry; 10] {
+pub(crate) fn model_texture_bgl_entries() -> [wgpu::BindGroupLayoutEntry; 10] {
     let texture = |binding: u32| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -1851,7 +1904,7 @@ fn model_texture_bgl_entries() -> [wgpu::BindGroupLayoutEntry; 10] {
     ]
 }
 
-fn create_material_bind_group(
+pub(crate) fn create_material_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     material: &ModelMaterial,
@@ -1933,7 +1986,10 @@ fn create_material_bind_group(
     })
 }
 
-fn create_fallback_textures(device: &wgpu::Device, queue: &wgpu::Queue) -> FallbackTexture {
+pub(crate) fn create_fallback_textures(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> FallbackTexture {
     let (white_srgb, white_srgb_view) = create_solid_texture(
         device,
         queue,
@@ -1973,7 +2029,7 @@ fn create_fallback_textures(device: &wgpu::Device, queue: &wgpu::Queue) -> Fallb
     }
 }
 
-fn create_solid_texture(
+pub(crate) fn create_solid_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,

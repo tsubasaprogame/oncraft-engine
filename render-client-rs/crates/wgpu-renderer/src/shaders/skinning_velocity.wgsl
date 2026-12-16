@@ -18,6 +18,11 @@
 //! floating-origin handling stay in the matrices, matching the PBR velocity
 //! convention exactly.
 //!
+//! Alpha masking uses the same shared material group as the colour and depth
+//! pipelines: the base-colour texture is sampled once in uniform control flow
+//! and tested against the packed mask cutoff. Blend draws are excluded on the
+//! CPU and therefore never reach this pipeline.
+//!
 //! A first appearance or missing id is uploaded with `previous_* == current_*`
 //! by the CPU, so its object velocity is a valid zero. A clip position behind
 //! either camera, a non-finite value or an alpha-tested fragment writes
@@ -39,6 +44,23 @@ var<storage, read> current_palette: array<mat4x4<f32>>;
 @group(0) @binding(2)
 var<storage, read> previous_palette: array<mat4x4<f32>>;
 
+@group(1) @binding(0)
+var base_texture: texture_2d<f32>;
+
+@group(1) @binding(1)
+var base_sampler: sampler;
+
+struct MaterialUniforms {
+    base_color: vec4<f32>,
+    emissive_flags: vec4<f32>,
+    params: vec4<f32>,
+    texture_flags: vec4<f32>,
+    material_params: vec4<f32>,
+};
+
+@group(1) @binding(10)
+var<uniform> material: MaterialUniforms;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -54,7 +76,8 @@ struct VertexInput {
     @location(10) previous_model_1: vec4<f32>,
     @location(11) previous_model_2: vec4<f32>,
     @location(12) previous_model_3: vec4<f32>,
-    // x base-colour alpha, y alpha cutoff.
+    // Legacy alpha lanes remain in the 160-byte instance layout; the packed
+    // material uniform is authoritative.
     @location(13) alpha: vec4<f32>,
     // x current palette offset, y previous palette offset, z joint count.
     @location(14) skin: vec4<u32>,
@@ -64,7 +87,7 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) current_clip: vec4<f32>,
     @location(1) previous_clip: vec4<f32>,
-    @location(2) alpha: vec4<f32>,
+    @location(2) uv: vec2<f32>,
 };
 
 fn current_skin_matrix(joints: vec4<u32>, weights: vec4<f32>, offset: u32) -> mat4x4<f32> {
@@ -125,7 +148,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.clip_position = current;
     output.current_clip = current;
     output.previous_clip = previous;
-    output.alpha = input.alpha;
+    output.uv = input.uv;
     return output;
 }
 
@@ -135,8 +158,14 @@ fn finite(value: f32) -> bool {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Same alpha cutoff as the colour and depth skinned pipelines.
-    if (input.alpha.y > 0.0 && input.alpha.x < input.alpha.y) {
+    // Uniform sampling before any discard, matching the colour/prepass mask.
+    let base_sample = textureSample(base_texture, base_sampler, input.uv);
+    var base = material.base_color;
+    if (material.texture_flags.x > 0.5) {
+        base = base * base_sample;
+    }
+    let alpha_cutoff = material.params.z;
+    if (alpha_cutoff > 0.0 && base.a < alpha_cutoff) {
         discard;
     }
     if (input.current_clip.w <= 1.0e-6 || input.previous_clip.w <= 1.0e-6) {

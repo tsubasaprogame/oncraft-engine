@@ -1,5 +1,6 @@
 //! Skeletal skinning forward shader: linear blend skinning (up to four
-//! influences), one directional light and a metallic/roughness PBR surface.
+//! influences), one directional light and the full glTF metallic-roughness
+//! material shared with the static model-scene path.
 //!
 //! The palette is a read-only storage buffer of column-major `mat4x4<f32>`
 //! entries. `skin.x` is the first palette index for the current draw; the
@@ -7,11 +8,18 @@
 //! validated on the CPU and sum to one, so the shader can accumulate without
 //! a final divide.
 //!
-//! `fs_main` is the original unshadowed path: linear base colour (optionally
-//! sRGB-decoded), GGX/Smith/Schlick direct light, constant ambient and
-//! emissive. `fs_main_shadow` adds the shared CSM visibility lookup with the
-//! exact split/bias/PCF conventions of `pbr.wgsl`; with cascade count zero it
-//! returns one and reproduces the unshadowed direct term.
+//! Group 1 is the per-draw material: five texture/sampler pairs for base
+//! colour, normal, metallic-roughness, occlusion and emissive, plus the
+//! dynamic-offset `PackedModelMaterial` uniform at binding 10. The material
+//! lanes and evaluation order match `model_scene.wgsl`: base colour with
+//! alpha mode/cutoff, double-sided normal flip, tangent-space normal map,
+//! metallic/roughness map, occlusion strength and emissive map.
+//!
+//! `fs_main` is the original unshadowed path: GGX/Smith/Schlick direct light,
+//! ambient and emissive. `fs_main_shadow` adds the shared CSM visibility
+//! lookup with the exact split/bias/PCF conventions of `pbr.wgsl`; with
+//! cascade count zero it returns one and reproduces the unshadowed direct
+//! term.
 //!
 //! The uniform block is the full `PbrFrameUniform` layout so the shadow entry
 //! point can read the same cascade data. The unshadowed pipeline writes only
@@ -41,6 +49,49 @@ var shadow_map: texture_depth_2d_array;
 @group(0) @binding(3)
 var shadow_sampler: sampler_comparison;
 
+@group(1) @binding(0)
+var base_texture: texture_2d<f32>;
+
+@group(1) @binding(1)
+var base_sampler: sampler;
+
+@group(1) @binding(2)
+var normal_texture: texture_2d<f32>;
+
+@group(1) @binding(3)
+var normal_sampler: sampler;
+
+@group(1) @binding(4)
+var metallic_roughness_texture: texture_2d<f32>;
+
+@group(1) @binding(5)
+var metallic_roughness_sampler: sampler;
+
+@group(1) @binding(6)
+var occlusion_texture: texture_2d<f32>;
+
+@group(1) @binding(7)
+var occlusion_sampler: sampler;
+
+@group(1) @binding(8)
+var emissive_texture: texture_2d<f32>;
+
+@group(1) @binding(9)
+var emissive_sampler: sampler;
+
+// Dynamic-offset material uniform populated from the shared model-material
+// packing helper on the CPU.
+struct MaterialUniforms {
+    base_color: vec4<f32>,
+    emissive_flags: vec4<f32>,
+    params: vec4<f32>,
+    texture_flags: vec4<f32>,
+    material_params: vec4<f32>,
+};
+
+@group(1) @binding(10)
+var<uniform> material: MaterialUniforms;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -54,6 +105,8 @@ struct VertexInput {
     @location(9) normal_0: vec4<f32>,
     @location(10) normal_1: vec4<f32>,
     @location(11) normal_2: vec4<f32>,
+    // Legacy per-instance material lanes stay in the instance layout for
+    // source/buffer compatibility; the fragment shader reads group 1 instead.
     @location(12) base_color: vec4<f32>,
     @location(13) emissive: vec4<f32>,
     @location(14) params: vec4<f32>,
@@ -65,9 +118,7 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) base_color: vec4<f32>,
-    @location(3) emissive: vec4<f32>,
-    @location(4) params: vec4<f32>,
+    @location(2) uv: vec2<f32>,
 };
 
 /// Linear blend of up to four palette matrices.
@@ -110,25 +161,162 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.world = world.xyz;
     // Rotation/scale of the blended bone matrix plus the model normal matrix.
     output.normal = normal_matrix * (skin_normal * input.normal);
-    output.base_color = input.base_color;
-    output.emissive = input.emissive;
-    output.params = input.params;
+    output.uv = input.uv;
     return output;
 }
 
 const PI: f32 = 3.141592653589793;
 
-fn srgb_to_linear_channel(value: f32) -> f32 {
-    let v = clamp(value, 0.0, 1.0);
-    return select(v / 12.92, pow((v + 0.055) / 1.055, 2.4), v > 0.04045);
+fn normalize_or_zero(value: vec3<f32>) -> vec3<f32> {
+    let length_squared = dot(value, value);
+    if (length_squared > 1e-12) {
+        return value * inverseSqrt(length_squared);
+    }
+    return vec3<f32>(0.0, 1.0, 0.0);
 }
 
-fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        srgb_to_linear_channel(rgb.x),
-        srgb_to_linear_channel(rgb.y),
-        srgb_to_linear_channel(rgb.z),
+/// Derivative-based tangent frame matching `model_scene.wgsl`. Derivatives are
+/// passed in from the uniform-control-flow sample block.
+fn cotangent_frame(
+    n: vec3<f32>,
+    dp1: vec3<f32>,
+    dp2: vec3<f32>,
+    duv1: vec2<f32>,
+    duv2: vec2<f32>,
+) -> mat3x3<f32> {
+    let dp2perp = cross(dp2, n);
+    let dp1perp = cross(n, dp1);
+    let t = dp2perp * duv1.x + dp1perp * duv2.x;
+    let b = dp2perp * duv1.y + dp1perp * duv2.y;
+    let max_len = max(dot(t, t), dot(b, b));
+    if (max_len > 1e-12) {
+        let scale = inverseSqrt(max_len);
+        return mat3x3<f32>(t * scale, b * scale, n);
+    }
+    let helper = select(
+        vec3<f32>(1.0, 0.0, 0.0),
+        vec3<f32>(0.0, 1.0, 0.0),
+        abs(n.x) > 0.9,
     );
+    let tangent = normalize(cross(helper, n));
+    let bitangent = cross(n, tangent);
+    return mat3x3<f32>(tangent, bitangent, n);
+}
+
+struct SurfaceSamples {
+    base: vec4<f32>,
+    normal: vec3<f32>,
+    metallic_roughness: vec4<f32>,
+    occlusion: f32,
+    emissive: vec3<f32>,
+    dp1: vec3<f32>,
+    dp2: vec3<f32>,
+    duv1: vec2<f32>,
+    duv2: vec2<f32>,
+};
+
+/// Sample every texture and take every screen-space derivative before any
+/// discard or non-uniform branch, so implicit LOD selection stays in uniform
+/// control flow (WGSL uniformity requirement).
+fn sample_surface(input: VertexOutput) -> SurfaceSamples {
+    var samples: SurfaceSamples;
+    samples.base = textureSample(base_texture, base_sampler, input.uv);
+    samples.normal = textureSample(normal_texture, normal_sampler, input.uv).xyz
+        * 2.0
+        - vec3<f32>(1.0);
+    samples.metallic_roughness = textureSample(
+        metallic_roughness_texture,
+        metallic_roughness_sampler,
+        input.uv,
+    );
+    samples.occlusion = textureSample(occlusion_texture, occlusion_sampler, input.uv).r;
+    samples.emissive = textureSample(emissive_texture, emissive_sampler, input.uv).rgb;
+    samples.dp1 = dpdx(input.world);
+    samples.dp2 = dpdy(input.world);
+    samples.duv1 = dpdx(input.uv);
+    samples.duv2 = dpdy(input.uv);
+    return samples;
+}
+
+struct Surface {
+    albedo: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    normal: vec3<f32>,
+    occlusion: f32,
+    emissive: vec3<f32>,
+    alpha: f32,
+    visible: bool,
+};
+
+/// Decode the packed material lanes and sampled textures exactly like the
+/// static `model_scene.wgsl` path. Returns `visible = false` instead of
+/// discarding so callers perform the discard after all sampling is complete.
+fn decode_surface(
+    input: VertexOutput,
+    samples: SurfaceSamples,
+    front_facing: bool,
+) -> Surface {
+    let double_sided = material.material_params.z > 0.5;
+    let alpha_cutoff = material.params.z;
+    var base = material.base_color;
+    if (material.texture_flags.x > 0.5) {
+        base = base * samples.base;
+    }
+    var visible = true;
+    if (!double_sided && !front_facing) {
+        visible = false;
+    }
+    if (alpha_cutoff > 0.0 && base.a < alpha_cutoff) {
+        visible = false;
+    }
+
+    var normal = normalize_or_zero(input.normal);
+    if (!front_facing) {
+        normal = -normal;
+    }
+    if (material.texture_flags.y > 0.5) {
+        let scale = material.material_params.x;
+        let tangent_normal = vec3<f32>(
+            samples.normal.x * scale,
+            samples.normal.y * scale,
+            samples.normal.z,
+        );
+        let tbn = cotangent_frame(normal, samples.dp1, samples.dp2, samples.duv1, samples.duv2);
+        normal = normalize_or_zero(tbn * tangent_normal);
+    }
+
+    var metallic = material.params.x;
+    var roughness = material.params.y;
+    if (material.texture_flags.z > 0.5) {
+        roughness = roughness * samples.metallic_roughness.g;
+        metallic = metallic * samples.metallic_roughness.b;
+    }
+    metallic = clamp(metallic, 0.0, 1.0);
+    roughness = clamp(roughness, 0.04, 1.0);
+
+    var occlusion = 1.0;
+    if (material.texture_flags.w > 0.5) {
+        occlusion = mix(1.0, samples.occlusion, clamp(material.material_params.y, 0.0, 1.0));
+    }
+
+    var emissive = max(material.emissive_flags.rgb, vec3<f32>(0.0));
+    if (material.emissive_flags.w > 0.5) {
+        emissive = emissive * samples.emissive;
+    }
+
+    var surface: Surface;
+    surface.albedo = max(base.rgb, vec3<f32>(0.0));
+    surface.metallic = metallic;
+    surface.roughness = roughness;
+    surface.normal = normal;
+    surface.occlusion = occlusion;
+    surface.emissive = emissive;
+    // Opaque and masked surfaces write a fully opaque alpha so the colour
+    // target stays valid for compositing; only blend draws emit base alpha.
+    surface.alpha = select(1.0, clamp(base.a, 0.0, 1.0), material.params.w > 0.5);
+    surface.visible = visible;
+    return surface;
 }
 
 fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
@@ -154,25 +342,12 @@ fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(one_minus_cos, 5.0);
 }
 
-@fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Same opt-in alpha test as `pbr.wgsl`; `params.w == 0` is opaque.
-    if (input.params.w > 0.0 && input.base_color.a < input.params.w) {
-        discard;
-    }
-    var base = input.base_color;
-    if (input.params.z > 0.5) {
-        base = vec4<f32>(srgb_to_linear(base.rgb), base.a);
-    }
-    let albedo = max(base.rgb, vec3<f32>(0.0));
-    let metallic = clamp(input.params.x, 0.0, 1.0);
-    let roughness = clamp(input.params.y, 0.04, 1.0);
+fn shade_surface(input: VertexOutput, surface: Surface, visibility: f32) -> vec3<f32> {
+    let albedo = surface.albedo;
+    let metallic = surface.metallic;
+    let roughness = surface.roughness;
+    let n = surface.normal;
 
-    let normal_length = length(input.normal);
-    var n = vec3<f32>(0.0, 1.0, 0.0);
-    if (normal_length > 1e-6) {
-        n = input.normal / normal_length;
-    }
     let to_camera = frame.camera_position.xyz - input.world;
     let view_length = length(to_camera);
     var v = vec3<f32>(0.0, 0.0, 1.0);
@@ -195,11 +370,28 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         / max(4.0 * n_dot_v * n_dot_l, 1e-4);
     let diffuse_weight = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
     let radiance = frame.light_color.rgb;
-    let direct = (diffuse_weight * albedo / PI + specular) * radiance * n_dot_l;
+    let direct = (diffuse_weight * albedo / PI + specular)
+        * radiance
+        * n_dot_l
+        * visibility;
 
-    let ambient = albedo * frame.ambient.rgb;
-    let color = direct + ambient + max(input.emissive.rgb, vec3<f32>(0.0));
-    return vec4<f32>(color, 1.0);
+    let ambient = albedo * frame.ambient.rgb * surface.occlusion;
+    return direct + ambient + surface.emissive;
+}
+
+@fragment
+fn fs_main(
+    input: VertexOutput,
+    @builtin(front_facing) front_facing: bool,
+) -> @location(0) vec4<f32> {
+    // Uniform sampling/derivative block runs before any discard or branch.
+    let samples = sample_surface(input);
+    let surface = decode_surface(input, samples, front_facing);
+    if (!surface.visible) {
+        discard;
+    }
+    let color = shade_surface(input, surface, 1.0);
+    return vec4<f32>(color, surface.alpha);
 }
 
 /// Cascade whose far split is the first one beyond `view_depth`; mirrors
@@ -264,59 +456,42 @@ fn shadow_visibility(world: vec3<f32>, n_dot_l: f32) -> f32 {
 /// direct sun is attenuated by the shared CSM visibility. Ambient and emissive
 /// stay unshadowed, matching PBR/terrain/vegetation.
 @fragment
-fn fs_main_shadow(input: VertexOutput) -> @location(0) vec4<f32> {
-    if (input.params.w > 0.0 && input.base_color.a < input.params.w) {
+fn fs_main_shadow(
+    input: VertexOutput,
+    @builtin(front_facing) front_facing: bool,
+) -> @location(0) vec4<f32> {
+    let samples = sample_surface(input);
+    let surface = decode_surface(input, samples, front_facing);
+    if (!surface.visible) {
         discard;
     }
-    var base = input.base_color;
-    if (input.params.z > 0.5) {
-        base = vec4<f32>(srgb_to_linear(base.rgb), base.a);
-    }
-    let albedo = max(base.rgb, vec3<f32>(0.0));
-    let metallic = clamp(input.params.x, 0.0, 1.0);
-    let roughness = clamp(input.params.y, 0.04, 1.0);
-
-    let normal_length = length(input.normal);
-    var n = vec3<f32>(0.0, 1.0, 0.0);
-    if (normal_length > 1e-6) {
-        n = input.normal / normal_length;
-    }
-    let to_camera = frame.camera_position.xyz - input.world;
-    let view_length = length(to_camera);
-    var v = vec3<f32>(0.0, 0.0, 1.0);
-    if (view_length > 1e-6) {
-        v = to_camera / view_length;
-    }
-    let l = normalize(frame.light_direction.xyz);
-    let h = normalize(v + l);
-
-    let n_dot_l = max(dot(n, l), 0.0);
-    let n_dot_v = max(dot(n, v), 1e-4);
-    let n_dot_h = max(dot(n, h), 0.0);
-    let h_dot_v = max(dot(h, v), 0.0);
-
-    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
-    let fresnel = fresnel_schlick(h_dot_v, f0);
-    let distribution = distribution_ggx(n_dot_h, roughness);
-    let geometry = geometry_smith(n_dot_v, n_dot_l, roughness);
-    let specular = (distribution * geometry * fresnel)
-        / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-    let diffuse_weight = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
-    let radiance = frame.light_color.rgb;
+    let light_direction = normalize(frame.light_direction.xyz);
+    let n_dot_l = max(dot(surface.normal, light_direction), 0.0);
     let visibility = shadow_visibility(input.world, n_dot_l);
-    let direct = (diffuse_weight * albedo / PI + specular) * radiance * n_dot_l * visibility;
-
-    let ambient = albedo * frame.ambient.rgb;
-    let color = direct + ambient + max(input.emissive.rgb, vec3<f32>(0.0));
-    return vec4<f32>(color, 1.0);
+    let color = shade_surface(input, surface, visibility);
+    return vec4<f32>(color, surface.alpha);
 }
 
 /// Depth-only prepass entry. The vertex stage is the same `vs_main`, so the
-/// clip positions and the alpha cutoff match `fs_main` exactly. The pipeline
-/// has no colour targets and writes depth with `LessEqual`.
+/// clip positions, double-sided discard and alpha cutoff match `fs_main`
+/// exactly. The pipeline has no colour targets and writes depth with
+/// `LessEqual`.
 @fragment
-fn fs_depth(input: VertexOutput) {
-    if (input.params.w > 0.0 && input.base_color.a < input.params.w) {
+fn fs_depth(
+    input: VertexOutput,
+    @builtin(front_facing) front_facing: bool,
+) {
+    let samples = sample_surface(input);
+    let double_sided = material.material_params.z > 0.5;
+    var base = material.base_color;
+    if (material.texture_flags.x > 0.5) {
+        base = base * samples.base;
+    }
+    let alpha_cutoff = material.params.z;
+    if (!double_sided && !front_facing) {
+        discard;
+    }
+    if (alpha_cutoff > 0.0 && base.a < alpha_cutoff) {
         discard;
     }
 }

@@ -13,14 +13,15 @@
 //! * Linear blend skinning with up to four influences and 128 joints per skin,
 //!   matching the renderer's limits.
 //! * Bind-pose rendering when a scene has a skin but no clips.
-//! * Material factors (base colour, metallic, roughness, emissive, alpha-test
-//!   cutoff). Imported base-colour textures are used by the static model path;
-//!   the skinned path currently stays on factors only.
+//! * Full glTF PBR materials: base-colour, metallic-roughness, normal,
+//!   occlusion and emissive textures, normal/occlusion strengths,
+//!   `alphaMode=blend` and `doubleSided`, matching the static model path.
 //!
 //! Everything here is clock-free: callers pass the clip time. The same clip,
 //! time and scene produce bit-identical palettes on every run.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 use oncraft_client_core::animation::{AnimationPlayer, AnimationSample, ClipInfo};
@@ -29,8 +30,9 @@ use oncraft_render_import::schema::{
     ImportedScene, Interpolation,
 };
 use oncraft_wgpu_renderer::{
-    DirectionalLight, Material, SkinnedDraw, SkinnedFrame, SkinnedMesh, SkinnedMeshHandle,
-    SkinnedVertex, MAX_SKIN_JOINTS,
+    DirectionalLight, Material, ModelAlphaMode, ModelMaterial, ModelScene, ModelTexture,
+    SkinnedDraw, SkinnedFrame, SkinnedMesh, SkinnedMeshHandle, SkinnedPbrMaterial, SkinnedVertex,
+    MAX_SKIN_JOINTS,
 };
 
 /// Runtime animation data extracted from an imported scene.
@@ -43,6 +45,10 @@ pub struct ModelAnimation {
     clips: Vec<AnimationClip>,
     /// Parent-before-child evaluation order, independent of source indices.
     order: Vec<usize>,
+    /// Shared scene textures referenced by draw materials. Rebuilt only when
+    /// the scene's texture list changes so repeated material syncs reuse the
+    /// same `Arc` pointers and the renderer's GPU texture cache.
+    texture_cache: Vec<Arc<ModelTexture>>,
 }
 
 /// One public clip description for CLI/HUD diagnostics.
@@ -253,6 +259,7 @@ struct AnimationDraw {
     mesh: usize,
     skin: usize,
     material: Material,
+    pbr: SkinnedPbrMaterial,
     id: String,
 }
 
@@ -440,19 +447,24 @@ impl ModelAnimation {
                         slot
                     }
                 };
-                let material = match primitive.material {
-                    Some(index) => scene
-                        .materials
-                        .iter()
-                        .find(|material| material.index == index)
-                        .map(material_from_imported)
-                        .ok_or_else(|| {
-                            AnimationLoadError::Invalid(format!(
-                                "mesh {mesh_index} primitive {} references missing material {index}",
-                                primitive.index
-                            ))
-                        })?,
-                    None => Material::default(),
+                let (material, pbr) = match primitive.material {
+                    Some(index) => {
+                        let imported = scene
+                            .materials
+                            .iter()
+                            .find(|material| material.index == index)
+                            .ok_or_else(|| {
+                                AnimationLoadError::Invalid(format!(
+                                    "mesh {mesh_index} primitive {} references missing material {index}",
+                                    primitive.index
+                                ))
+                            })?;
+                        (
+                            material_from_imported(imported),
+                            pbr_from_imported(imported),
+                        )
+                    }
+                    None => (Material::default(), SkinnedPbrMaterial::default()),
                 };
                 let node_name = node
                     .name
@@ -462,6 +474,7 @@ impl ModelAnimation {
                     mesh: mesh_slot,
                     skin: skin_slot,
                     material,
+                    pbr,
                     id: format!("{node_name}-{}", primitive.index),
                 });
             }
@@ -543,7 +556,55 @@ impl ModelAnimation {
             draws,
             clips,
             order,
+            texture_cache: Vec::new(),
         }))
+    }
+
+    /// Refresh every skinned draw's material from the runtime scene.
+    ///
+    /// `skinned_draws[i]` is the index of the `scene.draws` entry owned by
+    /// `self.draws[i]`; the loader keeps them 1:1 in node/primitive order.
+    /// Called once after scene conversion and again after material overrides
+    /// change material entries or remap a draw. Scene texture `Arc`s are
+    /// cached here so repeated syncs reuse the same pointers.
+    pub(crate) fn sync_materials(
+        &mut self,
+        scene: &ModelScene,
+        skinned_draws: &[usize],
+    ) -> Result<(), AnimationLoadError> {
+        if skinned_draws.len() != self.draws.len() {
+            return Err(AnimationLoadError::Invalid(format!(
+                "scene has {} skinned draws but the animation owns {}",
+                skinned_draws.len(),
+                self.draws.len()
+            )));
+        }
+        let textures_changed = self.texture_cache.len() != scene.textures.len()
+            || self
+                .texture_cache
+                .iter()
+                .zip(&scene.textures)
+                .any(|(cached, texture)| cached.as_ref() != texture);
+        if textures_changed {
+            self.texture_cache = scene.textures.iter().cloned().map(Arc::new).collect();
+        }
+        for (draw, draw_index) in self.draws.iter_mut().zip(skinned_draws) {
+            let scene_draw = scene.draws.get(*draw_index).ok_or_else(|| {
+                AnimationLoadError::Invalid(format!(
+                    "skinned draw index {draw_index} is outside {} scene draws",
+                    scene.draws.len()
+                ))
+            })?;
+            let material = scene.materials.get(scene_draw.material).ok_or_else(|| {
+                AnimationLoadError::Invalid(format!(
+                    "draw {draw_index} references missing material {}",
+                    scene_draw.material
+                ))
+            })?;
+            draw.material = material_from_scene(material);
+            draw.pbr = pbr_from_scene(material, &self.texture_cache);
+        }
+        Ok(())
     }
 
     pub fn clips(&self) -> &[AnimationClip] {
@@ -673,13 +734,16 @@ impl ModelAnimation {
                     draw.material.emissive[1].max(0.0) + instance.emissive[1].max(0.0),
                     draw.material.emissive[2].max(0.0) + instance.emissive[2].max(0.0),
                 ];
-                draws.push(SkinnedDraw::new(
-                    format!("{}#{instance_index}", draw.id),
-                    SkinnedMeshHandle::new(draw.mesh as u32),
-                    instance.model,
-                    material,
-                    palettes[draw.skin].clone(),
-                ));
+                draws.push(
+                    SkinnedDraw::new(
+                        format!("{}#{instance_index}", draw.id),
+                        SkinnedMeshHandle::new(draw.mesh as u32),
+                        instance.model,
+                        material,
+                        palettes[draw.skin].clone(),
+                    )
+                    .with_pbr(Some(draw.pbr.clone())),
+                );
             }
         }
         SkinnedFrame::with_content(DirectionalLight::default(), self.meshes.clone(), draws)
@@ -870,6 +934,50 @@ fn evaluation_order(nodes: &[AnimationNode]) -> Result<Vec<usize>, AnimationLoad
         visit(slot, nodes, &mut state, &mut order)?;
     }
     Ok(order)
+}
+
+fn pbr_from_imported(material: &ImportedMaterial) -> SkinnedPbrMaterial {
+    SkinnedPbrMaterial {
+        normal_scale: material.normal_scale.unwrap_or(1.0),
+        occlusion_strength: material.occlusion_strength.unwrap_or(1.0).clamp(0.0, 1.0),
+        alpha_mode: alpha_mode_from_imported(material.alpha_mode),
+        double_sided: material.double_sided,
+        ..SkinnedPbrMaterial::default()
+    }
+}
+
+fn alpha_mode_from_imported(mode: AlphaMode) -> ModelAlphaMode {
+    match mode {
+        AlphaMode::Opaque => ModelAlphaMode::Opaque,
+        AlphaMode::Mask => ModelAlphaMode::Mask,
+        AlphaMode::Blend => ModelAlphaMode::Blend,
+    }
+}
+
+fn material_from_scene(material: &ModelMaterial) -> Material {
+    let mut result = Material::new(
+        material.base_color,
+        material.metallic,
+        material.roughness,
+        material.emissive,
+    );
+    result.alpha_cutoff = material.alpha_cutoff;
+    result
+}
+
+fn pbr_from_scene(material: &ModelMaterial, textures: &[Arc<ModelTexture>]) -> SkinnedPbrMaterial {
+    let texture = |slot: Option<usize>| slot.and_then(|index| textures.get(index)).cloned();
+    SkinnedPbrMaterial {
+        base_color_texture: texture(material.base_color_texture),
+        metallic_roughness_texture: texture(material.metallic_roughness_texture),
+        normal_texture: texture(material.normal_texture),
+        occlusion_texture: texture(material.occlusion_texture),
+        emissive_texture: texture(material.emissive_texture),
+        normal_scale: material.normal_scale,
+        occlusion_strength: material.occlusion_strength,
+        alpha_mode: material.alpha_mode,
+        double_sided: material.double_sided,
+    }
 }
 
 fn material_from_imported(material: &ImportedMaterial) -> Material {

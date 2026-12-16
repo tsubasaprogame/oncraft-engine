@@ -381,11 +381,20 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         }
         None => None,
     };
-    if let (Some(loaded), Some(path)) = (model_scene.as_mut(), args.material_overrides.as_ref()) {
+    let mut models = crate::model_scene::load_named_models(&args.models)
+        .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+    let mut attachments = crate::model_scene::load_bone_attachments(
+        &args.attachments,
+        model_scene
+            .as_ref()
+            .and_then(|loaded| loaded.animation.as_ref()),
+    )
+    .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+    if let Some(path) = args.material_overrides.as_ref() {
         let overrides = crate::material_overrides::load_material_overrides(path)
             .map_err(|error| WindowError::ModelScene(error.to_string()))?;
         let report = overrides
-            .apply(loaded)
+            .apply_many(model_scene.as_mut(), &mut models, &mut attachments)
             .map_err(|error| WindowError::ModelScene(error.to_string()))?;
         println!(
             "material-overrides: path={} materials={} objects={} draw_materials={}",
@@ -395,8 +404,6 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             report.draw_materials
         );
     }
-    let models = crate::model_scene::load_named_models(&args.models)
-        .map_err(|error| WindowError::ModelScene(error.to_string()))?;
     let ui_document = match &args.ui_document {
         Some(path) => Some(
             UiDocument::load(path).map_err(|error| WindowError::UiDocument(error.to_string()))?,
@@ -445,13 +452,6 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         }
         _ => Vec::new(),
     };
-    let attachments = crate::model_scene::load_bone_attachments(
-        &args.attachments,
-        model_scene
-            .as_ref()
-            .and_then(|loaded| loaded.animation.as_ref()),
-    )
-    .map_err(|error| WindowError::ModelScene(error.to_string()))?;
     validate_startup_clips(model_scene.as_ref(), &models, &args.clips)?;
     for model in &models {
         println!(

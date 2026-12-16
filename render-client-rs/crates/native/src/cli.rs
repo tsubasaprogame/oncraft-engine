@@ -427,6 +427,7 @@ Window (winit + wgpu):
   --attach <BONE>=<FILE>   attach a model to a named skeleton node of
                            --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
+                           and named --model assets (entries may set modelId)
   --export-scene <FILE>    save target for the play-in-editor (window + model-scene)
   --bake-scene <FILE>      write a standalone baked scene (.json or .ocpk) and exit
   --ignore-scene-hash      load an edit even when its base asset hash changed
@@ -720,9 +721,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--model-camera requires --model-scene".to_string(),
         ));
     }
-    if parsed.material_overrides.is_some() && parsed.model_scene.is_none() {
+    if parsed.material_overrides.is_some()
+        && parsed.model_scene.is_none()
+        && parsed.models.is_empty()
+    {
         return Err(CliError::Conflict(
-            "--material-overrides requires --model-scene".to_string(),
+            "--material-overrides requires --model-scene or --model".to_string(),
         ));
     }
     if parsed.export_scene.is_some() && parsed.model_scene.is_none() {
@@ -904,6 +908,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         if parsed.model_scene.is_some() {
             return Err(CliError::Conflict(
                 "--screenshot renders snapshot scenes; --model-scene is not supported".to_string(),
+            ));
+        }
+        if parsed.material_overrides.is_some() {
+            return Err(CliError::Conflict(
+                "--screenshot renders snapshot scenes; --material-overrides is not supported"
+                    .to_string(),
             ));
         }
         if parsed.race || parsed.net_input || parsed.fps {
@@ -2015,6 +2025,58 @@ mod tests {
             Err(CliError::Conflict(_))
         ));
         assert!(USAGE.contains("--model <ID>=<FILE>"));
+    }
+
+    #[test]
+    fn material_overrides_accept_named_models_and_report_conflicts() {
+        let args = run_args(&[
+            "--model",
+            "hero=fixtures/hero.glb",
+            "--material-overrides",
+            "fixtures/materials.json",
+            "--presentation",
+        ]);
+        assert_eq!(1, args.models.len());
+        assert_eq!(
+            Some(PathBuf::from("fixtures/materials.json")),
+            args.material_overrides
+        );
+
+        for (items, expected) in [
+            (
+                vec!["--material-overrides", "materials.json"],
+                "--material-overrides requires --model-scene or --model",
+            ),
+            (
+                vec![
+                    "--model-scene",
+                    "scene.json",
+                    "--material-overrides",
+                    "materials.json",
+                    "--bake-scene",
+                    "baked.json",
+                ],
+                "--bake-scene bakes the source materials; drop --material-overrides",
+            ),
+            (
+                vec![
+                    "--screenshot",
+                    "shot.png",
+                    "--model",
+                    "ship=a.json",
+                    "--material-overrides",
+                    "materials.json",
+                ],
+                "--screenshot renders snapshot scenes; --material-overrides is not supported",
+            ),
+        ] {
+            match parse_args(&items) {
+                Err(CliError::Conflict(message)) => {
+                    assert_eq!(expected, message, "{items:?}");
+                }
+                other => panic!("{items:?}: expected conflict, got {other:?}"),
+            }
+        }
     }
 
     #[test]

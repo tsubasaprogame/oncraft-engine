@@ -33,7 +33,7 @@ use oncraft_render_import::schema::AlphaMode;
 use oncraft_wgpu_renderer::ModelAlphaMode;
 use serde::Deserialize;
 
-use crate::model_scene::LoadedModelScene;
+use crate::model_scene::{LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel};
 
 pub const FORMAT: &str = "oncraft.model-material-overrides";
 pub const VERSION: u32 = 1;
@@ -193,9 +193,14 @@ impl MaterialPatch {
 }
 
 /// Override one source material by index or exact name.
+///
+/// `modelId` selects a named `--model` asset or an `attach:N` attachment;
+/// omitted (or `null`) targets `--model-scene`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MaterialOverride {
+    #[serde(default)]
+    pub model_id: Option<String>,
     #[serde(default)]
     pub index: Option<u32>,
     #[serde(default)]
@@ -204,9 +209,13 @@ pub struct MaterialOverride {
 }
 
 /// Override every draw created from a source node name.
+///
+/// `modelId` has the same targeting semantics as [`MaterialOverride::model_id`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ObjectOverride {
+    #[serde(default)]
+    pub model_id: Option<String>,
     pub name: String,
     pub patch: MaterialPatch,
 }
@@ -263,6 +272,7 @@ impl MaterialOverrides {
         let mut seen = BTreeSet::new();
         for (index, entry) in self.materials.iter().enumerate() {
             let context = format!("materials[{index}]");
+            let scope = validate_model_id(entry.model_id.as_deref(), &context)?;
             match (&entry.index, &entry.name) {
                 (Some(_), Some(_)) => {
                     return Err(MaterialOverrideError::Invalid(format!(
@@ -275,7 +285,7 @@ impl MaterialOverrides {
                     )));
                 }
                 (Some(target), None) => {
-                    if !seen.insert(format!("index:{target}")) {
+                    if !seen.insert((scope.to_string(), format!("index:{target}"))) {
                         return Err(MaterialOverrideError::Invalid(format!(
                             "{context}: duplicate override for material index {target}"
                         )));
@@ -287,7 +297,7 @@ impl MaterialOverrides {
                             "{context}: name must not be empty"
                         )));
                     }
-                    if !seen.insert(format!("name:{target}")) {
+                    if !seen.insert((scope.to_string(), format!("name:{target}"))) {
                         return Err(MaterialOverrideError::Invalid(format!(
                             "{context}: duplicate override for material name '{target}'"
                         )));
@@ -298,6 +308,7 @@ impl MaterialOverrides {
         }
         for (index, entry) in self.objects.iter().enumerate() {
             let context = format!("objects[{index}]");
+            validate_model_id(entry.model_id.as_deref(), &context)?;
             if entry.name.trim().is_empty() {
                 return Err(MaterialOverrideError::Invalid(format!(
                     "{context}: name must not be empty"
@@ -308,13 +319,104 @@ impl MaterialOverrides {
         Ok(())
     }
 
-    /// Apply every entry to an already loaded scene. The scene is validated
-    /// again so a malformed result never reaches the renderer.
+    /// Apply entries without `modelId` to one loaded scene. This is the
+    /// backward-compatible `--model-scene` entry point; entries that name a
+    /// `modelId` are rejected because no such target is provided.
     pub fn apply(
         &self,
         loaded: &mut LoadedModelScene,
     ) -> Result<OverrideReport, MaterialOverrideError> {
+        self.apply_many(Some(loaded), &mut [], &mut [])
+    }
+
+    /// Apply entries to the `--model-scene`, named `--model` assets and
+    /// `attach:N` attachments in one validated pass. Entries without
+    /// `modelId` target the model scene; entries with `modelId` must match a
+    /// registered model or attachment id.
+    pub fn apply_many(
+        &self,
+        model_scene: Option<&mut LoadedModelScene>,
+        models: &mut [LoadedNamedModel],
+        attachments: &mut [LoadedBoneAttachment],
+    ) -> Result<OverrideReport, MaterialOverrideError> {
         self.validate()?;
+        let available: BTreeSet<&str> = models
+            .iter()
+            .map(|model| model.id.as_str())
+            .chain(
+                attachments
+                    .iter()
+                    .map(|attachment| attachment.model.id.as_str()),
+            )
+            .collect();
+        let mut targets_scene = false;
+        for model_id in self
+            .materials
+            .iter()
+            .map(|entry| entry.model_id.as_deref())
+            .chain(self.objects.iter().map(|entry| entry.model_id.as_deref()))
+        {
+            match model_id {
+                Some(id) => {
+                    if !available.contains(id) {
+                        return Err(MaterialOverrideError::Invalid(format!(
+                            "modelId '{id}' does not match any --model or attachment; available targets: {}",
+                            if available.is_empty() {
+                                "(none)".to_string()
+                            } else {
+                                available.iter().copied().collect::<Vec<_>>().join(", ")
+                            }
+                        )));
+                    }
+                }
+                None => targets_scene = true,
+            }
+        }
+        if targets_scene && model_scene.is_none() {
+            return Err(MaterialOverrideError::Invalid(
+                "material overrides without modelId target --model-scene, which is not loaded; add modelId for a named --model".to_string(),
+            ));
+        }
+        let mut report = OverrideReport::default();
+        if let Some(scene) = model_scene {
+            if targets_scene {
+                add_report(&mut report, self.apply_scope(None, scene)?);
+            }
+        }
+        for model in models.iter_mut() {
+            if self.has_scope(Some(&model.id)) {
+                add_report(
+                    &mut report,
+                    self.apply_scope(Some(&model.id), &mut model.loaded)?,
+                );
+            }
+        }
+        for attachment in attachments.iter_mut() {
+            if self.has_scope(Some(&attachment.model.id)) {
+                add_report(
+                    &mut report,
+                    self.apply_scope(Some(&attachment.model.id), &mut attachment.model.loaded)?,
+                );
+            }
+        }
+        Ok(report)
+    }
+
+    fn has_scope(&self, target: Option<&str>) -> bool {
+        self.materials
+            .iter()
+            .any(|entry| entry.model_id.as_deref() == target)
+            || self
+                .objects
+                .iter()
+                .any(|entry| entry.model_id.as_deref() == target)
+    }
+
+    fn apply_scope(
+        &self,
+        target: Option<&str>,
+        loaded: &mut LoadedModelScene,
+    ) -> Result<OverrideReport, MaterialOverrideError> {
         if loaded.material_names.len() != loaded.scene.materials.len() {
             return Err(MaterialOverrideError::Invalid(
                 "loaded scene material name list is out of sync".to_string(),
@@ -326,12 +428,20 @@ impl MaterialOverrides {
             ));
         }
         let mut report = OverrideReport::default();
-        for entry in &self.materials {
+        for entry in self
+            .materials
+            .iter()
+            .filter(|entry| entry.model_id.as_deref() == target)
+        {
             let index = self.resolve_material(loaded, entry)?;
             entry.patch.apply(&mut loaded.scene.materials[index]);
             report.materials += 1;
         }
-        for entry in &self.objects {
+        for entry in self
+            .objects
+            .iter()
+            .filter(|entry| entry.model_id.as_deref() == target)
+        {
             let draws: Vec<usize> = loaded
                 .draw_names
                 .iter()
@@ -363,6 +473,11 @@ impl MaterialOverrides {
             .scene
             .validate()
             .map_err(|error| MaterialOverrideError::Invalid(error.to_string()))?;
+        if let Some(animation) = loaded.animation.as_mut() {
+            animation
+                .sync_materials(&loaded.scene, &loaded.skinned_draws)
+                .map_err(|error| MaterialOverrideError::Invalid(error.to_string()))?;
+        }
         Ok(report)
     }
 
@@ -400,6 +515,25 @@ impl MaterialOverrides {
             ))),
         }
     }
+}
+
+fn validate_model_id<'a>(
+    model_id: Option<&'a str>,
+    context: &str,
+) -> Result<&'a str, MaterialOverrideError> {
+    match model_id {
+        Some(id) if id.trim().is_empty() => Err(MaterialOverrideError::Invalid(format!(
+            "{context}: modelId must not be empty"
+        ))),
+        Some(id) => Ok(id),
+        None => Ok(""),
+    }
+}
+
+fn add_report(total: &mut OverrideReport, report: OverrideReport) {
+    total.materials += report.materials;
+    total.objects += report.objects;
+    total.draw_materials += report.draw_materials;
 }
 
 fn available_material_names(loaded: &LoadedModelScene) -> String {
@@ -636,6 +770,7 @@ mod tests {
             format: FORMAT.to_string(),
             version: VERSION,
             materials: vec![MaterialOverride {
+                model_id: None,
                 index: Some(0),
                 name: None,
                 patch: MaterialPatch {
@@ -654,6 +789,7 @@ mod tests {
             format: FORMAT.to_string(),
             version: VERSION,
             materials: vec![MaterialOverride {
+                model_id: None,
                 index: Some(0),
                 name: None,
                 patch: MaterialPatch::default(),
@@ -692,6 +828,232 @@ mod tests {
         }"#;
         let document = serde_json::from_str::<MaterialOverrides>(both).expect("struct parses");
         assert!(document.validate().is_err());
+    }
+
+    #[test]
+    fn model_id_selects_named_models_and_attachments() {
+        let mut scene = loaded_scene();
+        let mut models = vec![LoadedNamedModel {
+            id: "hero".to_string(),
+            loaded: loaded_scene(),
+        }];
+        let mut attachments = vec![LoadedBoneAttachment {
+            bone: "hand".to_string(),
+            node: 0,
+            model: LoadedNamedModel {
+                id: "attach:0".to_string(),
+                loaded: loaded_scene(),
+            },
+        }];
+        let overrides = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [
+                {"modelId": "hero", "index": 0, "patch": {"metallic": 0.75}},
+                {"modelId": "attach:0", "name": "Glass", "patch": {"roughness": 0.2}},
+                {"name": "Body", "patch": {"metallic": 0.1}}
+              ]
+            }"#,
+        );
+        let report = overrides
+            .apply_many(Some(&mut scene), &mut models, &mut attachments)
+            .expect("scoped overrides apply");
+        assert_eq!(3, report.materials);
+        assert_eq!(0.75, models[0].loaded.scene.materials[0].metallic);
+        assert_eq!(0.0, models[0].loaded.scene.materials[1].metallic);
+        assert_eq!(
+            0.2,
+            attachments[0].model.loaded.scene.materials[1].roughness
+        );
+        assert_eq!(0.1, scene.scene.materials[0].metallic);
+        assert_eq!(0.0, scene.scene.materials[1].metallic);
+
+        // `apply` has no named targets, so any `modelId` is rejected.
+        let scoped = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [
+                {"modelId": "hero", "index": 0, "patch": {"metallic": 0.75}}
+              ]
+            }"#,
+        );
+        let message = scoped
+            .apply(&mut loaded_scene())
+            .expect_err("no named target")
+            .to_string();
+        assert!(
+            message.contains("modelId 'hero' does not match"),
+            "{message}"
+        );
+        assert!(message.contains("(none)"), "{message}");
+
+        let unknown = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [
+                {"modelId": "ghost", "index": 0, "patch": {"metallic": 0.75}}
+              ]
+            }"#,
+        );
+        let message = unknown
+            .apply_many(None, &mut models, &mut attachments)
+            .expect_err("unknown target")
+            .to_string();
+        assert!(message.contains("modelId 'ghost'"), "{message}");
+        assert!(
+            message.contains("available targets: attach:0, hero"),
+            "{message}"
+        );
+
+        let unscoped = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "objects": [
+                {"name": "Hull", "patch": {"metallic": 0.75}}
+              ]
+            }"#,
+        );
+        let message = unscoped
+            .apply_many(None, &mut models, &mut attachments)
+            .expect_err("model scene missing")
+            .to_string();
+        assert!(
+            message.contains("without modelId target --model-scene, which is not loaded"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn model_id_validation_and_scopes_are_checked() {
+        let empty = r#"{
+          "format": "oncraft.model-material-overrides",
+          "version": 1,
+          "materials": [
+            {"modelId": "  ", "index": 0, "patch": {"metallic": 0.5}}
+          ]
+        }"#;
+        let message = parse(empty)
+            .validate()
+            .expect_err("empty modelId")
+            .to_string();
+        assert_eq!(
+            "invalid material overrides: materials[0]: modelId must not be empty",
+            message
+        );
+
+        let empty_object = r#"{
+          "format": "oncraft.model-material-overrides",
+          "version": 1,
+          "objects": [
+            {"modelId": "", "name": "Hull", "patch": {"metallic": 0.5}}
+          ]
+        }"#;
+        let message = parse(empty_object)
+            .validate()
+            .expect_err("empty object modelId")
+            .to_string();
+        assert_eq!(
+            "invalid material overrides: objects[0]: modelId must not be empty",
+            message
+        );
+
+        // Same material name in different scopes is valid; repeating a scope is not.
+        let scoped = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [
+                {"index": 0, "patch": {"metallic": 0.1}},
+                {"modelId": "hero", "index": 0, "patch": {"metallic": 0.2}},
+                {"modelId": null, "name": "Body", "patch": {"metallic": 0.3}}
+              ]
+            }"#,
+        );
+        scoped.validate().expect("distinct scopes");
+        assert_eq!(None, scoped.materials[2].model_id);
+
+        let duplicate = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [
+                {"modelId": "hero", "index": 0, "patch": {"metallic": 0.1}},
+                {"modelId": "hero", "index": 0, "patch": {"metallic": 0.2}}
+              ]
+            }"#,
+        );
+        assert!(duplicate.validate().is_err());
+        let duplicate_unscoped = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [
+                {"name": "Body", "patch": {"metallic": 0.1}},
+                {"modelId": null, "name": "Body", "patch": {"metallic": 0.2}}
+              ]
+            }"#,
+        );
+        assert!(duplicate_unscoped.validate().is_err());
+    }
+
+    #[test]
+    fn apply_many_refreshes_the_skinned_animation_and_maps_sync_errors() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/model-scene/skinned-hero.glb");
+        let mut models = vec![LoadedNamedModel {
+            id: "hero".to_string(),
+            loaded: crate::model_scene::load_model_scene(&fixture).expect("fixture loads"),
+        }];
+        let overrides = parse(
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [
+                {"modelId": "hero", "name": "skin-mat", "patch": {"roughness": 0.25}}
+              ],
+              "objects": [
+                {"modelId": "hero", "name": "hero", "patch": {"alphaMode": "blend"}}
+              ]
+            }"#,
+        );
+        let report = overrides
+            .apply_many(None, &mut models, &mut [])
+            .expect("applies");
+        assert_eq!(
+            OverrideReport {
+                materials: 1,
+                objects: 1,
+                draw_materials: 1,
+            },
+            report
+        );
+        let loaded = &models[0].loaded;
+        let frame = loaded
+            .animation
+            .as_ref()
+            .expect("skinned runtime")
+            .frame(Some(0), 0.0, false);
+        assert!((frame.draws[0].material.roughness - 0.25).abs() < 1e-6);
+        let pbr = frame.draws[0].pbr.as_ref().expect("PBR material");
+        assert_eq!(ModelAlphaMode::Blend, pbr.alpha_mode);
+
+        models[0].loaded.skinned_draws = vec![99];
+        let message = overrides
+            .apply_many(None, &mut models, &mut [])
+            .expect_err("broken skinned draw mapping")
+            .to_string();
+        assert!(
+            matches!(
+                overrides.apply_many(None, &mut models, &mut []),
+                Err(MaterialOverrideError::Invalid(_))
+            ),
+            "sync error maps to Invalid"
+        );
+        assert!(message.contains("outside"), "{message}");
     }
 
     #[test]

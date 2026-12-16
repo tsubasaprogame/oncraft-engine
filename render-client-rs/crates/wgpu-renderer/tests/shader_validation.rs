@@ -308,6 +308,133 @@ fn skinning_shader_exposes_the_shared_csm_fragment_entry_point() {
 }
 
 #[test]
+fn skinning_shader_samples_full_pbr_before_discard() {
+    let source = include_str!("../src/shaders/skinning.wgsl");
+    let module = naga::front::wgsl::parse_str(source).expect("skinning.wgsl must parse");
+    for entry in ["vs_main", "fs_main", "fs_main_shadow", "fs_depth"] {
+        assert!(
+            module.entry_points.iter().any(|point| point.name == entry),
+            "skinning.wgsl must expose {entry}"
+        );
+    }
+    for token in [
+        "base_texture",
+        "normal_texture",
+        "metallic_roughness_texture",
+        "occlusion_texture",
+        "emissive_texture",
+        "dpdx(input.world)",
+        "dpdy(input.world)",
+        "dpdx(input.uv)",
+        "dpdy(input.uv)",
+        "@builtin(front_facing) front_facing: bool",
+        "material.material_params.z > 0.5",
+        "material.params.z",
+    ] {
+        assert!(
+            source.contains(token),
+            "skinning.wgsl must contain `{token}`"
+        );
+    }
+    let sampling = source
+        .find("fn sample_surface(")
+        .expect("uniform surface sampling helper");
+    let sample_call = source
+        .find("let samples = sample_surface(input);")
+        .expect("fs_main samples through the uniform helper");
+    assert!(
+        sampling < sample_call,
+        "sampling helper must be defined before use"
+    );
+    let surface_decode = source
+        .find("fn decode_surface(")
+        .expect("material decode helper");
+    assert!(
+        sampling < surface_decode,
+        "decode_surface consumes already-sampled data and takes no derivative"
+    );
+    // Every discard in the fragment entry points comes after the sample call
+    // for that entry point (or after decode_surface when visibility is derived).
+    for entry in ["fn fs_main(", "fn fs_main_shadow(", "fn fs_depth("] {
+        let start = source
+            .find(entry)
+            .unwrap_or_else(|| panic!("missing {entry}"));
+        let body = &source[start..];
+        let sample_at = body
+            .find("sample_surface(input)")
+            .unwrap_or_else(|| panic!("{entry} must call sample_surface"));
+        let discard_at = body
+            .find("discard;")
+            .unwrap_or_else(|| panic!("{entry} discards"));
+        assert!(
+            sample_at < discard_at,
+            "{entry} must sample textures/derivatives before discarding"
+        );
+    }
+}
+
+#[test]
+fn skinned_shadow_and_velocity_sample_base_texture_before_discard() {
+    for (name, source, material_group) in [
+        (
+            "shadow_skinning",
+            include_str!("../src/shaders/shadow_skinning.wgsl"),
+            2,
+        ),
+        (
+            "skinning_velocity",
+            include_str!("../src/shaders/skinning_velocity.wgsl"),
+            1,
+        ),
+    ] {
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for entry in ["vs_main", "fs_main"] {
+            assert!(
+                module.entry_points.iter().any(|point| point.name == entry),
+                "{name}.wgsl must expose {entry}"
+            );
+        }
+        for token in [
+            &format!("@group({material_group}) @binding(0)"),
+            &format!("@group({material_group}) @binding(1)"),
+            &format!("@group({material_group}) @binding(10)"),
+        ] {
+            assert!(source.contains(token), "{name}.wgsl must contain `{token}`");
+        }
+        for token in [
+            "textureSample(base_texture, base_sampler, input.uv)",
+            "material.texture_flags.x > 0.5",
+            "material.params.z",
+            "if (alpha_cutoff > 0.0 && base.a < alpha_cutoff)",
+        ] {
+            assert!(source.contains(token), "{name}.wgsl must contain `{token}`");
+        }
+        let body = &source[source.find("fn fs_main(").expect("fs_main present")..];
+        let sample_at = body
+            .find("textureSample(base_texture, base_sampler, input.uv)")
+            .expect("base sample present");
+        let discard_at = body.find("discard;").expect("alpha discard present");
+        assert!(
+            sample_at < discard_at,
+            "{name}.wgsl must sample the base texture before discarding"
+        );
+    }
+    let shadow = include_str!("../src/shaders/shadow_skinning.wgsl");
+    assert!(
+        shadow.contains("@builtin(front_facing) front_facing: bool"),
+        "shadow caster must discard the back faces of single-sided materials"
+    );
+    assert!(
+        shadow.contains("if (!double_sided && !front_facing)"),
+        "shadow caster must honour double_sided"
+    );
+    assert!(
+        shadow.contains("material.material_params.z > 0.5"),
+        "shadow caster must read double_sided from packed material lanes"
+    );
+}
+
+#[test]
 fn every_shader_has_the_expected_entry_points() {
     for (name, source, kind) in SHADERS {
         let module = naga::front::wgsl::parse_str(source)

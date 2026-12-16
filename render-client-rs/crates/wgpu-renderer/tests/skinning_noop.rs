@@ -4,16 +4,18 @@
 //! descriptors, vertex layouts and WGSL without touching a driver. Real
 //! adapter rendering lives in `skinning_gpu_probe.rs`.
 
+use std::sync::Arc;
+
 use glam::{Mat4, Vec3};
 use oncraft_client_core::{CAMERA_FAR, CAMERA_NEAR};
 use oncraft_wgpu_renderer::device::create_instance;
 use oncraft_wgpu_renderer::{
     bone_palette_from_local, capsule_mesh, compose_bone_palette, compose_world_transforms,
-    CsmFrame, CsmSettings, DirectionalLight, Material, NativeBackend, SkinnedDraw, SkinnedFrame,
-    SkinnedMesh, SkinnedMeshHandle, SkinnedVertex, SkinningError, SkinningFrameOptions,
-    SkinningRenderer, CAPSULE_MESH_JOINTS, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES,
-    SKINNED_VELOCITY_INSTANCE_BYTES, SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES,
-    SKINNING_SHADOW_FRAME_UNIFORM_BYTES,
+    CsmFrame, CsmSettings, DirectionalLight, Material, ModelAlphaMode, ModelFilter, ModelTexture,
+    ModelWrap, NativeBackend, SkinnedDraw, SkinnedFrame, SkinnedMesh, SkinnedMeshHandle,
+    SkinnedPbrMaterial, SkinnedVertex, SkinningError, SkinningFrameOptions, SkinningRenderer,
+    CAPSULE_MESH_JOINTS, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES, SKINNED_VELOCITY_INSTANCE_BYTES,
+    SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES, SKINNING_SHADOW_FRAME_UNIFORM_BYTES,
 };
 use wgpu::{
     DeviceDescriptor, ExperimentalFeatures, Features, Instance, Limits, MemoryHints,
@@ -739,4 +741,360 @@ fn noop_prepass_and_velocity_encode_when_requested() {
     assert!(!renderer.depth_prepass_active());
     assert!(!renderer.velocity_prepared());
     assert_eq!(0, renderer.motion_history_len());
+}
+
+fn texture(width: u32, height: u32) -> ModelTexture {
+    ModelTexture {
+        width,
+        height,
+        rgba: vec![255; (width as usize) * (height as usize) * 4],
+        wrap_s: ModelWrap::Repeat,
+        wrap_t: ModelWrap::ClampToEdge,
+        mag_filter: ModelFilter::Linear,
+        min_filter: ModelFilter::Nearest,
+        srgb: true,
+    }
+}
+
+fn pbr_draw(id: &str, alpha_mode: ModelAlphaMode, pbr: SkinnedPbrMaterial) -> SkinnedDraw {
+    let material = Material {
+        base_color: [0.4, 0.6, 0.8, 0.5],
+        ..Default::default()
+    };
+    SkinnedDraw::new(
+        id,
+        SkinnedMeshHandle::new(0),
+        Mat4::IDENTITY,
+        material,
+        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial { alpha_mode, ..pbr }))
+}
+
+#[test]
+fn invalid_material_extension_reports_exact_reasons() {
+    let mut frame = identity_frame();
+    frame.draws[0].material.base_color[0] = f32::NAN;
+    let error = frame.validate().expect_err("non-finite factor");
+    assert_eq!(
+        SkinningError::InvalidMaterial {
+            draw: 0,
+            reason: "material factors must be finite",
+        },
+        error
+    );
+    assert_eq!(
+        "draw 0 material: material factors must be finite",
+        error.to_string()
+    );
+
+    let mut frame = identity_frame();
+    frame.draws[0].pbr = Some(SkinnedPbrMaterial {
+        normal_scale: f32::INFINITY,
+        ..SkinnedPbrMaterial::default()
+    });
+    let error = frame.validate().expect_err("non-finite normal scale");
+    assert_eq!(
+        SkinningError::InvalidMaterial {
+            draw: 0,
+            reason: "normal scale must be finite",
+        },
+        error
+    );
+
+    let mut frame = identity_frame();
+    frame.draws[0].pbr = Some(SkinnedPbrMaterial {
+        occlusion_strength: f32::NAN,
+        ..SkinnedPbrMaterial::default()
+    });
+    let error = frame.validate().expect_err("non-finite occlusion strength");
+    assert_eq!(
+        SkinningError::InvalidMaterial {
+            draw: 0,
+            reason: "occlusion strength must be finite",
+        },
+        error
+    );
+
+    for slot in [
+        "base",
+        "metallic-roughness",
+        "normal",
+        "occlusion",
+        "emissive",
+    ] {
+        let empty = Arc::new(texture(0, 2));
+        let mut pbr = SkinnedPbrMaterial::default();
+        match slot {
+            "base" => pbr.base_color_texture = Some(empty.clone()),
+            "metallic-roughness" => pbr.metallic_roughness_texture = Some(empty.clone()),
+            "normal" => pbr.normal_texture = Some(empty.clone()),
+            "occlusion" => pbr.occlusion_texture = Some(empty.clone()),
+            _ => pbr.emissive_texture = Some(empty.clone()),
+        }
+        let mut frame = identity_frame();
+        frame.draws[0].pbr = Some(pbr);
+        assert_eq!(
+            Err(SkinningError::InvalidMaterial {
+                draw: 0,
+                reason: "texture dimensions must be non-zero",
+            }),
+            frame.validate(),
+            "zero dimension in {slot}"
+        );
+
+        let mut short = texture(2, 2);
+        short.rgba.pop();
+        let mut pbr = SkinnedPbrMaterial::default();
+        let short = Arc::new(short);
+        match slot {
+            "base" => pbr.base_color_texture = Some(short),
+            "metallic-roughness" => pbr.metallic_roughness_texture = Some(short),
+            "normal" => pbr.normal_texture = Some(short),
+            "occlusion" => pbr.occlusion_texture = Some(short),
+            _ => pbr.emissive_texture = Some(short),
+        }
+        let mut frame = identity_frame();
+        frame.draws[0].pbr = Some(pbr);
+        assert_eq!(
+            Err(SkinningError::InvalidMaterial {
+                draw: 0,
+                reason: "texture RGBA length must equal width * height * 4",
+            }),
+            frame.validate(),
+            "short RGBA in {slot}"
+        );
+    }
+
+    let mut frame = identity_frame();
+    frame.draws[0].pbr = Some(SkinnedPbrMaterial {
+        base_color_texture: Some(Arc::new(texture(2, 2))),
+        metallic_roughness_texture: Some(Arc::new(texture(2, 2))),
+        normal_texture: Some(Arc::new(texture(2, 2))),
+        occlusion_texture: Some(Arc::new(texture(2, 2))),
+        emissive_texture: Some(Arc::new(texture(2, 2))),
+        ..SkinnedPbrMaterial::default()
+    });
+    frame.validate().expect("valid full PBR material");
+}
+
+#[test]
+fn blend_draws_are_skipped_by_prepass_and_velocity() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let mask_material = Material {
+        alpha_cutoff: 0.4,
+        ..Material::default()
+    };
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_quad(2)],
+        vec![
+            SkinnedDraw::new(
+                "opaque",
+                SkinnedMeshHandle::new(0),
+                Mat4::IDENTITY,
+                Material::default(),
+                vec![Mat4::IDENTITY; 2],
+            ),
+            SkinnedDraw::new(
+                "mask",
+                SkinnedMeshHandle::new(0),
+                Mat4::IDENTITY,
+                mask_material,
+                vec![Mat4::IDENTITY; 2],
+            ),
+            pbr_draw(
+                "blend",
+                ModelAlphaMode::Blend,
+                SkinnedPbrMaterial::default(),
+            ),
+        ],
+    );
+    let options = SkinningFrameOptions {
+        depth_prepass: true,
+        motion_vectors: true,
+    };
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &frame,
+            None,
+            options,
+        )
+        .expect("prepare mixed alpha modes");
+    assert_eq!(3, renderer.draw_count());
+    assert!(renderer.depth_prepass_active());
+    assert!(renderer.velocity_prepared());
+    assert_eq!(2, renderer.velocity_draw_count());
+    assert_eq!(3, renderer.motion_history_len());
+    assert_eq!(6, renderer.palette_joint_count());
+
+    let blend_only = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_quad(2)],
+        vec![pbr_draw(
+            "blend",
+            ModelAlphaMode::Blend,
+            SkinnedPbrMaterial::default(),
+        )],
+    );
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &blend_only,
+            None,
+            options,
+        )
+        .expect("prepare blend-only frame");
+    assert_eq!(1, renderer.draw_count());
+    assert!(!renderer.depth_prepass_active());
+    assert!(!renderer.velocity_prepared());
+    assert_eq!(0, renderer.velocity_draw_count());
+    assert_eq!(1, renderer.motion_history_len());
+}
+
+#[test]
+fn noop_prepare_and_encode_accepts_full_pbr_materials() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let base = Arc::new(texture(2, 2));
+    let orm = Arc::new(ModelTexture {
+        srgb: false,
+        ..texture(2, 2)
+    });
+    let mask = pbr_draw(
+        "mask",
+        ModelAlphaMode::Mask,
+        SkinnedPbrMaterial {
+            base_color_texture: Some(base.clone()),
+            metallic_roughness_texture: Some(orm.clone()),
+            normal_texture: Some(orm.clone()),
+            occlusion_texture: Some(orm.clone()),
+            emissive_texture: Some(base.clone()),
+            normal_scale: 0.5,
+            occlusion_strength: 0.4,
+            double_sided: true,
+            ..SkinnedPbrMaterial::default()
+        },
+    );
+    let blend_material = Material {
+        base_color: [0.2, 0.4, 0.6, 0.3],
+        ..Default::default()
+    };
+    let blend = SkinnedDraw::new(
+        "blend",
+        SkinnedMeshHandle::new(0),
+        Mat4::from_translation(Vec3::new(0.5, 0.0, 0.0)),
+        blend_material,
+        vec![Mat4::IDENTITY; 2],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        base_color_texture: Some(base.clone()),
+        metallic_roughness_texture: Some(orm.clone()),
+        normal_texture: Some(orm.clone()),
+        occlusion_texture: Some(orm.clone()),
+        emissive_texture: Some(base.clone()),
+        alpha_mode: ModelAlphaMode::Blend,
+        double_sided: true,
+        ..SkinnedPbrMaterial::default()
+    }));
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_quad(2)],
+        vec![mask, blend],
+    );
+    let options = SkinningFrameOptions {
+        depth_prepass: true,
+        motion_vectors: true,
+    };
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &frame,
+            None,
+            options,
+        )
+        .expect("prepare PBR frame");
+    assert_eq!(2, renderer.draw_count());
+    assert_eq!(1, renderer.velocity_draw_count());
+
+    let (color, color_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-pbr-color",
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        64,
+        64,
+    );
+    let (hdr, hdr_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-pbr-hdr",
+        wgpu::TextureFormat::Rgba16Float,
+        64,
+        64,
+    );
+    let (depth, depth_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-pbr-depth",
+        oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        64,
+        64,
+    );
+    let (velocity, velocity_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-pbr-velocity",
+        wgpu::TextureFormat::Rgba16Float,
+        64,
+        64,
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-noop-pbr-encoder"),
+    });
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
+    renderer.encode(&mut encoder, &hdr_view, &depth_view, true, true);
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-noop-pbr-velocity-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &velocity_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        renderer.encode_velocity_into(&mut pass);
+    }
+    queue.submit(Some(encoder.finish()));
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    drop((color, hdr, depth, velocity));
 }

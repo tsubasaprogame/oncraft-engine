@@ -224,18 +224,24 @@ render-client-rs\target\release\oncraft-native.exe --window ^
 - `--model-clip <name|N|none>` selects the startup clip. In the window `[`/`]`
   switch clips with a short 0.18 s crossfade, Space pauses and R restarts.
 - `--attach <bone>=<file>` attaches a model to a named skeleton node; repeatable.
-  `--material-overrides <file>` patches material factors and alpha modes.
-- glTF `OPAQUE`/`MASK`/`BLEND` are supported; `KHR_materials_transmission` is
-  approximated with alpha blending (no refraction pass).
+  `--material-overrides <file>` patches full material parameters, alpha modes
+  and sidedness on `--model-scene` and named `--model`/attachment assets (scope
+  entries with `modelId`, including skinned materials).
+- glTF `OPAQUE`/`MASK`/`BLEND` are supported on static and skinned draws;
+  `KHR_materials_transmission` is approximated with alpha blending (no
+  refraction pass).
 - `--hidden --connect-seconds <N>` renders one frame synchronously and exits;
   useful for automated GPU smoke runs. Hidden windows are not guaranteed to
   receive compositor redraws on every host, so the synchronous frame is
   deliberate.
 - `--model-scene` conflicts with `--demo`, `--race`, `--net-input` and `--fps`.
 
-The runtime draws static geometry, base-colour factors/textures, glTF alpha
-modes and GPU-skinned clips with one directional light. LOD switching and the
-full material graph remain future work. See
+The runtime draws static geometry, full PBR materials (base colour,
+metallic-roughness, normal, occlusion and emissive textures, `normalScale`,
+`occlusionStrength` and `doubleSided`), glTF alpha modes and GPU-skinned clips
+with one directional light; opaque/masked skinned draws also cast into the shared
+CSM. LOD switching and the wider glTF material graph (clearcoat, sheen,
+transmission texture, refraction) remain future work. See
 [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md).
 
 ## Native distribution (dist.ps1)
