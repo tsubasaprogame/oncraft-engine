@@ -356,6 +356,74 @@ pub fn fps_viewmodel_draws(frame: &CameraFrame) -> Vec<PbrDraw> {
     vec![gun, dot]
 }
 
+/// Camera-relative first-person RPG viewmodel: an original steel sword and a
+/// focus crystal, with no FPS gun reuse.
+///
+/// `swing` (0..=1) drives the slash arc and `spell_flash` (0..=1) brightens
+/// the focus crystal. Both come from the additive `rpgHud` snapshot fields, so
+/// no protocol or renderer change is required.
+pub fn rpg_viewmodel_draws(frame: &CameraFrame, swing: f32, spell_flash: f32) -> Vec<PbrDraw> {
+    let forward = frame.forward;
+    let right = Vec3::new(forward.z, 0.0, -forward.x).normalize_or_zero();
+    let up = forward.cross(right).normalize_or_zero();
+    let swing = if swing.is_finite() {
+        swing.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let flash = if spell_flash.is_finite() {
+        spell_flash.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    let grip = right * 0.30 + up * -0.34 + forward * 0.56;
+    // Slash from upper-right to lower-left around the view axis.
+    let angle = 0.55 + swing * 1.9;
+    let blade_dir =
+        (forward * 0.45 + up * angle.cos() * 0.85 - right * angle.sin() * 0.85).normalize_or_zero();
+    let side = (right - blade_dir * right.dot(blade_dir)).normalize_or_zero();
+    let thickness = blade_dir.cross(side).normalize_or_zero();
+
+    let steel = Material::from_srgb([0.78, 0.80, 0.84, 1.0], 0.85, 0.28, [0.0, 0.0, 0.0]);
+    let brass = Material::from_srgb([0.56, 0.42, 0.20, 1.0], 0.75, 0.38, [0.0, 0.0, 0.0]);
+    let leather = Material::from_srgb([0.20, 0.13, 0.09, 1.0], 0.05, 0.85, [0.0, 0.0, 0.0]);
+
+    let oriented = |center: Vec3, along: f32, across: f32, flat: f32| {
+        Mat4::from_cols(
+            (side * across).extend(0.0),
+            (blade_dir * along).extend(0.0),
+            (thickness * flat).extend(0.0),
+            center.extend(1.0),
+        )
+    };
+
+    let blade_center = grip + blade_dir * 0.60;
+    let blade = PbrDraw::cube(oriented(blade_center, 0.50, 0.026, 0.008), steel);
+    let tip_center = grip + blade_dir * 1.12;
+    let tip = PbrDraw::cube(oriented(tip_center, 0.05, 0.012, 0.006), steel);
+    let guard = PbrDraw::cube(oriented(grip + blade_dir * 0.09, 0.025, 0.13, 0.022), brass);
+    let handle = PbrDraw::cube(
+        oriented(grip - blade_dir * 0.03, 0.085, 0.022, 0.022),
+        leather,
+    );
+    let pommel = PbrDraw::cube(oriented(grip - blade_dir * 0.14, 0.03, 0.035, 0.03), brass);
+
+    let focus_center = right * -0.30 + up * (-0.30 + flash * 0.06) + forward * 0.64;
+    let focus_radius = 0.045 + flash * 0.075;
+    let focus = PbrDraw::sphere(
+        Mat4::from_translation(focus_center) * Mat4::from_scale(Vec3::splat(focus_radius)),
+        Material::from_srgb(
+            [0.50, 0.72, 1.0, 1.0],
+            0.0,
+            0.2,
+            [flash * 2.8, flash * 3.4, flash * 4.2],
+        ),
+    );
+
+    vec![blade, tip, guard, handle, pommel, focus]
+}
+
 /// Map one prepared entity onto the renderer's PBR mesh material.
 ///
 /// `CAPSULE` currently uses the sphere mesh with the entity transform: the
@@ -922,6 +990,7 @@ mod tests {
             skinned_entities: Vec::new(),
             model_instances: Vec::new(),
             race_hud: None,
+            rpg_hud: None,
         };
         SnapshotState::from_full(snapshot)
     }
@@ -1507,5 +1576,43 @@ mod tests {
         let instances = model_instance_frame_for(&state, &view).expect("one valid instance");
         assert_eq!(1, instances.instances.len());
         assert_eq!("good", instances.instances[0].id);
+    }
+
+    #[test]
+    fn rpg_viewmodel_builds_six_camera_relative_draws_and_clamps_inputs() {
+        let frame = CameraFrame::from_look_at(
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(1.0, 2.0, 4.0),
+            1.0,
+            0.1,
+            100.0,
+            1280.0,
+            720.0,
+        )
+        .expect("camera frame");
+
+        let rest = rpg_viewmodel_draws(&frame, 0.0, 0.0);
+        assert_eq!(6, rest.len());
+        assert!(rest[..5].iter().all(|draw| draw.mesh == PbrMesh::Cube));
+        assert_eq!(PbrMesh::Sphere, rest[5].mesh);
+        assert!(rest.iter().all(|draw| draw.model.is_finite()));
+        // Camera-relative: every draw sits close to the eye.
+        assert!(rest
+            .iter()
+            .all(|draw| draw.model.w_axis.truncate().length() < 2.0));
+        assert_eq!([0.0, 0.0, 0.0], rest[5].material.emissive);
+
+        // Swing changes the blade pose; flash grows and lights the focus crystal.
+        let swung = rpg_viewmodel_draws(&frame, 1.0, 1.0);
+        assert!(swung[0].model != rest[0].model, "swing must move the blade");
+        assert!(swung[5].material.emissive[0] > 2.0);
+        assert!(
+            swung[5].model.x_axis.truncate().length() > rest[5].model.x_axis.truncate().length(),
+            "spell flash must grow the focus crystal"
+        );
+
+        // Out-of-range and non-finite inputs clamp instead of producing NaNs.
+        assert_eq!(rest, rpg_viewmodel_draws(&frame, f32::NAN, -1.0));
+        assert_eq!(swung, rpg_viewmodel_draws(&frame, 2.0, 3.0));
     }
 }

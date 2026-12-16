@@ -61,7 +61,7 @@ use crate::debug_ui::{
 use crate::gamepad::GamepadAdapter;
 use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click, FpsInput,
-    FpsKeyState, InputState, Key, PointerButton, RaceInput,
+    FpsKeyState, InputState, Key, PointerButton, RaceInput, RpgInput, RpgKeyState,
 };
 use crate::input_map::{key_code_name, physical_key_name, InputMapCommand, InputMapStore};
 use crate::input_router::{
@@ -76,7 +76,8 @@ use crate::model_scene::{
 use crate::pick::{closest, project_point, screen_ray, Aabb, Ray};
 use crate::render_loop::{
     fps_viewmodel_draws, frame_for, model_instance_frame_for, model_instance_world_model,
-    pbr_frame_for, scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
+    pbr_frame_for, rpg_viewmodel_draws, scene_camera_eye_world, scene_camera_frame_for,
+    skinned_frame_for,
 };
 use crate::scene_edit;
 use crate::ui::{
@@ -156,6 +157,9 @@ pub struct WindowOptions {
     pub net_input: bool,
     /// First-person input layout: WASD, mouse look, jump, fire, reload, reset.
     pub fps: bool,
+    /// First-person RPG input layout: WASD, mouse look, jump, sprint,
+    /// LMB sword, RMB/Q spell, E interact, R reset.
+    pub rpg: bool,
     /// Начальные параметры камеры для сравнимых с эталоном кадров.
     pub camera_yaw: Option<f32>,
     pub camera_distance: Option<f32>,
@@ -197,6 +201,7 @@ impl Default for WindowOptions {
             frame_options: FrameOptions::FXAA,
             net_input: false,
             fps: false,
+            rpg: false,
             camera_yaw: None,
             camera_distance: None,
             hidden: false,
@@ -550,6 +555,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         frame_options: args.frame_options(),
         net_input: args.net_input,
         fps: args.fps,
+        rpg: args.rpg,
         camera_yaw: args.camera_yaw,
         camera_distance: args.camera_distance,
         hidden: args.hidden,
@@ -1345,6 +1351,11 @@ struct WindowApp {
     fps_keys: FpsKeyState,
     fps_look_dx: f32,
     fps_look_dy: f32,
+    rpg_last_sent: Option<Instant>,
+    rpg_last_input: RpgInput,
+    rpg_keys: RpgKeyState,
+    rpg_look_dx: f32,
+    rpg_look_dy: f32,
     audio: NativeAudioEngine,
     audio_scene: AudioScene,
     /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
@@ -2269,6 +2280,11 @@ impl WindowApp {
             fps_keys: FpsKeyState::default(),
             fps_look_dx: 0.0,
             fps_look_dy: 0.0,
+            rpg_last_sent: None,
+            rpg_last_input: RpgInput::default(),
+            rpg_keys: RpgKeyState::default(),
+            rpg_look_dx: 0.0,
+            rpg_look_dy: 0.0,
             audio,
             audio_scene: AudioScene::new(),
             hud_atlas,
@@ -3297,6 +3313,74 @@ impl WindowApp {
         }
     }
 
+    /// RPG mode owns keyboard/mouse input and sends `SET_RPG_INPUT`.
+    fn handle_rpg_key(&mut self, code: KeyCode, pressed: bool) {
+        let Some(key) = key_from_code(code) else {
+            return;
+        };
+        if self.rpg_keys.set_key(key, pressed) {
+            self.send_rpg_input(true);
+        }
+    }
+
+    fn handle_rpg_mouse(&mut self, button: MouseButton, pressed: bool) {
+        let pointer = match button {
+            MouseButton::Left => Some(PointerButton::Left),
+            MouseButton::Right => Some(PointerButton::Right),
+            _ => None,
+        };
+        if let Some(pointer) = pointer {
+            if self.rpg_keys.set_mouse(pointer, pressed) {
+                self.send_rpg_input(true);
+            }
+        }
+    }
+
+    /// Send the current RPG input. Look deltas are accumulated mouse counts
+    /// and are cleared only after a successful send.
+    fn send_rpg_input(&mut self, force: bool) {
+        if !self.options.rpg || self.demo.is_some() || !self.connected() {
+            return;
+        }
+        if !force
+            && self
+                .rpg_last_sent
+                .is_some_and(|last| last.elapsed() < RACE_HEARTBEAT)
+        {
+            return;
+        }
+        let input = self
+            .rpg_keys
+            .input(f64::from(self.rpg_look_dx), -f64::from(self.rpg_look_dy));
+        let reset = self.rpg_keys.take_reset();
+        let result = self
+            .client
+            .as_mut()
+            .map(|client| client.send_rpg_input(&input, reset));
+        match result {
+            Some(Ok(_)) => {
+                self.rpg_last_sent = Some(Instant::now());
+                self.rpg_last_input = input;
+                self.rpg_look_dx = 0.0;
+                self.rpg_look_dy = 0.0;
+            }
+            Some(Err(SendError::Io(error))) => {
+                self.last_error = Some(format!("send failed: {error}"));
+                if let Some(client) = self.client.take() {
+                    client.shutdown();
+                }
+            }
+            Some(Err(error)) => eprintln!("rpg input rejected: {error}"),
+            None => {}
+        }
+    }
+
+    fn poll_rpg_input(&mut self) {
+        if self.options.rpg && self.demo.is_none() {
+            self.send_rpg_input(false);
+        }
+    }
+
     /// Poll the optional gamepad once per frame. A snapshot change is applied
     /// to the shared resolver immediately; in vehicle modes it also bypasses
     /// the heartbeat so a new button/axis value is not delayed.
@@ -3690,9 +3774,15 @@ impl WindowApp {
         // only the race HUD (`raceHud` in the snapshot) may draw: an older
         // snapshot without it must never fall back to the spacecraft cockpit.
         let render_presentation = if self.options.hud {
-            presentation
-                .as_ref()
-                .filter(|model| !self.options.race || model.race_hud.is_some())
+            presentation.as_ref().filter(|model| {
+                if self.options.race {
+                    model.race_hud.is_some()
+                } else if self.options.rpg {
+                    model.rpg_hud.is_some()
+                } else {
+                    true
+                }
+            })
         } else {
             None
         };
@@ -3700,6 +3790,16 @@ impl WindowApp {
         if self.options.fps {
             if let (Some(pbr), Some(frame)) = (pbr.as_mut(), chase) {
                 pbr.draws.extend(fps_viewmodel_draws(&frame));
+            }
+        }
+        if self.options.rpg {
+            if let (Some(pbr), Some(frame)) = (pbr.as_mut(), chase) {
+                let (swing, flash) = render_presentation
+                    .as_ref()
+                    .and_then(|model| model.rpg_hud.as_ref())
+                    .map(|hud| (hud.viewmodel_swing as f32, hud.spell_flash as f32))
+                    .unwrap_or((0.0, 0.0));
+                pbr.draws.extend(rpg_viewmodel_draws(&frame, swing, flash));
             }
         }
         if let (Some(loaded), Some(playback)) = (
@@ -3991,9 +4091,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 return;
             }
         };
-        if self.options.fps {
+        if self.options.fps || self.options.rpg {
             if let Err(error) = window.set_cursor_grab(CursorGrabMode::Locked) {
-                eprintln!("fps cursor grab failed: {error}");
+                eprintln!("first-person cursor grab failed: {error}");
             }
             window.set_cursor_visible(false);
             event_loop.listen_device_events(DeviceEvents::Always);
@@ -4205,12 +4305,14 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         _device_id: DeviceId,
         event: DeviceEvent,
     ) {
-        if !self.options.fps {
-            return;
-        }
         if let DeviceEvent::MouseMotion { delta } = event {
-            self.fps_look_dx += delta.0 as f32;
-            self.fps_look_dy += delta.1 as f32;
+            if self.options.fps {
+                self.fps_look_dx += delta.0 as f32;
+                self.fps_look_dy += delta.1 as f32;
+            } else if self.options.rpg {
+                self.rpg_look_dx += delta.0 as f32;
+                self.rpg_look_dy += delta.1 as f32;
+            }
         }
     }
 
@@ -4277,6 +4379,12 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.gizmo_drag = None;
                 self.last_cursor_x = None;
                 self.last_cursor_y = None;
+                if self.options.rpg {
+                    self.rpg_keys = RpgKeyState::default();
+                    self.rpg_look_dx = 0.0;
+                    self.rpg_look_dy = 0.0;
+                    self.send_rpg_input(true);
+                }
                 self.send_race_input(true);
                 self.send_fps_input(true);
             }
@@ -4306,7 +4414,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.ctrl = modifiers.state().control_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.options.fps {
+                if self.options.fps || self.options.rpg {
                     return;
                 }
                 let x = position.x as f32;
@@ -4342,7 +4450,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.last_cursor_y = Some(y);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if self.options.fps {
+                if self.options.fps || self.options.rpg {
                     return;
                 }
                 let lines = match delta {
@@ -4364,6 +4472,10 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     if button == MouseButton::Left {
                         self.handle_fps_fire(state == ElementState::Pressed);
                     }
+                    return;
+                }
+                if self.options.rpg {
+                    self.handle_rpg_mouse(button, state == ElementState::Pressed);
                     return;
                 }
                 match button {
@@ -4473,6 +4585,8 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if self.options.fps {
                         self.handle_fps_key(code, pressed);
+                    } else if self.options.rpg {
+                        self.handle_rpg_key(code, pressed);
                     } else if self.vehicle_input_enabled() {
                         self.handle_vehicle_key(code, pressed);
                     } else if pressed
@@ -4504,6 +4618,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         self.poll_gamepad();
         self.poll_race_input();
         self.poll_fps_input();
+        self.poll_rpg_input();
         self.refresh_debug_data();
         self.debug.tick(event_loop);
         if let Some(window) = &self.window {
@@ -4603,6 +4718,8 @@ fn key_from_code(code: KeyCode) -> Option<Key> {
         KeyCode::KeyJ => Some(Key::J),
         KeyCode::KeyM => Some(Key::M),
         KeyCode::KeyF => Some(Key::F),
+        KeyCode::KeyQ => Some(Key::Q),
+        KeyCode::KeyE => Some(Key::E),
         KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Key::Shift),
         KeyCode::ControlLeft | KeyCode::ControlRight => Some(Key::Control),
         KeyCode::Escape => Some(Key::Escape),
@@ -4653,6 +4770,8 @@ mod tests {
         assert!(!options.renderer.force_fallback_adapter);
         assert!(options.demo.is_none());
         assert!(!options.race);
+        assert!(!options.fps);
+        assert!(!options.rpg);
         assert!(options.hud);
         assert_eq!(FrameOptions::FXAA, options.frame_options);
         assert_eq!(
@@ -4741,7 +4860,9 @@ mod tests {
         assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Digit5));
         assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Numpad5));
         assert_eq!(Some(Key::Enter), key_from_code(KeyCode::NumpadEnter));
-        assert_eq!(None, key_from_code(KeyCode::KeyQ));
+        assert_eq!(Some(Key::Q), key_from_code(KeyCode::KeyQ));
+        assert_eq!(Some(Key::E), key_from_code(KeyCode::KeyE));
+        assert_eq!(None, key_from_code(KeyCode::KeyZ));
     }
 
     #[test]

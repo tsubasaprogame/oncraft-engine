@@ -96,6 +96,78 @@ pub struct PresentationModel {
     pub market_quantity: i32,
     /// Гоночный HUD из аддитивного `raceHud` снапшота; `None` — не гонка.
     pub race_hud: Option<RaceHudView>,
+    /// RPG HUD из аддитивного `rpgHud` снапшота; `None` — не RPG.
+    pub rpg_hud: Option<RpgHudView>,
+}
+
+/// Фаза RPG HUD.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RpgPhaseView {
+    #[default]
+    Exploring,
+    Combat,
+    Complete,
+    Defeated,
+}
+
+/// RPG HUD: только отображаемые значения из `rpgHud` снапшота.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RpgHudView {
+    pub phase: RpgPhaseView,
+    pub health: i32,
+    pub max_health: i32,
+    pub magicka: i32,
+    pub max_magicka: i32,
+    pub stamina: i32,
+    pub max_stamina: i32,
+    pub compass_heading: f64,
+    pub objective_bearing: f64,
+    pub objective_distance: f64,
+    pub location_name: String,
+    pub quest_title: String,
+    pub quest_objective: String,
+    pub quest_step: i32,
+    pub quest_step_count: i32,
+    pub interaction_prompt: Option<String>,
+    pub banner_title: Option<String>,
+    pub banner_subtitle: Option<String>,
+    pub banner_ticks_remaining: i64,
+    pub viewmodel_swing: f64,
+    pub spell_flash: f64,
+}
+
+impl RpgHudView {
+    fn from_wire(hud: &oncraft_protocol::RenderRpgHud) -> Self {
+        let phase = match hud.phase {
+            oncraft_protocol::RenderRpgPhase::Exploring => RpgPhaseView::Exploring,
+            oncraft_protocol::RenderRpgPhase::Combat => RpgPhaseView::Combat,
+            oncraft_protocol::RenderRpgPhase::Complete => RpgPhaseView::Complete,
+            oncraft_protocol::RenderRpgPhase::Defeated => RpgPhaseView::Defeated,
+        };
+        Self {
+            phase,
+            health: hud.health,
+            max_health: hud.max_health,
+            magicka: hud.magicka,
+            max_magicka: hud.max_magicka,
+            stamina: hud.stamina,
+            max_stamina: hud.max_stamina,
+            compass_heading: hud.compass_heading,
+            objective_bearing: hud.objective_bearing,
+            objective_distance: hud.objective_distance,
+            location_name: hud.location_name.clone(),
+            quest_title: hud.quest_title.clone(),
+            quest_objective: hud.quest_objective.clone(),
+            quest_step: hud.quest_step,
+            quest_step_count: hud.quest_step_count,
+            interaction_prompt: hud.interaction_prompt.clone(),
+            banner_title: hud.banner_title.clone(),
+            banner_subtitle: hud.banner_subtitle.clone(),
+            banner_ticks_remaining: hud.banner_ticks_remaining,
+            viewmodel_swing: hud.viewmodel_swing,
+            spell_flash: hud.spell_flash,
+        }
+    }
 }
 
 /// Фаза заезда для гоночного HUD.
@@ -576,6 +648,7 @@ impl PresentationModel {
             market_selected: 0,
             market_quantity: 1,
             race_hud: snapshot.race_hud.as_ref().map(RaceHudView::from_wire),
+            rpg_hud: snapshot.rpg_hud.as_ref().map(RpgHudView::from_wire),
         }
     }
 
@@ -820,6 +893,59 @@ mod tests {
         assert!(!hud.player_finished);
         assert_eq!(2, hud.position);
         assert_eq!(3, hud.total_cars);
+    }
+
+    #[test]
+    fn rpg_hud_is_mapped_from_the_optional_snapshot_channel() {
+        assert!(PresentationModel::from_snapshot(&fixture())
+            .rpg_hud
+            .is_none());
+
+        let snapshot = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":8,"tick":240,"systemId":"rpg-demo",
+                "worldPhase":"RESOLVING","ships":[],"bodies":[],
+                "rpgHud":{"phase":"COMBAT","health":82,"maxHealth":100,
+                    "magicka":42,"maxMagicka":60,"stamina":76,"maxStamina":100,
+                    "compassHeading":12.5,"objectiveBearing":-35.0,
+                    "objectiveDistance":48.25,"locationName":"Thornvale",
+                    "questTitle":"The Road to Alderwatch",
+                    "questObjective":"Defeat the Gloamfang raiders",
+                    "questStep":3,"questStepCount":5,
+                    "interactionPrompt":"Open the rusted postern",
+                    "bannerTitle":"Ambush","bannerSubtitle":"Raiders block the way",
+                    "bannerTicksRemaining":120,"viewmodelSwing":0.5,"spellFlash":0.25}
+            }"#,
+        );
+        let hud = PresentationModel::from_snapshot(&snapshot)
+            .rpg_hud
+            .expect("rpg hud");
+        assert_eq!(RpgPhaseView::Combat, hud.phase);
+        assert_eq!(82, hud.health);
+        assert_eq!(100, hud.max_health);
+        assert_eq!(42, hud.magicka);
+        assert_eq!(60, hud.max_magicka);
+        assert_eq!(76, hud.stamina);
+        assert_eq!(100, hud.max_stamina);
+        assert_eq!(12.5, hud.compass_heading);
+        assert_eq!(-35.0, hud.objective_bearing);
+        assert_eq!(48.25, hud.objective_distance);
+        assert_eq!("Thornvale", hud.location_name);
+        assert_eq!("The Road to Alderwatch", hud.quest_title);
+        assert_eq!(3, hud.quest_step);
+        assert_eq!(5, hud.quest_step_count);
+        assert_eq!(
+            Some("Open the rusted postern"),
+            hud.interaction_prompt.as_deref()
+        );
+        assert_eq!(Some("Ambush"), hud.banner_title.as_deref());
+        assert_eq!(
+            Some("Raiders block the way"),
+            hud.banner_subtitle.as_deref()
+        );
+        assert_eq!(120, hud.banner_ticks_remaining);
+        assert_eq!(0.5, hud.viewmodel_swing);
+        assert_eq!(0.25, hud.spell_flash);
     }
 
     #[test]

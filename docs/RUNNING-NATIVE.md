@@ -176,6 +176,16 @@ requires `--window`. The server owns movement, look sensitivity and the fixed
 the snapshot (`FIRST_PERSON`, `eyePosition`, `yaw`, `pitch`), and the viewmodel
 is a client-local PBR placeholder. See [FPS.md](FPS.md).
 
+## RPG input (`--rpg`)
+
+`--rpg` is a window-only mode for the original `:rpg-demo` slice. It locks the
+cursor, reads raw mouse motion, sends `SET_RPG_INPUT` (WASD, mouse look, Space
+jump, Shift sprint, LMB sword, RMB/Q spell, E interact, R reset), shows only the
+additive `rpgHud` overlay, defaults to the Atmosphere sky and draws an original
+client-local sword/focus viewmodel. It conflicts with `--race`, `--fps`,
+`--net-input`, `--demo`, `--snapshot` and bridge-free model modes. See
+[RPG.md](RPG.md).
+
 ## Debug inspector
 
 The launcher does not pass debug switches, but the built executable can be run

@@ -77,6 +77,8 @@ class SnapshotDeltaBuilder(
         // Гоночный HUD тоже приходит только полным снапшотом: устаревшие
         // скорость/круг/время хуже, чем лишний полный кадр.
         if (base.raceHud != current.raceHud) return null
+        // RPG HUD (vitals, compass, quest, banner) is likewise full-frame only.
+        if (base.rpgHud != current.rpgHud) return null
         // Полный снапшот с тем же sequence — повтор; дельты не будет.
         if (base.sequence == current.sequence) return null
 

@@ -7,6 +7,7 @@ param(
     [switch]$Skinned,
     [switch]$NetRender,
     [switch]$Fps,
+    [switch]$Rpg,
     [switch]$Destruction,
     [switch]$Template,
     [string]$Preset = '',
@@ -116,6 +117,17 @@ if ($Fps) {
     $NetRender = $false
     $Destruction = $false
     $Template = $false
+    $Rpg = $false
+}
+
+# -Rpg owns its own Jolt valley host; it is a window-only input mode.
+if ($Rpg) {
+    $Race = $false
+    $Skinned = $false
+    $NetRender = $false
+    $Destruction = $false
+    $Template = $false
+    $Fps = $false
 }
 
 # Each host mode swaps only the host application; the native client, transport and logs stay shared.
@@ -133,6 +145,9 @@ elseif ($Template) {
 }
 elseif ($Fps) {
     ':fps-demo:run'
+}
+elseif ($Rpg) {
+    ':rpg-demo:run'
 }
 else {
     ':render-bridge:run'
@@ -152,10 +167,13 @@ elseif ($Template) {
 elseif ($Fps) {
     ':fps-demo:classes'
 }
+elseif ($Rpg) {
+    ':rpg-demo:classes'
+}
 else {
     ':render-bridge:classes'
 }
-$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } elseif ($Template) { 'Template demo' } elseif ($Fps) { 'FPS demo' } else { 'Render bridge' }
+$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } elseif ($Template) { 'Template demo' } elseif ($Fps) { 'FPS demo' } elseif ($Rpg) { 'RPG demo' } else { 'Render bridge' }
 
 # Native `--model <id>=<path>` specs for the optional imported truck models.
 $raceModelSpecs = @()
@@ -603,6 +621,9 @@ function New-ClientArguments {
     if ($Fps -and -not $Headless) {
         $clientArgs += '--fps'
     }
+    if ($Rpg -and -not $Headless) {
+        $clientArgs += '--rpg'
+    }
     if ($DebugUi -and -not $Headless) {
         $clientArgs += '--debug-ui'
     }
@@ -757,7 +778,7 @@ try {
             if (-not [string]::IsNullOrWhiteSpace($WorldYaw)) { $env:ORG_GRADLE_PROJECT_raceWorldYaw = $WorldYaw } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldYaw -ErrorAction SilentlyContinue }
             if (-not [string]::IsNullOrWhiteSpace($WorldScale)) { $env:ORG_GRADLE_PROJECT_raceWorldScale = $WorldScale } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldScale -ErrorAction SilentlyContinue }
         }
-        if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template -and -not $Fps) {
+        if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template -and -not $Fps -and -not $Rpg) {
             $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
         }
     }
@@ -878,6 +899,18 @@ try {
                 throw "SMOKE FAIL: the FPS snapshot is not using the FIRST_PERSON camera. See $smokeOut"
             }
             Write-Host "SMOKE PASS: FPS snapshot for system=fps-demo with entities and a FIRST_PERSON camera received. Logs: $logDir"
+        }
+        elseif ($Rpg) {
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=rpg-demo\b') {
+                throw "SMOKE FAIL: no RPG snapshot for system=rpg-demo was received. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
+                throw "SMOKE FAIL: the RPG snapshot has no entities. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bcamera=FIRST_PERSON\b') {
+                throw "SMOKE FAIL: the RPG snapshot is not using the FIRST_PERSON camera. See $smokeOut"
+            }
+            Write-Host "SMOKE PASS: RPG snapshot for system=rpg-demo with entities and a FIRST_PERSON camera received. Logs: $logDir"
         }
         else {
             if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=sol\b') {

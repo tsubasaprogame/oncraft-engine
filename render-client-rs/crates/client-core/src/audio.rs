@@ -582,6 +582,7 @@ fn snapshot(
         skinned_entities: Vec::new(),
         model_instances: Vec::new(),
         race_hud: None,
+        rpg_hud: None,
     }
 }
 

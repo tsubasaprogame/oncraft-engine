@@ -243,6 +243,86 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `rpg hud and input command are additive schema-v1 payloads`() {
+        val hud = RenderRpgHud(
+            phase = RenderRpgPhase.COMBAT,
+            health = 82,
+            maxHealth = 100,
+            magicka = 42,
+            maxMagicka = 60,
+            stamina = 76,
+            maxStamina = 100,
+            compassHeading = 12.5,
+            objectiveBearing = -35.0,
+            objectiveDistance = 48.25,
+            locationName = "Thornvale",
+            questTitle = "The Road to Alderwatch",
+            questObjective = "Defeat the Gloamfang raiders (3 remaining)",
+            questStep = 3,
+            questStepCount = 5,
+            interactionPrompt = "Open the rusted postern",
+            bannerTitle = "Ambush on the King's Road",
+            bannerSubtitle = "Gloamfang raiders block the way",
+            bannerTicksRemaining = 120,
+            viewmodelSwing = 0.5,
+            spellFlash = 0.25,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 8,
+            tick = 240,
+            systemId = "rpg-demo",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            rpgHud = hud,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"rpgHud\""))
+        assertTrue(encoded.contains("\"locationName\":\"Thornvale\""))
+        assertTrue(encoded.contains("\"phase\":\"COMBAT\""))
+        assertTrue(encoded.contains("\"interactionPrompt\":\"Open the rusted postern\""))
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(hud, restored.rpgHud)
+
+        val command = RenderCommand(
+            commandId = "rpg-1",
+            kind = RenderCommandKind.SET_RPG_INPUT,
+            moveX = -0.5,
+            moveZ = 1.0,
+            jump = true,
+            sprint = false,
+            lookYawDelta = 12.0,
+            lookPitchDelta = -4.0,
+            attack = true,
+            cast = false,
+            interact = true,
+        )
+        val encodedCommand = RenderJson.encode(command)
+        assertTrue(encodedCommand.contains("\"kind\":\"SET_RPG_INPUT\""))
+        assertTrue(encodedCommand.contains("\"attack\":true"))
+        assertEquals(command, RenderJson.decodeCommand(encodedCommand))
+
+        val legacyCommand = RenderJson.decodeCommand(
+            """{"schemaVersion":1,"commandId":"c","kind":"SET_RPG_INPUT","type":"COMMAND"}""",
+        )
+        assertEquals(null, legacyCommand.attack)
+        assertEquals(null, legacyCommand.cast)
+        assertEquals(null, legacyCommand.interact)
+
+        // Old snapshots without the field stay valid and omit it when encoded.
+        val legacy = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"rpg-demo","worldPhase":"RESOLVING","ships":[],"bodies":[]}""",
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(null, legacy.rpgHud)
+        assertFalse(RenderJson.encode(legacy).contains("rpgHud"))
+    }
+
+    @Test
     fun `protocol errors decode and invalid message directions are rejected`() {
         // Arrange
         val error = RenderProtocolError(code = "INVALID_MESSAGE", message = "Rejected")

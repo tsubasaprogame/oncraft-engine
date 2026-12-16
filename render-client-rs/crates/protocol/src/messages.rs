@@ -72,6 +72,7 @@ pub enum RenderCommandKind {
     Refuel,
     SetVehicleInput,
     SetFpsInput,
+    SetRpgInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -697,6 +698,103 @@ pub struct RenderRaceHud {
     pub total_cars: i32,
 }
 
+/// High-level state of the optional [`RenderRpgHud`] channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderRpgPhase {
+    #[default]
+    Exploring,
+    Combat,
+    Complete,
+    Defeated,
+}
+
+/// Optional RPG HUD payload: vitals, compass, quest tracker, interaction
+/// prompt and banner.
+///
+/// Additive schema-v1 JSON field of [`RenderSnapshot`]: absent decodes as
+/// `None` and `None` serializes without the key. Binary schema v2 does not
+/// carry this channel yet.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderRpgHud {
+    #[serde(default)]
+    pub phase: RenderRpgPhase,
+    #[serde(default = "default_rpg_health")]
+    pub health: i32,
+    #[serde(default = "default_rpg_health")]
+    pub max_health: i32,
+    #[serde(default = "default_rpg_magicka")]
+    pub magicka: i32,
+    #[serde(default = "default_rpg_magicka")]
+    pub max_magicka: i32,
+    #[serde(default = "default_rpg_health")]
+    pub stamina: i32,
+    #[serde(default = "default_rpg_health")]
+    pub max_stamina: i32,
+    /// Player heading in degrees, 0 = +Z, clockwise (compass bearing).
+    #[serde(default)]
+    pub compass_heading: f64,
+    /// Objective bearing in degrees relative to facing (-180..180, 0 ahead).
+    #[serde(default)]
+    pub objective_bearing: f64,
+    #[serde(default)]
+    pub objective_distance: f64,
+    #[serde(default)]
+    pub location_name: String,
+    #[serde(default)]
+    pub quest_title: String,
+    #[serde(default)]
+    pub quest_objective: String,
+    #[serde(default = "default_rpg_step")]
+    pub quest_step: i32,
+    #[serde(default = "default_rpg_step")]
+    pub quest_step_count: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_subtitle: Option<String>,
+    #[serde(default)]
+    pub banner_ticks_remaining: i64,
+    /// 0..1 sword swing progress for the native first-person viewmodel.
+    #[serde(default)]
+    pub viewmodel_swing: f64,
+    /// 0..1 spell cast flash for the native first-person viewmodel.
+    #[serde(default)]
+    pub spell_flash: f64,
+}
+
+/// Defaults to match the Kotlin `RenderRpgHud` data-class defaults.
+impl RenderRpgHud {
+    pub fn with_defaults() -> Self {
+        Self {
+            health: 100,
+            max_health: 100,
+            magicka: 60,
+            max_magicka: 60,
+            stamina: 100,
+            max_stamina: 100,
+            quest_step: 1,
+            quest_step_count: 1,
+            ..Self::default()
+        }
+    }
+}
+
+fn default_rpg_health() -> i32 {
+    100
+}
+
+fn default_rpg_magicka() -> i32 {
+    60
+}
+
+fn default_rpg_step() -> i32 {
+    1
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderSnapshot {
@@ -755,6 +853,11 @@ pub struct RenderSnapshot {
     /// this channel yet, so a v2 round-trip drops it; JSON Lines keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub race_hud: Option<RenderRaceHud>,
+    /// Optional RPG HUD. Additive schema-v1 field: absent decodes as `None`
+    /// and `None` serializes without the key. Binary schema v2 does not carry
+    /// this channel yet; JSON Lines keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpg_hud: Option<RenderRpgHud>,
 }
 
 fn default_schema_version() -> u32 {
@@ -859,6 +962,13 @@ pub struct RenderCommand {
     pub fire: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<bool>,
+    /// RPG demo buttons, additive payload for `SET_RPG_INPUT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attack: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interact: Option<bool>,
     #[serde(default = "command_type")]
     pub r#type: RenderMessageType,
 }
@@ -890,6 +1000,9 @@ impl RenderCommand {
             look_pitch_delta: None,
             fire: None,
             reload: None,
+            attack: None,
+            cast: None,
+            interact: None,
             r#type: RenderMessageType::Command,
         }
     }

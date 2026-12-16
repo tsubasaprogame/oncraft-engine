@@ -43,6 +43,12 @@ enum class RenderCommandKind {
      * omitted axes keep the previous value; look deltas are raw mouse counts.
      */
     SET_FPS_INPUT,
+
+    /**
+     * RPG demo input. Uses the shared first-person axes/look fields plus the
+     * additive attack/cast/interact buttons; omitted fields keep their value.
+     */
+    SET_RPG_INPUT,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -161,6 +167,45 @@ data class RenderRaceHud(
     /** Позиция игрока в классификации, с единицы. */
     val position: Int = 1,
     val totalCars: Int = 1,
+)
+
+/** High-level state of the optional RPG HUD. */
+enum class RenderRpgPhase { EXPLORING, COMBAT, COMPLETE, DEFEATED }
+
+/**
+ * Optional RPG HUD channel: vitals, compass, quest tracker, interaction prompt
+ * and banner. Additive schema-v1 JSON field; `null` hides the HUD and is not
+ * serialized. Binary schema v2 does not carry this channel yet.
+ */
+data class RenderRpgHud(
+    val phase: RenderRpgPhase = RenderRpgPhase.EXPLORING,
+    val health: Int = 100,
+    val maxHealth: Int = 100,
+    val magicka: Int = 60,
+    val maxMagicka: Int = 60,
+    val stamina: Int = 100,
+    val maxStamina: Int = 100,
+    /** Player heading in degrees, 0 = +Z, clockwise (compass bearing). */
+    val compassHeading: Double = 0.0,
+    /** Objective bearing in degrees relative to facing (-180..180, 0 ahead). */
+    val objectiveBearing: Double = 0.0,
+    val objectiveDistance: Double = 0.0,
+    val locationName: String = "",
+    val questTitle: String = "",
+    val questObjective: String = "",
+    val questStep: Int = 1,
+    val questStepCount: Int = 1,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val interactionPrompt: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val bannerTitle: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val bannerSubtitle: String? = null,
+    val bannerTicksRemaining: Long = 0,
+    /** 0..1 sword swing progress for the native first-person viewmodel. */
+    val viewmodelSwing: Double = 0.0,
+    /** 0..1 spell cast flash for the native first-person viewmodel. */
+    val spellFlash: Double = 0.0,
 )
 
 /** Примитив для GPU-скиннинга: двухкостный `BAR` или двухкостный `CAPSULE`. */
@@ -582,6 +627,12 @@ data class RenderSnapshot(
      */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val raceHud: RenderRaceHud? = null,
+    /**
+     * Optional RPG HUD. Additive schema v1 field: `null` hides the HUD and is
+     * not serialized; binary schema v2 drops it during re-encoding.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val rpgHud: RenderRpgHud? = null,
 ) : RenderServerMessage
 
 data class RenderCommand(
@@ -619,6 +670,10 @@ data class RenderCommand(
     val lookPitchDelta: Double? = null,
     val fire: Boolean? = null,
     val reload: Boolean? = null,
+    /** RPG demo buttons, additive payload for [RenderCommandKind.SET_RPG_INPUT]. */
+    val attack: Boolean? = null,
+    val cast: Boolean? = null,
+    val interact: Boolean? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

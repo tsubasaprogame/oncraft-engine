@@ -196,6 +196,18 @@ first-person камерой. Управление: WASD, мышь, Space (пры
 Ctrl (присед), LMB (огонь), F (перезарядка), R (респавн).
 Документация: [docs/FPS.md](docs/FPS.md), [docs/NAVMESH.md](docs/NAVMESH.md).
 
+### RPG-срез
+
+```powershell
+.\play-rpg.bat
+.\play-rpg.bat -SmokeTest
+```
+
+`play-rpg.bat` — оригинальный first-person RPG-срез: побег из Cinderwatch, дорога
+долины Thornvale с засадой Gloamfang и ворота города Alderwatch. Управление: WASD,
+мышь, Space (прыжок), Shift (спринт), LMB (меч), RMB/Q (заклинание), E
+(взаимодействие), R (сброс). Документация: [docs/RPG.md](docs/RPG.md).
+
 ### Разрушения
 
 ```powershell

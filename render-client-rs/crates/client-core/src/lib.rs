@@ -59,7 +59,8 @@ pub use motion::{pulse, HudMotionState, SmoothValue};
 pub use presentation::{
     ActivityView, CargoView, ChoiceView, CombatView, DialogueView, FacilityView, FuelView,
     HudMotion, MarketView, ModuleView, OfferView, PresentationModel, RaceHudView, RacePhaseView,
-    RichTextSegmentView, RichTextToken, RichTextView, Screen, ShipStatusView, WeaponView,
+    RichTextSegmentView, RichTextToken, RichTextView, RpgHudView, RpgPhaseView, Screen,
+    ShipStatusView, WeaponView,
 };
 pub use runtime::{ActionError, ClientRuntime, RuntimeEvent};
 pub use terrain::{

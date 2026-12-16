@@ -234,8 +234,10 @@ fn every_command_kind_round_trips() {
         RenderCommandKind::SellMarketItem,
         RenderCommandKind::Refuel,
         RenderCommandKind::SetVehicleInput,
+        RenderCommandKind::SetFpsInput,
+        RenderCommandKind::SetRpgInput,
     ];
-    assert_eq!(kinds.len(), 22);
+    assert_eq!(kinds.len(), 24);
     for kind in kinds {
         let mut command = RenderCommand::new("round-trip", kind);
         command.x = Some(1);
@@ -550,6 +552,110 @@ fn race_hud_round_trips_and_stays_additive() {
     assert!(hud.next_checkpoint_id.is_none());
     assert!(hud.last_lap_ticks.is_none());
     assert!(hud.best_lap_ticks.is_none());
+}
+
+#[test]
+fn rpg_hud_and_input_round_trip_and_stay_additive() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":8,"tick":240,
+        "systemId":"rpg-demo","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "rpgHud":{
+            "phase":"COMBAT","health":82,"maxHealth":100,"magicka":42,
+            "maxMagicka":60,"stamina":76,"maxStamina":100,"compassHeading":12.5,
+            "objectiveBearing":-35.0,"objectiveDistance":48.25,
+            "locationName":"Thornvale","questTitle":"The Road to Alderwatch",
+            "questObjective":"Defeat the Gloamfang raiders (3 remaining)",
+            "questStep":3,"questStepCount":5,
+            "interactionPrompt":"Open the rusted postern",
+            "bannerTitle":"Ambush on the King's Road",
+            "bannerSubtitle":"Gloamfang raiders block the way",
+            "bannerTicksRemaining":120,"viewmodelSwing":0.5,"spellFlash":0.25
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("rpg-hud snapshot must decode as SNAPSHOT");
+    };
+    let hud = snapshot.rpg_hud.as_ref().expect("rpg hud");
+    assert_eq!(oncraft_protocol::RenderRpgPhase::Combat, hud.phase);
+    assert_eq!(82, hud.health);
+    assert_eq!(42, hud.magicka);
+    assert_eq!(76, hud.stamina);
+    assert_eq!(12.5, hud.compass_heading);
+    assert_eq!(-35.0, hud.objective_bearing);
+    assert_eq!(48.25, hud.objective_distance);
+    assert_eq!("Thornvale", hud.location_name);
+    assert_eq!("The Road to Alderwatch", hud.quest_title);
+    assert_eq!(3, hud.quest_step);
+    assert_eq!(5, hud.quest_step_count);
+    assert_eq!(
+        Some("Open the rusted postern"),
+        hud.interaction_prompt.as_deref()
+    );
+    assert_eq!(
+        Some("Ambush on the King's Road"),
+        hud.banner_title.as_deref()
+    );
+    assert_eq!(120, hud.banner_ticks_remaining);
+    assert_eq!(0.5, hud.viewmodel_swing);
+    assert_eq!(0.25, hud.spell_flash);
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""rpgHud""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded rpg-hud snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Absent channel decodes as None and stays omitted on encode.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.rpg_hud.is_none());
+    assert!(!serde_json::to_string(&plain).unwrap().contains("rpgHud"));
+
+    // Minimal payload relies on defaults and ignores unknown future fields.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"rpg-demo","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "rpgHud":{"locationName":"Thornvale","futureField":42}
+    }"#;
+    let RenderServerMessage::Snapshot(minimal) = decode_server_line(minimal).unwrap() else {
+        panic!("minimal rpg-hud snapshot must decode");
+    };
+    let hud = minimal.rpg_hud.as_ref().expect("rpg hud");
+    assert_eq!(oncraft_protocol::RenderRpgPhase::Exploring, hud.phase);
+    assert_eq!(100, hud.health);
+    assert_eq!(60, hud.magicka);
+    assert_eq!(100, hud.stamina);
+    assert_eq!(1, hud.quest_step);
+    assert_eq!(1, hud.quest_step_count);
+    assert!(hud.interaction_prompt.is_none());
+    assert!(hud.banner_title.is_none());
+
+    // RPG input command carries attack/cast/interact additively.
+    let command_line = r#"{
+        "type":"COMMAND","schemaVersion":1,"commandId":"rpg-1","kind":"SET_RPG_INPUT",
+        "moveX":-0.5,"moveZ":1.0,"jump":true,"sprint":false,
+        "lookYawDelta":12.0,"lookPitchDelta":-4.0,
+        "attack":true,"cast":false,"interact":true
+    }"#;
+    let command = decode_command_line(command_line).unwrap();
+    assert_eq!(RenderCommandKind::SetRpgInput, command.kind);
+    assert_eq!(Some(true), command.attack);
+    assert_eq!(Some(false), command.cast);
+    assert_eq!(Some(true), command.interact);
+    let encoded_command = encode_command_line(&command).unwrap();
+    assert_eq!(command, decode_command_line(&encoded_command).unwrap());
+
+    let legacy = decode_command_line(
+        r#"{"type":"COMMAND","schemaVersion":1,"commandId":"c","kind":"SET_RPG_INPUT"}"#,
+    )
+    .unwrap();
+    assert!(legacy.attack.is_none());
+    assert!(legacy.cast.is_none());
+    assert!(legacy.interact.is_none());
 }
 
 #[test]

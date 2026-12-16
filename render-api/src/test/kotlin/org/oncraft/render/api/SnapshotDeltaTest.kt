@@ -95,6 +95,25 @@ class SnapshotDeltaTest {
     }
 
     @Test
+    fun `rpg hud change requires a full snapshot`() {
+        val count = SnapshotDeltaBuilder.MIN_FULL_SHIP_COUNT + 4
+        val ships = (0 until count).map { ship("s$it") }
+        val base = snapshot(1, ships).copy(
+            rpgHud = RenderRpgHud(health = 100, stamina = 80),
+        )
+        val moved = snapshot(2, ships).copy(
+            rpgHud = RenderRpgHud(health = 90, stamina = 60),
+        )
+        val builder = SnapshotDeltaBuilder()
+        builder.rememberFull(base)
+
+        assertNull(
+            builder.build(moved),
+            "дельта не несёт rpgHud: изменение обязано поднять полный кадр",
+        )
+    }
+
+    @Test
     fun `first delta without base needs a full snapshot`() {
         val builder = SnapshotDeltaBuilder()
         assertNull(builder.build(snapshot(1, listOf(ship("player")))))

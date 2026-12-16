@@ -158,6 +158,7 @@ Rust-часть OCPK reader/registry, GPU residency, KTX2 upload и cell streami
 | `:render-lwjgl` | Отдельный GLFW/OpenGL-клиент, interpolation, камера и benchmark |
 | `:race-demo` | Запускаемая Jolt-симуляция гонки и публикация render snapshot |
 | `:fps-demo` | Запускаемая FPS-арена: Jolt `CharacterVirtual` → `RenderSnapshot` → native first-person client |
+| `:rpg-demo` | Запускаемый оригинальный RPG-срез: Jolt `CharacterVirtual`, квест и `rpgHud` → native first-person client |
 | `:destruction-demo` | Запускаемая Jolt-сцена разрушения: breakable assembly → render entities → native window |
 | `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
 | `:packaging` | Детерминированный переносимый Windows-архив race demo |

@@ -220,7 +220,7 @@ pub struct Args {
     /// HUD; `--ui-document` overlays stay independent.
     pub no_hud: bool,
     /// Sky pass override for window frames. `None` picks Atmosphere for
-    /// `--race` and Space otherwise.
+    /// `--race`/`--rpg` and Space otherwise.
     pub sky: Option<SkyMode>,
     /// Disable the default FXAA edge antialiasing in window frames.
     pub no_fxaa: bool,
@@ -229,6 +229,9 @@ pub struct Args {
     pub net_input: bool,
     /// First-person demo input: WASD + mouse look + LMB fire, sent as `SET_FPS_INPUT`.
     pub fps: bool,
+    /// RPG demo input: WASD + mouse look + LMB sword + RMB/Q spell + E interact, sent as
+    /// `SET_RPG_INPUT`. Shows the RPG HUD and defaults to the atmosphere sky.
+    pub rpg: bool,
     /// Не показывать окно (нужно автоматическому smoke-прогону).
     pub hidden: bool,
     /// Opt-in egui inspector window (`--debug-ui`).
@@ -296,9 +299,9 @@ impl Args {
     }
 
     /// Effective renderer sky fallback: an explicit `--sky` wins, otherwise
-    /// race uses the outdoor atmosphere sky and every other mode keeps space.
+    /// race/RPG use the outdoor atmosphere sky and every other mode keeps space.
     pub fn effective_sky_mode(&self) -> SkyMode {
-        self.sky.unwrap_or(if self.race {
+        self.sky.unwrap_or(if self.race || self.rpg {
             SkyMode::Atmosphere
         } else {
             SkyMode::Space
@@ -343,6 +346,7 @@ impl Default for Args {
             no_fxaa: false,
             net_input: false,
             fps: false,
+            rpg: false,
             hidden: false,
             debug_ui: false,
             input_map: None,
@@ -445,6 +449,9 @@ Window (winit + wgpu):
   --no-fxaa                disable the default FXAA edge antialiasing (needs --window)
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
+  --rpg                    RPG input: WASD, mouse look, Space jump, Shift sprint, LMB sword,
+                           RMB/Q spell, E interact, R reset; shows the RPG HUD and defaults
+                           to the atmosphere sky
   --scene <FILE>           snapshot JSON for --demo
   --screenshot <FILE>      render one frame offscreen to PNG (no window); use
                            with --scene/--demo and optional camera flags
@@ -549,6 +556,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--net-input" => parsed.net_input = true,
             "--fps" => parsed.fps = true,
+            "--rpg" => parsed.rpg = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
             "--screenshot" => {
                 parsed.screenshot = Some(PathBuf::from(take_value(&mut iter, &flag)?));
@@ -713,6 +721,33 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         }
         if !parsed.window {
             return Err(CliError::Conflict("--fps needs --window".to_string()));
+        }
+    }
+
+    if parsed.rpg {
+        for (conflict, flag) in [
+            (parsed.race, "--race"),
+            (parsed.fps, "--fps"),
+            (parsed.net_input, "--net-input"),
+        ] {
+            if conflict {
+                return Err(CliError::Conflict(format!(
+                    "--rpg cannot be combined with {flag}"
+                )));
+            }
+        }
+        if parsed.demo {
+            return Err(CliError::Conflict(
+                "--rpg needs a live bridge; --demo is offline".to_string(),
+            ));
+        }
+        if parsed.snapshot.is_some() {
+            return Err(CliError::Conflict(
+                "--rpg needs a live bridge; --snapshot replays a file".to_string(),
+            ));
+        }
+        if !parsed.window {
+            return Err(CliError::Conflict("--rpg needs --window".to_string()));
         }
     }
 
@@ -890,6 +925,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.race, "--race"),
             (parsed.net_input, "--net-input"),
             (parsed.fps, "--fps"),
+            (parsed.rpg, "--rpg"),
         ] {
             if set {
                 return Err(CliError::Conflict(format!(
@@ -916,7 +952,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                     .to_string(),
             ));
         }
-        if parsed.race || parsed.net_input || parsed.fps {
+        if parsed.race || parsed.net_input || parsed.fps || parsed.rpg {
             return Err(CliError::Conflict(
                 "--screenshot is offline and cannot use live input".to_string(),
             ));
@@ -993,6 +1029,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.input_map.is_some(), "--input-map"),
             (parsed.net_input, "--net-input"),
             (parsed.fps, "--fps"),
+            (parsed.rpg, "--rpg"),
             (parsed.benchmark_seconds.is_some(), "--benchmark-seconds"),
             (
                 parsed.benchmark_warmup_seconds.is_some(),
@@ -1185,6 +1222,39 @@ mod tests {
                 "{items:?} must conflict"
             );
         }
+    }
+
+    #[test]
+    fn rpg_parses_for_a_window_and_conflicts_with_other_modes() {
+        let window = run_args(&["--window", "--rpg"]);
+        assert!(window.rpg);
+        assert!(!window.race);
+        assert!(!window.fps);
+        assert!(!window.net_input);
+        assert_eq!(SkyMode::Atmosphere, window.effective_sky_mode());
+        assert_eq!(
+            SkyMode::Space,
+            run_args(&["--window", "--rpg", "--sky", "space"]).effective_sky_mode()
+        );
+        assert_eq!(FrameOptions::FXAA, window.frame_options());
+
+        for items in [
+            vec!["--rpg"],
+            vec!["--window", "--rpg", "--race"],
+            vec!["--window", "--rpg", "--fps"],
+            vec!["--window", "--rpg", "--net-input"],
+            vec!["--window", "--rpg", "--demo"],
+            vec!["--rpg", "--snapshot", "in.json"],
+            vec!["--model-scene", "scene.json", "--rpg"],
+            vec!["--window", "--model-scene", "scene.json", "--rpg"],
+            vec!["--screenshot", "shot.png", "--rpg"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must conflict"
+            );
+        }
+        assert!(USAGE.contains("--rpg"));
     }
 
     #[test]
