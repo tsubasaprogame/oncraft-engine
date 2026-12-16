@@ -64,6 +64,10 @@ use crate::input::{
     FpsKeyState, InputState, Key, PointerButton, RaceInput,
 };
 use crate::input_map::{key_code_name, physical_key_name, InputMapCommand, InputMapStore};
+use crate::input_router::{
+    key_owner, route_primary_press, route_wheel, InputLayer, InputRouter, KeyOwner, OverlayState,
+    PrimaryHit, RightMove, RightPress, RightRelease,
+};
 use crate::model_animation::{AnimationPlayback, ModelAnimation};
 use crate::model_scene::{
     animated_instances_frame, attachment_frame, merge_skinned_frames, without_skinned_instances,
@@ -77,8 +81,8 @@ use crate::render_loop::{
 use crate::scene_edit;
 use crate::ui::{
     build_overlay_with_state as build_ui_overlay_with_state, UiAssets, UiClickResult, UiData,
-    UiDocument, UiFrameOptions, UiInteractionState, UiOverlay, SELECTION_EDIT_SCREEN,
-    SELECTION_SCREEN,
+    UiDocument, UiFrameOptions, UiInteractionState, UiOverlay, UiPointerState,
+    SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
 };
 use crate::ui_control::{
     resolve_action, ActionExpectation, ActionSource, ClientState, ControlAction, ControlError,
@@ -1329,6 +1333,9 @@ struct WindowApp {
     ui_interaction: UiInteractionState,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
+    /// Priority router for pointer/wheel/keyboard, right-button gesture and
+    /// the `menu` context stack.
+    input_router: InputRouter,
     /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
     gamepad: GamepadAdapter,
     race_last_sent: Option<Instant>,
@@ -1352,8 +1359,6 @@ struct WindowApp {
     /// the renderer still rasterizes the physical surface.
     ui_scale: f32,
     cursor: (f32, f32),
-    /// Правая кнопка держит вращение камеры; отпускание прекращает drag.
-    right_dragging: bool,
     /// Средняя кнопка держит панораму камеры model-scene.
     middle_dragging: bool,
     last_cursor_x: Option<f32>,
@@ -1409,6 +1414,13 @@ fn mouse_button_name(button: MouseButton) -> Option<&'static str> {
         MouseButton::Forward => Some("Forward"),
         MouseButton::Other(_) => None,
     }
+}
+
+/// Whether a document click result must stop propagation to gizmo editing,
+/// 3D picking and gameplay HUD actions. Every variant except `Ignored` is
+/// owned by the UI, including non-action panel/backdrop hits.
+fn ui_click_consumed(result: &UiClickResult) -> bool {
+    !matches!(result, UiClickResult::Ignored)
 }
 
 /// Axis encoded by a nudge button payload.
@@ -1942,6 +1954,36 @@ impl WindowApp {
         }
     }
 
+    /// Read-only pointer classification for the active UI document. Uses the
+    /// last rendered view (matching [`Self::ui_overlay_mut`]); the overlay is
+    /// built from a clone of the interaction state, so probing never changes
+    /// focus, scroll or modal state.
+    fn ui_pointer_state(&self) -> UiPointerState {
+        let Some(view) = self.last_view.as_ref() else {
+            return UiPointerState::default();
+        };
+        let Some(overlay) = self.ui_overlay_for(view) else {
+            return UiPointerState::default();
+        };
+        overlay.pointer_state(self.hud_cursor())
+    }
+
+    /// Keep the `menu` input context in sync with foreground overlays. Runs
+    /// after state changes and every drawn frame; the resolver's active-context
+    /// set is recomputed immediately when it changes.
+    fn sync_menu_context(&mut self) {
+        let pointer = self.ui_pointer_state();
+        let overlay = OverlayState {
+            ui_modal: pointer.modal,
+            context_menu: self.input.context_menu.is_some(),
+            ship_screen: self.input.ship_screen,
+            market_screen: self.input.market_screen,
+            dialogue: false,
+        };
+        self.input_router
+            .sync_menu_context(&mut self.input_map, overlay.menu_context_required());
+    }
+
     /// Consume a click that landed on a UI window or action. Returns true when
     /// the event must not reach 3D picking or space input.
     ///
@@ -1952,27 +1994,23 @@ impl WindowApp {
             return false;
         };
         let cursor = self.hud_cursor();
-        match overlay.click(&mut self.ui_interaction, cursor) {
-            UiClickResult::Ignored => false,
-            UiClickResult::Consumed => {
-                self.request_redraw();
-                true
-            }
+        let result = overlay.click(&mut self.ui_interaction, cursor);
+        if !ui_click_consumed(&result) {
+            return false;
+        }
+        match result {
             UiClickResult::Action(OverlayAction::UiAction { id, payload }) => {
                 self.apply_document_ui_action(&id, payload.as_deref());
-                self.request_redraw();
-                true
             }
             UiClickResult::Action(OverlayAction::CloseSelection) => {
                 self.clear_selection();
-                self.request_redraw();
-                true
             }
-            UiClickResult::Action(OverlayAction::SelectionPanel | OverlayAction::ModalBackdrop) => {
-                true
-            }
-            UiClickResult::Action(_) => false,
+            // Panel/backdrop and any future non-document action are still
+            // owned by the UI and must not leak to picking or gameplay.
+            UiClickResult::Ignored | UiClickResult::Consumed | UiClickResult::Action(_) => {}
         }
+        self.request_redraw();
+        true
     }
 
     /// Wheel scrolling over a scrollable document area. Returns true when the
@@ -2036,6 +2074,20 @@ impl WindowApp {
             ));
         }
         closest(ray, candidates).map(|(selection, _)| selection)
+    }
+
+    /// Read-only probe matching [`Self::handle_scene_pick`]'s consumption:
+    /// a draw/named-instance hit, or any click while editing a model scene.
+    fn scene_pick_consumes(&self) -> bool {
+        let Some(ray) = self.cursor_ray() else {
+            return false;
+        };
+        if let Some(index) = &self.scene_pick {
+            if closest(&ray, index.draws.iter().map(|draw| (draw.index, draw.aabb))).is_some() {
+                return true;
+            }
+        }
+        self.model_instance_hit(&ray).is_some() || self.options.model_scene.is_some()
     }
 
     /// Pick a static imported draw or a named model instance.
@@ -2175,7 +2227,6 @@ impl WindowApp {
         Self {
             size: [options.width.max(1), options.height.max(1)],
             ui_scale: 1.0,
-            right_dragging: false,
             middle_dragging: false,
             last_cursor_x: None,
             last_cursor_y: None,
@@ -2209,6 +2260,7 @@ impl WindowApp {
                 input
             },
             input_map,
+            input_router: InputRouter::new(),
             gamepad,
             race_last_sent: None,
             race_last_input: RaceInput::default(),
@@ -3604,6 +3656,10 @@ impl WindowApp {
             }
         }
         self.last_view = Some(view);
+        // Foreground overlays (document modal, context menu, ship/market
+        // screen) own the `menu` input context; recompute right after the view
+        // exists so action visibility is current for the next input event.
+        self.sync_menu_context();
         // Цель под курсором: только в свободном космосе, когда не открыто
         // контекстное меню или полноэкранный экран. Проекция та же, что у
         // рендерера (`SpaceScene` с плавающим началом и активной единицей).
@@ -4182,7 +4238,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         }
         // A rebind capture is modal: consume the next key before egui and the
         // vehicle layout, so it can never leak into `SET_VEHICLE_INPUT`.
-        if self.input_map.capture_pending() {
+        if key_owner(self.input_map.capture_pending(), false) == KeyOwner::RebindCapture {
             if let WindowEvent::KeyboardInput { event, .. } = &event {
                 if event.state == ElementState::Pressed && !event.repeat {
                     if let PhysicalKey::Code(code) = event.physical_key {
@@ -4201,7 +4257,8 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         // Unconsumed keys still drive the vehicle/HUD exactly as before.
         if self.debug.uses_inline() {
             if let Some(window) = self.window.clone() {
-                if self.debug.handle_inline_event(window.as_ref(), &event) {
+                let consumed = self.debug.handle_inline_event(window.as_ref(), &event);
+                if key_owner(false, consumed) == KeyOwner::DebugUi {
                     return;
                 }
             }
@@ -4211,11 +4268,11 @@ impl ApplicationHandler<ControlWake> for WindowApp {
             // Focus loss must not leave a held key feeding the car forever.
             WindowEvent::Focused(false) => {
                 self.input_map.clear_held();
+                self.input_router.focus_lost();
                 self.fps_keys.clear_held();
                 self.shift = false;
                 self.alt = false;
                 self.ctrl = false;
-                self.right_dragging = false;
                 self.middle_dragging = false;
                 self.gizmo_drag = None;
                 self.last_cursor_x = None;
@@ -4260,14 +4317,19 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 if self.gizmo_drag.is_some() {
                     self.update_gizmo_drag();
                 }
-                if self.right_dragging {
-                    if let (Some(dx), Some(dy)) = (dx, dy) {
-                        if let Some(orbit) = self.model_orbit.as_mut() {
-                            orbit.rotate(dx, dy);
-                        } else {
-                            self.camera.rotate(dx * 0.01);
+                // Right-button orbit starts only after the router's drag
+                // threshold; a short press stays a pending context-menu click.
+                match self.input_router.right_move((x, y)) {
+                    RightMove::BeginDrag | RightMove::Dragging => {
+                        if let (Some(dx), Some(dy)) = (dx, dy) {
+                            if let Some(orbit) = self.model_orbit.as_mut() {
+                                orbit.rotate(dx, dy);
+                            } else {
+                                self.camera.rotate(dx * 0.01);
+                            }
                         }
                     }
+                    RightMove::Idle | RightMove::Pending => {}
                 }
                 if self.middle_dragging {
                     if let (Some(dx), Some(dy)) = (dx, dy) {
@@ -4287,10 +4349,11 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 50.0,
                 };
-                if self.scroll_ui(lines) {
-                    return;
+                if route_wheel(self.ui_pointer_state()) == InputLayer::Ui {
+                    let _ = self.scroll_ui(lines);
+                } else {
+                    self.zoom(lines);
                 }
-                self.zoom(lines);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if let Some(name) = mouse_button_name(button) {
@@ -4304,18 +4367,38 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     return;
                 }
                 match button {
-                    // Правая кнопка — орбита камеры, как в LWJGL-эталоне.
-                    MouseButton::Right => {
-                        self.right_dragging = state == ElementState::Pressed;
-                        if self.right_dragging {
+                    // Right button: click (context menu) vs drag (orbit) is
+                    // separated by the router's movement threshold; a press
+                    // over a consuming UI surface is suppressed completely.
+                    MouseButton::Right if state == ElementState::Pressed => {
+                        let over_ui = self.ui_pointer_state().consumes_press;
+                        // The resolver saw the same press just above; only an
+                        // active, non-shadowed `context_menu` binding turns a
+                        // short right press into a click on release.
+                        let context_click = self
+                            .input_map
+                            .resolver()
+                            .action("context_menu")
+                            .is_some_and(|action| action.was_pressed);
+                        if self
+                            .input_router
+                            .right_press(self.cursor, over_ui, context_click)
+                            == RightPress::Pending
+                        {
                             self.gizmo_drag = None;
                             self.last_cursor_x = Some(self.cursor.0);
                             self.last_cursor_y = Some(self.cursor.1);
-                            self.handle_click(PointerButton::Right);
                         }
                     }
-                    // Средняя кнопка — панорама model-scene; в остальных
-                    // режимах она не назначается и событие остаётся свободным.
+                    MouseButton::Right if state == ElementState::Released => {
+                        match self.input_router.right_release() {
+                            RightRelease::None => {}
+                            RightRelease::Click => self.handle_click(PointerButton::Right),
+                            RightRelease::EndDrag => self.request_redraw(),
+                        }
+                    }
+                    // Middle button pans the model scene; in other modes it is
+                    // unbound and the event stays free.
                     MouseButton::Middle if self.model_orbit.is_some() => {
                         self.middle_dragging = state == ElementState::Pressed;
                         if self.middle_dragging {
@@ -4325,21 +4408,39 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                         }
                     }
                     MouseButton::Left if state == ElementState::Pressed => {
-                        if self.handle_ui_click() {
-                            return;
-                        }
+                        let ui = self.ui_pointer_state();
                         let select_pressed = self
                             .input_map
                             .resolver()
                             .action("select")
                             .is_some_and(|action| action.was_pressed);
-                        if select_pressed && self.handle_gizmo_press() {
-                            return;
+                        let gizmo_hit = select_pressed
+                            && self
+                                .last_view
+                                .as_ref()
+                                .is_some_and(|view| self.gizmo_hover_axis(view).is_some());
+                        let scene_pick_hit = select_pressed && self.scene_pick_consumes();
+                        match route_primary_press(PrimaryHit {
+                            ui_consumes_press: ui.consumes_press,
+                            gizmo_hit,
+                            scene_pick_hit,
+                        }) {
+                            InputLayer::Ui => {
+                                let _ = self.handle_ui_click();
+                            }
+                            InputLayer::Gizmo => {
+                                let _ = self.handle_gizmo_press();
+                            }
+                            InputLayer::ScenePick => {
+                                let _ = self.handle_scene_pick();
+                            }
+                            InputLayer::Hud => {
+                                if select_pressed {
+                                    self.handle_click(PointerButton::Left);
+                                }
+                            }
+                            InputLayer::Camera => {}
                         }
-                        if select_pressed && self.handle_scene_pick() {
-                            return;
-                        }
-                        self.handle_click(PointerButton::Left);
                     }
                     MouseButton::Left if state == ElementState::Released => {
                         if let Some(drag) = self.gizmo_drag.take() {
@@ -4360,6 +4461,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     }
                     _ => {}
                 }
+                // Context menu/ship/market changes can toggle the menu context
+                // immediately, without waiting for the next drawn frame.
+                self.sync_menu_context();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.repeat {
@@ -4380,6 +4484,8 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                         self.handle_key(code);
                     }
                 }
+                // Escape can close a modal/window through the UI layer.
+                self.sync_menu_context();
             }
             WindowEvent::RedrawRequested => self.draw(event_loop),
             _ => {}
@@ -4567,6 +4673,27 @@ mod tests {
         };
         assert!(options.net_input);
         assert!(!options.race, "net-input must not enable race assumptions");
+    }
+
+    #[test]
+    fn ui_click_results_never_leak_to_gameplay_except_ignored() {
+        assert!(!ui_click_consumed(&UiClickResult::Ignored));
+        for result in [
+            UiClickResult::Consumed,
+            UiClickResult::Action(OverlayAction::SelectionPanel),
+            UiClickResult::Action(OverlayAction::ModalBackdrop),
+            UiClickResult::Action(OverlayAction::CloseSelection),
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "nudge".to_string(),
+                payload: None,
+            }),
+            UiClickResult::Action(OverlayAction::ContextItem { index: 0 }),
+        ] {
+            assert!(
+                ui_click_consumed(&result),
+                "{result:?} must remain UI-owned"
+            );
+        }
     }
 
     #[test]

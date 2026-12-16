@@ -597,6 +597,24 @@ pub enum UiClickResult {
     Action(OverlayAction),
 }
 
+/// Pure pointer classification for host routing. It mirrors [`UiOverlay::click`]
+/// and [`UiOverlay::scroll`] consumption rules without mutating interaction
+/// state, so the host can decide UI-versus-gameplay priority before dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UiPointerState {
+    /// A pointer press at the queried position belongs to the UI (inside a
+    /// window, or anywhere while a modal is visible).
+    pub consumes_press: bool,
+    /// A wheel event at the queried position belongs to the UI (inside a
+    /// scrollable area of the topmost window, or anywhere while a modal is
+    /// visible).
+    pub consumes_wheel: bool,
+    /// The cursor is inside a visible UI window, not only on a modal backdrop.
+    pub over_window: bool,
+    /// A modal window is visible and owns pointer input across the viewport.
+    pub modal: bool,
+}
+
 #[derive(Debug, Clone)]
 struct WindowHit {
     id: String,
@@ -649,6 +667,57 @@ impl UiOverlay {
 
     pub fn frame(&self) -> &OverlayFrame {
         &self.frame
+    }
+
+    /// Whether the document currently shows a modal window. A visible modal
+    /// owns pointer input across the whole viewport until it is dismissed.
+    pub fn has_modal(&self) -> bool {
+        self.meta.top_modal.is_some()
+    }
+
+    /// Classify the pointer at `cursor` (logical HUD pixels) without mutating
+    /// [`UiInteractionState`]. Mirrors [`Self::click`] and [`Self::scroll`].
+    pub fn pointer_state(&self, cursor: (f32, f32)) -> UiPointerState {
+        if self.meta.windows.is_empty() {
+            return UiPointerState::default();
+        }
+        if let Some(modal_id) = &self.meta.top_modal {
+            let Some(modal) = self
+                .meta
+                .windows
+                .iter()
+                .find(|window| &window.id == modal_id)
+            else {
+                return UiPointerState::default();
+            };
+            return UiPointerState {
+                consumes_press: true,
+                consumes_wheel: true,
+                over_window: contains(modal.rect, cursor),
+                modal: true,
+            };
+        }
+        let Some(window) = self
+            .meta
+            .windows
+            .iter()
+            .rev()
+            .find(|window| contains(window.rect, cursor))
+        else {
+            return UiPointerState::default();
+        };
+        let consumes_wheel = self
+            .meta
+            .scroll_areas
+            .iter()
+            .rev()
+            .any(|area| area.window_id == window.id && contains(area.rect, cursor));
+        UiPointerState {
+            consumes_press: true,
+            consumes_wheel,
+            over_window: true,
+            modal: false,
+        }
     }
 
     /// Route a left-button press at `cursor` (logical HUD pixels).
@@ -3255,6 +3324,122 @@ mod tests {
         let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
             .expect("overlay back at top");
         assert!(action_rect(overlay.frame(), "row-0").is_some());
+    }
+
+    #[test]
+    fn pointer_state_mirrors_press_wheel_and_modal_consumption() {
+        let scrollable = row_button_document("");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay =
+            build_overlay_with_state(&scrollable, &options, [800, 600], &atlas, &mut state)
+                .expect("scrollable overlay");
+
+        // Inside the scrollable body: press and wheel belong to the UI.
+        let body = overlay.pointer_state((100.0, 100.0));
+        assert_eq!(
+            UiPointerState {
+                consumes_press: true,
+                consumes_wheel: true,
+                over_window: true,
+                modal: false,
+            },
+            body
+        );
+        // Title bar: press is consumed, wheel falls through to camera zoom.
+        assert_eq!(
+            UiPointerState {
+                consumes_press: true,
+                consumes_wheel: false,
+                over_window: true,
+                modal: false,
+            },
+            overlay.pointer_state((100.0, 34.0))
+        );
+        // Outside every window: neither press nor wheel is consumed.
+        assert_eq!(
+            UiPointerState::default(),
+            overlay.pointer_state((790.0, 590.0))
+        );
+        // Clipped content below the window body does not consume either.
+        assert_eq!(
+            UiPointerState::default(),
+            overlay.pointer_state((100.0, 170.0))
+        );
+        // Probing is read-only: no focus, scroll or modal mutation.
+        assert_eq!(None, state.focused_window());
+        assert_eq!(0.0, state.scroll_offset("w"));
+        assert!(!overlay.has_modal());
+
+        // A visible modal owns press and wheel everywhere, including over
+        // lower windows and on its backdrop; `over_window` distinguishes the
+        // modal body from the backdrop.
+        let modal_doc: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{"id":"main","windows":[
+                {
+                  "id":"base","title":"Base","anchor":"top-left","width":280,
+                  "rows":[{"type":"button","text":"Base act","action":{"id":"base"}}]
+                },
+                {
+                  "id":"confirm","title":"Confirm","anchor":"center","width":220,"modal":true,
+                  "rows":[{"type":"button","text":"Yes","action":{"id":"yes"}}]
+                }
+              ]}]
+            }"#,
+        )
+        .expect("modal document");
+        modal_doc.validate().expect("valid modal document");
+        let mut modal_state = UiInteractionState::new();
+        let modal_overlay = build_overlay_with_state(
+            &modal_doc,
+            &UiFrameOptions {
+                screen: "main",
+                data: &data,
+                cursor: None,
+                marker: None,
+            },
+            [800, 600],
+            &atlas,
+            &mut modal_state,
+        )
+        .expect("modal overlay");
+        assert!(modal_overlay.has_modal());
+        let backdrop = modal_overlay.pointer_state((10.0, 10.0));
+        assert_eq!(
+            UiPointerState {
+                consumes_press: true,
+                consumes_wheel: true,
+                over_window: false,
+                modal: true,
+            },
+            backdrop
+        );
+        let yes = action_rect(modal_overlay.frame(), "yes").expect("modal button");
+        let inside_modal =
+            modal_overlay.pointer_state(((yes[0] + yes[2]) * 0.5, (yes[1] + yes[3]) * 0.5));
+        assert_eq!(
+            UiPointerState {
+                consumes_press: true,
+                consumes_wheel: true,
+                over_window: true,
+                modal: true,
+            },
+            inside_modal
+        );
+        // A backdrop click is still consumed (never reaches picking/gameplay).
+        assert_eq!(
+            UiClickResult::Consumed,
+            modal_overlay.click(&mut modal_state, (10.0, 10.0))
+        );
     }
 
     #[test]

@@ -301,26 +301,35 @@ render-client-rs\target\release\oncraft-native.exe --window --model-scene ship.o
 
 ### Selection and picking
 
-The model-scene window feeds mouse buttons into the shared input map and uses
-the default `select` action (left button) for 3D picking:
+The model-scene window feeds mouse buttons into the shared input map and routes
+pointer events through `input_router.rs` (UI → gizmo → scene pick → HUD):
 
-- A left click ray-picks the nearest imported draw by its world AABB. Skinned
-  characters use their bind-pose AABB as a conservative approximation.
+- A left press claimed by the default `select` action ray-picks the nearest
+  imported draw by its world AABB. Skinned characters use their bind-pose AABB
+  as a conservative approximation. Document UI and gizmo hits win over picking;
+  an unbound/disabled `select` disables left-click picking.
 - Snapshot `--model` runs also pick named model instances using the snapshot
   transform and the registered model bounds.
 - The selected object gets a logical HUD marker and a panel with mesh,
   material, alpha mode, triangle count and the current clip. `Close` in the
   panel or `Esc` clears the selection.
-- A click on the panel is consumed and never falls through to 3D picking.
-- Right-button drag orbits in yaw and pitch; middle-button drag pans; the wheel
-  remains raw zoom. Mouse wheel actions are not part of the shared input-map schema yet.
+- A click on the panel (or any non-`Ignored` document UI hit, including a modal
+  backdrop) is kept by the UI and never falls through to 3D picking, gizmo drag
+  or HUD selection.
+- A right press is pending until the pointer moves 6 physical pixels: crossing
+  the threshold starts the orbit drag (yaw and pitch) with no click on release;
+  releasing below the threshold emits `context_menu` only when the action is
+  active and not shadowed by a higher-priority context. Pressing over
+  consuming UI suppresses both orbit and click. Middle-button drag pans.
+- The wheel over a scrollable document body scrolls the UI and does not zoom
+  the camera; elsewhere it remains raw camera zoom. Mouse wheel actions are not
+  part of the shared input-map schema yet (v4; v5 could add `mouseWheel`).
 - `F` frames the selected draw and `Home` restores the initial view. `front`
   mode now really looks down the model's -Z axis; `orbit` keeps the 3/4 view.
-- `select` and `context_menu` can be rebound in `config/input-map.json`; rebind
-  capture is still keyboard-only, so edit the JSON for mouse bindings.
-  `context_menu` is reserved for a future UI menu; right-drag still orbits the
-  camera.
-- The panel itself is a versioned `oncraft.ui-document` v1 screen. Supply
+- `select` and `context_menu` are bound in `config/input-map.json`; editing a
+  mouse binding requires the JSON file because rebind capture is still
+  keyboard-only.
+- The panel itself is a versioned `oncraft.ui-document` screen (v1–v3). Supply
   `--ui-document <FILE>` (and optionally `--ui-screen <ID>`) to replace the
   built-in selection screen; data keys `title`, `kind` and `line0…line5` are
   available. See [UI-DOCUMENT.md](UI-DOCUMENT.md). Image widgets load PNGs
