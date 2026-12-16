@@ -122,6 +122,26 @@ pub fn backend_name(backend: wgpu::Backend) -> &'static str {
     }
 }
 
+/// Sky pass used when a frame does not carry a terrain atmosphere.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SkyMode {
+    /// Layered space sky (`sky.wgsl` plus the PNG atlases); original default.
+    #[default]
+    Space,
+    /// Analytic outdoor atmosphere sky (`atmosphere.wgsl`, no textures).
+    Atmosphere,
+}
+
+impl SkyMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "space" => Some(Self::Space),
+            "atmosphere" | "outdoor" => Some(Self::Atmosphere),
+            _ => None,
+        }
+    }
+}
+
 /// Параметры создания рендерера.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RendererOptions {
@@ -142,6 +162,8 @@ pub struct RendererOptions {
     /// Каталог с PNG-атласами слоистого неба (`.../render/layered`).
     /// `None` — плейсхолдеры: палитра неба без туманностей и звёзд.
     pub sky_dir: Option<PathBuf>,
+    /// Sky pass used unless the frame supplies a terrain atmosphere.
+    pub sky_mode: SkyMode,
 }
 
 impl Default for RendererOptions {
@@ -156,6 +178,7 @@ impl Default for RendererOptions {
             force_fallback_adapter: false,
             model_dir: None,
             sky_dir: None,
+            sky_mode: SkyMode::Space,
         }
     }
 }
@@ -255,6 +278,15 @@ mod tests {
         assert_eq!(Some(NativeBackend::Gl), NativeBackend::parse("opengl"));
         assert_eq!(Some(NativeBackend::Noop), NativeBackend::parse("noop"));
         assert_eq!(None, NativeBackend::parse("metal"));
+    }
+
+    #[test]
+    fn parses_sky_modes_and_defaults_to_space() {
+        assert_eq!(Some(SkyMode::Space), SkyMode::parse("space"));
+        assert_eq!(Some(SkyMode::Atmosphere), SkyMode::parse("atmosphere"));
+        assert_eq!(Some(SkyMode::Atmosphere), SkyMode::parse("outdoor"));
+        assert_eq!(None, SkyMode::parse("nebula"));
+        assert_eq!(SkyMode::Space, RendererOptions::default().sky_mode);
     }
 
     #[test]

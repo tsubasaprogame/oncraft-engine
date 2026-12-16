@@ -5,16 +5,19 @@ import org.junit.jupiter.api.Test
 import org.oncraft.physics.jolt.JoltRuntime
 import org.oncraft.physics.jolt.Quat
 import org.oncraft.physics.jolt.Vec3
+import org.oncraft.race.rules.RaceRulesConfig
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
 import org.oncraft.render.api.RenderCameraMode
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderMeshKind
+import org.oncraft.render.api.RenderRacePhase
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RaceDemoSimulationTest {
@@ -50,6 +53,45 @@ class RaceDemoSimulationTest {
             val ground = snapshot.entities.first()
             assertTrue(kotlin.math.abs(ground.scale.x - RaceDemoTrack.HALF_EXTENT_X * 2.0) < 1e-6)
             assertTrue(kotlin.math.abs(ground.scale.z - RaceDemoTrack.HALF_EXTENT_Z * 2.0) < 1e-6)
+        }
+    }
+
+    @Test
+    fun `snapshots publish race hud state for the player`() {
+        assumeJolt()
+        RaceDemoSimulation().use { simulation ->
+            val snapshot = simulation.initialSnapshot()
+            val hud = assertNotNull(snapshot.raceHud)
+            assertEquals(0.0, hud.speed, 1e-6)
+            assertEquals(simulation.nextCheckpointId, hud.nextCheckpointId)
+            assertNotNull(hud.nextCheckpointId)
+            assertEquals(0, hud.lapsCompleted)
+            assertEquals(1, hud.lapCount)
+            assertEquals(RenderRacePhase.RACING, hud.phase)
+            assertEquals(0L, hud.countdownRemainingTicks)
+            assertNull(hud.lastLapTicks)
+            assertNull(hud.bestLapTicks)
+            assertFalse(hud.playerFinished)
+            assertEquals(1, hud.position)
+            assertEquals(1, hud.totalCars)
+        }
+
+        val track = RaceDemoTrack.create()
+        RaceDemoSimulation(
+            track = track,
+            rulesConfig = RaceRulesConfig(
+                lapCount = 2,
+                checkpointCount = track.orderedCheckpoints.size,
+                countdownTicks = 60,
+            ),
+            botCount = 1,
+        ).use { simulation ->
+            val hud = assertNotNull(simulation.initialSnapshot().raceHud)
+            assertEquals(RenderRacePhase.COUNTDOWN, hud.phase)
+            assertEquals(59L, hud.countdownRemainingTicks)
+            assertEquals(2, hud.lapCount)
+            assertEquals(2, hud.totalCars)
+            assertTrue(hud.position in 1..2)
         }
     }
 
@@ -164,6 +206,48 @@ class RaceDemoSimulationTest {
                 "reset position=${reset.carTransform.position}",
             )
             assertTrue(reset.speed < 1f, "reset speed=${reset.speed}")
+        }
+    }
+
+    @Test
+    fun `reset with held throttle re-applies input and returns the car to the start grid`() {
+        assumeJolt()
+        RaceDemoSimulation().use { simulation ->
+            val startPose = simulation.track.startPose
+            val drive = RenderCommand(
+                commandId = "hold-throttle",
+                kind = RenderCommandKind.SET_VEHICLE_INPUT,
+                throttle = 1.0,
+                steer = 0.0,
+                brake = 0.0,
+                handbrake = false,
+            )
+            assertTrue(simulation.handleCommand(drive).accepted)
+            repeat(60) { simulation.stepTick() }
+            assertTrue(simulation.currentRaceSnapshot().speed > 1f)
+
+            // Holding throttle while pressing R: reset clears the world driver input, and the
+            // next step must re-apply the still-held desired input instead of staying idle.
+            assertTrue(
+                simulation.handleCommand(
+                    drive.copy(commandId = "reset-while-driving", reset = true),
+                ).accepted,
+            )
+            simulation.stepTick()
+            val reset = simulation.currentRaceSnapshot()
+            assertTrue(
+                (reset.carTransform.position - startPose.position).length() < 0.5f,
+                "reset position=${reset.carTransform.position}",
+            )
+            assertEquals(simulation.currentInput, simulation.appliedInput)
+
+            repeat(60) { simulation.stepTick() }
+            val resumed = simulation.currentRaceSnapshot()
+            assertTrue(resumed.speed > 1f, "held throttle must resume after reset: speed=${resumed.speed}")
+            assertTrue(
+                resumed.carTransform.position.z > startPose.position.z + 1f,
+                "car should drive again after reset: ${resumed.carTransform.position}",
+            )
         }
     }
 

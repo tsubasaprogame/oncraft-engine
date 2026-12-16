@@ -20,6 +20,8 @@ import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
+import org.oncraft.render.api.RenderRaceHud
+import org.oncraft.render.api.RenderRacePhase
 import org.oncraft.render.api.RenderSnapshot
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -38,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class RaceDemoSimulation(
     val track: RaceTrack = RaceDemoTrack.create(),
-    vehicleConfig: JoltVehicleConfig = JoltVehicleConfig(),
+    val vehicleConfig: JoltVehicleConfig = JoltVehicleConfig(),
     private val publishEveryTicks: Long = PUBLISH_EVERY_TICKS,
     skinnedEnabled: Boolean = RaceScene.skinnedEnabledFromProperty(),
     val rulesConfig: RaceRulesConfig = RaceRulesConfig(
@@ -47,9 +49,10 @@ class RaceDemoSimulation(
         countdownTicks = DEFAULT_COUNTDOWN_TICKS,
     ),
     val botCount: Int = 0,
+    val modelConfig: RaceModelConfig = RaceModelConfig.EMPTY,
 ) : AutoCloseable {
     private val simulation = RaceSimulation(track = track, vehicleConfig = vehicleConfig)
-    private val scene = RaceScene(track, skinnedEnabled)
+    private val scene = RaceScene(track, skinnedEnabled, vehicleConfig, modelConfig)
     private val raceSession = RaceSession(rulesConfig)
 
     init {
@@ -73,10 +76,20 @@ class RaceDemoSimulation(
     private var closed = false
     private var lastAppliedInput = JoltVehicleInput.IDLE
 
+    /**
+     * Deterministic visual rolling angle per player wheel: forward distance / radius.
+     * Size is max(manifest wheels, physics wheels) in manifest mode, otherwise the physics
+     * wheel count. Manifest wheels are advanced by manifest list position.
+     */
+    private val wheelSpinRadians = DoubleArray(
+        RaceTruckModelGeometry.wheelSpinCount(vehicleConfig, modelConfig),
+    )
+    private val wheelSpinRadii = RaceTruckModelGeometry.wheelSpinRadii(vehicleConfig, modelConfig)
+
     init {
         // Register the initial grid at tick zero. With countdownTicks = 0 this also starts the
         // race clock; with a countdown it only establishes the COUNTDOWN phase.
-        raceSession.step(0L, progressList())
+        registerGrid()
     }
 
     val tick: Long
@@ -206,6 +219,7 @@ class RaceDemoSimulation(
         }
 
         simulation.step(simulation.fixedStepSeconds)
+        advanceWheelSpin(simulation.fixedStepSeconds)
         for (bot in bots) {
             bot.simulation.step(bot.simulation.fixedStepSeconds)
         }
@@ -250,7 +264,53 @@ class RaceDemoSimulation(
         val opponents = bots.map { bot ->
             RaceOpponentPose(bot.id, scene.carPose(bot.simulation.snapshot()))
         }
-        return scene.snapshot(sequence, simulation.tick, simulation.snapshot(), opponents)
+        return scene.snapshot(
+            sequence = sequence,
+            tick = simulation.tick,
+            race = simulation.snapshot(),
+            opponents = opponents,
+            appliedSteer = lastAppliedInput.steer,
+            wheelSpinRadians = wheelSpinRadians.toList(),
+            raceHud = raceHud(),
+        )
+    }
+
+    /** Snapshot-часть HUD: только наблюдаемые поля, без правил и форматирования. */
+    private fun raceHud(): RenderRaceHud {
+        val standings = raceSession.standings()
+        val player = standings.firstOrNull { it.carId == RaceScene.CAR_ID }
+        val phase = when (raceSession.phase) {
+            RacePhase.COUNTDOWN -> RenderRacePhase.COUNTDOWN
+            RacePhase.RACING -> RenderRacePhase.RACING
+            RacePhase.FINISHED -> RenderRacePhase.FINISHED
+        }
+        return RenderRaceHud(
+            speed = simulation.vehicle.speed.toDouble(),
+            nextCheckpointId = simulation.nextCheckpoint?.id,
+            lapsCompleted = simulation.lapsCompleted,
+            lapCount = rulesConfig.lapCount,
+            phase = phase,
+            countdownRemainingTicks = raceSession.countdownRemainingTicks,
+            lastLapTicks = player?.lastLapTicks,
+            bestLapTicks = player?.bestLapTicks,
+            playerFinished = player?.finished == true,
+            position = player?.rank ?: 1,
+            totalCars = standings.size.coerceAtLeast(1),
+        )
+    }
+
+    private fun advanceWheelSpin(dtSeconds: Float) {
+        if (!modelConfig.hasModelPaths) {
+            return
+        }
+        val forwardSpeed = simulation.vehicle.forwardSpeed.toDouble()
+        val dt = dtSeconds.toDouble()
+        for (index in wheelSpinRadii.indices) {
+            val radius = wheelSpinRadii[index]
+            if (radius.isFinite() && radius > 0.0) {
+                wheelSpinRadians[index] += forwardSpeed * dt / radius
+            }
+        }
     }
 
     private fun progressList(): List<RaceCarProgress> {
@@ -296,11 +356,21 @@ class RaceDemoSimulation(
     }
 
     private fun resetCars() {
-        simulation.vehicle.reset(track.startPose)
+        simulation.reset(track.startPose)
+        wheelSpinRadians.fill(0.0)
         for (bot in bots) {
-            bot.simulation.vehicle.reset(bot.startPose)
+            bot.simulation.reset(bot.startPose)
             bot.driver.reset()
         }
+        raceSession.restart()
+        rulesTick = 0L
+        pendingRaceEvents.clear()
+        registerGrid()
+    }
+
+    /** Registers the starting grid at rules tick zero on a fresh session. */
+    private fun registerGrid() {
+        raceSession.step(0L, progressList())
     }
 
     private fun createBots(vehicleConfig: JoltVehicleConfig): List<BotCar> {

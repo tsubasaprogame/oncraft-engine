@@ -5,34 +5,46 @@
 //! [`OverlayFrame`] the space HUD uses. No game rule lives here and no wall
 //! clock is read.
 //!
-//! This is the first native slice. It covers:
+//! This native slice covers:
 //!
-//! - anchored, auto-height windows with a title bar;
-//! - nested panels, labels, lists, separators, spacers and buttons;
+//! - anchored, auto-height windows with a title bar, viewport clamping and
+//!   optional `maxHeight`, scrolling, collapse and modal z-order;
+//! - nested panels, labels, lists, separators, spacers and buttons, including
+//!   scroll/collapse on panels;
 //! - image widgets drawn from PNG files loaded relative to the document;
 //! - `{{key}}` data bindings, including action payloads;
-//! - hover tooltips and generic `ui-action` hit regions.
+//! - hover tooltips and generic `ui-action` hit regions, clipped to the same
+//!   viewports as the drawn primitives;
+//! - interaction state (scroll offsets, focus/raise, collapsed panels, closed
+//!   windows) driven by deterministic document geometry.
 //!
 //! Layout is intentionally simple and deterministic: a vertical row stack,
 //! fixed paddings and font scales. Adaptive behavior comes from clamping the
-//! window width to the viewport and anchoring it to an edge or centre.
+//! window size to the viewport and anchoring it to an edge or centre. The
+//! document model is game-agnostic: the built-in palette is only a default
+//! theme, not a dependency on the B8 HUD or any specific game screen.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use oncraft_wgpu_renderer::overlay::{
     HitRegion, OverlayAction, OverlayFrame, OverlayImage, OverlayImageQuad,
 };
 use oncraft_wgpu_renderer::text::TextQuad;
-use oncraft_wgpu_renderer::ui_kit::{draw_text_at, push_panel, push_quad, push_rect};
+use oncraft_wgpu_renderer::ui_kit::{
+    clip_quad, draw_text_at, draw_text_at_clipped, intersect_rect, push_panel, push_panel_clipped,
+    push_quad, push_rect, push_rect_clipped,
+};
 use oncraft_wgpu_renderer::GlyphAtlas;
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "oncraft.ui-document";
-pub const VERSION: u32 = 2;
-/// Schema versions accepted by the loader. Version 2 adds document-level themes;
-/// version 1 documents keep the built-in palette.
-pub const SUPPORTED_VERSIONS: &[u32] = &[1, 2];
+pub const VERSION: u32 = 3;
+/// Schema versions accepted by the loader. Version 1 keeps the built-in
+/// palette, version 2 adds document-level themes and version 3 adds
+/// `maxHeight`, `scrollable`, `collapsible`, `modal` and `zIndex`.
+/// Older documents remain fully readable.
+pub const SUPPORTED_VERSIONS: &[u32] = &[1, 2, 3];
 /// Built-in selection screen. External documents can replace it with
 /// `--ui-document`; the same data keys remain available.
 pub const SELECTION_SCREEN: &str = "selection";
@@ -47,6 +59,10 @@ const ROW_GAP: f32 = 6.0;
 const LABEL_HEIGHT: f32 = 18.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const SEPARATOR_HEIGHT: f32 = 9.0;
+const COLLAPSED_PANEL_HEIGHT: f32 = 36.0;
+const COLLAPSED_WINDOW_HEIGHT: f32 = TITLE_HEIGHT + 4.0;
+/// Logical pixels scrolled per mouse-wheel line in the document layer.
+const SCROLL_LINE_PX: f32 = 48.0;
 const MAX_WINDOWS: usize = 8;
 const MAX_ROWS: usize = 64;
 const MAX_WIDGETS: usize = 256;
@@ -213,6 +229,23 @@ pub struct UiWindow {
     pub width: f32,
     #[serde(default)]
     pub offset: [f32; 2],
+    /// v3: optional cap on the total window height (title included).
+    #[serde(default)]
+    pub max_height: Option<f32>,
+    /// v3: allow the wheel to scroll overflowing content inside the window.
+    #[serde(default)]
+    pub scrollable: bool,
+    /// v3: clicking the title bar folds the window down to its title.
+    #[serde(default)]
+    pub collapsible: bool,
+    /// v3: while visible, this window blocks interaction with lower windows
+    /// and swallows clicks/scroll on the backdrop.
+    #[serde(default)]
+    pub modal: bool,
+    /// v3: higher values draw and hit-test above lower ones. Modal windows
+    /// always stack above non-modal windows.
+    #[serde(default)]
+    pub z_index: i32,
     pub rows: Vec<UiWidget>,
 }
 
@@ -241,7 +274,12 @@ impl UiAnchor {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum UiWidget {
     Label {
         text: String,
@@ -284,6 +322,15 @@ pub enum UiWidget {
         rows: Vec<UiWidget>,
         #[serde(default)]
         height: Option<f32>,
+        /// v3: optional cap on the panel height (title and padding included).
+        #[serde(default)]
+        max_height: Option<f32>,
+        /// v3: allow the wheel to scroll overflowing content inside the panel.
+        #[serde(default)]
+        scrollable: bool,
+        /// v3: clicking the panel title folds it. Requires a title.
+        #[serde(default)]
+        collapsible: bool,
     },
 }
 
@@ -456,13 +503,369 @@ fn gray_to_rgba(gray: &[u8], alpha: bool) -> Vec<u8> {
 }
 
 /// What one build needs from the caller.
+///
+/// `size`, `cursor` and `marker` must all use the same units; native callers
+/// pass logical HUD pixels (`WindowApp::hud_size` / `hud_cursor`), like the
+/// B8 HUD. The renderer converts to clip space against the same `size`.
 pub struct UiFrameOptions<'a> {
     pub screen: &'a str,
     pub data: &'a UiData,
-    /// Cursor in pixels, used for hover tooltips and button highlighting.
+    /// Cursor in logical HUD pixels, used for hover tooltips and button highlighting.
     pub cursor: Option<(f32, f32)>,
-    /// Optional screen-space selection marker.
+    /// Optional selection marker in the same logical HUD pixels, `[x0, y0, x1, y1]`.
     pub marker: Option<[f32; 4]>,
+}
+
+/// Mutable interaction state for one document screen.
+///
+/// The document itself stays immutable. Scroll offsets, collapsed panels,
+/// closed windows and the focused (raised) window live here and are keyed by
+/// stable document paths: a window id, or `<window>/<row index>/...` for a
+/// nested panel. State is deterministic and never reads a wall clock.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UiInteractionState {
+    screen: Option<String>,
+    scroll_offsets: BTreeMap<String, f32>,
+    collapsed: BTreeSet<String>,
+    closed_windows: BTreeSet<String>,
+    focused_window: Option<String>,
+}
+
+impl UiInteractionState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Clear all interaction state (scroll, collapse, focus, closed windows).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Currently focused/raised window id, if any.
+    pub fn focused_window(&self) -> Option<&str> {
+        self.focused_window.as_deref()
+    }
+
+    /// Last applied scroll offset for a window/panel path key.
+    pub fn scroll_offset(&self, key: &str) -> f32 {
+        self.scroll_offsets.get(key).copied().unwrap_or(0.0)
+    }
+
+    /// Whether a collapsible window/panel path is collapsed.
+    pub fn is_collapsed(&self, key: &str) -> bool {
+        self.collapsed.contains(key)
+    }
+
+    /// Whether a window was closed with Escape.
+    pub fn is_window_closed(&self, id: &str) -> bool {
+        self.closed_windows.contains(id)
+    }
+
+    fn begin_screen(&mut self, screen: &str) {
+        if self.screen.as_deref() != Some(screen) {
+            *self = Self {
+                screen: Some(screen.to_string()),
+                ..Self::default()
+            };
+        }
+    }
+
+    fn set_scroll_offset(&mut self, key: &str, offset: f32) {
+        if offset > 0.0 {
+            self.scroll_offsets.insert(key.to_string(), offset);
+        } else {
+            self.scroll_offsets.remove(key);
+        }
+    }
+
+    fn toggle_collapsed(&mut self, key: &str) {
+        if !self.collapsed.remove(key) {
+            self.collapsed.insert(key.to_string());
+        }
+    }
+}
+
+/// Outcome of a pointer press routed through the document interaction layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UiClickResult {
+    /// The cursor was not over any interactive document surface.
+    Ignored,
+    /// Focus, a collapse toggle or a modal backdrop consumed the click; no
+    /// document action should be dispatched.
+    Consumed,
+    /// The click hit a document hit region.
+    Action(OverlayAction),
+}
+
+/// Pure pointer classification for host routing. It mirrors [`UiOverlay::click`]
+/// and [`UiOverlay::scroll`] consumption rules without mutating interaction
+/// state, so the host can decide UI-versus-gameplay priority before dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UiPointerState {
+    /// A pointer press at the queried position belongs to the UI (inside a
+    /// window, or anywhere while a modal is visible).
+    pub consumes_press: bool,
+    /// A wheel event at the queried position belongs to the UI (inside a
+    /// scrollable area of the topmost window, or anywhere while a modal is
+    /// visible).
+    pub consumes_wheel: bool,
+    /// The cursor is inside a visible UI window, not only on a modal backdrop.
+    pub over_window: bool,
+    /// A modal window is visible and owns pointer input across the viewport.
+    pub modal: bool,
+}
+
+#[derive(Debug, Clone)]
+struct WindowHit {
+    id: String,
+    rect: [f32; 4],
+}
+
+#[derive(Debug, Clone)]
+struct ToggleHit {
+    window_id: String,
+    key: String,
+    rect: [f32; 4],
+}
+
+#[derive(Debug, Clone)]
+struct ScrollHit {
+    window_id: String,
+    key: String,
+    rect: [f32; 4],
+    max_scroll: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+struct BuildMeta {
+    /// Visible windows in paint order, bottom to top (and therefore also the
+    /// Escape-close order, last = topmost).
+    windows: Vec<WindowHit>,
+    toggles: Vec<ToggleHit>,
+    scroll_areas: Vec<ScrollHit>,
+    top_modal: Option<String>,
+}
+
+/// Frame plus deterministic interaction metadata for one document screen.
+///
+/// Built by [`build_overlay_with_state`]. The frame is what the renderer draws;
+/// [`UiOverlay::click`], [`UiOverlay::scroll`] and [`UiOverlay::escape`] apply
+/// the same geometry to [`UiInteractionState`] so input and pixels cannot
+/// drift.
+#[derive(Debug, Clone)]
+pub struct UiOverlay {
+    frame: OverlayFrame,
+    meta: BuildMeta,
+    screen: String,
+    schema_version: u32,
+}
+
+impl UiOverlay {
+    pub fn into_frame(self) -> OverlayFrame {
+        self.frame
+    }
+
+    pub fn frame(&self) -> &OverlayFrame {
+        &self.frame
+    }
+
+    /// Whether the document currently shows a modal window. A visible modal
+    /// owns pointer input across the whole viewport until it is dismissed.
+    pub fn has_modal(&self) -> bool {
+        self.meta.top_modal.is_some()
+    }
+
+    /// Classify the pointer at `cursor` (logical HUD pixels) without mutating
+    /// [`UiInteractionState`]. Mirrors [`Self::click`] and [`Self::scroll`].
+    pub fn pointer_state(&self, cursor: (f32, f32)) -> UiPointerState {
+        if self.meta.windows.is_empty() {
+            return UiPointerState::default();
+        }
+        if let Some(modal_id) = &self.meta.top_modal {
+            let Some(modal) = self
+                .meta
+                .windows
+                .iter()
+                .find(|window| &window.id == modal_id)
+            else {
+                return UiPointerState::default();
+            };
+            return UiPointerState {
+                consumes_press: true,
+                consumes_wheel: true,
+                over_window: contains(modal.rect, cursor),
+                modal: true,
+            };
+        }
+        let Some(window) = self
+            .meta
+            .windows
+            .iter()
+            .rev()
+            .find(|window| contains(window.rect, cursor))
+        else {
+            return UiPointerState::default();
+        };
+        let consumes_wheel = self
+            .meta
+            .scroll_areas
+            .iter()
+            .rev()
+            .any(|area| area.window_id == window.id && contains(area.rect, cursor));
+        UiPointerState {
+            consumes_press: true,
+            consumes_wheel,
+            over_window: true,
+            modal: false,
+        }
+    }
+
+    /// Route a left-button press at `cursor` (logical HUD pixels).
+    ///
+    /// Focus changes and collapse toggles are applied to `state`; a hit on a
+    /// generic action is returned for the host to dispatch. While a modal is
+    /// visible only the topmost modal receives clicks and its backdrop is
+    /// reported as [`UiClickResult::Consumed`].
+    pub fn click(&self, state: &mut UiInteractionState, cursor: (f32, f32)) -> UiClickResult {
+        if self.meta.windows.is_empty() {
+            return UiClickResult::Ignored;
+        }
+        if let Some(modal_id) = &self.meta.top_modal {
+            let Some(modal) = self
+                .meta
+                .windows
+                .iter()
+                .find(|window| &window.id == modal_id)
+            else {
+                return UiClickResult::Ignored;
+            };
+            if !contains(modal.rect, cursor) {
+                return UiClickResult::Consumed;
+            }
+            return self.click_in_window(state, &modal.id, cursor);
+        }
+        let Some(window) = self
+            .meta
+            .windows
+            .iter()
+            .rev()
+            .find(|window| contains(window.rect, cursor))
+        else {
+            return UiClickResult::Ignored;
+        };
+        self.click_in_window(state, &window.id, cursor)
+    }
+
+    fn click_in_window(
+        &self,
+        state: &mut UiInteractionState,
+        window_id: &str,
+        cursor: (f32, f32),
+    ) -> UiClickResult {
+        state.begin_screen(&self.screen);
+        state.focused_window = Some(window_id.to_string());
+        if let Some(toggle) = self
+            .meta
+            .toggles
+            .iter()
+            .rev()
+            .find(|toggle| toggle.window_id == window_id && contains(toggle.rect, cursor))
+        {
+            state.toggle_collapsed(&toggle.key);
+            return UiClickResult::Consumed;
+        }
+        if let Some(action) =
+            oncraft_wgpu_renderer::hit_test(&self.frame, cursor.0, cursor.1).cloned()
+        {
+            if action == OverlayAction::ModalBackdrop {
+                return UiClickResult::Consumed;
+            }
+            return UiClickResult::Action(action);
+        }
+        // A click inside a window always belongs to the UI, even when it
+        // missed a row hit region.
+        UiClickResult::Consumed
+    }
+
+    /// Route a wheel event at `cursor` (logical HUD pixels).
+    ///
+    /// Returns `true` when the document consumed the wheel, so the host must
+    /// not zoom the camera. Scrolling is clamped to the scrollable container
+    /// under the cursor; a modal owns the wheel everywhere (its scroll area
+    /// scrolls, its backdrop is swallowed).
+    pub fn scroll(&self, state: &mut UiInteractionState, cursor: (f32, f32), lines: f32) -> bool {
+        if self.meta.windows.is_empty() {
+            return false;
+        }
+        if let Some(modal_id) = &self.meta.top_modal {
+            let Some(modal) = self
+                .meta
+                .windows
+                .iter()
+                .find(|window| &window.id == modal_id)
+            else {
+                return false;
+            };
+            if !contains(modal.rect, cursor) {
+                return true;
+            }
+            if let Some(area) = self
+                .meta
+                .scroll_areas
+                .iter()
+                .rev()
+                .find(|area| &area.window_id == modal_id && contains(area.rect, cursor))
+            {
+                self.scroll_area(state, area, lines);
+            }
+            return true;
+        }
+        let Some(window) = self
+            .meta
+            .windows
+            .iter()
+            .rev()
+            .find(|window| contains(window.rect, cursor))
+        else {
+            return false;
+        };
+        let Some(area) = self
+            .meta
+            .scroll_areas
+            .iter()
+            .rev()
+            .find(|area| area.window_id == window.id && contains(area.rect, cursor))
+        else {
+            return false;
+        };
+        self.scroll_area(state, area, lines);
+        true
+    }
+
+    fn scroll_area(&self, state: &mut UiInteractionState, area: &ScrollHit, lines: f32) {
+        state.begin_screen(&self.screen);
+        let next = (state.scroll_offset(&area.key) - lines * SCROLL_LINE_PX)
+            .clamp(0.0, area.max_scroll.max(0.0));
+        state.set_scroll_offset(&area.key, next);
+    }
+
+    /// Handle `Escape`: on schema v3 documents close the topmost visible
+    /// window and return `true`. Older documents return `false` so v1/v2 hosts
+    /// keep their existing Escape behavior (for example clearing selection).
+    pub fn escape(&self, state: &mut UiInteractionState) -> bool {
+        if self.schema_version < 3 {
+            return false;
+        }
+        let Some(topmost) = self.meta.windows.last() else {
+            return false;
+        };
+        state.begin_screen(&self.screen);
+        state.closed_windows.insert(topmost.id.clone());
+        if state.focused_window.as_deref() == Some(topmost.id.as_str()) {
+            state.focused_window = None;
+        }
+        true
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -618,6 +1021,14 @@ impl UiWindow {
                 self.id
             )));
         }
+        if let Some(max_height) = self.max_height {
+            if !max_height.is_finite() || max_height <= 0.0 || max_height > 4096.0 {
+                return Err(UiDocumentError::Invalid(format!(
+                    "window '{}' maxHeight must be finite and in (0, 4096]",
+                    self.id
+                )));
+            }
+        }
         if self.rows.len() > MAX_ROWS {
             return Err(UiDocumentError::Invalid(format!(
                 "window '{}' has {} rows, max {MAX_ROWS}",
@@ -721,6 +1132,9 @@ fn validate_widget(
             title,
             rows,
             height,
+            max_height,
+            collapsible,
+            ..
         } => {
             if let Some(title) = title {
                 validate_text("panel title", title)?;
@@ -731,6 +1145,18 @@ fn validate_widget(
                         "panel height must be finite and in 0..=2048".to_string(),
                     ));
                 }
+            }
+            if let Some(max_height) = max_height {
+                if !max_height.is_finite() || *max_height <= 0.0 || *max_height > 2048.0 {
+                    return Err(UiDocumentError::Invalid(
+                        "panel maxHeight must be finite and in (0, 2048]".to_string(),
+                    ));
+                }
+            }
+            if *collapsible && title.is_none() {
+                return Err(UiDocumentError::Invalid(
+                    "collapsible panel requires a title".to_string(),
+                ));
             }
             if rows.len() > MAX_ROWS {
                 return Err(UiDocumentError::Invalid(format!(
@@ -846,7 +1272,15 @@ pub struct UiScreenSnapshot {
     pub windows: Vec<UiWindowSnapshot>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiWindowSnapshot {
     pub id: String,
@@ -854,6 +1288,16 @@ pub struct UiWindowSnapshot {
     pub anchor: &'static str,
     pub width: f32,
     pub offset: [f32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<f32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub scrollable: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsible: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub modal: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub z_index: i32,
     pub rows: Vec<UiWidgetSnapshot>,
 }
 
@@ -872,6 +1316,12 @@ pub struct UiWidgetSnapshot {
     pub action: Option<UiActionSnapshot>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<UiWidgetSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<f32>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub scrollable: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub collapsible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -913,6 +1363,11 @@ impl UiDocument {
                     anchor: window.anchor.as_str(),
                     width: window.width,
                     offset: window.offset,
+                    max_height: window.max_height,
+                    scrollable: window.scrollable,
+                    collapsible: window.collapsible,
+                    modal: window.modal,
+                    z_index: window.z_index,
                     rows: window
                         .rows
                         .iter()
@@ -962,13 +1417,23 @@ fn widget_snapshot(widget: &UiWidget, data: &UiData, depth: usize) -> Option<UiW
             action: action.as_ref().map(action_snapshot),
             ..UiWidgetSnapshot::default()
         },
-        UiWidget::Panel { title, rows, .. } => UiWidgetSnapshot {
+        UiWidget::Panel {
+            title,
+            rows,
+            max_height,
+            scrollable,
+            collapsible,
+            ..
+        } => UiWidgetSnapshot {
             kind: "panel",
             text: title.as_ref().map(|title| bind(title, data)),
             rows: rows
                 .iter()
                 .filter_map(|row| widget_snapshot(row, data, depth + 1))
                 .collect(),
+            max_height: *max_height,
+            scrollable: *scrollable,
+            collapsible: *collapsible,
             ..UiWidgetSnapshot::default()
         },
     };
@@ -982,31 +1447,90 @@ fn action_snapshot(action: &UiAction) -> UiActionSnapshot {
     }
 }
 
-/// Build the final overlay frame for one screen.
+struct PlannedWindow<'a> {
+    document_index: usize,
+    window: &'a UiWindow,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    collapsed: bool,
+    content_height: f32,
+    body_raw: [f32; 4],
+    body_clip: [f32; 4],
+}
+
+/// Build the final overlay frame for one screen with a fresh interaction state.
+///
+/// This stateless entry point keeps v1/v2 callers working. Stateful callers
+/// (the native window) use [`build_overlay_with_state`] and route input through
+/// [`UiOverlay`].
 pub fn build_overlay(
     document: &UiDocument,
     options: &UiFrameOptions<'_>,
     size: [u32; 2],
     atlas: &GlyphAtlas,
 ) -> Result<OverlayFrame, UiDocumentError> {
+    let mut state = UiInteractionState::new();
+    build_overlay_with_state(document, options, size, atlas, &mut state).map(UiOverlay::into_frame)
+}
+
+/// Build the overlay frame and interaction metadata for one screen.
+///
+/// Layout is deterministic and clamped to the viewport. Scroll offsets are
+/// clamped to each container's current maximum on every build, so shrinking
+/// the viewport or collapsing content never leaves a stale offset. `state` is
+/// reset when the active screen changes.
+pub fn build_overlay_with_state(
+    document: &UiDocument,
+    options: &UiFrameOptions<'_>,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+    state: &mut UiInteractionState,
+) -> Result<UiOverlay, UiDocumentError> {
     let screen = document.screen(options.screen).ok_or_else(|| {
         UiDocumentError::Invalid(format!("screen '{}' is not present", options.screen))
     })?;
     let theme = document.palette_for(screen)?;
+    state.begin_screen(&screen.id);
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
-    let mut frame = OverlayFrame::default();
-    if let Some(marker) = options.marker {
-        push_marker(&mut frame, width, height, marker);
-    }
+    let root_clip = [0.0, 0.0, width, height];
+
+    // Anchors stack in document order; z-order only affects painting and hit
+    // priority, so focusing a window never moves it to another anchor slot.
     let mut anchors = AnchorCursor::default();
-    for window in &screen.windows {
+    let mut planned: Vec<PlannedWindow<'_>> = Vec::new();
+    for (document_index, window) in screen.windows.iter().enumerate() {
+        if state.is_window_closed(&window.id) {
+            continue;
+        }
+        let collapsed = window.collapsible && state.is_collapsed(&window.id);
         let window_width = window
             .width
             .clamp(180.0, 720.0)
-            .min((width - MARGIN * 2.0).max(180.0));
-        let content_height = measure_rows(&window.rows, window_width, atlas);
-        let window_height = TITLE_HEIGHT + content_height + PADDING;
+            .min((width - MARGIN * 2.0).max(1.0));
+        let content_height = if collapsed {
+            0.0
+        } else {
+            measure_rows(
+                &window.rows,
+                (window_width - PADDING * 2.0).max(1.0),
+                atlas,
+                state,
+                &window.id,
+            )
+        };
+        let natural_height = if collapsed {
+            COLLAPSED_WINDOW_HEIGHT
+        } else {
+            TITLE_HEIGHT + content_height + PADDING
+        };
+        let viewport_cap = (height - MARGIN * 2.0).max(1.0);
+        let cap = window
+            .max_height
+            .map_or(viewport_cap, |max_height| max_height.min(viewport_cap));
+        let window_height = natural_height.min(cap).max(TITLE_HEIGHT.min(cap)).max(1.0);
         let (x, y) = anchors.position(
             window.anchor,
             width,
@@ -1015,28 +1539,154 @@ pub fn build_overlay(
             window_height,
             window.offset,
         );
-        let rows = RowLayout {
-            x: x + PADDING,
-            width: window_width - PADDING * 2.0,
-            width_screen: width,
-            height_screen: height,
-            atlas,
-            data: options.data,
-            cursor: options.cursor,
-            frame: &mut frame,
-            theme,
+        let body_raw = [
+            x + 1.0,
+            y + TITLE_HEIGHT,
+            x + window_width - 1.0,
+            y + window_height - 1.0,
+        ];
+        let body_clip = if collapsed {
+            [0.0; 4]
+        } else {
+            intersect_rect(body_raw, root_clip).unwrap_or([0.0; 4])
         };
-        rows.window(
+        planned.push(PlannedWindow {
+            document_index,
             window,
             x,
             y,
-            window_width,
-            window_height,
-            &window.title,
-            &window.rows,
-        );
+            width: window_width,
+            height: window_height,
+            collapsed,
+            content_height,
+            body_raw,
+            body_clip,
+        });
     }
-    Ok(frame)
+    if let Some(focus) = state.focused_window.clone() {
+        if !planned.iter().any(|planned| planned.window.id == focus) {
+            state.focused_window = None;
+        }
+    }
+    let focused = state.focused_window.clone();
+
+    // Paint order, bottom to top: non-modal before modal, unfocused before
+    // focused, then explicit zIndex, then document order. The last item is the
+    // topmost window (also what Escape closes).
+    let mut order: Vec<usize> = (0..planned.len()).collect();
+    order.sort_by_key(|&index| {
+        let planned = &planned[index];
+        (
+            planned.window.modal,
+            focused.as_deref() == Some(planned.window.id.as_str()),
+            planned.window.z_index,
+            planned.document_index,
+        )
+    });
+    let top_modal = order
+        .iter()
+        .rev()
+        .find(|&&index| planned[index].window.modal)
+        .map(|&index| planned[index].window.id.clone());
+
+    let mut frame = OverlayFrame::default();
+    if let Some(marker) = options.marker {
+        push_marker(&mut frame, width, height, marker);
+    }
+    let mut meta = BuildMeta {
+        top_modal,
+        ..BuildMeta::default()
+    };
+    for &index in &order {
+        let planned = &planned[index];
+        let rect = intersect_rect(
+            [
+                planned.x,
+                planned.y,
+                planned.x + planned.width,
+                planned.y + planned.height,
+            ],
+            root_clip,
+        )
+        .unwrap_or([
+            planned.x,
+            planned.y,
+            planned.x + planned.width,
+            planned.y + planned.height,
+        ]);
+        meta.windows.push(WindowHit {
+            id: planned.window.id.clone(),
+            rect,
+        });
+    }
+
+    struct WindowRegions {
+        id: String,
+        regions: Vec<HitRegion>,
+    }
+    let mut window_regions: Vec<WindowRegions> = Vec::with_capacity(order.len());
+    for &index in &order {
+        let planned = &planned[index];
+        let mut local = OverlayFrame::default();
+        {
+            let rows = RowLayout {
+                x: planned.x + PADDING,
+                width: (planned.width - PADDING * 2.0).max(1.0),
+                width_screen: width,
+                height_screen: height,
+                clip: planned.body_clip,
+                path: planned.window.id.clone(),
+                window_id: planned.window.id.clone(),
+                atlas,
+                data: options.data,
+                cursor: options.cursor,
+                frame: &mut local,
+                theme,
+                state,
+                meta: &mut meta,
+            };
+            rows.window(
+                planned.window,
+                planned.x,
+                planned.y,
+                planned.width,
+                planned.height,
+                planned.collapsed,
+                planned.content_height,
+                planned.body_raw,
+            );
+        }
+        let regions = std::mem::take(&mut local.regions);
+        window_regions.push(WindowRegions {
+            id: planned.window.id.clone(),
+            regions,
+        });
+        frame.append(local);
+    }
+
+    // `hit_test` returns the first matching region. Regions therefore follow
+    // topmost-first priority, not paint order. While a modal is visible only
+    // the topmost modal is interactive; its backdrop swallows everything else.
+    if let Some(modal_id) = &meta.top_modal {
+        if let Some(entry) = window_regions.iter().find(|entry| &entry.id == modal_id) {
+            frame.regions.extend(entry.regions.iter().cloned());
+        }
+        frame.regions.push(HitRegion {
+            rect: root_clip,
+            action: OverlayAction::ModalBackdrop,
+        });
+    } else {
+        for entry in window_regions.iter().rev() {
+            frame.regions.extend(entry.regions.iter().cloned());
+        }
+    }
+
+    Ok(UiOverlay {
+        frame,
+        meta,
+        screen: screen.id.clone(),
+        schema_version: document.version,
+    })
 }
 
 #[derive(Default)]
@@ -1084,15 +1734,31 @@ impl AnchorCursor {
     }
 }
 
-fn measure_rows(rows: &[UiWidget], width: f32, atlas: &GlyphAtlas) -> f32 {
+fn child_path(path: &str, index: usize) -> String {
+    format!("{path}/{index}")
+}
+
+fn measure_rows(
+    rows: &[UiWidget],
+    width: f32,
+    atlas: &GlyphAtlas,
+    state: &UiInteractionState,
+    path: &str,
+) -> f32 {
     let mut height = 0.0;
-    for row in rows {
-        height += row_height(row, width, atlas);
+    for (index, row) in rows.iter().enumerate() {
+        height += row_height(row, width, atlas, state, &child_path(path, index));
     }
     height
 }
 
-fn row_height(widget: &UiWidget, width: f32, atlas: &GlyphAtlas) -> f32 {
+fn row_height(
+    widget: &UiWidget,
+    width: f32,
+    atlas: &GlyphAtlas,
+    state: &UiInteractionState,
+    path: &str,
+) -> f32 {
     match widget {
         UiWidget::Label { text, style, .. } => {
             let scale = style_scale(*style);
@@ -1113,9 +1779,20 @@ fn row_height(widget: &UiWidget, width: f32, atlas: &GlyphAtlas) -> f32 {
             title,
             rows,
             height,
+            max_height,
+            collapsible,
+            ..
         } => {
-            let inner = measure_rows(rows, width - PADDING * 2.0, atlas);
-            height.unwrap_or(inner + if title.is_some() { 26.0 } else { 0.0 } + PADDING) + ROW_GAP
+            if *collapsible && state.is_collapsed(path) {
+                return COLLAPSED_PANEL_HEIGHT + ROW_GAP;
+            }
+            let inner = measure_rows(rows, (width - PADDING * 2.0).max(1.0), atlas, state, path);
+            let base = height.unwrap_or(inner + if title.is_some() { 26.0 } else { 0.0 } + PADDING);
+            let panel_height = match max_height {
+                Some(cap) => base.min(*cap),
+                None => base,
+            };
+            panel_height + ROW_GAP
         }
     }
 }
@@ -1132,11 +1809,16 @@ struct RowLayout<'a> {
     width: f32,
     width_screen: f32,
     height_screen: f32,
+    clip: [f32; 4],
+    path: String,
+    window_id: String,
     atlas: &'a GlyphAtlas,
     data: &'a UiData,
     cursor: Option<(f32, f32)>,
     frame: &'a mut OverlayFrame,
     theme: UiPalette,
+    state: &'a mut UiInteractionState,
+    meta: &'a mut BuildMeta,
 }
 
 impl RowLayout<'_> {
@@ -1148,10 +1830,11 @@ impl RowLayout<'_> {
         y: f32,
         width: f32,
         height: f32,
-        raw_title: &str,
-        rows: &[UiWidget],
+        collapsed: bool,
+        content_height: f32,
+        body_raw: [f32; 4],
     ) {
-        let title = bind(raw_title, self.data);
+        let title = bind(&window.title, self.data);
         push_panel(
             self.frame,
             self.width_screen,
@@ -1183,22 +1866,79 @@ impl RowLayout<'_> {
             ],
             self.theme.line,
         );
-        let mut cursor_y = y + TITLE_HEIGHT + ROW_GAP;
-        for row in rows {
-            cursor_y = self.widget(row, cursor_y, self.x, self.width, 0);
+        let root_clip = [0.0, 0.0, self.width_screen, self.height_screen];
+        if window.collapsible {
+            if let Some(rect) = intersect_rect([x, y, x + width, y + TITLE_HEIGHT], root_clip) {
+                self.meta.toggles.push(ToggleHit {
+                    window_id: window.id.clone(),
+                    key: window.id.clone(),
+                    rect,
+                });
+            }
+        }
+        if !collapsed {
+            if window.scrollable {
+                let viewport_top = y + TITLE_HEIGHT + ROW_GAP;
+                let viewport_height = (body_raw[3] - viewport_top).max(0.0);
+                let max_scroll = (content_height - viewport_height).max(0.0);
+                let offset = self.state.scroll_offset(&window.id).clamp(0.0, max_scroll);
+                self.state.set_scroll_offset(&window.id, offset);
+                if let Some(rect) = intersect_rect(body_raw, root_clip) {
+                    self.meta.scroll_areas.push(ScrollHit {
+                        window_id: window.id.clone(),
+                        key: window.id.clone(),
+                        rect,
+                        max_scroll,
+                    });
+                }
+            }
+            if let Some(rect) = intersect_rect(body_raw, root_clip) {
+                let offset = if window.scrollable {
+                    self.state.scroll_offset(&window.id)
+                } else {
+                    0.0
+                };
+                self.clip = rect;
+                let rows_x = self.x;
+                let rows_width = self.width;
+                let mut cursor_y = y + TITLE_HEIGHT + ROW_GAP - offset;
+                for (index, row) in window.rows.iter().enumerate() {
+                    cursor_y = self.widget(row, index, cursor_y, rows_x, rows_width, 0);
+                }
+            }
         }
         // The window background consumes clicks that miss an interactive row.
-        self.frame.regions.push(HitRegion {
-            rect: [x, y, x + width, y + height],
-            action: OverlayAction::UiAction {
-                id: "ui-panel".to_string(),
-                payload: Some(window.id.clone()),
-            },
-        });
+        // It is pushed after row regions so row actions win in `hit_test`.
+        if let Some(rect) = intersect_rect([x, y, x + width, y + height], root_clip) {
+            self.frame.regions.push(HitRegion {
+                rect,
+                action: OverlayAction::UiAction {
+                    id: "ui-panel".to_string(),
+                    payload: Some(window.id.clone()),
+                },
+            });
+        }
+    }
+
+    fn push_region(&mut self, rect: [f32; 4], action: OverlayAction) {
+        if let Some(visible) = intersect_rect(rect, self.clip) {
+            self.frame.regions.push(HitRegion {
+                rect: visible,
+                action,
+            });
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn widget(&mut self, widget: &UiWidget, y: f32, x: f32, width: f32, depth: usize) -> f32 {
+    fn widget(
+        &mut self,
+        widget: &UiWidget,
+        index: usize,
+        y: f32,
+        x: f32,
+        width: f32,
+        depth: usize,
+    ) -> f32 {
         if depth > MAX_DEPTH {
             return y;
         }
@@ -1213,7 +1953,7 @@ impl RowLayout<'_> {
                 let color = style_color(*style, self.theme);
                 let mut row_y = y;
                 for line in wrap_text(self.atlas, &text, width, scale) {
-                    draw_text_at(
+                    draw_text_at_clipped(
                         self.frame,
                         self.atlas,
                         &fit_text(self.atlas, &line, width, scale),
@@ -1223,6 +1963,7 @@ impl RowLayout<'_> {
                         color,
                         self.width_screen,
                         self.height_screen,
+                        self.clip,
                     );
                     row_y += LABEL_HEIGHT;
                 }
@@ -1238,19 +1979,23 @@ impl RowLayout<'_> {
             } => {
                 let text = bind(text, self.data);
                 let rect = [x, y, x + width, y + BUTTON_HEIGHT];
-                let hovered = self.cursor.is_some_and(|cursor| contains(rect, cursor));
-                push_rect(
+                let visible = intersect_rect(rect, self.clip);
+                let hovered = visible.is_some_and(|visible| {
+                    self.cursor.is_some_and(|cursor| contains(visible, cursor))
+                });
+                push_rect_clipped(
                     self.frame,
                     self.width_screen,
                     self.height_screen,
                     rect,
+                    self.clip,
                     if hovered {
                         self.theme.accent
                     } else {
                         self.theme.raised
                     },
                 );
-                draw_text_at(
+                draw_text_at_clipped(
                     self.frame,
                     self.atlas,
                     &fit_text(self.atlas, &text, width - 16.0, 0.6),
@@ -1260,17 +2005,18 @@ impl RowLayout<'_> {
                     self.theme.ink,
                     self.width_screen,
                     self.height_screen,
+                    self.clip,
                 );
-                self.frame.regions.push(HitRegion {
+                self.push_region(
                     rect,
-                    action: OverlayAction::UiAction {
+                    OverlayAction::UiAction {
                         id: action.id.clone(),
                         payload: action
                             .payload
                             .as_ref()
                             .map(|payload| bind(payload, self.data)),
                     },
-                });
+                );
                 if let Some(tooltip) = tooltip {
                     self.tooltip(tooltip, rect);
                 }
@@ -1292,7 +2038,7 @@ impl RowLayout<'_> {
                     if shown >= max {
                         break;
                     }
-                    draw_text_at(
+                    draw_text_at_clipped(
                         self.frame,
                         self.atlas,
                         &fit_text(self.atlas, &format!("• {item}"), width, 0.6),
@@ -1302,6 +2048,7 @@ impl RowLayout<'_> {
                         self.theme.ink,
                         self.width_screen,
                         self.height_screen,
+                        self.clip,
                     );
                     row_y += LABEL_HEIGHT;
                     shown += 1;
@@ -1309,7 +2056,7 @@ impl RowLayout<'_> {
                 if shown == 0 {
                     if let Some(empty) = empty {
                         let empty = bind(empty, self.data);
-                        draw_text_at(
+                        draw_text_at_clipped(
                             self.frame,
                             self.atlas,
                             &fit_text(self.atlas, &empty, width, 0.6),
@@ -1319,12 +2066,13 @@ impl RowLayout<'_> {
                             self.theme.muted,
                             self.width_screen,
                             self.height_screen,
+                            self.clip,
                         );
                         row_y += LABEL_HEIGHT;
                     }
                 } else if shown < items.len() {
                     let more = items.len() - shown;
-                    draw_text_at(
+                    draw_text_at_clipped(
                         self.frame,
                         self.atlas,
                         &format!("+{more} more"),
@@ -1334,6 +2082,7 @@ impl RowLayout<'_> {
                         self.theme.muted,
                         self.width_screen,
                         self.height_screen,
+                        self.clip,
                     );
                     row_y += LABEL_HEIGHT;
                     self.frame.truncated = true;
@@ -1341,11 +2090,12 @@ impl RowLayout<'_> {
                 row_y + ROW_GAP
             }
             UiWidget::Separator => {
-                push_rect(
+                push_rect_clipped(
                     self.frame,
                     self.width_screen,
                     self.height_screen,
                     [x, y + 4.0, x + width, y + 5.0],
+                    self.clip,
                     self.theme.line,
                 );
                 y + SEPARATOR_HEIGHT
@@ -1359,11 +2109,12 @@ impl RowLayout<'_> {
                 tooltip,
             } => {
                 let rect = [x, y, x + width, y + height];
-                push_panel(
+                push_panel_clipped(
                     self.frame,
                     self.width_screen,
                     self.height_screen,
                     rect,
+                    self.clip,
                     IMAGE_BG,
                     self.theme.image_line,
                 );
@@ -1375,30 +2126,33 @@ impl RowLayout<'_> {
                 } else {
                     caption.as_str()
                 };
-                let mut vertices = Vec::with_capacity(6);
-                push_quad(
-                    &mut vertices,
-                    TextQuad {
-                        x: x + 1.0,
-                        y: y + 1.0,
-                        width: (width - 2.0).max(1.0),
-                        height: (*height - 2.0).max(1.0),
-                        u0: 0.0,
-                        v0: 0.0,
-                        u1: 1.0,
-                        v1: 1.0,
-                    },
-                    [1.0, 1.0, 1.0, 1.0],
-                    self.width_screen,
-                    self.height_screen,
-                );
-                self.frame.images.push(OverlayImageQuad {
-                    texture: source.clone(),
-                    vertices: vertices
-                        .try_into()
-                        .expect("push_quad always emits exactly six vertices"),
-                });
-                draw_text_at(
+                let bitmap = TextQuad {
+                    x: x + 1.0,
+                    y: y + 1.0,
+                    width: (width - 2.0).max(1.0),
+                    height: (*height - 2.0).max(1.0),
+                    u0: 0.0,
+                    v0: 0.0,
+                    u1: 1.0,
+                    v1: 1.0,
+                };
+                if let Some(quad) = clip_quad(bitmap, self.clip) {
+                    let mut vertices = Vec::with_capacity(6);
+                    push_quad(
+                        &mut vertices,
+                        quad,
+                        [1.0, 1.0, 1.0, 1.0],
+                        self.width_screen,
+                        self.height_screen,
+                    );
+                    self.frame.images.push(OverlayImageQuad {
+                        texture: source.clone(),
+                        vertices: vertices
+                            .try_into()
+                            .expect("push_quad always emits exactly six vertices"),
+                    });
+                }
+                draw_text_at_clipped(
                     self.frame,
                     self.atlas,
                     &fit_text(self.atlas, label, width - 16.0, 0.6),
@@ -1408,18 +2162,19 @@ impl RowLayout<'_> {
                     self.theme.muted,
                     self.width_screen,
                     self.height_screen,
+                    self.clip,
                 );
                 if let Some(action) = action {
-                    self.frame.regions.push(HitRegion {
+                    self.push_region(
                         rect,
-                        action: OverlayAction::UiAction {
+                        OverlayAction::UiAction {
                             id: action.id.clone(),
                             payload: action
                                 .payload
                                 .as_ref()
                                 .map(|payload| bind(payload, self.data)),
                         },
-                    });
+                    );
                 }
                 if let Some(tooltip) = tooltip {
                     self.tooltip(tooltip, rect);
@@ -1430,23 +2185,58 @@ impl RowLayout<'_> {
                 title,
                 rows,
                 height,
+                max_height,
+                scrollable,
+                collapsible,
             } => {
-                let inner = measure_rows(rows, width - PADDING * 2.0, self.atlas);
-                let panel_height =
+                let path = child_path(&self.path, index);
+                let collapsed = *collapsible && self.state.is_collapsed(&path);
+                let title_height = if title.is_some() { 20.0 } else { 0.0 };
+                let inner = if collapsed {
+                    0.0
+                } else {
+                    measure_rows(
+                        rows,
+                        (width - PADDING * 2.0).max(1.0),
+                        self.atlas,
+                        self.state,
+                        &path,
+                    )
+                };
+                let base =
                     height.unwrap_or(inner + if title.is_some() { 26.0 } else { 0.0 } + PADDING);
+                let panel_height = if collapsed {
+                    COLLAPSED_PANEL_HEIGHT
+                } else {
+                    max_height.map_or(base, |cap| base.min(cap))
+                };
                 let rect = [x, y, x + width, y + panel_height];
-                push_panel(
+                let visible_panel = intersect_rect(rect, self.clip);
+                push_panel_clipped(
                     self.frame,
                     self.width_screen,
                     self.height_screen,
                     rect,
+                    self.clip,
                     self.theme.raised,
                     self.theme.line,
                 );
+                if *collapsible {
+                    let toggle_bottom = (y + 28.0).min(rect[3]);
+                    if let Some(visible) =
+                        intersect_rect([x, y, x + width, toggle_bottom], self.clip)
+                    {
+                        self.meta.toggles.push(ToggleHit {
+                            window_id: self.window_id.clone(),
+                            key: path.clone(),
+                            rect: visible,
+                        });
+                    }
+                }
                 let mut inner_y = y + 8.0;
                 if let Some(title) = title {
                     let title = bind(title, self.data);
-                    draw_text_at(
+                    draw_text_at_clipped(
                         self.frame,
                         self.atlas,
                         &fit_text(self.atlas, &title, width - PADDING * 2.0, 0.6),
@@ -1456,22 +2246,71 @@ impl RowLayout<'_> {
                         self.theme.ink,
                         self.width_screen,
                         self.height_screen,
+                        self.clip,
                     );
-                    inner_y += 20.0;
+                    inner_y += title_height;
                 }
-                let mut nested = RowLayout {
-                    x: x + PADDING,
-                    width: width - PADDING * 2.0,
-                    width_screen: self.width_screen,
-                    height_screen: self.height_screen,
-                    atlas: self.atlas,
-                    data: self.data,
-                    cursor: self.cursor,
-                    frame: self.frame,
-                    theme: self.theme,
-                };
-                for row in rows {
-                    inner_y = nested.widget(row, inner_y, nested.x, nested.width, depth + 1);
+                if !collapsed {
+                    if let Some(visible_panel) = visible_panel {
+                        let viewport = intersect_rect(
+                            [
+                                visible_panel[0],
+                                inner_y.max(visible_panel[1]),
+                                visible_panel[2],
+                                visible_panel[3],
+                            ],
+                            self.clip,
+                        );
+                        let max_scroll = if *scrollable {
+                            let viewport_height = (rect[3] - 1.0 - inner_y).max(0.0);
+                            (inner - viewport_height).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        let offset = if *scrollable {
+                            let offset = self.state.scroll_offset(&path).clamp(0.0, max_scroll);
+                            self.state.set_scroll_offset(&path, offset);
+                            if let Some(viewport) = viewport {
+                                self.meta.scroll_areas.push(ScrollHit {
+                                    window_id: self.window_id.clone(),
+                                    key: path.clone(),
+                                    rect: viewport,
+                                    max_scroll,
+                                });
+                            }
+                            offset
+                        } else {
+                            0.0
+                        };
+                        let child_clip = viewport.unwrap_or([0.0; 4]);
+                        let mut nested = RowLayout {
+                            x: x + PADDING,
+                            width: (width - PADDING * 2.0).max(1.0),
+                            width_screen: self.width_screen,
+                            height_screen: self.height_screen,
+                            clip: child_clip,
+                            path: path.clone(),
+                            window_id: self.window_id.clone(),
+                            atlas: self.atlas,
+                            data: self.data,
+                            cursor: self.cursor,
+                            frame: &mut *self.frame,
+                            theme: self.theme,
+                            state: &mut *self.state,
+                            meta: &mut *self.meta,
+                        };
+                        let mut row_y = inner_y - offset;
+                        for (row_index, row) in rows.iter().enumerate() {
+                            row_y = nested.widget(
+                                row,
+                                row_index,
+                                row_y,
+                                nested.x,
+                                nested.width,
+                                depth + 1,
+                            );
+                        }
+                    }
                 }
                 y + panel_height + ROW_GAP
             }
@@ -1482,7 +2321,10 @@ impl RowLayout<'_> {
         let Some(cursor) = self.cursor else {
             return;
         };
-        if !contains(anchor, cursor) {
+        let Some(visible_anchor) = intersect_rect(anchor, self.clip) else {
+            return;
+        };
+        if !contains(visible_anchor, cursor) {
             return;
         }
         let text = bind(tooltip, self.data);
@@ -1728,6 +2570,65 @@ mod tests {
             .regions
             .iter()
             .any(|region| matches!(&region.action, OverlayAction::UiAction { id, .. } if id == "close-selection")));
+    }
+
+    #[test]
+    fn document_geometry_and_hit_testing_use_logical_hud_pixels() {
+        let document: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":1,
+              "screens":[{"id":"demo","windows":[{
+                "id":"panel","title":"Demo","anchor":"top-right","width":300,
+                "rows":[{"type":"button","text":"Go","action":{"id":"go"}}]
+              }]}]
+            }"#,
+        )
+        .expect("document");
+        document.validate().expect("valid");
+        let scale = 1.25_f32;
+        let size = oncraft_wgpu_renderer::b8::layout_size([1600, 900], scale);
+        assert_eq!([1280, 720], size);
+        let frame = build_overlay(
+            &document,
+            &UiFrameOptions {
+                screen: "demo",
+                data: &UiData::new(),
+                cursor: None,
+                marker: Some([10.0, 10.0, 60.0, 40.0]),
+            },
+            size,
+            &atlas(),
+        )
+        .expect("frame");
+        let region = frame
+            .regions
+            .iter()
+            .find(
+                |region| matches!(&region.action, OverlayAction::UiAction { id, .. } if id == "go"),
+            )
+            .expect("button region");
+        assert!(
+            region.rect[2] <= 1280.0 - 23.0,
+            "right edge must be laid out in logical pixels: {:?}",
+            region.rect
+        );
+        let center = (
+            (region.rect[0] + region.rect[2]) * 0.5,
+            (region.rect[1] + region.rect[3]) * 0.5,
+        );
+        assert!(matches!(
+            oncraft_wgpu_renderer::hit_test(&frame, center.0, center.1),
+            Some(OverlayAction::UiAction { id, .. }) if id == "go"
+        ));
+        assert!(
+            oncraft_wgpu_renderer::hit_test(&frame, center.0 * scale, center.1 * scale).is_none(),
+            "physical coordinates must not hit the logical document"
+        );
+        // The marker uses the same logical viewport as the document.
+        assert!(frame
+            .solid
+            .iter()
+            .all(|vertex| { vertex.position[0].is_finite() && vertex.position[1].is_finite() }));
     }
 
     #[test]
@@ -2177,9 +3078,16 @@ mod tests {
 
     #[test]
     fn validation_rejects_bad_versions_and_empty_sources() {
-        let mut document = UiDocument::selection();
-        document.version = 3;
-        assert!(document.validate().is_err());
+        for version in [0, 4] {
+            let mut document = UiDocument::selection();
+            document.version = version;
+            assert!(document.validate().is_err(), "version {version}");
+        }
+        for version in [1, 2, 3] {
+            let mut document = UiDocument::selection();
+            document.version = version;
+            document.validate().expect("supported version");
+        }
         let mut document = UiDocument::selection();
         document.screens[0].windows[0].rows.push(UiWidget::Image {
             source: " ".to_string(),
@@ -2238,5 +3146,867 @@ mod tests {
         .expect("frame");
         assert!(!frame.vertices.is_empty());
         assert!(!frame.solid.is_empty());
+    }
+
+    fn row_button_document(extra_window: &str) -> UiDocument {
+        let rows = (0..16)
+            .map(|index| {
+                format!(
+                    r#"{{"type":"button","text":"Row {index}","action":{{"id":"row-{index}"}}}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        serde_json::from_str(&format!(
+            r#"{{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{{"id":"main","windows":[{{
+                "id":"w","title":"Bounds","anchor":"top-left","width":300,
+                "maxHeight":120,"scrollable":true,"rows":[{rows}]{extra_window}
+              }}]}}]
+            }}"#
+        ))
+        .expect("document")
+    }
+
+    fn action_id(action: &OverlayAction) -> Option<(&str, Option<&str>)> {
+        match action {
+            OverlayAction::UiAction { id, payload } => Some((id.as_str(), payload.as_deref())),
+            _ => None,
+        }
+    }
+
+    fn action_rect(frame: &OverlayFrame, id: &str) -> Option<[f32; 4]> {
+        frame
+            .regions
+            .iter()
+            .find(|region| action_id(&region.action).map(|(action, _)| action) == Some(id))
+            .map(|region| region.rect)
+    }
+
+    fn window_rect(frame: &OverlayFrame, window: &str) -> [f32; 4] {
+        frame
+            .regions
+            .iter()
+            .find(|region| action_id(&region.action) == Some(("ui-panel", Some(window))))
+            .map(|region| region.rect)
+            .expect("window background region")
+    }
+
+    fn assert_rect_inside(rect: [f32; 4], bounds: [f32; 4], context: &str) {
+        assert!(
+            rect[0] >= bounds[0] - 0.01
+                && rect[1] >= bounds[1] - 0.01
+                && rect[2] <= bounds[2] + 0.01
+                && rect[3] <= bounds[3] + 0.01,
+            "{context}: rect {rect:?} must stay inside {bounds:?}"
+        );
+    }
+
+    #[test]
+    fn v3_layout_clamps_to_max_height_and_viewport_resize() {
+        let document = row_button_document("");
+        document.validate().expect("valid v3 document");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = |cursor| UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay =
+            build_overlay_with_state(&document, &options(None), [800, 600], &atlas, &mut state)
+                .expect("overlay");
+        let rect = window_rect(overlay.frame(), "w");
+        assert_eq!([24.0, 24.0, 324.0, 144.0], rect);
+        let row0 = action_rect(overlay.frame(), "row-0").expect("visible first row");
+        assert_rect_inside(row0, [25.0, 54.0, 323.0, 143.0], "clipped window body");
+        assert!(action_rect(overlay.frame(), "row-15").is_none());
+
+        // A shorter viewport caps the window further; maxHeight no longer fits.
+        let overlay =
+            build_overlay_with_state(&document, &options(None), [800, 160], &atlas, &mut state)
+                .expect("overlay");
+        let rect = window_rect(overlay.frame(), "w");
+        assert_eq!([24.0, 24.0, 324.0, 136.0], rect);
+        assert_eq!(112.0, rect[3] - rect[1]);
+
+        // Narrow viewports clamp width and margins instead of overflowing.
+        let overlay =
+            build_overlay_with_state(&document, &options(None), [200, 300], &atlas, &mut state)
+                .expect("overlay");
+        let rect = window_rect(overlay.frame(), "w");
+        assert_eq!([24.0, 24.0, 176.0, 144.0], rect);
+        assert_eq!(152.0, rect[2] - rect[0]);
+
+        // Tiny viewports still keep every visible region inside the surface.
+        let overlay =
+            build_overlay_with_state(&document, &options(None), [120, 60], &atlas, &mut state)
+                .expect("overlay");
+        let rect = window_rect(overlay.frame(), "w");
+        assert_rect_inside(rect, [0.0, 0.0, 120.0, 60.0], "tiny viewport window");
+        for region in &overlay.frame().regions {
+            assert_rect_inside(region.rect, [0.0, 0.0, 120.0, 60.0], "tiny viewport region");
+        }
+    }
+
+    #[test]
+    fn scrollable_window_clips_regions_and_consumes_wheel() {
+        let document = row_button_document("");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay");
+        let body = [25.0, 54.0, 323.0, 143.0];
+        for region in &overlay.frame().regions {
+            if let Some((id, _)) = action_id(&region.action) {
+                if id.starts_with("row-") {
+                    assert_rect_inside(region.rect, body, id);
+                }
+            }
+        }
+        // A row beyond the clipped viewport has no hit region, even at the
+        // coordinates it would occupy without clipping.
+        assert!(action_rect(overlay.frame(), "row-3").is_none());
+        assert!(oncraft_wgpu_renderer::hit_test(overlay.frame(), 100.0, 170.0).is_none());
+        assert_eq!(
+            UiClickResult::Ignored,
+            overlay.click(&mut state, (100.0, 170.0))
+        );
+
+        // The wheel is consumed over the scrollable window body and ignored outside UI.
+        assert!(!overlay.scroll(&mut state, (790.0, 590.0), -1.0));
+        assert_eq!(0.0, state.scroll_offset("w"));
+        assert!(overlay.scroll(&mut state, (100.0, 100.0), -1.0));
+        assert_eq!(48.0, state.scroll_offset("w"));
+
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay after scroll");
+        assert!(action_rect(overlay.frame(), "row-0").is_none());
+        let row1 = action_rect(overlay.frame(), "row-1").expect("second row visible");
+        assert_rect_inside(row1, body, "row-1 clipped after scroll");
+        assert!(oncraft_wgpu_renderer::hit_test(overlay.frame(), 100.0, 30.0).is_some());
+        assert!(matches!(
+            oncraft_wgpu_renderer::hit_test(overlay.frame(), 100.0, 30.0),
+            Some(OverlayAction::UiAction { id, .. }) if id != "row-0"
+        ));
+
+        // Overscroll clamps at the bottom and reveals the last row inside the clip.
+        assert!(overlay.scroll(&mut state, (100.0, 100.0), -1000.0));
+        let max_offset = state.scroll_offset("w");
+        assert!(max_offset > 400.0 && max_offset <= 461.0 + 0.01);
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay at bottom");
+        let last = action_rect(overlay.frame(), "row-15").expect("last row after overscroll");
+        assert_rect_inside(last, body, "last row at bottom");
+        assert!(overlay.frame().regions.iter().all(|region| {
+            action_id(&region.action)
+                .filter(|(id, _)| id.starts_with("row-"))
+                .is_none_or(|_| {
+                    region.rect[1] >= body[1] - 0.01
+                        && region.rect[3] <= body[3] + 0.01
+                        && region.rect[0] >= body[0] - 0.01
+                        && region.rect[2] <= body[2] + 0.01
+                })
+        }));
+        // Scrolling back up clamps to zero and restores the first row.
+        assert!(overlay.scroll(&mut state, (100.0, 100.0), 1000.0));
+        assert_eq!(0.0, state.scroll_offset("w"));
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay back at top");
+        assert!(action_rect(overlay.frame(), "row-0").is_some());
+    }
+
+    #[test]
+    fn pointer_state_mirrors_press_wheel_and_modal_consumption() {
+        let scrollable = row_button_document("");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay =
+            build_overlay_with_state(&scrollable, &options, [800, 600], &atlas, &mut state)
+                .expect("scrollable overlay");
+
+        // Inside the scrollable body: press and wheel belong to the UI.
+        let body = overlay.pointer_state((100.0, 100.0));
+        assert_eq!(
+            UiPointerState {
+                consumes_press: true,
+                consumes_wheel: true,
+                over_window: true,
+                modal: false,
+            },
+            body
+        );
+        // Title bar: press is consumed, wheel falls through to camera zoom.
+        assert_eq!(
+            UiPointerState {
+                consumes_press: true,
+                consumes_wheel: false,
+                over_window: true,
+                modal: false,
+            },
+            overlay.pointer_state((100.0, 34.0))
+        );
+        // Outside every window: neither press nor wheel is consumed.
+        assert_eq!(
+            UiPointerState::default(),
+            overlay.pointer_state((790.0, 590.0))
+        );
+        // Clipped content below the window body does not consume either.
+        assert_eq!(
+            UiPointerState::default(),
+            overlay.pointer_state((100.0, 170.0))
+        );
+        // Probing is read-only: no focus, scroll or modal mutation.
+        assert_eq!(None, state.focused_window());
+        assert_eq!(0.0, state.scroll_offset("w"));
+        assert!(!overlay.has_modal());
+
+        // A visible modal owns press and wheel everywhere, including over
+        // lower windows and on its backdrop; `over_window` distinguishes the
+        // modal body from the backdrop.
+        let modal_doc: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{"id":"main","windows":[
+                {
+                  "id":"base","title":"Base","anchor":"top-left","width":280,
+                  "rows":[{"type":"button","text":"Base act","action":{"id":"base"}}]
+                },
+                {
+                  "id":"confirm","title":"Confirm","anchor":"center","width":220,"modal":true,
+                  "rows":[{"type":"button","text":"Yes","action":{"id":"yes"}}]
+                }
+              ]}]
+            }"#,
+        )
+        .expect("modal document");
+        modal_doc.validate().expect("valid modal document");
+        let mut modal_state = UiInteractionState::new();
+        let modal_overlay = build_overlay_with_state(
+            &modal_doc,
+            &UiFrameOptions {
+                screen: "main",
+                data: &data,
+                cursor: None,
+                marker: None,
+            },
+            [800, 600],
+            &atlas,
+            &mut modal_state,
+        )
+        .expect("modal overlay");
+        assert!(modal_overlay.has_modal());
+        let backdrop = modal_overlay.pointer_state((10.0, 10.0));
+        assert_eq!(
+            UiPointerState {
+                consumes_press: true,
+                consumes_wheel: true,
+                over_window: false,
+                modal: true,
+            },
+            backdrop
+        );
+        let yes = action_rect(modal_overlay.frame(), "yes").expect("modal button");
+        let inside_modal =
+            modal_overlay.pointer_state(((yes[0] + yes[2]) * 0.5, (yes[1] + yes[3]) * 0.5));
+        assert_eq!(
+            UiPointerState {
+                consumes_press: true,
+                consumes_wheel: true,
+                over_window: true,
+                modal: true,
+            },
+            inside_modal
+        );
+        // A backdrop click is still consumed (never reaches picking/gameplay).
+        assert_eq!(
+            UiClickResult::Consumed,
+            modal_overlay.click(&mut modal_state, (10.0, 10.0))
+        );
+    }
+
+    #[test]
+    fn scrollable_panel_clips_content_and_hit_regions() {
+        let rows = (0..10)
+            .map(|index| {
+                format!(r#"{{"type":"button","text":"P{index}","action":{{"id":"p{index}"}}}}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let document: UiDocument = serde_json::from_str(&format!(
+            r#"{{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{{"id":"main","windows":[{{
+                "id":"w","title":"Root","anchor":"top-left","width":320,
+                "rows":[
+                  {{"type":"label","text":"Header"}},
+                  {{"type":"panel","title":"Filters","maxHeight":100,"scrollable":true,"rows":[{rows}]}}
+                ]
+              }}]}}]
+            }}"#
+        ))
+        .expect("document");
+        document.validate().expect("valid");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay");
+        let panel_clip = [39.0, 112.0, 329.0, 183.0];
+        let p0 = action_rect(overlay.frame(), "p0").expect("first panel row");
+        assert_rect_inside(p0, panel_clip, "p0");
+        assert!(action_rect(overlay.frame(), "p9").is_none());
+        // p2 is clipped to a few pixels; below the panel clip the window
+        // background wins instead of the unclipped button rectangle.
+        assert!(matches!(
+            oncraft_wgpu_renderer::hit_test(overlay.frame(), 100.0, 190.0),
+            Some(OverlayAction::UiAction { id, payload })
+                if id == "ui-panel" && payload.as_deref() == Some("w")
+        ));
+        assert!(!overlay.scroll(&mut state, (100.0, 66.0), -1.0));
+        assert_eq!(0.0, state.scroll_offset("w/1"));
+        assert!(overlay.scroll(&mut state, (100.0, 130.0), -1.0));
+        assert_eq!(48.0, state.scroll_offset("w/1"));
+
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay after panel scroll");
+        assert!(action_rect(overlay.frame(), "p0").is_none());
+        assert!(action_rect(overlay.frame(), "p2").is_some());
+        assert!(overlay.scroll(&mut state, (100.0, 130.0), -1000.0));
+        let max_offset = state.scroll_offset("w/1");
+        assert!(max_offset > 200.0);
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay at panel bottom");
+        let p9 = action_rect(overlay.frame(), "p9").expect("last panel row");
+        assert_rect_inside(p9, panel_clip, "p9 at bottom");
+        let center = ((p9[0] + p9[2]) * 0.5, (p9[1] + p9[3]) * 0.5);
+        assert_eq!(
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "p9".to_string(),
+                payload: None,
+            }),
+            overlay.click(&mut state, center)
+        );
+        assert_eq!(Some("w"), state.focused_window());
+    }
+
+    #[test]
+    fn collapsible_window_and_nested_panel_toggle_with_clicks() {
+        let document: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{"id":"main","windows":[{
+                "id":"w","title":"Root","anchor":"top-left","width":260,"collapsible":true,
+                "rows":[
+                  {"type":"label","text":"Window body"},
+                  {"type":"panel","title":"Nested","collapsible":true,"rows":[
+                    {"type":"label","text":"Panel body"}
+                  ]},
+                  {"type":"button","text":"After","action":{"id":"after"}}
+                ]
+              }]}]
+            }"#,
+        )
+        .expect("document");
+        document.validate().expect("valid");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay");
+        assert!(overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Window body"));
+        assert!(overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Panel body"));
+        assert_eq!(
+            UiClickResult::Consumed,
+            overlay.click(&mut state, (100.0, 92.0))
+        );
+        assert!(state.is_collapsed("w/1"));
+        assert_eq!(Some("w"), state.focused_window());
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay with collapsed panel");
+        assert!(!overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Panel body"));
+        assert!(overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Window body"));
+        assert!(overlay.frame().lines.iter().any(|line| line == "After"));
+
+        // The window title folds the whole window; rows and panel toggles vanish.
+        assert_eq!(
+            UiClickResult::Consumed,
+            overlay.click(&mut state, (100.0, 34.0))
+        );
+        assert!(state.is_collapsed("w"));
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("collapsed window");
+        assert!(!overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Window body"));
+        assert!(!overlay.frame().lines.iter().any(|line| line == "After"));
+        assert!(overlay.frame().lines.iter().any(|line| line == "Root"));
+        let collapsed = window_rect(overlay.frame(), "w");
+        assert_eq!(COLLAPSED_WINDOW_HEIGHT, collapsed[3] - collapsed[1]);
+
+        assert_eq!(
+            UiClickResult::Consumed,
+            overlay.click(&mut state, (100.0, 34.0))
+        );
+        assert!(!state.is_collapsed("w"));
+        assert!(state.is_collapsed("w/1"));
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("window expanded again");
+        assert!(overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Window body"));
+        assert!(!overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Panel body"));
+        assert_eq!(
+            UiClickResult::Consumed,
+            overlay.click(&mut state, (100.0, 92.0))
+        );
+        assert!(!state.is_collapsed("w/1"));
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("panel expanded again");
+        assert!(overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Panel body"));
+    }
+
+    fn layered_document() -> UiDocument {
+        let document: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{"id":"main","windows":[
+                {
+                  "id":"a","title":"A","anchor":"center","width":240,"offset":[-80,0],"zIndex":5,
+                  "rows":[{"type":"button","text":"A act","action":{"id":"a"}}]
+                },
+                {
+                  "id":"b","title":"B","anchor":"center","width":240,"offset":[80,0],
+                  "rows":[{"type":"button","text":"B act","action":{"id":"b"}}]
+                }
+              ]}]
+            }"#,
+        )
+        .expect("document");
+        document.validate().expect("valid");
+        document
+    }
+
+    #[test]
+    fn window_focus_raises_above_z_order_and_click_outside_is_ignored() {
+        let document = layered_document();
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay");
+        // Explicit zIndex puts "a" above the later document window "b".
+        let a_button = action_rect(overlay.frame(), "a").expect("a button region");
+        let a_center = (
+            (a_button[0] + a_button[2]) * 0.5,
+            (a_button[1] + a_button[3]) * 0.5,
+        );
+        assert!(matches!(
+            oncraft_wgpu_renderer::hit_test(overlay.frame(), a_center.0, a_center.1),
+            Some(OverlayAction::UiAction { id, .. }) if id == "a"
+        ));
+        assert_eq!(
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "a".to_string(),
+                payload: None,
+            }),
+            overlay.click(&mut state, a_center)
+        );
+        assert_eq!(Some("a"), state.focused_window());
+
+        // Clicking the visible part of "b" focuses and raises it over "a".
+        let b_button = action_rect(overlay.frame(), "b").expect("b button region");
+        assert!(b_button[2] > a_button[2], "b extends beyond a's right edge");
+        let b_only = (
+            ((a_button[2] + b_button[2]) * 0.5).max(b_button[0] + 1.0),
+            (b_button[1] + b_button[3]) * 0.5,
+        );
+        assert_eq!(
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "b".to_string(),
+                payload: None,
+            }),
+            overlay.click(&mut state, b_only)
+        );
+        assert_eq!(Some("b"), state.focused_window());
+        let mut raised = state.clone();
+        let raised = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut raised)
+            .expect("overlay with focus");
+        let overlap = (a_button[2] - 1.0, (a_button[1] + a_button[3]) * 0.5);
+        assert!(matches!(
+            oncraft_wgpu_renderer::hit_test(raised.frame(), overlap.0, overlap.1),
+            Some(OverlayAction::UiAction { id, .. }) if id == "b"
+        ));
+        assert_eq!(
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "b".to_string(),
+                payload: None,
+            }),
+            raised.click(&mut state, overlap)
+        );
+        assert_eq!(
+            UiClickResult::Ignored,
+            raised.click(&mut state, (790.0, 590.0))
+        );
+        assert_eq!(Some("b"), state.focused_window());
+    }
+
+    #[test]
+    fn nested_modals_block_lower_windows_and_escape_closes_topmost() {
+        let document: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{"id":"main","windows":[
+                {
+                  "id":"base","title":"Base","anchor":"top-left","width":280,
+                  "rows":[{"type":"button","text":"Base act","action":{"id":"base"}}]
+                },
+                {
+                  "id":"dialog","title":"Dialog","anchor":"center","width":240,"offset":[-100,-160],"modal":true,
+                  "rows":[{"type":"button","text":"OK","action":{"id":"dialog-ok"}}]
+                },
+                {
+                  "id":"confirm","title":"Confirm","anchor":"center","width":200,"offset":[80,20],"modal":true,
+                  "rows":[{"type":"button","text":"Yes","action":{"id":"confirm-yes"}}]
+                }
+              ]}]
+            }"#,
+        )
+        .expect("document");
+        document.validate().expect("valid");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay");
+        // Only the topmost modal exposes hit regions; its backdrop covers the rest.
+        assert!(action_rect(overlay.frame(), "base").is_none());
+        assert!(action_rect(overlay.frame(), "dialog-ok").is_none());
+        assert!(action_rect(overlay.frame(), "confirm-yes").is_some());
+        assert!(overlay
+            .frame()
+            .regions
+            .iter()
+            .any(|region| { region.action == OverlayAction::ModalBackdrop }));
+        assert_eq!(
+            UiClickResult::Consumed,
+            overlay.click(&mut state, (100.0, 74.0))
+        );
+        assert_eq!(
+            UiClickResult::Consumed,
+            overlay.click(&mut state, (300.0, 120.0))
+        );
+        assert_eq!(
+            UiClickResult::Consumed,
+            overlay.click(&mut state, (790.0, 590.0))
+        );
+        assert_eq!(None, state.focused_window());
+        // A modal owns the wheel everywhere, even over its backdrop.
+        assert!(overlay.scroll(&mut state, (790.0, 590.0), -1.0));
+        let confirm_yes = action_rect(overlay.frame(), "confirm-yes").expect("confirm button");
+        assert_eq!(
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "confirm-yes".to_string(),
+                payload: None,
+            }),
+            overlay.click(
+                &mut state,
+                (
+                    (confirm_yes[0] + confirm_yes[2]) * 0.5,
+                    (confirm_yes[1] + confirm_yes[3]) * 0.5,
+                ),
+            )
+        );
+        assert_eq!(Some("confirm"), state.focused_window());
+
+        // Escape closes only the topmost modal; the next modal becomes active.
+        let mut overlay =
+            build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+                .expect("overlay focused confirm");
+        assert!(overlay.escape(&mut state));
+        assert!(state.is_window_closed("confirm"));
+        assert!(!state.is_window_closed("dialog"));
+        assert_eq!(None, state.focused_window());
+        overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay after closing confirm");
+        assert!(action_rect(overlay.frame(), "confirm-yes").is_none());
+        assert!(action_rect(overlay.frame(), "base").is_none());
+        assert_eq!(
+            UiClickResult::Consumed,
+            overlay.click(&mut state, (100.0, 74.0))
+        );
+        let dialog_ok = action_rect(overlay.frame(), "dialog-ok").expect("dialog button");
+        assert_eq!(
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "dialog-ok".to_string(),
+                payload: None,
+            }),
+            overlay.click(
+                &mut state,
+                (
+                    (dialog_ok[0] + dialog_ok[2]) * 0.5,
+                    (dialog_ok[1] + dialog_ok[3]) * 0.5,
+                ),
+            )
+        );
+        assert!(overlay.escape(&mut state));
+        assert!(state.is_window_closed("dialog"));
+
+        // With no modal left the base window is interactive and closes last.
+        overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay after closing dialog");
+        let base_button = action_rect(overlay.frame(), "base").expect("base button");
+        assert!(!overlay
+            .frame()
+            .regions
+            .iter()
+            .any(|region| { region.action == OverlayAction::ModalBackdrop }));
+        let base_center = (
+            (base_button[0] + base_button[2]) * 0.5,
+            (base_button[1] + base_button[3]) * 0.5,
+        );
+        assert!(!overlay.scroll(&mut state, base_center, -1.0));
+        assert_eq!(
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "base".to_string(),
+                payload: None,
+            }),
+            overlay.click(&mut state, base_center)
+        );
+        assert_eq!(Some("base"), state.focused_window());
+        assert!(overlay.escape(&mut state));
+        assert!(state.is_window_closed("base"));
+        overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay with all windows closed");
+        assert!(overlay.frame().regions.is_empty());
+        assert!(!overlay.escape(&mut state));
+    }
+
+    #[test]
+    fn v1_v2_documents_keep_rendering_and_escape_semantics() {
+        let atlas = atlas();
+        for version in [1, 2] {
+            let document: UiDocument = serde_json::from_str(&format!(
+                r#"{{
+                  "format":"oncraft.ui-document","version":{version},
+                  "screens":[{{"id":"main","windows":[{{
+                    "id":"w","title":"Legacy","anchor":"top-left","width":260,
+                    "rows":[{{"type":"button","text":"Go","action":{{"id":"go"}}}}]
+                  }}]}}]
+                }}"#
+            ))
+            .expect("document");
+            document.validate().expect("legacy document valid");
+            let data = UiData::new();
+            let options = UiFrameOptions {
+                screen: "main",
+                data: &data,
+                cursor: None,
+                marker: None,
+            };
+            let mut state = UiInteractionState::new();
+            let overlay =
+                build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+                    .expect("legacy overlay");
+            assert!(action_rect(overlay.frame(), "go").is_some());
+            // v1/v2 have no scrollable/modal/collapse behavior; Escape stays
+            // with the host so selection clearing keeps working.
+            assert!(!overlay.scroll(&mut state, (100.0, 70.0), -1.0));
+            assert!(!overlay.escape(&mut state));
+            assert!(!state.is_window_closed("w"));
+            assert!(action_rect(overlay.frame(), "go").is_some());
+            let snapshot = document.snapshot("main", &data).expect("snapshot");
+            let json = serde_json::to_string(&snapshot).expect("snapshot json");
+            assert_eq!(version, snapshot.version);
+            for field in ["maxHeight", "scrollable", "collapsible", "modal", "zIndex"] {
+                assert!(
+                    !json.contains(field),
+                    "v{version} snapshot must omit v3 field {field}: {json}"
+                );
+            }
+        }
+
+        // The built-in v1 selection document still builds with stateful layout.
+        let document = UiDocument::selection();
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(
+            &document,
+            &UiFrameOptions {
+                screen: SELECTION_SCREEN,
+                data: &UiData::new().with("title", "hero"),
+                cursor: None,
+                marker: None,
+            },
+            [1280, 720],
+            &atlas,
+            &mut state,
+        )
+        .expect("built-in selection overlay");
+        assert!(!overlay.escape(&mut state));
+        assert!(overlay.frame().lines.iter().any(|line| line == "hero"));
+    }
+
+    #[test]
+    fn v3_validation_and_snapshot_cover_new_fields() {
+        let document: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{"id":"main","windows":[{
+                "id":"w","title":"V3","maxHeight":120,"scrollable":true,"collapsible":true,
+                "modal":true,"zIndex":3,
+                "rows":[{"type":"panel","title":"P","maxHeight":80,"scrollable":true,
+                  "collapsible":true,"rows":[{"type":"label","text":"x"}]}]
+              }]}]
+            }"#,
+        )
+        .expect("document");
+        document.validate().expect("valid v3 document");
+        let snapshot = document.snapshot("main", &UiData::new()).expect("snapshot");
+        let json = serde_json::to_string(&snapshot).expect("snapshot json");
+        for field in [
+            "\"version\":3",
+            "\"maxHeight\":120",
+            "\"maxHeight\":80",
+            "\"scrollable\":true",
+            "\"collapsible\":true",
+            "\"modal\":true",
+            "\"zIndex\":3",
+        ] {
+            assert!(json.contains(field), "snapshot missing {field}: {json}");
+        }
+
+        let mut bad = document.clone();
+        bad.screens[0].windows[0].max_height = Some(0.0);
+        assert!(bad.validate().is_err());
+        let mut bad = document.clone();
+        bad.screens[0].windows[0].max_height = Some(4096.5);
+        assert!(bad.validate().is_err());
+        let mut bad: UiDocument = serde_json::from_str(
+            r#"{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{"id":"main","windows":[{
+                "id":"w","title":"V3",
+                "rows":[{"type":"panel","collapsible":true,"rows":[]}]
+              }]}]
+            }"#,
+        )
+        .expect("document");
+        assert!(bad.validate().is_err());
+        bad.screens[0].windows[0].rows.clear();
+        bad.screens[0].windows[0].rows.push(UiWidget::Panel {
+            title: Some("P".to_string()),
+            rows: Vec::new(),
+            height: None,
+            max_height: Some(2049.0),
+            scrollable: false,
+            collapsible: false,
+        });
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn v3_demo_fixture_loads_and_builds_with_bindings() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
+        let document =
+            UiDocument::load(&base.join("v3-overlay-demo.json")).expect("v3 demo fixture loads");
+        document.validate().expect("v3 demo fixture is valid");
+        let data = UiData::new().with("owner", "hero").with("count", "7");
+        let snapshot = document.snapshot("inventory", &data).expect("snapshot");
+        assert_eq!(3, snapshot.version);
+        assert_eq!(2, snapshot.windows.len());
+        assert!(snapshot.windows[0].scrollable);
+        assert!(snapshot.windows[0].collapsible);
+        assert_eq!(Some(190.0), snapshot.windows[0].max_height);
+        assert!(snapshot.windows[1].modal);
+        assert_eq!(10, snapshot.windows[1].z_index);
+
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(
+            &document,
+            &UiFrameOptions {
+                screen: "inventory",
+                data: &data,
+                cursor: None,
+                marker: None,
+            },
+            [1280, 720],
+            &atlas(),
+            &mut state,
+        )
+        .expect("v3 overlay builds");
+        assert!(overlay
+            .frame()
+            .lines
+            .iter()
+            .any(|line| line == "Backpack - hero"));
     }
 }

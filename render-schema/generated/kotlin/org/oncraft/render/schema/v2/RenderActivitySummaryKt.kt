@@ -337,6 +337,78 @@ public object RenderActivitySummaryKt {
     public fun hasReward(): kotlin.Boolean {
       return _builder.hasReward()
     }
+
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_title = 14;`
+     */
+    public var richTitle: org.oncraft.render.schema.v2.RenderRichText
+      @JvmName("getRichTitle")
+      get() = _builder.getRichTitle()
+      @JvmName("setRichTitle")
+      set(value) {
+        _builder.setRichTitle(value)
+      }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_title = 14;`
+     */
+    public fun clearRichTitle() {
+      _builder.clearRichTitle()
+    }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_title = 14;`
+     * @return Whether the richTitle field is set.
+     */
+    public fun hasRichTitle(): kotlin.Boolean {
+      return _builder.hasRichTitle()
+    }
+
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_body = 15;`
+     */
+    public var richBody: org.oncraft.render.schema.v2.RenderRichText
+      @JvmName("getRichBody")
+      get() = _builder.getRichBody()
+      @JvmName("setRichBody")
+      set(value) {
+        _builder.setRichBody(value)
+      }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_body = 15;`
+     */
+    public fun clearRichBody() {
+      _builder.clearRichBody()
+    }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_body = 15;`
+     * @return Whether the richBody field is set.
+     */
+    public fun hasRichBody(): kotlin.Boolean {
+      return _builder.hasRichBody()
+    }
+
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_objective = 16;`
+     */
+    public var richObjective: org.oncraft.render.schema.v2.RenderRichText
+      @JvmName("getRichObjective")
+      get() = _builder.getRichObjective()
+      @JvmName("setRichObjective")
+      set(value) {
+        _builder.setRichObjective(value)
+      }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_objective = 16;`
+     */
+    public fun clearRichObjective() {
+      _builder.clearRichObjective()
+    }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_objective = 16;`
+     * @return Whether the richObjective field is set.
+     */
+    public fun hasRichObjective(): kotlin.Boolean {
+      return _builder.hasRichObjective()
+    }
   }
 }
 @kotlin.jvm.JvmSynthetic
@@ -345,4 +417,13 @@ public inline fun org.oncraft.render.schema.v2.RenderActivitySummary.copy(block:
 
 public val org.oncraft.render.schema.v2.RenderActivitySummaryOrBuilder.rewardOrNull: org.oncraft.render.schema.v2.RenderReward?
   get() = if (hasReward()) getReward() else null
+
+public val org.oncraft.render.schema.v2.RenderActivitySummaryOrBuilder.richTitleOrNull: org.oncraft.render.schema.v2.RenderRichText?
+  get() = if (hasRichTitle()) getRichTitle() else null
+
+public val org.oncraft.render.schema.v2.RenderActivitySummaryOrBuilder.richBodyOrNull: org.oncraft.render.schema.v2.RenderRichText?
+  get() = if (hasRichBody()) getRichBody() else null
+
+public val org.oncraft.render.schema.v2.RenderActivitySummaryOrBuilder.richObjectiveOrNull: org.oncraft.render.schema.v2.RenderRichText?
+  get() = if (hasRichObjective()) getRichObjective() else null
 

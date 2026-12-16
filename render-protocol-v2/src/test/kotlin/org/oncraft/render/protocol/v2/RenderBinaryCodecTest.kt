@@ -339,6 +339,90 @@ class RenderBinaryCodecTest {
     }
 
     @Test
+    fun `rich text round trips through binary v2 without touching old payloads`() {
+        val original = snapshot().copy(
+            interaction = snapshot().interaction!!.copy(
+                dialogue = org.oncraft.render.api.RenderDialogue(
+                    sessionId = "s",
+                    dialogueId = "d",
+                    npcId = "n",
+                    title = "Title",
+                    speaker = "Speaker",
+                    body = "Body 3",
+                    choices = listOf(
+                        RenderChoice(
+                            id = "c1",
+                            text = "Pay 100 credits",
+                            richText = org.oncraft.render.api.RenderRichText(
+                                listOf(
+                                    org.oncraft.render.api.RenderTextSegment("Pay "),
+                                    org.oncraft.render.api.RenderTextSegment(
+                                        "100 credits",
+                                        token = "credits",
+                                        bold = true,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    richBody = org.oncraft.render.api.RenderRichText(
+                        listOf(
+                            org.oncraft.render.api.RenderTextSegment("Body "),
+                            org.oncraft.render.api.RenderTextSegment("3", token = "day"),
+                        ),
+                    ),
+                ),
+                activities = listOf(
+                    org.oncraft.render.api.RenderActivitySummary(
+                        activityId = "a1",
+                        title = "T",
+                        status = org.oncraft.render.api.RenderActivityStatus.ACTIVE,
+                        richObjective = org.oncraft.render.api.RenderRichText(
+                            listOf(
+                                org.oncraft.render.api.RenderTextSegment("Bring 2"),
+                                org.oncraft.render.api.RenderTextSegment(" ore", token = "item"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val decoded = roundTrip(original)
+
+        assertEquals(
+            original.interaction!!.dialogue!!.richBody,
+            decoded.interaction!!.dialogue!!.richBody,
+        )
+        assertEquals(
+            original.interaction!!.dialogue!!.choices,
+            decoded.interaction!!.dialogue!!.choices,
+        )
+        assertEquals(
+            original.interaction!!.activities.single().richObjective,
+            decoded.interaction!!.activities.single().richObjective,
+        )
+        assertEquals(
+            original.interaction!!.dialogue!!.body,
+            decoded.interaction!!.dialogue!!.body,
+        )
+        assertNull(decoded.interaction!!.dialogue!!.richTitle)
+        assertNull(decoded.interaction!!.activities.single().richBody)
+
+        val canonical = RenderBinaryCodec.canonicalEnvelopeJson(
+            RenderBinaryCodec.snapshotEnvelope(original),
+        )
+        assertTrue(canonical.contains("\"richBody\""), canonical)
+        assertTrue(canonical.contains("\"richObjective\""), canonical)
+
+        // Old payloads carry no rich keys in canonical JSON.
+        val oldCanonical = RenderBinaryCodec.canonicalEnvelopeJson(
+            RenderBinaryCodec.snapshotEnvelope(snapshot()),
+        )
+        assertTrue(!oldCanonical.contains("rich"), oldCanonical)
+    }
+
+    @Test
     fun `empty model instance channel stays absent in binary v2`() {
         val original = snapshot()
         assertTrue(original.modelInstances.isEmpty())

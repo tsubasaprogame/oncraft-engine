@@ -9,6 +9,7 @@ import org.oncraft.animation.QuatKey
 import org.oncraft.animation.Skeleton
 import org.oncraft.animation.Transform
 import org.oncraft.animation.Vec3 as AnimVec3
+import org.oncraft.physics.jolt.JoltVehicleConfig
 import org.oncraft.physics.jolt.Quat
 import org.oncraft.physics.jolt.RaceSnapshot
 import org.oncraft.physics.jolt.RaceTrack
@@ -18,6 +19,8 @@ import org.oncraft.render.api.RenderCameraMode
 import org.oncraft.render.api.RenderColor
 import org.oncraft.render.api.RenderEntity
 import org.oncraft.render.api.RenderMeshKind
+import org.oncraft.render.api.RenderModelInstance
+import org.oncraft.render.api.RenderRaceHud
 import org.oncraft.render.api.RenderSkinnedEntity
 import org.oncraft.render.api.RenderSkinnedMeshKind
 import org.oncraft.render.api.RenderSnapshot
@@ -51,6 +54,8 @@ data class RaceOpponentPose(
 class RaceScene(
     private val track: RaceTrack,
     private val skinnedEnabled: Boolean = skinnedEnabledFromProperty(),
+    private val vehicleConfig: JoltVehicleConfig = JoltVehicleConfig(),
+    private val modelConfig: RaceModelConfig = RaceModelConfig.EMPTY,
 ) {
 
     private val barSkeleton: Skeleton = Skeleton(
@@ -97,8 +102,23 @@ class RaceScene(
         tick: Long,
         race: RaceSnapshot,
         opponents: List<RaceOpponentPose> = emptyList(),
+        appliedSteer: Float = 0f,
+        wheelSpinRadians: List<Double> = emptyList(),
+        raceHud: RenderRaceHud? = null,
     ): RenderSnapshot {
         val pose = carPose(race)
+        val truckModelInstances = RaceTruckModelGeometry.modelInstances(
+            vehicleConfig = vehicleConfig,
+            modelConfig = modelConfig,
+            pose = pose,
+            appliedSteer = appliedSteer,
+            wheelSpinRadians = wheelSpinRadians,
+        )
+        val modelInstances: List<RenderModelInstance> = buildList {
+            modelConfig.world.toModelInstance()?.let(::add)
+            addAll(truckModelInstances)
+        }
+        val worldConfigured = modelConfig.world.isConfigured
         return RenderSnapshot(
             schemaVersion = RENDER_SCHEMA_VERSION,
             sequence = sequence,
@@ -107,9 +127,17 @@ class RaceScene(
             worldPhase = RenderWorldPhase.RESOLVING,
             ships = emptyList(),
             bodies = emptyList(),
-            entities = buildEntities(race.nextCheckpointIndex, pose, opponents),
+            entities = buildEntities(
+                race.nextCheckpointIndex,
+                pose,
+                opponents,
+                hidePlayerBox = truckModelInstances.isNotEmpty(),
+                includePlaceholders = !worldConfigured,
+            ),
             camera = CHASE_CAMERA,
             skinnedEntities = buildSkinnedEntities(race.tick),
+            modelInstances = modelInstances,
+            raceHud = raceHud,
         )
     }
 
@@ -117,13 +145,17 @@ class RaceScene(
         nextCheckpointIndex: Int,
         pose: RaceCarPose,
         opponents: List<RaceOpponentPose>,
+        hidePlayerBox: Boolean = false,
+        includePlaceholders: Boolean = true,
     ): List<RenderEntity> {
         val entities = ArrayList<RenderEntity>()
-        entities += ground()
-        entities += walls()
-        entities += obstacles()
+        if (includePlaceholders) {
+            entities += ground()
+            entities += walls()
+            entities += obstacles()
+        }
         entities += checkpoints(nextCheckpointIndex)
-        entities += car(pose)
+        entities += car(pose, hidePlayerBox)
         opponents.forEachIndexed { index, opponent ->
             entities += opponentCar(opponent, index)
         }
@@ -220,10 +252,13 @@ class RaceScene(
             )
         }
 
-    private fun car(pose: RaceCarPose): RenderEntity = box(
+    private fun car(pose: RaceCarPose, hidden: Boolean = false): RenderEntity = box(
         id = CAR_ID,
         position = pose.position,
-        scale = Vec3(1.8f, 0.7f, 3.8f),
+        // With imported truck visuals the box stays as the CHASE camera anchor:
+        // position/rotation still drive `camera.targetId="car"`, while zero scale
+        // collapses the placeholder to degenerate geometry so it draws no pixels.
+        scale = if (hidden) Vec3(0f, 0f, 0f) else Vec3(1.8f, 0.7f, 3.8f),
         color = RenderColor(r = 0.78f, g = 0.13f, b = 0.10f),
         metallic = 0.6f,
         roughness = 0.28f,

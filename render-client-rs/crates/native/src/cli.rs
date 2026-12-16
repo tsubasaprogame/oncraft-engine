@@ -10,7 +10,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use oncraft_wgpu_renderer::NativeBackend;
+use oncraft_wgpu_renderer::{FrameOptions, NativeBackend, SkyMode};
 
 use crate::model_scene::{BoneAttachmentSpec, NamedModelSpec};
 
@@ -216,6 +216,14 @@ pub struct Args {
     pub demo: bool,
     /// Race demo input: W/S throttle, A/D steer, Space handbrake, R reset.
     pub race: bool,
+    /// Hide the built-in HUD overlay (`PresentationModel`), including the race
+    /// HUD; `--ui-document` overlays stay independent.
+    pub no_hud: bool,
+    /// Sky pass override for window frames. `None` picks Atmosphere for
+    /// `--race` and Space otherwise.
+    pub sky: Option<SkyMode>,
+    /// Disable the default FXAA edge antialiasing in window frames.
+    pub no_fxaa: bool,
     /// Network demo input: the same vehicle keys, sent as `SET_VEHICLE_INPUT` while rendering
     /// any entity/camera snapshot. Does not assume race-only snapshot fields.
     pub net_input: bool,
@@ -247,7 +255,7 @@ pub struct Args {
     pub clips: Vec<ClipSpec>,
     /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
     pub attachments: Vec<BoneAttachmentSpec>,
-    /// Optional v1 UI document rendered by the native overlay.
+    /// Optional `oncraft.ui-document` JSON (schema v1-v3) rendered by the native overlay.
     pub ui_document: Option<PathBuf>,
     /// Screen id inside `ui_document`; defaults to the first screen.
     pub ui_screen: Option<String>,
@@ -279,6 +287,36 @@ pub struct Args {
     pub benchmark_seed: Option<i64>,
 }
 
+impl Args {
+    /// Whether the built-in HUD overlay is drawn. Race mode draws only the
+    /// race HUD (`raceHud` in the snapshot) and never the spacecraft cockpit;
+    /// `--no-hud` turns the HUD off for every window mode.
+    pub fn hud_enabled(&self) -> bool {
+        !self.no_hud
+    }
+
+    /// Effective renderer sky fallback: an explicit `--sky` wins, otherwise
+    /// race uses the outdoor atmosphere sky and every other mode keeps space.
+    pub fn effective_sky_mode(&self) -> SkyMode {
+        self.sky.unwrap_or(if self.race {
+            SkyMode::Atmosphere
+        } else {
+            SkyMode::Space
+        })
+    }
+
+    /// Per-frame renderer options for the window. FXAA is on by default so
+    /// object silhouettes do not show stair-stepping; `--no-fxaa` restores the
+    /// exact pre-antialiasing path for comparisons.
+    pub fn frame_options(&self) -> FrameOptions {
+        if self.no_fxaa {
+            FrameOptions::NONE
+        } else {
+            FrameOptions::FXAA
+        }
+    }
+}
+
 impl Default for Args {
     fn default() -> Self {
         Self {
@@ -300,6 +338,9 @@ impl Default for Args {
             audio_dir: None,
             demo: false,
             race: false,
+            no_hud: false,
+            sky: None,
+            no_fxaa: false,
             net_input: false,
             fps: false,
             hidden: false,
@@ -386,15 +427,22 @@ Window (winit + wgpu):
   --attach <BONE>=<FILE>   attach a model to a named skeleton node of
                            --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
+                           and named --model assets (entries may set modelId)
   --export-scene <FILE>    save target for the play-in-editor (window + model-scene)
   --bake-scene <FILE>      write a standalone baked scene (.json or .ocpk) and exit
   --ignore-scene-hash      load an edit even when its base asset hash changed
-  --ui-document <FILE>     v1 JSON UI document rendered by the native overlay
+  --ui-document <FILE>     oncraft.ui-document JSON (v1-v3) rendered by the overlay
   --ui-screen <ID>         screen inside --ui-document (default: first)
   --ui-control             opt-in loopback UI-control endpoint for local agents
   --ui-control-port <PORT> control port, default 4750 (0 = ephemeral)
   --ui-control-token <T>   shared token; env ONCRAFT_UI_CONTROL_TOKEN also works
-  --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset
+  --race                   race input: W/S throttle, A/D steer, Space handbrake, R reset;
+                           also shows the race HUD instead of the space HUD and defaults
+                           to the atmosphere sky
+  --no-hud                 hide the built-in HUD overlay, space and race (needs --window)
+  --sky <MODE>             sky pass: atmosphere or space; default space, atmosphere for
+                           --race (needs --window)
+  --no-fxaa                disable the default FXAA edge antialiasing (needs --window)
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
   --scene <FILE>           snapshot JSON for --demo
@@ -486,6 +534,19 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--demo" => parsed.demo = true,
             "--race" => parsed.race = true,
+            "--no-hud" => parsed.no_hud = true,
+            "--no-fxaa" => parsed.no_fxaa = true,
+            "--sky" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.sky = Some(
+                    SkyMode::parse(&value.trim().to_ascii_lowercase()).ok_or_else(|| {
+                        CliError::InvalidValue {
+                            flag: flag.clone(),
+                            value,
+                        }
+                    })?,
+                );
+            }
             "--net-input" => parsed.net_input = true,
             "--fps" => parsed.fps = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
@@ -660,9 +721,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--model-camera requires --model-scene".to_string(),
         ));
     }
-    if parsed.material_overrides.is_some() && parsed.model_scene.is_none() {
+    if parsed.material_overrides.is_some()
+        && parsed.model_scene.is_none()
+        && parsed.models.is_empty()
+    {
         return Err(CliError::Conflict(
-            "--material-overrides requires --model-scene".to_string(),
+            "--material-overrides requires --model-scene or --model".to_string(),
         ));
     }
     if parsed.export_scene.is_some() && parsed.model_scene.is_none() {
@@ -846,6 +910,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                 "--screenshot renders snapshot scenes; --model-scene is not supported".to_string(),
             ));
         }
+        if parsed.material_overrides.is_some() {
+            return Err(CliError::Conflict(
+                "--screenshot renders snapshot scenes; --material-overrides is not supported"
+                    .to_string(),
+            ));
+        }
         if parsed.race || parsed.net_input || parsed.fps {
             return Err(CliError::Conflict(
                 "--screenshot is offline and cannot use live input".to_string(),
@@ -917,6 +987,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.demo && parsed.screenshot.is_none(), "--demo"),
             (parsed.hidden && parsed.model_scene.is_none(), "--hidden"),
             (parsed.debug_ui, "--debug-ui"),
+            (parsed.no_hud, "--no-hud"),
+            (parsed.sky.is_some(), "--sky"),
+            (parsed.no_fxaa, "--no-fxaa"),
             (parsed.input_map.is_some(), "--input-map"),
             (parsed.net_input, "--net-input"),
             (parsed.fps, "--fps"),
@@ -1462,6 +1535,71 @@ mod tests {
     }
 
     #[test]
+    fn no_hud_and_sky_are_window_only_and_race_defaults_leave_space() {
+        let default = run_args(&[]);
+        assert!(default.hud_enabled());
+        assert_eq!(SkyMode::Space, default.effective_sky_mode());
+
+        let race = run_args(&["--window", "--race"]);
+        assert!(
+            race.hud_enabled(),
+            "race draws the race HUD; the spacecraft cockpit is filtered in the window"
+        );
+        assert_eq!(SkyMode::Atmosphere, race.effective_sky_mode());
+
+        let race_space = run_args(&["--window", "--race", "--sky", "space"]);
+        assert!(race_space.hud_enabled());
+        assert_eq!(SkyMode::Space, race_space.effective_sky_mode());
+
+        let race_no_hud = run_args(&["--window", "--race", "--no-hud"]);
+        assert!(!race_no_hud.hud_enabled());
+
+        let no_hud = run_args(&["--window", "--no-hud", "--sky", "outdoor"]);
+        assert!(!no_hud.hud_enabled());
+        assert_eq!(SkyMode::Atmosphere, no_hud.effective_sky_mode());
+
+        let atmosphere = run_args(&["--window", "--sky", "atmosphere"]);
+        assert!(atmosphere.hud_enabled());
+        assert_eq!(SkyMode::Atmosphere, atmosphere.effective_sky_mode());
+
+        for items in [
+            vec!["--no-hud"],
+            vec!["--sky", "atmosphere"],
+            vec!["--demo", "--no-hud"],
+            vec!["--no-fxaa"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must require --window"
+            );
+        }
+        assert!(matches!(
+            parse_args(&["--window", "--sky", "stars"]),
+            Err(CliError::InvalidValue { .. })
+        ));
+        assert!(USAGE.contains("--no-hud"));
+        assert!(USAGE.contains("--sky"));
+    }
+
+    #[test]
+    fn fxaa_is_enabled_by_default_and_can_be_disabled() {
+        assert_eq!(FrameOptions::FXAA, run_args(&["--window"]).frame_options());
+        assert_eq!(
+            FrameOptions::FXAA,
+            run_args(&["--window", "--race"]).frame_options()
+        );
+        assert_eq!(
+            FrameOptions::NONE,
+            run_args(&["--window", "--no-fxaa"]).frame_options()
+        );
+        assert!(matches!(
+            parse_args(&["--no-fxaa"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(USAGE.contains("--no-fxaa"));
+    }
+
+    #[test]
     fn input_map_flag_is_window_only_and_parsed() {
         let args = run_args(&["--window", "--input-map", "config/custom-input.json"]);
         assert_eq!(
@@ -1887,6 +2025,58 @@ mod tests {
             Err(CliError::Conflict(_))
         ));
         assert!(USAGE.contains("--model <ID>=<FILE>"));
+    }
+
+    #[test]
+    fn material_overrides_accept_named_models_and_report_conflicts() {
+        let args = run_args(&[
+            "--model",
+            "hero=fixtures/hero.glb",
+            "--material-overrides",
+            "fixtures/materials.json",
+            "--presentation",
+        ]);
+        assert_eq!(1, args.models.len());
+        assert_eq!(
+            Some(PathBuf::from("fixtures/materials.json")),
+            args.material_overrides
+        );
+
+        for (items, expected) in [
+            (
+                vec!["--material-overrides", "materials.json"],
+                "--material-overrides requires --model-scene or --model",
+            ),
+            (
+                vec![
+                    "--model-scene",
+                    "scene.json",
+                    "--material-overrides",
+                    "materials.json",
+                    "--bake-scene",
+                    "baked.json",
+                ],
+                "--bake-scene bakes the source materials; drop --material-overrides",
+            ),
+            (
+                vec![
+                    "--screenshot",
+                    "shot.png",
+                    "--model",
+                    "ship=a.json",
+                    "--material-overrides",
+                    "materials.json",
+                ],
+                "--screenshot renders snapshot scenes; --material-overrides is not supported",
+            ),
+        ] {
+            match parse_args(&items) {
+                Err(CliError::Conflict(message)) => {
+                    assert_eq!(expected, message, "{items:?}");
+                }
+                other => panic!("{items:?}: expected conflict, got {other:?}"),
+            }
+        }
     }
 
     #[test]

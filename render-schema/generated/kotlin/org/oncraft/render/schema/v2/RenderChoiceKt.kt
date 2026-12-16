@@ -99,9 +99,36 @@ public object RenderChoiceKt {
     public fun hasEnabled(): kotlin.Boolean {
       return _builder.hasEnabled()
     }
+
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_text = 4;`
+     */
+    public var richText: org.oncraft.render.schema.v2.RenderRichText
+      @JvmName("getRichText")
+      get() = _builder.getRichText()
+      @JvmName("setRichText")
+      set(value) {
+        _builder.setRichText(value)
+      }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_text = 4;`
+     */
+    public fun clearRichText() {
+      _builder.clearRichText()
+    }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_text = 4;`
+     * @return Whether the richText field is set.
+     */
+    public fun hasRichText(): kotlin.Boolean {
+      return _builder.hasRichText()
+    }
   }
 }
 @kotlin.jvm.JvmSynthetic
 public inline fun org.oncraft.render.schema.v2.RenderChoice.copy(block: `org.oncraft.render.schema.v2`.RenderChoiceKt.Dsl.() -> kotlin.Unit): org.oncraft.render.schema.v2.RenderChoice =
   `org.oncraft.render.schema.v2`.RenderChoiceKt.Dsl._create(this.toBuilder()).apply { block() }._build()
+
+public val org.oncraft.render.schema.v2.RenderChoiceOrBuilder.richTextOrNull: org.oncraft.render.schema.v2.RenderRichText?
+  get() = if (hasRichText()) getRichText() else null
 

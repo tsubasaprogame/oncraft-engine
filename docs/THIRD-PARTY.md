@@ -8,7 +8,7 @@ license text shipped with each package; it records what we rely on and why.
 
 The project itself is Apache-2.0 (see `LICENSE`). The policy and the steps for
 adding a dependency are in [LICENSING.md](LICENSING.md). Asset provenance is
-tracked separately in [ASSET-LICENSES.md](ASSET-LICENSES.md).
+tracked separately from this engine-only export.
 
 ## How to regenerate
 
@@ -136,6 +136,23 @@ Build and audit tooling (not linked into the product):
 | cargo-deny | 0.22.3 (CI action v2.1.5) | MIT OR Apache-2.0 | Rust licenses, advisories, bans, sources |
 | proptest | 1.12.0 | MIT OR Apache-2.0 | OCPK property tests |
 
+### Bundled Java runtime (portable race-demo package only)
+
+The `:packaging:distZip` portable Windows archive bundles a minimal Java runtime
+image in `runtime/`, generated at build time with `jdeps` + `jlink` from the
+host JDK. It is **not** a Gradle dependency and is not part of the Apache-2.0
+OnCraft code.
+
+| Component | Version | License | Purpose | Notes |
+|---|---|---|---|---|
+| OpenJDK / Eclipse Temurin runtime image (`runtime/`) | Host JDK 17+ (exact version in `runtime/release`) | **GPL-2.0-only WITH Classpath-exception-2.0** | Runs the `:race-demo` JVM in the self-contained portable zip | Unmodified jlink image; only `java.base` plus the modules reported by `jdeps`; scoped exception, see below |
+
+License and notice texts ship inside the archive (`runtime/NOTICE`,
+`runtime/legal/<module>/LICENSE`, `ASSEMBLY_EXCEPTION`,
+`ADDITIONAL_LICENSE_INFO`, plus `licenses/OPENJDK-RUNTIME-NOTICE.txt`).
+Source is available from the Eclipse Temurin and OpenJDK projects for the
+version recorded in `runtime/release`.
+
 ## Documented exceptions
 
 1. **notify 9.0.0 — CC0-1.0.** Public-domain dedication. It is compatible with
@@ -166,6 +183,15 @@ Build and audit tooling (not linked into the product):
    GPL/LGPL/AGPL/SSPL code is intended to enter engine core.
 5. **JUnit 5 — EPL-2.0.** Test scope only; excluded from `checkLicense` because
    it scans `runtimeClasspath`.
+6. **OpenJDK runtime image — GPL-2.0-only WITH Classpath-exception-2.0.**
+   Scoped exclusively to the unmodified `runtime/` directory bundled in the
+   portable race-demo zip, generated from the host JDK at packaging time. It is
+   not linked into engine code and is not a Gradle dependency. The global
+   allow-list stays permissive: `config/allowed-licenses.json` only carries a
+   synthetic scoped entry (`org.oncraft.packaging:bundled-openjdk-runtime`).
+   The archive preserves the GPL/Classpath Exception notices and legal files;
+   source availability is documented in [LICENSING.md](LICENSING.md). Do not
+   extend this exception to any GPL/LGPL library.
 
 ## Known advisory status (2026-12-10)
 
@@ -191,9 +217,9 @@ crate keeps the whole input in memory and needs no ring buffer.
   lockfile; it is not covered by `cargo deny` or `checkLicense`. Run an npm
   license/audit tool before distributing the web HUD. The live HUD is an
   optional client and does not change the engine license.
-- **Earth model and B8 city background.** Upstream rights are undocumented; see
-  [ASSET-LICENSES.md](ASSET-LICENSES.md). They are not Apache-2.0 and must be
-  confirmed or replaced before external distribution.
+- **Earth model and B8 city background.** Upstream rights are undocumented;
+  these assets are not included in this public export and must be confirmed or
+  replaced before external distribution.
 - **LGPL audio decoders.** JLayer/jFLAC are isolated in the optional
   `:audio-codecs-lgpl` module and replaced by permissive native decoders in the
   default build. Keep them out of public exports; see

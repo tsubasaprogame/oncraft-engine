@@ -30,6 +30,14 @@ fn json_fixture_loads_with_hierarchy_and_texture() {
     assert_eq!(24, loaded.summary.vertices, "one shared cube mesh");
     assert_eq!(16, loaded.summary.texture_bytes);
     assert_eq!(1, loaded.scene.textures.len());
+    // Older cooked JSON without normal_scale/occlusion_strength loads with
+    // glTF defaults; base colour is uploaded as sRGB.
+    let material = &loaded.scene.materials[0];
+    assert_eq!(1.0, material.normal_scale);
+    assert_eq!(1.0, material.occlusion_strength);
+    assert!(!material.double_sided);
+    assert_eq!(Some(0), material.base_color_texture);
+    assert!(loaded.scene.textures[0].srgb);
     assert_eq!(24, loaded.scene.meshes[0].vertices.len());
     // The child is translated by +2.4 on X, so the conservative AABB grows to
     // the right while the root cube keeps [-1, 1] on X.
@@ -447,6 +455,95 @@ fn material_overrides_apply_in_the_headless_binary() {
     assert!(stderr.contains("root"), "available names missing: {stderr}");
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&missing_path);
+}
+
+#[test]
+fn material_overrides_target_named_models_in_the_headless_binary() {
+    let path = write_overrides(
+        "named-materials",
+        r#"{
+          "format": "oncraft.model-material-overrides",
+          "version": 1,
+          "materials": [
+            {"modelId": "hero", "name": "checker", "patch": {"roughness": 0.25}}
+          ],
+          "objects": [
+            {"modelId": "hero", "name": "offset-cube", "patch": {
+              "alphaMode": "blend",
+              "baseColor": [0.3, 0.6, 1.0, 0.35]
+            }}
+          ]
+        }"#,
+    );
+    let snapshot = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/model-instances-snapshot-v1.json");
+    let spec = format!("hero={}", fixture_dir().join("scene.json").display());
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--snapshot")
+        .arg(&snapshot)
+        .arg("--model")
+        .arg(&spec)
+        .arg("--material-overrides")
+        .arg(&path)
+        .arg("--presentation")
+        .output()
+        .expect("headless binary runs with named model overrides");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "exit={:?} stderr={stderr} stdout={stdout}",
+        output.status.code()
+    );
+    assert!(
+        stdout.contains("material-overrides: path=")
+            && stdout.contains("materials=1")
+            && stdout.contains("objects=1")
+            && stdout.contains("draw_materials=1"),
+        "override report missing: {stdout}"
+    );
+    assert!(stdout.contains("model-asset: id=hero"), "{stdout}");
+
+    let unknown = write_overrides(
+        "named-materials-unknown",
+        r#"{
+          "format": "oncraft.model-material-overrides",
+          "version": 1,
+          "materials": [
+            {"modelId": "ghost", "name": "checker", "patch": {"roughness": 0.25}}
+          ]
+        }"#,
+    );
+    let rejected = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--snapshot")
+        .arg(&snapshot)
+        .arg("--model")
+        .arg(&spec)
+        .arg("--material-overrides")
+        .arg(&unknown)
+        .output()
+        .expect("headless binary runs");
+    assert_eq!(Some(2), rejected.status.code());
+    let stderr = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        stderr.contains("modelId 'ghost' does not match any --model or attachment"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("hero"), "{stderr}");
+
+    let bare = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--material-overrides")
+        .arg(&path)
+        .output()
+        .expect("headless binary runs");
+    assert_eq!(Some(2), bare.status.code());
+    let stderr = String::from_utf8_lossy(&bare.stderr);
+    assert!(
+        stderr.contains("--material-overrides requires --model-scene or --model"),
+        "{stderr}"
+    );
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&unknown);
 }
 
 #[test]

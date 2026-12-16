@@ -86,6 +86,23 @@ JVM engine and desktop client
       scheduled for replacement before a permissive-only distribution; see
       docs/THIRD-PARTY.md and docs/LICENSING.md.
 
+Bundled OpenJDK runtime (portable race-demo package only)
+---------------------------------------------------------
+
+  The portable Windows race-demo zip bundles a jlink-generated runtime image
+  in runtime/ from the host OpenJDK/Eclipse Temurin JDK. It is a separate,
+  unmodified program licensed under the GNU General Public License, version 2,
+  with the Classpath Exception (SPDX: GPL-2.0-only WITH
+  Classpath-exception-2.0). It is NOT part of the Apache-2.0 OnCraft code and
+  is a scoped exception recorded in docs/LICENSING.md and
+  docs/THIRD-PARTY.md. License and notice texts travel with the image
+  (runtime/NOTICE, runtime/legal/<module>/...) and are summarized in
+  licenses/OPENJDK-RUNTIME-NOTICE.txt in the package.
+
+  Eclipse Temurin is a trademark of the Eclipse Foundation. Java and all
+  Java-based trademarks are trademarks of Oracle Corporation.
+  Source: https://github.com/adoptium/temurin-build and https://openjdk.org/
+
 Bundled assets
 --------------
 

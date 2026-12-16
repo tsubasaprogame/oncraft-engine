@@ -134,6 +134,35 @@ data class RenderModelInstance(
     val layer: String? = null,
 )
 
+/** Фаза заезда в необязательном гоночном HUD. */
+enum class RenderRacePhase { COUNTDOWN, RACING, FINISHED }
+
+/**
+ * Необязательный гоночный HUD (скорость, круг, позиция, чекпоинт, времена кругов).
+ *
+ * Аддитивное поле schema v1: `raceHud` не сериализуется при `null`, поэтому
+ * космические и старые гоночные снапшоты остаются байт-в-байт прежними.
+ * Времена заданы в тиках симуляции 60 Гц; `null` — круг ещё не завершён.
+ */
+data class RenderRaceHud(
+    /** Скорость игрока в метрах в секунду. */
+    val speed: Double = 0.0,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextCheckpointId: String? = null,
+    val lapsCompleted: Int = 0,
+    val lapCount: Int = 1,
+    val phase: RenderRacePhase = RenderRacePhase.COUNTDOWN,
+    val countdownRemainingTicks: Long = 0,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val lastLapTicks: Long? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val bestLapTicks: Long? = null,
+    val playerFinished: Boolean = false,
+    /** Позиция игрока в классификации, с единицы. */
+    val position: Int = 1,
+    val totalCars: Int = 1,
+)
+
 /** Примитив для GPU-скиннинга: двухкостный `BAR` или двухкостный `CAPSULE`. */
 enum class RenderSkinnedMeshKind { BAR, CAPSULE }
 
@@ -159,6 +188,16 @@ data class RenderSkinnedEntity(
 
 /** Режим камеры для не space-сцен. */
 enum class RenderCameraMode { ORBIT, CHASE, FIRST_PERSON }
+
+/** Проекция кадра: перспектива по умолчанию или ортографическая (2D/изометрия). */
+enum class RenderCameraProjection { PERSPECTIVE, ORTHOGRAPHIC }
+
+/** Jackson value filter: omits the default `PERSPECTIVE` projection from JSON. */
+internal class DefaultProjectionFilter {
+    override fun equals(other: Any?): Boolean = other == RenderCameraProjection.PERSPECTIVE
+
+    override fun hashCode(): Int = 0
+}
 
 /**
  * Необязательная камера кадра.
@@ -197,6 +236,21 @@ data class RenderCamera(
     /** First-person eye offset above the target entity origin, in metres. */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val eyeHeight: Double? = null,
+    /**
+     * Projection model for the frame; additive schema-v1 field. Default
+     * `PERSPECTIVE` is omitted from JSON so legacy payloads stay byte-identical.
+     */
+    @get:JsonInclude(
+        value = JsonInclude.Include.CUSTOM,
+        valueFilter = DefaultProjectionFilter::class,
+    )
+    val projection: RenderCameraProjection = RenderCameraProjection.PERSPECTIVE,
+    /**
+     * Vertical half-extent of the orthographic frustum in world metres;
+     * additive schema-v1 field, omitted when unset.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val orthoHalfHeight: Float? = null,
 )
 
 data class RenderModuleState(
@@ -374,6 +428,27 @@ data class RenderMarketOffer(
     val sellableInstanceIds: List<String> = emptyList(),
 )
 
+/**
+ * Один сегмент rich-text с семантическим токеном.
+ *
+ * `token` — строковый контракт (`default`, `credits`, `reputation`,
+ * `reputation_negative`, `stat`, `flag`, `item`, `name`, `day`, `unknown`).
+ * Клиент сам сопоставляет токен с палитрой; неизвестный токен деградирует
+ * до обычного текста. Поля аддитивные: старые payload их не содержат.
+ */
+data class RenderTextSegment(
+    val text: String,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val token: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val bold: Boolean = false,
+)
+
+/** Готовый rich-text: сегменты в порядке отрисовки. */
+data class RenderRichText(
+    val segments: List<RenderTextSegment> = emptyList(),
+)
+
 data class RenderDialogue(
     val sessionId: String,
     val dialogueId: String,
@@ -384,9 +459,21 @@ data class RenderDialogue(
     val imageId: String? = null,
     val choices: List<RenderChoice> = emptyList(),
     val terminal: Boolean = false,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richTitle: RenderRichText? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richSpeaker: RenderRichText? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richBody: RenderRichText? = null,
 )
 
-data class RenderChoice(val id: String, val text: String, val enabled: Boolean = true)
+data class RenderChoice(
+    val id: String,
+    val text: String,
+    val enabled: Boolean = true,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richText: RenderRichText? = null,
+)
 
 enum class RenderActivityStatus { AVAILABLE, ACTIVE, READY_TO_TURN_IN }
 
@@ -404,6 +491,12 @@ data class RenderActivitySummary(
     val imageId: String? = null,
     val choices: List<RenderChoice> = emptyList(),
     val reward: RenderReward = RenderReward(),
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richTitle: RenderRichText? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richBody: RenderRichText? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val richObjective: RenderRichText? = null,
 )
 
 data class RenderReward(
@@ -481,6 +574,14 @@ data class RenderSnapshot(
      */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val modelInstances: List<RenderModelInstance> = emptyList(),
+    /**
+     * Необязательный гоночный HUD. Аддитивное поле schema v1: `null` — HUD
+     * не выводится (космический режим или старый снапшот). Binary schema v2
+     * пока не знает об этом поле и теряет его при перекодировании; JSON Lines
+     * schema v1 — полный канал.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val raceHud: RenderRaceHud? = null,
 ) : RenderServerMessage
 
 data class RenderCommand(

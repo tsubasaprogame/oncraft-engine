@@ -883,12 +883,28 @@ fn import_materials(
             .metallic_roughness_texture()
             .map(|info| texture_ref(info.texture().index(), info.tex_coord(), texture_count))
             .transpose()?;
-        let normal_texture = material
-            .normal_texture()
+        let normal_info = material.normal_texture();
+        let normal_scale = normal_info.as_ref().map(|info| info.scale());
+        if let Some(scale) = normal_scale {
+            ensure_finite(
+                "material normal scale",
+                &format!("material {position}"),
+                scale,
+            )?;
+        }
+        let normal_texture = normal_info
             .map(|info| texture_ref(info.texture().index(), info.tex_coord(), texture_count))
             .transpose()?;
-        let occlusion_texture = material
-            .occlusion_texture()
+        let occlusion_info = material.occlusion_texture();
+        let occlusion_strength = occlusion_info.as_ref().map(|info| info.strength());
+        if let Some(strength) = occlusion_strength {
+            ensure_finite(
+                "material occlusion strength",
+                &format!("material {position}"),
+                strength,
+            )?;
+        }
+        let occlusion_texture = occlusion_info
             .map(|info| texture_ref(info.texture().index(), info.tex_coord(), texture_count))
             .transpose()?;
         let emissive_texture = material
@@ -909,7 +925,10 @@ fn import_materials(
             base_color_texture,
             metallic_roughness_texture,
             normal_texture,
+            normal_scale: normal_scale.and_then(|scale| (scale != 1.0).then_some(scale)),
             occlusion_texture,
+            occlusion_strength: occlusion_strength
+                .and_then(|strength| (strength != 1.0).then_some(strength)),
             emissive_texture,
         });
     }

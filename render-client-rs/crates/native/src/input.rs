@@ -198,7 +198,12 @@ impl FpsKeyState {
             Key::Control => self.ctrl = pressed,
             Key::F => self.reload = pressed,
             Key::R => {
-                self.reset = pressed;
+                // Latch the one-shot reset on press, matching the input-map
+                // resolver: a release before the next send must not cancel a
+                // command that has not been acknowledged yet.
+                if pressed {
+                    self.reset = true;
+                }
                 return true;
             }
             _ => return false,
@@ -213,6 +218,25 @@ impl FpsKeyState {
         }
         self.fire = fire;
         true
+    }
+
+    /// Forget every held key/button on focus loss. The latched reset edge is
+    /// kept until it is consumed after a successful send.
+    pub fn clear_held(&mut self) {
+        self.w = false;
+        self.s = false;
+        self.a = false;
+        self.d = false;
+        self.space = false;
+        self.shift = false;
+        self.ctrl = false;
+        self.fire = false;
+        self.reload = false;
+    }
+
+    /// Whether a reset press is still waiting to be sent.
+    pub fn reset_pending(&self) -> bool {
+        self.reset
     }
 
     pub fn take_reset(&mut self) -> bool {
@@ -962,7 +986,8 @@ pub fn nearest_landable(state: &SnapshotState) -> Option<String> {
 mod tests {
     use super::*;
     use oncraft_client_core::{
-        ActivityView, ChoiceView, DialogueView, MarketView, OfferView, PresentationModel, Screen,
+        ActivityView, ChoiceView, DialogueView, MarketView, OfferView, PresentationModel,
+        RichTextView, Screen,
     };
     use oncraft_protocol::{
         decode_server_line, RenderCombat, RenderLocationKind, RenderServerMessage,
@@ -1343,14 +1368,19 @@ mod tests {
                     id: "one".to_string(),
                     text: "Первый".to_string(),
                     enabled: true,
+                    rich_text: RichTextView::plain("Первый"),
                 },
                 ChoiceView {
                     id: "two".to_string(),
                     text: "Второй".to_string(),
                     enabled: false,
+                    rich_text: RichTextView::plain("Второй"),
                 },
             ],
             terminal: false,
+            rich_title: RichTextView::plain("Диспетчер"),
+            rich_speaker: RichTextView::plain("Диспетчер"),
+            rich_body: RichTextView::plain("Привет"),
         });
         let mut input = InputState::default();
 
@@ -1414,6 +1444,9 @@ mod tests {
                     progress: 0,
                     choices: Vec::new(),
                     reward_credits: 0,
+                    rich_title: RichTextView::plain("A"),
+                    rich_body: RichTextView::default(),
+                    rich_objective: None,
                 },
                 ActivityView {
                     id: "turn-in".to_string(),
@@ -1428,6 +1461,9 @@ mod tests {
                     progress: 0,
                     choices: Vec::new(),
                     reward_credits: 0,
+                    rich_title: RichTextView::plain("B"),
+                    rich_body: RichTextView::default(),
+                    rich_objective: None,
                 },
             ],
             market: Some(MarketView::default()),
@@ -1645,6 +1681,42 @@ mod tests {
         assert_eq!(-5.0, input.look_pitch_delta);
         assert!(keys.take_reset());
         assert!(!keys.take_reset());
+    }
+
+    #[test]
+    fn fps_reset_latches_until_consumed_and_focus_loss_clears_held_input() {
+        let mut keys = FpsKeyState::default();
+        assert!(keys.set_key(Key::R, true));
+        assert!(keys.reset_pending());
+        assert!(keys.set_key(Key::R, false));
+        assert!(
+            keys.reset_pending(),
+            "key release must not cancel a pending reset"
+        );
+        assert!(keys.take_reset());
+        assert!(!keys.reset_pending());
+
+        keys.set_key(Key::W, true);
+        keys.set_key(Key::D, true);
+        keys.set_key(Key::Space, true);
+        keys.set_key(Key::Shift, true);
+        keys.set_key(Key::Control, true);
+        keys.set_key(Key::F, true);
+        keys.set_fire(true);
+        keys.set_key(Key::R, true);
+        keys.clear_held();
+        let input = keys.input(0.0, 0.0);
+        assert_eq!(0.0, input.move_x);
+        assert_eq!(0.0, input.move_z);
+        assert!(!input.jump);
+        assert!(!input.sprint);
+        assert!(!input.crouch);
+        assert!(!input.fire);
+        assert!(!input.reload);
+        assert!(
+            keys.reset_pending(),
+            "focus loss keeps an unsent reset edge"
+        );
     }
 
     #[test]

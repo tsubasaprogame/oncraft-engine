@@ -168,4 +168,49 @@ public interface RenderActivitySummaryOrBuilder extends
    * <code>.oncraft.render.v2.RenderReward reward = 13;</code>
    */
   org.oncraft.render.schema.v2.RenderRewardOrBuilder getRewardOrBuilder();
+
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_title = 14;</code>
+   * @return Whether the richTitle field is set.
+   */
+  boolean hasRichTitle();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_title = 14;</code>
+   * @return The richTitle.
+   */
+  org.oncraft.render.schema.v2.RenderRichText getRichTitle();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_title = 14;</code>
+   */
+  org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichTitleOrBuilder();
+
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_body = 15;</code>
+   * @return Whether the richBody field is set.
+   */
+  boolean hasRichBody();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_body = 15;</code>
+   * @return The richBody.
+   */
+  org.oncraft.render.schema.v2.RenderRichText getRichBody();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_body = 15;</code>
+   */
+  org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichBodyOrBuilder();
+
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_objective = 16;</code>
+   * @return Whether the richObjective field is set.
+   */
+  boolean hasRichObjective();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_objective = 16;</code>
+   * @return The richObjective.
+   */
+  org.oncraft.render.schema.v2.RenderRichText getRichObjective();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_objective = 16;</code>
+   */
+  org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichObjectiveOrBuilder();
 }

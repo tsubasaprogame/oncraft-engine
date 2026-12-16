@@ -20,6 +20,7 @@ pub mod debug_ui;
 pub mod gamepad;
 pub mod input;
 pub mod input_map;
+pub mod input_router;
 pub mod material_overrides;
 pub mod model_animation;
 pub mod model_scene;
@@ -50,6 +51,7 @@ pub use material_overrides::{
 };
 pub use model_animation::{
     AnimationClip, AnimationInstance, AnimationLoadError, AnimationPlayback, ModelAnimation,
+    CLIP_FADE_SECONDS,
 };
 pub use model_scene::{
     animated_instances_frame, attachment_frame, load_bone_attachments, load_model_scene,
@@ -64,10 +66,11 @@ pub use render_loop::{
     pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities, visual_ships,
 };
 pub use ui::{
-    build_overlay as build_ui_overlay, UiAction, UiAnchor, UiData, UiDocument, UiDocumentError,
-    UiFrameOptions, UiScreen, UiScreenSnapshot, UiStyle, UiWidget, UiWidgetSnapshot, UiWindow,
-    UiWindowSnapshot, FORMAT as UI_FORMAT, SELECTION_SCREEN as UI_SELECTION_SCREEN,
-    VERSION as UI_VERSION,
+    build_overlay as build_ui_overlay, build_overlay_with_state as build_ui_overlay_with_state,
+    UiAction, UiAnchor, UiClickResult, UiData, UiDocument, UiDocumentError, UiFrameOptions,
+    UiInteractionState, UiOverlay, UiScreen, UiScreenSnapshot, UiStyle, UiWidget, UiWidgetSnapshot,
+    UiWindow, UiWindowSnapshot, FORMAT as UI_FORMAT, SELECTION_SCREEN as UI_SELECTION_SCREEN,
+    SUPPORTED_VERSIONS as UI_SUPPORTED_VERSIONS, VERSION as UI_VERSION,
 };
 pub use ui_control::{
     resolve_action as resolve_ui_action, ActionExpectation, ActionSource, ClientState,

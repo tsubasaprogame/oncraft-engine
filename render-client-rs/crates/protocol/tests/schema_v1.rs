@@ -120,6 +120,57 @@ fn generic_entities_and_camera_are_additive_schema_one_fields() {
 }
 
 #[test]
+fn camera_projection_is_additive_and_ortho_round_trips() {
+    let legacy = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":32,"tick":7,
+        "systemId":"race","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "camera":{"mode":"CHASE","targetId":"car"}
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(legacy).unwrap() else {
+        panic!("fixture must decode as SNAPSHOT");
+    };
+    let camera = snapshot.camera.as_ref().expect("camera");
+    assert_eq!(
+        camera.projection,
+        oncraft_protocol::RenderCameraProjection::Perspective
+    );
+    assert_eq!(camera.ortho_half_height, None);
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(
+        !encoded.contains("projection"),
+        "default projection leaked into {encoded}"
+    );
+    assert!(
+        !encoded.contains("orthoHalfHeight"),
+        "missing half-height leaked into {encoded}"
+    );
+
+    let ortho = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":33,"tick":7,
+        "systemId":"race","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "camera":{"mode":"CHASE","targetId":"car","projection":"ORTHOGRAPHIC",
+                  "orthoHalfHeight":12.5}
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(ortho).unwrap() else {
+        panic!("fixture must decode as SNAPSHOT");
+    };
+    let camera = snapshot.camera.as_ref().expect("camera");
+    assert_eq!(
+        camera.projection,
+        oncraft_protocol::RenderCameraProjection::Orthographic
+    );
+    assert_eq!(camera.ortho_half_height, Some(12.5));
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(
+        encoded.contains(r#""projection":"ORTHOGRAPHIC""#),
+        "{encoded}"
+    );
+    assert!(encoded.contains(r#""orthoHalfHeight":12.5"#), "{encoded}");
+    let decoded = decode_server_line(&encoded).unwrap();
+    assert_eq!(decoded, RenderServerMessage::Snapshot(snapshot));
+}
+
+#[test]
 fn command_fixture_round_trips() {
     let line = fixture("command-v1.json");
     let command = decode_command_line(&line).unwrap();
@@ -438,6 +489,156 @@ fn model_instances_round_trip_and_stay_additive() {
     );
     assert_eq!(1.0, instance.scale.x);
     assert!(instance.tint.is_none());
+}
+
+#[test]
+fn race_hud_round_trips_and_stays_additive() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":5,"tick":120,
+        "systemId":"race-demo","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "raceHud":{
+            "speed":23.5,"nextCheckpointId":"cp-2","lapsCompleted":1,"lapCount":3,
+            "phase":"RACING","countdownRemainingTicks":0,"lastLapTicks":5400,
+            "bestLapTicks":5100,"playerFinished":false,"position":2,"totalCars":3
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("race-hud snapshot must decode as SNAPSHOT");
+    };
+    let hud = snapshot.race_hud.as_ref().expect("race hud");
+    assert_eq!(23.5, hud.speed);
+    assert_eq!(Some("cp-2"), hud.next_checkpoint_id.as_deref());
+    assert_eq!(1, hud.laps_completed);
+    assert_eq!(3, hud.lap_count);
+    assert_eq!(oncraft_protocol::RenderRacePhase::Racing, hud.phase);
+    assert_eq!(0, hud.countdown_remaining_ticks);
+    assert_eq!(Some(5400), hud.last_lap_ticks);
+    assert_eq!(Some(5100), hud.best_lap_ticks);
+    assert!(!hud.player_finished);
+    assert_eq!(2, hud.position);
+    assert_eq!(3, hud.total_cars);
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""raceHud""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded race-hud snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Absent channel decodes as None and stays omitted on encode.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.race_hud.is_none());
+    assert!(!serde_json::to_string(&plain).unwrap().contains("raceHud"));
+
+    // Minimal payload relies on defaults and ignores unknown future fields.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"race-demo","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "raceHud":{"speed":1.5,"futureField":42}
+    }"#;
+    let RenderServerMessage::Snapshot(minimal) = decode_server_line(minimal).unwrap() else {
+        panic!("minimal race-hud snapshot must decode");
+    };
+    let hud = minimal.race_hud.as_ref().expect("race hud");
+    assert_eq!(1.5, hud.speed);
+    assert_eq!(oncraft_protocol::RenderRacePhase::Countdown, hud.phase);
+    assert_eq!(0, hud.lap_count);
+    assert!(hud.next_checkpoint_id.is_none());
+    assert!(hud.last_lap_ticks.is_none());
+    assert!(hud.best_lap_ticks.is_none());
+}
+
+#[test]
+fn rich_text_round_trips_and_stays_additive() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "interaction":{
+            "credits":125,
+            "dialogue":{
+                "sessionId":"s","dialogueId":"d","npcId":"n",
+                "title":"Title","speaker":"Speaker","body":"Body",
+                "choices":[{
+                    "id":"c1","text":"Pay 100 credits",
+                    "richText":{"segments":[
+                        {"text":"Pay "},
+                        {"text":"100 credits","token":"credits","bold":true},
+                        {"text":" now","token":"future_token"}
+                    ]}
+                }],
+                "richBody":{"segments":[{"text":"Body"},{"text":" +2","token":"reputation"}]}
+            },
+            "activities":[{
+                "activityId":"a1","title":"T","status":"ACTIVE",
+                "richObjective":{"segments":[{"text":"Bring 2"},{"text":" ore","token":"item"}]}
+            }]
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("rich-text snapshot must decode");
+    };
+    let interaction = snapshot.interaction.as_ref().unwrap();
+    let dialogue = interaction.dialogue.as_ref().unwrap();
+    assert_eq!("Body", dialogue.body);
+    let rich_body = dialogue.rich_body.as_ref().unwrap();
+    assert_eq!("Body", rich_body.segments[0].text);
+    assert!(rich_body.segments[0].token.is_none());
+    assert!(!rich_body.segments[0].bold);
+    assert_eq!(Some("reputation"), rich_body.segments[1].token.as_deref());
+    let choice = &dialogue.choices[0];
+    let rich_choice = choice.rich_text.as_ref().unwrap();
+    assert_eq!(3, rich_choice.segments.len());
+    assert_eq!(Some("credits"), rich_choice.segments[1].token.as_deref());
+    assert!(rich_choice.segments[1].bold);
+    // Unknown semantic tokens stay on the wire; clients degrade them.
+    assert_eq!(
+        Some("future_token"),
+        rich_choice.segments[2].token.as_deref()
+    );
+    let activity = &interaction.activities[0];
+    assert!(activity.rich_title.is_none());
+    assert!(activity.rich_body.is_none());
+    assert_eq!(
+        Some("item"),
+        activity.rich_objective.as_ref().unwrap().segments[1]
+            .token
+            .as_deref()
+    );
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""richText""#), "{encoded}");
+    assert!(encoded.contains(r#""richBody""#), "{encoded}");
+    assert!(encoded.contains(r#""richObjective""#), "{encoded}");
+    assert!(!encoded.contains(r#""token":null"#), "{encoded}");
+    assert!(!encoded.contains(r#""bold":false"#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded rich snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Old payloads without rich fields stay free of rich keys when re-encoded.
+    let old = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "interaction":{
+            "credits":0,
+            "dialogue":{
+                "sessionId":"s","dialogueId":"d","npcId":"n",
+                "title":"Title","speaker":"Speaker","body":"Body",
+                "choices":[{"id":"c1","text":"Plain"}]
+            },
+            "activities":[{"activityId":"a1","title":"T","status":"AVAILABLE"}]
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(old) = decode_server_line(old).unwrap() else {
+        panic!("plain interaction must decode");
+    };
+    let old_json = serde_json::to_string(&old).unwrap();
+    assert!(!old_json.contains("rich"), "{old_json}");
 }
 
 #[test]

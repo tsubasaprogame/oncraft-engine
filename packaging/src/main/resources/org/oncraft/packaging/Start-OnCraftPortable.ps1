@@ -8,7 +8,8 @@ param(
     [ValidateSet('', 'auto', 'warp')]
     [string]$Adapter = '',
     [switch]$NoAudio,
-    [switch]$NoVsync
+    [switch]$NoVsync,
+    [switch]$ResolveJavaOnly
 )
 
 Set-StrictMode -Version Latest
@@ -139,6 +140,23 @@ function Find-Jdk {
     return ($candidates | Sort-Object -Property Major -Descending | Select-Object -First 1).Home
 }
 
+function Resolve-JavaExecutable {
+    # Prefer the runtime bundled next to the package; only fall back to a system JDK
+    # when runtime\bin\java.exe is absent.
+    $bundled = Join-Path $root 'runtime\bin\java.exe'
+    if (Test-Path $bundled -PathType Leaf) {
+        Write-Host "Using bundled runtime: $(Join-Path $root 'runtime')"
+        return $bundled
+    }
+
+    $jdk = Find-Jdk
+    if ($null -eq $jdk) {
+        throw 'Bundled Java runtime is missing (runtime\bin\java.exe) and Java 17+ was not found. Set JAVA_HOME, add java.exe to PATH, or install a JDK under C:\Program Files\Eclipse Adoptium, C:\Program Files\Java, C:\Program Files\Microsoft or %LOCALAPPDATA%\Java.'
+    }
+    Write-Host "Using JDK: $jdk"
+    return (Join-Path $jdk 'bin\java.exe')
+}
+
 function Show-LogTail {
     param([string]$Path, [int]$Lines = 20)
 
@@ -199,6 +217,18 @@ function Wait-DemoReady {
     throw "race-demo did not open port $Port within 60 seconds."
 }
 
+if ($ResolveJavaOnly) {
+    try {
+        $resolvedJava = Resolve-JavaExecutable
+        Write-Host "Java executable: $resolvedJava"
+        exit 0
+    }
+    catch {
+        Write-Host "OnCraft portable launch failed: $($_.Exception.Message)"
+        exit 1
+    }
+}
+
 try {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $logDir = Join-Path $root ".run\logs\$stamp-$PID"
@@ -216,12 +246,7 @@ try {
         exit 2
     }
 
-    $jdk = Find-Jdk
-    if ($null -eq $jdk) {
-        throw 'Java 17+ was not found. Set JAVA_HOME, add java.exe to PATH, or install a JDK under C:\Program Files\Eclipse Adoptium, C:\Program Files\Java, C:\Program Files\Microsoft or %LOCALAPPDATA%\Java.'
-    }
-    $javaExe = Join-Path $jdk 'bin\java.exe'
-    Write-Host "Using JDK: $jdk"
+    $javaExe = Resolve-JavaExecutable
 
     $jvmArgumentLine = '-Doncraft.render.port=' + $Port + ' -Doncraft.race.preset="' + $Preset + '" -cp "' + $appLib + '" ' + $mainClass
     $demo = Start-Process `

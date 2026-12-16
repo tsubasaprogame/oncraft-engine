@@ -33,6 +33,20 @@ pub const MAX_CAMERA_DISTANCE: f32 = 250.0;
 pub const CAMERA_FOV_Y: f32 = std::f32::consts::FRAC_PI_3;
 pub const CAMERA_NEAR: f32 = 0.1;
 pub const CAMERA_FAR: f32 = 2000.0;
+/// Vertical half-extent in world units used for orthographic frames when the
+/// caller/snapshot omits `orthoHalfHeight`.
+pub const DEFAULT_ORTHO_HALF_HEIGHT: f32 = 10.0;
+
+/// Projection model used to build a [`CameraFrame`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProjectionKind {
+    /// Perspective projection with a vertical field of view.
+    #[default]
+    Perspective,
+    /// Orthographic projection with a fixed vertical half-extent in world
+    /// units, retaining the DirectX/WebGPU `[0, 1]` depth range.
+    Orthographic,
+}
 
 /// Точка карты в мировые координаты (y — вверх).
 pub fn world_from_map(x: f32, y: f32) -> Vec3 {
@@ -263,6 +277,12 @@ pub struct CameraFrame {
     /// Floating origin this frame was built against. `(0, 0, 0)` is the
     /// additive default and keeps `eye`/`render_point` semantics unchanged.
     pub render_origin: RenderOrigin,
+    /// Projection model used to build `view_proj`.
+    pub projection: ProjectionKind,
+    /// Vertical half-extent of an orthographic frustum in world/render units.
+    /// Always `None` for [`ProjectionKind::Perspective`] and `Some(half)` with
+    /// `half > 0` for [`ProjectionKind::Orthographic`].
+    pub ortho_half_height: Option<f32>,
 }
 
 /// Validation failures for [`CameraFrame`].
@@ -286,6 +306,14 @@ pub enum CameraFrameError {
     InvalidViewSize { width: f32, height: f32 },
     /// `render_origin` contains `NaN` or infinity.
     NonFiniteRenderOrigin,
+    /// `up` is zero, non-finite or parallel to the view direction.
+    InvalidUp,
+    /// Orthographic half-height is non-positive or non-finite.
+    InvalidOrthoHalfHeight(f32),
+    /// An orthographic frame omitted the required half-height.
+    MissingOrthoHalfHeight,
+    /// A perspective frame carried an orthographic half-height.
+    UnexpectedOrthoHalfHeight(f32),
 }
 
 impl fmt::Display for CameraFrameError {
@@ -309,6 +337,22 @@ impl fmt::Display for CameraFrameError {
             }
             Self::NonFiniteRenderOrigin => {
                 write!(f, "camera frame render origin is not finite")
+            }
+            Self::InvalidUp => write!(f, "camera frame up vector is invalid"),
+            Self::InvalidOrthoHalfHeight(value) => {
+                write!(
+                    f,
+                    "camera frame orthographic half-height is invalid: {value}"
+                )
+            }
+            Self::MissingOrthoHalfHeight => {
+                write!(f, "orthographic camera frame requires ortho_half_height")
+            }
+            Self::UnexpectedOrthoHalfHeight(value) => {
+                write!(
+                    f,
+                    "perspective camera frame must not carry an orthographic half-height: {value}"
+                )
             }
         }
     }
@@ -347,6 +391,8 @@ impl CameraFrame {
             view_height,
             kind,
             render_origin: RenderOrigin::ZERO,
+            projection: ProjectionKind::Perspective,
+            ortho_half_height: None,
         };
         frame.validate()?;
         Ok(frame)
@@ -367,9 +413,44 @@ impl CameraFrame {
         view_width: f32,
         view_height: f32,
     ) -> Result<Self, CameraFrameError> {
+        Self::from_look_at_with_projection(
+            eye,
+            target,
+            ProjectionKind::Perspective,
+            None,
+            fov_y_radians,
+            near,
+            far,
+            view_width,
+            view_height,
+        )
+    }
+
+    /// Build a camera-relative frame with an explicit projection model.
+    ///
+    /// [`ProjectionKind::Perspective`] uses `fov_y_radians` and requires
+    /// `ortho_half_height == None`. [`ProjectionKind::Orthographic`] uses
+    /// `ortho_half_height` as the vertical half-extent in world/render units
+    /// (horizontal half-extent is `ortho_half_height * aspect`) and still keeps
+    /// the WebGPU/DirectX `[0, 1]` depth convention. `fov_y_radians` remains a
+    /// validated lens field for LOD/diagnostics; it does not affect the
+    /// orthographic matrix.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_look_at_with_projection(
+        eye: Vec3,
+        target: Vec3,
+        projection: ProjectionKind,
+        ortho_half_height: Option<f32>,
+        fov_y_radians: f32,
+        near: f32,
+        far: f32,
+        view_width: f32,
+        view_height: f32,
+    ) -> Result<Self, CameraFrameError> {
         let forward = normalized_forward(target - eye)?;
         let aspect = aspect_from_size(view_width, view_height)?;
         validate_lens(fov_y_radians, near, far, aspect, view_width, view_height)?;
+        validate_projection(projection, ortho_half_height)?;
         // A straight-up/straight-down look would make Y-up degenerate.
         let up = if forward.dot(Vec3::Y).abs() > 0.999_9 {
             Vec3::Z
@@ -377,9 +458,23 @@ impl CameraFrame {
             Vec3::Y
         };
         let view = look_at_mat4(Vec3::ZERO, forward, up);
-        let projection = directx::perspective(fov_y_radians, aspect, near, far);
-        Self::new(
-            projection * view,
+        let projection_matrix = match projection {
+            ProjectionKind::Perspective => directx::perspective(fov_y_radians, aspect, near, far),
+            ProjectionKind::Orthographic => {
+                let half_height = ortho_half_height.expect("orthographic half-height validated");
+                let half_width = half_height * aspect;
+                directx::orthographic(
+                    -half_width,
+                    half_width,
+                    -half_height,
+                    half_height,
+                    near,
+                    far,
+                )
+            }
+        };
+        let frame = Self {
+            view_proj: projection_matrix * view,
             eye,
             forward,
             fov_y_radians,
@@ -388,8 +483,42 @@ impl CameraFrame {
             aspect,
             view_width,
             view_height,
-            CameraFrameKind::Custom,
+            kind: CameraFrameKind::Custom,
+            render_origin: RenderOrigin::ZERO,
+            projection,
+            ortho_half_height,
+        };
+        frame.validate()?;
+        Ok(frame)
+    }
+
+    /// Convenience constructor for an orthographic frame looking at `target`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_look_at_orthographic(
+        eye: Vec3,
+        target: Vec3,
+        ortho_half_height: f32,
+        near: f32,
+        far: f32,
+        view_width: f32,
+        view_height: f32,
+    ) -> Result<Self, CameraFrameError> {
+        Self::from_look_at_with_projection(
+            eye,
+            target,
+            ProjectionKind::Orthographic,
+            Some(ortho_half_height),
+            CAMERA_FOV_Y,
+            near,
+            far,
+            view_width,
+            view_height,
         )
+    }
+
+    /// Whether this frame uses an orthographic projection.
+    pub fn is_orthographic(&self) -> bool {
+        self.projection == ProjectionKind::Orthographic
     }
 
     /// Validate all fields. Construction calls this; callers that assemble a
@@ -419,7 +548,8 @@ impl CameraFrame {
             self.aspect,
             self.view_width,
             self.view_height,
-        )
+        )?;
+        validate_projection(self.projection, self.ortho_half_height)
     }
 
     /// Eye position in the camera-relative render space. Always the origin;
@@ -497,6 +627,26 @@ fn aspect_from_size(width: f32, height: f32) -> Result<f32, CameraFrameError> {
         return Err(CameraFrameError::InvalidViewSize { width, height });
     }
     Ok((width / height).max(0.1))
+}
+
+fn validate_projection(
+    projection: ProjectionKind,
+    ortho_half_height: Option<f32>,
+) -> Result<(), CameraFrameError> {
+    match (projection, ortho_half_height) {
+        (ProjectionKind::Perspective, None) => Ok(()),
+        (ProjectionKind::Perspective, Some(value)) => {
+            Err(CameraFrameError::UnexpectedOrthoHalfHeight(value))
+        }
+        (ProjectionKind::Orthographic, None) => Err(CameraFrameError::MissingOrthoHalfHeight),
+        (ProjectionKind::Orthographic, Some(value)) => {
+            if !value.is_finite() || value <= 0.0 {
+                Err(CameraFrameError::InvalidOrthoHalfHeight(value))
+            } else {
+                Ok(())
+            }
+        }
+    }
 }
 
 fn validate_lens(
@@ -654,6 +804,10 @@ pub struct ChaseCameraSpec {
     pub fov_y_radians: f32,
     pub view_width: f32,
     pub view_height: f32,
+    /// Perspective (default) or orthographic projection for the frame.
+    pub projection: ProjectionKind,
+    /// Vertical half-extent for [`ProjectionKind::Orthographic`].
+    pub ortho_half_height: Option<f32>,
 }
 
 impl ChaseCameraSpec {
@@ -667,7 +821,20 @@ impl ChaseCameraSpec {
             fov_y_radians: CAMERA_FOV_Y,
             view_width: 1920.0,
             view_height: 1080.0,
+            projection: ProjectionKind::Perspective,
+            ortho_half_height: None,
         }
+    }
+
+    /// Select the projection model used by [`chase_camera_frame`].
+    pub fn with_projection(
+        mut self,
+        projection: ProjectionKind,
+        ortho_half_height: Option<f32>,
+    ) -> Self {
+        self.projection = projection;
+        self.ortho_half_height = ortho_half_height;
+        self
     }
 
     /// Заполнить необязательные поля камеры, не подменяя отсутствующие
@@ -724,9 +891,11 @@ pub fn chase_camera_frame(
     let eye_world = spec.eye_world(target);
     let eye = origin.relative_f32(eye_world);
     let target_relative = origin.relative_f32(target);
-    CameraFrame::from_look_at(
+    CameraFrame::from_look_at_with_projection(
         eye,
         target_relative,
+        spec.projection,
+        spec.ortho_half_height,
         spec.fov_y_radians,
         CAMERA_NEAR,
         CAMERA_FAR,
@@ -755,6 +924,125 @@ pub fn orbit_camera_frame(
         view_width,
         view_height,
     )
+}
+
+/// 2D map camera with independent pan and zoom in map coordinates.
+///
+/// Screen X grows right like map X, while screen Y grows down and map Y grows
+/// up. Zoom is stored directly as pixels per map unit, so it is deliberately
+/// **not** tied to the perspective orbit clamp (`MIN_CAMERA_DISTANCE` /
+/// `MAX_CAMERA_DISTANCE` / `MIN_ZOOM` / `MAX_ZOOM`): a strategy map can zoom
+/// out to whole systems or in to individual tiles without a dead zone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Map2dCamera {
+    /// Map-space X at the centre of the viewport.
+    pub center_x: f32,
+    /// Map-space Y at the centre of the viewport.
+    pub center_y: f32,
+    /// Screen pixels per map unit.
+    pub pixels_per_unit: f32,
+    /// Viewport width in pixels.
+    pub view_width: f32,
+    /// Viewport height in pixels.
+    pub view_height: f32,
+}
+
+impl Default for Map2dCamera {
+    fn default() -> Self {
+        Self {
+            center_x: 0.0,
+            center_y: 0.0,
+            pixels_per_unit: 1.0,
+            view_width: 1920.0,
+            view_height: 1080.0,
+        }
+    }
+}
+
+impl Map2dCamera {
+    /// Whether the camera state can produce screen/map conversions.
+    pub fn is_valid(&self) -> bool {
+        self.center_x.is_finite()
+            && self.center_y.is_finite()
+            && self.pixels_per_unit.is_finite()
+            && self.pixels_per_unit > 0.0
+            && self.view_width.is_finite()
+            && self.view_width > 0.0
+            && self.view_height.is_finite()
+            && self.view_height > 0.0
+    }
+
+    /// Convert a map point into screen pixels (`x` right, `y` down).
+    pub fn map_to_screen(&self, map_x: f32, map_y: f32) -> Option<(f32, f32)> {
+        if !self.is_valid() || !map_x.is_finite() || !map_y.is_finite() {
+            return None;
+        }
+        let sx = (map_x - self.center_x) * self.pixels_per_unit + self.view_width * 0.5;
+        let sy = self.view_height * 0.5 - (map_y - self.center_y) * self.pixels_per_unit;
+        Some((sx, sy))
+    }
+
+    /// Convert screen pixels (`x` right, `y` down) into map coordinates.
+    pub fn screen_to_map(&self, screen_x: f32, screen_y: f32) -> Option<(f32, f32)> {
+        if !self.is_valid() || !screen_x.is_finite() || !screen_y.is_finite() {
+            return None;
+        }
+        let map_x = self.center_x + (screen_x - self.view_width * 0.5) / self.pixels_per_unit;
+        let map_y = self.center_y + (self.view_height * 0.5 - screen_y) / self.pixels_per_unit;
+        Some((map_x, map_y))
+    }
+
+    /// Pan by a screen-space drag delta, keeping the grabbed map point under
+    /// the cursor (content follows the drag).
+    pub fn pan_by_screen(&mut self, dx: f32, dy: f32) {
+        if !self.is_valid() || !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        self.center_x -= dx / self.pixels_per_unit;
+        self.center_y += dy / self.pixels_per_unit;
+    }
+
+    /// Pan by a map-space delta (positive X right, positive Y up).
+    pub fn pan_by_map(&mut self, dx: f32, dy: f32) {
+        if !self.is_valid() || !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        self.center_x += dx;
+        self.center_y += dy;
+    }
+
+    /// Zoom by `factor` (multiplicative; `1.0` is unchanged) while keeping the
+    /// map point under `(screen_x, screen_y)` fixed on screen.
+    ///
+    /// No perspective zoom clamp is applied. Non-finite or non-positive
+    /// factors/results are ignored.
+    pub fn zoom_at(&mut self, screen_x: f32, screen_y: f32, factor: f32) -> bool {
+        if !factor.is_finite() || factor <= 0.0 || !screen_x.is_finite() || !screen_y.is_finite() {
+            return false;
+        }
+        let Some((anchor_x, anchor_y)) = self.screen_to_map(screen_x, screen_y) else {
+            return false;
+        };
+        let new_scale = self.pixels_per_unit * factor;
+        if !new_scale.is_finite() || new_scale <= 0.0 {
+            return false;
+        }
+        self.pixels_per_unit = new_scale;
+        self.center_x = anchor_x - (screen_x - self.view_width * 0.5) / new_scale;
+        self.center_y = anchor_y - (self.view_height * 0.5 - screen_y) / new_scale;
+        true
+    }
+
+    /// Update the viewport size, ignoring zero/non-finite values like
+    /// [`OrbitCamera::resize`].
+    pub fn resize(&mut self, width: f32, height: f32) {
+        if width.is_finite() && width > 0.0 {
+            self.view_width = width;
+        }
+        if height.is_finite() && height > 0.0 {
+            self.view_height = height;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1113,5 +1401,270 @@ mod tests {
         let mut bad_fov = valid;
         bad_fov.fov_y_radians = 0.0;
         assert_eq!(Err(CameraFrameError::InvalidFov(0.0)), bad_fov.validate());
+    }
+
+    #[test]
+    fn orthographic_frame_uses_half_height_aspect_and_dx_depth() {
+        let frame = CameraFrame::from_look_at_orthographic(
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, -1.0),
+            10.0,
+            0.5,
+            100.0,
+            800.0,
+            600.0,
+        )
+        .expect("ortho frame");
+
+        assert_eq!(ProjectionKind::Orthographic, frame.projection);
+        assert_eq!(Some(10.0), frame.ortho_half_height);
+        assert!(frame.is_orthographic());
+        assert!(frame.validate().is_ok());
+
+        // Orthographic clip w stays 1 and vertical extent is half_height.
+        let top = frame.view_proj * Vec3::new(0.0, 10.0, -5.0).extend(1.0);
+        assert!((top.w - 1.0).abs() < 1e-6, "ortho clip w {}", top.w);
+        let top_ndc = top.truncate() / top.w;
+        assert!(top_ndc.x.abs() < 1e-6);
+        assert!((top_ndc.y - 1.0).abs() < 1e-5, "top y {}", top_ndc.y);
+
+        let aspect = 800.0 / 600.0;
+        let right = frame.view_proj * Vec3::new(10.0 * aspect, 0.0, -5.0).extend(1.0);
+        let right_ndc = right.truncate() / right.w;
+        assert!((right_ndc.x - 1.0).abs() < 1e-5, "right x {}", right_ndc.x);
+
+        // Depth is linear in [0, 1]: 0 at near, 1 at far.
+        let near = frame.view_proj * Vec3::new(0.0, 0.0, -0.5).extend(1.0);
+        let far = frame.view_proj * Vec3::new(0.0, 0.0, -100.0).extend(1.0);
+        let mid = frame.view_proj * Vec3::new(0.0, 0.0, -10.0).extend(1.0);
+        assert!(near.z.abs() < 1e-6, "near depth {}", near.z);
+        assert!((far.z - 1.0).abs() < 1e-6, "far depth {}", far.z);
+        let expected_mid = (10.0 - 0.5) / (100.0 - 0.5);
+        assert!(
+            (mid.z - expected_mid).abs() < 1e-5,
+            "linear depth {} != {}",
+            mid.z,
+            expected_mid
+        );
+    }
+
+    #[test]
+    fn projection_validation_rejects_mismatched_fields() {
+        let perspective = sample_frame();
+        assert_eq!(ProjectionKind::Perspective, perspective.projection);
+        assert_eq!(None, perspective.ortho_half_height);
+
+        let mut unexpected = perspective;
+        unexpected.ortho_half_height = Some(4.0);
+        assert_eq!(
+            Err(CameraFrameError::UnexpectedOrthoHalfHeight(4.0)),
+            unexpected.validate()
+        );
+
+        let ortho = CameraFrame::from_look_at_orthographic(
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, -1.0),
+            5.0,
+            CAMERA_NEAR,
+            CAMERA_FAR,
+            800.0,
+            600.0,
+        )
+        .expect("ortho frame");
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            let mut frame = ortho;
+            frame.ortho_half_height = Some(bad);
+            match frame.validate() {
+                Err(CameraFrameError::InvalidOrthoHalfHeight(value)) => {
+                    assert_eq!(bad.to_bits(), value.to_bits());
+                }
+                other => panic!("expected InvalidOrthoHalfHeight({bad}), got {other:?}"),
+            }
+        }
+        let mut missing = ortho;
+        missing.ortho_half_height = None;
+        assert_eq!(
+            Err(CameraFrameError::MissingOrthoHalfHeight),
+            missing.validate()
+        );
+        assert_eq!(
+            Err(CameraFrameError::MissingOrthoHalfHeight),
+            CameraFrame::from_look_at_with_projection(
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.0, -1.0),
+                ProjectionKind::Orthographic,
+                None,
+                CAMERA_FOV_Y,
+                CAMERA_NEAR,
+                CAMERA_FAR,
+                800.0,
+                600.0,
+            )
+        );
+    }
+
+    #[test]
+    fn ortho_chase_frame_carries_projection_fields() {
+        let origin = RenderOrigin::ZERO;
+        let target = WorldPosition::new(10.0, 1.0, -4.0).unwrap();
+        let spec = ChaseCameraSpec::new(0.0).with_projection(
+            ProjectionKind::Orthographic,
+            Some(DEFAULT_ORTHO_HALF_HEIGHT),
+        );
+        let frame = chase_camera_frame(origin, target, &spec).expect("ortho chase frame");
+        assert!(frame.is_orthographic());
+        assert_eq!(Some(DEFAULT_ORTHO_HALF_HEIGHT), frame.ortho_half_height);
+        assert!(frame.validate().is_ok());
+        // Orthographic clip w must stay 1 for any point in front.
+        let clip = frame.view_proj * (-frame.forward * 5.0).extend(1.0);
+        assert!((clip.w - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn ortho_ground_from_screen_round_trips_via_inverse_view_projection() {
+        // Top-down map camera in world metres over the map origin.
+        let frame = CameraFrame::from_look_at_orthographic(
+            Vec3::new(0.0, 100.0, 0.0),
+            Vec3::ZERO,
+            12.0,
+            CAMERA_NEAR,
+            CAMERA_FAR,
+            800.0,
+            600.0,
+        )
+        .expect("ortho map frame");
+        let inverse = frame.view_proj.inverse();
+        for point in [(50.0, -25.0), (-120.0, 80.0), (0.0, 0.0)] {
+            let world = world_from_map(point.0, point.1);
+            let relative = frame.render_point(world);
+            let clip = frame.view_proj * relative.extend(1.0);
+            assert!((clip.w - 1.0).abs() < 1e-4, "ortho w {}", clip.w);
+            let ndc = clip.truncate() / clip.w;
+            let sx = (ndc.x * 0.5 + 0.5) * 800.0;
+            let sy = (1.0 - (ndc.y * 0.5 + 0.5)) * 600.0;
+            let ndc_x = sx / 800.0 * 2.0 - 1.0;
+            let ndc_y = 1.0 - sy / 600.0 * 2.0;
+            let near = inverse * Vec4::new(ndc_x, ndc_y, 0.0, 1.0);
+            let far = inverse * Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+            assert!((near.w - 1.0).abs() < 1e-4);
+            assert!((far.w - 1.0).abs() < 1e-4);
+            let near = near.truncate() / near.w;
+            let far = far.truncate() / far.w;
+            let direction = far - near;
+            assert!(direction.y.abs() > 1e-3);
+            // `view_proj` is camera-relative: the world ground plane y=0 is
+            // at relative y = -eye.y.
+            let distance = (-frame.eye.y - near.y) / direction.y;
+            assert!(distance >= 0.0);
+            let hit = frame.eye + near + direction * distance;
+            let map = map_from_world(hit);
+            assert!(
+                (map.0 - point.0).abs() < 1e-2 && (map.1 - point.1).abs() < 1e-2,
+                "{point:?} != {map:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn map2d_camera_round_trips_map_and_screen_coordinates() {
+        let camera = Map2dCamera {
+            center_x: 40.0,
+            center_y: -10.0,
+            pixels_per_unit: 2.5,
+            ..Map2dCamera::default()
+        };
+        for point in [(0.0, 0.0), (40.0, -10.0), (-75.0, 130.0)] {
+            let screen = camera.map_to_screen(point.0, point.1).unwrap();
+            let back = camera.screen_to_map(screen.0, screen.1).unwrap();
+            assert!((back.0 - point.0).abs() < 1e-4, "{point:?} -> {back:?}");
+            assert!((back.1 - point.1).abs() < 1e-4, "{point:?} -> {back:?}");
+        }
+        // Screen centre is the camera centre; screen Y is inverted vs map Y.
+        let centre = camera.screen_to_map(960.0, 540.0).unwrap();
+        assert!((centre.0 - 40.0).abs() < 1e-4);
+        assert!((centre.1 + 10.0).abs() < 1e-4);
+        let left = camera.screen_to_map(960.0, 540.0).unwrap();
+        let up = camera.screen_to_map(960.0, 440.0).unwrap();
+        assert!(up.1 > left.1, "pixel above centre must have larger map Y");
+    }
+
+    #[test]
+    fn map2d_pan_keeps_grabbed_map_point_under_the_cursor() {
+        let mut camera = Map2dCamera {
+            center_x: 12.0,
+            center_y: 7.0,
+            pixels_per_unit: 3.0,
+            ..Map2dCamera::default()
+        };
+        let grabbed = camera.screen_to_map(400.0, 250.0).unwrap();
+        camera.pan_by_screen(120.0, -45.0);
+        let now = camera.map_to_screen(grabbed.0, grabbed.1).unwrap();
+        assert!((now.0 - 520.0).abs() < 1e-3, "x {}", now.0);
+        assert!((now.1 - 205.0).abs() < 1e-3, "y {}", now.1);
+
+        let before = camera.screen_to_map(500.0, 300.0).unwrap();
+        camera.pan_by_map(5.0, -2.0);
+        let after = camera.screen_to_map(500.0, 300.0).unwrap();
+        assert!((after.0 - before.0 - 5.0).abs() < 1e-4);
+        assert!((after.1 - before.1 + 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn map2d_zoom_is_anchor_stable_and_independent_of_perspective_clamp() {
+        let mut camera = Map2dCamera {
+            center_x: -20.0,
+            center_y: 35.0,
+            ..Map2dCamera::default()
+        };
+        let cursor = (310.0, 740.0);
+        let anchor = camera.screen_to_map(cursor.0, cursor.1).unwrap();
+
+        // Far beyond the perspective MIN_ZOOM / MAX_ZOOM range.
+        assert!(camera.zoom_at(cursor.0, cursor.1, 0.01));
+        assert!((camera.pixels_per_unit - 0.01).abs() < 1e-7);
+        assert!(camera.pixels_per_unit < MIN_ZOOM);
+        let after_out = camera.screen_to_map(cursor.0, cursor.1).unwrap();
+        assert!((after_out.0 - anchor.0).abs() < 1e-3);
+        assert!((after_out.1 - anchor.1).abs() < 1e-3);
+
+        assert!(camera.zoom_at(cursor.0, cursor.1, 100.0));
+        assert!((camera.pixels_per_unit - 1.0).abs() < 1e-5);
+        assert!(camera.zoom_at(cursor.0, cursor.1, 250.0));
+        assert!((camera.pixels_per_unit - 250.0).abs() < 1e-3);
+        assert!(camera.pixels_per_unit > MAX_ZOOM);
+        let after_in = camera.screen_to_map(cursor.0, cursor.1).unwrap();
+        assert!((after_in.0 - anchor.0).abs() < 1e-3);
+        assert!((after_in.1 - anchor.1).abs() < 1e-3);
+
+        let scale = camera.pixels_per_unit;
+        assert!(!camera.zoom_at(cursor.0, cursor.1, 0.0));
+        assert!(!camera.zoom_at(cursor.0, cursor.1, -2.0));
+        assert!(!camera.zoom_at(cursor.0, cursor.1, f32::NAN));
+        assert_eq!(scale, camera.pixels_per_unit);
+        assert!(!camera.zoom_at(cursor.0, cursor.1, f32::INFINITY));
+        assert_eq!(scale, camera.pixels_per_unit);
+    }
+
+    #[test]
+    fn map2d_rejects_invalid_sizes_and_ignores_bad_resize() {
+        let mut camera = Map2dCamera::default();
+        assert!(Map2dCamera {
+            pixels_per_unit: 0.0,
+            ..camera
+        }
+        .map_to_screen(0.0, 0.0)
+        .is_none());
+        assert!(Map2dCamera {
+            view_width: f32::NAN,
+            ..camera
+        }
+        .screen_to_map(0.0, 0.0)
+        .is_none());
+        camera.resize(0.0, -5.0);
+        assert_eq!(1920.0, camera.view_width);
+        assert_eq!(1080.0, camera.view_height);
+        camera.resize(1280.0, 720.0);
+        assert_eq!(1280.0, camera.view_width);
+        assert_eq!(720.0, camera.view_height);
     }
 }

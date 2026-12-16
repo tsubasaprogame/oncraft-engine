@@ -52,4 +52,19 @@ public interface RenderChoiceOrBuilder extends
    * @return The enabled.
    */
   boolean getEnabled();
+
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+   * @return Whether the richText field is set.
+   */
+  boolean hasRichText();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+   * @return The richText.
+   */
+  org.oncraft.render.schema.v2.RenderRichText getRichText();
+  /**
+   * <code>.oncraft.render.v2.RenderRichText rich_text = 4;</code>
+   */
+  org.oncraft.render.schema.v2.RenderRichTextOrBuilder getRichTextOrBuilder();
 }

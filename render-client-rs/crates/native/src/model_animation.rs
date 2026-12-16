@@ -13,23 +13,26 @@
 //! * Linear blend skinning with up to four influences and 128 joints per skin,
 //!   matching the renderer's limits.
 //! * Bind-pose rendering when a scene has a skin but no clips.
-//! * Material factors (base colour, metallic, roughness, emissive, alpha-test
-//!   cutoff). Imported base-colour textures are used by the static model path;
-//!   the skinned path currently stays on factors only.
+//! * Full glTF PBR materials: base-colour, metallic-roughness, normal,
+//!   occlusion and emissive textures, normal/occlusion strengths,
+//!   `alphaMode=blend` and `doubleSided`, matching the static model path.
 //!
 //! Everything here is clock-free: callers pass the clip time. The same clip,
 //! time and scene produce bit-identical palettes on every run.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
+use oncraft_client_core::animation::{AnimationPlayer, AnimationSample, ClipInfo};
 use oncraft_render_import::schema::{
     AlphaMode, AnimationOutput, AnimationPath, ImportedAnimationSampler, ImportedMaterial,
     ImportedScene, Interpolation,
 };
 use oncraft_wgpu_renderer::{
-    DirectionalLight, Material, SkinnedDraw, SkinnedFrame, SkinnedMesh, SkinnedMeshHandle,
-    SkinnedVertex, MAX_SKIN_JOINTS,
+    DirectionalLight, Material, ModelAlphaMode, ModelMaterial, ModelScene, ModelTexture,
+    SkinnedDraw, SkinnedFrame, SkinnedMesh, SkinnedMeshHandle, SkinnedPbrMaterial, SkinnedVertex,
+    MAX_SKIN_JOINTS,
 };
 
 /// Runtime animation data extracted from an imported scene.
@@ -42,6 +45,10 @@ pub struct ModelAnimation {
     clips: Vec<AnimationClip>,
     /// Parent-before-child evaluation order, independent of source indices.
     order: Vec<usize>,
+    /// Shared scene textures referenced by draw materials. Rebuilt only when
+    /// the scene's texture list changes so repeated material syncs reuse the
+    /// same `Arc` pointers and the renderer's GPU texture cache.
+    texture_cache: Vec<Arc<ModelTexture>>,
 }
 
 /// One public clip description for CLI/HUD diagnostics.
@@ -53,26 +60,20 @@ pub struct AnimationClip {
     channels: Vec<AnimationChannel>,
 }
 
-/// Playback state owned by the native window.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AnimationPlayback {
-    pub clip: Option<usize>,
-    pub time: f32,
-    pub speed: f32,
-    pub paused: bool,
-    pub looping: bool,
-}
+/// Crossfade duration used when a key or UI action switches the clip.
+pub const CLIP_FADE_SECONDS: f32 = 0.18;
 
-impl Default for AnimationPlayback {
-    fn default() -> Self {
-        Self {
-            clip: None,
-            time: 0.0,
-            speed: 1.0,
-            paused: false,
-            looping: true,
-        }
-    }
+/// Playback state owned by the native window.
+///
+/// The clip clock and the crossfade live in [`oncraft_client_core::animation`];
+/// this type adds the native-specific pause/speed/looping switches and turns the
+/// resulting sample into a [`SkinnedFrame`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnimationPlayback {
+    pub paused: bool,
+    pub speed: f32,
+    pub looping: bool,
+    player: AnimationPlayer,
 }
 
 impl AnimationPlayback {
@@ -80,83 +81,89 @@ impl AnimationPlayback {
     /// `bind-pose` starts on the bind pose. A selector may be a clip name or a
     /// 0-based index.
     pub fn new(animation: &ModelAnimation, clip_name: Option<&str>) -> Result<Self, String> {
-        let clip = match clip_name {
-            Some("none") | Some("bind-pose") => None,
-            Some(name) => Some(
-                animation
+        let clips: Vec<ClipInfo> = animation
+            .clips()
+            .iter()
+            .map(|clip| ClipInfo::new(clip.name.clone(), clip.duration))
+            .collect();
+        let player = match clip_name {
+            Some("none") | Some("bind-pose") => AnimationPlayer::bind_pose(clips),
+            Some(name) => {
+                let index = animation
                     .resolve_clip(name)
-                    .ok_or_else(|| format!("animation clip '{name}' is not present"))?,
-            ),
-            None if animation.clips.is_empty() => None,
-            None => Some(0),
+                    .ok_or_else(|| format!("animation clip '{name}' is not present"))?;
+                let mut player = AnimationPlayer::bind_pose(clips);
+                player
+                    .play_index(index)
+                    .map_err(|error| format!("animation clip '{name}': {error}"))?;
+                player
+            }
+            None if animation.clips.is_empty() => AnimationPlayer::bind_pose(clips),
+            None => AnimationPlayer::new(clips),
         };
         Ok(Self {
-            clip,
-            ..Self::default()
+            paused: false,
+            speed: 1.0,
+            looping: true,
+            player,
         })
     }
 
+    /// Active clip index; `None` renders the bind pose.
+    pub fn clip(&self) -> Option<usize> {
+        self.player.current_index()
+    }
+
+    pub fn time(&self) -> f32 {
+        self.player.time()
+    }
+
+    pub fn is_fading(&self) -> bool {
+        self.player.is_fading()
+    }
+
+    /// Clip times and crossfade weights for the current instant.
+    pub fn sample(&self) -> AnimationSample {
+        self.player.sample()
+    }
+
     /// Advance by `dt` seconds. A non-looping clip clamps at its end.
-    pub fn advance(&mut self, dt: f32, animation: &ModelAnimation) {
-        if self.paused {
+    pub fn advance(&mut self, dt: f32) {
+        if self.paused
+            || !dt.is_finite()
+            || dt <= 0.0
+            || !self.speed.is_finite()
+            || self.speed <= 0.0
+        {
             return;
         }
-        let Some(index) = self.clip else {
-            return;
-        };
-        let Some(clip) = animation.clips.get(index) else {
-            return;
-        };
-        if !dt.is_finite() || dt <= 0.0 || !self.speed.is_finite() || self.speed <= 0.0 {
-            return;
-        }
-        self.time += dt * self.speed;
-        if !self.time.is_finite() {
-            self.time = 0.0;
-        }
-        if clip.duration > 0.0 {
-            if self.looping {
-                self.time = self.time.rem_euclid(clip.duration);
-            } else {
-                self.time = self.time.clamp(0.0, clip.duration);
-            }
-        }
+        self.player.advance(dt * self.speed);
     }
 
-    /// Cycle to the next clip and restart at time zero.
-    pub fn next_clip(&mut self, animation: &ModelAnimation) {
-        if animation.clips.is_empty() {
-            return;
-        }
-        let next = match self.clip {
-            Some(index) => (index + 1) % animation.clips.len(),
-            None => 0,
-        };
-        self.clip = Some(next);
-        self.time = 0.0;
+    /// Cycle to the next clip with a short crossfade.
+    pub fn next_clip(&mut self) {
+        let _ = self.player.cycle(CLIP_FADE_SECONDS);
     }
 
-    /// Cycle to the previous clip and restart at time zero.
-    pub fn previous_clip(&mut self, animation: &ModelAnimation) {
-        if animation.clips.is_empty() {
-            return;
-        }
-        let previous = match self.clip {
-            Some(0) | None => animation.clips.len() - 1,
-            Some(index) => index - 1,
-        };
-        self.clip = Some(previous);
-        self.time = 0.0;
+    /// Cycle to the previous clip with a short crossfade.
+    pub fn previous_clip(&mut self) {
+        let _ = self.player.cycle_back(CLIP_FADE_SECONDS);
+    }
+
+    /// Restart the current clip at time zero and resume playback.
+    pub fn restart(&mut self) {
+        self.player.restart();
+        self.paused = false;
     }
 
     pub fn toggle_pause(&mut self) {
         self.paused = !self.paused;
     }
 
-    /// Toggle looping. With looping off, advancing clamps at the clip end;
-    /// with looping on, the time wraps back to the start.
+    /// Toggle looping for every clip of the model.
     pub fn toggle_loop(&mut self) {
         self.looping = !self.looping;
+        self.player.set_looping(self.looping);
     }
 
     /// Cycle the playback speed through 0.5×, 1× and 2×.
@@ -168,6 +175,25 @@ impl AnimationPlayback {
         } else {
             0.5
         };
+    }
+
+    /// Skinning frame for one instance, with crossfade applied.
+    pub fn frame_with_model(&self, animation: &ModelAnimation, model: Mat4) -> SkinnedFrame {
+        self.frame_for_instances(animation, &[AnimationInstance::new(model)])
+    }
+
+    /// Skinning frame for every instance of the model, with crossfade applied.
+    pub fn frame_for_instances(
+        &self,
+        animation: &ModelAnimation,
+        instances: &[AnimationInstance],
+    ) -> SkinnedFrame {
+        animation.frame_for_instances_blended(self.sample(), self.looping, instances)
+    }
+
+    /// Blended node world matrices for the current instant (attachments).
+    pub fn world_matrices(&self, animation: &ModelAnimation) -> Vec<Mat4> {
+        animation.world_pose_blended(&self.sample(), self.looping)
     }
 }
 
@@ -233,6 +259,7 @@ struct AnimationDraw {
     mesh: usize,
     skin: usize,
     material: Material,
+    pbr: SkinnedPbrMaterial,
     id: String,
 }
 
@@ -420,19 +447,24 @@ impl ModelAnimation {
                         slot
                     }
                 };
-                let material = match primitive.material {
-                    Some(index) => scene
-                        .materials
-                        .iter()
-                        .find(|material| material.index == index)
-                        .map(material_from_imported)
-                        .ok_or_else(|| {
-                            AnimationLoadError::Invalid(format!(
-                                "mesh {mesh_index} primitive {} references missing material {index}",
-                                primitive.index
-                            ))
-                        })?,
-                    None => Material::default(),
+                let (material, pbr) = match primitive.material {
+                    Some(index) => {
+                        let imported = scene
+                            .materials
+                            .iter()
+                            .find(|material| material.index == index)
+                            .ok_or_else(|| {
+                                AnimationLoadError::Invalid(format!(
+                                    "mesh {mesh_index} primitive {} references missing material {index}",
+                                    primitive.index
+                                ))
+                            })?;
+                        (
+                            material_from_imported(imported),
+                            pbr_from_imported(imported),
+                        )
+                    }
+                    None => (Material::default(), SkinnedPbrMaterial::default()),
                 };
                 let node_name = node
                     .name
@@ -442,6 +474,7 @@ impl ModelAnimation {
                     mesh: mesh_slot,
                     skin: skin_slot,
                     material,
+                    pbr,
                     id: format!("{node_name}-{}", primitive.index),
                 });
             }
@@ -523,7 +556,55 @@ impl ModelAnimation {
             draws,
             clips,
             order,
+            texture_cache: Vec::new(),
         }))
+    }
+
+    /// Refresh every skinned draw's material from the runtime scene.
+    ///
+    /// `skinned_draws[i]` is the index of the `scene.draws` entry owned by
+    /// `self.draws[i]`; the loader keeps them 1:1 in node/primitive order.
+    /// Called once after scene conversion and again after material overrides
+    /// change material entries or remap a draw. Scene texture `Arc`s are
+    /// cached here so repeated syncs reuse the same pointers.
+    pub(crate) fn sync_materials(
+        &mut self,
+        scene: &ModelScene,
+        skinned_draws: &[usize],
+    ) -> Result<(), AnimationLoadError> {
+        if skinned_draws.len() != self.draws.len() {
+            return Err(AnimationLoadError::Invalid(format!(
+                "scene has {} skinned draws but the animation owns {}",
+                skinned_draws.len(),
+                self.draws.len()
+            )));
+        }
+        let textures_changed = self.texture_cache.len() != scene.textures.len()
+            || self
+                .texture_cache
+                .iter()
+                .zip(&scene.textures)
+                .any(|(cached, texture)| cached.as_ref() != texture);
+        if textures_changed {
+            self.texture_cache = scene.textures.iter().cloned().map(Arc::new).collect();
+        }
+        for (draw, draw_index) in self.draws.iter_mut().zip(skinned_draws) {
+            let scene_draw = scene.draws.get(*draw_index).ok_or_else(|| {
+                AnimationLoadError::Invalid(format!(
+                    "skinned draw index {draw_index} is outside {} scene draws",
+                    scene.draws.len()
+                ))
+            })?;
+            let material = scene.materials.get(scene_draw.material).ok_or_else(|| {
+                AnimationLoadError::Invalid(format!(
+                    "draw {draw_index} references missing material {}",
+                    scene_draw.material
+                ))
+            })?;
+            draw.material = material_from_scene(material);
+            draw.pbr = pbr_from_scene(material, &self.texture_cache);
+        }
+        Ok(())
     }
 
     pub fn clips(&self) -> &[AnimationClip] {
@@ -611,6 +692,22 @@ impl ModelAnimation {
         instances: &[AnimationInstance],
     ) -> SkinnedFrame {
         let world = self.world_pose(clip, time, looping);
+        self.frame_from_world(&world, instances)
+    }
+
+    /// Skinning frame for one clip sample, blending two clips during a
+    /// crossfade.
+    pub fn frame_for_instances_blended(
+        &self,
+        sample: AnimationSample,
+        looping: bool,
+        instances: &[AnimationInstance],
+    ) -> SkinnedFrame {
+        self.frame_from_world(&self.world_pose_blended(&sample, looping), instances)
+    }
+
+    /// Shared draw builder for an already evaluated node world pose.
+    fn frame_from_world(&self, world: &[Mat4], instances: &[AnimationInstance]) -> SkinnedFrame {
         let palettes: Vec<Vec<Mat4>> = self
             .skins
             .iter()
@@ -637,13 +734,16 @@ impl ModelAnimation {
                     draw.material.emissive[1].max(0.0) + instance.emissive[1].max(0.0),
                     draw.material.emissive[2].max(0.0) + instance.emissive[2].max(0.0),
                 ];
-                draws.push(SkinnedDraw::new(
-                    format!("{}#{instance_index}", draw.id),
-                    SkinnedMeshHandle::new(draw.mesh as u32),
-                    instance.model,
-                    material,
-                    palettes[draw.skin].clone(),
-                ));
+                draws.push(
+                    SkinnedDraw::new(
+                        format!("{}#{instance_index}", draw.id),
+                        SkinnedMeshHandle::new(draw.mesh as u32),
+                        instance.model,
+                        material,
+                        palettes[draw.skin].clone(),
+                    )
+                    .with_pbr(Some(draw.pbr.clone())),
+                );
             }
         }
         SkinnedFrame::with_content(DirectionalLight::default(), self.meshes.clone(), draws)
@@ -713,6 +813,33 @@ impl ModelAnimation {
     }
 
     fn world_pose(&self, clip: Option<usize>, time: f32, looping: bool) -> Vec<Mat4> {
+        self.compose_world(&self.local_pose(clip, time, looping))
+    }
+
+    /// World pose for a playback sample, blending two clips when a crossfade is
+    /// active. Channels are blended in local space (lerp translation/scale,
+    /// slerp rotation) before the hierarchy is composed, so joint matrices are
+    /// never interpolated linearly.
+    pub fn world_pose_blended(&self, sample: &AnimationSample, looping: bool) -> Vec<Mat4> {
+        let mut local = self.local_pose(sample.clip, sample.time, looping);
+        let weight = sample.next_weight.clamp(0.0, 1.0);
+        if let Some(next) = sample.next_clip {
+            if weight > 0.0 {
+                let target = self.local_pose(Some(next), sample.next_time, looping);
+                for (slot, node) in local.iter_mut().enumerate() {
+                    let (translation, rotation, scale) = target[slot];
+                    node.0 = node.0.lerp(translation, weight);
+                    node.1 = node.1.slerp(rotation, weight);
+                    node.2 = node.2.lerp(scale, weight);
+                }
+            }
+        }
+        self.compose_world(&local)
+    }
+
+    /// Local node pose with clip channels applied; the hierarchy is not
+    /// composed yet.
+    fn local_pose(&self, clip: Option<usize>, time: f32, looping: bool) -> Vec<(Vec3, Quat, Vec3)> {
         // Keep translation/rotation/scale separate while channels are applied.
         // Decomposing a matrix after every rotation channel would lose scale
         // signs and make the result dependent on channel order.
@@ -742,6 +869,11 @@ impl ModelAnimation {
                 }
             }
         }
+        local
+    }
+
+    /// Compose parent-before-child world matrices from a local pose.
+    fn compose_world(&self, local: &[(Vec3, Quat, Vec3)]) -> Vec<Mat4> {
         let mut world = vec![Mat4::IDENTITY; self.nodes.len()];
         for slot in &self.order {
             let (translation, rotation, scale) = local[*slot];
@@ -802,6 +934,50 @@ fn evaluation_order(nodes: &[AnimationNode]) -> Result<Vec<usize>, AnimationLoad
         visit(slot, nodes, &mut state, &mut order)?;
     }
     Ok(order)
+}
+
+fn pbr_from_imported(material: &ImportedMaterial) -> SkinnedPbrMaterial {
+    SkinnedPbrMaterial {
+        normal_scale: material.normal_scale.unwrap_or(1.0),
+        occlusion_strength: material.occlusion_strength.unwrap_or(1.0).clamp(0.0, 1.0),
+        alpha_mode: alpha_mode_from_imported(material.alpha_mode),
+        double_sided: material.double_sided,
+        ..SkinnedPbrMaterial::default()
+    }
+}
+
+fn alpha_mode_from_imported(mode: AlphaMode) -> ModelAlphaMode {
+    match mode {
+        AlphaMode::Opaque => ModelAlphaMode::Opaque,
+        AlphaMode::Mask => ModelAlphaMode::Mask,
+        AlphaMode::Blend => ModelAlphaMode::Blend,
+    }
+}
+
+fn material_from_scene(material: &ModelMaterial) -> Material {
+    let mut result = Material::new(
+        material.base_color,
+        material.metallic,
+        material.roughness,
+        material.emissive,
+    );
+    result.alpha_cutoff = material.alpha_cutoff;
+    result
+}
+
+fn pbr_from_scene(material: &ModelMaterial, textures: &[Arc<ModelTexture>]) -> SkinnedPbrMaterial {
+    let texture = |slot: Option<usize>| slot.and_then(|index| textures.get(index)).cloned();
+    SkinnedPbrMaterial {
+        base_color_texture: texture(material.base_color_texture),
+        metallic_roughness_texture: texture(material.metallic_roughness_texture),
+        normal_texture: texture(material.normal_texture),
+        occlusion_texture: texture(material.occlusion_texture),
+        emissive_texture: texture(material.emissive_texture),
+        normal_scale: material.normal_scale,
+        occlusion_strength: material.occlusion_strength,
+        alpha_mode: material.alpha_mode,
+        double_sided: material.double_sided,
+    }
 }
 
 fn material_from_imported(material: &ImportedMaterial) -> Material {
@@ -1316,16 +1492,19 @@ mod tests {
             .expect("scene converts")
             .expect("scene has a skin");
         let mut playback = AnimationPlayback::new(&animation, Some("wave")).expect("clip exists");
-        playback.advance(1.5, &animation);
-        assert!((playback.time - 0.5).abs() < 1e-6);
-        playback.looping = false;
-        playback.advance(2.0, &animation);
-        assert!((playback.time - 1.0).abs() < 1e-6);
-        playback.next_clip(&animation);
-        assert_eq!(Some(0), playback.clip);
+        playback.advance(1.5);
+        assert!((playback.time() - 0.5).abs() < 1e-6);
+        playback.toggle_loop();
+        playback.advance(2.0);
+        assert!((playback.time() - 1.0).abs() < 1e-6);
+        playback.next_clip();
+        assert_eq!(Some(0), playback.clip());
         playback.toggle_pause();
-        playback.advance(1.0, &animation);
-        assert!((playback.time - 0.0).abs() < 1e-6);
+        playback.advance(1.0);
+        assert!(
+            (playback.time() - 1.0).abs() < 1e-6,
+            "paused playback keeps time"
+        );
     }
 
     #[test]
@@ -1337,12 +1516,15 @@ mod tests {
         assert!(playback.looping, "looping defaults on");
         playback.toggle_loop();
         assert!(!playback.looping);
-        playback.advance(1.5, &animation);
-        assert!((playback.time - 1.0).abs() < 1e-6, "clamps without looping");
+        playback.advance(1.5);
+        assert!(
+            (playback.time() - 1.0).abs() < 1e-6,
+            "clamps without looping"
+        );
         playback.toggle_loop();
         assert!(playback.looping);
-        playback.advance(1.5, &animation);
-        assert!((playback.time - 0.5).abs() < 1e-6, "wraps with looping");
+        playback.advance(1.5);
+        assert!((playback.time() - 0.5).abs() < 1e-6, "wraps with looping");
 
         assert_eq!(1.0, playback.speed);
         playback.cycle_speed();
@@ -1403,5 +1585,92 @@ mod tests {
         scene.nodes[0].parent = Some(2);
         let error = ModelAnimation::from_imported(&scene).expect_err("cycle must fail");
         assert!(error.to_string().contains("cycle"), "{error}");
+    }
+
+    #[test]
+    fn crossfade_blends_node_pose_between_two_times() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let joint = animation.node_index("joint").expect("joint node");
+        let sample = AnimationSample {
+            clip: Some(0),
+            time: 0.0,
+            next_clip: Some(0),
+            next_time: 1.0,
+            weight: 0.5,
+            next_weight: 0.5,
+        };
+        let start = animation.world_pose_blended(
+            &AnimationSample {
+                next_clip: None,
+                ..sample
+            },
+            false,
+        );
+        let end = animation.world_pose_blended(
+            &AnimationSample {
+                next_clip: None,
+                time: 1.0,
+                ..sample
+            },
+            false,
+        );
+        let middle = animation.world_pose_blended(&sample, false);
+        assert!((start[joint].w_axis.x - 0.0).abs() < 1e-6);
+        assert!((end[joint].w_axis.x - 1.0).abs() < 1e-6);
+        assert!(
+            (middle[joint].w_axis.x - 0.5).abs() < 1e-6,
+            "blended joint x = {}",
+            middle[joint].w_axis.x
+        );
+
+        // Zero next weight reproduces the single-clip pose exactly; full
+        // weight reproduces the incoming clip.
+        let only_current = animation.world_pose_blended(
+            &AnimationSample {
+                next_weight: 0.0,
+                ..sample
+            },
+            false,
+        );
+        assert_eq!(start, only_current);
+        let only_next = animation.world_pose_blended(
+            &AnimationSample {
+                weight: 0.0,
+                next_weight: 1.0,
+                ..sample
+            },
+            false,
+        );
+        assert!((only_next[joint].w_axis.x - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn blended_instance_frame_keeps_instances_and_uses_blended_palette() {
+        let animation = ModelAnimation::from_imported(&scene_with_animation())
+            .expect("scene converts")
+            .expect("scene has a skin");
+        let sample = AnimationSample {
+            clip: Some(0),
+            time: 0.0,
+            next_clip: Some(0),
+            next_time: 1.0,
+            weight: 0.5,
+            next_weight: 0.5,
+        };
+        let frame = animation.frame_for_instances_blended(
+            sample,
+            false,
+            &[
+                AnimationInstance::new(Mat4::IDENTITY),
+                AnimationInstance::new(Mat4::from_translation(Vec3::new(4.0, 0.0, 0.0))),
+            ],
+        );
+        assert_eq!(2, frame.draws.len());
+        assert_eq!(1, frame.meshes.len(), "meshes are cloned once");
+        let x = frame.draws[0].bone_palette[0].w_axis.x;
+        assert!((x - 0.5).abs() < 1e-6, "blended palette x = {x}");
+        assert!((frame.draws[1].bone_palette[0].w_axis.x - 0.5).abs() < 1e-6);
     }
 }

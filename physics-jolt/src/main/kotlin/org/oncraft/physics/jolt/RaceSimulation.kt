@@ -82,6 +82,22 @@ class RaceSimulation(
         }
 
     /**
+     * Resets the car and the race bookkeeping to a fresh run: teleports the vehicle to
+     * [transform] (the track start pose by default), clears its velocity, driver input and
+     * controller state, discards accumulated time, zeroes the tick counter and restarts
+     * checkpoint/lap progress at the first checkpoint.
+     */
+    fun reset(transform: PhysicsTransform3 = track.startPose) {
+        ensureOpen()
+        vehicle.reset(transform)
+        input = JoltVehicleInput.IDLE
+        accumulator = 0.0
+        tickCount = 0L
+        nextCheckpointIndex = 0
+        completedLaps = 0
+    }
+
+    /**
      * Adds [deltaSeconds] to the accumulator and runs whole fixed steps (at most
      * [maxSubSteps]). Returns the number of steps actually executed.
      */

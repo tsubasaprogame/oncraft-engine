@@ -1,7 +1,9 @@
-// Static imported-model scene: one directional light, metallic/roughness
-// factors and an optional base-colour texture. The renderer supplies a
-// camera-relative view-projection and a shared depth attachment, so imported
-// meshes depth-test against the rest of the frame.
+// Static imported-model scene: one directional light and the core glTF
+// metallic-roughness material (base-colour, normal, metallic-roughness,
+// occlusion and emissive textures) with opaque/mask/blend alpha and
+// double-sided rendering. The renderer supplies a camera-relative
+// view-projection and a shared depth attachment, so imported meshes
+// depth-test against the rest of the frame.
 
 struct Frame {
     view_proj: mat4x4<f32>,
@@ -19,6 +21,14 @@ struct Frame {
 
 @group(1) @binding(0) var base_texture: texture_2d<f32>;
 @group(1) @binding(1) var base_sampler: sampler;
+@group(1) @binding(2) var normal_texture: texture_2d<f32>;
+@group(1) @binding(3) var normal_sampler: sampler;
+@group(1) @binding(4) var metallic_roughness_texture: texture_2d<f32>;
+@group(1) @binding(5) var metallic_roughness_sampler: sampler;
+@group(1) @binding(6) var occlusion_texture: texture_2d<f32>;
+@group(1) @binding(7) var occlusion_sampler: sampler;
+@group(1) @binding(8) var emissive_texture: texture_2d<f32>;
+@group(1) @binding(9) var emissive_sampler: sampler;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -34,6 +44,8 @@ struct VsIn {
     @location(11) base_color: vec4<f32>,
     @location(12) emissive_flags: vec4<f32>,
     @location(13) params: vec4<f32>,
+    @location(14) texture_flags: vec4<f32>,
+    @location(15) material_params: vec4<f32>,
 };
 
 struct VsOut {
@@ -44,6 +56,8 @@ struct VsOut {
     @location(3) base_color: vec4<f32>,
     @location(4) emissive_flags: vec4<f32>,
     @location(5) params: vec4<f32>,
+    @location(6) texture_flags: vec4<f32>,
+    @location(7) material_params: vec4<f32>,
 };
 
 @vertex
@@ -67,27 +81,123 @@ fn vs_main(input: VsIn) -> VsOut {
     out.base_color = input.base_color;
     out.emissive_flags = input.emissive_flags;
     out.params = input.params;
+    out.texture_flags = input.texture_flags;
+    out.material_params = input.material_params;
     return out;
 }
 
+fn normalize_or_zero(value: vec3<f32>) -> vec3<f32> {
+    let length_squared = dot(value, value);
+    if (length_squared > 1e-12) {
+        return value * inverseSqrt(length_squared);
+    }
+    return vec3<f32>(0.0, 1.0, 0.0);
+}
+
+/// Derivative-based tangent frame so normal maps do not require a per-vertex
+/// tangent attribute on the shared scene vertex layout. Derivatives are taken
+/// by the caller in uniform control flow and passed in.
+fn cotangent_frame(
+    n: vec3<f32>,
+    dp1: vec3<f32>,
+    dp2: vec3<f32>,
+    duv1: vec2<f32>,
+    duv2: vec2<f32>,
+) -> mat3x3<f32> {
+    let dp2perp = cross(dp2, n);
+    let dp1perp = cross(n, dp1);
+    let t = dp2perp * duv1.x + dp1perp * duv2.x;
+    let b = dp2perp * duv1.y + dp1perp * duv2.y;
+    let max_len = max(dot(t, t), dot(b, b));
+    if (max_len > 1e-12) {
+        let scale = inverseSqrt(max_len);
+        return mat3x3<f32>(t * scale, b * scale, n);
+    }
+    let helper = select(
+        vec3<f32>(1.0, 0.0, 0.0),
+        vec3<f32>(0.0, 1.0, 0.0),
+        abs(n.x) > 0.9,
+    );
+    let tangent = normalize(cross(helper, n));
+    let bitangent = cross(n, tangent);
+    return mat3x3<f32>(tangent, bitangent, n);
+}
+
 @fragment
-fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+fn fs_main(
+    input: VsOut,
+    @builtin(front_facing) front_facing: bool,
+) -> @location(0) vec4<f32> {
+    // Sample every slot and take the UV/world derivatives before any discard
+    // or branch so implicit LOD selection and derivatives stay in uniform
+    // control flow (WGSL uniformity requirement).
+    let base_sample = textureSample(base_texture, base_sampler, input.uv);
+    let normal_sample = textureSample(normal_texture, normal_sampler, input.uv).xyz
+        * 2.0
+        - vec3<f32>(1.0);
+    let mr_sample = textureSample(
+        metallic_roughness_texture,
+        metallic_roughness_sampler,
+        input.uv,
+    );
+    let occlusion_sample = textureSample(occlusion_texture, occlusion_sampler, input.uv).r;
+    let emissive_sample = textureSample(emissive_texture, emissive_sampler, input.uv).rgb;
+    let dp1 = dpdx(input.world);
+    let dp2 = dpdy(input.world);
+    let duv1 = dpdx(input.uv);
+    let duv2 = dpdy(input.uv);
+
+    let double_sided = input.material_params.z > 0.5;
+    if (!double_sided && !front_facing) {
+        discard;
+    }
+
     var base = input.base_color;
-    if (input.emissive_flags.w > 0.5) {
-        base = base * textureSample(base_texture, base_sampler, input.uv);
+    if (input.texture_flags.x > 0.5) {
+        base = base * base_sample;
     }
     let alpha_cutoff = input.params.z;
     if (alpha_cutoff > 0.0 && base.a < alpha_cutoff) {
         discard;
     }
 
-    let normal = normalize(input.normal);
+    var normal = normalize_or_zero(input.normal);
+    if (!front_facing) {
+        normal = -normal;
+    }
+    if (input.texture_flags.y > 0.5) {
+        let scale = input.material_params.x;
+        let tangent_normal = vec3<f32>(
+            normal_sample.x * scale,
+            normal_sample.y * scale,
+            normal_sample.z,
+        );
+        let tbn = cotangent_frame(normal, dp1, dp2, duv1, duv2);
+        normal = normalize_or_zero(tbn * tangent_normal);
+    }
+
+    var metallic = input.params.x;
+    var roughness = input.params.y;
+    if (input.texture_flags.z > 0.5) {
+        roughness = roughness * mr_sample.g;
+        metallic = metallic * mr_sample.b;
+    }
+    metallic = clamp(metallic, 0.0, 1.0);
+    roughness = clamp(roughness, 0.04, 1.0);
+
+    var occlusion = 1.0;
+    if (input.texture_flags.w > 0.5) {
+        occlusion = mix(1.0, occlusion_sample, clamp(input.material_params.y, 0.0, 1.0));
+    }
+
+    var emissive = max(input.emissive_flags.rgb, vec3<f32>(0.0));
+    if (input.emissive_flags.w > 0.5) {
+        emissive = emissive * emissive_sample;
+    }
+
     let light_direction = normalize(frame.light_direction.xyz);
     let view_direction = normalize(frame.camera_position.xyz - input.world);
     let half_vector = normalize(light_direction + view_direction);
-
-    let metallic = clamp(input.params.x, 0.0, 1.0);
-    let roughness = clamp(input.params.y, 0.04, 1.0);
     let ndotl = max(dot(normal, light_direction), 0.0);
     let ndoth = max(dot(normal, half_vector), 0.0);
     let specular_power = mix(256.0, 16.0, roughness);
@@ -95,8 +205,7 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
 
     let diffuse = base.rgb * (1.0 - metallic);
     let direct = frame.light_color.rgb * ndotl;
-    let ambient = frame.ambient.rgb * base.rgb;
-    let emissive = input.emissive_flags.rgb;
+    let ambient = frame.ambient.rgb * base.rgb * occlusion;
     let color = ambient + direct * (diffuse + vec3<f32>(specular)) + emissive;
     // `params.w` marks blend materials. Opaque and masked fragments write a
     // fully opaque alpha so the colour target stays valid for compositing.

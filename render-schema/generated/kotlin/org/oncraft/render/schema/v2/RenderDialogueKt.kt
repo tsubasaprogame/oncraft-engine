@@ -241,9 +241,90 @@ public object RenderDialogueKt {
     public fun clearTerminal() {
       _builder.clearTerminal()
     }
+
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_title = 10;`
+     */
+    public var richTitle: org.oncraft.render.schema.v2.RenderRichText
+      @JvmName("getRichTitle")
+      get() = _builder.getRichTitle()
+      @JvmName("setRichTitle")
+      set(value) {
+        _builder.setRichTitle(value)
+      }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_title = 10;`
+     */
+    public fun clearRichTitle() {
+      _builder.clearRichTitle()
+    }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_title = 10;`
+     * @return Whether the richTitle field is set.
+     */
+    public fun hasRichTitle(): kotlin.Boolean {
+      return _builder.hasRichTitle()
+    }
+
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_speaker = 11;`
+     */
+    public var richSpeaker: org.oncraft.render.schema.v2.RenderRichText
+      @JvmName("getRichSpeaker")
+      get() = _builder.getRichSpeaker()
+      @JvmName("setRichSpeaker")
+      set(value) {
+        _builder.setRichSpeaker(value)
+      }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_speaker = 11;`
+     */
+    public fun clearRichSpeaker() {
+      _builder.clearRichSpeaker()
+    }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_speaker = 11;`
+     * @return Whether the richSpeaker field is set.
+     */
+    public fun hasRichSpeaker(): kotlin.Boolean {
+      return _builder.hasRichSpeaker()
+    }
+
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_body = 12;`
+     */
+    public var richBody: org.oncraft.render.schema.v2.RenderRichText
+      @JvmName("getRichBody")
+      get() = _builder.getRichBody()
+      @JvmName("setRichBody")
+      set(value) {
+        _builder.setRichBody(value)
+      }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_body = 12;`
+     */
+    public fun clearRichBody() {
+      _builder.clearRichBody()
+    }
+    /**
+     * `.oncraft.render.v2.RenderRichText rich_body = 12;`
+     * @return Whether the richBody field is set.
+     */
+    public fun hasRichBody(): kotlin.Boolean {
+      return _builder.hasRichBody()
+    }
   }
 }
 @kotlin.jvm.JvmSynthetic
 public inline fun org.oncraft.render.schema.v2.RenderDialogue.copy(block: `org.oncraft.render.schema.v2`.RenderDialogueKt.Dsl.() -> kotlin.Unit): org.oncraft.render.schema.v2.RenderDialogue =
   `org.oncraft.render.schema.v2`.RenderDialogueKt.Dsl._create(this.toBuilder()).apply { block() }._build()
+
+public val org.oncraft.render.schema.v2.RenderDialogueOrBuilder.richTitleOrNull: org.oncraft.render.schema.v2.RenderRichText?
+  get() = if (hasRichTitle()) getRichTitle() else null
+
+public val org.oncraft.render.schema.v2.RenderDialogueOrBuilder.richSpeakerOrNull: org.oncraft.render.schema.v2.RenderRichText?
+  get() = if (hasRichSpeaker()) getRichSpeaker() else null
+
+public val org.oncraft.render.schema.v2.RenderDialogueOrBuilder.richBodyOrNull: org.oncraft.render.schema.v2.RenderRichText?
+  get() = if (hasRichBody()) getRichBody() else null
 

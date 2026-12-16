@@ -18,8 +18,9 @@ included.
 
 ## Quick start
 
-Prerequisites: JDK 17+, the Gradle wrapper, Rust/cargo for `render-client-rs`,
-and Windows x86-64 for the Jolt/OpenAL native libraries. GPU probes need a
+Prerequisites: JDK 17+ (a full JDK with `jlink`/`jdeps` to build the portable
+package), the Gradle wrapper, Rust/cargo for `render-client-rs`, and Windows
+x86-64 for the Jolt/OpenAL native libraries. GPU probes need a
 Vulkan/DX12-capable adapter.
 
 ```powershell
@@ -148,13 +149,24 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
   actions, keyboard/physical-key/mouse/gamepad bindings, dead zones, ramp),
   runtime `rebind`/`addBinding`/`removeBinding`, sparse user `InputProfile` v2
   overrides and atomic `InputSettingsStore` persistence. Native clients load the
-  same schema, accept `physicalKey` bindings, expose a rebinding panel and
-  resolve keyboard + gamepad through `gilrs`.
+  same schema, accept `physicalKey` bindings, resolve keyboard/mouse/gamepad,
+  expose a rebinding panel, support runtime context enablement
+  (`set_context_enabled`, `push_contexts`/`pop_contexts`) with descending
+  priority context ownership, and route pointer/wheel/keyboard events through
+  `input_router.rs` (priority UI → gizmo → scene picking → HUD → camera;
+  right-click `context_menu` vs orbit drag threshold; focus loss clears held
+  input).
 - `godot-migrate` - one-command Godot 3.x/4.x `project.godot` import: converts
   keyboard, gamepad button/axis and mouse actions into the canonical
   `oncraft.input-map` v4 document, validates it through `InputMap`, and writes a
   deterministic migration report with an asset inventory, a `.tscn` scene/node
-  inventory (`--no-scenes` to skip) and space-RPG action suggestions. CLI:
+  inventory (`--no-scenes` to skip) and space-RPG action suggestions. Optional
+  `--godot <exe>` runs an installed Godot 4.x headlessly with a bundled
+  `GLTFDocument` helper to export `.tscn` scenes to `.glb` plus a deterministic
+  manifest (`--export-dir`, default `godot-export` next to `--out`);
+  `--analyze-scripts` / `--gdtoolkit-python` add an advisory GDScript AST
+  inventory via an installed Python 3.11+ `gdtoolkit` (never transpiles,
+  executes, bundles or downloads Godot/Python/`gdtoolkit`). CLI:
   `oncraft-godot-migrate`.
 - `lua-scripting` - sandboxed LuaJ for gameplay/modding: no os/io/package/debug,
   deterministic RNG/tick, per-call isolation, instruction budget, bounded logs
@@ -212,23 +224,24 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Area | Implemented |
 |---|---|
 | Render graph | Ordered nodes, transient/external resources, validation, GPU timestamp markers |
-| PBR | Cook–Torrance metallic/roughness, directional light, IBL, normal maps |
+| PBR | Cook–Torrance metallic/roughness, directional light, IBL, normal maps, `normalScale`/`occlusionStrength`/emissive/`doubleSided` on imported models |
 | Shadows | 4-cascade CSM, shared map for PBR/terrain/vegetation/skinned, per-cascade caster culling, self-shadows |
 | HDR | `Rgba16Float`, ACES tonemap, bloom, SSAO + blur/composite |
 | Terrain | 16 km world, LOD chunks, splat textures, normal maps, self-shadowing, fog |
 | Vegetation | Alpha-card grass, 4 natural variants, density, cell cache, LOD, CSM, opt-in GPU culling |
 | Culling / LOD | Deterministic CPU frustum culling for vegetation, PBR instances and ships; distance LOD bands, per-pass stats, near shadow-caster retention; opt-in GPU culling for vegetation and PBR instanced batches with compact instance buffers and indexed-indirect draws; opt-in Hi-Z occlusion for vegetation and PBR with a previous-frame depth pyramid and optional camera reprojection |
-| Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, PBR direct light, shared CSM casting/sampling, flow-keyed depth prepass and motion vectors, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 + binary v2 channel with two-bone `BAR`/`CAPSULE` meshes and an animated `BAR` demo |
+| Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, full PBR direct light with five glTF texture slots, `normalScale`/`occlusionStrength`/`emissiveStrength`/`doubleSided`/alpha modes, opaque/mask/transparent skinning paths, shared CSM casting/sampling, flow-keyed depth prepass and motion vectors, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 + binary v2 channel with two-bone `BAR`/`CAPSULE` meshes and an animated `BAR` demo |
 | Water | Depth-aware refraction/foam, SSR/reflection, graded LOD rings |
 | Sky | Atmosphere, aerial perspective/fog, star field, clouds |
 | Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR |
 | Anti-aliasing | FXAA and camera-only TAA with history, neighborhood clamp and reset rules |
 | Motion | Opt-in depth prepass and per-object PBR + skinned motion vectors feeding TAA |
 | Generic entities | Additive `RenderEntity` BOX/SPHERE/CAPSULE channel with ORBIT/CHASE camera for non-space scenes |
-| Imported models | `--model-scene <GLB|glTF|JSON|OCPK>` imported or cooked glTF scene with glTF alpha modes, `--material-overrides`, GPU-skinned clips (`--model-clip`, `[`/`]`), `--attach <bone>=<file>`, bounds-fit camera and a headless inspector; `--model <id>=<path>` assets driven by the additive `RenderSnapshot.modelInstances` channel: one GPU upload per model, grouping by `modelId`, tint/emissive, per-instance transforms; `oncraft.scene-edit` v2 editor with mouse picking, translate/rotate/scale gizmos, base SHA-256 and `--bake-scene`; no LOD or custom shaders |
+| Camera projection | Perspective default; additive orthographic (`projection: ORTHOGRAPHIC`, `orthoHalfHeight`) and `Map2dCamera` helper for 2D/isometric scenes |
+| Imported models | `--model-scene <GLB|glTF|JSON|OCPK>` imported or cooked glTF scene with five glTF PBR texture slots, material overrides (`oncraft.model-material-overrides` v1, scope by material/draw/`modelId`), glTF alpha modes and `doubleSided`, `--model-clip` with 0.18 s crossfade (`[`/`]`), `--attach <bone>=<file>`, bounds-fit camera and a headless inspector (including named `--model` via `--snapshot`); `--model <id>=<path>` assets driven by the additive `RenderSnapshot.modelInstances` channel: one GPU upload per model, grouping by `modelId`, tint/emissive, per-instance transforms; `oncraft.scene-edit` v2 editor with mouse picking, translate/rotate/scale gizmos, base SHA-256 and `--bake-scene`; no LOD or custom shaders |
 | World units | `f64` world positions, camera-relative `f32` rendering, floating origin; 16 km rebase delta < 0.01 px |
 | Performance | Per-pass GPU timings, p50/p95 CPU/GPU budgets, acceptance scenes |
-| Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers; one-shot or persistent `--session` protocol |
+| Scene preview | Headless `oncraft-scene-preview` CLI: SceneDocument v1 → PNG with deterministic camera, terrain/water/lighting/sky and entity markers; one-shot or persistent `--session` protocol v1 (PNG) and additive v2 (top-down RGBA8 raw frames, SHA-256, camera-only delta, `sceneRevision`, revision-based cancel/stale-frame dropping) |
 | Debug UI | Opt-in egui inspector composited in the main wgpu window via a narrow overlay hook: FPS/GPU stats, snapshot/connection panels, file picker/hot reload; second-window fallback |
 
 ### Native model-scene viewer and editor
@@ -239,10 +252,14 @@ scenes without the Kotlin bridge:
 - GPU-skinned glTF clips with `--model-clip <name|N|none>`; `[`/`]` cycle
   clips, Space pauses and R restarts. `--attach <bone>=<file>` parents an
   imported model to a skeleton node and is repeatable.
-- `--material-overrides <file>` patches base colour, metallic, roughness,
-  emissive and alpha mode/cutoff by material or draw. glTF `OPAQUE`/`MASK`/
-  `BLEND` are supported; `KHR_materials_transmission` is approximated with
-  alpha blending (no refraction pass).
+- `--material-overrides <file>` (`oncraft.model-material-overrides` v1) patches
+  full PBR material parameters, alpha mode/cutoff and sidedness by material,
+  draw or named-model `modelId` scope (including `attach:N` attachments and
+  skinned materials). glTF `OPAQUE`/`MASK`/`BLEND` are supported on static and
+  skinned draws; `KHR_materials_transmission` is approximated with alpha
+  blending (no refraction pass). All five glTF PBR texture slots (base colour,
+  metallic-roughness, normal, occlusion, emissive) upload per material with
+  `normalScale`, `occlusionStrength`, `emissiveStrength` and `doubleSided`.
 - LMB selects a draw or named instance; `1`/`2`/`3` switch translate, rotate
   and scale; axis/ring gizmos, arrow keys and PageUp/PageDown nudge (Shift x10,
   Alt x0.1), `F` focuses and Home resets. RMB orbits, MMB pans, wheel zooms.
@@ -250,8 +267,11 @@ scenes without the Kotlin bridge:
   `oncraft.scene-edit` v2 with the base asset SHA-256. A stale base is rejected
   unless `--ignore-scene-hash` is passed.
 - `--ui-document <file> [--ui-screen <id>]` renders a versioned
-  `oncraft.ui-document` v2 overlay with anchored windows, nested panels, lists,
-  buttons, tooltips, clickable PNGs and palette themes.
+  `oncraft.ui-document` overlay (v1/v2 still load; the current loader uses v3)
+  with anchored/clamped windows, nested panels, lists, buttons, tooltips,
+  clickable PNGs, palette themes and v3 `maxHeight`, `scrollable`, `collapsible`,
+  `modal` and `zIndex` windows. Geometry and clickable regions use logical HUD
+  pixels; clipped/scrollable content is clipped for both drawing and hit-testing.
 - `--bake-scene <out>` flattens edited draw matrices into geometry and writes a
   standalone cooked `.json` bundle or `.ocpk` pack (atomic write, SHA-256 stats,
   textures and animations preserved). Skinned/animated edits are rejected.
@@ -371,6 +391,13 @@ See [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) and
 - Rust client modes: `json`, `binary`, `auto`; JSON remains the default.
 - Per-connection metrics: messages/bytes in/out, decode/encode errors, effective
   protocol and last message type.
+- Additive JSON v1 fields (with matching binary v2 where present) include
+  optional camera projection (`projection`, `orthoHalfHeight`), optional
+  `raceHud` (phase, speed, lap/checkpoint, position, countdown/lap times) and
+  resolved rich-text segments (`richTitle`/`richSpeaker`/`richBody`/`richText`/
+  `richObjective` with `text`/`token`/`bold`; also on the binary `RenderEnvelope`).
+  Defaults and `null` values are omitted so legacy payloads stay byte-identical;
+  flat strings keep the resolved plain text and unknown tokens degrade to plain.
 
 ### Network protocol
 
@@ -449,7 +476,7 @@ See [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) and
 | `template-demo` | Copyable deterministic ECS + pocket-world + render snapshot starter |
 | `pathfinding` | Grid/hex/graph A*, flow fields and path smoothing |
 | `input-actions` | Device-agnostic action mapping, physical keys, contexts, ramp, buffering and chords |
-| `godot-migrate` | Godot 3.x/4.x `project.godot` + `.tscn` inventory and migration report |
+| `godot-migrate` | Godot 3.x/4.x `project.godot` + `.tscn` inventory, migration report, optional headless GLB export and GDScript analysis |
 | `lua-scripting` | Sandboxed deterministic Lua, host snapshots and command allowlist |
 | `lua-game-bridge` | Lua commands to NetworkWorld with exactly-once tick application |
 | `procgen` | Seeded RNG streams, weighted tables and a deterministic dungeon generator |
@@ -465,7 +492,7 @@ See [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) and
 | `animation-core` | Deterministic CPU skeletal animation, clip sampling and blending |
 | `animation-format` | Versioned JSON skeleton/clip format with canonical writer and reader |
 | `forza-telemetry` | Forza Data Out parser, session recorder, physics estimator and Jolt preset mapper |
-| `packaging` | Deterministic portable Windows race-demo archive with manifest and launcher |
+| `packaging` | Deterministic portable Windows race-demo archive with manifest, launcher and bundled jlink runtime |
 | `race-demo`, `race-rules` | Runnable Jolt race slice; tick-based countdown, lap timing, standings and waypoint AI |
 | `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
 | `scene-model` | SceneDocument v1, prefabs, validation and reflection metadata |
@@ -505,6 +532,16 @@ simulation, render entities and a chase camera.
 Controls: `W/S` throttle, `A/D` steer, `Space` handbrake, `R` reset. The demo
 uses JSON Lines (entities, camera and skinned entities are not yet part of binary
 v2). It requires the Jolt native library, currently Windows x86-64.
+Pressing `R` resets the player and bots to their grid poses and restarts the
+race session with a fresh countdown.
+
+Snapshots carry an optional additive `raceHud` (phase, speed, lap/checkpoint,
+position, countdown and lap times) that the native client renders as a race HUD;
+legacy payloads without it omit the field. Optional local-only truck/world
+models, manifests and `oncraft.race-car` v1 specs can be supplied through the
+`--model`/`-Truck*`/`-World*` flags documented in `play-race.bat`; no car or
+world assets are shipped, and with none configured the snapshot stays
+content-free.
 
 Race rules live in `race-rules`: tick-based countdown, lap detection, last/best
 lap, finish and deterministic standings, plus a pure `WaypointDriver`. The demo
@@ -555,18 +592,26 @@ mesh deformation. It is the end-to-end check for `destruction-core` +
 ### Portable package
 
 `.\gradlew.bat :packaging:distZip` builds a deterministic Windows x86-64 zip
-containing the race-demo distribution, the release `oncraft-native.exe`, the
-preset and a self-contained launcher:
+containing the race-demo distribution, a minimal jlink Java runtime image
+(`runtime/`, generated by `:packaging:buildRuntimeImage` from the host JDK with
+`jdeps` + `jlink`), the release `oncraft-native.exe`, the preset and a
+self-contained launcher:
 
 ```text
 packaging/build/distributions/oncraft-race-demo-<version>-windows-x64.zip
 ```
 
-The archive includes a sorted `manifest.sha256`, fixed ZIP timestamps and a
-`play-forza.bat` that works after extraction anywhere on disk. Build requires
-Rust/cargo; running the extracted package requires an external JDK 17+ (no JRE is
-bundled). `.\gradlew.bat :packaging:test` validates archive layout, hashes and
-launcher paths without a GPU.
+The archive includes a sorted `manifest.sha256`, fixed ZIP timestamps, the
+bundled OpenJDK license/notice files (`runtime/NOTICE`, `runtime/legal/<module>/`,
+`licenses/OPENJDK-RUNTIME-NOTICE.txt`) and a `play-forza.bat` that works after
+extraction anywhere on disk. Build requires Rust/cargo and a full JDK 17+ with
+`jlink`/`jdeps`; the extracted package runs without an external JDK (the launcher
+falls back to a host JDK 17+ if `runtime/` is removed). `.\gradlew.bat
+:packaging:test` validates archive layout, hashes, runtime layout and launcher
+paths without a GPU. The bundled runtime is an unmodified OpenJDK build under
+GPL-2.0-only WITH Classpath-exception-2.0 and is a scoped exception, not an
+OnCraft dependency; see [docs/LICENSING.md](docs/LICENSING.md) and
+[docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
 
 ## Build and test
 
@@ -746,16 +791,22 @@ Active development. Schema v1 and save/replay v1 are the stable contracts.
 Schema v2 binary transport is opt-in; the JSON path remains the default. New
 engine capabilities are added as additive modules and versioned documents.
 
-The native client now plays imported glTF/GLB scenes with GPU skinning, clip
-switching, bone attachments, glTF alpha modes and material overrides. It also
-has mouse picking, a versioned `oncraft.ui-document` overlay, play-in-editor
-translate/rotate/scale, `oncraft.scene-edit` v2 with base hashing and a
-standalone `--bake-scene` cook step.
+The native client now plays imported glTF/GLB scenes with GPU skinning, 0.18 s
+clip crossfade, bone attachments, all five glTF PBR texture slots, material
+overrides (including named `--model` targets), alpha modes and `doubleSided`.
+It also has an input router with context/priority ownership, mouse picking, a
+versioned `oncraft.ui-document` v3 overlay (collapsible/scrollable/modal
+windows), play-in-editor translate/rotate/scale, orthographic camera projection,
+`oncraft.scene-edit` v2 with base hashing, a standalone `--bake-scene` cook step
+and a scene-preview session v2 raw RGBA8 protocol. The portable race-demo archive
+bundles a jlink runtime, and Godot migration can optionally export scenes via an
+installed Godot 4.x and analyze GDScript via an installed `gdtoolkit`.
 
 The destruction/deformation subsystem now has a deterministic damage core and a
 Jolt breakable-parts bridge. Visual mesh deformation, welding and production car
-assets remain future work. World streaming now has a deterministic coordinator;
-the OCPK/terrain/GPU adapter is the next step.
+assets remain future work. World streaming now has a deterministic coordinator,
+OCPK cell adapter and Rust GPU asset-leasing streamer; terrain/vegetation
+streaming upload remains future work.
 
 ## License and attribution
 
@@ -768,6 +819,16 @@ credited. Third-party components and their licenses are listed in NOTICE.
 - [docs/LICENSING.md](docs/LICENSING.md) - add-dependency policy and compatibility rules.
 - [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) - direct/notable transitive inventory and exceptions.
 - `cargo deny` checks Rust licenses/advisories/bans/sources; `./gradlew checkLicense` checks JVM runtime dependencies.
-- The default build is permissive-only: WAV/OGG via LWJGL/stb and MP3/FLAC via the native `minimp3` (MIT) / `claxon` (Apache-2.0) cdylib built by Gradle. LGPL JLayer/jFLAC live in the optional `:audio-codecs-lgpl` module, which is not part of this public export. MPL-2.0 `symphonia` is a scoped exception.
+- The `:packaging:distZip` archive bundles a minimal unmodified OpenJDK
+  runtime image (`runtime/`, generated with `jdeps` + `jlink` from the build JDK)
+  under GPL-2.0-only WITH Classpath-exception-2.0. It is a scoped exception, not
+  a Gradle dependency and not part of the Apache-2.0 engine code; the archive
+  ships its own notice/legal files and source links (see `docs/LICENSING.md` and
+  `docs/THIRD-PARTY.md`).
+- Apart from that scoped runtime, the default build is permissive-only: WAV/OGG
+  via LWJGL/stb and MP3/FLAC via the native `minimp3` (MIT) / `claxon`
+  (Apache-2.0) cdylib built by Gradle. LGPL JLayer/jFLAC live in the optional
+  `:audio-codecs-lgpl` module, which is not part of this public export. MPL-2.0
+  `symphonia` is a scoped exception.
 
 Copyright 2026 tsubasaprogame.

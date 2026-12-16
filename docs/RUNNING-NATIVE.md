@@ -222,20 +222,26 @@ render-client-rs\target\release\oncraft-native.exe --window ^
   fits the scene bounds and is not limited by the live space camera's 10–250
   distance range, so millimetre CAD parts and large scenes both frame correctly.
 - `--model-clip <name|N|none>` selects the startup clip. In the window `[`/`]`
-  switch clips, Space pauses and R restarts.
+  switch clips with a short 0.18 s crossfade, Space pauses and R restarts.
 - `--attach <bone>=<file>` attaches a model to a named skeleton node; repeatable.
-  `--material-overrides <file>` patches material factors and alpha modes.
-- glTF `OPAQUE`/`MASK`/`BLEND` are supported; `KHR_materials_transmission` is
-  approximated with alpha blending (no refraction pass).
+  `--material-overrides <file>` patches full material parameters, alpha modes
+  and sidedness on `--model-scene` and named `--model`/attachment assets (scope
+  entries with `modelId`, including skinned materials).
+- glTF `OPAQUE`/`MASK`/`BLEND` are supported on static and skinned draws;
+  `KHR_materials_transmission` is approximated with alpha blending (no
+  refraction pass).
 - `--hidden --connect-seconds <N>` renders one frame synchronously and exits;
   useful for automated GPU smoke runs. Hidden windows are not guaranteed to
   receive compositor redraws on every host, so the synchronous frame is
   deliberate.
 - `--model-scene` conflicts with `--demo`, `--race`, `--net-input` and `--fps`.
 
-The runtime draws static geometry, base-colour factors/textures, glTF alpha
-modes and GPU-skinned clips with one directional light. LOD switching and the
-full material graph remain future work. See
+The runtime draws static geometry, full PBR materials (base colour,
+metallic-roughness, normal, occlusion and emissive textures, `normalScale`,
+`occlusionStrength` and `doubleSided`), glTF alpha modes and GPU-skinned clips
+with one directional light; opaque/masked skinned draws also cast into the shared
+CSM. LOD switching and the wider glTF material graph (clearcoat, sheen,
+transmission texture, refraction) remain future work. See
 [MODEL-SCENE-RUNTIME.md](MODEL-SCENE-RUNTIME.md).
 
 ## Logs
@@ -324,12 +330,12 @@ Get-NetTCPConnection -LocalPort 4747 -State Listen |
   default system (`sol`) with the default player state.
 - The launcher only automates process wiring; it does not automate gameplay.
 - The native client is still a renderer/HUD client, not a full game shell. Race
-  mode is a separate vertical slice launched with `play-race.bat`; see
-  [docs/RUNNING-RACE.md](RUNNING-RACE.md). Menus and save loading belong to the
-  next step, not to this launcher.
+  mode is a separate vertical slice launched with `play-race.bat`; see the
+  repository README. Menus and save loading belong to the next step, not to this
+  launcher.
 - The debug inspector is an opt-in second window; the launcher does not expose a
   switch for it. Start `oncraft-native.exe` directly to use it.
-- Vehicle input uses the shared input map: keyboard and gamepad bindings are
-  resolved, while mouse bindings are parsed, preserved on save and ignored with
-  a warning. Without a gamepad backend or device the client stays
-  keyboard-only. See [INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).
+- Vehicle input uses the shared input map: keyboard, mouse and gamepad bindings
+  are resolved with context/priority ownership through `input_router.rs`;
+  without a gamepad backend or device the client stays keyboard/mouse only. See
+  [INPUT-MAP-NATIVE.md](INPUT-MAP-NATIVE.md).

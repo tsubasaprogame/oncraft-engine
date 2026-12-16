@@ -26,7 +26,7 @@ private tooling are not part of this export.
 | [Card core](CARD-CORE.md) | Card zones, seeded shuffle/draw and visibility |
 | [Input actions](INPUT-ACTIONS.md) | Device-agnostic controls, physical keys, contexts, dead zones, ramp and buffering |
 | [Input Map](INPUT-MAP.md) | Versioned actions/bindings v4, remapping, profiles and persistence |
-| [Native input map](INPUT-MAP-NATIVE.md) | Native loading, physical keys and egui rebinding |
+| [Native input map](INPUT-MAP-NATIVE.md) | Native loading, physical keys, runtime contexts/priority, InputRouter ownership and egui rebinding |
 | [Scene format](SCENE_FORMAT.md) | Versioned SceneDocument v1 and canonical ordering |
 | [Prefab format](PREFAB_FORMAT.md) | Typed prefab parameters, bindings and validation |
 | [Runtime modes](RUNTIME-MODES.md) | Per-mode ECS/events and render publication gates |
@@ -39,7 +39,7 @@ private tooling are not part of this export.
 
 - [Migration guide](GODOT-MIGRATION.md) - compatibility matrix, concept mapping and a one-day vertical-slice plan.
 - [Compatibility gaps](GODOT-COMPATIBILITY.md) - per-feature status, workarounds and roadmap.
-- [Migration tool](GODOT-MIGRATION-TOOL.md) - `project.godot` input conversion, report and CLI.
+- [Migration tool](GODOT-MIGRATION-TOOL.md) - `project.godot` input conversion, report and CLI; optional headless Godot 4.x `.glb` scene export and advisory `gdtoolkit` GDScript analysis.
 - [AI migration prompts](AI-GODOT-MIGRATION-PROMPTS.md) - copy-paste prompts for Claude, Codex, Kimi and other agents.
 
 ## AI
@@ -50,18 +50,18 @@ private tooling are not part of this export.
 
 ## Rendering and assets
 
-- [Animation](ANIMATION.md) - skeletons, clips, FSM and JSON format.
+- [Animation](ANIMATION.md) - skeletons, clips, crossfade FSM and JSON format.
 - [Debug UI](DEBUG-UI.md) - same-window egui inspector, hotkeys and hot reload.
 - [Render audit](RENDER-AUDIT-2026-12-10.md) - clippy debt cleanup and hot-path audit.
 - [Hi-Z occlusion](RENDER-HIZ-OCCLUSION.md) - depth pyramid, PBR/vegetation culling, reprojection and fallback.
 - [High-end plan](RENDER-HIGH-END-PLAN.md) - renderer roadmap and acceptance scenes.
 - [Render performance](RENDER-PERF.md) - frame budgets and profiling notes.
 - [Render backend contract](render-backend-contract.md) - backend boundaries.
-- [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol.
+- [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol v1 (PNG) / v2 (raw RGBA8, camera-only delta, revision cancel).
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
-- [Model scene runtime](MODEL-SCENE-RUNTIME.md) - imported glTF/GLB/OCPK scenes, GPU-skinned clips, bone attachments, material overrides, the play-in-editor, `oncraft.scene-edit` v2 and standalone baking.
-- [UI Document](UI-DOCUMENT.md) - versioned native overlay document v2: anchored windows, nested panels, lists, buttons, tooltips, PNG image widgets and palette themes.
-- [UI Control](UI-CONTROL.md) - opt-in loopback control endpoint for the native client: line-JSON v1, mandatory token, action listing and invoke through the click dispatcher; UI-document actions only, no gameplay authority.
+- [Model scene runtime](MODEL-SCENE-RUNTIME.md) - imported glTF/GLB/OCPK scenes, GPU-skinned clips with 0.18 s crossfade, bone attachments, five-slot PBR textures and material overrides (including named `--model` targets), the play-in-editor, `oncraft.scene-edit` v2 and standalone baking.
+- [UI Document](UI-DOCUMENT.md) - versioned native overlay document v3 (v1/v2 still load): anchored/clamped windows, nested panels, lists, buttons, tooltips, PNG image widgets, palette themes plus collapsible/scrollable/modal/`zIndex` windows, logical HUD pixels and limits.
+- [UI Control](UI-CONTROL.md) - opt-in loopback control endpoint for the native client: line-JSON v1, mandatory token, action listing and invoke through the click dispatcher with logical HUD `rect`s; UI-document actions only, no gameplay authority.
 - [Asset pack](ASSET-PACK.md) - OCPK v1 container, reader/registry and streaming.
 - [KTX2](KTX2.md) - KTX2 formats, upload, BC7 encoding and feature gating.
 - [Render streaming](RENDER-STREAMING.md) - OCPK cell loading with GPU asset leases.
@@ -87,8 +87,8 @@ private tooling are not part of this export.
 ## Audio, licensing and audits
 
 - [Audio codecs](AUDIO-CODECS.md) - permissive WAV/OGG/MP3/FLAC and optional LGPL isolation.
-- [LICENSING](LICENSING.md) - add-dependency policy and compatibility rules.
-- [THIRD-PARTY](THIRD-PARTY.md) - dependency inventory and exceptions.
+- [LICENSING](LICENSING.md) - add-dependency policy, compatibility rules and the scoped bundled OpenJDK runtime exception.
+- [THIRD-PARTY](THIRD-PARTY.md) - dependency inventory, scoped bundled OpenJDK runtime and exceptions.
 - [Foundations audit](AUDIT-2026-12-10-FOUNDATIONS.md) - Kotlin audit fixes and deferred items.
 
 ## Research and plans

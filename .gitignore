@@ -63,6 +63,7 @@ content/assets/example/
 *.ase
 *.xcf
 *.blend
+*.blend1
 
 # Черновики автора рядом с ассетами (проверка — готовые листы в sprait/)
 content/assets/sprait/**/Half Sized/
@@ -85,12 +86,19 @@ render-client-rs/target/
 render-client-rs/pkg*/
 render-client-rs/web-shell/dist/
 render-client-rs/node_modules/
+render-client-rs/.tmp-tests/
+render-client-rs/.ui-preview/
 **/__pycache__/
 *.pyc
 
-# Local diagnostics and sandbox runs
+# Local diagnostics, distributions and import scratch
 sandbox/results/
 probe-result.txt
+/dist/
+/export/
+/local-assets/
+/ots-import/
+/.tmp-tests/
 
 # Leftover filter-branch metadata (removed from the tree, never re-add)
 .git-rewrite/

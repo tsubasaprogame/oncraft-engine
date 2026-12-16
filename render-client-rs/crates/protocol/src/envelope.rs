@@ -348,12 +348,27 @@ fn normalize_location(value: &mut Value) {
     }
 }
 
+fn normalize_rich_text(value: &mut Value) {
+    let map = object(value);
+    fill_array(map, "segments");
+    if let Some(segments) = map.get_mut("segments").and_then(Value::as_array_mut) {
+        for segment in segments {
+            let segment = object(segment);
+            fill_str(segment, "text", "");
+            fill_bool(segment, "bold", false);
+        }
+    }
+}
+
 fn normalize_choice(value: &mut Value) {
     let map = object(value);
     fill_str(map, "id", "");
     fill_str(map, "text", "");
     // `enabled` stays absent when the field has no proto presence; the v1 DTO
     // default is true. An explicit false is preserved by pbjson.
+    if let Some(rich) = map.get_mut("richText") {
+        normalize_rich_text(rich);
+    }
 }
 
 fn normalize_reward(value: &mut Value) {
@@ -387,6 +402,11 @@ fn normalize_activity(value: &mut Value) {
     if let Some(reward) = map.get_mut("reward") {
         normalize_reward(reward);
     }
+    for key in ["richTitle", "richBody", "richObjective"] {
+        if let Some(rich) = map.get_mut(key) {
+            normalize_rich_text(rich);
+        }
+    }
 }
 
 fn normalize_dialogue(value: &mut Value) {
@@ -401,6 +421,11 @@ fn normalize_dialogue(value: &mut Value) {
     if let Some(choices) = map.get_mut("choices").and_then(Value::as_array_mut) {
         for choice in choices {
             normalize_choice(choice);
+        }
+    }
+    for key in ["richTitle", "richSpeaker", "richBody"] {
+        if let Some(rich) = map.get_mut(key) {
+            normalize_rich_text(rich);
         }
     }
 }

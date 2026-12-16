@@ -24,8 +24,8 @@ glTF/GLB
   └─ oncraft-gltf-import --out scene.json / --ocpk scene.ocpk
        └─ ImportedScene v1 (format=oncraft.gltf, version=1)
             └─ native loader: node TRS hierarchy → world matrices,
-               base primitive 0 → ModelMesh, material factors → ModelMaterial,
-               base-colour RGBA8 blob → ModelTexture,
+               base primitive 0 → ModelMesh, material factors and texture
+               slots → ModelMaterial, RGBA8 texture blobs → ModelTexture,
                skins/clips → ModelAnimation (GPU skinning path)
                  └─ WgpuRenderer::set_model_scene(ModelScene)
                       ├─ validate on CPU (indices, finite values, size limits)
@@ -47,8 +47,9 @@ oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\
 ```
 
 Cooking to OCPK remains the recommended shipping path: in-memory import decodes
-all buffers and textures on every launch, and KTX2 textures are only supported
-by the cooked path.
+all buffers and textures on every launch, and the runtime uploads RGBA8 blobs
+only — a scene containing KTX2 textures must be cooked with
+`--texture-format rgba8` first.
 
 `set_model_scene` is a one-shot upload. Per frame only the camera/light uniform
 is refreshed; no vertex, index or texture upload happens per frame. Clearing the
@@ -135,6 +136,15 @@ in the `--model-scene` preview:
 - Per-instance clip time is not in the schema yet: all instances of a model play
   the same clip at the same time.
 
+Clip switches (`[` / `]` keys and UI-document `next`/`previous` actions) do a
+crossfade of `CLIP_FADE_SECONDS` = 0.18 s instead of an instant cut. During the
+crossfade node translation/scale are lerped and rotation is slerped in local
+space before the hierarchy is composed, so joint palettes are never interpolated
+linearly; time of the incoming clip starts at 0. The playback clock/weights live
+in `client-core::animation::AnimationPlayer` (GPU-free), while
+`native::model_animation::AnimationPlayback` adds pause/speed/looping and builds
+`SkinnedFrame`s. Attachments follow the blended pose too.
+
 Startup clip selection uses the same selector in both modes (clip name, 0-based
 index, or `none` for the bind pose):
 
@@ -185,11 +195,11 @@ duplicate ids, unknown ids, non-finite transforms and the headless diagnostics;
 |---|---|
 | Node hierarchy | TRS (`translation`, `rotation` quaternion, `scale`) composed as `parent_world * local`; cycles and missing parents fail with a clear error |
 | Meshes/primitives | Base geometry only (`geometry`), one draw per `node × primitive`; shared meshes are uploaded once |
-| Materials | Base-colour factor, metallic/roughness factors, emissive factor × strength, glTF alpha mode (opaque/mask/blend), mask cutoff and a `KHR_materials_transmission` alpha approximation |
-| Textures | Base-colour texture only, RGBA8 blobs, content-addressed; CPU box-filter mip chain |
+| Materials | Base-colour/metallic/roughness/emissive factors, `emissiveStrength`, glTF alpha mode (opaque/mask/blend) with cutoff, a `KHR_materials_transmission` alpha approximation, `doubleSided`, `normalScale` and `occlusionStrength` |
+| Textures | All five glTF PBR slots (baseColor, metallicRoughness, normal, occlusion, emissive); RGBA8 blobs only, content-addressed; per-material bind group with 5 textures + 5 samplers; CPU box-filter mip chain; base-colour/emissive upload as sRGB (`Rgba8UnormSrgb`), normal/metallic-roughness/occlusion as linear (`Rgba8Unorm`); a texture referenced by both an sRGB and a linear slot uploads linear |
 | Samplers | Wrap modes (repeat/clamp/mirror) and nearest/linear filters mapped to wgpu |
-| Faces | Back-face culling is disabled because imported assets disagree about winding |
-| Skins/clips | glTF skins become `SkinnedFrame`; the palette is evaluated on the CPU per frame, clips switch with `[`/`]` |
+| Faces | Pipeline back-face culling is disabled because imported assets disagree about winding; single-sided materials discard back faces in the shader and double-sided materials flip the normal on back faces (see Shading) |
+| Skins/clips | glTF skins become `SkinnedFrame`; the palette is evaluated on the CPU per frame, clips switch with `[`/`]` (0.18 s crossfade) |
 | Bone attachments | `--attach <bone>=<file>` places a registered model at the posed node matrix; the renderer applies the camera's scene translation |
 | Depth | Shared frame depth buffer; opaque/mask draws write depth, blend draws depth-test without writing and are sorted far-to-near |
 | Camera | Main renderer camera (`view_proj`), including the floating-origin/custom-frame path |
@@ -199,6 +209,26 @@ The scene is drawn immediately after the existing PBR node inside the PBR
 render pass. This keeps the frame graph unchanged and gives imported geometry the
 same colour target, depth buffer, HDR/FXAA/TAA selection and camera as the rest
 of the frame.
+
+### Shading
+
+The model-scene shader is a directional-lit metallic/roughness approximation of
+the glTF material graph, extended with all five PBR texture slots:
+
+- Normal mapping builds a derivative-based cotangent frame (`dpdx`/`dpdy`) in the
+  fragment stage, so the shared vertex layout carries no tangent attribute.
+  `normalScale` scales the XY components of the tangent-space normal before the
+  frame transform.
+- The metallic-roughness texture multiplies the factor roughness (G) and
+  metallic (B).
+- The occlusion texture darkens ambient light via `occlusionStrength`, clamped to
+  `0..1`.
+- The emissive texture multiplies the emissive factor × `emissiveStrength`.
+- Single-sided materials discard back faces; double-sided materials disable
+  back-face discard and flip the normal on back faces.
+- `opaque`/`mask` fragments write alpha `1.0`; `blend` uses source-over blending.
+- Empty texture slots fall back to white (sRGB/linear) and a flat normal
+  `[128, 128, 255, 255]`.
 
 ## 4. CLI and native window
 
@@ -222,7 +252,9 @@ The same flags exit `0` after validation and print mesh/node/draw counts; a
 missing file, bad JSON, missing texture blob, unsupported KTX2 texture or broken
 node graph exits `2` with a readable error. `--model-clip`, `--attach` and
 `--material-overrides` are validated in headless mode too, so CI can check a
-scene without a GPU:
+scene without a GPU. Material overrides also target named `--model` assets and
+`attach:N` attachments through `modelId`; named models are inspected headlessly
+with `--snapshot <FILE> --model <ID>=<FILE>`:
 
 ```bat
 oncraft-native.exe --model-scene export\hero.glb ^
@@ -246,8 +278,9 @@ fits the scene bounds and does not clamp its distance to 10–250 units, so a
 4 cm CAD part and a kilometre-scale station both frame correctly. Right-drag
 orbits, middle-drag pans, the wheel zooms, `F` focuses the selected draw and
 `Home` restores the startup view. `--model-scene` cannot be combined
-with `--demo`, `--race` or `--net-input`; `--attach` and
-`--material-overrides` require `--model-scene`.
+with `--demo`, `--race`, `--net-input` or `--fps`; `--attach` requires
+`--model-scene`, while `--material-overrides` requires `--model-scene` or at
+least one `--model`.
 
 The one-command launcher builds the client if needed and skips the Kotlin
 bridge entirely:
@@ -271,26 +304,35 @@ render-client-rs\target\release\oncraft-native.exe --window --model-scene ship.o
 
 ### Selection and picking
 
-The model-scene window feeds mouse buttons into the shared input map and uses
-the default `select` action (left button) for 3D picking:
+The model-scene window feeds mouse buttons into the shared input map and routes
+pointer events through `input_router.rs` (UI → gizmo → scene pick → HUD):
 
-- A left click ray-picks the nearest imported draw by its world AABB. Skinned
-  characters use their bind-pose AABB as a conservative approximation.
+- A left press claimed by the default `select` action ray-picks the nearest
+  imported draw by its world AABB. Skinned characters use their bind-pose AABB
+  as a conservative approximation. Document UI and gizmo hits win over picking;
+  an unbound/disabled `select` disables left-click picking.
 - Snapshot `--model` runs also pick named model instances using the snapshot
   transform and the registered model bounds.
-- The selected object gets a screen-space marker and a panel with mesh,
+- The selected object gets a logical HUD marker and a panel with mesh,
   material, alpha mode, triangle count and the current clip. `Close` in the
   panel or `Esc` clears the selection.
-- A click on the panel is consumed and never falls through to 3D picking.
-- Right-button drag orbits in yaw and pitch; middle-button drag pans; the wheel
-  remains raw zoom. Mouse wheel actions are not part of the shared input-map schema yet.
+- A click on the panel (or any non-`Ignored` document UI hit, including a modal
+  backdrop) is kept by the UI and never falls through to 3D picking, gizmo drag
+  or HUD selection.
+- A right press is pending until the pointer moves 6 physical pixels: crossing
+  the threshold starts the orbit drag (yaw and pitch) with no click on release;
+  releasing below the threshold emits `context_menu` only when the action is
+  active and not shadowed by a higher-priority context. Pressing over
+  consuming UI suppresses both orbit and click. Middle-button drag pans.
+- The wheel over a scrollable document body scrolls the UI and does not zoom
+  the camera; elsewhere it remains raw camera zoom. Mouse wheel actions are not
+  part of the shared input-map schema yet (v4; v5 could add `mouseWheel`).
 - `F` frames the selected draw and `Home` restores the initial view. `front`
   mode now really looks down the model's -Z axis; `orbit` keeps the 3/4 view.
-- `select` and `context_menu` can be rebound in `config/input-map.json`; rebind
-  capture is still keyboard-only, so edit the JSON for mouse bindings.
-  `context_menu` is reserved for a future UI menu; right-drag still orbits the
-  camera.
-- The panel itself is a versioned `oncraft.ui-document` v1 screen. Supply
+- `select` and `context_menu` are bound in `config/input-map.json`; editing a
+  mouse binding requires the JSON file because rebind capture is still
+  keyboard-only.
+- The panel itself is a versioned `oncraft.ui-document` screen (v1–v3). Supply
   `--ui-document <FILE>` (and optionally `--ui-screen <ID>`) to replace the
   built-in selection screen; data keys `title`, `kind` and `line0…line5` are
   available. See [UI-DOCUMENT.md](UI-DOCUMENT.md). Image widgets load PNGs
@@ -307,8 +349,8 @@ Selecting a static draw in `--model-scene` opens the built-in
 origin, the current nudge step and the active gizmo mode, with X/Y/Z actions:
 
 - `X −`/`X +`, `Y −`/`Y +`, `Z −`/`Z +` move the draw along world axes by
-  `step`, which is 12 screen pixels at the orbit target and therefore adapts to
-  the current zoom;
+  `step`, which is 12 logical HUD pixels at the orbit target and therefore adapts
+  to the current zoom and display scale;
 - `Gizmo: …` or keys `1`/`2`/`3` switch between translate, rotate and scale;
 - `Reset draw` restores the transform loaded from the scene file;
 - `Focus (F)` frames the draw;
@@ -440,15 +482,19 @@ the original asset or the edit document.
 
 ### Material overrides and alpha modes
 
-`--material-overrides` requires `--model-scene`. Headless mode prints
+`--material-overrides <FILE>` patches material parameters on the loaded
+`--model-scene` and on named `--model` assets or `attach:N` attachments. The
+flag requires `--model-scene` or at least one `--model`. Headless mode prints
 `material-overrides: path=... materials=N objects=N draw_materials=N`, which
-lets a build validate a file without a GPU.
+lets a build validate a file without a GPU; named-model runs need `--snapshot`
+to reach that headless branch.
 
 Cooking a GLB is often owned by another machine or pipeline, so a run can patch
 material factors without touching the source asset:
 
 ```bat
 oncraft-native.exe --window --model-scene build\frigate.ocpk ^
+  --attach Hand=build\hero.glb ^
   --material-overrides build\frigate.materials.json --no-audio
 ```
 
@@ -458,7 +504,17 @@ oncraft-native.exe --window --model-scene build\frigate.ocpk ^
   "version": 1,
   "materials": [
     { "index": 0, "patch": { "roughness": 0.35, "metallic": 0.8 } },
-    { "name": "Hull", "patch": { "alphaMode": "mask", "alphaCutoff": 0.4 } }
+    {
+      "modelId": "attach:0",
+      "name": "skin-mat",
+      "patch": {
+        "alphaMode": "mask",
+        "alphaCutoff": 0.4,
+        "normalScale": 0.5,
+        "occlusionStrength": 0.8,
+        "doubleSided": true
+      }
+    }
   ],
   "objects": [
     {
@@ -469,27 +525,44 @@ oncraft-native.exe --window --model-scene build\frigate.ocpk ^
 }
 ```
 
+- `modelId` is optional and additive in schema v1: omitted or `null` targets
+  `--model-scene`; a non-empty string selects the registered `--model <ID>` or
+  `attach:N` attachment. Empty or whitespace `modelId` is rejected. An unscoped
+  entry fails when `--model-scene` is not loaded, and an unknown `modelId` fails
+  with the list of available targets (`(none)` when there are none). Duplicate
+  targets are checked per `(modelId, index|name)` scope, so the same material
+  can be patched in the scene and in a named model in one file. Named models
+  are loaded with `--model <ID>=<FILE>` instead of `--model-scene`, and entries
+  for them use that `<ID>` as `modelId`.
 - `materials[]` targets one source material by `index` or exact `name` (not
   both). `objects[]` targets every draw created from a source node name and
   clones that node's material, so modifying one object never changes its
   siblings. Unknown or ambiguous names fail with the list of available entries.
 - `patch` accepts `baseColor` (RGBA), `metallic`, `roughness`, `emissive` (RGB),
-  `alphaMode` (`opaque`, `mask`, `blend`) and `alphaCutoff`. Missing fields keep
-  the imported value; an empty patch is an error.
+  `alphaMode` (`opaque`, `mask`, `blend`), `alphaCutoff`, `normalScale` (finite),
+  `occlusionStrength` (finite, clamped to `0..1`) and `doubleSided` (bool).
+  Missing fields keep the imported value; an empty patch is an error.
 - Switching to `mask` without a cutoff uses the glTF default `0.5`. A cutoff on
   `opaque` or `blend` is ignored.
-- Overrides are applied once at load time, before GPU upload, and re-validated
-  as a whole `ModelScene`. They are deterministic and have no per-frame cost.
-- `--material-overrides` requires `--model-scene`. Headless mode prints
-  `material-overrides: path=... materials=N objects=N draw_materials=N`, which
-  lets a build validate a file without a GPU.
+- Overrides are applied once at load time, before GPU upload, to static and
+  skinned materials alike. Skinned animation draws are resynchronised from the
+  patched source material so their next frame carries the new factors, alpha
+  mode, strengths, sidedness and texture slots. They are re-validated as a whole
+  `ModelScene`. They are deterministic and have no per-frame cost.
+- `--bake-scene` bakes source materials and rejects overrides; `--screenshot`
+  renders snapshot scenes and also rejects them.
 
 glTF `alphaMode` is mapped by the loader without an override file: `OPAQUE`
 ignores alpha, `MASK` discards below `alphaCutoff`, and `BLEND` uses source-over
 blending. Blend draws use a separate pipeline without depth writes and are
 ordered far-to-near against the current camera; opaque and masked draws keep
 writing depth. The opaque/mask fragment path writes alpha `1.0` so the colour
-target never inherits a stray source alpha.
+target never inherits a stray source alpha. Skinned draws follow the same
+mapping, including all five texture slots, `normalScale`, `occlusionStrength`,
+`doubleSided` and the transparent blend pipeline: blend skinned draws are
+excluded from the depth prepass, shared-CSM shadow casting and velocity pass,
+while opaque and masked skinned draws cast alpha-tested/double-sided shadows into
+the shared cascade map.
 
 `KHR_materials_transmission` is accepted and approximated with the same alpha
 path: an already-`BLEND` material keeps its authored alpha, while an `OPAQUE`
@@ -545,6 +618,10 @@ them instead of drawing a skinned node in bind pose:
   primitives to `SkinnedMesh`/`SkinnedDraw`, validates joint indices and
   normalises weights, and evaluates linear, step and cubic-spline translation,
   rotation and scale channels.
+- Each skinned draw carries an optional `SkinnedPbrMaterial` (five texture
+  slots, normal/occlusion strengths, `alpha_mode` and `double_sided`) alongside
+  the source-compatible factor fields. `ModelAnimation::sync_materials` rebuilds
+  it from the scene material after loading and after material/object overrides.
 - `LoadedModelScene::playback_scene()` removes the static bind-pose copies of
   skinned nodes, so they are drawn exactly once by the GPU skinning path. A
   scene with skins but no clips still draws the bind pose.
@@ -664,10 +741,13 @@ oncraft-native.exe --window --model-scene export\hero.glb ^
 
 Current skinned-path limits:
 
-- Material factors only (base colour, metallic/roughness, emissive, alpha-mask
-  cutoff). Imported base-colour textures are used by the static path but not by
-  the skinned path yet. `BLEND` materials are also static-path only: skinned
-  draws are opaque and always write alpha `1.0`.
+- Skinned draws use the same five-texture PBR material evaluation as the static
+  path (base colour, metallic-roughness, normal map with `normalScale`,
+  occlusion with `occlusionStrength`, emissive, `alphaMode=opaque/mask/blend`
+  and `doubleSided`). An opaque or masked skinned draw casts into the shared
+  cascade map through `shadow_skinning.wgsl`; blend draws use the transparent
+  pipeline without depth writes and are excluded from depth prepass, shadow
+  casting and velocity.
 - Morph-target `weights` channels are parsed but skipped, and there is no
   blending between clips.
 - At most 128 joints per skin and four vertex influences, matching the GPU
@@ -686,19 +766,24 @@ Supported today is deliberately bounded:
   rejects those at cook time.
 - **LOD 0 only.** `lods[].geometry` is ignored; the runtime always draws the
   base primitive.
-- **Base-colour texture only.** Normal, metallic/roughness, occlusion and
-  emissive textures are not sampled. The shader is a directional-lit
-  metallic/roughness approximation, not the full glTF material graph.
-- **Alpha blending is sorted per draw, not per triangle.** Blend draws are
-  ordered far-to-near by their mesh bounds centre and never write depth. This is
-  adequate for glass canopies and holograms; it cannot resolve intersecting
-  transparent surfaces inside one draw.
-- **RGBA8 textures only in the runtime.** A KTX2 base-colour texture is
-  rejected with an actionable message; re-cook with `--texture-format rgba8`.
-  The importer's KTX2/BC7 path remains available for a future compressed
-  sampler.
-- **No CSM shadows from imported meshes yet.** They receive the existing
-  directional light but do not cast into the shared cascade map.
+- **Full material graph on the static and skinned paths.** All five texture
+  slots (base colour, metallic-roughness, normal, occlusion, emissive) are
+  sampled, along with `normalScale`, `occlusionStrength`, alpha modes and
+  `doubleSided`. The shader is still a directional-lit metallic/roughness
+  approximation, not the full glTF material graph: there is no clearcoat, sheen,
+  transmission texture or refraction, and no anisotropy beyond
+  metallic-roughness.
+- **Alpha blending is sorted per draw, not per triangle.** Blend draws
+  (static and skinned) are ordered far-to-near by their mesh bounds centre and
+  never write depth. This is adequate for glass canopies and holograms; it
+  cannot resolve intersecting transparent surfaces inside one draw.
+- **KTX2 is rejected for any referenced texture slot.** The runtime uploads RGBA8
+  blobs only; a KTX2 texture in any of the five slots is rejected with an
+  actionable message to re-cook with `--texture-format rgba8`. The importer's
+  KTX2/BC7 path remains available for a future compressed sampler.
+- **No CSM shadows from static imported meshes yet.** Static imported draws
+  receive the existing directional light but do not cast into the shared cascade
+  map; skinned opaque/masked draws do cast through `shadow_skinning.wgsl`.
 - **Model-scene camera is bounds-derived.** The bridge-free viewer uses an
   explicit camera frame: distance is fitted to the scene radius, near/far scale
   with it, and the live space camera's 10–250 clamp does not apply. Millimetre
@@ -710,13 +795,11 @@ Supported today is deliberately bounded:
   instance of a model plays the same clip at the same time. There is no
   per-instance clip/time, morph target, LOD selection or scene-graph update.
 - **One material per primitive, no per-instance material overrides beyond tint
-  and emissive.** Runtime `--material-overrides` patches the static imported
-  scene at load time and is not applied per `modelInstances` entry. Normal/
-  metallic-roughness/occlusion/emissive textures are not sampled, and the shader
-  remains the directional-lit approximation described above.
-- **No CSM shadow casting from imported models.** Static and dynamic imported
-  meshes receive the directional light but do not cast into the shared cascade
-  map.
+  and emissive.** Runtime `--material-overrides` patches the loaded
+  `--model-scene`, named `--model` assets and attachments (static and skinned)
+  at load time, including `normalScale`, `occlusionStrength` and `doubleSided`
+  patches, and is not applied per `modelInstances` entry. The shader remains the
+  directional-lit approximation described above.
 - **No per-instance culling or batching across models.** Instances are grouped
   per registered model draw; there is no LOD, impostor or occlusion culling for
   them.
@@ -737,12 +820,16 @@ The loader validates every cross-reference it uses and rejects:
 - unknown `format`/`version`;
 - missing node parents, parent cycles, missing meshes/materials/textures;
 - missing or wrong-sized RGBA8 blobs;
-- unsupported sampler modes and non-RGBA8 base-colour textures;
+- unsupported sampler modes and non-RGBA8 textures in any of the five material
+  texture slots;
+- non-finite `emissiveStrength`, `normalScale` or `occlusionStrength` values;
 - empty scenes, zero-length meshes/indices, out-of-range indices, non-finite
   transforms/vertices/materials;
 - malformed material overrides: wrong format/version, unknown fields, empty
-  patches, non-finite values, both `index` and `name`, duplicate targets, and
-  unknown or ambiguous material/object names;
+  patches, non-finite values, empty/whitespace `modelId`, both `index` and
+  `name`, duplicate targets (including per-`modelId` scope), unknown or
+  ambiguous material/object names, unknown `modelId` targets, and unscoped
+  entries when `--model-scene` is not loaded;
 - raw glTF/GLB import failures: unsupported extensions/compression, missing
   external buffers/images, limit overflows;
 - bad animation selection: `--model-clip` targeting a scene/model without
@@ -751,6 +838,8 @@ The loader validates every cross-reference it uses and rejects:
   names, or a malformed `<bone>=<file>` value.
 
 The renderer independently re-validates the flattened `ModelScene` and checks
-device buffer/texture limits before creating any wgpu object. A bad scene returns
+device buffer/texture limits before creating any wgpu object. Skinned material
+factors, strengths and texture dimensions/RGBA lengths are also validated with
+exact `InvalidMaterial` reasons. A bad scene returns
 `ModelSceneError`/`ModelSceneLoadError`; nothing panics, and the previous frame
 path is restored when a scene is cleared.

@@ -9,7 +9,7 @@ use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    AtmosphereSettings, HdrPostSettings, RendererOptions, TerrainFrame, WgpuRenderer,
+    AtmosphereSettings, HdrPostSettings, RendererOptions, SkyMode, TerrainFrame, WgpuRenderer,
 };
 
 const WIDTH: u32 = 320;
@@ -100,4 +100,29 @@ fn noop_atmosphere_sky_and_terrain_fog_pipelines_construct_and_toggle() {
     assert!(renderer.terrain_atmosphere_active());
     renderer.render(&prepared, &view).expect("default frame");
     assert!(!renderer.terrain_atmosphere_active());
+}
+
+#[test]
+fn noop_sky_mode_atmosphere_activates_the_analytic_sky_without_terrain() {
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let options = RendererOptions::headless_for_tests();
+    assert_eq!(SkyMode::Space, options.sky_mode);
+
+    let mut space =
+        WgpuRenderer::new_headless(options, WIDTH, HEIGHT).expect("NOOP default space renderer");
+    space.render(&prepared, &view).expect("space frame");
+    assert!(!space.terrain_atmosphere_active());
+
+    let mut outdoor = WgpuRenderer::new_headless(
+        RendererOptions {
+            sky_mode: SkyMode::Atmosphere,
+            ..RendererOptions::headless_for_tests()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("NOOP atmosphere fallback renderer");
+    outdoor.render(&prepared, &view).expect("atmosphere frame");
+    assert!(outdoor.terrain_atmosphere_active());
 }

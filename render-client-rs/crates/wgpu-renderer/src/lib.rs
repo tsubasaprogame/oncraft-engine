@@ -7,6 +7,7 @@
 //! * ни одного `unsafe` и ни одного vendor-расширения в baseline.
 
 pub mod atmosphere;
+pub mod b8;
 pub mod bloom;
 pub mod body_batch;
 mod city_background;
@@ -41,6 +42,8 @@ mod terrain_texture;
 pub mod text;
 mod tonemap;
 pub mod ui_kit;
+#[cfg(test)]
+mod ui_preview;
 pub mod vegetation;
 pub mod water;
 
@@ -64,7 +67,7 @@ pub use culling::{
 };
 pub use device::{
     backend_name, capabilities_from, create_instance, AdapterChoice, BackendSelection,
-    NativeBackend, RendererOptions,
+    NativeBackend, RendererOptions, SkyMode,
 };
 pub use error::{is_surface_recoverable, RenderError};
 pub use fxaa::{fxaa_format_supported, FrameOptions};
@@ -133,11 +136,11 @@ pub use shadow::{
 pub use skinning::{
     bar_mesh, bone_palette_from_local, capsule_mesh, compose_bone_palette,
     compose_world_transforms, SkinnedDraw, SkinnedFrame, SkinnedInstance, SkinnedMesh,
-    SkinnedMeshHandle, SkinnedVelocityInstance, SkinnedVertex, SkinningError, SkinningFrameOptions,
-    SkinningFrameUniform, SkinningRenderer, BAR_MESH_JOINTS, CAPSULE_MESH_JOINTS,
-    MAX_SKIN_INFLUENCES, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES, SKINNED_VELOCITY_INSTANCE_BYTES,
-    SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES, SKINNING_SHADOW_FRAME_UNIFORM_BYTES,
-    WEIGHT_SUM_EPSILON,
+    SkinnedMeshHandle, SkinnedPbrMaterial, SkinnedVelocityInstance, SkinnedVertex, SkinningError,
+    SkinningFrameOptions, SkinningFrameUniform, SkinningRenderer, BAR_MESH_JOINTS,
+    CAPSULE_MESH_JOINTS, MAX_SKIN_INFLUENCES, MAX_SKIN_JOINTS, SKINNED_INSTANCE_BYTES,
+    SKINNED_VELOCITY_INSTANCE_BYTES, SKINNED_VERTEX_BYTES, SKINNING_FRAME_UNIFORM_BYTES,
+    SKINNING_SHADOW_FRAME_UNIFORM_BYTES, WEIGHT_SUM_EPSILON,
 };
 pub use sky::SkyUniform;
 pub use sprite_batch::{

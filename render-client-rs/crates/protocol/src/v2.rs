@@ -17,6 +17,10 @@
 //! so JSON Lines and binary transport expose the same native skinned frame.
 //! `RenderSnapshot.model_instances` is carried as field 103, so dynamic
 //! imported-model instances also survive binary transport.
+//!
+//! `RenderSnapshot.race_hud` is an additive schema-v1 JSON field that the v2
+//! protobuf message does not contain yet, so binary transport drops it along
+//! with `entities` and `camera`.
 
 #[allow(clippy::all, warnings)]
 mod generated {
@@ -47,6 +51,7 @@ pub const RENDER_V2_CAPABILITIES: &[&str] = &[
     "render-origin",
     "space-unit",
     "model-instances",
+    "rich-text",
 ];
 
 /// v1 default for `RenderChoice.enabled` is `true`; proto3 presence lets us

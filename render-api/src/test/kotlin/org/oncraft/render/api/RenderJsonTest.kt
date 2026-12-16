@@ -3,6 +3,7 @@ package org.oncraft.render.api
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -195,6 +196,50 @@ class RenderJsonTest {
         )
         assertEquals(null, legacyCommand.moveX)
         assertEquals(null, legacyCommand.fire)
+    }
+
+    @Test
+    fun `race hud is an additive snapshot payload`() {
+        val hud = RenderRaceHud(
+            speed = 23.5,
+            nextCheckpointId = "cp-2",
+            lapsCompleted = 1,
+            lapCount = 3,
+            phase = RenderRacePhase.RACING,
+            countdownRemainingTicks = 0,
+            lastLapTicks = 5400,
+            bestLapTicks = 5100,
+            playerFinished = false,
+            position = 2,
+            totalCars = 3,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 5,
+            tick = 120,
+            systemId = "race-demo",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            raceHud = hud,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"raceHud\""))
+        assertTrue(encoded.contains("\"nextCheckpointId\":\"cp-2\""))
+        assertTrue(encoded.contains("\"phase\":\"RACING\""))
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(hud, restored.raceHud)
+
+        // Old snapshots without the field stay valid and omit it when encoded.
+        val legacy = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"race-demo","worldPhase":"RESOLVING","ships":[],"bodies":[]}""",
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(null, legacy.raceHud)
+        assertFalse(RenderJson.encode(legacy).contains("raceHud"))
     }
 
     @Test
@@ -514,6 +559,90 @@ class RenderJsonTest {
         assertEquals(snapshot, restored)
         assertEquals("Капитан", restored.interaction?.dialogue?.speaker)
         assertEquals(listOf("medkit"), restored.interaction?.activities?.single()?.reward?.items?.map { it.itemId })
+    }
+
+    @Test
+    fun `rich text survives json round trip and stays additive`() {
+        val richBody = RenderRichText(
+            segments = listOf(
+                RenderTextSegment("Баланс: "),
+                RenderTextSegment("150", token = "credits", bold = true),
+                RenderTextSegment(" кр."),
+            ),
+        )
+        val richObjective = RenderRichText(
+            segments = listOf(RenderTextSegment("День "), RenderTextSegment("3", token = "day")),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 15,
+            tick = 480,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            interaction = RenderInteraction(
+                credits = 150,
+                dialogue = RenderDialogue(
+                    sessionId = "session-1",
+                    dialogueId = "hub-dialogue",
+                    npcId = "hub-npc",
+                    title = "Разговор",
+                    speaker = "Капитан",
+                    body = "Баланс: 150 кр.",
+                    choices = listOf(
+                        RenderChoice(
+                            id = "pay",
+                            text = "Заплатить 150",
+                            richText = RenderRichText(
+                                segments = listOf(
+                                    RenderTextSegment("Заплатить "),
+                                    RenderTextSegment("150", token = "credits", bold = true),
+                                ),
+                            ),
+                        ),
+                    ),
+                    richBody = richBody,
+                ),
+                activities = listOf(
+                    RenderActivitySummary(
+                        activityId = "delivery",
+                        title = "Доставка",
+                        objective = "День 3",
+                        status = RenderActivityStatus.ACTIVE,
+                        richObjective = richObjective,
+                    ),
+                ),
+            ),
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"richBody\""), encoded)
+        assertTrue(encoded.contains("\"richObjective\""), encoded)
+        assertTrue(encoded.contains("\"richText\""), encoded)
+        assertFalse(encoded.contains("\"token\":null"), encoded)
+        assertFalse(encoded.contains("\"bold\":false"), encoded)
+        assertFalse(encoded.contains("richTitle"), encoded)
+        assertFalse(encoded.contains("richSpeaker"), encoded)
+
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(richBody, restored.interaction?.dialogue?.richBody)
+        assertEquals(richObjective, restored.interaction?.activities?.single()?.richObjective)
+
+        val plain = RenderDialogue(
+            sessionId = "s",
+            dialogueId = "d",
+            npcId = "n",
+            title = "T",
+            speaker = "S",
+            body = "B",
+            choices = listOf(RenderChoice("c", "Plain")),
+        )
+        val plainJson = RenderJson.encode(plain)
+        assertFalse(plainJson.contains("\"rich"), plainJson)
+        assertFalse(plainJson.contains("\"bold\""), plainJson)
+        assertFalse(plainJson.contains("\"token\""), plainJson)
     }
 
     @Test
@@ -968,5 +1097,48 @@ class RenderJsonTest {
         assertEquals(null, instance.tint)
         assertEquals(null, instance.emissive)
         assertEquals(null, instance.layer)
+    }
+
+    @Test
+    fun `camera projection is an additive schema one field`() {
+        val plainCamera = RenderCamera(mode = RenderCameraMode.CHASE, targetId = "car")
+        val plainEncoded = RenderJson.encode(plainCamera)
+        assertFalse(plainEncoded.contains("projection"), plainEncoded)
+        assertFalse(plainEncoded.contains("orthoHalfHeight"), plainEncoded)
+
+        val legacySnapshot = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":3,"tick":0,
+                 "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+                 "camera":{"mode":"CHASE","targetId":"car"}}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(legacySnapshot)
+        val legacyCamera = legacySnapshot.camera!!
+        assertEquals(RenderCameraProjection.PERSPECTIVE, legacyCamera.projection)
+        assertEquals(null, legacyCamera.orthoHalfHeight)
+
+        val orthoSnapshot = RenderSnapshot(
+            sequence = 4,
+            tick = 1,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            camera = RenderCamera(
+                mode = RenderCameraMode.CHASE,
+                targetId = "car",
+                projection = RenderCameraProjection.ORTHOGRAPHIC,
+                orthoHalfHeight = 12.5f,
+            ),
+        )
+        val orthoEncoded = RenderJson.encode(orthoSnapshot)
+        assertTrue(orthoEncoded.contains("\"projection\":\"ORTHOGRAPHIC\""), orthoEncoded)
+        assertTrue(orthoEncoded.contains("\"orthoHalfHeight\":12.5"), orthoEncoded)
+        val restored = RenderJson.decodeServerMessage(orthoEncoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(orthoSnapshot, restored)
+        assertEquals(RenderCameraProjection.ORTHOGRAPHIC, restored.camera!!.projection)
+        assertEquals(12.5f, restored.camera!!.orthoHalfHeight)
     }
 }

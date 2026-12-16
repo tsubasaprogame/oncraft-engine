@@ -52,6 +52,8 @@ fun main() = runBlocking {
         galaxy = root.domain.galaxyEngine,
         activityRegistry = root.registry.activity,
         markets = root.session.marketSlices,
+        templateRegistry = root.registry.template,
+        factionRegistry = root.registry.faction,
     )
     val hyperjumpBoundary = HyperjumpBoundary(
         initialSession = session,

@@ -55,6 +55,7 @@ fn snapshot(sequence: i64, ships: Vec<RenderShip>) -> RenderSnapshot {
         camera: None,
         skinned_entities: Vec::new(),
         model_instances: Vec::new(),
+        race_hud: None,
     }
 }
 

@@ -17,6 +17,8 @@
     { "moduleLicense": "Zlib License", "moduleName": "org.recast4j:.*" },
 
     { "moduleLicense": "GNU Lesser General Public License", "moduleName": "javazoom:jlayer" },
-    { "moduleLicense": "LGPL-2.1-only", "moduleName": "org.jflac:jflac-codec" }
+    { "moduleLicense": "LGPL-2.1-only", "moduleName": "org.jflac:jflac-codec" },
+
+    { "moduleLicense": "GPL-2.0-only WITH Classpath-exception-2.0", "moduleName": "org.oncraft.packaging:bundled-openjdk-runtime" }
   ]
 }

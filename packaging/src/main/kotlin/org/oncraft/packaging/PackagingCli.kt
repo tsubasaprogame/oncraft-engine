@@ -15,6 +15,7 @@ private val USAGE = listOf(
     "  --race-demo-install <dir>",
     "  --native-exe <file>",
     "  --preset <file>",
+    "  --runtime-image <dir>",
     "  --version <version>",
 ).joinToString("\n")
 
@@ -35,6 +36,7 @@ fun main(args: Array<String>) {
             raceDemoInstall = Path.of(requireOption(options, "race-demo-install")),
             nativeExe = Path.of(requireOption(options, "native-exe")),
             preset = Path.of(requireOption(options, "preset")),
+            runtimeImage = Path.of(requireOption(options, "runtime-image")),
         )
         val result = PortableArchive.build(plan.rootName, plan.entries, output)
         println(
@@ -46,24 +48,4 @@ fun main(args: Array<String>) {
         System.err.println("packaging: ${error.message}")
         exitProcess(1)
     }
-}
-
-private fun parseOptions(args: Array<String>): Map<String, String> {
-    val options = LinkedHashMap<String, String>()
-    var index = 0
-    while (index < args.size) {
-        val name = args[index]
-        require(name.startsWith("--")) { "Unexpected argument: $name" }
-        require(index + 1 < args.size) { "Missing value for $name" }
-        val key = name.removePrefix("--")
-        require(options.put(key, args[index + 1]) == null) { "Duplicate option: $name" }
-        index += 2
-    }
-    return options
-}
-
-private fun requireOption(options: Map<String, String>, name: String): String {
-    val value = options[name]
-    require(!value.isNullOrBlank()) { "Missing required option --$name" }
-    return value
 }

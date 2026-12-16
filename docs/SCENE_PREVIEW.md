@@ -182,11 +182,12 @@ GPU-тесты используют реальный `editor/src/main/resources/
   screen-space reflections за пределами штатных настроек рендерера.
 - Неизвестные компоненты и неподдерживаемые поля честно логируются, но не
   эмулируются.
-- PNG кодируется целиком после readback; persistent-режим переиспользует процесс
-  и устройство, а inline-ответ передаёт PNG base64-строкой без временного файла
-  (см. раздел 7).
+- В v1 PNG кодируется целиком после readback; persistent-режим переиспользует
+  процесс и устройство, а inline-ответ передаёт PNG base64-строкой без
+  временного файла (см. раздел 7). Protocol v2 передаёт top-down RGBA8 сырыми
+  байтами без PNG/base64 и поддерживает camera-only дельту (см. раздел 8).
 
-## 7. Persistent session protocol (v1)
+## 7. Persistent session protocol (v1, legacy fallback)
 
 `oncraft-scene-preview --session` (alias `--serve`) keeps one process and one
 wgpu device alive. It reads one JSON request per stdin line and writes exactly
@@ -309,27 +310,22 @@ Two identical requests therefore produce the same pixels on the same adapter.
 
 `SessionScenePreviewRenderer` implements the existing `ScenePreviewRenderer`
 boundary. It starts the process once (lazily, on the first SCENE request),
-writes one request at a time, correlates response lines by `id`, enforces the
-configured timeout and verifies the response checksum before decoding. A
-timeout kills the child so the next request can start a fresh one; `close()`
-terminates it.
+writes one request at a time, correlates responses by `id`, enforces the
+configured timeout and verifies checksums before decoding. A timeout kills the
+child so the next request can start a fresh one; `close()` terminates it.
 
-Requests use inline mode by default: the editor sends `inlinePng: true`, decodes
-the base64 payload and verifies SHA-256 in memory, so no temporary PNG exists.
-Frames wider/taller than 4096 px automatically use `outputPath` without touching
-the inline state.
-
-If the child rejects the inline request with `INVALID_REQUEST` (an older binary
-ignores `inlinePng` and then misses `outputPath`), the editor retries the same
-frame once through the file contract. A successful retry proves the binary
+The renderer prefers protocol v2 (section 8) and falls back to v1 PNG when the
+child rejects v2 with `UNSUPPORTED_VERSION`. Within v1, requests use inline mode
+by default: the editor sends `inlinePng: true`, decodes the base64 payload and
+verifies SHA-256 in memory, so no temporary PNG exists. Frames wider/taller than
+4096 px automatically use `outputPath` without touching the inline state. If
+the child later rejects the inline request with `INVALID_REQUEST` (an even older
+binary ignores `inlinePng` and then misses `outputPath`), the editor retries the
+same frame once through the file contract. A successful retry proves the binary
 predates inline mode; the renderer logs it once, exposes it as
 `inlineUnsupportedReason`, and sends `outputPath` requests afterwards. If the
 file retry fails too, the original inline error is returned and inline mode
 stays enabled.
-
-`cancelActive()` cannot abort a frame that is already executing inside the
-child. The in-flight response is awaited (bounded by the timeout) and the
-controller discards it by revision. This keeps the session stream in sync.
 
 If the session cannot start (for example, an older binary without `--session`),
 the renderer logs the reason once, exposes it as `sessionDegradedReason` and
@@ -346,19 +342,173 @@ cd ..
 ./gradlew :editor:test
 ```
 
-The GPU session tests render two sequential camera requests through one
-process, once through `outputPath` and once inline (base64 + SHA-256 + PNG
-decoding), and skip with a message when no headless wgpu adapter is available.
-Kotlin session tests use an in-memory transport, so they never spawn a process
-or touch a GPU.
+The GPU session tests render sequential v1 and v2 requests through one process
+and skip with a message when no headless wgpu adapter is available. Kotlin
+session tests use an in-memory transport, so they never spawn a process or
+touch a GPU.
 
 ### Remaining limitations
 
-- The protocol still serializes a PNG per frame (now over the line protocol in
-  inline mode); a shared GPU texture or surface is not implemented yet.
-- Inline mode adds base64 overhead (~4/3) and a 32 MiB / 4096 px ceiling; large
-  frames must use `outputPath`.
-- There is no per-frame cancellation and no request pipelining beyond the
-  single in-flight request the editor sends.
+- v1 still serializes a PNG per frame (now over the line protocol in inline
+  mode); v2 avoids that with raw RGBA8, but neither has a shared GPU texture or
+  surface yet.
+- v1 inline mode adds base64 overhead (~4/3) and a 32 MiB / 4096 px ceiling;
+  large v1 frames must use `outputPath`. v2 has its own 64 MiB raw-frame and
+  4096 px ceiling (section 8).
+- The server processes one request at a time and cannot abort a GPU frame that
+  is already executing. v2 cancellation is revision-based: the server rejects
+  cancelled/stale revisions before rendering and acknowledges the cancel, while
+  the client consumes any in-flight frame to keep the stream aligned.
 - Session mode keeps the one-shot camera/lighting/terrain subset; it does not
   add gameplay, physics, animation, asset formats or scene features.
+
+## 8. Persistent session protocol v2 (raw RGBA8)
+
+Protocol v2 is additive on the same `--session` process and stdin/stdout
+stream. A client opts in per request with `"version": 2`; v1 requests and
+responses keep their exact shape (section 7). Both versions can be mixed on
+one process, and an old binary rejects a v2 request with
+`UNSUPPORTED_VERSION` (response `version: 1`) without breaking its stream, so
+clients can downgrade permanently to v1.
+
+### v2 render request
+
+One JSON object per stdin line:
+
+```json
+{"version":2,"id":"preview-7",
+ "sceneRevision":3,"revision":17,
+ "scene":{"version":1,"id":"scene","entities":[]},
+ "camera":{"position":[x,y,z],"target":[x,y,z],"fovY":60},
+ "width":1280,"height":720}
+```
+
+- `version` must be `2`. `id` is a non-empty correlation id.
+- `sceneRevision` (required) identifies the scene content. It is chosen by the
+  client and must increase whenever the scene changes; identical scene JSON
+  should reuse the same revision.
+- `revision` (optional, defaults to `sceneRevision`) orders requests for
+  cancellation and stale-frame dropping.
+- `scene` or `scenePath` is optional. When present, the server parses/validates
+  the scene and caches its `PreviewPlan` for `sceneRevision`. When omitted, the
+  request is a **camera-only delta**: the server reuses the cached plan for the
+  matching `sceneRevision` and only rebuilds camera/frame state. A camera-only
+  request against an unknown revision fails with `INVALID_REQUEST`:
+  `camera-only request references unknown sceneRevision N; include scene or scenePath`.
+- `camera` is required in the same format as v1. `width`/`height` are optional
+  like v1 and default to `1280x720`. They must be `1..4096`
+  (`MAX_SESSION_DIMENSION`) and the resulting `width * height * 4` payload must
+  not exceed **64 MiB** (`MAX_RAW_FRAME_BYTES`, exactly 4096x4096x4).
+- PNG/output fields are rejected: a v2 render with `inlinePng: true` or
+  `outputPath` returns `INVALID_REQUEST` ("use protocol version 1 for PNG or
+  outputPath").
+- Unknown fields are ignored, matching SceneDocument/v1 parsing.
+
+### v2 response framing
+
+A successful v2 frame is a single JSON header line followed immediately by
+exactly `byteLength` raw bytes:
+
+```text
+{"version":2,"id":"preview-7","ok":true,"format":"rawRgba8",
+ "sceneRevision":3,"requestRevision":17,"cameraOnly":false,
+ "width":1280,"height":720,"byteLength":3686400,"sha256":"<rgba digest>"}\n
+<byteLength bytes of top-down, row-major, tightly packed RGBA8, no newline>
+```
+
+- The payload is 4 bytes per pixel (R, G, B, A in sRGB-encoded display order,
+  straight alpha), rows top-to-bottom with no row padding. There is no
+  trailing newline or delimiter after the payload; the next response starts
+  with the next JSON line.
+- `sha256` is the lowercase SHA-256 of the raw RGBA8 payload bytes.
+- `cameraOnly` is `true` when the request omitted `scene`/`scenePath` and the
+  cached `PreviewPlan` was reused.
+- Failure, cancellation and stale-revision responses are normal JSON lines
+  with `"version": 2` and `ok: false` (no binary payload).
+
+| `error.code` | Meaning |
+|---|---|
+| `INVALID_JSON` | the line is not a JSON object |
+| `UNSUPPORTED_VERSION` | missing `version`, or a version other than `1`/`2` (response `version: 1` for unsupported/missing version) |
+| `INVALID_REQUEST` | missing/conflicting/referenced scene revision, bad camera, size/raw-byte limit, or `inlinePng`/`outputPath` on v2 |
+| `SCENE_ERROR` | scene unreadable, malformed or invalid SceneDocument |
+| `RENDER_ERROR` | no adapter, render/readback failure, wrong backend byte count, or backend-returned raw frame above the session byte limit |
+| `CANCELLED` | request revision was cancelled or is older than the highest accepted v2 revision |
+
+### Cancel and stale revisions
+
+```json
+{"version":2,"type":"cancel","revision":17}
+```
+
+- `type` defaults to `render`; `type: "cancel"` requires `revision` (the alias
+  `sceneRevision` is also accepted, and `id` is optional).
+- The server tracks the highest cancelled revision (`cancelled_through`),
+  answers with a JSON acknowledgement line and keeps the session alive:
+
+```json
+{"version":2,"type":"cancelAck","revision":17,"ok":true,"id":"optional"}
+```
+
+- Any later v2 render whose `revision` is `<= cancelled_through`, or is lower
+  than the highest accepted v2 revision (stale), fails with `CANCELLED` before
+  any GPU work. Newer revisions continue normally.
+- The client must skip `cancelAck` lines and non-matching ids while awaiting a
+  frame; if a stale v2 success header is skipped, its `byteLength` payload must
+  be consumed to keep the stream aligned.
+- Cancellation is cooperative at request boundaries: the single-threaded loop
+  completes a frame already being rendered, then reads the cancel line and
+  enforces `cancelled_through` for subsequent requests.
+
+### v2 limits and determinism
+
+- Width/height are capped at **4096** per axis and raw payloads at **64 MiB**;
+  requests above either limit fail during parsing with `INVALID_REQUEST`
+  before GPU work.
+- v2 frames are throttled to **60 fps** (`MAX_SESSION_FPS`): if the previous v2
+  frame finished less than `1/60 s` ago, the session sleeps the remainder
+  before rendering the next one (v1 requests are not throttled).
+- Rendering remains synchronous and frame time is fixed at `0`; identical
+  scene JSON, camera and dimensions produce identical raw bytes and `sha256`
+  on the same adapter, independent of `sceneRevision`/`revision` bookkeeping.
+- Malformed input, unsupported versions, bad scenes, cancelled revisions and
+  render failures produce an error line and keep the process alive. EOF exits
+  `0`; a broken stdout pipe also exits cleanly (including mid raw payload).
+
+### Editor integration (v2-first)
+
+`SessionScenePreviewRenderer` sends v2 first and negotiates transparently:
+
+- `SessionScenePreviewRenderer` serializes the `SceneDocument`, derives a
+  monotonic `sceneRevision` whenever the canonical scene JSON changes, records
+  the `sceneRevision` cached by the child after a successful frame, and omits
+  `scene` on subsequent same-revision camera updates (camera-only delta). A
+  restarted child clears the cache and receives the scene again.
+- `PreviewController` assigns a monotonic request revision per request,
+  forwards it through the revision-aware
+  `ScenePreviewRenderer.render(..., revision)`, coalesces debounced requests
+  through a conflated channel, cancels active work on new requests/clear/close,
+  and discards late results by revision.
+- A raw frame is validated before decoding: version `2`, format `rawRgba8`,
+  requested vs reported width/height, `byteLength == width * height * 4`, the
+  64 MiB bound, matching `sceneRevision`/`requestRevision`, and SHA-256 of the
+  payload. Decoding uses Skia `RGBA_8888` directly into a Compose
+  `ImageBitmap` (`PreviewImageDecoder.decodeRgba`) with no PNG/base64 step.
+  Transport framing errors (invalid header length, truncated payload, EOF or
+  timeout) reset/kill the session so the next request starts clean.
+- `cancelActive()` writes `{"version":2,"type":"cancel","revision":N}` once
+  for the active v2 revision without taking the render lock. Its
+  `cancelAck`/late frame is consumed to keep the stream framed; the result maps
+  to `PreviewErrorKind.CANCELLED`. If the agent child rejects v2 with
+  `UNSUPPORTED_VERSION`, the renderer permanently switches to the v1 path on
+  the same process (inline PNG over the line protocol, then legacy
+  `outputPath` fallback for older binaries) and exposes `v2FallbackReason` and
+  `sessionProtocolVersion`. Dimensions above 4096 or above the 64 MiB raw
+  frame limit use v1/outputPath directly without attempting v2.
+- Interactive camera orbit/zoom and viewport resize flow through
+  `PreviewController`; camera-only updates reuse the process and cached scene
+  plan, while scene edits advance the revision, cancel stale work and are
+  coalesced so only the latest edit is rendered.
+- If the session cannot start (for example, an older binary without `--session`),
+  the renderer logs the reason once, exposes it as `sessionDegradedReason` and
+  falls back to the existing one-shot `ProcessScenePreviewRenderer`.

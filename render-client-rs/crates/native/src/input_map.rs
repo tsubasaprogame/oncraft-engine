@@ -1,18 +1,18 @@
-//! Configurable native input map: shared action/binding JSON (schema v1-v3)
-//! and keyboard bindings.
+//! Configurable native input map: shared action/binding JSON (schema v1-v4)
+//! and keyboard, mouse and gamepad bindings.
 //!
 //! ## Scope
 //!
 //! This is the native (Rust/wgpu) adapter for the shared action/binding JSON:
-//! it parses the versioned document, resolves keyboard bindings into action
-//! state and maps the vehicle actions onto [`RaceInput`] intent. It never
-//! simulates physics and never talks to the bridge; the window turns the
-//! intent into `SET_VEHICLE_INPUT`.
+//! it parses the versioned document, resolves bindings into action state,
+//! manages the enabled context set (with stack snapshots) and maps the vehicle
+//! actions onto [`RaceInput`] intent. It never simulates physics and never
+//! talks to the bridge; the window turns the intent into `SET_VEHICLE_INPUT`.
 //!
 //! ```json
 //! {
 //!   "format": "oncraft.input-map",
-//!   "version": 3,
+//!   "version": 4,
 //!   "contexts": [{"id": "gameplay", "priority": 100, "enabledByDefault": true}],
 //!   "actions": [
 //!     {
@@ -27,16 +27,19 @@
 //!
 //! ## Determinism
 //!
-//! Actions are stored sorted by id. Bindings keep their file order and a
-//! contribution with the largest absolute value wins; equal magnitudes keep
-//! the first binding, so a hand-edited file always resolves the same way.
-//! There is no wall clock, hash-order iteration or thread in the resolver.
+//! Actions are stored sorted by id. Active contexts are visited by descending
+//! priority, then id; a context owns every control its bindings reference, so
+//! lower contexts never see those controls. Bindings keep their file order and
+//! a contribution with the largest absolute value wins; equal magnitudes keep
+//! the first binding/context, so a hand-edited file always resolves the same
+//! way. There is no wall clock, hash-order iteration or thread in the resolver.
 //!
 //! ## Limitations (this pass)
 //!
 //! Keyboard, gamepad (`gamepadButton`, `gamepadAxis`, `gamepadStick`) and
-//! `mouseButton` bindings resolve into actions. Mouse wheel bindings are not
-//! part of schema v1 yet; the window keeps raw wheel zoom. See
+//! `mouseButton` bindings resolve into actions; predicates and chords from the
+//! Kotlin model are parsed/ignored. Mouse wheel bindings are not part of the
+//! schema yet; the window routes wheel events through the input router. See
 //! `docs/INPUT-MAP-NATIVE.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,6 +191,43 @@ impl Default for InputContext {
             priority: default_priority(),
             enabled_by_default: true,
         }
+    }
+}
+
+/// Immutable snapshot of which input contexts were explicitly enabled.
+///
+/// Captured by [`ActionResolver::push_contexts`] and restored by
+/// [`ActionResolver::pop_contexts`]. It is a value object: later enable/disable
+/// calls do not mutate it, and the covered ids are kept in lexicographic order
+/// so iteration is deterministic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextSnapshot {
+    enabled: BTreeMap<String, bool>,
+}
+
+impl ContextSnapshot {
+    /// Number of contexts covered by this snapshot.
+    pub fn size(&self) -> usize {
+        self.enabled.len()
+    }
+
+    /// True when no context is covered (only possible for an empty map).
+    pub fn is_empty(&self) -> bool {
+        self.enabled.is_empty()
+    }
+
+    /// Covered context ids in lexicographic order.
+    pub fn context_ids(&self) -> impl Iterator<Item = &str> {
+        self.enabled.keys().map(String::as_str)
+    }
+
+    /// Whether `id` was enabled when the snapshot was taken. Unknown ids are
+    /// rejected instead of silently reading as disabled.
+    pub fn is_enabled(&self, id: &str) -> Result<bool, String> {
+        self.enabled
+            .get(id)
+            .copied()
+            .ok_or_else(|| format!("unknown context \"{id}\" in context snapshot"))
     }
 }
 
@@ -513,7 +553,7 @@ impl InputMap {
 }
 
 /// One physical control a binding can resolve to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Control {
     Key(String),
     PhysicalKey(String),
@@ -638,6 +678,8 @@ impl VehicleIntent {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Contribution {
+    /// Index into the resolver's canonical context order.
+    context: usize,
     control: Control,
     scale: f32,
     dead_zone: f32,
@@ -652,16 +694,29 @@ struct ResolvedAction {
 
 /// Event-driven action resolver.
 ///
-/// A key press/release or a new gamepad snapshot updates the held state and
-/// immediately recomputes every action, so `was_pressed`/`was_released`
-/// describe the transition that just happened. No frame clock is read.
+/// A key press/release, a mouse-button transition or a new gamepad snapshot
+/// updates the held state and immediately recomputes every action, so
+/// `was_pressed`/`was_released` describe the transition that just happened. No
+/// frame clock is read.
 ///
-/// Keyboard and gamepad contributions are combined with the same rules:
+/// Active contexts are visited by descending priority, then id. A context owns
+/// every control referenced by its bindings, so higher-priority contexts hide
+/// those controls from lower ones even when their action is not active.
+/// Keyboard, mouse and gamepad contributions are combined with the same rules:
 /// buttons set `is_down` (logical OR) and the contribution with the largest
-/// absolute value wins; ties keep the first binding in file order. Bindings are
+/// absolute value wins; ties keep the first binding/context. Bindings are
 /// therefore deterministic regardless of which device produced the input.
+///
+/// Changing the active context set clears action edge history on the next
+/// recompute: held controls in a newly active context report a fresh press and
+/// actions that are no longer visible report neutral, so nothing stays stuck.
 #[derive(Debug, Clone)]
 pub struct ActionResolver {
+    contexts: Vec<InputContext>,
+    context_index: BTreeMap<String, usize>,
+    context_enabled: Vec<bool>,
+    context_controls: Vec<BTreeSet<Control>>,
+    active_signature: Vec<usize>,
     actions: Vec<ResolvedAction>,
     states: Vec<ActionState>,
     index: BTreeMap<String, usize>,
@@ -678,24 +733,33 @@ pub struct ActionResolver {
 
 impl ActionResolver {
     pub fn new(map: &InputMap) -> Self {
-        let enabled: BTreeSet<&str> = map
-            .contexts
-            .iter()
-            .filter(|context| context.enabled_by_default)
-            .map(|context| context.id.as_str())
-            .collect();
+        let mut contexts = map.contexts.clone();
+        contexts.sort_by(|left, right| {
+            right
+                .priority
+                .cmp(&left.priority)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        let mut context_index = BTreeMap::new();
+        let mut context_enabled = Vec::with_capacity(contexts.len());
+        let mut context_controls = vec![BTreeSet::new(); contexts.len()];
+        for (index, context) in contexts.iter().enumerate() {
+            context_index.insert(context.id.clone(), index);
+            context_enabled.push(context.enabled_by_default);
+        }
         let mut actions = Vec::with_capacity(map.actions.len());
         let mut index = BTreeMap::new();
         let mut key_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         let mut physical_key_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         let mut mouse_actions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for action in &map.actions {
+            let action_index = actions.len();
             let mut contributions = Vec::new();
             for binding in &action.bindings {
-                if !enabled.contains(binding.context.as_str()) {
-                    continue;
-                }
                 let Some(control) = binding_control(binding) else {
+                    continue;
+                };
+                let Some(&context) = context_index.get(&binding.context) else {
                     continue;
                 };
                 match &control {
@@ -703,30 +767,31 @@ impl ActionResolver {
                         key_actions
                             .entry(key.clone())
                             .or_default()
-                            .push(actions.len());
+                            .push(action_index);
                     }
                     Control::PhysicalKey(key) => {
                         physical_key_actions
                             .entry(key.clone())
                             .or_default()
-                            .push(actions.len());
+                            .push(action_index);
                     }
                     Control::MouseButton(button) => {
                         mouse_actions
                             .entry(button.clone())
                             .or_default()
-                            .push(actions.len());
+                            .push(action_index);
                     }
                     _ => {}
                 }
+                context_controls[context].insert(control.clone());
                 contributions.push(Contribution {
+                    context,
                     control,
                     scale: binding.scale,
                     dead_zone: binding.dead_zone,
                     invert: binding.invert,
                 });
             }
-            let action_index = actions.len();
             index.insert(action.id.clone(), action_index);
             actions.push(ResolvedAction {
                 id: action.id.clone(),
@@ -735,6 +800,11 @@ impl ActionResolver {
         }
         let states = vec![ActionState::default(); actions.len()];
         Self {
+            contexts,
+            context_index,
+            context_enabled,
+            context_controls,
+            active_signature: Vec::new(),
             actions,
             states,
             index,
@@ -766,6 +836,96 @@ impl ActionResolver {
             .map(|(action, state)| (action.id.as_str(), state))
     }
 
+    /// Enabled contexts in canonical order (descending priority, then id).
+    pub fn active_contexts(&self) -> Vec<&InputContext> {
+        self.contexts
+            .iter()
+            .zip(self.context_enabled.iter())
+            .filter_map(|(context, enabled)| enabled.then_some(context))
+            .collect()
+    }
+
+    /// Enable or disable a context. The change is applied on the next update
+    /// (or immediately through [`Self::apply_context_changes`]), which also
+    /// clears action edge history when the active set changed.
+    pub fn set_context_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
+        let Some(&index) = self.context_index.get(id) else {
+            return Err(format!("unknown context \"{id}\""));
+        };
+        self.context_enabled[index] = enabled;
+        Ok(())
+    }
+
+    /// Recompute action state if the enabled context set changed since the
+    /// last update. Returns true when the active set changed. Without this the
+    /// resolver is lazy and only refreshes on the next input event, which
+    /// would leave stale actions visible for one frame after a menu opens.
+    pub fn apply_context_changes(&mut self) -> bool {
+        let active: Vec<usize> = (0..self.contexts.len())
+            .filter(|&index| self.context_enabled[index])
+            .collect();
+        if active == self.active_signature {
+            return false;
+        }
+        self.update();
+        true
+    }
+
+    pub fn enable_context(&mut self, id: &str) -> Result<(), String> {
+        self.set_context_enabled(id, true)
+    }
+
+    pub fn disable_context(&mut self, id: &str) -> Result<(), String> {
+        self.set_context_enabled(id, false)
+    }
+
+    pub fn is_context_enabled(&self, id: &str) -> Result<bool, String> {
+        let Some(&index) = self.context_index.get(id) else {
+            return Err(format!("unknown context \"{id}\""));
+        };
+        Ok(self.context_enabled[index])
+    }
+
+    /// Capture the enabled state of every context into an immutable snapshot.
+    pub fn push_contexts(&self) -> ContextSnapshot {
+        let enabled = self
+            .contexts
+            .iter()
+            .zip(self.context_enabled.iter())
+            .map(|(context, enabled)| (context.id.clone(), *enabled))
+            .collect();
+        ContextSnapshot { enabled }
+    }
+
+    /// Restore the enabled state captured by [`Self::push_contexts`].
+    ///
+    /// Every id in the snapshot is validated before any mutation, so the
+    /// resolver is never left partially modified when a snapshot comes from a
+    /// map with extra contexts. The change is applied on the next update.
+    pub fn pop_contexts(&mut self, snapshot: &ContextSnapshot) -> Result<(), String> {
+        for id in snapshot.enabled.keys() {
+            if !self.context_index.contains_key(id) {
+                return Err(format!("unknown context \"{id}\" in context snapshot"));
+            }
+        }
+        for (id, enabled) in &snapshot.enabled {
+            let index = self.context_index[id];
+            self.context_enabled[index] = *enabled;
+        }
+        Ok(())
+    }
+
+    /// Preserve runtime enable/disable state when rebuilding the resolver for
+    /// the same (or an edited) map. Contexts not present in `previous` keep
+    /// their defaults.
+    pub fn inherit_context_state_from(&mut self, previous: &ActionResolver) {
+        for (id, &index) in &self.context_index {
+            if let Some(&previous_index) = previous.context_index.get(id) {
+                self.context_enabled[index] = previous.context_enabled[previous_index];
+            }
+        }
+    }
+
     /// Feed one key transition. Returns false when the control is not bound to
     /// any action in an enabled context (e.g. F1 in the embedded defaults is
     /// bound to `toggle_debug_ui`, not to a vehicle action).
@@ -782,7 +942,7 @@ impl ActionResolver {
             self.held_keys.remove(canonical);
         }
         self.update();
-        true
+        self.control_bound_in_enabled_context(&Control::Key(canonical.to_string()))
     }
 
     /// Feed one physical-key transition. `key` is a W3C `KeyboardEvent.code`
@@ -798,7 +958,7 @@ impl ActionResolver {
             self.held_physical_keys.remove(key);
         }
         self.update();
-        true
+        self.control_bound_in_enabled_context(&Control::PhysicalKey(key.to_string()))
     }
 
     /// Feed one mouse-button transition. Returns false when the button is not
@@ -816,7 +976,7 @@ impl ActionResolver {
             self.held_mouse_buttons.remove(canonical);
         }
         self.update();
-        true
+        self.control_bound_in_enabled_context(&Control::MouseButton(canonical.to_string()))
     }
 
     /// Replace the gamepad sample. Returns true when the snapshot changed and
@@ -867,87 +1027,141 @@ impl ActionResolver {
         pending
     }
 
+    fn control_bound_in_enabled_context(&self, control: &Control) -> bool {
+        self.context_enabled
+            .iter()
+            .enumerate()
+            .any(|(context, enabled)| {
+                *enabled
+                    && self.actions.iter().any(|action| {
+                        action.contributions.iter().any(|contribution| {
+                            contribution.context == context && contribution.control == *control
+                        })
+                    })
+            })
+    }
+
     fn update(&mut self) {
         self.ticks = self.ticks.saturating_add(1);
-        for (index, action) in self.actions.iter().enumerate() {
-            let previous = self.states[index];
-            let mut value = 0.0f32;
-            let mut down = false;
-            let physical_active = action.contributions.iter().any(|contribution| {
-                matches!(
-                    &contribution.control,
-                    Control::PhysicalKey(key) if self.held_physical_keys.contains(key)
-                )
-            });
-            for contribution in &action.contributions {
-                let (active, candidate) = match &contribution.control {
-                    Control::Key(key) => {
-                        if physical_active || !self.held_keys.contains(key) {
-                            continue;
-                        }
-                        (
-                            true,
-                            button_contribution(contribution.invert, contribution.scale),
+        let active: Vec<usize> = (0..self.contexts.len())
+            .filter(|&index| self.context_enabled[index])
+            .collect();
+        if active != self.active_signature {
+            self.states.fill(ActionState::default());
+            self.reset_pending = false;
+            self.active_signature = active.clone();
+        }
+        let action_count = self.actions.len();
+        let mut down = vec![false; action_count];
+        let mut value = vec![0.0f32; action_count];
+        let mut consumed: BTreeSet<Control> = BTreeSet::new();
+
+        for context in active {
+            let mut physical_actions = vec![false; action_count];
+            for (action_index, action) in self.actions.iter().enumerate() {
+                physical_actions[action_index] = action.contributions.iter().any(|contribution| {
+                    contribution.context == context
+                        && !consumed.contains(&contribution.control)
+                        && matches!(
+                            &contribution.control,
+                            Control::PhysicalKey(key) if self.held_physical_keys.contains(key)
                         )
+                });
+            }
+            for (action_index, action) in self.actions.iter().enumerate() {
+                for contribution in &action.contributions {
+                    if contribution.context != context {
+                        continue;
                     }
-                    Control::PhysicalKey(key) => {
-                        if !self.held_physical_keys.contains(key) {
-                            continue;
+                    if consumed.contains(&contribution.control) {
+                        continue;
+                    }
+                    if matches!(&contribution.control, Control::Key(_))
+                        && physical_actions[action_index]
+                    {
+                        continue;
+                    }
+                    let (is_active, candidate) = match &contribution.control {
+                        Control::Key(key) => {
+                            if !self.held_keys.contains(key) {
+                                continue;
+                            }
+                            (
+                                true,
+                                button_contribution(contribution.invert, contribution.scale),
+                            )
                         }
-                        (
-                            true,
-                            button_contribution(contribution.invert, contribution.scale),
-                        )
-                    }
-                    Control::MouseButton(button) => {
-                        if !self.held_mouse_buttons.contains(button) {
-                            continue;
+                        Control::PhysicalKey(key) => {
+                            if !self.held_physical_keys.contains(key) {
+                                continue;
+                            }
+                            (
+                                true,
+                                button_contribution(contribution.invert, contribution.scale),
+                            )
                         }
-                        (
-                            true,
-                            button_contribution(contribution.invert, contribution.scale),
-                        )
-                    }
-                    Control::GamepadButton(button) => {
-                        if !self.gamepad.is_button_down(*button) {
-                            continue;
+                        Control::MouseButton(button) => {
+                            if !self.held_mouse_buttons.contains(button) {
+                                continue;
+                            }
+                            (
+                                true,
+                                button_contribution(contribution.invert, contribution.scale),
+                            )
                         }
-                        (
-                            true,
-                            button_contribution(contribution.invert, contribution.scale),
-                        )
-                    }
-                    Control::GamepadAxis(axis) => {
-                        let candidate = axis_contribution(
-                            self.gamepad.axis(*axis),
-                            contribution.dead_zone,
-                            contribution.invert,
-                            contribution.scale,
-                        );
-                        if candidate == 0.0 {
-                            continue;
+                        Control::GamepadButton(button) => {
+                            if !self.gamepad.is_button_down(*button) {
+                                continue;
+                            }
+                            (
+                                true,
+                                button_contribution(contribution.invert, contribution.scale),
+                            )
                         }
-                        (true, candidate)
+                        Control::GamepadAxis(axis) => {
+                            let candidate = axis_contribution(
+                                self.gamepad.axis(*axis),
+                                contribution.dead_zone,
+                                contribution.invert,
+                                contribution.scale,
+                            );
+                            if candidate == 0.0 {
+                                continue;
+                            }
+                            (true, candidate)
+                        }
+                    };
+                    if is_active {
+                        down[action_index] = true;
                     }
-                };
-                if active {
-                    down = true;
-                }
-                if candidate.abs() > value.abs() {
-                    value = candidate;
+                    if candidate.abs() > value[action_index].abs() {
+                        value[action_index] = candidate;
+                    }
                 }
             }
+            for control in &self.context_controls[context] {
+                consumed.insert(control.clone());
+            }
+        }
+
+        for (index, action) in self.actions.iter().enumerate() {
+            let previous = self.states[index];
+            let is_down = down[index];
             let state = ActionState {
-                is_down: down,
-                was_pressed: down && !previous.is_down,
-                was_released: !down && previous.is_down,
-                value: if value.is_finite() { value } else { 0.0 },
-                pressed_ticks: if down {
+                is_down,
+                was_pressed: is_down && !previous.is_down,
+                was_released: !is_down && previous.is_down,
+                value: if value[index].is_finite() {
+                    value[index]
+                } else {
+                    0.0
+                },
+                pressed_ticks: if is_down {
                     previous.pressed_ticks.saturating_add(1)
                 } else {
                     0
                 },
-                released_ticks: if down {
+                released_ticks: if is_down {
                     0
                 } else {
                     previous.released_ticks.saturating_add(1)
@@ -1100,7 +1314,9 @@ impl InputMapStore {
             self.message = Some(format!("unknown action \"{action_id}\""));
             return true;
         }
-        self.resolver = ActionResolver::new(&self.map);
+        let mut resolver = ActionResolver::new(&self.map);
+        resolver.inherit_context_state_from(&self.resolver);
+        self.resolver = resolver;
         if self.save() {
             self.message = Some(format!(
                 "{action_id} bound to {canonical}; saved {}",
@@ -1128,7 +1344,9 @@ impl InputMapStore {
             Ok((map, warnings)) => {
                 let count = map.actions.len();
                 self.map = map;
-                self.resolver = ActionResolver::new(&self.map);
+                let mut resolver = ActionResolver::new(&self.map);
+                resolver.inherit_context_state_from(&self.resolver);
+                self.resolver = resolver;
                 self.loaded_from_file = true;
                 self.error = None;
                 self.warnings = warnings;
@@ -1193,6 +1411,38 @@ impl InputMapStore {
     pub fn clear_held(&mut self) {
         self.resolver.clear_held();
         self.gamepad.snapshot = GamepadSnapshot::default();
+    }
+
+    pub fn set_context_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
+        self.resolver.set_context_enabled(id, enabled)
+    }
+
+    pub fn enable_context(&mut self, id: &str) -> Result<(), String> {
+        self.resolver.enable_context(id)
+    }
+
+    pub fn disable_context(&mut self, id: &str) -> Result<(), String> {
+        self.resolver.disable_context(id)
+    }
+
+    pub fn is_context_enabled(&self, id: &str) -> Result<bool, String> {
+        self.resolver.is_context_enabled(id)
+    }
+
+    pub fn active_contexts(&self) -> Vec<&InputContext> {
+        self.resolver.active_contexts()
+    }
+
+    pub fn push_contexts(&self) -> ContextSnapshot {
+        self.resolver.push_contexts()
+    }
+
+    pub fn pop_contexts(&mut self, snapshot: &ContextSnapshot) -> Result<(), String> {
+        self.resolver.pop_contexts(snapshot)
+    }
+
+    pub fn apply_context_changes(&mut self) -> bool {
+        self.resolver.apply_context_changes()
     }
 
     pub fn vehicle_intent(&self) -> VehicleIntent {
@@ -1531,6 +1781,7 @@ const DEFAULT_MAP_JSON: &str = r#"{
   "format": "oncraft.input-map",
   "version": 4,
   "contexts": [
+    {"id": "menu", "priority": 200, "enabledByDefault": false},
     {"id": "gameplay", "priority": 100, "enabledByDefault": true}
   ],
   "actions": [
@@ -2391,5 +2642,281 @@ mod tests {
             vec!["East".to_string(), "LeftX=+0.50".to_string()],
             view.gamepad_controls
         );
+    }
+
+    fn three_context_map() -> InputMap {
+        let text = r#"{
+          "format": "oncraft.input-map",
+          "version": 4,
+          "contexts": [
+            {"id": "gameplay", "priority": 100, "enabledByDefault": true},
+            {"id": "menu", "priority": 200, "enabledByDefault": false},
+            {"id": "modal", "priority": 300, "enabledByDefault": false}
+          ],
+          "actions": [
+            {"id": "confirm", "bindings": [{"context": "menu", "device": "key", "code": "Enter"}]},
+            {"id": "cancel", "bindings": [{"context": "modal", "device": "key", "code": "Enter"}]},
+            {"id": "interact", "bindings": [{"context": "gameplay", "device": "key", "code": "Space"}]}
+          ]
+        }"#;
+        InputMap::parse(text).expect("three-context map parses")
+    }
+
+    #[test]
+    fn context_push_and_pop_restore_the_enabled_set() {
+        let mut resolver = ActionResolver::new(&three_context_map());
+        assert!(resolver.is_context_enabled("gameplay").unwrap());
+        assert!(!resolver.is_context_enabled("menu").unwrap());
+        assert!(!resolver.is_context_enabled("modal").unwrap());
+
+        resolver.enable_context("menu").unwrap();
+        let snapshot = resolver.push_contexts();
+        assert_eq!(3, snapshot.size());
+        assert!(snapshot.is_enabled("menu").unwrap());
+        assert!(!snapshot.is_enabled("modal").unwrap());
+        assert_eq!(
+            vec!["gameplay", "menu", "modal"],
+            snapshot.context_ids().collect::<Vec<_>>()
+        );
+
+        resolver.disable_context("menu").unwrap();
+        resolver.enable_context("modal").unwrap();
+        resolver.pop_contexts(&snapshot).unwrap();
+
+        assert!(resolver.is_context_enabled("menu").unwrap());
+        assert!(!resolver.is_context_enabled("modal").unwrap());
+        assert!(resolver.is_context_enabled("gameplay").unwrap());
+    }
+
+    #[test]
+    fn context_snapshots_are_independent_and_nest() {
+        let mut resolver = ActionResolver::new(&three_context_map());
+        let outer = resolver.push_contexts();
+        resolver.enable_context("menu").unwrap();
+
+        let inner = resolver.push_contexts();
+        assert!(inner.is_enabled("menu").unwrap());
+        assert!(!inner.is_enabled("modal").unwrap());
+        resolver.enable_context("modal").unwrap();
+
+        resolver.pop_contexts(&inner).unwrap();
+        assert!(resolver.is_context_enabled("menu").unwrap());
+        assert!(!resolver.is_context_enabled("modal").unwrap());
+
+        resolver.pop_contexts(&outer).unwrap();
+        assert!(resolver.is_context_enabled("gameplay").unwrap());
+        assert!(!resolver.is_context_enabled("menu").unwrap());
+        assert!(!resolver.is_context_enabled("modal").unwrap());
+    }
+
+    #[test]
+    fn context_pop_validates_before_mutating_and_rejects_unknown_ids() {
+        let text = r#"{
+          "format": "oncraft.input-map",
+          "version": 4,
+          "contexts": [
+            {"id": "gameplay", "priority": 100, "enabledByDefault": true},
+            {"id": "menu", "priority": 200, "enabledByDefault": false},
+            {"id": "modal", "priority": 300, "enabledByDefault": false},
+            {"id": "extra", "priority": 400, "enabledByDefault": false}
+          ],
+          "actions": []
+        }"#;
+        let extra_map = InputMap::parse(text).unwrap();
+        let mut extra_resolver = ActionResolver::new(&extra_map);
+        extra_resolver.enable_context("menu").unwrap();
+        let snapshot = extra_resolver.push_contexts();
+
+        let mut resolver = ActionResolver::new(&three_context_map());
+        resolver.enable_context("modal").unwrap();
+        let error = resolver.pop_contexts(&snapshot).unwrap_err();
+        assert!(error.contains("extra"), "{error}");
+        assert!(resolver.is_context_enabled("modal").unwrap());
+        assert!(!resolver.is_context_enabled("menu").unwrap());
+
+        assert!(resolver
+            .set_context_enabled("missing", true)
+            .unwrap_err()
+            .contains("unknown context"));
+        assert!(resolver.is_context_enabled("missing").is_err());
+        assert!(snapshot.is_enabled("missing").is_err());
+    }
+
+    #[test]
+    fn context_switch_clears_stale_edges_and_reports_fresh_press() {
+        let mut resolver = ActionResolver::new(&three_context_map());
+
+        resolver.enable_context("menu").unwrap();
+        assert!(resolver.on_key("Enter", true));
+        assert!(resolver.action("confirm").unwrap().is_down);
+        assert!(resolver.action("confirm").unwrap().was_pressed);
+
+        let snapshot = resolver.push_contexts();
+        resolver.disable_context("menu").unwrap();
+        resolver.enable_context("modal").unwrap();
+        assert!(resolver.on_key("Enter", true));
+
+        let confirm = *resolver.action("confirm").unwrap();
+        assert!(!confirm.is_down, "deactivated action must become neutral");
+        assert!(!confirm.was_pressed);
+        assert!(
+            !confirm.was_released,
+            "no stale release edge across contexts"
+        );
+        assert_eq!(0.0, confirm.value);
+        let cancel = *resolver.action("cancel").unwrap();
+        assert!(cancel.is_down);
+        assert!(
+            cancel.was_pressed,
+            "held control in new context is a fresh press"
+        );
+
+        resolver.pop_contexts(&snapshot).unwrap();
+        assert!(resolver.on_key("Enter", true));
+        let confirm = *resolver.action("confirm").unwrap();
+        assert!(confirm.is_down);
+        assert!(confirm.was_pressed, "context switch after pop clears edges");
+        assert!(!resolver.action("cancel").unwrap().is_down);
+    }
+
+    #[test]
+    fn higher_priority_context_owns_controls_and_suppresses_lower_actions() {
+        let text = r#"{
+          "format": "oncraft.input-map",
+          "version": 4,
+          "contexts": [
+            {"id": "gameplay", "priority": 100, "enabledByDefault": true},
+            {"id": "menu", "priority": 200, "enabledByDefault": false}
+          ],
+          "actions": [
+            {"id": "pause", "bindings": [{"context": "gameplay", "device": "key", "code": "Escape"}]},
+            {"id": "ui_cancel", "bindings": [{"context": "menu", "device": "key", "code": "Escape"}]},
+            {"id": "fire", "bindings": [
+              {"context": "gameplay", "device": "key", "code": "W", "scale": 0.5},
+              {"context": "menu", "device": "key", "code": "W", "scale": 1.0}
+            ]}
+          ]
+        }"#;
+        let map = InputMap::parse(text).unwrap();
+        let mut resolver = ActionResolver::new(&map);
+
+        resolver.enable_context("menu").unwrap();
+        assert!(resolver.on_key("Escape", true));
+        assert!(resolver.action("ui_cancel").unwrap().is_down);
+        assert!(
+            !resolver.action("pause").unwrap().is_down,
+            "menu owns Escape while active"
+        );
+
+        assert!(resolver.on_key("W", true));
+        assert_eq!(1.0, resolver.action("fire").unwrap().value);
+
+        assert!(resolver.on_key("Escape", false));
+        assert!(resolver.on_key("W", false));
+        resolver.disable_context("menu").unwrap();
+        assert!(resolver.on_key("Escape", true));
+        assert!(resolver.action("pause").unwrap().is_down);
+        assert!(!resolver.action("ui_cancel").unwrap().is_down);
+        assert!(resolver.on_key("W", true));
+        assert_eq!(0.5, resolver.action("fire").unwrap().value);
+    }
+
+    #[test]
+    fn active_contexts_follow_priority_then_id_and_winners_follow_that_order() {
+        let text = r#"{
+          "format": "oncraft.input-map",
+          "version": 4,
+          "contexts": [
+            {"id": "beta", "priority": 200, "enabledByDefault": false},
+            {"id": "gameplay", "priority": 100, "enabledByDefault": true},
+            {"id": "alpha", "priority": 200, "enabledByDefault": false}
+          ],
+          "actions": [
+            {"id": "fire", "bindings": [
+              {"context": "gameplay", "device": "key", "code": "W", "scale": 1.0},
+              {"context": "beta", "device": "key", "code": "W", "scale": -0.75},
+              {"context": "alpha", "device": "key", "code": "W", "scale": 0.25}
+            ]}
+          ]
+        }"#;
+        let map = InputMap::parse(text).unwrap();
+        let mut resolver = ActionResolver::new(&map);
+        resolver.enable_context("alpha").unwrap();
+        resolver.enable_context("beta").unwrap();
+        let active: Vec<&str> = resolver
+            .active_contexts()
+            .iter()
+            .map(|context| context.id.as_str())
+            .collect();
+        assert_eq!(vec!["alpha", "beta", "gameplay"], active);
+
+        assert!(resolver.on_key("W", true));
+        assert_eq!(0.25, resolver.action("fire").unwrap().value);
+
+        resolver.disable_context("alpha").unwrap();
+        assert!(resolver.on_key("W", true));
+        assert_eq!(-0.75, resolver.action("fire").unwrap().value);
+    }
+
+    #[test]
+    fn disabled_context_records_held_controls_for_later_enable() {
+        let mut resolver = ActionResolver::new(&three_context_map());
+
+        assert!(
+            !resolver.on_key("Enter", true),
+            "menu is disabled, so Enter is not bound in an enabled context"
+        );
+        assert!(!resolver.action("confirm").unwrap().is_down);
+
+        resolver.enable_context("menu").unwrap();
+        assert!(resolver.on_key("Space", true), "gameplay still owns Space");
+        let confirm = *resolver.action("confirm").unwrap();
+        assert!(
+            confirm.is_down,
+            "held Enter becomes visible when menu enables"
+        );
+        assert!(confirm.was_pressed);
+        assert!(resolver.action("interact").unwrap().is_down);
+
+        assert!(resolver.on_key("Enter", false));
+        assert!(resolver.action("confirm").unwrap().was_released);
+        assert!(!resolver.on_key("Escape", true), "Escape is unbound");
+    }
+
+    #[test]
+    fn store_context_state_survives_rebind_and_reload() {
+        let path = temp_path("context-rebind-reload");
+        std::fs::write(&path, three_context_map().to_json_pretty()).unwrap();
+        let mut store = InputMapStore::new(Some(path.clone()));
+        assert!(store.error().is_none());
+
+        store.enable_context("menu").unwrap();
+        assert_eq!(
+            vec!["menu", "gameplay"],
+            store
+                .active_contexts()
+                .iter()
+                .map(|context| context.id.as_str())
+                .collect::<Vec<_>>()
+        );
+        let snapshot = store.push_contexts();
+        store.disable_context("menu").unwrap();
+        store.enable_context("modal").unwrap();
+        store.pop_contexts(&snapshot).unwrap();
+        assert!(store.is_context_enabled("menu").unwrap());
+        assert!(!store.is_context_enabled("modal").unwrap());
+
+        assert!(store.begin_rebind("interact"));
+        assert!(store.finish_rebind("F"));
+        assert!(store.is_context_enabled("menu").unwrap());
+        assert!(!store.is_context_enabled("modal").unwrap());
+
+        store.reload();
+        assert!(store.error().is_none());
+        assert!(store.is_context_enabled("menu").unwrap());
+        assert!(!store.is_context_enabled("modal").unwrap());
+        assert!(store.on_key("F", true));
+        assert!(store.resolver().action("interact").unwrap().is_down);
+        let _ = std::fs::remove_file(&path);
     }
 }

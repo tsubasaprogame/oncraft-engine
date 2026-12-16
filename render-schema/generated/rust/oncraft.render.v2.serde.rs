@@ -305,6 +305,15 @@ impl serde::Serialize for RenderActivitySummary {
         if self.reward.is_some() {
             len += 1;
         }
+        if self.rich_title.is_some() {
+            len += 1;
+        }
+        if self.rich_body.is_some() {
+            len += 1;
+        }
+        if self.rich_objective.is_some() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderActivitySummary", len)?;
         if !self.activity_id.is_empty() {
             struct_ser.serialize_field("activityId", &self.activity_id)?;
@@ -347,6 +356,15 @@ impl serde::Serialize for RenderActivitySummary {
         if let Some(v) = self.reward.as_ref() {
             struct_ser.serialize_field("reward", v)?;
         }
+        if let Some(v) = self.rich_title.as_ref() {
+            struct_ser.serialize_field("richTitle", v)?;
+        }
+        if let Some(v) = self.rich_body.as_ref() {
+            struct_ser.serialize_field("richBody", v)?;
+        }
+        if let Some(v) = self.rich_objective.as_ref() {
+            struct_ser.serialize_field("richObjective", v)?;
+        }
         struct_ser.end()
     }
 }
@@ -376,6 +394,12 @@ impl<'de> serde::Deserialize<'de> for RenderActivitySummary {
             "imageId",
             "choices",
             "reward",
+            "rich_title",
+            "richTitle",
+            "rich_body",
+            "richBody",
+            "rich_objective",
+            "richObjective",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -393,6 +417,9 @@ impl<'de> serde::Deserialize<'de> for RenderActivitySummary {
             ImageId,
             Choices,
             Reward,
+            RichTitle,
+            RichBody,
+            RichObjective,
             __SkipField__,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
@@ -428,6 +455,9 @@ impl<'de> serde::Deserialize<'de> for RenderActivitySummary {
                             "imageId" | "image_id" => Ok(GeneratedField::ImageId),
                             "choices" => Ok(GeneratedField::Choices),
                             "reward" => Ok(GeneratedField::Reward),
+                            "richTitle" | "rich_title" => Ok(GeneratedField::RichTitle),
+                            "richBody" | "rich_body" => Ok(GeneratedField::RichBody),
+                            "richObjective" | "rich_objective" => Ok(GeneratedField::RichObjective),
                             _ => Ok(GeneratedField::__SkipField__),
                         }
                     }
@@ -460,6 +490,9 @@ impl<'de> serde::Deserialize<'de> for RenderActivitySummary {
                 let mut image_id__ = None;
                 let mut choices__ = None;
                 let mut reward__ = None;
+                let mut rich_title__ = None;
+                let mut rich_body__ = None;
+                let mut rich_objective__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::ActivityId => {
@@ -542,6 +575,24 @@ impl<'de> serde::Deserialize<'de> for RenderActivitySummary {
                             }
                             reward__ = map_.next_value()?;
                         }
+                        GeneratedField::RichTitle => {
+                            if rich_title__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("richTitle"));
+                            }
+                            rich_title__ = map_.next_value()?;
+                        }
+                        GeneratedField::RichBody => {
+                            if rich_body__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("richBody"));
+                            }
+                            rich_body__ = map_.next_value()?;
+                        }
+                        GeneratedField::RichObjective => {
+                            if rich_objective__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("richObjective"));
+                            }
+                            rich_objective__ = map_.next_value()?;
+                        }
                         GeneratedField::__SkipField__ => {
                             let _ = map_.next_value::<serde::de::IgnoredAny>()?;
                         }
@@ -561,6 +612,9 @@ impl<'de> serde::Deserialize<'de> for RenderActivitySummary {
                     image_id: image_id__,
                     choices: choices__.unwrap_or_default(),
                     reward: reward__,
+                    rich_title: rich_title__,
+                    rich_body: rich_body__,
+                    rich_objective: rich_objective__,
                 })
             }
         }
@@ -998,6 +1052,9 @@ impl serde::Serialize for RenderChoice {
         if self.enabled.is_some() {
             len += 1;
         }
+        if self.rich_text.is_some() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderChoice", len)?;
         if !self.id.is_empty() {
             struct_ser.serialize_field("id", &self.id)?;
@@ -1007,6 +1064,9 @@ impl serde::Serialize for RenderChoice {
         }
         if let Some(v) = self.enabled.as_ref() {
             struct_ser.serialize_field("enabled", v)?;
+        }
+        if let Some(v) = self.rich_text.as_ref() {
+            struct_ser.serialize_field("richText", v)?;
         }
         struct_ser.end()
     }
@@ -1021,6 +1081,8 @@ impl<'de> serde::Deserialize<'de> for RenderChoice {
             "id",
             "text",
             "enabled",
+            "rich_text",
+            "richText",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -1028,6 +1090,7 @@ impl<'de> serde::Deserialize<'de> for RenderChoice {
             Id,
             Text,
             Enabled,
+            RichText,
             __SkipField__,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
@@ -1053,6 +1116,7 @@ impl<'de> serde::Deserialize<'de> for RenderChoice {
                             "id" => Ok(GeneratedField::Id),
                             "text" => Ok(GeneratedField::Text),
                             "enabled" => Ok(GeneratedField::Enabled),
+                            "richText" | "rich_text" => Ok(GeneratedField::RichText),
                             _ => Ok(GeneratedField::__SkipField__),
                         }
                     }
@@ -1075,6 +1139,7 @@ impl<'de> serde::Deserialize<'de> for RenderChoice {
                 let mut id__ = None;
                 let mut text__ = None;
                 let mut enabled__ = None;
+                let mut rich_text__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Id => {
@@ -1095,6 +1160,12 @@ impl<'de> serde::Deserialize<'de> for RenderChoice {
                             }
                             enabled__ = map_.next_value()?;
                         }
+                        GeneratedField::RichText => {
+                            if rich_text__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("richText"));
+                            }
+                            rich_text__ = map_.next_value()?;
+                        }
                         GeneratedField::__SkipField__ => {
                             let _ = map_.next_value::<serde::de::IgnoredAny>()?;
                         }
@@ -1104,6 +1175,7 @@ impl<'de> serde::Deserialize<'de> for RenderChoice {
                     id: id__.unwrap_or_default(),
                     text: text__.unwrap_or_default(),
                     enabled: enabled__,
+                    rich_text: rich_text__,
                 })
             }
         }
@@ -2036,6 +2108,15 @@ impl serde::Serialize for RenderDialogue {
         if self.terminal {
             len += 1;
         }
+        if self.rich_title.is_some() {
+            len += 1;
+        }
+        if self.rich_speaker.is_some() {
+            len += 1;
+        }
+        if self.rich_body.is_some() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderDialogue", len)?;
         if !self.session_id.is_empty() {
             struct_ser.serialize_field("sessionId", &self.session_id)?;
@@ -2064,6 +2145,15 @@ impl serde::Serialize for RenderDialogue {
         if self.terminal {
             struct_ser.serialize_field("terminal", &self.terminal)?;
         }
+        if let Some(v) = self.rich_title.as_ref() {
+            struct_ser.serialize_field("richTitle", v)?;
+        }
+        if let Some(v) = self.rich_speaker.as_ref() {
+            struct_ser.serialize_field("richSpeaker", v)?;
+        }
+        if let Some(v) = self.rich_body.as_ref() {
+            struct_ser.serialize_field("richBody", v)?;
+        }
         struct_ser.end()
     }
 }
@@ -2087,6 +2177,12 @@ impl<'de> serde::Deserialize<'de> for RenderDialogue {
             "imageId",
             "choices",
             "terminal",
+            "rich_title",
+            "richTitle",
+            "rich_speaker",
+            "richSpeaker",
+            "rich_body",
+            "richBody",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -2100,6 +2196,9 @@ impl<'de> serde::Deserialize<'de> for RenderDialogue {
             ImageId,
             Choices,
             Terminal,
+            RichTitle,
+            RichSpeaker,
+            RichBody,
             __SkipField__,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
@@ -2131,6 +2230,9 @@ impl<'de> serde::Deserialize<'de> for RenderDialogue {
                             "imageId" | "image_id" => Ok(GeneratedField::ImageId),
                             "choices" => Ok(GeneratedField::Choices),
                             "terminal" => Ok(GeneratedField::Terminal),
+                            "richTitle" | "rich_title" => Ok(GeneratedField::RichTitle),
+                            "richSpeaker" | "rich_speaker" => Ok(GeneratedField::RichSpeaker),
+                            "richBody" | "rich_body" => Ok(GeneratedField::RichBody),
                             _ => Ok(GeneratedField::__SkipField__),
                         }
                     }
@@ -2159,6 +2261,9 @@ impl<'de> serde::Deserialize<'de> for RenderDialogue {
                 let mut image_id__ = None;
                 let mut choices__ = None;
                 let mut terminal__ = None;
+                let mut rich_title__ = None;
+                let mut rich_speaker__ = None;
+                let mut rich_body__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::SessionId => {
@@ -2215,6 +2320,24 @@ impl<'de> serde::Deserialize<'de> for RenderDialogue {
                             }
                             terminal__ = Some(map_.next_value()?);
                         }
+                        GeneratedField::RichTitle => {
+                            if rich_title__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("richTitle"));
+                            }
+                            rich_title__ = map_.next_value()?;
+                        }
+                        GeneratedField::RichSpeaker => {
+                            if rich_speaker__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("richSpeaker"));
+                            }
+                            rich_speaker__ = map_.next_value()?;
+                        }
+                        GeneratedField::RichBody => {
+                            if rich_body__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("richBody"));
+                            }
+                            rich_body__ = map_.next_value()?;
+                        }
                         GeneratedField::__SkipField__ => {
                             let _ = map_.next_value::<serde::de::IgnoredAny>()?;
                         }
@@ -2230,6 +2353,9 @@ impl<'de> serde::Deserialize<'de> for RenderDialogue {
                     image_id: image_id__,
                     choices: choices__.unwrap_or_default(),
                     terminal: terminal__.unwrap_or_default(),
+                    rich_title: rich_title__,
+                    rich_speaker: rich_speaker__,
+                    rich_body: rich_body__,
                 })
             }
         }
@@ -5100,6 +5226,101 @@ impl<'de> serde::Deserialize<'de> for RenderReward {
         deserializer.deserialize_struct("oncraft.render.v2.RenderReward", FIELDS, GeneratedVisitor)
     }
 }
+impl serde::Serialize for RenderRichText {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if !self.segments.is_empty() {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderRichText", len)?;
+        if !self.segments.is_empty() {
+            struct_ser.serialize_field("segments", &self.segments)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderRichText {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "segments",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            Segments,
+            __SkipField__,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "segments" => Ok(GeneratedField::Segments),
+                            _ => Ok(GeneratedField::__SkipField__),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = RenderRichText;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct oncraft.render.v2.RenderRichText")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<RenderRichText, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut segments__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::Segments => {
+                            if segments__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("segments"));
+                            }
+                            segments__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::__SkipField__ => {
+                            let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RenderRichText {
+                    segments: segments__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("oncraft.render.v2.RenderRichText", FIELDS, GeneratedVisitor)
+    }
+}
 impl serde::Serialize for RenderShip {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -7082,6 +7303,135 @@ impl<'de> serde::Deserialize<'de> for RenderStar {
             }
         }
         deserializer.deserialize_struct("oncraft.render.v2.RenderStar", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for RenderTextSegment {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if !self.text.is_empty() {
+            len += 1;
+        }
+        if self.token.is_some() {
+            len += 1;
+        }
+        if self.bold {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderTextSegment", len)?;
+        if !self.text.is_empty() {
+            struct_ser.serialize_field("text", &self.text)?;
+        }
+        if let Some(v) = self.token.as_ref() {
+            struct_ser.serialize_field("token", v)?;
+        }
+        if self.bold {
+            struct_ser.serialize_field("bold", &self.bold)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderTextSegment {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "text",
+            "token",
+            "bold",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            Text,
+            Token,
+            Bold,
+            __SkipField__,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "text" => Ok(GeneratedField::Text),
+                            "token" => Ok(GeneratedField::Token),
+                            "bold" => Ok(GeneratedField::Bold),
+                            _ => Ok(GeneratedField::__SkipField__),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = RenderTextSegment;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct oncraft.render.v2.RenderTextSegment")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<RenderTextSegment, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut text__ = None;
+                let mut token__ = None;
+                let mut bold__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::Text => {
+                            if text__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("text"));
+                            }
+                            text__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::Token => {
+                            if token__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("token"));
+                            }
+                            token__ = map_.next_value()?;
+                        }
+                        GeneratedField::Bold => {
+                            if bold__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("bold"));
+                            }
+                            bold__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::__SkipField__ => {
+                            let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RenderTextSegment {
+                    text: text__.unwrap_or_default(),
+                    token: token__,
+                    bold: bold__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("oncraft.render.v2.RenderTextSegment", FIELDS, GeneratedVisitor)
     }
 }
 impl serde::Serialize for RenderVector3 {

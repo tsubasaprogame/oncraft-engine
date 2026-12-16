@@ -15,10 +15,11 @@
 
 use bytemuck::{Pod, Zeroable};
 use oncraft_client_core::{
-    BodyKind, CameraView, ContextMenuView, PreparedBody, PresentationModel, Screen, SpaceScene,
-    MAP_TO_WORLD,
+    BodyKind, CameraView, ContextMenuView, HoverTargetView, PreparedBody, PresentationModel,
+    RacePhaseView, RichTextView, Screen, SpaceScene, MAP_TO_WORLD,
 };
 
+use crate::b8::{palette, Fonts, Paint, RichRun, Role};
 use crate::ui_kit::{draw_text_at, push_panel, push_quad, push_rect};
 
 use crate::text::{self, GlyphAtlas};
@@ -127,6 +128,8 @@ pub enum OverlayAction {
     SelectionPanel,
     /// Close the current 3D selection.
     CloseSelection,
+    /// A modal UI-document window swallowed the pointer over its backdrop.
+    ModalBackdrop,
     /// Generic UI-document action. The document owns the id/payload; the native
     /// window routes known ids and logs the rest.
     UiAction {
@@ -188,7 +191,6 @@ pub fn hit_test(frame: &OverlayFrame, x: f32, y: f32) -> Option<&OverlayAction> 
 }
 
 const MARGIN: f32 = 24.0;
-const LINE_GAP: f32 = 4.0;
 
 /// Подписи тел мельче HUD, иначе сцена превращается в список названий.
 const LABEL_SCALE: f32 = 0.55;
@@ -203,20 +205,12 @@ const LABEL_BG: [f32; 4] = [0.01, 0.03, 0.02, 0.72];
 // цвете, перевод из hex выполнен по формуле sRGB → linear.
 // #5DA9E9 акцент, #8CC7F5 акцент светлый, #101923 панель, #142231 приподнятая,
 // #EAF2F8 текст, #8C9CAE приглушённый, #E87878 опасность, линия #D5E8F5 альфа 0.13.
-const PRIMARY: [f32; 4] = [0.823, 0.888, 0.939, 1.0];
-const MUTED: [f32; 4] = [0.262, 0.332, 0.423, 0.9];
-const WARNING: [f32; 4] = [0.807, 0.188, 0.188, 1.0];
-const DISABLED: [f32; 4] = [0.262, 0.332, 0.423, 0.6];
-
 const B8_PANEL: [f32; 4] = [0.005, 0.010, 0.017, 0.92];
-const B8_RAISED: [f32; 4] = [0.007, 0.016, 0.031, 0.94];
 const B8_ACCENT: [f32; 4] = [0.109, 0.397, 0.815, 1.0];
 const B8_ACCENT_STRONG: [f32; 4] = [0.262, 0.571, 0.913, 1.0];
 const B8_INK: [f32; 4] = [0.823, 0.888, 0.939, 1.0];
 const B8_MUTED: [f32; 4] = [0.262, 0.332, 0.423, 1.0];
 const B8_LINE: [f32; 4] = [0.665, 0.807, 0.913, 0.13];
-const B8_WARN: [f32; 4] = [0.807, 0.188, 0.188, 1.0];
-const BAR_BG: [f32; 4] = [0.007, 0.016, 0.031, 0.95];
 /// Затемнение под текстовой колонкой станции: городской фон яркий.
 const SCRIM: [f32; 4] = [0.005, 0.010, 0.017, 0.55];
 
@@ -389,11 +383,15 @@ pub fn build_overlay(
         return build_ship_screen(model, size, atlas);
     }
     if model.screen == Screen::Space {
+        if model.race_hud.is_some() {
+            return build_race_hud(model, size, atlas);
+        }
         return build_space_hud(model, size, atlas);
     }
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
-    let max_width = (width - MARGIN * 2.0).max(atlas.measure("Ж") * 4.0);
+    let fonts = Fonts::new(atlas);
+    let max_width = (width - MARGIN * 2.0).max(fonts.measure(Role::Body, "ЖЖЖЖ"));
     let mut frame = OverlayFrame::default();
     if model.screen == Screen::Facility {
         // Плавная тень слева: городской фон яркий, резкая граница выглядит
@@ -427,7 +425,7 @@ pub fn build_overlay(
         B8_LINE,
     );
     let mut painter = Painter {
-        atlas,
+        fonts,
         width,
         height,
         max_width: max_width.min(660.0),
@@ -442,38 +440,41 @@ pub fn build_overlay(
     } else {
         model.system_id.as_str()
     };
-    painter.line(&format!("СИСТЕМА: {system}"), MUTED);
+    painter.line(&format!("СИСТЕМА: {system}"), palette::MUTED);
     if let Some(target) = &model.pending_landing {
-        painter.line(&format!("ПОСАДКА: {target}"), WARNING);
+        painter.line(&format!("ПОСАДКА: {target}"), palette::DANGER);
     }
     if let Some(credits) = model.credits {
-        painter.line(&format!("КРЕДИТЫ: {credits}"), MUTED);
+        painter.line(&format!("КРЕДИТЫ: {credits}"), palette::MUTED);
     } else {
-        painter.line("КРЕДИТЫ: —", MUTED);
+        painter.line("КРЕДИТЫ: —", palette::MUTED);
     }
     if let Some(cargo) = model.cargo {
-        painter.line(&format!("ТРЮМ: {}/{}", cargo.used, cargo.capacity), MUTED);
+        painter.line(
+            &format!("ТРЮМ: {}/{}", cargo.used, cargo.capacity),
+            palette::MUTED,
+        );
     }
     if let Some(name) = &model.player_name {
-        painter.line(&format!("ПИЛОТ: {name}"), MUTED);
+        painter.line(&format!("ПИЛОТ: {name}"), palette::MUTED);
     }
     match &model.ship {
         Some(ship) => {
             let hull_color = if ship.max_hull_hp > 0
                 && i64::from(ship.hull_hp) * 4 <= i64::from(ship.max_hull_hp)
             {
-                WARNING
+                palette::DANGER
             } else {
-                PRIMARY
+                palette::INK
             };
             painter.line(
                 &format!("КОРПУС: {}/{}", ship.hull_hp, ship.max_hull_hp),
                 hull_color,
             );
             let shield_color = if ship.shield_reduction_percent > 0 {
-                PRIMARY
+                palette::ACCENT_STRONG
             } else {
-                DISABLED
+                palette::FAINT
             };
             painter.line(
                 &format!("ЩИТ: {}%", ship.shield_reduction_percent),
@@ -482,8 +483,8 @@ pub fn build_overlay(
         }
         None => {
             // Игрока нет в снапшоте — не подставляем чужие числа.
-            painter.line("КОРПУС: —", DISABLED);
-            painter.line("ЩИТ: —", DISABLED);
+            painter.line("КОРПУС: —", palette::FAINT);
+            painter.line("ЩИТ: —", palette::FAINT);
         }
     }
     if let Some(combat) = &model.combat {
@@ -492,25 +493,25 @@ pub fn build_overlay(
                 "ХОД: {} • ТИКОВ: {}/{}",
                 combat.turn_number, combat.tick_remaining, combat.ticks_total
             ),
-            WARNING,
+            palette::DANGER,
         );
         match &combat.target_id {
-            Some(target) => painter.line(&format!("ЦЕЛЬ: {target}"), PRIMARY),
-            None => painter.line("ЦЕЛЬ: —", MUTED),
+            Some(target) => painter.line(&format!("ЦЕЛЬ: {target}"), palette::INK),
+            None => painter.line("ЦЕЛЬ: —", palette::MUTED),
         }
     }
     // Оружие — только в космосе: на станции экран занят диалогом и рынком.
     if model.screen == Screen::Space && model.ship.is_some() {
         if model.weapons.is_empty() {
-            painter.line("ОРУЖИЕ: —", DISABLED);
+            painter.line("ОРУЖИЕ: —", palette::FAINT);
         } else {
-            painter.heading("ОРУЖИЕ");
+            painter.section("ОРУЖИЕ");
             for weapon in &model.weapons {
                 let target = weapon.target_id.as_deref().unwrap_or("—");
                 let color = if weapon.target_id.is_some() {
-                    PRIMARY
+                    palette::INK
                 } else {
-                    MUTED
+                    palette::MUTED
                 };
                 painter.line(
                     &format!(
@@ -524,38 +525,47 @@ pub fn build_overlay(
     }
 
     if let Some(dialogue) = &model.dialogue {
-        painter.heading(&format!("ДИАЛОГ: {}", dialogue.title));
-        painter.line(&format!("{}: {}", dialogue.speaker, dialogue.body), PRIMARY);
+        let title = rich_prefixed("ДИАЛОГ: ", &dialogue.rich_title);
+        painter.push_rich_text(Role::Heading, &title, palette::INK, None);
+        let separator = RichTextView::plain(": ");
+        let speech = rich_concat(&[&dialogue.rich_speaker, &separator, &dialogue.rich_body]);
+        painter.push_rich_text(Role::Body, &speech, palette::INK, None);
         for (index, choice) in dialogue.choices.iter().enumerate() {
-            let color = if choice.enabled { PRIMARY } else { DISABLED };
-            let text = format!("{}. {}", index + 1, choice.text);
+            let color = if choice.enabled {
+                palette::INK
+            } else {
+                palette::FAINT
+            };
+            let text = rich_prefixed(&format!("{}. ", index + 1), &choice.rich_text);
             if choice.enabled {
-                painter.interactive_line(
+                painter.push_rich_text(
+                    Role::Body,
                     &text,
                     color,
-                    OverlayAction::ChooseDialogue {
+                    Some(OverlayAction::ChooseDialogue {
                         choice_id: choice.id.clone(),
-                    },
+                    }),
                 );
             } else {
-                painter.line(&text, color);
+                painter.push_rich_text(Role::Body, &text, color, None);
             }
         }
         if dialogue.terminal {
-            painter.line("ЗАВЕРШЕНИЕ ДИАЛОГА", MUTED);
+            painter.hint("ЗАВЕРШЕНИЕ ДИАЛОГА", palette::MUTED);
         }
     }
 
     if model.empty_activities() {
-        painter.line("АКТИВНОСТЕЙ НЕТ", WARNING);
+        painter.line("АКТИВНОСТЕЙ НЕТ", palette::DANGER);
     } else {
         for activity in &model.activities {
             let color = if activity.ready_to_turn_in {
-                WARNING
+                palette::DANGER
             } else {
-                PRIMARY
+                palette::INK
             };
-            let text = format!("{} — {}", activity.title, activity_label(activity.status));
+            let suffix = RichTextView::plain(&format!(" — {}", activity_label(activity.status)));
+            let text = rich_concat(&[&activity.rich_title, &suffix]);
             // Действия активностей доступны только на станции и только когда
             // диалог не перекрывает экран: клавиатура в открытом диалоге тоже
             // не отправляет действия активностей.
@@ -574,10 +584,7 @@ pub fn build_overlay(
             } else {
                 None
             };
-            match action {
-                Some(action) => painter.interactive_line(&text, color, action),
-                None => painter.line(&text, color),
-            }
+            painter.push_rich_text(Role::Body, &text, color, action);
         }
     }
 
@@ -592,27 +599,27 @@ pub fn build_overlay(
                 fuel.refuel_cost, fuel.amount, fuel.capacity
             );
             if affordable {
-                painter.interactive_line(&text, PRIMARY, OverlayAction::Refuel);
+                painter.interactive_line(&text, palette::INK, OverlayAction::Refuel);
             } else {
-                painter.line(&text, DISABLED);
+                painter.line(&text, palette::FAINT);
             }
         }
     }
 
     if let Some(market) = &model.market {
-        painter.line(
+        painter.hint(
             &format!("РЫНОК: {} предложений", market.offers.len()),
-            MUTED,
+            palette::MUTED,
         );
         if market.offers.is_empty() {
-            painter.line("ПРЕДЛОЖЕНИЙ НЕТ", WARNING);
+            painter.line("ПРЕДЛОЖЕНИЙ НЕТ", palette::DANGER);
         }
         // Рынок интерактивен только на станции и когда его не перекрывает
         // диалог. Подсказка обязательна: Shift-покупка не должна быть
         // скрытым жестом.
         let market_active = model.screen == Screen::Facility && model.dialogue.is_none();
         if market_active && !market.offers.is_empty() {
-            painter.line("Shift+ЛКМ по покупке — до 5 шт.", MUTED);
+            painter.hint("Shift+ЛКМ по покупке — до 5 шт.", palette::MUTED);
         }
         for offer in &market.offers {
             let affordable = model.credits.is_none_or(|credits| offer.price <= credits);
@@ -629,13 +636,13 @@ pub fn build_overlay(
             if buy_enabled {
                 painter.interactive_line(
                     &buy_text,
-                    PRIMARY,
+                    palette::INK,
                     OverlayAction::BuyItem {
                         template_id: offer.template_id.clone(),
                     },
                 );
             } else {
-                painter.line(&buy_text, DISABLED);
+                painter.line(&buy_text, palette::FAINT);
             }
 
             if let Some(instance_id) = offer.sellable_instance_ids.first() {
@@ -643,13 +650,13 @@ pub fn build_overlay(
                 if market_active {
                     painter.interactive_line(
                         &sell_text,
-                        PRIMARY,
+                        palette::INK,
                         OverlayAction::SellItem {
                             instance_id: instance_id.clone(),
                         },
                     );
                 } else {
-                    painter.line(&sell_text, DISABLED);
+                    painter.line(&sell_text, palette::FAINT);
                 }
             }
         }
@@ -693,54 +700,33 @@ fn draw_b8_top_bar(
     height: f32,
 ) {
     const TOP_H: f32 = 52.0;
-    push_rect(frame, width, height, [0.0, 0.0, width, TOP_H], B8_PANEL);
-    push_rect(
-        frame,
-        width,
-        height,
-        [0.0, TOP_H - 2.0, width, TOP_H],
-        B8_ACCENT,
-    );
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::on_frame(&fonts, width, height, std::mem::take(frame));
+    let margin = 18.0;
     let system = if model.system_id.is_empty() {
         "—".to_string()
     } else {
         model.system_id.to_uppercase()
     };
-    draw_text_at(
-        frame,
-        atlas,
+    ui.rect([0.0, 0.0, width, TOP_H], palette::PANEL);
+    ui.hairline(0.0, TOP_H - 1.0, width, palette::LINE);
+    ui.text(
+        Role::Eyebrow,
         &format!("СИСТЕМА {system}"),
-        MARGIN,
-        8.0,
-        0.58,
-        B8_INK,
-        width,
-        height,
+        margin,
+        10.0,
+        palette::MUTED,
     );
-    draw_text_at(
-        frame,
-        atlas,
+    ui.text(
+        Role::Small,
         screen_label(model.screen),
-        MARGIN,
-        28.0,
-        0.38,
-        B8_MUTED,
-        width,
-        height,
+        margin,
+        25.0,
+        palette::INK,
     );
     let resources = resource_line(model);
-    let resources_width = atlas.measure(&resources) * 0.46;
-    draw_text_at(
-        frame,
-        atlas,
-        &resources,
-        width - MARGIN - resources_width,
-        12.0,
-        0.46,
-        B8_INK,
-        width,
-        height,
-    );
+    ui.text_right(Role::Small, &resources, width - margin, 20.0, palette::INK);
+    *frame = ui.frame;
 }
 
 /// Правая панель станций: список вкладок с кликом.
@@ -907,91 +893,6 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
-/// Кисть B8-кокпита: панели, бары и текст в произвольной точке.
-struct Cockpit<'a> {
-    atlas: &'a GlyphAtlas,
-    width: f32,
-    height: f32,
-    frame: OverlayFrame,
-}
-
-impl Cockpit<'_> {
-    fn panel(&mut self, x: f32, y: f32, w: f32, h: f32, fill: [f32; 4], border: [f32; 4]) {
-        push_panel(
-            &mut self.frame,
-            self.width,
-            self.height,
-            [x, y, x + w, y + h],
-            fill,
-            border,
-        );
-    }
-
-    fn rect(&mut self, rect: [f32; 4], color: [f32; 4]) {
-        push_rect(&mut self.frame, self.width, self.height, rect, color);
-    }
-
-    fn bar(&mut self, x: f32, y: f32, w: f32, h: f32, fraction: f32, color: [f32; 4]) {
-        self.rect([x, y, x + w, y + h], BAR_BG);
-        let filled = fraction.clamp(0.0, 1.0) * w;
-        if filled > 0.0 {
-            self.rect([x, y, x + filled, y + h], color);
-        }
-    }
-
-    fn text(&mut self, text: &str, x: f32, y: f32, scale: f32, color: [f32; 4]) -> f32 {
-        let scale = scale.max(0.1);
-        for missing in self.atlas.missing_glyphs(text) {
-            if !self.frame.missing_glyphs.contains(&missing) {
-                self.frame.missing_glyphs.push(missing);
-            }
-        }
-        self.frame.lines.push(text.to_string());
-        let mut right = x;
-        for quad in text::layout(self.atlas, text, [x, y], scale) {
-            right = right.max(quad.x + quad.width);
-            push_quad(
-                &mut self.frame.vertices,
-                quad,
-                color,
-                self.width,
-                self.height,
-            );
-        }
-        right - x
-    }
-
-    fn text_right(&mut self, text: &str, right: f32, y: f32, scale: f32, color: [f32; 4]) {
-        let width = self.atlas.measure(text) * scale;
-        self.text(text, right - width, y, scale, color);
-    }
-
-    fn text_center(&mut self, text: &str, center: f32, y: f32, scale: f32, color: [f32; 4]) {
-        let width = self.atlas.measure(text) * scale;
-        self.text(text, center - width * 0.5, y, scale, color);
-    }
-
-    fn fit(&self, text: &str, max_width: f32, scale: f32) -> String {
-        if self.atlas.measure(text) * scale <= max_width {
-            return text.to_string();
-        }
-        let ellipsis = "…";
-        let ellipsis_width = self.atlas.measure(ellipsis) * scale;
-        let mut result = String::new();
-        let mut width = 0.0;
-        for character in text.chars() {
-            let advance = self.atlas.measure(&character.to_string()) * scale;
-            if width + advance + ellipsis_width > max_width {
-                break;
-            }
-            result.push(character);
-            width += advance;
-        }
-        result.push_str(ellipsis);
-        result
-    }
-}
-
 /// Предупреждение мерцает: прозрачность от 55% до 100% по фазе пульса.
 fn pulse_alpha(color: [f32; 4], pulse: f32) -> [f32; 4] {
     [
@@ -1004,22 +905,209 @@ fn pulse_alpha(color: [f32; 4], pulse: f32) -> [f32; 4] {
 
 fn hull_color(ship: &oncraft_client_core::ShipStatusView) -> [f32; 4] {
     if ship.max_hull_hp > 0 && i64::from(ship.hull_hp) * 4 <= i64::from(ship.max_hull_hp) {
-        B8_WARN
+        palette::DANGER
     } else {
-        B8_ACCENT
+        palette::ACCENT
     }
 }
 
 fn shield_color(ship: &oncraft_client_core::ShipStatusView) -> [f32; 4] {
     if ship.shield_reduction_percent > 0 {
-        B8_ACCENT_STRONG
+        palette::ACCENT_STRONG
     } else {
-        B8_MUTED
+        palette::MUTED
+    }
+}
+
+/// Компактный гоночный HUD поверх сцены: круг и позиция, чекпоинт, времена
+/// кругов, спидометр и баннер обратного отсчёта/финиша. Все значения — из
+/// `raceHud` снапшота, без космических панелей и макетных чисел.
+pub fn build_race_hud(
+    model: &PresentationModel,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+) -> OverlayFrame {
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let margin = 18.0;
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
+    let Some(hud) = model.race_hud.as_ref() else {
+        return ui.frame;
+    };
+
+    // Верхний левый блок: круг, позиция, следующий чекпоинт.
+    let info_w = 252.0;
+    let info_h = 84.0;
+    let info = [margin, margin, margin + info_w, margin + info_h];
+    ui.panel(info, palette::PANEL);
+    let lap_count = hud.lap_count.max(1);
+    let current_lap = if hud.player_finished || hud.phase == RacePhaseView::Finished {
+        lap_count
+    } else {
+        (hud.laps_completed + 1).clamp(1, lap_count)
+    };
+    ui.text(
+        Role::Eyebrow,
+        "КРУГ",
+        info[0] + 12.0,
+        info[1] + 10.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Body,
+        &format!("{current_lap}/{lap_count}"),
+        info[2] - 12.0,
+        info[1] + 8.0,
+        palette::INK,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "ПОЗИЦИЯ",
+        info[0] + 12.0,
+        info[1] + 34.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Body,
+        &format!("{}/{}", hud.position.max(1), hud.total_cars.max(1)),
+        info[2] - 12.0,
+        info[1] + 32.0,
+        palette::ACCENT_STRONG,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "ЧЕКПОИНТ",
+        info[0] + 12.0,
+        info[1] + 58.0,
+        palette::MUTED,
+    );
+    let checkpoint = hud.next_checkpoint_id.as_deref().unwrap_or("—");
+    let checkpoint = ui.fit(Role::Small, checkpoint, info_w - 96.0);
+    ui.text_right(
+        Role::Small,
+        &checkpoint,
+        info[2] - 12.0,
+        info[1] + 58.0,
+        palette::INK,
+    );
+
+    // Верхний правый блок: времена кругов.
+    let time_w = 236.0;
+    let time_h = 66.0;
+    let times = [
+        width - margin - time_w,
+        margin,
+        width - margin,
+        margin + time_h,
+    ];
+    ui.panel(times, palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "ЛУЧШИЙ КРУГ",
+        times[0] + 12.0,
+        times[1] + 10.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Body,
+        &format_lap_ticks(hud.best_lap_ticks),
+        times[2] - 12.0,
+        times[1] + 8.0,
+        palette::INK,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "ПОСЛЕДНИЙ КРУГ",
+        times[0] + 12.0,
+        times[1] + 36.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Body,
+        &format_lap_ticks(hud.last_lap_ticks),
+        times[2] - 12.0,
+        times[1] + 34.0,
+        palette::INK,
+    );
+
+    // Нижний правый блок: спидометр.
+    let speed_w = 196.0;
+    let speed_h = 94.0;
+    let speed = [
+        width - margin - speed_w,
+        height - margin - speed_h,
+        width - margin,
+        height - margin,
+    ];
+    ui.cut_panel(speed, palette::PANEL_RAISED, palette::LINE);
+    ui.text(
+        Role::Eyebrow,
+        "СКОРОСТЬ",
+        speed[0] + 14.0,
+        speed[1] + 10.0,
+        palette::MUTED,
+    );
+    ui.text(
+        Role::Display,
+        &format!("{:.0}", hud.speed_kmh()),
+        speed[0] + 14.0,
+        speed[1] + 30.0,
+        palette::INK,
+    );
+    ui.text_right(
+        Role::Small,
+        "КМ/Ч",
+        speed[2] - 14.0,
+        speed[1] + 58.0,
+        palette::ACCENT,
+    );
+
+    // Центральный баннер: обратный отсчёт или финиш.
+    let center_x = width * 0.5;
+    if hud.phase == RacePhaseView::Countdown {
+        let seconds = ((hud.countdown_remaining_ticks + 59) / 60).max(0);
+        let banner = [center_x - 90.0, 120.0, center_x + 90.0, 220.0];
+        ui.cut_panel(banner, palette::PANEL, palette::ACCENT);
+        ui.text_center(
+            Role::Eyebrow,
+            "СТАРТ ЧЕРЕЗ",
+            center_x,
+            banner[1] + 18.0,
+            palette::MUTED,
+        );
+        ui.text_center(
+            Role::Display,
+            &seconds.to_string(),
+            center_x,
+            banner[1] + 48.0,
+            palette::ACCENT_STRONG,
+        );
+    } else if hud.player_finished || hud.phase == RacePhaseView::Finished {
+        let banner = [center_x - 130.0, 132.0, center_x + 130.0, 196.0];
+        ui.cut_panel(banner, palette::PANEL, palette::ACCENT);
+        ui.text_center(
+            Role::Display,
+            "ФИНИШ",
+            center_x,
+            banner[1] + 24.0,
+            palette::ACCENT_STRONG,
+        );
+    }
+
+    ui.frame
+}
+
+/// Время круга в секундах (тики 60 Гц) с тремя знаками, `—` без результата.
+fn format_lap_ticks(ticks: Option<i64>) -> String {
+    match ticks {
+        Some(ticks) => format!("{:.3}", ticks as f64 / 60.0),
+        None => "—".to_string(),
     }
 }
 
 /// B8-кокпит космоса: верхняя строка, корпус/щит, активности, цель,
-/// оружие и нижняя панель. Все числа — из снапшота, без макетных значений.
+/// оружие. Все числа — из снапшота, без макетных значений.
 pub fn build_space_hud(
     model: &PresentationModel,
     size: [u32; 2],
@@ -1030,23 +1118,25 @@ pub fn build_space_hud(
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
     let margin = 18.0;
-    let mut hud = Cockpit {
-        atlas,
-        width,
-        height,
-        frame: OverlayFrame::default(),
-    };
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
 
     // Верхняя строка: система слева, кредиты и ход справа.
-    hud.panel(0.0, 0.0, width, TOP_H, B8_PANEL, B8_LINE);
-    hud.rect([0.0, TOP_H - 2.0, width, TOP_H], B8_ACCENT);
+    ui.rect([0.0, 0.0, width, TOP_H], palette::PANEL);
+    ui.rect([0.0, TOP_H - 2.0, width, TOP_H], palette::ACCENT);
     let system = if model.system_id.is_empty() {
         "—".to_string()
     } else {
         model.system_id.to_uppercase()
     };
-    hud.text(&format!("СИСТЕМА {system}"), margin, 8.0, 0.58, B8_INK);
-    hud.text("СВОБОДНЫЙ ПОЛЁТ", margin, 28.0, 0.38, B8_MUTED);
+    ui.text(
+        Role::Eyebrow,
+        &format!("СИСТЕМА {system}"),
+        margin,
+        10.0,
+        palette::MUTED,
+    );
+    ui.text(Role::Small, "СВОБОДНЫЙ ПОЛЁТ", margin, 25.0, palette::INK);
     let credits = model
         .credits
         .map(|credits| credits.to_string())
@@ -1061,12 +1151,12 @@ pub fn build_space_hud(
         .map(|cargo| format!("ТРЮМ {}/{}", cargo.used, cargo.capacity))
         .unwrap_or_else(|| "ТРЮМ —".to_string());
     // Ресурсная строка B8: кредиты, трюм и ход в одну линию.
-    hud.text_right(
+    ui.text_right(
+        Role::Small,
         &format!("₡ {credits}  ·  {cargo}  ·  ХОД {turn}"),
         width - margin,
-        12.0,
-        0.46,
-        B8_INK,
+        20.0,
+        palette::INK,
     );
 
     // Корпус и щит.
@@ -1074,20 +1164,26 @@ pub fn build_space_hud(
     let vy = TOP_H + 10.0;
     let vw = 300.0;
     let vh = 130.0;
-    hud.panel(vx, vy, vw, vh, B8_PANEL, B8_LINE);
+    ui.panel([vx, vy, vx + vw, vy + vh], palette::PANEL);
     match &model.ship {
         Some(ship) => {
-            let hull = if hull_color(ship) == B8_WARN {
-                pulse_alpha(B8_WARN, model.motion.pulse)
+            let hull = if hull_color(ship) == palette::DANGER {
+                pulse_alpha(palette::DANGER, model.motion.pulse)
             } else {
                 hull_color(ship)
             };
-            hud.text("КОРПУС", vx + 12.0, vy + 10.0, 0.4, B8_MUTED);
-            hud.text_right(
+            ui.text(
+                Role::Eyebrow,
+                "КОРПУС",
+                vx + 12.0,
+                vy + 10.0,
+                palette::MUTED,
+            );
+            ui.text_right(
+                Role::Small,
                 &format!("{}/{}", ship.hull_hp, ship.max_hull_hp),
                 vx + vw - 12.0,
                 vy + 10.0,
-                0.48,
                 hull,
             );
             let hull_fraction = model.motion.hull.unwrap_or_else(|| {
@@ -1097,22 +1193,22 @@ pub fn build_space_hud(
                     0.0
                 }
             });
-            hud.bar(vx + 12.0, vy + 29.0, vw - 24.0, 5.0, hull_fraction, hull);
+            ui.bar(vx + 12.0, vy + 29.0, vw - 24.0, 5.0, hull_fraction, hull);
 
             let shield = shield_color(ship);
-            hud.text("ЩИТ", vx + 12.0, vy + 43.0, 0.4, B8_MUTED);
-            hud.text_right(
+            ui.text(Role::Eyebrow, "ЩИТ", vx + 12.0, vy + 43.0, palette::MUTED);
+            ui.text_right(
+                Role::Small,
                 &format!("{}%", ship.shield_reduction_percent),
                 vx + vw - 12.0,
                 vy + 43.0,
-                0.48,
                 shield,
             );
             let shield_fraction = model
                 .motion
                 .shield
                 .unwrap_or_else(|| (ship.shield_reduction_percent as f32 / 100.0).clamp(0.0, 1.0));
-            hud.bar(
+            ui.bar(
                 vx + 12.0,
                 vy + 62.0,
                 vw - 24.0,
@@ -1122,24 +1218,34 @@ pub fn build_space_hud(
             );
         }
         None => {
-            hud.text("КОРПУС —", vx + 12.0, vy + 12.0, 0.44, B8_MUTED);
-            hud.text("ЩИТ —", vx + 12.0, vy + 42.0, 0.44, B8_MUTED);
+            ui.text(
+                Role::Small,
+                "КОРПУС —",
+                vx + 12.0,
+                vy + 12.0,
+                palette::MUTED,
+            );
+            ui.text(Role::Small, "ЩИТ —", vx + 12.0, vy + 42.0, palette::MUTED);
         }
     }
     let fuel_y = vy + 76.0;
     match &model.fuel {
         Some(fuel) => {
             let percent = fuel.percent();
-            let fuel_color = if percent <= 25 { B8_WARN } else { B8_ACCENT };
-            hud.text("ТОПЛИВО", vx + 12.0, fuel_y, 0.4, B8_MUTED);
-            hud.text_right(
+            let fuel_color = if percent <= 25 {
+                palette::DANGER
+            } else {
+                palette::ACCENT
+            };
+            ui.text(Role::Eyebrow, "ТОПЛИВО", vx + 12.0, fuel_y, palette::MUTED);
+            ui.text_right(
+                Role::Small,
                 &format!("{percent}%"),
                 vx + vw - 12.0,
                 fuel_y,
-                0.48,
                 fuel_color,
             );
-            hud.bar(
+            ui.bar(
                 vx + 12.0,
                 fuel_y + 19.0,
                 vw - 24.0,
@@ -1149,51 +1255,72 @@ pub fn build_space_hud(
             );
         }
         None => {
-            hud.text("ТОПЛИВО —", vx + 12.0, fuel_y, 0.44, B8_MUTED);
+            ui.text(Role::Small, "ТОПЛИВО —", vx + 12.0, fuel_y, palette::MUTED);
         }
     }
     if let Some(target) = &model.pending_landing {
-        hud.text(
-            &format!("ПОСАДКА {}", target),
+        ui.text(
+            Role::Small,
+            &format!("ПОСАДКА {target}"),
             vx + 12.0,
-            vy + 112.0,
-            0.4,
-            B8_WARN,
+            vy + 110.0,
+            palette::DANGER,
         );
     }
 
     // Активности.
     let ay = vy + vh + 10.0;
     let ah = 142.0;
-    hud.panel(vx, ay, vw, ah, B8_PANEL, B8_LINE);
-    hud.text("АКТИВНОСТИ", vx + 12.0, ay + 9.0, 0.42, B8_ACCENT);
+    ui.panel([vx, ay, vx + vw, ay + ah], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "АКТИВНОСТИ",
+        vx + 12.0,
+        ay + 8.0,
+        palette::ACCENT,
+    );
+    ui.hairline(vx + 12.0, ay + 23.0, vw - 24.0, palette::LINE);
     if model.activities.is_empty() {
-        hud.text("НЕТ АКТИВНОСТЕЙ", vx + 12.0, ay + 30.0, 0.4, B8_MUTED);
+        ui.text(
+            Role::Small,
+            "НЕТ АКТИВНОСТЕЙ",
+            vx + 12.0,
+            ay + 32.0,
+            palette::MUTED,
+        );
     } else {
         for (index, activity) in model.activities.iter().take(5).enumerate() {
-            let y = ay + 30.0 + index as f32 * 18.0;
+            let top = ay + 30.0 + index as f32 * 18.0;
             let color = if activity.ready_to_turn_in {
-                B8_WARN
+                palette::DANGER
             } else {
-                B8_INK
+                palette::INK
             };
-            let title = hud.fit(&activity.title, vw - 120.0, 0.38);
-            hud.text(&title, vx + 12.0, y, 0.38, color);
-            hud.text_right(
+            ui.rich_text_middle_fit(
+                Role::Small,
+                &activity.rich_title,
+                vx + 12.0,
+                top,
+                top + 18.0,
+                vw - 120.0,
+                color,
+            );
+            ui.text_middle_right(
+                Role::Eyebrow,
                 activity_label(activity.status),
                 vx + vw - 12.0,
-                y,
-                0.34,
-                B8_MUTED,
+                top,
+                top + 18.0,
+                palette::MUTED,
             );
         }
         if model.activities.len() > 5 {
-            hud.text(
+            ui.text(
+                Role::Eyebrow,
                 &format!("+{}", model.activities.len() - 5),
                 vx + 12.0,
                 ay + 120.0,
-                0.34,
-                B8_MUTED,
+                palette::MUTED,
             );
         }
     }
@@ -1202,40 +1329,39 @@ pub fn build_space_hud(
     let tw = 240.0;
     let tx = width - margin - tw;
     let ty = TOP_H + 10.0;
-    let th = 92.0;
-    hud.panel(tx, ty, tw, th, B8_PANEL, B8_LINE);
-    hud.text("ЦЕЛЬ", tx + 12.0, ty + 9.0, 0.4, B8_ACCENT);
+    let th = if model.combat.is_some() { 92.0 } else { 56.0 };
+    ui.panel([tx, ty, tx + tw, ty + th], palette::PANEL);
+    ui.text(Role::Eyebrow, "ЦЕЛЬ", tx + 12.0, ty + 8.0, palette::ACCENT);
     if let Some(combat) = &model.combat {
         let target = combat.target_id.as_deref().unwrap_or("—");
-        let target = hud.fit(target, tw - 24.0, 0.5);
-        hud.text(&target, tx + 12.0, ty + 28.0, 0.5, B8_INK);
-        hud.text(
+        let target = ui.fit(Role::Body, target, tw - 24.0);
+        ui.text(Role::Body, &target, tx + 12.0, ty + 24.0, palette::INK);
+        ui.text(
+            Role::Small,
             &format!("ТИКИ {}/{}", combat.tick_remaining, combat.ticks_total),
             tx + 12.0,
-            ty + 50.0,
-            0.38,
-            B8_MUTED,
+            ty + 48.0,
+            palette::MUTED,
         );
         let targeted = model
             .weapons
             .iter()
             .filter(|weapon| weapon.target_id.is_some())
             .count();
-        hud.text(
+        ui.text(
+            Role::Small,
             &format!("ОРУЖИЕ {}/{}", targeted, model.weapons.len()),
             tx + 12.0,
-            ty + 68.0,
-            0.38,
-            B8_MUTED,
+            ty + 66.0,
+            palette::MUTED,
         );
     } else {
-        hud.text("НЕТ ЦЕЛИ", tx + 12.0, ty + 30.0, 0.46, B8_MUTED);
-        hud.text(
-            "ЛКМ ПО КОРАБЛЮ — ВЫБОР",
+        ui.text(
+            Role::Small,
+            "НЕТ ЦЕЛИ",
             tx + 12.0,
-            ty + 50.0,
-            0.34,
-            B8_MUTED,
+            ty + 28.0,
+            palette::MUTED,
         );
     }
 
@@ -1244,95 +1370,83 @@ pub fn build_space_hud(
     let dock_w = (width - margin * 2.0).clamp(320.0, 680.0);
     let dx = (width - dock_w) * 0.5;
     let dy = height - BOTTOM_H - 10.0 - dock_h;
-    hud.panel(dx, dy, dock_w, dock_h, B8_RAISED, B8_LINE);
-    hud.text("ОРУЖИЕ", dx + 14.0, dy + 9.0, 0.44, B8_ACCENT);
-    hud.text_right("A — ВСЁ", dx + dock_w - 14.0, dy + 10.0, 0.36, B8_MUTED);
+    ui.cut_panel(
+        [dx, dy, dx + dock_w, dy + dock_h],
+        palette::PANEL_RAISED,
+        palette::LINE,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "ОРУЖИЕ",
+        dx + 14.0,
+        dy + 8.0,
+        palette::ACCENT,
+    );
+    if model.weapons.len() > 8 {
+        ui.text_right(
+            Role::Eyebrow,
+            &format!("+{}", model.weapons.len() - 8),
+            dx + dock_w - 14.0,
+            dy + 10.0,
+            palette::MUTED,
+        );
+    }
     if model.weapons.is_empty() {
-        hud.text("НЕ УСТАНОВЛЕНО", dx + 14.0, dy + 34.0, 0.4, B8_MUTED);
+        ui.text(
+            Role::Small,
+            "НЕ УСТАНОВЛЕНО",
+            dx + 14.0,
+            dy + 34.0,
+            palette::MUTED,
+        );
     } else {
         let columns = 2usize;
         let column_width = (dock_w - 40.0) / columns as f32;
+        ui.divider(dx + 14.0 + column_width + 6.0, dy + 28.0, dock_h - 36.0);
         for (index, weapon) in model.weapons.iter().take(8).enumerate() {
             let column = index % columns;
             let row = index / columns;
             let cx = dx + 14.0 + column as f32 * (column_width + 12.0);
-            let cy = dy + 32.0 + row as f32 * 18.0;
+            let top = dy + 30.0 + row as f32 * 18.0;
             let label = format!("{}  {}", index + 1, weapon.module_id);
-            let label = hud.fit(&label, column_width - 78.0, 0.38);
+            let label = ui.fit(Role::Small, &label, column_width - 78.0);
             let color = if weapon.target_id.is_some() {
-                B8_INK
+                palette::INK
             } else {
-                B8_MUTED
+                palette::MUTED
             };
-            hud.text(&label, cx, cy, 0.38, color);
+            ui.text_middle(Role::Small, &label, cx, top, top + 18.0, color);
             let target = weapon.target_id.as_deref().unwrap_or("—");
-            let target = hud.fit(target, column_width * 0.32, 0.34);
-            hud.text_right(
+            let target = ui.fit(Role::Small, target, column_width * 0.32);
+            ui.text_middle_right(
+                Role::Small,
                 &target,
                 cx + column_width,
-                cy,
-                0.34,
+                top,
+                top + 18.0,
                 if weapon.target_id.is_some() {
-                    B8_ACCENT
+                    palette::ACCENT
                 } else {
-                    B8_MUTED
+                    palette::MUTED
                 },
             );
         }
-        if model.weapons.len() > 8 {
-            hud.text(
-                &format!("+{}", model.weapons.len() - 8),
-                dx + 14.0,
-                dy + 82.0,
-                0.34,
-                B8_MUTED,
-            );
-        }
     }
-
-    // Свободный полёт: короткая подсказка слева над доком.
-    if model.combat.is_none() {
-        let mh = 54.0;
-        let my = height - BOTTOM_H - 10.0 - mh;
-        hud.panel(margin, my, 270.0, mh, B8_PANEL, B8_LINE);
-        hud.text("СВОБОДНЫЙ ПОЛЁТ", margin + 12.0, my + 9.0, 0.42, B8_ACCENT);
-        hud.text(
-            "ЛКМ ПО ПРОСТРАНСТВУ — КУРС",
-            margin + 12.0,
-            my + 30.0,
-            0.34,
-            B8_MUTED,
-        );
-    }
-
-    // Нижняя панель.
-    let by = height - BOTTOM_H;
-    hud.panel(0.0, by, width, BOTTOM_H, B8_PANEL, B8_LINE);
-    hud.rect([0.0, by, width, by + 2.0], B8_ACCENT);
-    hud.text("МЕНЮ  ESC", margin, by + 14.0, 0.42, B8_INK);
-    hud.text_center(
-        "ЛКМ КУРС  •  ПКМ МЕНЮ  •  TAB ЦЕЛЬ  •  A ОРУЖИЕ  •  L ПОСАДКА",
-        width * 0.5,
-        by + 14.0,
-        0.36,
-        B8_MUTED,
-    );
-    hud.text_right(
-        "ЗАВЕРШИТЬ ХОД  SPACE",
-        width - margin,
-        by + 14.0,
-        0.42,
-        B8_ACCENT,
-    );
 
     if let Some(menu) = &model.context_menu {
-        draw_context_menu(&mut hud, menu, width, height);
+        draw_context_menu(&mut ui, menu);
+    } else if let Some(hover) = &model.hover {
+        draw_hover_tooltip(&mut ui, hover);
     }
 
-    hud.frame
+    ui.frame
 }
 
 /// Экран корабля B8: состояние, слоты и карточка выбранного модуля.
+///
+/// Раскладка — три колонки из дизайн-системы [`crate::b8`]: eyebrow-метки с
+/// линейкой, строки «подпись → значение», шкалы и контурные действия. Числа
+/// берутся из `PresentationModel`, макетных значений нет.
 fn build_ship_screen(
     model: &PresentationModel,
     size: [u32; 2],
@@ -1340,53 +1454,82 @@ fn build_ship_screen(
 ) -> OverlayFrame {
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
-    let margin = 18.0;
-    let mut hud = Cockpit {
-        atlas,
-        width,
-        height,
-        frame: OverlayFrame::default(),
-    };
-    // Затемнение сцены: экран корабля — полноэкранный оверлей.
-    hud.rect([0.0, 0.0, width, height], [0.004, 0.007, 0.012, 0.90]);
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
+    let margin = 22.0;
+    let pad = 14.0;
 
-    const TOP_H: f32 = 52.0;
-    hud.panel(0.0, 0.0, width, TOP_H, B8_PANEL, B8_LINE);
-    hud.rect([0.0, TOP_H - 2.0, width, TOP_H], B8_ACCENT);
-    hud.text("КОРАБЛЬ", margin, 8.0, 0.58, B8_INK);
-    hud.text("C / ESC — ЗАКРЫТЬ", margin, 28.0, 0.36, B8_MUTED);
+    // Затемнение сцены: экран корабля — полноэкранный оверлей.
+    ui.rect([0.0, 0.0, width, height], [0.027, 0.063, 0.106, 0.86]);
+
+    // Верхняя строка: хлебная крошка, заголовок, ресурсы и подсказка клавиш.
+    const TOP_H: f32 = 58.0;
+    ui.panel([0.0, 0.0, width, TOP_H], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Флот · Корабль",
+        margin,
+        10.0,
+        palette::MUTED,
+    );
+    let title_width = ui.text(Role::Page, "Корабль", margin, 21.0, palette::INK);
+    ui.accent_tick(margin, TOP_H - 8.0, title_width.max(48.0));
     let resources = resource_line(model);
-    let resources_width = atlas.measure(&resources) * 0.46;
-    hud.text(
-        &resources,
-        width - margin - resources_width,
-        12.0,
-        0.46,
-        B8_INK,
+    ui.text_right(Role::Body, &resources, width - margin, 14.0, palette::INK);
+    ui.text_right(
+        Role::Small,
+        "C / ESC — закрыть",
+        width - margin,
+        35.0,
+        palette::FAINT,
     );
 
-    let top = 62.0;
-    let bottom = (height - margin).max(top + 80.0);
-    let left_w = 380.0;
-    let right_w = 300.0;
+    let top = TOP_H + 14.0;
+    let bottom = (height - margin).max(top + 120.0);
+    let usable = (width - margin * 2.0 - 24.0).max(0.0);
+    let left_w = 340.0f32.min(usable * 0.30);
+    let right_w = 300.0f32.min(usable * 0.27);
     let gap = 12.0;
     let middle_x = margin + left_w + gap;
     let right_x = width - margin - right_w;
+    let middle_w = (right_x - gap - middle_x).max(160.0);
+    let left_right = margin + left_w;
+    // Панели занимают кадр целиком, как `.panel` в сетке B8: содержимое
+    // прижато к верхнему краю, а не растянуто по высоте.
+    let panel_bottom = bottom;
 
-    // Левая панель: корпус, щит, топливо, трюм.
-    hud.panel(margin, top, left_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("СОСТОЯНИЕ", margin + 12.0, top + 10.0, 0.4, B8_MUTED);
+    // Левая панель: корпус, щит, топливо и трюм.
+    ui.panel([margin, top, left_right, panel_bottom], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Состояние",
+        margin + pad,
+        top + 14.0,
+        palette::MUTED,
+    );
+    ui.hairline(margin + pad, top + 32.0, left_w - pad * 2.0, palette::LINE);
+
+    let mut y = top + 44.0;
+    let row_h = 22.0;
     match &model.ship {
         Some(ship) => {
-            let hull = hull_color(ship);
-            hud.text("КОРПУС", margin + 12.0, top + 40.0, 0.4, B8_MUTED);
-            hud.text_right(
+            let hull = if ship.max_hull_hp > 0
+                && i64::from(ship.hull_hp) * 4 <= i64::from(ship.max_hull_hp)
+            {
+                palette::DANGER
+            } else {
+                palette::ACCENT_STRONG
+            };
+            ui.key_value(
+                "Корпус",
                 &format!("{}/{}", ship.hull_hp, ship.max_hull_hp),
-                margin + left_w - 12.0,
-                top + 40.0,
-                0.48,
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
                 hull,
             );
+            y += row_h;
             let hull_fraction = model.motion.hull.unwrap_or_else(|| {
                 if ship.max_hull_hp > 0 {
                     ship.hull_hp as f32 / ship.max_hull_hp as f32
@@ -1394,137 +1537,338 @@ fn build_ship_screen(
                     0.0
                 }
             });
-            hud.bar(
-                margin + 12.0,
-                top + 59.0,
-                left_w - 24.0,
-                5.0,
+            ui.bar(
+                margin + pad,
+                y,
+                left_w - pad * 2.0,
+                4.0,
                 hull_fraction,
                 hull,
             );
-            let shield = shield_color(ship);
-            hud.text("ЩИТ", margin + 12.0, top + 74.0, 0.4, B8_MUTED);
-            hud.text_right(
+            y += 18.0;
+
+            let shield = if ship.shield_reduction_percent > 0 {
+                palette::ACCENT
+            } else {
+                palette::MUTED
+            };
+            ui.key_value(
+                "Щит",
                 &format!("{}%", ship.shield_reduction_percent),
-                margin + left_w - 12.0,
-                top + 74.0,
-                0.48,
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
                 shield,
             );
+            y += row_h;
             let shield_fraction = model
                 .motion
                 .shield
                 .unwrap_or_else(|| (ship.shield_reduction_percent as f32 / 100.0).clamp(0.0, 1.0));
-            hud.bar(
-                margin + 12.0,
-                top + 93.0,
-                left_w - 24.0,
-                5.0,
+            ui.bar(
+                margin + pad,
+                y,
+                left_w - pad * 2.0,
+                4.0,
                 shield_fraction,
                 shield,
             );
+            y += 20.0;
         }
         None => {
-            hud.text("КОРПУС —", margin + 12.0, top + 40.0, 0.44, B8_MUTED);
-            hud.text("ЩИТ —", margin + 12.0, top + 74.0, 0.44, B8_MUTED);
-        }
-    }
-    let mut row_y = top + 116.0;
-    match &model.fuel {
-        Some(fuel) => {
-            hud.text("ТОПЛИВО", margin + 12.0, row_y, 0.4, B8_MUTED);
-            hud.text_right(
-                &format!("{}%", fuel.percent()),
-                margin + left_w - 12.0,
-                row_y,
-                0.48,
-                B8_ACCENT_STRONG,
+            ui.key_value(
+                "Корпус",
+                "—",
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::MUTED,
             );
-        }
-        None => {
-            hud.text("ТОПЛИВО —", margin + 12.0, row_y, 0.44, B8_MUTED);
-        }
-    }
-    row_y += 26.0;
-    match &model.cargo {
-        Some(cargo) => {
-            hud.text("ТРЮМ", margin + 12.0, row_y, 0.4, B8_MUTED);
-            hud.text_right(
-                &format!("{}/{}", cargo.used, cargo.capacity),
-                margin + left_w - 12.0,
-                row_y,
-                0.48,
-                B8_INK,
+            y += row_h + 6.0;
+            ui.key_value(
+                "Щит",
+                "—",
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::MUTED,
             );
-        }
-        None => {
-            hud.text("ТРЮМ —", margin + 12.0, row_y, 0.44, B8_MUTED);
+            y += row_h + 6.0;
         }
     }
 
-    // Средняя панель: слоты.
-    let middle_w = (right_x - gap - middle_x).max(240.0);
-    hud.panel(middle_x, top, middle_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("СЛОТЫ", middle_x + 12.0, top + 10.0, 0.4, B8_MUTED);
-    if model.modules.is_empty() {
-        hud.text("СЛОТОВ НЕТ", middle_x + 12.0, top + 40.0, 0.44, B8_MUTED);
+    ui.hairline(margin + pad, y, left_w - pad * 2.0, palette::LINE);
+    y += 10.0;
+    match &model.fuel {
+        Some(fuel) => {
+            ui.key_value(
+                "Топливо",
+                &format!("{}%", fuel.percent()),
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::ACCENT_STRONG,
+            );
+            y += row_h;
+            let fraction = model
+                .motion
+                .fuel
+                .unwrap_or_else(|| (fuel.percent() as f32 / 100.0).clamp(0.0, 1.0));
+            ui.bar(
+                margin + pad,
+                y,
+                left_w - pad * 2.0,
+                4.0,
+                fraction,
+                palette::ACCENT_STRONG,
+            );
+            y += 18.0;
+        }
+        None => {
+            ui.key_value(
+                "Топливо",
+                "—",
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::MUTED,
+            );
+            y += row_h + 8.0;
+        }
     }
-    let mut slot_y = top + 38.0;
+    match &model.cargo {
+        Some(cargo) => {
+            ui.key_value(
+                "Трюм",
+                &format!("{}/{}", cargo.used, cargo.capacity),
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::INK,
+            );
+        }
+        None => {
+            ui.key_value(
+                "Трюм",
+                "—",
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::MUTED,
+            );
+        }
+    }
+    y += row_h;
+
+    // Вооружение: реальные орудия из снапшота, без макетных чисел.
+    if !model.weapons.is_empty() {
+        y += 26.0;
+        ui.section("Вооружение", margin + pad, left_right - pad, y);
+        y += 24.0;
+        for weapon in model.weapons.iter().take(6) {
+            if y + 34.0 > panel_bottom - 14.0 {
+                break;
+            }
+            // B8 row: name on top, facts underneath in small faint type.
+            ui.text(
+                Role::Body,
+                &format!("{:02}  {}", weapon.slot_index + 1, weapon.module_id),
+                margin + pad,
+                y + 2.0,
+                palette::INK,
+            );
+            ui.text(
+                Role::Small,
+                &format!("урон {} · дальность {}", weapon.damage, weapon.range),
+                margin + pad,
+                y + 17.0,
+                palette::MUTED,
+            );
+            y += 34.0;
+        }
+    }
+    let system = model.system_id.trim();
+    let pilot = model
+        .player_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if !system.is_empty() || pilot.is_some() {
+        y += 26.0;
+        ui.section("Система", margin + pad, left_right - pad, y);
+        y += 24.0;
+        if !system.is_empty() {
+            ui.key_value(
+                "Звезда",
+                system,
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::INK,
+            );
+            y += row_h;
+        }
+        if let Some(pilot) = pilot {
+            ui.key_value(
+                "Пилот",
+                pilot,
+                margin + pad,
+                left_right - pad,
+                y,
+                y + row_h,
+                palette::INK,
+            );
+        }
+    }
+
+    // Средняя панель: слоты, выбранный — акцентная рамка и заливка.
+    ui.panel(
+        [middle_x, top, middle_x + middle_w, panel_bottom],
+        palette::PANEL,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "Слоты",
+        middle_x + pad,
+        top + 14.0,
+        palette::MUTED,
+    );
+    ui.text_right(
+        Role::Small,
+        &format!("{}", model.modules.len()),
+        middle_x + middle_w - pad,
+        top + 14.0,
+        palette::FAINT,
+    );
+    ui.hairline(
+        middle_x + pad,
+        top + 32.0,
+        middle_w - pad * 2.0,
+        palette::LINE,
+    );
+    if model.modules.is_empty() {
+        ui.text(
+            Role::Body,
+            "Слотов нет",
+            middle_x + pad,
+            top + 44.0,
+            palette::MUTED,
+        );
+    }
+    let mut slot_y = top + 42.0;
     for module in &model.modules {
-        if slot_y + 24.0 > bottom - 12.0 {
+        if slot_y + 30.0 > panel_bottom - 40.0 {
             break;
         }
         let selected = model.selected_slot == Some(module.slot_index);
+        let row = [
+            middle_x + 8.0,
+            slot_y,
+            middle_x + middle_w - 8.0,
+            slot_y + 28.0,
+        ];
         if selected {
-            hud.panel(
-                middle_x + 8.0,
-                slot_y - 4.0,
-                middle_w - 16.0,
-                24.0,
-                B8_RAISED,
-                B8_ACCENT,
+            ui.cut_panel(row, palette::ACCENT_FILL, palette::ACCENT);
+            ui.rect(
+                [row[0], row[1] + 1.0, row[0] + 2.0, row[3] - 1.0],
+                palette::ACCENT,
             );
         }
-        let color = if selected { B8_ACCENT } else { B8_INK };
-        hud.text(
+        ui.text(
+            Role::Small,
             &format!("{:02}", module.slot_index + 1),
-            middle_x + 14.0,
-            slot_y,
-            0.4,
-            B8_MUTED,
+            row[0] + 10.0,
+            slot_y + 8.0,
+            palette::FAINT,
         );
-        hud.text(&module.module_id, middle_x + 52.0, slot_y, 0.44, color);
+        let id_color = if selected {
+            palette::ACCENT_STRONG
+        } else {
+            palette::INK
+        };
+        ui.text(
+            Role::Body,
+            &module.module_id,
+            row[0] + 40.0,
+            slot_y + 5.0,
+            id_color,
+        );
         let state = if module.broken {
-            "СЛОМАН"
+            "сломан"
         } else if !module.enabled {
-            "ВЫКЛ"
+            "выкл"
         } else {
             ""
         };
-        hud.text_right(
-            &format!("{}%  {state}", module.energy_allocation),
-            middle_x + middle_w - 14.0,
-            slot_y,
-            0.38,
-            if module.broken { B8_WARN } else { B8_MUTED },
+        let energy = format!("{}%", module.energy_allocation);
+        let value = if state.is_empty() {
+            energy
+        } else {
+            format!("{energy}  {state}")
+        };
+        let state_color = if module.broken {
+            palette::DANGER
+        } else if selected {
+            palette::ACCENT
+        } else {
+            palette::MUTED
+        };
+        ui.text_right(
+            Role::Small,
+            &value,
+            row[2] - 10.0,
+            slot_y + 8.0,
+            state_color,
         );
-        hud.frame.regions.push(HitRegion {
-            rect: [
-                middle_x + 8.0,
-                slot_y - 4.0,
-                middle_x + middle_w - 8.0,
-                slot_y + 20.0,
-            ],
+        ui.frame.regions.push(HitRegion {
+            rect: row,
             action: OverlayAction::SelectSlot {
                 slot_index: module.slot_index,
             },
         });
-        slot_y += 28.0;
+        slot_y += 30.0;
     }
+    // Нижняя подсказка в списке: B8 держит действия у нижней кромки панели.
+    ui.hairline(
+        middle_x + pad,
+        panel_bottom - 30.0,
+        middle_w - pad * 2.0,
+        palette::LINE,
+    );
+    ui.text(
+        Role::Small,
+        "ЛКМ — выбрать слот",
+        middle_x + pad,
+        panel_bottom - 22.0,
+        palette::FAINT,
+    );
 
-    // Правая панель: выбранный модуль.
-    hud.panel(right_x, top, right_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("МОДУЛЬ", right_x + 12.0, top + 10.0, 0.4, B8_MUTED);
+    // Правая панель: карточка выбранного модуля.
+    ui.panel(
+        [right_x, top, right_x + right_w, panel_bottom],
+        palette::PANEL,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "Модуль",
+        right_x + pad,
+        top + 14.0,
+        palette::MUTED,
+    );
+    ui.hairline(
+        right_x + pad,
+        top + 32.0,
+        right_w - pad * 2.0,
+        palette::LINE,
+    );
     let selected = model.selected_slot.and_then(|slot| {
         model
             .modules
@@ -1533,39 +1877,85 @@ fn build_ship_screen(
     });
     match selected {
         Some(module) => {
-            hud.text(&module.module_id, right_x + 12.0, top + 40.0, 0.5, B8_INK);
-            hud.text(
-                &format!("СЛОТ {}", module.slot_index + 1),
-                right_x + 12.0,
-                top + 66.0,
-                0.4,
-                B8_MUTED,
+            ui.text(
+                Role::Heading,
+                &module.module_id,
+                right_x + pad,
+                top + 44.0,
+                palette::INK,
             );
-            hud.text(
-                &format!("ЭНЕРГИЯ {}%", module.energy_allocation),
-                right_x + 12.0,
-                top + 90.0,
-                0.4,
-                B8_MUTED,
+            let mut row = top + 76.0;
+            ui.key_value(
+                "Слот",
+                &format!("{:02}", module.slot_index + 1),
+                right_x + pad,
+                right_x + right_w - pad,
+                row,
+                row + row_h,
+                palette::INK,
+            );
+            row += row_h + 2.0;
+            ui.key_value(
+                "Энергия",
+                &format!("{}%", module.energy_allocation),
+                right_x + pad,
+                right_x + right_w - pad,
+                row,
+                row + row_h,
+                palette::ACCENT_STRONG,
+            );
+            row += row_h + 10.0;
+            ui.hairline(right_x + pad, row, right_w - pad * 2.0, palette::LINE);
+            row += 12.0;
+            ui.text(
+                Role::Eyebrow,
+                "Состояние",
+                right_x + pad,
+                row,
+                palette::MUTED,
             );
             let (state, color) = if module.broken {
-                ("СЛОМАН", B8_WARN)
+                ("Сломан", palette::DANGER)
             } else if module.enabled {
-                ("ВКЛЮЧЁН", B8_ACCENT)
+                ("Включён", palette::ACCENT)
             } else {
-                ("ВЫКЛЮЧЕН", B8_MUTED)
+                ("Выключен", palette::MUTED)
             };
-            hud.text(state, right_x + 12.0, top + 114.0, 0.44, color);
+            ui.text(Role::Body, state, right_x + pad, row + 16.0, color);
         }
         None => {
-            hud.text("ВЫБЕРИТЕ СЛОТ", right_x + 12.0, top + 40.0, 0.42, B8_MUTED);
+            ui.text(
+                Role::Body,
+                "Выберите слот",
+                right_x + pad,
+                top + 44.0,
+                palette::MUTED,
+            );
+            ui.text(
+                Role::Small,
+                "ЛКМ по списку слотов",
+                right_x + pad,
+                top + 64.0,
+                palette::FAINT,
+            );
         }
     }
+    ui.text_action(
+        "Закрыть · C",
+        right_x + pad,
+        panel_bottom - 34.0,
+        palette::MUTED,
+        palette::LINE,
+    );
 
-    hud.frame
+    ui.frame
 }
 
-/// Экран рынка B8: список товаров, заказ и кнопки покупки/продажи.
+/// Экран рынка B8: список товаров, заказ и действия покупки/продажи.
+///
+/// Как и экран корабля, собран из [`crate::b8`]: eyebrow-заголовки с линейкой,
+/// строки «подпись → значение», выбранный товар — акцентная заливка с рамкой.
+/// Цены, склад и доступность берутся из `PresentationModel`.
 fn build_market_screen(
     model: &PresentationModel,
     size: [u32; 2],
@@ -1573,173 +1963,278 @@ fn build_market_screen(
 ) -> OverlayFrame {
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
-    let margin = 18.0;
-    let mut hud = Cockpit {
-        atlas,
-        width,
-        height,
-        frame: OverlayFrame::default(),
-    };
-    hud.rect([0.0, 0.0, width, height], [0.004, 0.007, 0.012, 0.90]);
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
+    let margin = 22.0;
+    let pad = 14.0;
 
-    const TOP_H: f32 = 52.0;
-    hud.panel(0.0, 0.0, width, TOP_H, B8_PANEL, B8_LINE);
-    hud.rect([0.0, TOP_H - 2.0, width, TOP_H], B8_ACCENT);
-    hud.text("РЫНОК", margin, 8.0, 0.58, B8_INK);
-    hud.text("M / ESC — ЗАКРЫТЬ", margin, 28.0, 0.36, B8_MUTED);
+    ui.rect([0.0, 0.0, width, height], [0.027, 0.063, 0.106, 0.86]);
+
+    // Верхняя строка: станция, заголовок, ресурсы и подсказка клавиш.
+    const TOP_H: f32 = 58.0;
+    ui.panel([0.0, 0.0, width, TOP_H], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Станция · Рынок",
+        margin,
+        10.0,
+        palette::MUTED,
+    );
+    let title_width = ui.text(Role::Page, "Рынок", margin, 21.0, palette::INK);
+    ui.accent_tick(margin, TOP_H - 8.0, title_width.max(48.0));
     let resources = resource_line(model);
-    let resources_width = atlas.measure(&resources) * 0.46;
-    hud.text(
-        &resources,
-        width - margin - resources_width,
-        12.0,
-        0.46,
-        B8_INK,
+    ui.text_right(Role::Body, &resources, width - margin, 14.0, palette::INK);
+    ui.text_right(
+        Role::Small,
+        "M / ESC — закрыть",
+        width - margin,
+        35.0,
+        palette::FAINT,
     );
 
-    let top = 62.0;
-    let bottom = (height - margin).max(top + 80.0);
-    let left_w = 560.0;
+    let top = TOP_H + 14.0;
+    let bottom = (height - margin).max(top + 120.0);
+    let usable = (width - margin * 2.0 - 12.0).max(0.0);
+    let left_w = 600.0f32.min(usable * 0.62);
     let right_x = margin + left_w + 12.0;
-    let right_w = width - margin - right_x;
+    let right_w = (width - margin - right_x).max(220.0);
+    let left_right = margin + left_w;
 
-    hud.panel(margin, top, left_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("ТОВАРЫ", margin + 12.0, top + 10.0, 0.4, B8_MUTED);
-
+    // Левая панель: предложения станции.
+    ui.panel([margin, top, left_right, bottom], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Товары",
+        margin + pad,
+        top + 14.0,
+        palette::MUTED,
+    );
     let Some(market) = &model.market else {
-        hud.text(
-            "РЫНОК НЕДОСТУПЕН",
-            margin + 12.0,
-            top + 40.0,
-            0.44,
-            B8_MUTED,
+        ui.text(
+            Role::Body,
+            "Рынок недоступен",
+            margin + pad,
+            top + 44.0,
+            palette::MUTED,
         );
-        return hud.frame;
+        return ui.frame;
     };
+    ui.text_right(
+        Role::Small,
+        &market.offers.len().to_string(),
+        left_right - pad,
+        top + 14.0,
+        palette::FAINT,
+    );
+    ui.hairline(margin + pad, top + 32.0, left_w - pad * 2.0, palette::LINE);
     if market.offers.is_empty() {
-        hud.text("ПРЕДЛОЖЕНИЙ НЕТ", margin + 12.0, top + 40.0, 0.44, B8_MUTED);
+        ui.text(
+            Role::Body,
+            "Предложений нет",
+            margin + pad,
+            top + 44.0,
+            palette::MUTED,
+        );
     }
-    let mut row_y = top + 36.0;
+
+    let mut row_y = top + 42.0;
     for (index, offer) in market.offers.iter().enumerate() {
-        if row_y + 44.0 > bottom - 12.0 {
+        if row_y + 44.0 > bottom - 40.0 {
             break;
         }
         let selected = model.market_selected == index;
+        let row = [margin + 8.0, row_y, left_right - 8.0, row_y + 42.0];
         if selected {
-            hud.panel(
-                margin + 8.0,
-                row_y - 4.0,
-                left_w - 16.0,
-                44.0,
-                B8_RAISED,
-                B8_ACCENT,
+            ui.cut_panel(row, palette::ACCENT_FILL, palette::ACCENT);
+            ui.rect(
+                [row[0], row[1] + 1.0, row[0] + 2.0, row[3] - 1.0],
+                palette::ACCENT,
             );
         }
-        let color = if selected { B8_ACCENT } else { B8_INK };
-        hud.text(&offer.template_id, margin + 16.0, row_y, 0.46, color);
+        let name_color = if selected {
+            palette::ACCENT_STRONG
+        } else {
+            palette::INK
+        };
+        ui.text(
+            Role::Body,
+            &offer.template_id,
+            row[0] + 12.0,
+            row_y + 5.0,
+            name_color,
+        );
         let stock = offer
             .stock
             .map(|stock| stock.to_string())
-            .unwrap_or_else(|| "∞".to_string());
-        hud.text_right(
+            .unwrap_or_else(|| "—".to_string());
+        ui.text(
+            Role::Small,
+            &format!(
+                "{} · есть {} · склад {}",
+                offer.kind, offer.owned_count, stock
+            ),
+            row[0] + 12.0,
+            row_y + 23.0,
+            palette::MUTED,
+        );
+        ui.text_right(
+            Role::Body,
             &format!("{} ₡", offer.price),
-            margin + left_w - 16.0,
-            row_y,
-            0.46,
-            color,
+            row[2] - 12.0,
+            row_y + 5.0,
+            name_color,
         );
-        hud.text(
-            &format!("есть {} · склад {}", offer.owned_count, stock),
-            margin + 16.0,
-            row_y + 20.0,
-            0.34,
-            B8_MUTED,
-        );
-        hud.frame.regions.push(HitRegion {
-            rect: [
-                margin + 8.0,
-                row_y - 4.0,
-                margin + left_w - 8.0,
-                row_y + 40.0,
-            ],
+        ui.frame.regions.push(HitRegion {
+            rect: row,
             action: OverlayAction::SelectMarketRow { index },
         });
-        row_y += 50.0;
+        row_y += 46.0;
     }
 
-    hud.panel(right_x, top, right_w, bottom - top, B8_PANEL, B8_LINE);
-    hud.text("ЗАКАЗ", right_x + 12.0, top + 10.0, 0.4, B8_MUTED);
-    let Some(offer) = market.offers.get(model.market_selected) else {
-        hud.text("ВЫБЕРИТЕ ТОВАР", right_x + 12.0, top + 40.0, 0.42, B8_MUTED);
-        return hud.frame;
-    };
-    hud.text(&offer.template_id, right_x + 12.0, top + 40.0, 0.5, B8_INK);
-    hud.text(
-        &format!("ЦЕНА {} ₡", offer.price),
-        right_x + 12.0,
-        top + 66.0,
-        0.4,
-        B8_MUTED,
+    // Правая панель: заказ выбранного товара.
+    ui.panel([right_x, top, right_x + right_w, bottom], palette::PANEL);
+    ui.text(
+        Role::Eyebrow,
+        "Заказ",
+        right_x + pad,
+        top + 14.0,
+        palette::MUTED,
     );
-    hud.text("КОЛИЧЕСТВО", right_x + 12.0, top + 98.0, 0.36, B8_MUTED);
-    let minus_rect = [right_x + 12.0, top + 116.0, right_x + 44.0, top + 148.0];
-    hud.panel(minus_rect[0], minus_rect[1], 32.0, 32.0, B8_RAISED, B8_LINE);
-    hud.text("−", right_x + 24.0, top + 122.0, 0.5, B8_INK);
-    hud.frame.regions.push(HitRegion {
+    ui.hairline(
+        right_x + pad,
+        top + 32.0,
+        right_w - pad * 2.0,
+        palette::LINE,
+    );
+    let Some(offer) = market.offers.get(model.market_selected) else {
+        ui.text(
+            Role::Body,
+            "Выберите товар",
+            right_x + pad,
+            top + 44.0,
+            palette::MUTED,
+        );
+        return ui.frame;
+    };
+    ui.text(
+        Role::Heading,
+        &offer.template_id,
+        right_x + pad,
+        top + 44.0,
+        palette::INK,
+    );
+    let row_h = 22.0;
+    ui.key_value(
+        "Цена",
+        &format!("{} ₡", offer.price),
+        right_x + pad,
+        right_x + right_w - pad,
+        top + 72.0,
+        top + 72.0 + row_h,
+        palette::INK,
+    );
+    ui.text(
+        Role::Eyebrow,
+        "Количество",
+        right_x + pad,
+        top + 106.0,
+        palette::MUTED,
+    );
+    let button_y = top + 124.0;
+    let minus_rect = [
+        right_x + pad,
+        button_y,
+        right_x + pad + 32.0,
+        button_y + 32.0,
+    ];
+    ui.cut_panel(minus_rect, palette::PANEL_RAISED, palette::LINE);
+    ui.text_center(
+        Role::Body,
+        "−",
+        minus_rect[0] + 16.0,
+        button_y + 8.0,
+        palette::INK,
+    );
+    ui.frame.regions.push(HitRegion {
         rect: minus_rect,
         action: OverlayAction::MarketQuantity { delta: -1 },
     });
-    hud.text(
+    ui.text_center(
+        Role::Body,
         &model.market_quantity.to_string(),
-        right_x + 70.0,
-        top + 122.0,
-        0.5,
-        B8_INK,
+        right_x + pad + 72.0,
+        button_y + 8.0,
+        palette::INK,
     );
-    let plus_rect = [right_x + 100.0, top + 116.0, right_x + 132.0, top + 148.0];
-    hud.panel(plus_rect[0], plus_rect[1], 32.0, 32.0, B8_RAISED, B8_LINE);
-    hud.text("+", right_x + 112.0, top + 122.0, 0.5, B8_INK);
-    hud.frame.regions.push(HitRegion {
+    let plus_rect = [
+        right_x + pad + 112.0,
+        button_y,
+        right_x + pad + 144.0,
+        button_y + 32.0,
+    ];
+    ui.cut_panel(plus_rect, palette::PANEL_RAISED, palette::LINE);
+    ui.text_center(
+        Role::Body,
+        "+",
+        plus_rect[0] + 16.0,
+        button_y + 8.0,
+        palette::INK,
+    );
+    ui.frame.regions.push(HitRegion {
         rect: plus_rect,
         action: OverlayAction::MarketQuantity { delta: 1 },
     });
 
     let quantity = model.market_quantity.max(1);
     let total = offer.price.saturating_mul(i64::from(quantity));
-    hud.text(
-        &format!("ИТОГО {total} ₡"),
-        right_x + 12.0,
-        top + 168.0,
-        0.44,
-        B8_INK,
+    ui.hairline(
+        right_x + pad,
+        top + 174.0,
+        right_w - pad * 2.0,
+        palette::LINE,
     );
+    ui.key_value(
+        "Итого",
+        &format!("{total} ₡"),
+        right_x + pad,
+        right_x + right_w - pad,
+        top + 182.0,
+        top + 182.0 + row_h,
+        palette::INK,
+    );
+
     let in_stock = offer.stock.is_none_or(|stock| stock >= quantity);
     let affordable = model.credits.is_none_or(|credits| credits >= total);
     let can_buy = offer.can_buy && in_stock && affordable;
-    let buy_y = top + 200.0;
-    hud.panel(
-        right_x + 12.0,
-        buy_y,
-        right_w - 24.0,
-        34.0,
-        if can_buy { B8_RAISED } else { B8_PANEL },
-        if can_buy { B8_ACCENT } else { B8_LINE },
+    let buy_y = top + 214.0;
+    let buy_rect = [right_x + pad, buy_y, right_x + right_w - pad, buy_y + 34.0];
+    ui.cut_panel(
+        buy_rect,
+        if can_buy {
+            palette::ACCENT_FILL
+        } else {
+            palette::PANEL
+        },
+        if can_buy {
+            palette::ACCENT
+        } else {
+            palette::LINE
+        },
     );
-    hud.text(
-        &format!("КУПИТЬ · {total} ₡"),
-        right_x + 24.0,
-        buy_y + 8.0,
-        0.42,
-        if can_buy { B8_ACCENT } else { B8_MUTED },
+    ui.text_center(
+        Role::Small,
+        &format!("Купить · {total} ₡"),
+        (buy_rect[0] + buy_rect[2]) * 0.5,
+        buy_y + 9.0,
+        if can_buy {
+            palette::ACCENT_STRONG
+        } else {
+            palette::MUTED
+        },
     );
     if can_buy {
-        hud.frame.regions.push(HitRegion {
-            rect: [
-                right_x + 12.0,
-                buy_y,
-                right_x + right_w - 12.0,
-                buy_y + 34.0,
-            ],
+        ui.frame.regions.push(HitRegion {
+            rect: buy_rect,
             action: OverlayAction::BuyItem {
                 template_id: offer.template_id.clone(),
             },
@@ -1747,28 +2242,22 @@ fn build_market_screen(
     }
     if let Some(instance_id) = offer.sellable_instance_ids.first() {
         let sell_y = buy_y + 44.0;
-        hud.panel(
-            right_x + 12.0,
+        let sell_rect = [
+            right_x + pad,
             sell_y,
-            right_w - 24.0,
-            34.0,
-            B8_RAISED,
-            B8_LINE,
+            right_x + right_w - pad,
+            sell_y + 34.0,
+        ];
+        ui.cut_panel(sell_rect, palette::PANEL_RAISED, palette::LINE);
+        ui.text_center(
+            Role::Small,
+            &format!("Продать · {} ₡", offer.sell_price),
+            (sell_rect[0] + sell_rect[2]) * 0.5,
+            sell_y + 9.0,
+            palette::INK,
         );
-        hud.text(
-            &format!("ПРОДАТЬ · {} ₡", offer.sell_price),
-            right_x + 24.0,
-            sell_y + 8.0,
-            0.42,
-            B8_INK,
-        );
-        hud.frame.regions.push(HitRegion {
-            rect: [
-                right_x + 12.0,
-                sell_y,
-                right_x + right_w - 12.0,
-                sell_y + 34.0,
-            ],
+        ui.frame.regions.push(HitRegion {
+            rect: sell_rect,
             action: OverlayAction::SellItem {
                 instance_id: instance_id.clone(),
             },
@@ -1776,42 +2265,36 @@ fn build_market_screen(
     }
     if !can_buy {
         let reason = if !in_stock {
-            "НЕДОСТАТОЧНО НА СКЛАДЕ"
+            "Недостаточно на складе"
         } else if !affordable {
-            "НЕ ХВАТАЕТ КРЕДИТОВ"
+            "Не хватает кредитов"
         } else {
-            "ПОКУПКА НЕДОСТУПНА"
+            "Покупка недоступна"
         };
-        hud.text(reason, right_x + 12.0, top + 292.0, 0.36, B8_WARN);
+        ui.text(
+            Role::Small,
+            reason,
+            right_x + pad,
+            buy_y + 44.0,
+            palette::DANGER,
+        );
     }
 
-    hud.frame
+    ui.frame
 }
 
 /// Нижний док B8: вкладки станций текущей локации и выход на орбиту.
 fn draw_dock(painter: &mut Painter, model: &PresentationModel, width: f32, height: f32) {
     const DOCK_H: f32 = 58.0;
     let y = height - DOCK_H;
-    push_rect(
-        &mut painter.frame,
-        width,
-        height,
-        [0.0, y, width, height],
-        B8_PANEL,
-    );
-    push_rect(
-        &mut painter.frame,
-        width,
-        height,
-        [0.0, y, width, y + 2.0],
-        B8_ACCENT,
-    );
+    let fonts = painter.fonts;
+    let mut ui = Paint::on_frame(&fonts, width, height, std::mem::take(&mut painter.frame));
     let mut items: Vec<(String, OverlayAction, bool)> = model
         .facilities
         .iter()
         .map(|facility| {
             (
-                facility.name.clone(),
+                facility.name.to_uppercase(),
                 OverlayAction::EnterFacility {
                     facility_id: facility.id.clone(),
                 },
@@ -1823,54 +2306,69 @@ fn draw_dock(painter: &mut Painter, model: &PresentationModel, width: f32, heigh
         items.push(("НА ОРБИТУ ↑".to_string(), OverlayAction::Takeoff, false));
     }
     if items.is_empty() {
+        painter.frame = ui.frame;
         return;
     }
+    ui.rect([0.0, y, width, height], palette::PANEL);
+    ui.hairline(0.0, y, width, palette::LINE);
     let slot = width / items.len() as f32;
+    let label_y = y + (DOCK_H - fonts.line_height(Role::Small)) * 0.5;
     let mut regions = Vec::with_capacity(items.len());
     for (index, (label, action, active)) in items.into_iter().enumerate() {
         let x0 = slot * index as f32;
         let x1 = x0 + slot;
         if index > 0 {
-            push_rect(
-                &mut painter.frame,
-                width,
-                height,
-                [x0, y + 12.0, x0 + 1.0, height - 12.0],
-                B8_LINE,
-            );
+            ui.rect([x0, y + 14.0, x0 + 1.0, height - 14.0], palette::LINE);
         }
-        let scale = 0.42;
-        let text_width = painter.atlas.measure(&label) * scale;
-        let x = x0 + ((slot - text_width) / 2.0).max(12.0);
-        let color = if active { B8_ACCENT } else { B8_INK };
-        for quad in text::layout(painter.atlas, &label, [x, y + 20.0], scale) {
-            push_quad(&mut painter.frame.vertices, quad, color, width, height);
+        let color = if active {
+            palette::ACCENT_STRONG
+        } else {
+            palette::INK
+        };
+        ui.text_center(Role::Small, &label, (x0 + x1) * 0.5, label_y, color);
+        if active {
+            let center = (x0 + x1) * 0.5;
+            ui.accent_tick(center - 16.0, y, 32.0);
         }
         regions.push(HitRegion {
             rect: [x0, y, x1, height],
             action,
         });
     }
+    let mut frame = ui.frame;
     // Док поверх текста: клик по вкладке не должен уходить в строки под ним.
-    painter.frame.regions.splice(0..0, regions);
+    frame.regions.splice(0..0, regions);
+    painter.frame = frame;
 }
 
 /// Контекстное меню у курсора. Его области ставятся первыми, чтобы клик по
 /// пункту не достался элементу под меню.
-fn draw_context_menu(hud: &mut Cockpit, menu: &ContextMenuView, width: f32, height: f32) {
+fn draw_context_menu(ui: &mut Paint<'_>, menu: &ContextMenuView) {
     const ROW_H: f32 = 24.0;
     const MENU_W: f32 = 240.0;
     const PAD: f32 = 6.0;
+    let (width, height) = (ui.width(), ui.height());
     let rows = menu.items.len() as f32;
     let h = PAD * 2.0 + rows * ROW_H;
     let x = menu.x.min(width - MENU_W - 8.0).max(8.0);
     let y = menu.y.min(height - h - 8.0).max(8.0);
-    hud.panel(x, y, MENU_W, h, B8_PANEL, B8_ACCENT);
+    ui.cut_panel([x, y, x + MENU_W, y + h], palette::PANEL, palette::ACCENT);
     let mut regions = Vec::new();
     for (index, item) in menu.items.iter().enumerate() {
         let row_y = y + PAD + index as f32 * ROW_H;
-        let color = if item.enabled { B8_INK } else { B8_MUTED };
-        hud.text(&item.label, x + 12.0, row_y + 6.0, 0.42, color);
+        let color = if item.enabled {
+            palette::INK
+        } else {
+            palette::MUTED
+        };
+        ui.text_middle(
+            Role::Small,
+            &item.label,
+            x + 12.0,
+            row_y,
+            row_y + ROW_H,
+            color,
+        );
         if item.enabled {
             regions.push(HitRegion {
                 rect: [x, row_y, x + MENU_W, row_y + ROW_H],
@@ -1878,11 +2376,94 @@ fn draw_context_menu(hud: &mut Cockpit, menu: &ContextMenuView, width: f32, heig
             });
         }
     }
-    hud.frame.regions.splice(0..0, regions);
+    ui.frame.regions.splice(0..0, regions);
+}
+
+const HOVER_W: f32 = 228.0;
+const HOVER_PAD: f32 = 10.0;
+const HOVER_HEAD_H: f32 = 12.0;
+const HOVER_TITLE_H: f32 = 20.0;
+const HOVER_LINE_H: f32 = 15.0;
+const HOVER_GAP_X: f32 = 12.0;
+const HOVER_GAP_Y: f32 = 14.0;
+
+/// Прямоугольник попапа вокруг `anchor`: справа-снизу от курсора; у края
+/// окна переворачивается влево/вверх, затем прижимается с полем 8 px.
+fn hover_tooltip_rect(anchor: [f32; 2], lines: usize, width: f32, height: f32) -> [f32; 4] {
+    let h = HOVER_PAD * 2.0 + HOVER_HEAD_H + HOVER_TITLE_H + lines as f32 * HOVER_LINE_H;
+    let mut x = anchor[0] + HOVER_GAP_X;
+    if x + HOVER_W > width - 8.0 {
+        x = anchor[0] - HOVER_GAP_X - HOVER_W;
+    }
+    let x = x.min(width - HOVER_W - 8.0).max(8.0);
+    let mut y = anchor[1] + HOVER_GAP_Y;
+    if y + h > height - 8.0 {
+        y = anchor[1] - HOVER_GAP_Y - h;
+    }
+    let y = y.min(height - h - 8.0).max(8.0);
+    [x, y, x + HOVER_W, y + h]
+}
+
+/// Всплывающая карточка цели у курсора. В отличие от контекстного меню она
+/// не ловит клики — областей нет.
+fn draw_hover_tooltip(ui: &mut Paint<'_>, hover: &HoverTargetView) {
+    let (width, height) = (ui.width(), ui.height());
+    let [x, y, x1, y1] = hover_tooltip_rect(hover.anchor, hover.lines.len(), width, height);
+    ui.panel([x, y, x1, y1], palette::PANEL);
+    ui.accent_tick(x + 8.0, y, HOVER_W - 16.0);
+    ui.text(
+        Role::Eyebrow,
+        hover.kind.label(),
+        x + HOVER_PAD,
+        y + HOVER_PAD,
+        palette::ACCENT,
+    );
+    let title = ui.fit(Role::Heading, &hover.title, HOVER_W - HOVER_PAD * 2.0);
+    ui.text(
+        Role::Heading,
+        &title,
+        x + HOVER_PAD,
+        y + HOVER_PAD + HOVER_HEAD_H,
+        palette::INK,
+    );
+    for (index, line) in hover.lines.iter().enumerate() {
+        let line = ui.fit(Role::Small, line, HOVER_W - HOVER_PAD * 2.0);
+        ui.text(
+            Role::Small,
+            &line,
+            x + HOVER_PAD,
+            y + HOVER_PAD + HOVER_HEAD_H + HOVER_TITLE_H + index as f32 * HOVER_LINE_H,
+            palette::MUTED,
+        );
+    }
+}
+
+fn rich_concat(parts: &[&RichTextView]) -> RichTextView {
+    let mut segments: Vec<oncraft_client_core::RichTextSegmentView> = Vec::new();
+    for part in parts {
+        for segment in &part.segments {
+            if segment.text.is_empty() {
+                continue;
+            }
+            if let Some(last) = segments.last_mut() {
+                if last.token == segment.token && last.bold == segment.bold {
+                    last.text.push_str(&segment.text);
+                    continue;
+                }
+            }
+            segments.push(segment.clone());
+        }
+    }
+    RichTextView { segments }
+}
+
+fn rich_prefixed(prefix: &str, rich: &RichTextView) -> RichTextView {
+    let prefix = RichTextView::plain(prefix);
+    rich_concat(&[&prefix, rich])
 }
 
 struct Painter<'a> {
-    atlas: &'a GlyphAtlas,
+    fonts: Fonts<'a>,
     width: f32,
     height: f32,
     max_width: f32,
@@ -1892,57 +2473,141 @@ struct Painter<'a> {
 }
 
 impl Painter<'_> {
+    fn atlas(&self) -> &GlyphAtlas {
+        self.fonts.atlas()
+    }
+
     fn heading(&mut self, text: &str) {
-        self.push_text(text, PRIMARY);
+        self.push_text(Role::Heading, text, palette::INK, None);
+    }
+
+    fn section(&mut self, text: &str) {
+        self.push_text(Role::Eyebrow, text, palette::ACCENT, None);
     }
 
     fn line(&mut self, text: &str, color: [f32; 4]) {
-        self.push_text_action(text, color, None);
+        self.push_text(Role::Body, text, color, None);
+    }
+
+    fn hint(&mut self, text: &str, color: [f32; 4]) {
+        self.push_text(Role::Small, text, color, None);
     }
 
     fn interactive_line(&mut self, text: &str, color: [f32; 4], action: OverlayAction) {
-        self.push_text_action(text, color, Some(action));
+        self.push_text(Role::Body, text, color, Some(action));
     }
 
-    fn push_text(&mut self, text: &str, color: [f32; 4]) {
-        self.push_text_action(text, color, None);
-    }
-
-    fn push_text_action(&mut self, text: &str, color: [f32; 4], action: Option<OverlayAction>) {
-        for line in text::wrap(self.atlas, text, self.max_width) {
+    fn push_rich_text(
+        &mut self,
+        role: Role,
+        rich: &RichTextView,
+        base: [f32; 4],
+        action: Option<OverlayAction>,
+    ) {
+        for line in crate::b8::wrap_rich(&self.fonts, role, rich, self.max_width) {
             if line.is_empty() {
                 continue;
             }
-            self.push_line_action(&line, color, action.as_ref());
+            self.push_rich_line_action(role, &line, base, action.as_ref());
         }
     }
 
-    fn push_line_action(&mut self, line: &str, color: [f32; 4], action: Option<&OverlayAction>) {
-        if self.y + self.atlas.line_height > self.height - MARGIN {
+    fn push_rich_line_action(
+        &mut self,
+        role: Role,
+        line: &[RichRun],
+        base: [f32; 4],
+        action: Option<&OverlayAction>,
+    ) {
+        let line_height = self.fonts.line_height(role);
+        if self.y + line_height > self.height - MARGIN {
             self.frame.truncated = true;
             return;
         }
-        for missing in self.atlas.missing_glyphs(line) {
+        if let Some(action) = action {
+            self.frame.regions.push(HitRegion {
+                rect: [self.x, self.y, self.width - MARGIN, self.y + line_height],
+                action: action.clone(),
+            });
+        }
+        crate::b8::append_rich_line(
+            &mut self.frame,
+            &self.fonts,
+            role,
+            line,
+            [self.x, self.y],
+            base,
+            self.width,
+            self.height,
+        );
+        let gap = match role {
+            Role::Heading => 10.0,
+            _ => 6.0,
+        };
+        self.y += line_height + gap;
+    }
+
+    fn push_text(
+        &mut self,
+        role: Role,
+        text: &str,
+        color: [f32; 4],
+        action: Option<OverlayAction>,
+    ) {
+        for line in text::wrap_at(
+            self.atlas(),
+            text,
+            self.max_width,
+            role.px(),
+            self.fonts.tracking(role),
+        ) {
+            if line.is_empty() {
+                continue;
+            }
+            self.push_line_action(role, &line, color, action.as_ref());
+        }
+    }
+
+    fn push_line_action(
+        &mut self,
+        role: Role,
+        line: &str,
+        color: [f32; 4],
+        action: Option<&OverlayAction>,
+    ) {
+        let value = if role.uppercase() {
+            line.to_uppercase()
+        } else {
+            line.to_string()
+        };
+        let line_height = self.fonts.line_height(role);
+        if self.y + line_height > self.height - MARGIN {
+            self.frame.truncated = true;
+            return;
+        }
+        for missing in self.atlas().missing_glyphs_at(&value, role.px()) {
             if !self.frame.missing_glyphs.contains(&missing) {
                 self.frame.missing_glyphs.push(missing);
             }
         }
-        self.frame.lines.push(line.to_string());
+        self.frame.lines.push(value.clone());
         if let Some(action) = action {
             // Строка целиком: клик по любому месту строки, а не только по
             // глифам. Так попадание не зависит от пробелов и кириллицы.
             self.frame.regions.push(HitRegion {
-                rect: [
-                    self.x,
-                    self.y,
-                    self.width - MARGIN,
-                    self.y + self.atlas.line_height,
-                ],
+                rect: [self.x, self.y, self.width - MARGIN, self.y + line_height],
                 action: action.clone(),
             });
         }
 
-        for quad in text::layout(self.atlas, line, [self.x, self.y], 1.0) {
+        let color = crate::b8::linear(color);
+        for quad in text::layout_at(
+            self.atlas(),
+            &value,
+            [self.x, self.y],
+            role.px(),
+            self.fonts.tracking(role),
+        ) {
             push_quad(
                 &mut self.frame.vertices,
                 quad,
@@ -1951,7 +2616,11 @@ impl Painter<'_> {
                 self.height,
             );
         }
-        self.y += self.atlas.line_height + LINE_GAP;
+        let gap = match role {
+            Role::Heading => 10.0,
+            _ => 6.0,
+        };
+        self.y += line_height + gap;
     }
 }
 
@@ -2065,6 +2734,68 @@ mod tests {
                 "ownedCount":0,"canBuy":true}]}}
     }"#;
 
+    const RACE_HUD: &str = r#"{
+        "type":"SNAPSHOT","sequence":5,"tick":120,"systemId":"race-demo",
+        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "raceHud":{"speed":10.0,"nextCheckpointId":"cp-2","lapsCompleted":1,
+            "lapCount":3,"phase":"RACING","countdownRemainingTicks":0,
+            "lastLapTicks":5400,"bestLapTicks":5100,"playerFinished":false,
+            "position":2,"totalCars":3}
+    }"#;
+
+    #[test]
+    fn race_hud_replaces_the_space_cockpit_and_shows_snapshot_values() {
+        let frame = build_overlay(&model(RACE_HUD), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "КРУГ"));
+        assert!(frame.lines.iter().any(|line| line == "ПОЗИЦИЯ"));
+        assert_eq!(
+            2,
+            frame.lines.iter().filter(|line| *line == "2/3").count(),
+            "lap 2/3 and position 2/3 are both shown: {:?}",
+            frame.lines
+        );
+        assert!(frame.lines.iter().any(|line| line == "ЧЕКПОИНТ"));
+        assert!(frame.lines.iter().any(|line| line == "cp-2"));
+        assert!(frame.lines.iter().any(|line| line == "36"));
+        assert!(frame.lines.iter().any(|line| line == "КМ/Ч"));
+        assert!(frame.lines.iter().any(|line| line == "85.000"));
+        assert!(frame.lines.iter().any(|line| line == "90.000"));
+        assert!(frame.regions.is_empty());
+        for legacy in ["КОРПУС", "ОРУЖИЕ", "АКТИВНОСТИ", "ТОПЛИВО"] {
+            assert!(
+                !frame.lines.iter().any(|line| line == legacy),
+                "space cockpit leaked into race HUD: {legacy}: {:?}",
+                frame.lines
+            );
+        }
+    }
+
+    #[test]
+    fn race_hud_shows_countdown_and_finish_banners() {
+        let countdown = RACE_HUD
+            .replace("\"phase\":\"RACING\"", "\"phase\":\"COUNTDOWN\"")
+            .replace(
+                "\"countdownRemainingTicks\":0",
+                "\"countdownRemainingTicks\":125",
+            );
+        let frame = build_overlay(&model(&countdown), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "СТАРТ ЧЕРЕЗ"));
+        assert!(frame.lines.iter().any(|line| line == "3"));
+
+        let finished = RACE_HUD
+            .replace("\"phase\":\"RACING\"", "\"phase\":\"FINISHED\"")
+            .replace("\"playerFinished\":false", "\"playerFinished\":true");
+        let frame = build_overlay(&model(&finished), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "ФИНИШ"));
+    }
+
+    #[test]
+    fn snapshot_without_race_hud_keeps_the_space_cockpit() {
+        let frame = build_overlay(&fixture(), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "КОРПУС"));
+        assert!(!frame.lines.iter().any(|line| line == "СКОРОСТЬ"));
+    }
+
     #[test]
     fn fixture_overlay_shows_system_vitals_weapons_and_activity() {
         let frame = build_overlay(&fixture(), [1280, 720], &atlas());
@@ -2098,6 +2829,58 @@ mod tests {
         assert!(
             !frame.solid.is_empty(),
             "B8-панели должны рисоваться отдельными квадами"
+        );
+    }
+
+    #[test]
+    fn hover_tooltip_sits_by_the_cursor_without_stealing_clicks() {
+        let rect = hover_tooltip_rect([400.0, 300.0], 2, 900.0, 600.0);
+        assert_eq!([412.0, 314.0, 640.0, 396.0], rect);
+
+        // У правого нижнего края попап переворачивается влево и вверх.
+        let flipped = hover_tooltip_rect([880.0, 580.0], 2, 900.0, 600.0);
+        assert_eq!([640.0, 484.0, 868.0, 566.0], flipped);
+
+        let mut model = model(FUEL_IN_SPACE);
+        model.hover = Some(oncraft_client_core::HoverTargetView {
+            anchor: [400.0, 300.0],
+            kind: oncraft_client_core::HoverKind::Ship,
+            title: "raider".to_string(),
+            lines: vec!["КОРПУС 80/100".to_string(), "ЩИТ 40/60 · 25%".to_string()],
+        });
+        let frame = build_space_hud(&model, [900, 600], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "КОРАБЛЬ"));
+        assert!(frame.lines.iter().any(|line| line == "raider"));
+        assert!(frame.lines.iter().any(|line| line == "КОРПУС 80/100"));
+        assert!(
+            frame.regions.is_empty(),
+            "попап не должен перехватывать клики: {:?}",
+            frame.regions
+        );
+    }
+
+    #[test]
+    fn context_menu_replaces_the_hover_tooltip() {
+        let mut model = model(FUEL_IN_SPACE);
+        model.hover = Some(oncraft_client_core::HoverTargetView {
+            anchor: [400.0, 300.0],
+            kind: oncraft_client_core::HoverKind::Body,
+            title: "haven".to_string(),
+            lines: vec!["ПЛАНЕТА".to_string(), "ПОСАДКА ДОСТУПНА".to_string()],
+        });
+        model.context_menu = Some(oncraft_client_core::ContextMenuView {
+            x: 400.0,
+            y: 300.0,
+            items: vec![oncraft_client_core::ContextItemView {
+                label: "Курс".to_string(),
+                enabled: true,
+            }],
+        });
+        let frame = build_space_hud(&model, [900, 600], &atlas());
+        assert!(
+            !frame.lines.iter().any(|line| line == "ПОСАДКА ДОСТУПНА"),
+            "под открытым меню попап скрыт: {:?}",
+            frame.lines
         );
     }
 
@@ -2202,7 +2985,11 @@ mod tests {
         assert!(frame.lines.iter().any(|line| line == "СЛОТЫ"));
         assert!(frame.lines.iter().any(|line| line == "laser_mk1"));
         assert!(frame.lines.iter().any(|line| line == "shield_mk1"));
-        assert!(frame.lines.iter().any(|line| line == "СЛОМАН"));
+        assert!(
+            frame.lines.iter().any(|line| line.contains("сломан")),
+            "{:?}",
+            frame.lines
+        );
         assert_eq!(
             vec![0, 1],
             frame
@@ -2236,7 +3023,8 @@ mod tests {
 
         assert!(frame.lines.iter().any(|line| line == "ТОВАРЫ"));
         assert!(frame.lines.iter().any(|line| line == "laser_mk1"));
-        assert!(frame.lines.iter().any(|line| line == "ИТОГО 100 ₡"));
+        assert!(frame.lines.iter().any(|line| line == "Итого"));
+        assert!(frame.lines.iter().any(|line| line == "100 ₡"));
         assert!(frame
             .regions
             .iter()
@@ -2374,7 +3162,10 @@ mod tests {
         assert!(frame.lines.iter().any(|line| line.contains("Позже")));
         assert!(frame.lines.iter().any(|line| line.starts_with("РЫНОК:")));
         assert!(
-            frame.vertices.iter().any(|vertex| vertex.color == DISABLED),
+            frame
+                .vertices
+                .iter()
+                .any(|vertex| vertex.color == crate::b8::linear(palette::FAINT)),
             "disabled choice must be dimmed"
         );
     }
@@ -2443,6 +3234,9 @@ mod tests {
             progress: 0,
             choices: Vec::new(),
             reward_credits: 0,
+            rich_title: oncraft_client_core::RichTextView::plain(id),
+            rich_body: oncraft_client_core::RichTextView::default(),
+            rich_objective: None,
         }
     }
 

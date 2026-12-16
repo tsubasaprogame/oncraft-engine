@@ -29,15 +29,15 @@ use std::time::{Duration, Instant};
 
 use glam::{Mat4, Vec2, Vec3};
 use oncraft_client_core::{
-    menu_items, AudioCommand, AudioScene, BackendCapabilities, CameraFrame, ContextMenuView,
-    FloatingOrigin, HudMotionState, OrbitCamera, PresentationModel, SnapshotState, ViewDescription,
-    WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
+    hover_target_at, menu_items, AudioCommand, AudioScene, BackendCapabilities, CameraFrame,
+    ContextMenuView, FloatingOrigin, HudMotionState, OrbitCamera, PresentationModel, Screen,
+    SnapshotState, SpaceScene, ViewDescription, WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
 };
 use oncraft_wgpu_renderer::ui_kit::{push_line, push_rect};
 use oncraft_wgpu_renderer::{
     backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
-    GlyphAtlas, HitRegion, ModelInstanceFrame, NativeBackend, OverlayAction, OverlayFrame,
-    OverlayImage, OverlayTarget, RenderError, RendererOptions, WgpuRenderer,
+    FrameOptions, GlyphAtlas, HitRegion, ModelInstanceFrame, NativeBackend, OverlayAction,
+    OverlayFrame, OverlayImage, OverlayTarget, RenderError, RendererOptions, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -64,6 +64,10 @@ use crate::input::{
     FpsKeyState, InputState, Key, PointerButton, RaceInput,
 };
 use crate::input_map::{key_code_name, physical_key_name, InputMapCommand, InputMapStore};
+use crate::input_router::{
+    key_owner, route_primary_press, route_wheel, InputLayer, InputRouter, KeyOwner, OverlayState,
+    PrimaryHit, RightMove, RightPress, RightRelease,
+};
 use crate::model_animation::{AnimationPlayback, ModelAnimation};
 use crate::model_scene::{
     animated_instances_frame, attachment_frame, merge_skinned_frames, without_skinned_instances,
@@ -76,7 +80,8 @@ use crate::render_loop::{
 };
 use crate::scene_edit;
 use crate::ui::{
-    build_overlay as build_ui_overlay, UiAssets, UiData, UiDocument, UiFrameOptions,
+    build_overlay_with_state as build_ui_overlay_with_state, UiAssets, UiClickResult, UiData,
+    UiDocument, UiFrameOptions, UiInteractionState, UiOverlay, UiPointerState,
     SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
 };
 use crate::ui_control::{
@@ -141,6 +146,11 @@ pub struct WindowOptions {
     pub model_camera: ModelCameraMode,
     /// Race demo input layout: W/S throttle, A/D steer, Space handbrake, R reset.
     pub race: bool,
+    /// Draw the built-in space HUD overlay (`PresentationModel`). Race mode
+    /// turns it off; explicit `--ui-document` overlays are independent.
+    pub hud: bool,
+    /// Per-frame renderer options (FXAA is on by default in the window).
+    pub frame_options: FrameOptions,
     /// Network render input layout: the same vehicle keys, but for any entity/camera snapshot
     /// served by the network demo. Never assumes race-only snapshot fields.
     pub net_input: bool,
@@ -183,6 +193,8 @@ impl Default for WindowOptions {
             scene_export: None,
             model_camera: ModelCameraMode::Orbit,
             race: false,
+            hud: true,
+            frame_options: FrameOptions::FXAA,
             net_input: false,
             fps: false,
             camera_yaw: None,
@@ -369,11 +381,20 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         }
         None => None,
     };
-    if let (Some(loaded), Some(path)) = (model_scene.as_mut(), args.material_overrides.as_ref()) {
+    let mut models = crate::model_scene::load_named_models(&args.models)
+        .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+    let mut attachments = crate::model_scene::load_bone_attachments(
+        &args.attachments,
+        model_scene
+            .as_ref()
+            .and_then(|loaded| loaded.animation.as_ref()),
+    )
+    .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+    if let Some(path) = args.material_overrides.as_ref() {
         let overrides = crate::material_overrides::load_material_overrides(path)
             .map_err(|error| WindowError::ModelScene(error.to_string()))?;
         let report = overrides
-            .apply(loaded)
+            .apply_many(model_scene.as_mut(), &mut models, &mut attachments)
             .map_err(|error| WindowError::ModelScene(error.to_string()))?;
         println!(
             "material-overrides: path={} materials={} objects={} draw_materials={}",
@@ -383,8 +404,6 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             report.draw_materials
         );
     }
-    let models = crate::model_scene::load_named_models(&args.models)
-        .map_err(|error| WindowError::ModelScene(error.to_string()))?;
     let ui_document = match &args.ui_document {
         Some(path) => Some(
             UiDocument::load(path).map_err(|error| WindowError::UiDocument(error.to_string()))?,
@@ -433,13 +452,6 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         }
         _ => Vec::new(),
     };
-    let attachments = crate::model_scene::load_bone_attachments(
-        &args.attachments,
-        model_scene
-            .as_ref()
-            .and_then(|loaded| loaded.animation.as_ref()),
-    )
-    .map_err(|error| WindowError::ModelScene(error.to_string()))?;
     validate_startup_clips(model_scene.as_ref(), &models, &args.clips)?;
     for model in &models {
         println!(
@@ -507,6 +519,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             force_fallback_adapter,
             model_dir: oncraft_wgpu_renderer::default_models_dir(),
             sky_dir: oncraft_wgpu_renderer::default_layered_sky_dir(),
+            sky_mode: args.effective_sky_mode(),
             ..RendererOptions::default()
         },
         audio: AudioOptions {
@@ -533,6 +546,8 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         scene_export: args.export_scene.clone(),
         model_camera: args.model_camera,
         race: args.race,
+        hud: args.hud_enabled(),
+        frame_options: args.frame_options(),
         net_input: args.net_input,
         fps: args.fps,
         camera_yaw: args.camera_yaw,
@@ -1313,8 +1328,14 @@ struct WindowApp {
     ui_document: UiDocument,
     ui_screen: String,
     ui_external: bool,
+    /// Per-screen document interaction state: scroll offsets, collapsed
+    /// containers, closed windows and focused window.
+    ui_interaction: UiInteractionState,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
+    /// Priority router for pointer/wheel/keyboard, right-button gesture and
+    /// the `menu` context stack.
+    input_router: InputRouter,
     /// Optional gilrs adapter; it only feeds snapshots to `input_map`.
     gamepad: GamepadAdapter,
     race_last_sent: Option<Instant>,
@@ -1333,9 +1354,11 @@ struct WindowApp {
     hud_motion: HudMotionState,
     hud_clock: Option<Instant>,
     size: [u32; 2],
+    /// Display scale of the window (1.25 on a 125 % desktop). The HUD is laid
+    /// out in logical pixels so its type scale matches the B8 CSS reference;
+    /// the renderer still rasterizes the physical surface.
+    ui_scale: f32,
     cursor: (f32, f32),
-    /// Правая кнопка держит вращение камеры; отпускание прекращает drag.
-    right_dragging: bool,
     /// Средняя кнопка держит панораму камеры model-scene.
     middle_dragging: bool,
     last_cursor_x: Option<f32>,
@@ -1391,6 +1414,13 @@ fn mouse_button_name(button: MouseButton) -> Option<&'static str> {
         MouseButton::Forward => Some("Forward"),
         MouseButton::Other(_) => None,
     }
+}
+
+/// Whether a document click result must stop propagation to gizmo editing,
+/// 3D picking and gameplay HUD actions. Every variant except `Ignored` is
+/// owned by the UI, including non-action panel/backdrop hits.
+fn ui_click_consumed(result: &UiClickResult) -> bool {
+    !matches!(result, UiClickResult::Ignored)
 }
 
 /// Axis encoded by a nudge button payload.
@@ -1454,8 +1484,12 @@ impl WindowApp {
     fn selection_data(&self, view: &ViewDescription) -> Option<SelectionData> {
         let selection = self.selection.as_ref()?;
         let (view_proj, eye) = pick_matrix(view);
-        let width = self.size[0].max(1) as f32;
-        let height = self.size[1].max(1) as f32;
+        // The marker lives in the UI document, whose geometry is logical HUD
+        // pixels. Project with the same logical viewport so markers, panels and
+        // hit regions agree on scaled desktops.
+        let hud = self.hud_size();
+        let width = hud[0].max(1) as f32;
+        let height = hud[1].max(1) as f32;
         match selection {
             Selection::SceneDraw { index } => {
                 let loaded = self.options.model_scene.as_ref()?;
@@ -1489,11 +1523,11 @@ impl WindowApp {
                     (loaded.animation.as_ref(), self.model_playback.as_ref())
                 {
                     let clip = playback
-                        .clip
+                        .clip()
                         .and_then(|clip| animation.clips().get(clip))
                         .map(|clip| clip.name.as_str())
                         .unwrap_or("bind-pose");
-                    lines.push(format!("clip {clip} · {:.2}s", playback.time));
+                    lines.push(format!("clip {clip} · {:.2}s", playback.time()));
                 }
                 Some(SelectionData {
                     title: name.to_string(),
@@ -1552,32 +1586,11 @@ impl WindowApp {
         }
     }
 
-    /// Build the active UI document, or `None` when the built-in selection
-    /// screen has nothing to show.
+    /// Build the active UI document read-only from the interaction state, or
+    /// `None` when the built-in selection screen has nothing to show.
     fn ui_frame(&self, view: &ViewDescription) -> Option<OverlayFrame> {
-        let selection = self.selection_data(view);
-        if selection.is_none() && !self.ui_external {
-            return None;
-        }
-        let (data, marker) = self.ui_document_data(selection);
-        let atlas = self.hud_atlas.as_ref()?;
-        let mut frame = match build_ui_overlay(
-            &self.ui_document,
-            &UiFrameOptions {
-                screen: &self.ui_screen,
-                data: &data,
-                cursor: Some(self.cursor),
-                marker,
-            },
-            self.size,
-            atlas,
-        ) {
-            Ok(frame) => frame,
-            Err(error) => {
-                eprintln!("ui-document: {error}");
-                return None;
-            }
-        };
+        let overlay = self.ui_overlay_for(view)?;
+        let mut frame = overlay.into_frame();
         if let Some(gizmo) = self.gizmo_overlay(view) {
             // Gizmo under the marker and panels, so clicks on the panel still
             // win in `hit_test`.
@@ -1586,6 +1599,71 @@ impl WindowApp {
             frame.solid = solid;
         }
         Some(frame)
+    }
+
+    fn ui_overlay_for(&self, view: &ViewDescription) -> Option<UiOverlay> {
+        let selection = self.selection_data(view);
+        if selection.is_none() && !self.ui_external {
+            return None;
+        }
+        let (data, marker) = self.ui_document_data(selection);
+        let atlas = self.hud_atlas.as_ref()?;
+        let size = self.hud_size();
+        let cursor = self.hud_cursor();
+        let mut state = self.ui_interaction.clone();
+        match build_ui_overlay_with_state(
+            &self.ui_document,
+            &UiFrameOptions {
+                screen: &self.ui_screen,
+                data: &data,
+                cursor: Some(cursor),
+                marker,
+            },
+            size,
+            atlas,
+            &mut state,
+        ) {
+            Ok(overlay) => Some(overlay),
+            Err(error) => {
+                eprintln!("ui-document: {error}");
+                None
+            }
+        }
+    }
+
+    /// Build the active UI document against the live interaction state so
+    /// clicks, wheel scrolling and Escape mutate the same geometry that is
+    /// drawn.
+    fn ui_overlay_mut(&mut self) -> Option<UiOverlay> {
+        let (data, marker) = {
+            let view = self.last_view.as_ref()?;
+            let selection = self.selection_data(view);
+            if selection.is_none() && !self.ui_external {
+                return None;
+            }
+            self.ui_document_data(selection)
+        };
+        let atlas = self.hud_atlas.as_ref()?;
+        let size = self.hud_size();
+        let cursor = self.hud_cursor();
+        match build_ui_overlay_with_state(
+            &self.ui_document,
+            &UiFrameOptions {
+                screen: &self.ui_screen,
+                data: &data,
+                cursor: Some(cursor),
+                marker,
+            },
+            size,
+            atlas,
+            &mut self.ui_interaction,
+        ) {
+            Ok(overlay) => Some(overlay),
+            Err(error) => {
+                eprintln!("ui-document: {error}");
+                None
+            }
+        }
     }
 
     /// Bindings visible to the active UI document: selection text plus animation/scene data.
@@ -1623,7 +1701,7 @@ impl WindowApp {
             return;
         };
         let clip = playback
-            .clip
+            .clip()
             .and_then(|index| animation.clips().get(index))
             .map(|clip| clip.name.as_str())
             .unwrap_or("bind-pose");
@@ -1633,7 +1711,7 @@ impl WindowApp {
             format!(
                 "{} · {:.1}s · speed {}x",
                 if playback.paused { "paused" } else { "playing" },
-                playback.time,
+                playback.time(),
                 playback.speed,
             ),
         );
@@ -1876,28 +1954,94 @@ impl WindowApp {
         }
     }
 
-    fn ui_action_at_cursor(&self) -> Option<OverlayAction> {
-        let view = self.last_view.as_ref()?;
-        let frame = self.ui_frame(view)?;
-        hit_test(&frame, self.cursor.0, self.cursor.1).cloned()
+    /// Read-only pointer classification for the active UI document. Uses the
+    /// last rendered view (matching [`Self::ui_overlay_mut`]); the overlay is
+    /// built from a clone of the interaction state, so probing never changes
+    /// focus, scroll or modal state.
+    fn ui_pointer_state(&self) -> UiPointerState {
+        let Some(view) = self.last_view.as_ref() else {
+            return UiPointerState::default();
+        };
+        let Some(overlay) = self.ui_overlay_for(view) else {
+            return UiPointerState::default();
+        };
+        overlay.pointer_state(self.hud_cursor())
+    }
+
+    /// Keep the `menu` input context in sync with foreground overlays. Runs
+    /// after state changes and every drawn frame; the resolver's active-context
+    /// set is recomputed immediately when it changes.
+    fn sync_menu_context(&mut self) {
+        let pointer = self.ui_pointer_state();
+        let overlay = OverlayState {
+            ui_modal: pointer.modal,
+            context_menu: self.input.context_menu.is_some(),
+            ship_screen: self.input.ship_screen,
+            market_screen: self.input.market_screen,
+            dialogue: false,
+        };
+        self.input_router
+            .sync_menu_context(&mut self.input_map, overlay.menu_context_required());
     }
 
     /// Consume a click that landed on a UI window or action. Returns true when
     /// the event must not reach 3D picking or space input.
+    ///
+    /// Focus changes, collapse toggles and modal backdrop clicks are applied by
+    /// the document interaction layer; actions go through the shared dispatcher.
     fn handle_ui_click(&mut self) -> bool {
-        match self.ui_action_at_cursor() {
-            Some(OverlayAction::UiAction { id, payload }) => {
+        let Some(overlay) = self.ui_overlay_mut() else {
+            return false;
+        };
+        let cursor = self.hud_cursor();
+        let result = overlay.click(&mut self.ui_interaction, cursor);
+        if !ui_click_consumed(&result) {
+            return false;
+        }
+        match result {
+            UiClickResult::Action(OverlayAction::UiAction { id, payload }) => {
                 self.apply_document_ui_action(&id, payload.as_deref());
-                self.request_redraw();
-                true
             }
-            Some(OverlayAction::CloseSelection) => {
+            UiClickResult::Action(OverlayAction::CloseSelection) => {
                 self.clear_selection();
-                self.request_redraw();
-                true
             }
-            Some(OverlayAction::SelectionPanel) => true,
-            _ => false,
+            // Panel/backdrop and any future non-document action are still
+            // owned by the UI and must not leak to picking or gameplay.
+            UiClickResult::Ignored | UiClickResult::Consumed | UiClickResult::Action(_) => {}
+        }
+        self.request_redraw();
+        true
+    }
+
+    /// Wheel scrolling over a scrollable document area. Returns true when the
+    /// document consumed the wheel, so camera zoom must not run.
+    fn scroll_ui(&mut self, lines: f32) -> bool {
+        let Some(overlay) = self.ui_overlay_mut() else {
+            return false;
+        };
+        let cursor = self.hud_cursor();
+        let consumed = overlay.scroll(&mut self.ui_interaction, cursor, lines);
+        if consumed {
+            self.request_redraw();
+        }
+        consumed
+    }
+
+    /// Escape closes the topmost window on schema v3 documents. Older
+    /// documents return false so existing selection/camera Escape handling is
+    /// preserved.
+    fn handle_ui_escape(&mut self, code: KeyCode) -> bool {
+        if code != KeyCode::Escape {
+            return false;
+        }
+        let Some(overlay) = self.ui_overlay_mut() else {
+            return false;
+        };
+        if overlay.escape(&mut self.ui_interaction) {
+            self.request_redraw();
+            true
+        } else {
+            false
         }
     }
 
@@ -1930,6 +2074,20 @@ impl WindowApp {
             ));
         }
         closest(ray, candidates).map(|(selection, _)| selection)
+    }
+
+    /// Read-only probe matching [`Self::handle_scene_pick`]'s consumption:
+    /// a draw/named-instance hit, or any click while editing a model scene.
+    fn scene_pick_consumes(&self) -> bool {
+        let Some(ray) = self.cursor_ray() else {
+            return false;
+        };
+        if let Some(index) = &self.scene_pick {
+            if closest(&ray, index.draws.iter().map(|draw| (draw.index, draw.aabb))).is_some() {
+                return true;
+            }
+        }
+        self.model_instance_hit(&ray).is_some() || self.options.model_scene.is_some()
     }
 
     /// Pick a static imported draw or a named model instance.
@@ -2036,7 +2194,7 @@ impl WindowApp {
             })
             .unwrap_or_else(|| SELECTION_SCREEN.to_string());
         let protocol = options.protocol;
-        let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
+        let hud_atlas = match GlyphAtlas::embedded_cuts(&oncraft_wgpu_renderer::b8::SIZES) {
             Ok(atlas) => Some(atlas),
             Err(error) => {
                 eprintln!("HUD click hit-testing disabled: {error}");
@@ -2068,7 +2226,7 @@ impl WindowApp {
         }
         Self {
             size: [options.width.max(1), options.height.max(1)],
-            right_dragging: false,
+            ui_scale: 1.0,
             middle_dragging: false,
             last_cursor_x: None,
             last_cursor_y: None,
@@ -2094,6 +2252,7 @@ impl WindowApp {
             ui_document,
             ui_screen,
             ui_external,
+            ui_interaction: UiInteractionState::new(),
             input: {
                 let mut input = InputState::default();
                 // Диагностика и захваты: открыть экран корабля при старте.
@@ -2101,6 +2260,7 @@ impl WindowApp {
                 input
             },
             input_map,
+            input_router: InputRouter::new(),
             gamepad,
             race_last_sent: None,
             race_last_input: RaceInput::default(),
@@ -2357,11 +2517,11 @@ impl WindowApp {
             if let Some(animation) = loaded.animation.as_ref() {
                 match code {
                     KeyCode::BracketRight => {
-                        playback.next_clip(animation);
+                        playback.next_clip();
                         consumed = true;
                     }
                     KeyCode::BracketLeft => {
-                        playback.previous_clip(animation);
+                        playback.previous_clip();
                         consumed = true;
                     }
                     KeyCode::Space => {
@@ -2369,21 +2529,22 @@ impl WindowApp {
                         consumed = true;
                     }
                     KeyCode::KeyR => {
-                        playback.time = 0.0;
-                        playback.paused = false;
+                        playback.restart();
                         consumed = true;
                     }
                     _ => {}
                 }
                 if consumed {
                     let clip = playback
-                        .clip
+                        .clip()
                         .and_then(|index| animation.clips().get(index))
                         .map(|clip| clip.name.as_str())
                         .unwrap_or("bind-pose");
                     println!(
                         "animation: target=model-scene clip={clip} time={:.3} paused={} looping={}",
-                        playback.time, playback.paused, playback.looping
+                        playback.time(),
+                        playback.paused,
+                        playback.looping
                     );
                 }
             }
@@ -2397,18 +2558,20 @@ impl WindowApp {
                     continue;
                 };
                 match code {
-                    KeyCode::BracketRight => playback.next_clip(animation),
-                    KeyCode::BracketLeft => playback.previous_clip(animation),
+                    KeyCode::BracketRight => playback.next_clip(),
+                    KeyCode::BracketLeft => playback.previous_clip(),
                     _ => {}
                 }
                 let clip = playback
-                    .clip
+                    .clip()
                     .and_then(|index| animation.clips().get(index))
                     .map(|clip| clip.name.as_str())
                     .unwrap_or("bind-pose");
                 println!(
                     "animation: target={} clip={clip} time={:.3} looping={}",
-                    model.id, playback.time, playback.looping
+                    model.id,
+                    playback.time(),
+                    playback.looping
                 );
                 consumed = true;
             }
@@ -2455,26 +2618,23 @@ impl WindowApp {
             return false;
         };
         match action {
-            "next" => playback.next_clip(animation),
-            "previous" => playback.previous_clip(animation),
+            "next" => playback.next_clip(),
+            "previous" => playback.previous_clip(),
             "pause" => playback.toggle_pause(),
-            "restart" => {
-                playback.time = 0.0;
-                playback.paused = false;
-            }
+            "restart" => playback.restart(),
             "loop" => playback.toggle_loop(),
             "speed" => playback.cycle_speed(),
             _ => return false,
         }
         let clip = playback
-            .clip
+            .clip()
             .and_then(|index| animation.clips().get(index))
             .map(|clip| clip.name.as_str())
             .unwrap_or("bind-pose");
         println!(
             "animation: action={action} target={} clip={clip} time={:.3} paused={} looping={} speed={}",
             target.unwrap_or("model-scene"),
-            playback.time,
+            playback.time(),
             playback.paused,
             playback.looping,
             playback.speed,
@@ -2672,9 +2832,9 @@ impl WindowApp {
     }
 
     fn nudge_step(&self) -> f32 {
-        self.model_orbit
-            .as_ref()
-            .map_or(0.01, |orbit| nudge_step_for(orbit.distance, self.size[1]))
+        self.model_orbit.as_ref().map_or(0.01, |orbit| {
+            nudge_step_for(orbit.distance, self.hud_size()[1])
+        })
     }
 
     fn nudge_selected_draw(&mut self, axis: Vec3, factor: f32) -> bool {
@@ -2795,9 +2955,11 @@ impl WindowApp {
         }
         let (_, _, origin, length) = self.editable_gizmo()?;
         let (view_proj, eye) = pick_matrix(view);
-        let width = self.size[0].max(1) as f32;
-        let height = self.size[1].max(1) as f32;
-        let cursor = Vec2::new(self.cursor.0, self.cursor.1);
+        let hud = self.hud_size();
+        let width = hud[0].max(1) as f32;
+        let height = hud[1].max(1) as f32;
+        let (cx, cy) = self.hud_cursor();
+        let cursor = Vec2::new(cx, cy);
         let mut best: Option<(f32, usize)> = None;
         if self.gizmo_mode == GizmoMode::Rotate {
             let radius = (length * 0.85).max(1.0e-5);
@@ -2846,18 +3008,17 @@ impl WindowApp {
             let frame = view.custom_frame.as_ref()?;
             let (start_along, start_angle) = match mode {
                 GizmoMode::Translate | GizmoMode::Scale => (
-                    gizmo_axis_value(frame, origin, *axis, self.cursor, self.size)?,
+                    gizmo_axis_value(frame, origin, *axis, self.hud_cursor(), self.hud_size())?,
                     0.0,
                 ),
                 GizmoMode::Rotate => {
-                    let width = self.size[0].max(1) as f32;
-                    let height = self.size[1].max(1) as f32;
+                    let hud = self.hud_size();
+                    let width = hud[0].max(1) as f32;
+                    let height = hud[1].max(1) as f32;
+                    let (cx, cy) = self.hud_cursor();
                     let origin_screen =
                         project_point(frame.view_proj, frame.eye, origin, width, height)?;
-                    (
-                        0.0,
-                        (self.cursor.1 - origin_screen.y).atan2(self.cursor.0 - origin_screen.x),
-                    )
+                    (0.0, (cy - origin_screen.y).atan2(cx - origin_screen.x))
                 }
             };
             let start_model = self
@@ -2922,11 +3083,13 @@ impl WindowApp {
                 let angle = (|| {
                     let view = self.last_view.as_ref()?;
                     let frame = view.custom_frame.as_ref()?;
-                    let width = self.size[0].max(1) as f32;
-                    let height = self.size[1].max(1) as f32;
+                    let hud = self.hud_size();
+                    let width = hud[0].max(1) as f32;
+                    let height = hud[1].max(1) as f32;
+                    let (cx, cy) = self.hud_cursor();
                     let origin_screen =
                         project_point(frame.view_proj, frame.eye, drag.origin, width, height)?;
-                    Some((self.cursor.1 - origin_screen.y).atan2(self.cursor.0 - origin_screen.x))
+                    Some((cy - origin_screen.y).atan2(cx - origin_screen.x))
                 })();
                 let Some(angle) = angle else {
                     return false;
@@ -2946,7 +3109,13 @@ impl WindowApp {
     fn gizmo_along(&self, drag: &GizmoDrag) -> Option<f32> {
         let view = self.last_view.as_ref()?;
         let frame = view.custom_frame.as_ref()?;
-        gizmo_axis_value(frame, drag.origin, drag.axis, self.cursor, self.size)
+        gizmo_axis_value(
+            frame,
+            drag.origin,
+            drag.axis,
+            self.hud_cursor(),
+            self.hud_size(),
+        )
     }
 
     /// Gizmo lines and handles in screen space. The returned solids are drawn
@@ -2960,7 +3129,7 @@ impl WindowApp {
             origin,
             length,
             self.gizmo_hover_axis(view),
-            self.size,
+            self.hud_size(),
             self.gizmo_mode,
         )
     }
@@ -3096,13 +3265,16 @@ impl WindowApp {
         let input = self
             .fps_keys
             .input(f64::from(self.fps_look_dx), -f64::from(self.fps_look_dy));
-        let reset = self.fps_keys.take_reset();
+        let reset = self.fps_keys.reset_pending();
         let result = self
             .client
             .as_mut()
             .map(|client| client.send_fps_input(&input, reset));
         match result {
             Some(Ok(_)) => {
+                if reset {
+                    self.fps_keys.take_reset();
+                }
                 self.fps_last_sent = Some(Instant::now());
                 self.fps_last_input = input;
                 self.fps_look_dx = 0.0;
@@ -3141,14 +3313,25 @@ impl WindowApp {
         }
     }
 
+    /// HUD layout units: CSS-like logical pixels, so the B8 type scale matches
+    /// the prototype on a scaled desktop. Clip-space output fills the physical
+    /// surface regardless of this size.
+    fn hud_size(&self) -> [u32; 2] {
+        oncraft_wgpu_renderer::b8::layout_size(self.size, self.ui_scale)
+    }
+
+    /// Cursor in HUD layout units; winit reports the physical position.
+    fn hud_cursor(&self) -> (f32, f32) {
+        oncraft_wgpu_renderer::b8::layout_point(self.cursor, self.ui_scale)
+    }
+
     fn overlay_action(
         &self,
         presentation: &PresentationModel,
-        x: f32,
-        y: f32,
     ) -> Option<oncraft_client_core::Action> {
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_overlay(presentation, self.size, atlas);
+        let frame = build_overlay(presentation, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
         match hit_test(&frame, x, y)? {
             OverlayAction::ChooseDialogue { choice_id } => {
                 Some(oncraft_client_core::Action::ChooseDialogue {
@@ -3195,6 +3378,7 @@ impl WindowApp {
             | OverlayAction::MarketQuantity { .. }
             | OverlayAction::SelectionPanel
             | OverlayAction::CloseSelection
+            | OverlayAction::ModalBackdrop
             | OverlayAction::UiAction { .. } => None,
         }
     }
@@ -3243,16 +3427,14 @@ impl WindowApp {
                 return;
             }
             if presentation.market_screen_open {
-                if let Some(action) =
-                    self.overlay_action(&presentation, self.cursor.0, self.cursor.1)
-                {
+                if let Some(action) = self.overlay_action(&presentation) {
                     if self.send_actions(vec![action]) > 0 {
                         self.audio.apply(&AudioCommand::PlayUi);
                     }
                 }
                 return;
             }
-            if let Some(action) = self.overlay_action(&presentation, self.cursor.0, self.cursor.1) {
+            if let Some(action) = self.overlay_action(&presentation) {
                 if self.send_actions(vec![action]) > 0 {
                     self.audio.apply(&AudioCommand::PlayUi);
                 }
@@ -3279,17 +3461,17 @@ impl WindowApp {
     }
 
     /// Открытое контекстное меню — в presentation, чтобы overlay нарисовал и
-    /// проверил его пункты тем же кодом, что и остальной HUD.
+    /// проверил его пункты тем же кодом, что и остальной HUD. ПКМ приходит в
+    /// физических пикселях окна, а меню рисуется в логических единицах HUD.
     fn with_context_menu(&self, mut model: PresentationModel) -> PresentationModel {
-        model.context_menu = self
-            .input
-            .context_menu
-            .as_ref()
-            .map(|menu| ContextMenuView {
-                x: menu.x,
-                y: menu.y,
+        model.context_menu = self.input.context_menu.as_ref().map(|menu| {
+            let (x, y) = oncraft_wgpu_renderer::b8::layout_point((menu.x, menu.y), self.ui_scale);
+            ContextMenuView {
+                x,
+                y,
                 items: menu_items(&menu.options),
-            });
+            }
+        });
         model.market_screen_open = self.input.market_screen;
         model.market_selected = self.input.market_selected;
         model.market_quantity = self.input.market_quantity.max(1);
@@ -3310,10 +3492,11 @@ impl WindowApp {
             return None;
         }
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_overlay(presentation, self.size, atlas);
-        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+        let frame = build_overlay(presentation, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
+        match hit_test(&frame, x, y)? {
             OverlayAction::SelectMarketRow { .. } | OverlayAction::MarketQuantity { .. } => {
-                hit_test(&frame, self.cursor.0, self.cursor.1).cloned()
+                hit_test(&frame, x, y).cloned()
             }
             _ => None,
         }
@@ -3325,8 +3508,9 @@ impl WindowApp {
             return None;
         }
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_overlay(presentation, self.size, atlas);
-        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+        let frame = build_overlay(presentation, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
+        match hit_test(&frame, x, y)? {
             OverlayAction::SelectSlot { slot_index } => Some(*slot_index),
             _ => None,
         }
@@ -3336,8 +3520,9 @@ impl WindowApp {
     fn context_item_at(&self, presentation: &PresentationModel) -> Option<usize> {
         presentation.context_menu.as_ref()?;
         let atlas = self.hud_atlas.as_ref()?;
-        let frame = build_overlay(presentation, self.size, atlas);
-        match hit_test(&frame, self.cursor.0, self.cursor.1)? {
+        let frame = build_overlay(presentation, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
+        match hit_test(&frame, x, y)? {
             OverlayAction::ContextItem { index } => Some(*index),
             _ => None,
         }
@@ -3448,7 +3633,7 @@ impl WindowApp {
             model.motion = self.hud_motion.advance(&model, dt_seconds, elapsed_seconds);
             model
         });
-        let presentation = presentation.map(|model| self.with_context_menu(model));
+        let mut presentation = presentation.map(|model| self.with_context_menu(model));
 
         let mut view = ViewDescription::new(camera, self.size[0], self.size[1]);
         view.elapsed_seconds = elapsed_seconds;
@@ -3471,7 +3656,46 @@ impl WindowApp {
             }
         }
         self.last_view = Some(view);
+        // Foreground overlays (document modal, context menu, ship/market
+        // screen) own the `menu` input context; recompute right after the view
+        // exists so action visibility is current for the next input event.
+        self.sync_menu_context();
+        // Цель под курсором: только в свободном космосе, когда не открыто
+        // контекстное меню или полноэкранный экран. Проекция та же, что у
+        // рендерера (`SpaceScene` с плавающим началом и активной единицей).
+        presentation = presentation.map(|mut model| {
+            let active = model.context_menu.is_none()
+                && model.screen == Screen::Space
+                && !model.ship_screen_open
+                && !model.market_screen_open;
+            model.hover = match (active, &state) {
+                (true, Some(state)) => SpaceScene::new(view.render_origin, view.space_unit_meters)
+                    .ok()
+                    .and_then(|scene| {
+                        hover_target_at(
+                            &state.snapshot,
+                            &camera,
+                            Some(&scene),
+                            self.hud_size(),
+                            self.hud_cursor(),
+                        )
+                    }),
+                _ => None,
+            };
+            model
+        });
         let ui_frame = self.ui_frame(&view);
+        // The built-in HUD is optional; input/context state in `presentation`
+        // stays live so race actions and overlays keep working. In `--race`
+        // only the race HUD (`raceHud` in the snapshot) may draw: an older
+        // snapshot without it must never fall back to the spacecraft cockpit.
+        let render_presentation = if self.options.hud {
+            presentation
+                .as_ref()
+                .filter(|model| !self.options.race || model.race_hud.is_some())
+        } else {
+            None
+        };
         let mut pbr = state.as_ref().and_then(|state| pbr_frame_for(state, &view));
         if self.options.fps {
             if let (Some(pbr), Some(frame)) = (pbr.as_mut(), chase) {
@@ -3482,14 +3706,14 @@ impl WindowApp {
             self.options.model_scene.as_ref(),
             self.model_playback.as_mut(),
         ) {
-            if let Some(animation) = loaded.animation.as_ref() {
-                playback.advance(dt_seconds, animation);
+            if loaded.animation.is_some() {
+                playback.advance(dt_seconds);
             }
         }
         for model in &self.options.models {
-            if let Some(animation) = model.loaded.animation.as_ref() {
+            if model.loaded.animation.is_some() {
                 if let Some(playback) = self.model_playbacks.get_mut(&model.id) {
-                    playback.advance(dt_seconds, animation);
+                    playback.advance(dt_seconds);
                 }
             }
         }
@@ -3501,12 +3725,9 @@ impl WindowApp {
                 .and_then(|loaded| loaded.animation.as_ref()),
             self.model_playback.as_ref(),
         ) {
-            (Some(animation), Some(playback)) => Some(animation.frame_with_model(
-                playback.clip,
-                playback.time,
-                playback.looping,
-                scene_to_view,
-            )),
+            (Some(animation), Some(playback)) => {
+                Some(playback.frame_with_model(animation, scene_to_view))
+            }
             _ => None,
         };
         let snapshot_instances = state
@@ -3525,13 +3746,7 @@ impl WindowApp {
             self.model_playback.as_ref(),
         ) {
             (Some(animation), Some(playback)) if !self.options.attachments.is_empty() => {
-                attachment_frame(
-                    animation,
-                    playback.clip,
-                    playback.time,
-                    playback.looping,
-                    &self.options.attachments,
-                )
+                attachment_frame(animation, playback, &self.options.attachments)
             }
             _ => None,
         };
@@ -3563,6 +3778,7 @@ impl WindowApp {
             }
             _ => false,
         };
+        let frame_options = self.options.frame_options;
 
         let render_result = {
             let Some(renderer) = self.renderer.as_mut() else {
@@ -3595,32 +3811,40 @@ impl WindowApp {
                 let mut paint = |target: OverlayTarget<'_>| {
                     overlay.paint(target);
                 };
-                renderer.render_with_presentation_and_pbr_and_skinned_and_overlay(
+                renderer.render_with_presentation_and_pbr_and_skinned_and_overlay_options(
                     &frame,
                     &view,
-                    presentation.as_ref(),
+                    render_presentation,
                     pbr.as_ref(),
                     skinned.as_ref(),
+                    frame_options,
                     Some(&mut paint),
                 )
             } else if skinned.is_some() {
-                renderer.render_with_presentation_and_pbr_and_skinned(
+                renderer.render_with_presentation_and_pbr_and_skinned_options(
                     &frame,
                     &view,
-                    presentation.as_ref(),
+                    render_presentation,
                     pbr.as_ref(),
                     skinned.as_ref(),
+                    frame_options,
                 )
             } else {
                 match pbr.as_ref() {
                     // An empty entity channel keeps the original call and image.
-                    Some(pbr) => renderer.render_with_presentation_and_pbr(
+                    Some(pbr) => renderer.render_with_presentation_and_pbr_options(
                         &frame,
                         &view,
-                        presentation.as_ref(),
+                        render_presentation,
                         Some(pbr),
+                        frame_options,
                     ),
-                    None => renderer.render_with_presentation(&frame, &view, presentation.as_ref()),
+                    None => renderer.render_with_presentation_options(
+                        &frame,
+                        &view,
+                        render_presentation,
+                        frame_options,
+                    ),
                 }
             }
         };
@@ -3791,6 +4015,11 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 return;
             }
         };
+        // B8 measures type in CSS pixels; the window reports physical pixels.
+        // Lay the HUD out in logical units so a 125 % desktop keeps the same
+        // type scale as the prototype instead of shrinking every run.
+        self.ui_scale = window.scale_factor() as f32;
+        renderer.set_ui_scale(self.ui_scale);
         renderer.set_ui_images(&self.options.ui_images);
         if !self.options.ui_images.is_empty() {
             println!(
@@ -4009,7 +4238,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         }
         // A rebind capture is modal: consume the next key before egui and the
         // vehicle layout, so it can never leak into `SET_VEHICLE_INPUT`.
-        if self.input_map.capture_pending() {
+        if key_owner(self.input_map.capture_pending(), false) == KeyOwner::RebindCapture {
             if let WindowEvent::KeyboardInput { event, .. } = &event {
                 if event.state == ElementState::Pressed && !event.repeat {
                     if let PhysicalKey::Code(code) = event.physical_key {
@@ -4028,7 +4257,8 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         // Unconsumed keys still drive the vehicle/HUD exactly as before.
         if self.debug.uses_inline() {
             if let Some(window) = self.window.clone() {
-                if self.debug.handle_inline_event(window.as_ref(), &event) {
+                let consumed = self.debug.handle_inline_event(window.as_ref(), &event);
+                if key_owner(false, consumed) == KeyOwner::DebugUi {
                     return;
                 }
             }
@@ -4038,15 +4268,17 @@ impl ApplicationHandler<ControlWake> for WindowApp {
             // Focus loss must not leave a held key feeding the car forever.
             WindowEvent::Focused(false) => {
                 self.input_map.clear_held();
+                self.input_router.focus_lost();
+                self.fps_keys.clear_held();
                 self.shift = false;
                 self.alt = false;
                 self.ctrl = false;
-                self.right_dragging = false;
                 self.middle_dragging = false;
                 self.gizmo_drag = None;
                 self.last_cursor_x = None;
                 self.last_cursor_y = None;
                 self.send_race_input(true);
+                self.send_fps_input(true);
             }
             WindowEvent::Resized(size) => {
                 let width = size.width.max(1);
@@ -4057,6 +4289,15 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     if let Err(error) = renderer.resize(width, height) {
                         eprintln!("resize failed: {error}");
                     }
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.ui_scale = scale_factor as f32;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.set_ui_scale(self.ui_scale);
+                }
+                if let Some(window) = self.window.as_ref() {
+                    window.request_redraw();
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -4076,14 +4317,19 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 if self.gizmo_drag.is_some() {
                     self.update_gizmo_drag();
                 }
-                if self.right_dragging {
-                    if let (Some(dx), Some(dy)) = (dx, dy) {
-                        if let Some(orbit) = self.model_orbit.as_mut() {
-                            orbit.rotate(dx, dy);
-                        } else {
-                            self.camera.rotate(dx * 0.01);
+                // Right-button orbit starts only after the router's drag
+                // threshold; a short press stays a pending context-menu click.
+                match self.input_router.right_move((x, y)) {
+                    RightMove::BeginDrag | RightMove::Dragging => {
+                        if let (Some(dx), Some(dy)) = (dx, dy) {
+                            if let Some(orbit) = self.model_orbit.as_mut() {
+                                orbit.rotate(dx, dy);
+                            } else {
+                                self.camera.rotate(dx * 0.01);
+                            }
                         }
                     }
+                    RightMove::Idle | RightMove::Pending => {}
                 }
                 if self.middle_dragging {
                     if let (Some(dx), Some(dy)) = (dx, dy) {
@@ -4103,7 +4349,11 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 50.0,
                 };
-                self.zoom(lines);
+                if route_wheel(self.ui_pointer_state()) == InputLayer::Ui {
+                    let _ = self.scroll_ui(lines);
+                } else {
+                    self.zoom(lines);
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if let Some(name) = mouse_button_name(button) {
@@ -4117,18 +4367,38 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     return;
                 }
                 match button {
-                    // Правая кнопка — орбита камеры, как в LWJGL-эталоне.
-                    MouseButton::Right => {
-                        self.right_dragging = state == ElementState::Pressed;
-                        if self.right_dragging {
+                    // Right button: click (context menu) vs drag (orbit) is
+                    // separated by the router's movement threshold; a press
+                    // over a consuming UI surface is suppressed completely.
+                    MouseButton::Right if state == ElementState::Pressed => {
+                        let over_ui = self.ui_pointer_state().consumes_press;
+                        // The resolver saw the same press just above; only an
+                        // active, non-shadowed `context_menu` binding turns a
+                        // short right press into a click on release.
+                        let context_click = self
+                            .input_map
+                            .resolver()
+                            .action("context_menu")
+                            .is_some_and(|action| action.was_pressed);
+                        if self
+                            .input_router
+                            .right_press(self.cursor, over_ui, context_click)
+                            == RightPress::Pending
+                        {
                             self.gizmo_drag = None;
                             self.last_cursor_x = Some(self.cursor.0);
                             self.last_cursor_y = Some(self.cursor.1);
-                            self.handle_click(PointerButton::Right);
                         }
                     }
-                    // Средняя кнопка — панорама model-scene; в остальных
-                    // режимах она не назначается и событие остаётся свободным.
+                    MouseButton::Right if state == ElementState::Released => {
+                        match self.input_router.right_release() {
+                            RightRelease::None => {}
+                            RightRelease::Click => self.handle_click(PointerButton::Right),
+                            RightRelease::EndDrag => self.request_redraw(),
+                        }
+                    }
+                    // Middle button pans the model scene; in other modes it is
+                    // unbound and the event stays free.
                     MouseButton::Middle if self.model_orbit.is_some() => {
                         self.middle_dragging = state == ElementState::Pressed;
                         if self.middle_dragging {
@@ -4138,21 +4408,39 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                         }
                     }
                     MouseButton::Left if state == ElementState::Pressed => {
-                        if self.handle_ui_click() {
-                            return;
-                        }
+                        let ui = self.ui_pointer_state();
                         let select_pressed = self
                             .input_map
                             .resolver()
                             .action("select")
                             .is_some_and(|action| action.was_pressed);
-                        if select_pressed && self.handle_gizmo_press() {
-                            return;
+                        let gizmo_hit = select_pressed
+                            && self
+                                .last_view
+                                .as_ref()
+                                .is_some_and(|view| self.gizmo_hover_axis(view).is_some());
+                        let scene_pick_hit = select_pressed && self.scene_pick_consumes();
+                        match route_primary_press(PrimaryHit {
+                            ui_consumes_press: ui.consumes_press,
+                            gizmo_hit,
+                            scene_pick_hit,
+                        }) {
+                            InputLayer::Ui => {
+                                let _ = self.handle_ui_click();
+                            }
+                            InputLayer::Gizmo => {
+                                let _ = self.handle_gizmo_press();
+                            }
+                            InputLayer::ScenePick => {
+                                let _ = self.handle_scene_pick();
+                            }
+                            InputLayer::Hud => {
+                                if select_pressed {
+                                    self.handle_click(PointerButton::Left);
+                                }
+                            }
+                            InputLayer::Camera => {}
                         }
-                        if select_pressed && self.handle_scene_pick() {
-                            return;
-                        }
-                        self.handle_click(PointerButton::Left);
                     }
                     MouseButton::Left if state == ElementState::Released => {
                         if let Some(drag) = self.gizmo_drag.take() {
@@ -4173,6 +4461,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     }
                     _ => {}
                 }
+                // Context menu/ship/market changes can toggle the menu context
+                // immediately, without waiting for the next drawn frame.
+                self.sync_menu_context();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.repeat {
@@ -4187,11 +4478,14 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     } else if pressed
                         && !self.handle_editor_key(code)
                         && !self.handle_camera_key(code)
+                        && !self.handle_ui_escape(code)
                         && !self.handle_animation_key(code)
                     {
                         self.handle_key(code);
                     }
                 }
+                // Escape can close a modal/window through the UI layer.
+                self.sync_menu_context();
             }
             WindowEvent::RedrawRequested => self.draw(event_loop),
             _ => {}
@@ -4359,6 +4653,12 @@ mod tests {
         assert!(!options.renderer.force_fallback_adapter);
         assert!(options.demo.is_none());
         assert!(!options.race);
+        assert!(options.hud);
+        assert_eq!(FrameOptions::FXAA, options.frame_options);
+        assert_eq!(
+            oncraft_wgpu_renderer::SkyMode::Space,
+            options.renderer.sky_mode
+        );
         assert!(!options.net_input);
         assert!(!options.hidden);
         assert!(options.exit_after.is_none());
@@ -4373,6 +4673,27 @@ mod tests {
         };
         assert!(options.net_input);
         assert!(!options.race, "net-input must not enable race assumptions");
+    }
+
+    #[test]
+    fn ui_click_results_never_leak_to_gameplay_except_ignored() {
+        assert!(!ui_click_consumed(&UiClickResult::Ignored));
+        for result in [
+            UiClickResult::Consumed,
+            UiClickResult::Action(OverlayAction::SelectionPanel),
+            UiClickResult::Action(OverlayAction::ModalBackdrop),
+            UiClickResult::Action(OverlayAction::CloseSelection),
+            UiClickResult::Action(OverlayAction::UiAction {
+                id: "nudge".to_string(),
+                payload: None,
+            }),
+            UiClickResult::Action(OverlayAction::ContextItem { index: 0 }),
+        ] {
+            assert!(
+                ui_click_consumed(&result),
+                "{result:?} must remain UI-owned"
+            );
+        }
     }
 
     #[test]
@@ -4733,6 +5054,75 @@ mod tests {
         assert!(
             (point_segment_distance(Vec2::new(0.0, 1.0), Vec2::ZERO, Vec2::X) - 1.0).abs() < 1.0e-6
         );
+    }
+
+    #[test]
+    fn logical_hud_units_keep_marker_and_gizmo_math_scale_invariant() {
+        use oncraft_wgpu_renderer::b8::{layout_point, layout_size};
+
+        let scale = 1.25_f32;
+        let physical = [1600.0_f32, 900.0_f32];
+        let logical = layout_size([1600, 900], scale);
+        assert_eq!([1280, 720], logical);
+
+        // Marker projection at logical size equals the physical projection
+        // divided by the display scale.
+        let frame = CameraFrame::from_look_at(
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::ZERO,
+            CAMERA_FOV_Y,
+            0.1,
+            100.0,
+            1280.0,
+            720.0,
+        )
+        .expect("camera");
+        let aabb = Aabb::from_bounds([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]).expect("aabb");
+        let logical_marker = aabb
+            .screen_rect(frame.view_proj, frame.eye, 1280.0, 720.0)
+            .expect("logical marker");
+        let physical_marker = aabb
+            .screen_rect(frame.view_proj, frame.eye, physical[0], physical[1])
+            .expect("physical marker");
+        for axis in 0..4 {
+            let expected = physical_marker[axis] / scale;
+            assert!(
+                (logical_marker[axis] - expected).abs() < 0.01,
+                "axis {axis}: logical {:?} vs physical {:?}",
+                logical_marker,
+                physical_marker
+            );
+        }
+        assert!(logical_marker[0] >= 0.0 && logical_marker[2] <= 1280.0);
+        assert!(logical_marker[1] >= 0.0 && logical_marker[3] <= 720.0);
+
+        // Gizmo drag math takes logical cursor and logical viewport; feeding
+        // the physical cursor mapped through layout_point returns the same axis
+        // value as the native drag path.
+        let end = Vec3::new(2.0, 0.0, 0.0);
+        let end_screen =
+            project_point(frame.view_proj, frame.eye, end, 1280.0, 720.0).expect("end");
+        let physical_cursor = (end_screen.x * scale, end_screen.y * scale);
+        let mapped = layout_point(physical_cursor, scale);
+        let along = gizmo_axis_value(&frame, Vec3::ZERO, Vec3::X, mapped, logical)
+            .expect("logical axis hit");
+        assert!((along - 2.0).abs() < 1.0e-4, "along {along}");
+
+        let overlay = build_gizmo_overlay(
+            frame.view_proj,
+            frame.eye,
+            Vec3::ZERO,
+            2.0,
+            Some(0),
+            logical,
+            GizmoMode::Translate,
+        )
+        .expect("gizmo at logical size");
+        assert_eq!(36, overlay.solid.len());
+        assert!(overlay
+            .solid
+            .iter()
+            .all(|vertex| vertex.position[0].is_finite() && vertex.position[1].is_finite()));
     }
 
     #[test]

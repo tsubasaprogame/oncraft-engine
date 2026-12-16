@@ -25,6 +25,7 @@ Status is about **usable capability**, not about a module existing with a simila
 |---|---|---|---|---|
 | Scene tree / `Node` hierarchy as the runtime world | redesign | pain | Domain objects (`StarSystem`, `SystemState`) or ECS entities. A tree exists only as an authoring document (`SceneDocument`: flat list + `parentId`) | No retained scene tree planned; `SceneDocument` v1 is stable |
 | `PackedScene` / `instantiate()` | partial | pain | `ScenePrefab` v1 + deterministic instantiator (`:scene-model`), or JSON content templates, or `world.create()` in code | Prefab overrides API exists; live viewport not |
+| `.tscn` export via installed Godot | partial | n/a | `oncraft-godot-migrate --godot <godot-4.x-exe>` runs Godot headlessly with a bundled `GLTFDocument` helper to write `.glb` + deterministic manifest (nodes, lights, cameras, scripts, collision hints, unconverted resources); no Godot binary bundled | Headless GLB+manifest export exists; scripts/shaders/animations/UI/colliders stay manual and GLB+manifest→`SceneDocument`/OCPK mapping is not implemented |
 | `_ready` / `_process` / `_physics_process` | redesign | pain | `Phase.Startup` systems, `Phase.Simulation` systems, `EcsRunner.step(tick)`, `mode-runtime` cadence | Stable; no variable-delta gameplay hook by design |
 | Signals (`connect`/`emit`) | partial | pain | `:event` bus; scoped per mode (`ModeEventScope`). No per-node signals, no `CONNECT_DEFERRED` flags | Stable; explicitly "events are facts, not per-frame glue" |
 | Groups (`add_to_group`, `get_nodes_in_group`) | 1:1-ish | n/a | Component keys + `include`/`exclude` queries; tags as marker components | Stable |
@@ -33,7 +34,7 @@ Status is about **usable capability**, not about a module existing with a simila
 | `class_name` / global scripts | redesign | n/a | Kotlin top-level objects/functions | n/a |
 | Resources (`.tres`, `.res`, inheritance, `ResourceLoader`) | redesign | pain | JSON in `content/`, OCPK packs, `SceneDocument`. No resource inheritance, no dedup by path at runtime beyond content registries | No resource graph planned |
 | `ResourceSaver` / `FileAccess` | partial | n/a | `GameSave` v1, `:ecs-save`, `pocket-worlds`; plain `java.nio.file` for your own files | Four separate contracts; see [SAVE_FORMAT.md](SAVE_FORMAT.md) |
-| GDScript | redesign | blocker (volume) | Kotlin for rules; sandboxed Lua (`:lua-scripting`) for content-authored decisions with an allowlist | No GDScript bridge; no plan for one |
+| GDScript | redesign | blocker (volume) | Kotlin for rules; sandboxed Lua (`:lua-scripting`) for content-authored decisions with an allowlist; `oncraft-godot-migrate --analyze-scripts` gives an analysis-only inventory via optional external Python + `gdtoolkit` (functions, signals, `@export`/constants, node paths, API usage, dynamic constructs, rough port estimate) | No GDScript bridge or transpiler; optional analysis requires separately installed `gdtoolkit` (not bundled) and never generates Kotlin/Lua |
 | GDExtension / C# | missing | n/a | Kotlin modules; Rust crates behind the render contract | Not supported |
 | `@tool` editor scripts | missing | cosmetic | Compose editor panels (`:editor`) or JVM CLIs | Partial editor only |
 | Hot reload of scripts | missing | pain | Restart the process. Content JSON is reloaded at bootstrap only | No plan |
@@ -155,7 +156,12 @@ be no `.tscn` importer.
 
 **Status:** redesign. **Workaround:** rules in Kotlin; content decisions in sandboxed Lua
 (`:lua-scripting`) with a command allowlist and a 100k-instruction budget; no OS/IO/debug
-libraries. **Roadmap:** no GDScript compatibility layer.
+libraries. For porting triage, `oncraft-godot-migrate --analyze-scripts [--gdtoolkit-python EXE]`
+can parse `.gd` files with a separately installed Python + `gdtoolkit` and report functions,
+signals, `@export`/constants, node path references, engine API usage, dynamic constructs and a
+rough manual-port estimate. It is analysis only, never transpilation, and degrades gracefully
+when `gdtoolkit` is unavailable. **Roadmap:** no GDScript compatibility layer or transpiler;
+optional analysis lives in `:godot-migrate` as an external, non-bundled tool invocation.
 
 ### ShaderMaterial / VisualShader
 

@@ -2,10 +2,14 @@
 //!
 //! The vertex stage performs the same linear blend skinning as `skinning.wgsl`
 //! but uses the per-cascade light view-projection instead of the camera matrix.
-//! Group 0 binding 0 is supplied by
-//! `ShadowRenderer::encode_caster_passes`; group 1 binding 1 is the existing
-//! skinned palette storage. Fragments below the material's alpha cutoff are
-//! discarded, so open alpha-tested silhouettes cast their true shape.
+//! Group 0 binding 0 is the cascade uniform supplied by
+//! `ShadowRenderer::encode_caster_passes`; group 1 binding 1 is the skinned
+//! palette storage; group 2 is the shared full-PBR material (five texture /
+//! sampler pairs plus the dynamic `PackedModelMaterial` uniform at binding 10).
+//!
+//! Fragments below the material's mask cutoff and back faces of single-sided
+//! materials are discarded, so alpha-tested and double-sided silhouettes cast
+//! their true shape. Blend draws are excluded on the CPU.
 
 struct ShadowUniforms {
     view_proj: mat4x4<f32>,
@@ -16,6 +20,23 @@ var<uniform> shadow: ShadowUniforms;
 
 @group(1) @binding(1)
 var<storage, read> bone_palette: array<mat4x4<f32>>;
+
+@group(2) @binding(0)
+var base_texture: texture_2d<f32>;
+
+@group(2) @binding(1)
+var base_sampler: sampler;
+
+struct MaterialUniforms {
+    base_color: vec4<f32>,
+    emissive_flags: vec4<f32>,
+    params: vec4<f32>,
+    texture_flags: vec4<f32>,
+    material_params: vec4<f32>,
+};
+
+@group(2) @binding(10)
+var<uniform> material: MaterialUniforms;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -39,8 +60,7 @@ struct VertexInput {
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) base_color: vec4<f32>,
-    @location(1) params: vec4<f32>,
+    @location(0) uv: vec2<f32>,
 };
 
 fn skin_matrix(joints: vec4<u32>, weights: vec4<f32>, offset: u32) -> mat4x4<f32> {
@@ -73,15 +93,28 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
     var output: VertexOutput;
     output.clip_position = shadow.view_proj * world;
-    output.base_color = input.base_color;
-    output.params = input.params;
+    output.uv = input.uv;
     return output;
 }
 
 @fragment
-fn fs_main(input: VertexOutput) {
-    // Same opt-in alpha test as the forward skinning fragment shader.
-    if (input.params.w > 0.0 && input.base_color.a < input.params.w) {
+fn fs_main(
+    input: VertexOutput,
+    @builtin(front_facing) front_facing: bool,
+) {
+    // Sample the base texture unconditionally before any discard or branch so
+    // implicit LOD selection stays in uniform control flow.
+    let base_sample = textureSample(base_texture, base_sampler, input.uv);
+    let double_sided = material.material_params.z > 0.5;
+    if (!double_sided && !front_facing) {
+        discard;
+    }
+    var base = material.base_color;
+    if (material.texture_flags.x > 0.5) {
+        base = base * base_sample;
+    }
+    let alpha_cutoff = material.params.z;
+    if (alpha_cutoff > 0.0 && base.a < alpha_cutoff) {
         discard;
     }
 }

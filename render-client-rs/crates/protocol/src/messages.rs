@@ -259,10 +259,25 @@ pub enum RenderCameraMode {
     FirstPerson,
 }
 
+/// Projection model requested for a frame. Additive schema-v1 field.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderCameraProjection {
+    #[default]
+    Perspective,
+    Orthographic,
+}
+
+fn is_default_projection(projection: &RenderCameraProjection) -> bool {
+    *projection == RenderCameraProjection::Perspective
+}
+
 /// Optional per-frame camera. `ORBIT` keeps the existing space behaviour;
 /// `CHASE` follows `target_id` with the supplied lens and offsets.
 /// `FIRST_PERSON` places the eye at `target_id + eye_height` and looks along
-/// `yaw`/`pitch` (radians, positive pitch looks up).
+/// `yaw`/`pitch` (radians, positive pitch looks up). `projection` selects
+/// perspective or orthographic; `ortho_half_height` is the vertical half-extent
+/// in world metres for orthographic frames.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderCamera {
@@ -288,6 +303,10 @@ pub struct RenderCamera {
     pub pitch: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eye_height: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_default_projection")]
+    pub projection: RenderCameraProjection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ortho_half_height: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -514,6 +533,31 @@ pub struct RenderMarketOffer {
     pub sellable_instance_ids: Vec<String>,
 }
 
+/// Semantic token on the wire; clients map it to their own palette and fall
+/// back to plain text for unknown tokens.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderTextSegment {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bold: bool,
+}
+
+/// Resolved rich text in drawing order. Additive: absent on old payloads.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderRichText {
+    #[serde(default)]
+    pub segments: Vec<RenderTextSegment>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderDialogue {
@@ -529,6 +573,12 @@ pub struct RenderDialogue {
     pub choices: Vec<RenderChoice>,
     #[serde(default)]
     pub terminal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_title: Option<RenderRichText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_speaker: Option<RenderRichText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_body: Option<RenderRichText>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -538,6 +588,8 @@ pub struct RenderChoice {
     pub text: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_text: Option<RenderRichText>,
 }
 
 fn default_true() -> bool {
@@ -570,6 +622,12 @@ pub struct RenderActivitySummary {
     pub choices: Vec<RenderChoice>,
     #[serde(default)]
     pub reward: RenderReward,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_title: Option<RenderRichText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_body: Option<RenderRichText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_objective: Option<RenderRichText>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -592,6 +650,51 @@ pub struct RenderReward {
 pub struct RenderItemReward {
     pub item_id: String,
     pub count: i32,
+}
+
+/// Race phase of the optional [`RenderRaceHud`] channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderRacePhase {
+    #[default]
+    Countdown,
+    Racing,
+    Finished,
+}
+
+/// Optional race HUD payload: speed, lap, position, checkpoint and lap times.
+///
+/// Additive schema-v1 JSON field of [`RenderSnapshot`]: absent decodes as
+/// `None` and `None` serializes without the key. Times are simulation ticks at
+/// 60 Hz; `None` means the lap has not been completed yet. Binary schema v2
+/// does not carry this channel yet.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderRaceHud {
+    /// Player speed in metres per second.
+    #[serde(default)]
+    pub speed: f64,
+    #[serde(default)]
+    pub next_checkpoint_id: Option<String>,
+    #[serde(default)]
+    pub laps_completed: i32,
+    #[serde(default)]
+    pub lap_count: i32,
+    #[serde(default)]
+    pub phase: RenderRacePhase,
+    #[serde(default)]
+    pub countdown_remaining_ticks: i64,
+    #[serde(default)]
+    pub last_lap_ticks: Option<i64>,
+    #[serde(default)]
+    pub best_lap_ticks: Option<i64>,
+    #[serde(default)]
+    pub player_finished: bool,
+    /// One-based position of the player in the classification.
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub total_cars: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -647,6 +750,11 @@ pub struct RenderSnapshot {
     /// `RenderModelInstance`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_instances: Vec<RenderModelInstance>,
+    /// Optional race HUD. Additive schema-v1 field: absent decodes as `None`
+    /// and `None` serializes without the key. Binary schema v2 does not know
+    /// this channel yet, so a v2 round-trip drops it; JSON Lines keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub race_hud: Option<RenderRaceHud>,
 }
 
 fn default_schema_version() -> u32 {

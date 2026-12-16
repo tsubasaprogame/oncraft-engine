@@ -23,14 +23,15 @@ use oncraft_client_core::{
     CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR, MAP_TO_WORLD,
 };
 
-use crate::atmosphere::AtmosphereRenderer;
+use crate::atmosphere::{AtmosphereFrame, AtmosphereRenderer, AtmosphereSettings};
+use crate::b8;
 use crate::bloom::BloomRenderer;
 use crate::body_batch;
 use crate::city_background::CityBackground;
 use crate::cloud;
 use crate::cloud2d;
 use crate::culling::{CullingStats, Frustum};
-use crate::device::{create_instance, AdapterChoice, RendererOptions};
+use crate::device::{create_instance, AdapterChoice, RendererOptions, SkyMode};
 use crate::error::RenderError;
 use crate::fxaa::{FrameOptions, FxaaRenderer, FxaaTarget};
 use crate::gpu_timing::{timestamp_feature_request, GpuTimers};
@@ -64,7 +65,7 @@ use crate::sky::{self, SkyUniform};
 use crate::ssao::SsaoRenderer;
 use crate::taa::{camera_relative_view_proj as taa_relative_view_proj, TaaFrameInput, TaaRenderer};
 use crate::terrain_render::{TerrainFrame, TerrainRenderer};
-use crate::text::{self, GlyphAtlas};
+use crate::text::GlyphAtlas;
 use crate::tonemap::{TonemapRenderer, TonemapSettings};
 use crate::vegetation::{VegetationGpuCullingStats, VegetationGpuSupport, VegetationInstance};
 use crate::water::WaterSceneColor;
@@ -366,6 +367,10 @@ pub struct WgpuRenderer {
     /// Optional UI-document frame built by the native client. It is independent
     /// of the space HUD and is appended after `PresentationModel` layers.
     extra_overlay: Option<OverlayFrame>,
+    /// Display scale of the window, e.g. `1.25` on a 125 % desktop. The space
+    /// HUD is authored in CSS-like logical pixels, so it is laid out at
+    /// `size / ui_scale` while the GPU still rasterizes the physical surface.
+    ui_scale: f32,
     background: CityBackground,
     /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
     /// Draws nothing unless the caller supplies a non-empty [`PbrFrame`].
@@ -406,9 +411,13 @@ pub struct WgpuRenderer {
     shared_shadow_skinned_casters: usize,
     /// Per-cascade/per-family caster culling counters for the shared map.
     shared_shadow_culling: SharedShadowCullingStats,
-    /// Opt-in atmosphere sky. The `sky` graph node dispatches it only when the
-    /// terrain frame carries [`crate::AtmosphereSettings`].
+    /// Opt-in atmosphere sky. The `sky` graph node dispatches it when the
+    /// terrain frame carries [`crate::AtmosphereSettings`] or when the renderer
+    /// was created with [`SkyMode::Atmosphere`] and the frame has no terrain
+    /// atmosphere of its own.
     atmosphere: AtmosphereRenderer,
+    /// Renderer-wide sky fallback selected by [`RendererOptions::sky_mode`].
+    sky_mode: SkyMode,
     /// Порядок проходов кадра. Строится один раз: состав проходов не
     /// зависит от содержимого кадра, а пустые проходы сами выходят раньше.
     ///
@@ -578,6 +587,7 @@ impl WgpuRenderer {
             bloom,
             overlay,
             extra_overlay: None,
+            ui_scale: 1.0,
             background,
             pbr,
             skinning,
@@ -593,6 +603,7 @@ impl WgpuRenderer {
             shared_shadow_skinned_casters: 0,
             shared_shadow_culling: SharedShadowCullingStats::default(),
             atmosphere,
+            sky_mode: options.sky_mode,
             frame_graphs,
             timers,
         })
@@ -778,6 +789,7 @@ impl WgpuRenderer {
             bloom,
             overlay,
             extra_overlay: None,
+            ui_scale: 1.0,
             background,
             pbr,
             skinning,
@@ -793,6 +805,7 @@ impl WgpuRenderer {
             shared_shadow_skinned_casters: 0,
             shared_shadow_culling: SharedShadowCullingStats::default(),
             atmosphere,
+            sky_mode: options.sky_mode,
             frame_graphs,
             timers,
         })
@@ -960,6 +973,19 @@ impl WgpuRenderer {
     /// same glyph atlas the space HUD uses.
     pub fn set_extra_overlay(&mut self, overlay: Option<OverlayFrame>) {
         self.extra_overlay = overlay;
+    }
+
+    /// Display scale used to lay the space HUD out in logical pixels. Clamped
+    /// so a bogus platform value cannot collapse or explode the layout.
+    pub fn set_ui_scale(&mut self, scale: f32) {
+        self.ui_scale = scale.clamp(0.5, 4.0);
+    }
+
+    /// Size the HUD is authored at: the physical surface divided by the display
+    /// scale. Clip-space vertices fill the surface either way, so only the
+    /// layout units change, while rasterization stays physical.
+    fn hud_size(&self) -> [u32; 2] {
+        b8::layout_size(self.lifecycle.size(), self.ui_scale)
     }
 
     /// Upload UI-document images. Keys must match `OverlayImageQuad::texture`.
@@ -1249,6 +1275,26 @@ impl WgpuRenderer {
         pbr: Option<&PbrFrame>,
         skinned: Option<&SkinnedFrame>,
     ) -> Result<FrameTimings, RenderError> {
+        self.render_with_presentation_and_pbr_and_skinned_options(
+            frame,
+            view,
+            presentation,
+            pbr,
+            skinned,
+            FrameOptions::default(),
+        )
+    }
+
+    /// Full sRGB path with explicit per-frame options (FXAA/TAA).
+    pub fn render_with_presentation_and_pbr_and_skinned_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        skinned: Option<&SkinnedFrame>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
         self.render_frame_with_particles_and_skinned(
             frame,
             view,
@@ -1257,7 +1303,7 @@ impl WgpuRenderer {
             None,
             None,
             None,
-            FrameOptions::default(),
+            options,
             skinned,
             None,
         )
@@ -1281,6 +1327,30 @@ impl WgpuRenderer {
         skinned: Option<&SkinnedFrame>,
         overlay: Option<OverlayCallback<'a>>,
     ) -> Result<FrameTimings, RenderError> {
+        self.render_with_presentation_and_pbr_and_skinned_and_overlay_options(
+            frame,
+            view,
+            presentation,
+            pbr,
+            skinned,
+            FrameOptions::default(),
+            overlay,
+        )
+    }
+
+    /// Same frame as [`Self::render_with_presentation_and_pbr_and_skinned_and_overlay`]
+    /// with explicit per-frame options (FXAA/TAA).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_presentation_and_pbr_and_skinned_and_overlay_options<'a>(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        skinned: Option<&SkinnedFrame>,
+        options: FrameOptions,
+        overlay: Option<OverlayCallback<'a>>,
+    ) -> Result<FrameTimings, RenderError> {
         self.render_frame_with_particles_and_skinned(
             frame,
             view,
@@ -1289,7 +1359,7 @@ impl WgpuRenderer {
             None,
             None,
             None,
-            FrameOptions::default(),
+            options,
             skinned,
             overlay,
         )
@@ -1643,15 +1713,25 @@ impl WgpuRenderer {
         presentation: Option<&PresentationModel>,
         pbr: Option<&PbrFrame>,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(
+        self.render_with_presentation_and_pbr_options(
             frame,
             view,
             presentation,
             pbr,
-            None,
-            None,
             FrameOptions::default(),
         )
+    }
+
+    /// HUD-модель и PBR-сцена с явными per-frame опциями (FXAA/TAA).
+    pub fn render_with_presentation_and_pbr_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, presentation, pbr, None, None, options)
     }
 
     /// Whether this renderer can run FXAA.
@@ -2043,9 +2123,10 @@ impl WgpuRenderer {
         self.shared_shadow_culling
     }
 
-    /// Whether the last prepared terrain frame selected the outdoor atmosphere
-    /// sky/fog. Default frames and terrain frames without atmosphere report
-    /// `false` and keep the space sky.
+    /// Whether the last prepared frame selected the outdoor atmosphere sky/fog.
+    /// True when the terrain frame supplied atmosphere settings or the renderer
+    /// was created with [`SkyMode::Atmosphere`]. The default [`SkyMode::Space`]
+    /// with no terrain atmosphere reports `false` and keeps the space sky.
     pub fn terrain_atmosphere_active(&self) -> bool {
         self.atmosphere.active()
     }
@@ -2239,6 +2320,14 @@ impl WgpuRenderer {
         let camera_fov_y = custom_frame
             .map(|frame| frame.fov_y_radians)
             .unwrap_or(CAMERA_FOV_Y);
+        // Orthographic frames are opt-in through `CameraFrame`; every legacy
+        // space/scene/terrain path stays perspective.
+        let camera_is_ortho = custom_frame.is_some_and(|frame| frame.is_orthographic());
+        let camera_ortho_half_height = if camera_is_ortho {
+            custom_frame.and_then(|frame| frame.ortho_half_height)
+        } else {
+            None
+        };
         let fxaa_active = options.fxaa && self.fxaa.is_some();
         // Camera-only TAA: pick this frame's Halton jitter and resolve state
         // before any 3D uniform is written. `render_view_proj` is the only
@@ -2670,6 +2759,7 @@ impl WgpuRenderer {
                 projection,
                 projection.inverse(),
                 self.lifecycle.size(),
+                camera_is_ortho,
             );
             self.bloom.prepare(&self.queue, settings.bloom);
         }
@@ -2692,7 +2782,7 @@ impl WgpuRenderer {
         if let Some(model) = presentation {
             overlay_frame.append(overlay::build_overlay(
                 model,
-                self.lifecycle.size(),
+                self.hud_size(),
                 self.overlay.atlas(),
             ));
         }
@@ -2935,6 +3025,25 @@ impl WgpuRenderer {
                 .map_err(|error| RenderError::Validation(error.to_string()))?;
         }
 
+        // Renderer-wide outdoor sky fallback. The terrain frame keeps precedence
+        // when it carries its own atmosphere settings; otherwise SkyMode picks
+        // between the original space sky and the analytic atmosphere sky.
+        let sky_mode_atmosphere = (self.sky_mode == SkyMode::Atmosphere).then(|| {
+            let (origin, eye) = match custom_frame {
+                Some(frame) => (frame.render_origin, frame.eye),
+                None => (view.render_origin, camera_eye),
+            };
+            AtmosphereFrame::new(
+                render_view_proj,
+                [
+                    origin.x + f64::from(eye.x),
+                    origin.y + f64::from(eye.y),
+                    origin.z + f64::from(eye.z),
+                ],
+                AtmosphereSettings::default(),
+            )
+        });
+
         // Terrain is prepared from the caller's camera-relative frame. An
         // empty frame clears its draw list and opens no pass; an absent frame
         // selects the unchanged default graph below.
@@ -2961,17 +3070,21 @@ impl WgpuRenderer {
                     camera_forward,
                 );
             }
-            let atmosphere_frame = terrain_frame.atmosphere_frame().map(|mut frame| {
-                if taa_active {
-                    frame.view_proj = render_view_proj;
-                }
-                frame
-            });
+            let atmosphere_frame = terrain_frame
+                .atmosphere_frame()
+                .map(|mut frame| {
+                    if taa_active {
+                        frame.view_proj = render_view_proj;
+                    }
+                    frame
+                })
+                .or(sky_mode_atmosphere);
             self.atmosphere
                 .prepare(&self.queue, atmosphere_frame.as_ref());
         } else {
             self.terrain.clear();
-            self.atmosphere.clear();
+            self.atmosphere
+                .prepare(&self.queue, sky_mode_atmosphere.as_ref());
         }
 
         // Opt-in particles need the same camera-relative projection as the
@@ -2988,6 +3101,7 @@ impl WgpuRenderer {
             camera_far,
             camera_fov_y,
             camera_aspect,
+            camera_ortho_half_height,
             self.lifecycle.size(),
             &self.depth.view,
         );
@@ -4389,7 +4503,7 @@ impl OverlayGpu {
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
     ) -> Result<Self, RenderError> {
-        let atlas = GlyphAtlas::embedded(text::DEFAULT_FONT_PX)
+        let atlas = GlyphAtlas::embedded_cuts(&crate::b8::SIZES)
             .map_err(|error| RenderError::Text(error.to_string()))?;
 
         let texture = create_texture(

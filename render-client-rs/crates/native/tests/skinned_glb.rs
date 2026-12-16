@@ -21,7 +21,9 @@ use oncraft_native::model_scene::{
     LoadedNamedModel, SceneSource,
 };
 use oncraft_native::AnimationPlayback;
-use oncraft_wgpu_renderer::{ModelInstanceDraw, ModelInstanceFrame};
+use oncraft_wgpu_renderer::{
+    ModelAlphaMode, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelWrap,
+};
 
 fn model_fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/model-scene")
@@ -29,6 +31,13 @@ fn model_fixture_dir() -> PathBuf {
 
 fn glb_fixture() -> PathBuf {
     model_fixture_dir().join("skinned-hero.glb")
+}
+
+fn write_temp(name: &str, extension: &str, bytes: &[u8]) -> PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("oncraft-{name}-{}.{extension}", std::process::id()));
+    std::fs::write(&path, bytes).expect("temp fixture writes");
+    path
 }
 
 #[test]
@@ -98,9 +107,9 @@ fn raw_skinned_glb_loads_clips_and_animates() {
     assert_eq!(0.0, material.alpha_cutoff);
 
     let playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
-    assert_eq!(Some(0), playback.clip);
+    assert_eq!(Some(0), playback.clip());
     let bind_pose = AnimationPlayback::new(animation, Some("none")).expect("bind pose");
-    assert_eq!(None, bind_pose.clip);
+    assert_eq!(None, bind_pose.clip());
     assert!(AnimationPlayback::new(animation, Some("missing")).is_err());
 
     // Two snapshot instances share one mesh list and pose, with unique ids.
@@ -138,8 +147,13 @@ fn bone_attachment_follows_the_posed_node() {
     assert_eq!("attach:0", attachments[0].model.id);
     assert_eq!(node, attachments[0].node);
 
-    let start = attachment_frame(animation, Some(0), 0.0, false, &attachments).expect("instances");
-    let end = attachment_frame(animation, Some(0), 1.0, false, &attachments).expect("instances");
+    let mut start_playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
+    start_playback.toggle_loop();
+    let start = attachment_frame(animation, &start_playback, &attachments).expect("instances");
+    let mut end_playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
+    end_playback.toggle_loop();
+    end_playback.advance(1.0);
+    let end = attachment_frame(animation, &end_playback, &attachments).expect("instances");
     assert_eq!(1, start.instances.len());
     assert_eq!("attach:0:hand", start.instances[0].id);
     assert!((start.instances[0].model.w_axis.y - 0.0).abs() < 1e-5);
@@ -284,8 +298,8 @@ fn named_model_instances_use_one_mesh_list_per_model() {
     assert!((start.draws[1].bone_palette[1].w_axis.y - 0.0).abs() < 1e-5);
 
     let playback = playbacks.get_mut("hero").expect("playback");
-    playback.time = 1.0;
-    playback.looping = false;
+    playback.toggle_loop();
+    playback.advance(1.0);
     let posed = animated_instances_frame(&models, &playbacks, Some(&instances))
         .expect("animated instance frame");
     assert!((posed.draws[1].bone_palette[1].w_axis.y - 0.5).abs() < 1e-5);
@@ -375,8 +389,9 @@ fn bind_pose_attachment_without_clips_is_supported() {
             loaded: loaded.clone(),
         },
     };
+    let bind_playback = AnimationPlayback::new(animation, Some("none")).expect("bind pose");
     let frame =
-        attachment_frame(animation, None, 0.0, false, &[attachment]).expect("bind-pose attachment");
+        attachment_frame(animation, &bind_playback, &[attachment]).expect("bind-pose attachment");
     assert!((frame.instances[0].model.w_axis.y - 0.0).abs() < 1e-5);
 }
 
@@ -411,6 +426,317 @@ fn demo_material_overrides_recolor_the_skinned_material() {
     assert!((material.metallic - 0.15).abs() < 1e-6);
     assert!((material.roughness - 0.35).abs() < 1e-6);
     assert!((material.emissive[2] - 0.12).abs() < 1e-6);
+
+    let animation = loaded.animation.as_ref().expect("skinned runtime");
+    let frame = animation.frame(Some(0), 0.0, false);
+    let draw = &frame.draws[0];
+    assert!((draw.material.base_color[0] - 0.45).abs() < 1e-6);
+    assert!((draw.material.metallic - 0.15).abs() < 1e-6);
+    assert!((draw.material.roughness - 0.35).abs() < 1e-6);
+    let pbr = draw.pbr.as_ref().expect("skinned draw carries PBR");
+    assert_eq!(ModelAlphaMode::Opaque, pbr.alpha_mode);
+    assert!(pbr.double_sided);
+
+    let blend_override = write_temp(
+        "skinned-blend-override",
+        "json",
+        br#"{
+            "format": "oncraft.model-material-overrides",
+            "version": 1,
+            "materials": [{
+                "name": "skin-mat",
+                "patch": {
+                    "alphaMode": "blend",
+                    "alphaCutoff": 0.2,
+                    "normalScale": 0.25,
+                    "occlusionStrength": 0.75,
+                    "doubleSided": false
+                }
+            }]
+        }"#,
+    );
+    let overrides =
+        oncraft_native::load_material_overrides(&blend_override).expect("blend overrides load");
+    overrides.apply(&mut loaded).expect("blend overrides apply");
+    let frame = loaded
+        .animation
+        .as_ref()
+        .expect("skinned runtime")
+        .frame(Some(0), 0.0, false);
+    let draw = &frame.draws[0];
+    assert!((draw.material.alpha_cutoff - 0.2).abs() < 1e-6);
+    let pbr = draw.pbr.as_ref().expect("skinned draw carries PBR");
+    assert_eq!(ModelAlphaMode::Blend, pbr.alpha_mode);
+    assert!(!pbr.double_sided);
+    assert!((pbr.normal_scale - 0.25).abs() < 1e-6);
+    assert!((pbr.occlusion_strength - 0.75).abs() < 1e-6);
+}
+
+#[test]
+fn textured_skinned_glb_carries_full_pbr_materials() {
+    let mask_path = write_temp("skinned-pbr-mask", "glb", &support::textured_skinned_glb());
+    let loaded = load_model_scene(&mask_path).expect("textured GLB loads");
+    assert_eq!(SceneSource::Glb, loaded.source);
+    assert_eq!(1, loaded.summary.animated_draws);
+    assert_eq!(2, loaded.summary.textures);
+    assert_eq!(2, loaded.scene.textures.len());
+
+    let albedo = &loaded.scene.textures[0];
+    assert_eq!((2, 2), (albedo.width, albedo.height));
+    assert_eq!(16, albedo.rgba.len());
+    assert!(albedo.srgb, "base-colour texture stays sRGB");
+    assert_eq!(ModelWrap::ClampToEdge, albedo.wrap_s);
+    assert_eq!(ModelWrap::MirrorRepeat, albedo.wrap_t);
+    assert_eq!(ModelFilter::Linear, albedo.mag_filter);
+    assert_eq!(ModelFilter::Linear, albedo.min_filter);
+    let orm = &loaded.scene.textures[1];
+    assert_eq!((2, 2), (orm.width, orm.height));
+    assert_eq!(16, orm.rgba.len());
+    assert!(!orm.srgb, "normal/MR/occlusion texture stays linear");
+
+    let material = &loaded.scene.materials[0];
+    assert_eq!([0.8, 0.6, 0.4, 1.0], material.base_color);
+    assert_eq!(Some(0), material.base_color_texture);
+    assert_eq!(Some(1), material.metallic_roughness_texture);
+    assert_eq!(Some(1), material.normal_texture);
+    assert_eq!(Some(1), material.occlusion_texture);
+    assert_eq!(Some(0), material.emissive_texture);
+    assert_eq!(ModelAlphaMode::Mask, material.alpha_mode);
+    assert!((material.alpha_cutoff - 0.3).abs() < 1e-6);
+    assert!(material.double_sided);
+    assert!((material.normal_scale - 0.5).abs() < 1e-6);
+    assert!((material.occlusion_strength - 0.4).abs() < 1e-6);
+    assert_eq!([0.1, 0.2, 0.3], material.emissive);
+
+    let frame = loaded
+        .animation
+        .as_ref()
+        .expect("skinned runtime")
+        .frame(Some(0), 0.0, false);
+    let draw = &frame.draws[0];
+    assert_eq!([0.8, 0.6, 0.4, 1.0], draw.material.base_color);
+    assert!((draw.material.alpha_cutoff - 0.3).abs() < 1e-6);
+    let pbr = draw.pbr.as_ref().expect("skinned draw carries PBR");
+    assert_eq!(ModelAlphaMode::Mask, pbr.alpha_mode);
+    assert!(pbr.double_sided);
+    assert!((pbr.normal_scale - 0.5).abs() < 1e-6);
+    assert!((pbr.occlusion_strength - 0.4).abs() < 1e-6);
+    assert!(pbr.base_color_texture.as_ref().expect("base texture").srgb);
+    assert!(
+        pbr.emissive_texture
+            .as_ref()
+            .expect("emissive texture")
+            .srgb
+    );
+    assert!(!pbr.normal_texture.as_ref().expect("normal texture").srgb);
+    assert!(
+        !pbr.metallic_roughness_texture
+            .as_ref()
+            .expect("metallic-roughness texture")
+            .srgb
+    );
+    assert!(
+        !pbr.occlusion_texture
+            .as_ref()
+            .expect("occlusion texture")
+            .srgb
+    );
+    for texture in [
+        &pbr.base_color_texture,
+        &pbr.metallic_roughness_texture,
+        &pbr.normal_texture,
+        &pbr.occlusion_texture,
+        &pbr.emissive_texture,
+    ] {
+        let texture = texture.as_ref().expect("texture slot populated");
+        assert_eq!((2, 2), (texture.width, texture.height));
+        assert_eq!(16, texture.rgba.len());
+    }
+
+    let blend_path = write_temp("skinned-pbr-blend", "glb", &support::blend_skinned_glb());
+    let blended = load_model_scene(&blend_path).expect("blended GLB loads");
+    assert_eq!(ModelAlphaMode::Blend, blended.scene.materials[0].alpha_mode);
+    let frame = blended
+        .animation
+        .as_ref()
+        .expect("skinned runtime")
+        .frame(Some(0), 0.0, false);
+    assert_eq!(0.0, frame.draws[0].material.alpha_cutoff);
+    let pbr = frame.draws[0]
+        .pbr
+        .as_ref()
+        .expect("skinned draw carries PBR");
+    assert_eq!(ModelAlphaMode::Blend, pbr.alpha_mode);
+}
+
+#[test]
+fn scoped_object_overrides_resync_the_animation_draw() {
+    let path = glb_fixture();
+    let mut models = vec![LoadedNamedModel {
+        id: "hero".to_string(),
+        loaded: load_model_scene(&path).expect("raw GLB loads"),
+    }];
+    let override_path = write_temp(
+        "skinned-scoped-model-overrides",
+        "json",
+        br#"{
+            "format": "oncraft.model-material-overrides",
+            "version": 1,
+            "materials": [
+                { "modelId": "hero", "name": "skin-mat", "patch": { "roughness": 0.25 } }
+            ],
+            "objects": [
+                {
+                    "modelId": "hero",
+                    "name": "hero",
+                    "patch": {
+                        "baseColor": [0.25, 0.5, 0.75, 1.0],
+                        "alphaMode": "blend",
+                        "doubleSided": false
+                    }
+                }
+            ]
+        }"#,
+    );
+    let overrides =
+        oncraft_native::load_material_overrides(&override_path).expect("overrides load");
+    let report = overrides
+        .apply_many(None, &mut models, &mut [])
+        .expect("scoped overrides apply");
+    assert_eq!(1, report.materials);
+    assert_eq!(1, report.objects);
+    assert_eq!(1, report.draw_materials);
+
+    let loaded = &models[0].loaded;
+    assert!((loaded.scene.materials[0].roughness - 0.25).abs() < 1e-6);
+    let cloned = loaded
+        .scene
+        .materials
+        .last()
+        .expect("cloned object material");
+    assert_eq!([0.25, 0.5, 0.75, 1.0], cloned.base_color);
+    assert!(
+        (cloned.roughness - 0.25).abs() < 1e-6,
+        "material patch applied first"
+    );
+
+    let frame = loaded
+        .animation
+        .as_ref()
+        .expect("skinned runtime")
+        .frame(Some(0), 0.0, false);
+    let draw = &frame.draws[0];
+    assert_eq!([0.25, 0.5, 0.75, 1.0], draw.material.base_color);
+    assert!((draw.material.roughness - 0.25).abs() < 1e-6);
+    let pbr = draw.pbr.as_ref().expect("skinned draw carries PBR");
+    assert_eq!(ModelAlphaMode::Blend, pbr.alpha_mode);
+    assert!(!pbr.double_sided);
+}
+
+#[test]
+fn headless_named_model_applies_scoped_material_overrides() {
+    let path = glb_fixture();
+    let snapshot = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/model-instances-snapshot-v1.json");
+    let overrides_path = write_temp(
+        "skinned-named-model-overrides",
+        "json",
+        br#"{
+            "format": "oncraft.model-material-overrides",
+            "version": 1,
+            "materials": [
+                { "modelId": "hero", "name": "skin-mat", "patch": { "roughness": 0.25 } }
+            ],
+            "objects": [
+                { "modelId": "hero", "name": "hero", "patch": { "doubleSided": false } }
+            ]
+        }"#,
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--snapshot")
+        .arg(&snapshot)
+        .arg("--model")
+        .arg(format!("hero={}", path.display()))
+        .arg("--material-overrides")
+        .arg(&overrides_path)
+        .arg("--presentation")
+        .output()
+        .expect("headless binary runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "exit={:?} stderr={stderr} stdout={stdout}",
+        output.status.code()
+    );
+    assert!(
+        stdout.contains("material-overrides: path=")
+            && stdout.contains("materials=1 objects=1 draw_materials=1"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("model-asset: id=hero"), "{stdout}");
+    assert!(stdout.contains("animated_draws=1 clips=1"), "{stdout}");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+
+    let unknown_path = write_temp(
+        "skinned-unknown-model-overrides",
+        "json",
+        br#"{
+            "format": "oncraft.model-material-overrides",
+            "version": 1,
+            "materials": [
+                { "modelId": "ghost", "name": "skin-mat", "patch": { "roughness": 0.25 } }
+            ]
+        }"#,
+    );
+    let unknown = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--snapshot")
+        .arg(&snapshot)
+        .arg("--model")
+        .arg(format!("hero={}", path.display()))
+        .arg("--material-overrides")
+        .arg(&unknown_path)
+        .output()
+        .expect("headless binary runs");
+    assert_eq!(Some(2), unknown.status.code());
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(
+        stderr.contains("modelId 'ghost' does not match any --model or attachment"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("hero"),
+        "available targets missing: {stderr}"
+    );
+
+    let unscoped_path = write_temp(
+        "skinned-unscoped-overrides",
+        "json",
+        br#"{
+            "format": "oncraft.model-material-overrides",
+            "version": 1,
+            "materials": [
+                { "name": "skin-mat", "patch": { "roughness": 0.25 } }
+            ]
+        }"#,
+    );
+    let unscoped = std::process::Command::new(env!("CARGO_BIN_EXE_oncraft-native"))
+        .arg("--snapshot")
+        .arg(&snapshot)
+        .arg("--model")
+        .arg(format!("hero={}", path.display()))
+        .arg("--material-overrides")
+        .arg(&unscoped_path)
+        .output()
+        .expect("headless binary runs");
+    assert_eq!(Some(2), unscoped.status.code());
+    let stderr = String::from_utf8_lossy(&unscoped.stderr);
+    assert!(
+        stderr.contains("override")
+            && stderr.contains("without modelId")
+            && stderr.contains("--model-scene"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -437,16 +763,27 @@ fn multi_clip_fixture_cycles_three_clips_with_rotation() {
     assert_eq!(Some(2), animation.resolve_clip("2"), "index selector");
     assert_eq!(None, animation.resolve_clip("3"), "out-of-range index");
 
+    let settle = |playback: &mut AnimationPlayback| {
+        playback.advance(oncraft_native::CLIP_FADE_SECONDS + 1e-3)
+    };
     let mut playback = AnimationPlayback::new(animation, Some("wave")).expect("clip exists");
-    assert_eq!(Some(0), playback.clip);
-    playback.next_clip(animation);
-    assert_eq!(Some(1), playback.clip);
-    playback.next_clip(animation);
-    assert_eq!(Some(2), playback.clip);
-    playback.next_clip(animation);
-    assert_eq!(Some(0), playback.clip, "cycling wraps");
-    playback.previous_clip(animation);
-    assert_eq!(Some(2), playback.clip);
+    assert_eq!(Some(0), playback.clip());
+    playback.next_clip();
+    assert!(
+        playback.is_fading(),
+        "cycling crossfades into the next clip"
+    );
+    settle(&mut playback);
+    assert_eq!(Some(1), playback.clip());
+    playback.next_clip();
+    settle(&mut playback);
+    assert_eq!(Some(2), playback.clip());
+    playback.next_clip();
+    settle(&mut playback);
+    assert_eq!(Some(0), playback.clip(), "cycling wraps");
+    playback.previous_clip();
+    settle(&mut playback);
+    assert_eq!(Some(2), playback.clip());
 
     // The jump clip lifts the whole rig: the root bone rises at mid-clip.
     let rest = animation

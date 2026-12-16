@@ -12,6 +12,8 @@ struct SsaoUniforms {
     params: vec4<f32>,
     // x width, y height, z 1/width, w 1/height (full frame).
     screen: vec4<f32>,
+    // x is 1.0 for orthographic frames, 0.0 for perspective.
+    flags: vec4<f32>,
     kernel: array<vec4<f32>, 24>,
 };
 
@@ -109,8 +111,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Depth-reconstruction error grows with view distance: a bias tuned for a
     // 20 m cube self-occludes a flat terrain at 1 km. Keep the full-detail bias
     // for close geometry and scale it only beyond a near-field threshold.
+    // Orthographic depth is linear, so reconstruction error does not grow with
+    // distance and only the configured bias applies.
     let view_depth = abs(center.z);
-    let distance_bias = max(view_depth - 50.0, 0.0) * 0.004;
+    var distance_bias = max(view_depth - 50.0, 0.0) * 0.004;
+    if (ssao.flags.x > 0.5) {
+        distance_bias = 0.0;
+    }
     let bias = max(ssao.params.y, distance_bias);
     var occlusion = 0.0;
     for (var i = 0; i < 24; i = i + 1) {

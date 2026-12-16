@@ -430,6 +430,70 @@ struct ParticleUniform {
     camera: [f32; 4],
     /// `x` viewport width, `y` viewport height.
     params: [f32; 4],
+    /// `x` is `1.0` for orthographic frames, `0.0` for perspective.
+    flags: [f32; 4],
+}
+
+/// Sanitized camera terms shared by instance packing and the particle uniform.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ParticleProjection {
+    near: f32,
+    far: f32,
+    project_x: f32,
+    project_y: f32,
+    is_ortho: bool,
+}
+
+fn particle_projection(
+    near: f32,
+    far: f32,
+    fov_y_radians: f32,
+    aspect: f32,
+    ortho_half_height: Option<f32>,
+) -> ParticleProjection {
+    let near = if near.is_finite() {
+        near.max(1e-4)
+    } else {
+        0.01
+    };
+    let far = if far.is_finite() {
+        far.max(near + 1e-3)
+    } else {
+        near + 1.0
+    };
+    let aspect = if aspect.is_finite() {
+        aspect.max(0.01)
+    } else {
+        1.0
+    };
+    let ortho_half_height = ortho_half_height.filter(|value| value.is_finite() && *value > 0.0);
+    let (project_x, project_y, is_ortho) = match ortho_half_height {
+        Some(half_height) => {
+            // Orthographic clip xy = view xy / half-extent; billboards use
+            // the same metres-to-NDC scale as the projection matrix.
+            let project_y = 1.0 / half_height;
+            (project_y / aspect, project_y, true)
+        }
+        None => {
+            let fov = if fov_y_radians.is_finite()
+                && fov_y_radians > 0.01
+                && fov_y_radians < std::f32::consts::PI - 0.01
+            {
+                fov_y_radians
+            } else {
+                std::f32::consts::FRAC_PI_3
+            };
+            let project_y = 1.0 / (fov * 0.5).tan();
+            (project_y / aspect, project_y, false)
+        }
+    };
+    ParticleProjection {
+        near,
+        far,
+        project_x,
+        project_y,
+        is_ortho,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -464,6 +528,7 @@ fn pack_particles(
     frame: &ParticleFrame,
     view_proj: Mat4,
     fallback_texture_id: u64,
+    is_ortho: bool,
 ) -> PackedParticles {
     let mut builds: Vec<BatchBuild> = Vec::new();
     let mut total = 0usize;
@@ -493,9 +558,21 @@ fn pack_particles(
                     1.0,
                 );
             // Behind the eye, at the eye plane or non-finite: not drawable.
-            if !center.w.is_finite() || center.w <= 1e-6 {
-                continue;
-            }
+            // Orthographic clip-w is always 1, so its depth range is the
+            // clip-z interval [0, 1] instead.
+            let depth_key = if is_ortho {
+                if !center.is_finite() || center.w <= 1e-6 || !(0.0..=1.0).contains(&center.z) {
+                    continue;
+                }
+                // Linear clip depth grows with distance, matching the
+                // back-to-front ordering of perspective view distance.
+                center.z
+            } else {
+                if !center.w.is_finite() || center.w <= 1e-6 {
+                    continue;
+                }
+                center.w
+            };
             let instance = ParticleInstance {
                 position_size: [
                     particle.position[0],
@@ -541,7 +618,7 @@ fn pack_particles(
                     builds.last_mut().expect("batch was just pushed")
                 }
             };
-            batch.instances.push((center.w, instance));
+            batch.instances.push((depth_key, instance));
             total += 1;
         }
     }
@@ -775,6 +852,7 @@ impl ParticleRenderer {
         far: f32,
         fov_y_radians: f32,
         aspect: f32,
+        ortho_half_height: Option<f32>,
         size: [u32; 2],
         depth_view: &wgpu::TextureView,
     ) {
@@ -783,40 +861,27 @@ impl ParticleRenderer {
         let Some(frame) = frame else {
             return;
         };
-        let packed = pack_particles(frame, view_proj, self.fallback_texture_id);
+        let projection = particle_projection(near, far, fov_y_radians, aspect, ortho_half_height);
+        let packed = pack_particles(
+            frame,
+            view_proj,
+            self.fallback_texture_id,
+            projection.is_ortho,
+        );
         if packed.instances.is_empty() {
             return;
         }
 
-        let near = if near.is_finite() {
-            near.max(1e-4)
-        } else {
-            0.01
-        };
-        let far = if far.is_finite() {
-            far.max(near + 1e-3)
-        } else {
-            near + 1.0
-        };
-        let aspect = if aspect.is_finite() {
-            aspect.max(0.01)
-        } else {
-            1.0
-        };
-        let fov = if fov_y_radians.is_finite()
-            && fov_y_radians > 0.01
-            && fov_y_radians < std::f32::consts::PI - 0.01
-        {
-            fov_y_radians
-        } else {
-            std::f32::consts::FRAC_PI_3
-        };
-        let project_y = 1.0 / (fov * 0.5).tan();
-        let project_x = project_y / aspect;
         let uniform = ParticleUniform {
             view_proj: view_proj.to_cols_array_2d(),
-            camera: [near, far, project_x, project_y],
+            camera: [
+                projection.near,
+                projection.far,
+                projection.project_x,
+                projection.project_y,
+            ],
             params: [size[0].max(1) as f32, size[1].max(1) as f32, 0.0, 0.0],
+            flags: [if projection.is_ortho { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
 
@@ -1120,13 +1185,116 @@ mod tests {
         projection * view
     }
 
+    fn ortho_relative_view(half_height: f32) -> Mat4 {
+        let aspect = 4.0 / 3.0;
+        let half_width = half_height * aspect;
+        let projection = glam::camera::rh::proj::directx::orthographic(
+            -half_width,
+            half_width,
+            -half_height,
+            half_height,
+            0.5,
+            100.0,
+        );
+        let view = glam::camera::rh::view::look_at_mat4(
+            glam::Vec3::ZERO,
+            glam::Vec3::new(-1.0, 0.0, 0.0),
+            glam::Vec3::Y,
+        );
+        projection * view
+    }
+
     #[test]
     fn instance_layout_is_64_bytes_and_16_aligned() {
         assert_eq!(64, std::mem::size_of::<ParticleInstance>());
         assert_eq!(16, std::mem::align_of::<ParticleInstance>());
         assert_eq!(64, PARTICLE_INSTANCE_BYTES);
-        assert_eq!(96, std::mem::size_of::<ParticleUniform>());
+        assert_eq!(112, std::mem::size_of::<ParticleUniform>());
         assert_eq!(16, std::mem::align_of::<ParticleUniform>());
+        assert_eq!(0, std::mem::offset_of!(ParticleUniform, view_proj));
+        assert_eq!(64, std::mem::offset_of!(ParticleUniform, camera));
+        assert_eq!(80, std::mem::offset_of!(ParticleUniform, params));
+        assert_eq!(96, std::mem::offset_of!(ParticleUniform, flags));
+    }
+
+    #[test]
+    fn ortho_projection_scales_use_half_height_and_perspective_is_unchanged() {
+        let ortho = particle_projection(
+            0.5,
+            100.0,
+            std::f32::consts::FRAC_PI_3,
+            4.0 / 3.0,
+            Some(10.0),
+        );
+        assert!(ortho.is_ortho);
+        assert_eq!(0.5, ortho.near);
+        assert_eq!(100.0, ortho.far);
+        assert!((0.1 - ortho.project_y).abs() < 1e-6);
+        assert!((0.075 - ortho.project_x).abs() < 1e-6);
+
+        let perspective =
+            particle_projection(0.5, 100.0, std::f32::consts::FRAC_PI_3, 4.0 / 3.0, None);
+        assert!(!perspective.is_ortho);
+        let expected_y = 1.0 / (std::f32::consts::FRAC_PI_3 * 0.5).tan();
+        assert!((expected_y - perspective.project_y).abs() < 1e-6);
+        assert!((expected_y / (4.0 / 3.0) - perspective.project_x).abs() < 1e-6);
+
+        // Invalid half-heights fall back to the perspective lens.
+        for bad in [Some(0.0), Some(-4.0), Some(f32::NAN), Some(f32::INFINITY)] {
+            let fallback =
+                particle_projection(0.5, 100.0, std::f32::consts::FRAC_PI_3, 4.0 / 3.0, bad);
+            assert!(!fallback.is_ortho);
+            assert_eq!(perspective, fallback);
+        }
+    }
+
+    #[test]
+    fn ortho_particles_sort_back_to_front_and_clip_depth_range() {
+        let view_proj = ortho_relative_view(10.0);
+        let near = Particle {
+            position: [-5.0, 0.0, 0.0],
+            lifetime: 0.0,
+            ..Particle::default()
+        };
+        let far = Particle {
+            position: [-50.0, 0.0, 0.0],
+            lifetime: 0.0,
+            ..Particle::default()
+        };
+        let frame =
+            ParticleFrame::new().with_emitter(ParticleEmitter::with_particles(4, vec![near, far]));
+        let packed = pack_particles(&frame, view_proj, 1, true);
+        assert_eq!(2, packed.instances.len());
+        assert_eq!(
+            [-50.0, 0.0, 0.0, 1.0],
+            packed.instances[0].position_size,
+            "far particle must be painted first under ortho"
+        );
+        assert_eq!([-5.0, 0.0, 0.0, 1.0], packed.instances[1].position_size);
+
+        // Clip-w is 1 in ortho, so near/far culling uses clip z in [0, 1].
+        let behind = Particle {
+            position: [10.0, 0.0, 0.0],
+            lifetime: 0.0,
+            ..Particle::default()
+        };
+        let beyond_far = Particle {
+            position: [-200.0, 0.0, 0.0],
+            lifetime: 0.0,
+            ..Particle::default()
+        };
+        let before_near = Particle {
+            position: [-0.1, 0.0, 0.0],
+            lifetime: 0.0,
+            ..Particle::default()
+        };
+        let culled = ParticleFrame::new().with_emitter(ParticleEmitter::with_particles(
+            4,
+            vec![behind, beyond_far, before_near],
+        ));
+        let packed = pack_particles(&culled, view_proj, 1, true);
+        assert!(packed.instances.is_empty());
+        assert!(packed.batches.is_empty());
     }
 
     #[test]
@@ -1236,8 +1404,8 @@ mod tests {
         let frame = ParticleFrame::new()
             .with_emitter(ParticleEmitter::with_particles(4, vec![particle, particle]));
 
-        let first = pack_particles(&frame, view_proj, 7);
-        let second = pack_particles(&frame, view_proj, 7);
+        let first = pack_particles(&frame, view_proj, 7, false);
+        let second = pack_particles(&frame, view_proj, 7, false);
         assert_eq!(first.instances, second.instances);
         assert_eq!(first.batches.len(), second.batches.len());
         assert_eq!(2, first.instances.len());
@@ -1265,7 +1433,7 @@ mod tests {
 
         let alpha =
             ParticleFrame::new().with_emitter(ParticleEmitter::with_particles(4, vec![near, far]));
-        let packed = pack_particles(&alpha, view_proj, 1);
+        let packed = pack_particles(&alpha, view_proj, 1, false);
         assert_eq!(
             [-50.0, 0.0, 0.0, 1.0],
             packed.instances[0].position_size,
@@ -1285,7 +1453,7 @@ mod tests {
             4,
             vec![additive_near, additive_far],
         ));
-        let packed = pack_particles(&additive, view_proj, 1);
+        let packed = pack_particles(&additive, view_proj, 1, false);
         assert_eq!(
             [-5.0, 0.0, 0.0, 1.0],
             packed.instances[0].position_size,
@@ -1304,7 +1472,7 @@ mod tests {
         };
         let frame =
             ParticleFrame::new().with_emitter(ParticleEmitter::with_particles(1, vec![behind]));
-        let packed = pack_particles(&frame, view_proj, 1);
+        let packed = pack_particles(&frame, view_proj, 1, false);
         assert!(packed.instances.is_empty());
         assert!(packed.batches.is_empty());
     }
@@ -1329,7 +1497,7 @@ mod tests {
                 ParticleEmitter::with_particles(2, vec![first]).with_texture(texture.clone(), 2, 1),
             )
             .with_emitter(ParticleEmitter::with_particles(2, vec![second]));
-        let packed = pack_particles(&frame, view_proj, 99);
+        let packed = pack_particles(&frame, view_proj, 99, false);
         assert_eq!(2, packed.batches.len());
         assert_eq!(id, packed.batches[0].key.texture_id);
         assert_eq!(2, packed.batches[0].key.columns);
@@ -1353,7 +1521,7 @@ mod tests {
         };
         let frame =
             ParticleFrame::new().with_emitter(ParticleEmitter::with_particles(1, vec![particle]));
-        let packed = pack_particles(&frame, view_proj, 1);
+        let packed = pack_particles(&frame, view_proj, 1, false);
         let instance = packed.instances[0];
         assert!(instance.position_size.iter().all(|value| value.is_finite()));
         assert_eq!(MAX_PARTICLE_SIZE, instance.position_size[3]);

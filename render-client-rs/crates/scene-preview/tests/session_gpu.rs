@@ -2,10 +2,11 @@
 //! requests. Skips cleanly when the host exposes no headless wgpu adapter.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use oncraft_scene_preview::sha256::sha256_hex;
 use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_oncraft-scene-preview");
@@ -210,6 +211,114 @@ fn two_inline_requests_decode_without_writing_files() {
     assert_ne!(first["sha256"], second["sha256"]);
     assert!(!sentinel_a.exists(), "inline mode must not write a PNG");
     assert!(!sentinel_b.exists(), "inline mode must not write a PNG");
+
+    drop(stdin);
+    let status = child.wait().expect("session exits after EOF");
+    assert_eq!(Some(0), status.code(), "EOF must exit cleanly");
+}
+
+fn v2_request(
+    id: &str,
+    scene_revision: u64,
+    revision: u64,
+    include_scene: bool,
+    position: [f64; 3],
+) -> String {
+    let mut request = json!({
+        "version": 2,
+        "id": id,
+        "sceneRevision": scene_revision,
+        "revision": revision,
+        "camera": {
+            "position": position,
+            "target": [0.0, 24.0, 0.0],
+            "fovY": 60.0
+        },
+        "width": 160,
+        "height": 120
+    });
+    if include_scene {
+        request["scene"] = fixture_scene();
+    }
+    serde_json::to_string(&request).expect("v2 request JSON")
+}
+
+fn read_raw_frame(stdout: &mut BufReader<std::process::ChildStdout>) -> (Value, Vec<u8>) {
+    let header = read_response(stdout);
+    assert_eq!(Some(true), header["ok"].as_bool(), "v2 failed: {header}");
+    assert_eq!("rawRgba8", header["format"]);
+    let byte_length = header["byteLength"].as_u64().expect("byteLength") as usize;
+    let mut payload = vec![0u8; byte_length];
+    stdout.read_exact(&mut payload).expect("raw RGBA payload");
+    (header, payload)
+}
+
+#[test]
+fn v2_raw_and_camera_only_requests_reuse_one_process_and_device() {
+    let mut child = Command::new(BIN)
+        .arg("--session")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn session scene preview");
+    let mut stdin = child.stdin.take().expect("session stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("session stdout"));
+
+    let first_request = v2_request("v2-a", 7, 1, true, [180.0, 180.0, 260.0]);
+    let second_request = v2_request("v2-b", 7, 2, false, [260.0, 220.0, 40.0]);
+    writeln!(stdin, "{first_request}").expect("write first v2 request");
+    writeln!(stdin, "{second_request}").expect("write second v2 request");
+    stdin.flush().expect("flush requests");
+
+    let first_header = read_response(&mut stdout);
+    if first_header["ok"].as_bool() != Some(true) {
+        let message = first_header["error"]["message"]
+            .as_str()
+            .unwrap_or_default();
+        if message.contains("adapter") || message.contains("wgpu") {
+            drop(stdin);
+            let status = child.wait().expect("session exits after EOF");
+            eprintln!(
+                "skipping v2 GPU session test: no headless wgpu adapter ({message}); exit {status}"
+            );
+            return;
+        }
+        panic!("unexpected v2 first response: {first_header}");
+    }
+    let first_length = first_header["byteLength"].as_u64().expect("byteLength") as usize;
+    let mut first_payload = vec![0u8; first_length];
+    stdout
+        .read_exact(&mut first_payload)
+        .expect("first raw payload");
+    let (second_header, second_payload) = read_raw_frame(&mut stdout);
+
+    assert_eq!(2, first_header["version"]);
+    assert_eq!("v2-a", first_header["id"]);
+    assert_eq!("rawRgba8", first_header["format"]);
+    assert_eq!(7, first_header["sceneRevision"]);
+    assert_eq!(1, first_header["requestRevision"]);
+    assert_eq!(false, first_header["cameraOnly"]);
+    assert_eq!(160 * 120 * 4, first_payload.len());
+    assert_eq!(
+        sha256_hex(&first_payload),
+        first_header["sha256"].as_str().expect("sha256")
+    );
+
+    assert_eq!("v2-b", second_header["id"]);
+    assert_eq!(7, second_header["sceneRevision"]);
+    assert_eq!(2, second_header["requestRevision"]);
+    assert_eq!(true, second_header["cameraOnly"]);
+    assert_eq!(160 * 120 * 4, second_payload.len());
+    assert_eq!(
+        sha256_hex(&second_payload),
+        second_header["sha256"].as_str().expect("sha256")
+    );
+    let changed = changed_pixels(&first_payload, &second_payload);
+    assert!(
+        changed > 100,
+        "camera-only delta must still change pixels, changed {changed}"
+    );
 
     drop(stdin);
     let status = child.wait().expect("session exits after EOF");

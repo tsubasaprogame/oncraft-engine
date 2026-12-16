@@ -303,12 +303,26 @@ message RenderMarketOffer {
   repeated string sellable_instance_ids = 8;
 }
 
+// Semantic text token; clients map tokens to their own palette and degrade
+// unknown tokens to plain text. Flat string fields on enclosing messages
+// always carry the resolved plain text for older clients.
+message RenderTextSegment {
+  string text = 1;
+  optional string token = 2;
+  bool bold = 3;
+}
+
+message RenderRichText {
+  repeated RenderTextSegment segments = 1;
+}
+
 message RenderChoice {
   string id = 1;
   string text = 2;
   // v1 default is true. Proto3 cannot express a true default, so writers
   // omit the field when enabled and readers use `enabledOrDefault()`.
   optional bool enabled = 3;
+  RenderRichText rich_text = 4;
 }
 
 message RenderDialogue {
@@ -321,6 +335,9 @@ message RenderDialogue {
   optional string image_id = 7;
   repeated RenderChoice choices = 8;
   bool terminal = 9;
+  RenderRichText rich_title = 10;
+  RenderRichText rich_speaker = 11;
+  RenderRichText rich_body = 12;
 }
 
 message RenderItemReward {
@@ -350,6 +367,9 @@ message RenderActivitySummary {
   optional string image_id = 11;
   repeated RenderChoice choices = 12;
   RenderReward reward = 13;
+  RenderRichText rich_title = 14;
+  RenderRichText rich_body = 15;
+  RenderRichText rich_objective = 16;
 }
 
 message RenderInteraction {
