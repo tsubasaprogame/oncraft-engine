@@ -18,6 +18,8 @@
 //! `RenderSnapshot.model_instances` is carried as field 103, so dynamic
 //! imported-model instances also survive binary transport, including their
 //! additive per-instance animation fields and bone attachments.
+//! `RenderSnapshot.particle_emitters` is carried as field 104, so
+//! scene-configured particle emitters also survive binary transport.
 //!
 //! `RenderSnapshot.race_hud` is an additive schema-v1 JSON field that the v2
 //! protobuf message does not contain yet, so binary transport drops it along
@@ -52,6 +54,7 @@ pub const RENDER_V2_CAPABILITIES: &[&str] = &[
     "render-origin",
     "space-unit",
     "model-instances",
+    "particle-emitters",
     "rich-text",
 ];
 

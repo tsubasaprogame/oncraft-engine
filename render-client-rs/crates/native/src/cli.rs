@@ -304,6 +304,9 @@ pub struct Args {
     /// Repeatable `--model <id>=<path>` assets used by snapshot
     /// `modelInstances`. Each model is uploaded once and cached by id.
     pub models: Vec<NamedModelSpec>,
+    /// Directory or OCPK pack with `oncraft.particle-preset` v1 documents used
+    /// by snapshot `particleEmitters`.
+    pub particle_presets: Option<PathBuf>,
     /// Camera preset used when framing `--model-scene`.
     pub model_camera: ModelCameraMode,
     /// Начальный поворот камеры в радианах; нужен для сравнимых кадров.
@@ -398,6 +401,7 @@ impl Default for Args {
             ui_control_port: None,
             ui_control_token: None,
             models: Vec::new(),
+            particle_presets: None,
             model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
             camera_distance: None,
@@ -458,6 +462,8 @@ Window (winit + wgpu):
                            validate it and print mesh/draw counts
   --model <ID>=<FILE>      register a named model (JSON, OCPK or glTF/GLB) for
                            snapshot modelInstances; repeatable, ids must be unique
+  --particle-presets <PATH> directory or OCPK pack with oncraft.particle-preset v1
+                           documents for snapshot particleEmitters (needs --window)
   --model-camera <MODE>    orbit (default) or front framing for --model-scene
   --model-clip <CLIP>      startup clip for --model-scene (name, 0-based index
                            or none); repeatable as <ID>=<CLIP> for --model assets
@@ -661,6 +667,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                 }
                 parsed.models.push(spec);
             }
+            "--particle-presets" => {
+                parsed.particle_presets = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
             "--model-camera" => {
                 let value = take_value(&mut iter, &flag)?;
                 parsed.model_camera =
@@ -843,11 +852,13 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             || !parsed.state_machines.is_empty()
             || !parsed.attachments.is_empty()
             || parsed.model_camera != ModelCameraMode::Orbit
-            || !parsed.models.is_empty())
+            || !parsed.models.is_empty()
+            || parsed.particle_presets.is_some())
     {
         return Err(CliError::Conflict(
             "--bake-scene bakes the scene only; drop playback flags (--model-clip, \
-             --model-state-machine, --attach, --model-camera, --model)"
+             --model-state-machine, --attach, --model-camera, --model, \
+             --particle-presets)"
                 .to_string(),
         ));
     }
@@ -1103,6 +1114,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.no_hud, "--no-hud"),
             (parsed.sky.is_some(), "--sky"),
             (parsed.no_fxaa, "--no-fxaa"),
+            (parsed.particle_presets.is_some(), "--particle-presets"),
             (parsed.input_map.is_some(), "--input-map"),
             (parsed.net_input, "--net-input"),
             (parsed.fps, "--fps"),
@@ -2331,6 +2343,34 @@ mod tests {
                 other => panic!("{items:?}: expected conflict, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn particle_presets_flag_is_window_only_and_conflicts_with_bake_scene() {
+        let args = run_args(&["--window", "--particle-presets", "fixtures/particles"]);
+        assert_eq!(
+            Some(PathBuf::from("fixtures/particles")),
+            args.particle_presets
+        );
+        assert_eq!(None, run_args(&["--window"]).particle_presets);
+        assert!(matches!(
+            parse_args(&["--particle-presets", "fixtures/particles"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&["--particle-presets"]),
+            Err(CliError::MissingValue(_))
+        ));
+        assert!(matches!(
+            parse_args(&[
+                "--bake-scene",
+                "scene.json",
+                "--particle-presets",
+                "fixtures/particles"
+            ]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(USAGE.contains("--particle-presets <PATH>"));
     }
 
     #[test]

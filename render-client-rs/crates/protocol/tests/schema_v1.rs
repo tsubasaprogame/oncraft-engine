@@ -849,6 +849,91 @@ fn rich_text_round_trips_and_stays_additive() {
 }
 
 #[test]
+fn particle_emitters_round_trip_and_stay_additive() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":6,"tick":42,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "particleEmitters":[
+            {"id":"engine","presetId":"thruster","seed":9007199254740991,
+             "ageSeconds":12.5,
+             "position":{"x":16000.5,"y":2.0,"z":-80.25},
+             "rotation":{"x":0.1,"y":0.2,"z":0.3},
+             "attachId":"ship-a","attachBone":"Nozzle","scale":1.5,
+             "tint":{"r":1.0,"g":0.5,"b":0.25,"a":0.75}},
+            {"id":"smoke","presetId":"smoke","seed":-7,"ageSeconds":0.25,
+             "attachId":null,"attachBone":null,"scale":null,"tint":null,
+             "futureField":42},
+            {"id":"minimal","presetId":"sparks"}
+        ]
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("particle-emitter snapshot must decode as SNAPSHOT");
+    };
+    assert_eq!(1, snapshot.schema_version);
+    assert_eq!(3, snapshot.particle_emitters.len());
+    let engine = &snapshot.particle_emitters[0];
+    assert_eq!("engine", engine.id);
+    assert_eq!("thruster", engine.preset_id);
+    assert_eq!(9_007_199_254_740_991, engine.seed);
+    assert_eq!(12.5, engine.age_seconds);
+    assert_eq!(16_000.5, engine.position.x);
+    assert_eq!(2.0, engine.position.y);
+    assert_eq!(-80.25, engine.position.z);
+    assert_eq!(0.1, engine.rotation.x);
+    assert_eq!(0.3, engine.rotation.z);
+    assert_eq!(Some("ship-a"), engine.attach_id.as_deref());
+    assert_eq!(Some("Nozzle"), engine.attach_bone.as_deref());
+    assert_eq!(Some(1.5), engine.scale);
+    let tint = engine.tint.expect("tint");
+    assert_eq!((1.0, 0.5, 0.25, 0.75), (tint.r, tint.g, tint.b, tint.a));
+
+    let smoke = &snapshot.particle_emitters[1];
+    assert_eq!(-7, smoke.seed);
+    assert_eq!(0.25, smoke.age_seconds);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), smoke.position);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), smoke.rotation);
+    assert!(smoke.attach_id.is_none());
+    assert!(smoke.attach_bone.is_none());
+    assert!(smoke.scale.is_none());
+    assert!(smoke.tint.is_none());
+
+    let minimal = &snapshot.particle_emitters[2];
+    assert_eq!("minimal", minimal.id);
+    assert_eq!("sparks", minimal.preset_id);
+    assert_eq!(0, minimal.seed);
+    assert_eq!(0.0, minimal.age_seconds);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), minimal.position);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), minimal.rotation);
+    assert!(minimal.scale.is_none());
+    assert!(minimal.tint.is_none());
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""particleEmitters""#), "{encoded}");
+    assert!(encoded.contains(r#""presetId":"thruster""#), "{encoded}");
+    assert!(encoded.contains(r#""attachBone":"Nozzle""#), "{encoded}");
+    assert!(!encoded.contains("futureField"), "{encoded}");
+    // Optional emitter fields are omitted when absent, not serialized as null.
+    assert!(
+        !encoded.contains(r#""attachId":null"#),
+        "null attachId leaked into {encoded}"
+    );
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded particle-emitter snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // An empty channel is omitted, so old snapshots stay byte-compatible.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.particle_emitters.is_empty());
+    let plain_json = serde_json::to_string(&plain).unwrap();
+    assert!(!plain_json.contains("particleEmitters"), "{plain_json}");
+}
+
+#[test]
 fn malformed_json_is_rejected() {
     let error = decode_server_line("{ not json").unwrap_err();
     assert!(matches!(error, ProtocolError::MalformedJson(_)));

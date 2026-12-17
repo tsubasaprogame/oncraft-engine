@@ -5026,6 +5026,266 @@ impl<'de> serde::Deserialize<'de> for RenderOrigin {
         deserializer.deserialize_struct("oncraft.render.v2.RenderOrigin", FIELDS, GeneratedVisitor)
     }
 }
+impl serde::Serialize for RenderParticleEmitter {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if !self.id.is_empty() {
+            len += 1;
+        }
+        if !self.preset_id.is_empty() {
+            len += 1;
+        }
+        if self.seed != 0 {
+            len += 1;
+        }
+        if self.age_seconds != 0. {
+            len += 1;
+        }
+        if self.position.is_some() {
+            len += 1;
+        }
+        if self.rotation.is_some() {
+            len += 1;
+        }
+        if self.attach_id.is_some() {
+            len += 1;
+        }
+        if self.attach_bone.is_some() {
+            len += 1;
+        }
+        if self.scale.is_some() {
+            len += 1;
+        }
+        if self.tint.is_some() {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderParticleEmitter", len)?;
+        if !self.id.is_empty() {
+            struct_ser.serialize_field("id", &self.id)?;
+        }
+        if !self.preset_id.is_empty() {
+            struct_ser.serialize_field("presetId", &self.preset_id)?;
+        }
+        if self.seed != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("seed", ToString::to_string(&self.seed).as_str())?;
+        }
+        if self.age_seconds != 0. {
+            struct_ser.serialize_field("ageSeconds", &self.age_seconds)?;
+        }
+        if let Some(v) = self.position.as_ref() {
+            struct_ser.serialize_field("position", v)?;
+        }
+        if let Some(v) = self.rotation.as_ref() {
+            struct_ser.serialize_field("rotation", v)?;
+        }
+        if let Some(v) = self.attach_id.as_ref() {
+            struct_ser.serialize_field("attachId", v)?;
+        }
+        if let Some(v) = self.attach_bone.as_ref() {
+            struct_ser.serialize_field("attachBone", v)?;
+        }
+        if let Some(v) = self.scale.as_ref() {
+            struct_ser.serialize_field("scale", v)?;
+        }
+        if let Some(v) = self.tint.as_ref() {
+            struct_ser.serialize_field("tint", v)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for RenderParticleEmitter {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "id",
+            "preset_id",
+            "presetId",
+            "seed",
+            "age_seconds",
+            "ageSeconds",
+            "position",
+            "rotation",
+            "attach_id",
+            "attachId",
+            "attach_bone",
+            "attachBone",
+            "scale",
+            "tint",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            Id,
+            PresetId,
+            Seed,
+            AgeSeconds,
+            Position,
+            Rotation,
+            AttachId,
+            AttachBone,
+            Scale,
+            Tint,
+            __SkipField__,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "id" => Ok(GeneratedField::Id),
+                            "presetId" | "preset_id" => Ok(GeneratedField::PresetId),
+                            "seed" => Ok(GeneratedField::Seed),
+                            "ageSeconds" | "age_seconds" => Ok(GeneratedField::AgeSeconds),
+                            "position" => Ok(GeneratedField::Position),
+                            "rotation" => Ok(GeneratedField::Rotation),
+                            "attachId" | "attach_id" => Ok(GeneratedField::AttachId),
+                            "attachBone" | "attach_bone" => Ok(GeneratedField::AttachBone),
+                            "scale" => Ok(GeneratedField::Scale),
+                            "tint" => Ok(GeneratedField::Tint),
+                            _ => Ok(GeneratedField::__SkipField__),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = RenderParticleEmitter;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct oncraft.render.v2.RenderParticleEmitter")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<RenderParticleEmitter, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut id__ = None;
+                let mut preset_id__ = None;
+                let mut seed__ = None;
+                let mut age_seconds__ = None;
+                let mut position__ = None;
+                let mut rotation__ = None;
+                let mut attach_id__ = None;
+                let mut attach_bone__ = None;
+                let mut scale__ = None;
+                let mut tint__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::Id => {
+                            if id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("id"));
+                            }
+                            id__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::PresetId => {
+                            if preset_id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("presetId"));
+                            }
+                            preset_id__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::Seed => {
+                            if seed__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("seed"));
+                            }
+                            seed__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::AgeSeconds => {
+                            if age_seconds__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("ageSeconds"));
+                            }
+                            age_seconds__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::Position => {
+                            if position__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("position"));
+                            }
+                            position__ = map_.next_value()?;
+                        }
+                        GeneratedField::Rotation => {
+                            if rotation__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("rotation"));
+                            }
+                            rotation__ = map_.next_value()?;
+                        }
+                        GeneratedField::AttachId => {
+                            if attach_id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("attachId"));
+                            }
+                            attach_id__ = map_.next_value()?;
+                        }
+                        GeneratedField::AttachBone => {
+                            if attach_bone__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("attachBone"));
+                            }
+                            attach_bone__ = map_.next_value()?;
+                        }
+                        GeneratedField::Scale => {
+                            if scale__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("scale"));
+                            }
+                            scale__ = 
+                                map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
+                            ;
+                        }
+                        GeneratedField::Tint => {
+                            if tint__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("tint"));
+                            }
+                            tint__ = map_.next_value()?;
+                        }
+                        GeneratedField::__SkipField__ => {
+                            let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RenderParticleEmitter {
+                    id: id__.unwrap_or_default(),
+                    preset_id: preset_id__.unwrap_or_default(),
+                    seed: seed__.unwrap_or_default(),
+                    age_seconds: age_seconds__.unwrap_or_default(),
+                    position: position__,
+                    rotation: rotation__,
+                    attach_id: attach_id__,
+                    attach_bone: attach_bone__,
+                    scale: scale__,
+                    tint: tint__,
+                })
+            }
+        }
+        deserializer.deserialize_struct("oncraft.render.v2.RenderParticleEmitter", FIELDS, GeneratedVisitor)
+    }
+}
 impl serde::Serialize for RenderPlayer {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -6891,6 +7151,9 @@ impl serde::Serialize for RenderSnapshot {
         if !self.model_instances.is_empty() {
             len += 1;
         }
+        if !self.particle_emitters.is_empty() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderSnapshot", len)?;
         if self.schema_version != 0 {
             struct_ser.serialize_field("schemaVersion", &self.schema_version)?;
@@ -6951,6 +7214,9 @@ impl serde::Serialize for RenderSnapshot {
         if !self.model_instances.is_empty() {
             struct_ser.serialize_field("modelInstances", &self.model_instances)?;
         }
+        if !self.particle_emitters.is_empty() {
+            struct_ser.serialize_field("particleEmitters", &self.particle_emitters)?;
+        }
         struct_ser.end()
     }
 }
@@ -6986,6 +7252,8 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
             "skinnedEntities",
             "model_instances",
             "modelInstances",
+            "particle_emitters",
+            "particleEmitters",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -7007,6 +7275,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
             SpaceUnit,
             SkinnedEntities,
             ModelInstances,
+            ParticleEmitters,
             __SkipField__,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
@@ -7046,6 +7315,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                             "spaceUnit" | "space_unit" => Ok(GeneratedField::SpaceUnit),
                             "skinnedEntities" | "skinned_entities" => Ok(GeneratedField::SkinnedEntities),
                             "modelInstances" | "model_instances" => Ok(GeneratedField::ModelInstances),
+                            "particleEmitters" | "particle_emitters" => Ok(GeneratedField::ParticleEmitters),
                             _ => Ok(GeneratedField::__SkipField__),
                         }
                     }
@@ -7082,6 +7352,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                 let mut space_unit__ = None;
                 let mut skinned_entities__ = None;
                 let mut model_instances__ = None;
+                let mut particle_emitters__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::SchemaVersion => {
@@ -7194,6 +7465,12 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                             }
                             model_instances__ = Some(map_.next_value()?);
                         }
+                        GeneratedField::ParticleEmitters => {
+                            if particle_emitters__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("particleEmitters"));
+                            }
+                            particle_emitters__ = Some(map_.next_value()?);
+                        }
                         GeneratedField::__SkipField__ => {
                             let _ = map_.next_value::<serde::de::IgnoredAny>()?;
                         }
@@ -7217,6 +7494,7 @@ impl<'de> serde::Deserialize<'de> for RenderSnapshot {
                     space_unit: space_unit__,
                     skinned_entities: skinned_entities__.unwrap_or_default(),
                     model_instances: model_instances__.unwrap_or_default(),
+                    particle_emitters: particle_emitters__.unwrap_or_default(),
                 })
             }
         }

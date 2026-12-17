@@ -194,6 +194,35 @@ data class RenderBoneAttachment(
     val blendWeight: Double? = null,
 )
 
+/**
+ * Один настроенный сценой детерминированный эмиттер частиц.
+ *
+ * `presetId` ссылается на клиентский пресет `oncraft.particle-preset`
+ * (`--particle-presets`). `position` — мировые метры (`Double`, f64), клиент
+ * вычитает `renderOrigin` до перевода в `f32`; `rotation` — углы Эйлера YXZ
+ * в радианах. `seed` и `ageSeconds` задают безсостояние-детерминированную
+ * эмиссию. При заданном `attachId` эмиттер крепится к узлу/кости сцены
+ * вместо мировых координат; `attachBone` уточняет кость. `scale` умножает
+ * размер и скорость частиц, `tint` — цвет (sRGB). Необязательные поля не
+ * сериализуются при `null`.
+ */
+data class RenderParticleEmitter(
+    val id: String,
+    val presetId: String,
+    val seed: Long = 0,
+    val ageSeconds: Double = 0.0,
+    val position: RenderVector3 = RenderVector3(),
+    val rotation: RenderVector3 = RenderVector3(),
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val attachId: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val attachBone: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val scale: Double? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val tint: RenderColor? = null,
+)
+
 /** Фаза заезда в необязательном гоночном HUD. */
 enum class RenderRacePhase { COUNTDOWN, RACING, FINISHED }
 
@@ -673,6 +702,13 @@ data class RenderSnapshot(
      */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val modelInstances: List<RenderModelInstance> = emptyList(),
+    /**
+     * Эмиттеры частиц. Аддитивное поле schema v1: пустой список не
+     * сериализуется, поэтому старые снапшоты остаются байт-в-байт прежними.
+     * Binary schema v2 передаёт тот же канал полем `particleEmitters` (104).
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val particleEmitters: List<RenderParticleEmitter> = emptyList(),
     /**
      * Необязательный гоночный HUD. Аддитивное поле schema v1: `null` — HUD
      * не выводится (космический режим или старый снапшот). Binary schema v2

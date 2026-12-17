@@ -5,10 +5,13 @@ import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RenderChoice
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
+import org.oncraft.render.api.RenderColor
 import org.oncraft.render.api.RenderJson
 import org.oncraft.render.api.RenderOrigin
+import org.oncraft.render.api.RenderParticleEmitter
 import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderSkinnedMeshKind
+import org.oncraft.render.api.RenderVector3
 import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.render.api.RenderSnapshotDelta
 import org.oncraft.render.api.RenderShipDelta
@@ -375,6 +378,80 @@ class RenderBinaryCodecTest {
         assertNull(decoded.modelInstances[2].clip)
         assertTrue(decoded.modelInstances[2].attachments.isEmpty())
         assertNull(decoded.modelInstances[1].nextClip)
+    }
+
+    @Test
+    fun `particle emitters round trip through binary v2`() {
+        val original = snapshot().copy(
+            particleEmitters = listOf(
+                RenderParticleEmitter(
+                    id = "engine",
+                    presetId = "thruster",
+                    seed = -9_007_199_254_740_991L,
+                    ageSeconds = 12.5,
+                    position = RenderVector3(16_000.5, 2.0, -80.25),
+                    rotation = RenderVector3(0.1, 0.2, 0.3),
+                    attachId = "ship-a",
+                    attachBone = "Nozzle",
+                    scale = 1.5,
+                    tint = RenderColor(1f, 0.5f, 0.25f, 0.75f),
+                ),
+                RenderParticleEmitter(
+                    id = "world",
+                    presetId = "smoke",
+                    seed = 7,
+                    ageSeconds = 0.25,
+                ),
+            ),
+        )
+
+        val decoded = roundTrip(original)
+
+        assertEquals(original.particleEmitters, decoded.particleEmitters)
+        val attached = decoded.particleEmitters[0]
+        assertEquals("thruster", attached.presetId)
+        assertEquals("ship-a", attached.attachId)
+        assertEquals("Nozzle", attached.attachBone)
+        assertEquals(1.5, attached.scale)
+        assertEquals(0.75f, attached.tint?.a)
+        val world = decoded.particleEmitters[1]
+        assertNull(world.attachId)
+        assertNull(world.attachBone)
+        assertNull(world.scale)
+        assertNull(world.tint)
+
+        val canonical = RenderBinaryCodec.canonicalEnvelopeJson(
+            RenderBinaryCodec.snapshotEnvelope(original),
+        )
+        assertTrue(canonical.contains("\"presetId\": \"thruster\""), canonical)
+        assertTrue(canonical.contains("\"attachBone\": \"Nozzle\""), canonical)
+
+        // The committed golden frame predates the particle channel: encoding
+        // the same snapshot again must not gain any bytes.
+        val old = snapshot().copy(
+            renderOrigin = RenderOrigin(1024.0, -512.0, 0.125),
+            spaceUnit = 1000.0,
+        )
+        assertTrue(old.particleEmitters.isEmpty())
+        val oldCanonical = RenderBinaryCodec.canonicalEnvelopeJson(
+            RenderBinaryCodec.snapshotEnvelope(old),
+        )
+        assertTrue(!oldCanonical.contains("particleEmitters"), oldCanonical)
+        val frame = RenderBinaryFrame.encode(
+            RenderBinaryCodec.snapshotEnvelope(old).toByteArray(),
+        )
+        assertEquals(
+            Files.readAllBytes(fixtures.resolve("envelope-v2.bin")).toList(),
+            frame.toList(),
+        )
+        val decodedOld = assertIs<RenderSnapshot>(
+            RenderBinaryCodec.decodeServerMessage(
+                RenderBinaryCodec.decodeEnvelopeFrame(
+                    Files.readAllBytes(fixtures.resolve("envelope-v2.bin")),
+                ),
+            ),
+        )
+        assertTrue(decodedOld.particleEmitters.isEmpty())
     }
 
     @Test

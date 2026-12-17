@@ -23,7 +23,16 @@ const val RENDER_BINARY_SCHEMA_VERSION: Int = 2
 const val RENDER_BINARY_PROTOCOL_VERSION: Int = 2
 
 val RENDER_V2_CAPABILITIES: List<String> =
-    listOf("binary", "snapshot-delta", "ack", "render-origin", "space-unit", "model-instances", "rich-text")
+    listOf(
+        "binary",
+        "snapshot-delta",
+        "ack",
+        "render-origin",
+        "space-unit",
+        "model-instances",
+        "particle-emitters",
+        "rich-text",
+    )
 
 /**
  * Client hello carried in a binary [RenderEnvelope]. This is a small transport
@@ -198,6 +207,7 @@ object RenderBinaryCodec {
         val additiveChannels = setOf(
             "oncraft.render.v2.RenderSnapshot.skinned_entities",
             "oncraft.render.v2.RenderSnapshot.model_instances",
+            "oncraft.render.v2.RenderSnapshot.particle_emitters",
         )
         val fields = LinkedHashSet<Descriptors.FieldDescriptor>()
         fun collect(descriptor: Descriptors.Descriptor) {

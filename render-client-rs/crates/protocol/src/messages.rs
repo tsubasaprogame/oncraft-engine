@@ -298,6 +298,39 @@ pub struct RenderModelInstance {
     pub attachments: Vec<RenderBoneAttachment>,
 }
 
+/// One scene-configured deterministic particle emitter.
+///
+/// `preset_id` names a client-side loaded `oncraft.particle-preset` document
+/// (`--particle-presets`). `position` is world metres (`f64`, subtracted from
+/// the render origin before the `f32` cast), `rotation` is Euler YXZ radians.
+/// `seed` and `age_seconds` drive stateless evaluation. When `attach_id` is
+/// present the emitter transform is resolved relative to a model-instance,
+/// skinned entity or entity bone instead of the world position; `attach_bone`
+/// names an optional bone/node on that attachment target. `scale` multiplies
+/// particle size and speed; `tint` multiplies the output colour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderParticleEmitter {
+    pub id: String,
+    pub preset_id: String,
+    #[serde(default)]
+    pub seed: i64,
+    #[serde(default)]
+    pub age_seconds: f64,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach_bone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<RenderColor>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum RenderCameraMode {
@@ -895,6 +928,12 @@ pub struct RenderSnapshot {
     /// `RenderModelInstance`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_instances: Vec<RenderModelInstance>,
+    /// Scene-configured particle emitters. Additive schema-v1 field: absent
+    /// decodes as an empty list and an empty list serializes without the key.
+    /// Binary schema v2 carries the same channel through
+    /// `RenderParticleEmitter`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub particle_emitters: Vec<RenderParticleEmitter>,
     /// Optional race HUD. Additive schema-v1 field: absent decodes as `None`
     /// and `None` serializes without the key. Binary schema v2 does not know
     /// this channel yet, so a v2 round-trip drops it; JSON Lines keeps it.

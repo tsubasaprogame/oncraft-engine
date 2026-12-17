@@ -30,8 +30,9 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Vec2, Vec3};
 use oncraft_client_core::{
     hover_target_at, menu_items, AudioCommand, AudioScene, BackendCapabilities, CameraFrame,
-    ContextMenuView, FloatingOrigin, HudMotionState, OrbitCamera, PresentationModel, Screen,
-    SnapshotState, SpaceScene, ViewDescription, WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
+    ContextMenuView, FloatingOrigin, HudMotionState, OrbitCamera, ParticleLod,
+    ParticlePresetLibrary, PresentationModel, Screen, SnapshotState, SpaceScene, ViewDescription,
+    WorldPosition, CAMERA_FOV_Y, MAP_TO_WORLD,
 };
 use oncraft_wgpu_renderer::ui_kit::{push_line, push_rect};
 use oncraft_wgpu_renderer::{
@@ -76,9 +77,9 @@ use crate::model_scene::{
 };
 use crate::pick::{closest, project_point, screen_ray, Aabb, Ray};
 use crate::render_loop::{
-    fps_viewmodel_draws, frame_for, model_instance_frame_for, model_instance_world_model,
-    pbr_frame_for, rpg_viewmodel_draws, scene_camera_eye_world, scene_camera_frame_for,
-    skinned_frame_for, snapshot_model_instances_for,
+    fps_viewmodel_draws, frame_for, model_instance_world_model, particle_frame_for, pbr_frame_for,
+    rpg_viewmodel_draws, scene_camera_eye_world, scene_camera_frame_for, skinned_frame_for,
+    snapshot_model_instances_for, ParticleAttachmentContext,
 };
 use crate::scene_edit;
 use crate::state_machine::StateMachine;
@@ -139,6 +140,8 @@ pub struct WindowOptions {
     pub state_machines: BTreeMap<String, StateMachine>,
     /// `--attach` bone attachments for the model scene.
     pub attachments: Vec<LoadedBoneAttachment>,
+    /// Presets loaded from `--particle-presets` for snapshot `particleEmitters`.
+    pub particle_presets: ParticlePresetLibrary,
     /// Optional external UI document rendered by the native overlay. `None`
     /// uses the built-in selection screen.
     pub ui_document: Option<UiDocument>,
@@ -199,6 +202,7 @@ impl Default for WindowOptions {
             scene_state_machine: None,
             state_machines: BTreeMap::new(),
             attachments: Vec::new(),
+            particle_presets: ParticlePresetLibrary::new(),
             ui_document: None,
             ui_screen: None,
             ui_images: Vec::new(),
@@ -248,6 +252,7 @@ pub enum WindowError {
     UiDocument(String),
     Benchmark(String),
     Control(String),
+    ParticlePresets(String),
 }
 
 impl std::fmt::Display for WindowError {
@@ -261,6 +266,7 @@ impl std::fmt::Display for WindowError {
             Self::UiDocument(detail) => write!(f, "ui document failed: {detail}"),
             Self::Benchmark(detail) => write!(f, "benchmark failed: {detail}"),
             Self::Control(detail) => write!(f, "ui-control failed: {detail}"),
+            Self::ParticlePresets(detail) => write!(f, "particle presets failed: {detail}"),
         }
     }
 }
@@ -417,6 +423,20 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             report.draw_materials
         );
     }
+    let particle_presets = match &args.particle_presets {
+        Some(path) => {
+            let presets = crate::particle_presets::load_particle_presets(path)
+                .map_err(|error| WindowError::ParticlePresets(error.to_string()))?;
+            println!(
+                "particle-presets: path={} presets={} ids={}",
+                path.display(),
+                presets.len(),
+                presets.ids().collect::<Vec<_>>().join(",")
+            );
+            presets
+        }
+        None => ParticlePresetLibrary::new(),
+    };
     let ui_document = match &args.ui_document {
         Some(path) => Some(
             UiDocument::load(path).map_err(|error| WindowError::UiDocument(error.to_string()))?,
@@ -576,6 +596,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         scene_state_machine,
         state_machines,
         attachments,
+        particle_presets,
         ui_document,
         ui_screen: args.ui_screen.clone(),
         ui_images,
@@ -3967,6 +3988,23 @@ impl WindowApp {
             merge_model_instance_frames(snapshot_static_instances, attachment_instances),
             &self.options.models,
         );
+        let particle_frame = state.as_ref().and_then(|state| {
+            let context = ParticleAttachmentContext {
+                models: &self.options.models,
+                model_playbacks: &self.model_playbacks,
+                model_scene: self.options.model_scene.as_ref(),
+                model_scene_playback: self.model_playback.as_ref(),
+                attachments: &self.options.attachments,
+            };
+            particle_frame_for(
+                &state.snapshot,
+                &self.options.particle_presets,
+                state.snapshot.tick,
+                &view,
+                &context,
+                ParticleLod::default(),
+            )
+        });
         let counts = FrameCounts {
             submitted: frame.input_count() as u64,
             visible: (frame.visible.len() + frame.bodies.len()) as u64,
@@ -3984,7 +4022,11 @@ impl WindowApp {
             }
             _ => false,
         };
-        let frame_options = self.options.frame_options;
+        let frame_options = if particle_frame.is_some() {
+            self.options.frame_options.with_particles()
+        } else {
+            self.options.frame_options
+        };
 
         let render_result = {
             let Some(renderer) = self.renderer.as_mut() else {
@@ -4017,38 +4059,42 @@ impl WindowApp {
                 let mut paint = |target: OverlayTarget<'_>| {
                     overlay.paint(target);
                 };
-                renderer.render_with_presentation_and_pbr_and_skinned_and_overlay_options(
+                renderer.render_with_presentation_and_pbr_and_skinned_and_overlay_particles_options(
                     &frame,
                     &view,
                     render_presentation,
                     pbr.as_ref(),
                     skinned.as_ref(),
+                    particle_frame.as_ref(),
                     frame_options,
                     Some(&mut paint),
                 )
             } else if skinned.is_some() {
-                renderer.render_with_presentation_and_pbr_and_skinned_options(
+                renderer.render_with_presentation_and_pbr_and_skinned_particles_options(
                     &frame,
                     &view,
                     render_presentation,
                     pbr.as_ref(),
                     skinned.as_ref(),
+                    particle_frame.as_ref(),
                     frame_options,
                 )
             } else {
                 match pbr.as_ref() {
                     // An empty entity channel keeps the original call and image.
-                    Some(pbr) => renderer.render_with_presentation_and_pbr_options(
+                    Some(pbr) => renderer.render_with_presentation_and_pbr_particles_options(
                         &frame,
                         &view,
                         render_presentation,
                         Some(pbr),
+                        particle_frame.as_ref(),
                         frame_options,
                     ),
-                    None => renderer.render_with_presentation_options(
+                    None => renderer.render_with_presentation_particles_options(
                         &frame,
                         &view,
                         render_presentation,
+                        particle_frame.as_ref(),
                         frame_options,
                     ),
                 }
@@ -4888,6 +4934,7 @@ mod tests {
         assert!(!options.hidden);
         assert!(options.exit_after.is_none());
         assert!(options.input_map.is_none());
+        assert!(options.particle_presets.is_empty());
     }
 
     #[test]

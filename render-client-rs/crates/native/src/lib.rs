@@ -24,6 +24,7 @@ pub mod input_router;
 pub mod material_overrides;
 pub mod model_animation;
 pub mod model_scene;
+pub mod particle_presets;
 pub mod pick;
 pub mod render_loop;
 pub mod scene_edit;
@@ -63,10 +64,12 @@ pub use model_scene::{
     LoadedNamedModel, ModelSceneBounds, ModelSceneLoadError, ModelSceneSummary, NamedModelSpec,
     SceneLoadOptions, SceneSource, MAX_MODEL_ID_LEN, SCENE_ENTRY_ID,
 };
+pub use particle_presets::{load_particle_presets, ParticlePresetLoadError};
 pub use pick::{closest, ray_aabb, screen_ray, Aabb, Ray};
 pub use render_loop::{
     camera_following_player, frame_for, model_instance_frame_for, model_instance_world_model,
-    pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities, visual_ships,
+    particle_frame_for, pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities,
+    visual_ships, ParticleAttachmentContext,
 };
 pub use state_machine::{AnimationState, ParameterSet, StateMachine, StateMachineDocument};
 pub use ui::{

@@ -324,6 +324,75 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `particle emitters are an additive snapshot payload`() {
+        val emitters = listOf(
+            RenderParticleEmitter(
+                id = "engine",
+                presetId = "thruster",
+                seed = 9_007_199_254_740_991L,
+                ageSeconds = 12.5,
+                position = RenderVector3(16_000.5, 2.0, -80.25),
+                rotation = RenderVector3(0.1, 0.2, 0.3),
+                attachId = "ship-a",
+                attachBone = "Nozzle",
+                scale = 1.5,
+                tint = RenderColor(1f, 0.5f, 0.25f, 0.75f),
+            ),
+            RenderParticleEmitter(
+                id = "world",
+                presetId = "smoke",
+                seed = -7,
+                ageSeconds = 0.25,
+            ),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 6,
+            tick = 42,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            particleEmitters = emitters,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"particleEmitters\""))
+        assertTrue(encoded.contains("\"presetId\":\"thruster\""))
+        assertTrue(encoded.contains("\"attachBone\":\"Nozzle\""))
+        assertFalse(encoded.contains("\"attachId\":null"), encoded)
+        assertFalse(encoded.contains("\"scale\":null"), encoded)
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(emitters, restored.particleEmitters)
+
+        // Minimal emitters rely on defaults; unknown fields are ignored.
+        val minimal = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],""" +
+                """"particleEmitters":[{"id":"m","presetId":"sparks","futureField":42}]}""",
+        )
+        assertIs<RenderSnapshot>(minimal)
+        val emitter = minimal.particleEmitters.single()
+        assertEquals(0L, emitter.seed)
+        assertEquals(0.0, emitter.ageSeconds)
+        assertEquals(RenderVector3(), emitter.position)
+        assertEquals(RenderVector3(), emitter.rotation)
+        assertEquals(null, emitter.attachId)
+        assertEquals(null, emitter.attachBone)
+        assertEquals(null, emitter.scale)
+        assertEquals(null, emitter.tint)
+
+        // Old snapshots decode with an empty channel and omit it on encode.
+        val legacy = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[]}""",
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertTrue(legacy.particleEmitters.isEmpty())
+        assertFalse(RenderJson.encode(legacy).contains("particleEmitters"))
+    }
+
+    @Test
     fun `protocol errors decode and invalid message directions are rejected`() {
         // Arrange
         val error = RenderProtocolError(code = "INVALID_MESSAGE", message = "Rejected")

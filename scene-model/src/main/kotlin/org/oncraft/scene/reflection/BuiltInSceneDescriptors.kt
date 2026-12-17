@@ -19,6 +19,7 @@ object BuiltInSceneDescriptors {
     const val VEGETATION = "vegetation"
     const val LIGHTING = "lighting"
     const val SKY = "sky"
+    const val PARTICLE_EMITTER = "particle_emitter"
 
     val all: List<SceneComponentDescriptor> = listOf(
         transform(),
@@ -27,6 +28,7 @@ object BuiltInSceneDescriptors {
         vegetation(),
         lighting(),
         sky(),
+        particleEmitter(),
     )
 
     private fun transform() = SceneComponentDescriptor(
@@ -183,7 +185,41 @@ object BuiltInSceneDescriptors {
         ),
     )
 
+    private fun particleEmitter() = SceneComponentDescriptor(
+        id = PARTICLE_EMITTER,
+        displayName = "Particle Emitter",
+        editorGroup = "Environment",
+        description = "Deterministic particle emitter driven by an oncraft.particle-preset document.",
+        properties = listOf(
+            string("presetId", "", group = "Emitter", description = "Particle preset id loaded by the client."),
+            int("seed", 0, min = 0.0, max = 2_147_483_647.0, group = "Emitter"),
+            float("ageSeconds", 0.0, min = 0.0, max = 1_000_000.0, step = 0.01, unit = " s", group = "Emitter"),
+            vector("position", SceneVector3Defaults.ZERO, group = "Transform", description = "World emitter position in metres."),
+            vector("rotation", SceneVector3Defaults.ZERO, group = "Transform", description = "Euler YXZ rotation in radians."),
+            string("attachId", "", group = "Transform", description = "Optional scene node or entity to attach to."),
+            string("attachBone", "", group = "Transform", description = "Optional bone on the attachment target."),
+            float("scale", 1.0, min = 0.0, max = 1_000.0, step = 0.01, group = "Transform"),
+            vector(
+                "tint", vector(1.0, 1.0, 1.0), min = 0.0, group = "Appearance",
+                description = "sRGB colour multiplier (alpha defaults to opaque).",
+            ),
+        ),
+    )
+
     // === helpers ===
+
+    private fun string(
+        name: String,
+        default: String,
+        group: String = "General",
+        description: String = "",
+    ) = ScenePropertyDescriptor(
+        name = name,
+        type = SceneValueType.STRING,
+        defaultValue = ScenePropertyValue.string(default),
+        group = group,
+        description = description,
+    )
 
     private fun float(
         name: String,

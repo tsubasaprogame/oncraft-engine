@@ -92,11 +92,52 @@ sky → scene → clouds → ships → [terrain] → shadow → pbr → [particl
 данные частиц, ни их экранную позицию. При `custom_frame` FOV берётся из
 рамки, иначе — `CAMERA_FOV_Y`; near/far — из кадра.
 
-## 5. Проверка
+## 5. Data-driven эмиттеры (`particleEmitters`)
+
+- Аддитивное поле `RenderSnapshot.particleEmitters` (JSON v1 и binary v2):
+  `RenderParticleEmitter { id, presetId, seed, ageSeconds, position, rotation,
+  attachId?, attachBone?, scale?, tint? }`.
+- Пресеты — JSON-документы `oncraft.particle-preset` v1 (`capacity`,
+  `lifetime`, `rate`, `speed`, `direction`, `spread`, `sizeCurve`, `colorStart`,
+  `colorEnd`, `blend`, `softness`, `spin`, `atlas`). В `oncraft-client-core`
+  (`ParticlePreset::parse`, `ParticlePresetLibrary`) нет IO; native читает их
+  через `--particle-presets <PATH>` (каталог `*.json` в стабильном порядке
+  или OCPK с `.json`-записями), отклоняя дубликаты id, и собирает
+  `ParticleFrame` функцией `render_loop::particle_frame_for(...)`.
+- Оценка stateless и детерминирована от `(seed, ageSeconds, tick)`:
+  SplitMix64-поток, кольцевой буфер слотов/циклов, без wall clock и
+  накопленного состояния. `ParticleLod::{High, Medium, Low}` и общий
+  `ParticleBudget` (жёсткий максимум 4096 частиц/кадр) уменьшают capacity, не
+  меняя поток для оставшихся частиц.
+- `attachId` + `attachBone` привязывают эмиттер к записи snapshot:
+  `modelInstances` (с именем кости скиннинга), `entities` и
+  `skinnedEntities` (без кости), узлу/кости `--model-scene` (`"model-scene"`,
+  `"scene"` или имя узла) либо `--attach` (`attach:N`). Локальные `position` и
+  `rotation` эмиттера применяются после трансформа цели; неразрешимый эмиттер
+  пропускается.
+- При `custom_frame` из позиций частиц дополнительно вычитается `frame.eye`,
+  чтобы совпасть с camera-relative `view_proj`.
+- В native `--particle-presets` требует `--window` и несовместим с
+  `--bake-scene`; при загрузке печатается
+  `particle-presets: path=... presets=... ids=...`. Узел `particles`
+  включается только при непустом результате; без эмиттеров/пресетов кадр
+  остаётся байт-в-байт прежним.
+
+## 6. Проверка
 
 - `cargo test -p oncraft-wgpu-renderer --lib`: unit-тесты модели данных,
   soft-disc, атласа, zero-capacity/dead-фильтра, детерминированной упаковки,
   сортировки alpha, camera-relative и санитизации.
+- `cargo test -p oncraft-client-core --lib particles`: парсер пресетов,
+  SplitMix64, детерминизм от `(seed, lifetime, tick)`, LOD/budget и
+  camera-relative координаты.
+- `cargo test -p oncraft-native --lib particle`: загрузка пресетов из каталога
+  и OCPK (включая ошибки и дубликаты) и `particle_frame_for` (origin/eye,
+  `attachId`/`attachBone` для entity/model instance/model scene/attachment,
+  LOD и пропуск неизвестных пресетов).
+- `cargo test -p oncraft-protocol -p oncraft-wgpu-renderer`: round-trip
+  `particleEmitters` в JSON v1 и binary v2, а также `particles`-узел
+  рендерера.
 - `cargo test -p oncraft-wgpu-renderer --test shader_validation`:
   `particles.wgsl` парсится и валидируется naga.
 - `particles_gpu_probe` (Vulkan, `--ignored`, serial):
@@ -112,10 +153,12 @@ sky → scene → clouds → ships → [terrain] → shadow → pbr → [particl
   - `gpu_pass_ms["particles"]` присутствует (пример: 0.008 ms);
   - отклонённый zero-size resize не ломает следующий кадр.
 
-## 6. Ограничения и следующий шаг
+## 7. Ограничения и следующий шаг
 
-- Нет CPU/GPU симуляции, гравитации, спавна, curve/over-life, ribbon/trail,
-  decals и collision response: это ответственность вызывающего.
+- Рендерер не симулирует частицы постоянно и не хранит состояние между
+  кадрами: stateless-спавн по пресетам живёт в `client-core`, а рендерер
+  только рисует переданный кадр. Нет гравитации, коллизий, ribbon/trail,
+  decals и collision response.
 - Нет GPU culling/indirect draw и отдельного compute-эмиттера; все инстансы
   упаковываются на CPU каждый кадр.
 - Один depth-fade sample на фрагмент; нет per-particle distorsion, lit

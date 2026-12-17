@@ -25,6 +25,7 @@ private static final long serialVersionUID = 0L;
     type_ = 0;
     skinnedEntities_ = java.util.Collections.emptyList();
     modelInstances_ = java.util.Collections.emptyList();
+    particleEmitters_ = java.util.Collections.emptyList();
   }
 
   @java.lang.Override
@@ -597,6 +598,72 @@ private static final long serialVersionUID = 0L;
     return modelInstances_.get(index);
   }
 
+  public static final int PARTICLE_EMITTERS_FIELD_NUMBER = 104;
+  @SuppressWarnings("serial")
+  private java.util.List<org.oncraft.render.schema.v2.RenderParticleEmitter> particleEmitters_;
+  /**
+   * <pre>
+   * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+   */
+  @java.lang.Override
+  public java.util.List<org.oncraft.render.schema.v2.RenderParticleEmitter> getParticleEmittersList() {
+    return particleEmitters_;
+  }
+  /**
+   * <pre>
+   * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+   */
+  @java.lang.Override
+  public java.util.List<? extends org.oncraft.render.schema.v2.RenderParticleEmitterOrBuilder> 
+      getParticleEmittersOrBuilderList() {
+    return particleEmitters_;
+  }
+  /**
+   * <pre>
+   * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+   */
+  @java.lang.Override
+  public int getParticleEmittersCount() {
+    return particleEmitters_.size();
+  }
+  /**
+   * <pre>
+   * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderParticleEmitter getParticleEmitters(int index) {
+    return particleEmitters_.get(index);
+  }
+  /**
+   * <pre>
+   * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+   * absent channel re-encodes exactly like older v2 payloads.
+   * </pre>
+   *
+   * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderParticleEmitterOrBuilder getParticleEmittersOrBuilder(
+      int index) {
+    return particleEmitters_.get(index);
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -661,6 +728,9 @@ private static final long serialVersionUID = 0L;
     }
     for (int i = 0; i < modelInstances_.size(); i++) {
       output.writeMessage(103, modelInstances_.get(i));
+    }
+    for (int i = 0; i < particleEmitters_.size(); i++) {
+      output.writeMessage(104, particleEmitters_.get(i));
     }
     getUnknownFields().writeTo(output);
   }
@@ -738,6 +808,10 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(103, modelInstances_.get(i));
     }
+    for (int i = 0; i < particleEmitters_.size(); i++) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(104, particleEmitters_.get(i));
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -807,6 +881,8 @@ private static final long serialVersionUID = 0L;
         .equals(other.getSkinnedEntitiesList())) return false;
     if (!getModelInstancesList()
         .equals(other.getModelInstancesList())) return false;
+    if (!getParticleEmittersList()
+        .equals(other.getParticleEmittersList())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -878,6 +954,10 @@ private static final long serialVersionUID = 0L;
     if (getModelInstancesCount() > 0) {
       hash = (37 * hash) + MODEL_INSTANCES_FIELD_NUMBER;
       hash = (53 * hash) + getModelInstancesList().hashCode();
+    }
+    if (getParticleEmittersCount() > 0) {
+      hash = (37 * hash) + PARTICLE_EMITTERS_FIELD_NUMBER;
+      hash = (53 * hash) + getParticleEmittersList().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -1019,6 +1099,7 @@ private static final long serialVersionUID = 0L;
         getRenderOriginFieldBuilder();
         getSkinnedEntitiesFieldBuilder();
         getModelInstancesFieldBuilder();
+        getParticleEmittersFieldBuilder();
       }
     }
     @java.lang.Override
@@ -1092,6 +1173,13 @@ private static final long serialVersionUID = 0L;
         modelInstancesBuilder_.clear();
       }
       bitField0_ = (bitField0_ & ~0x00010000);
+      if (particleEmittersBuilder_ == null) {
+        particleEmitters_ = java.util.Collections.emptyList();
+      } else {
+        particleEmitters_ = null;
+        particleEmittersBuilder_.clear();
+      }
+      bitField0_ = (bitField0_ & ~0x00020000);
       return this;
     }
 
@@ -1169,6 +1257,15 @@ private static final long serialVersionUID = 0L;
         result.modelInstances_ = modelInstances_;
       } else {
         result.modelInstances_ = modelInstancesBuilder_.build();
+      }
+      if (particleEmittersBuilder_ == null) {
+        if (((bitField0_ & 0x00020000) != 0)) {
+          particleEmitters_ = java.util.Collections.unmodifiableList(particleEmitters_);
+          bitField0_ = (bitField0_ & ~0x00020000);
+        }
+        result.particleEmitters_ = particleEmitters_;
+      } else {
+        result.particleEmitters_ = particleEmittersBuilder_.build();
       }
     }
 
@@ -1443,6 +1540,32 @@ private static final long serialVersionUID = 0L;
           }
         }
       }
+      if (particleEmittersBuilder_ == null) {
+        if (!other.particleEmitters_.isEmpty()) {
+          if (particleEmitters_.isEmpty()) {
+            particleEmitters_ = other.particleEmitters_;
+            bitField0_ = (bitField0_ & ~0x00020000);
+          } else {
+            ensureParticleEmittersIsMutable();
+            particleEmitters_.addAll(other.particleEmitters_);
+          }
+          onChanged();
+        }
+      } else {
+        if (!other.particleEmitters_.isEmpty()) {
+          if (particleEmittersBuilder_.isEmpty()) {
+            particleEmittersBuilder_.dispose();
+            particleEmittersBuilder_ = null;
+            particleEmitters_ = other.particleEmitters_;
+            bitField0_ = (bitField0_ & ~0x00020000);
+            particleEmittersBuilder_ = 
+              com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
+                 getParticleEmittersFieldBuilder() : null;
+          } else {
+            particleEmittersBuilder_.addAllMessages(other.particleEmitters_);
+          }
+        }
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1604,6 +1727,19 @@ private static final long serialVersionUID = 0L;
               }
               break;
             } // case 826
+            case 834: {
+              org.oncraft.render.schema.v2.RenderParticleEmitter m =
+                  input.readMessage(
+                      org.oncraft.render.schema.v2.RenderParticleEmitter.parser(),
+                      extensionRegistry);
+              if (particleEmittersBuilder_ == null) {
+                ensureParticleEmittersIsMutable();
+                particleEmitters_.add(m);
+              } else {
+                particleEmittersBuilder_.addMessage(m);
+              }
+              break;
+            } // case 834
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -4000,6 +4136,336 @@ private static final long serialVersionUID = 0L;
         modelInstances_ = null;
       }
       return modelInstancesBuilder_;
+    }
+
+    private java.util.List<org.oncraft.render.schema.v2.RenderParticleEmitter> particleEmitters_ =
+      java.util.Collections.emptyList();
+    private void ensureParticleEmittersIsMutable() {
+      if (!((bitField0_ & 0x00020000) != 0)) {
+        particleEmitters_ = new java.util.ArrayList<org.oncraft.render.schema.v2.RenderParticleEmitter>(particleEmitters_);
+        bitField0_ |= 0x00020000;
+       }
+    }
+
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderParticleEmitter, org.oncraft.render.schema.v2.RenderParticleEmitter.Builder, org.oncraft.render.schema.v2.RenderParticleEmitterOrBuilder> particleEmittersBuilder_;
+
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public java.util.List<org.oncraft.render.schema.v2.RenderParticleEmitter> getParticleEmittersList() {
+      if (particleEmittersBuilder_ == null) {
+        return java.util.Collections.unmodifiableList(particleEmitters_);
+      } else {
+        return particleEmittersBuilder_.getMessageList();
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public int getParticleEmittersCount() {
+      if (particleEmittersBuilder_ == null) {
+        return particleEmitters_.size();
+      } else {
+        return particleEmittersBuilder_.getCount();
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderParticleEmitter getParticleEmitters(int index) {
+      if (particleEmittersBuilder_ == null) {
+        return particleEmitters_.get(index);
+      } else {
+        return particleEmittersBuilder_.getMessage(index);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder setParticleEmitters(
+        int index, org.oncraft.render.schema.v2.RenderParticleEmitter value) {
+      if (particleEmittersBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureParticleEmittersIsMutable();
+        particleEmitters_.set(index, value);
+        onChanged();
+      } else {
+        particleEmittersBuilder_.setMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder setParticleEmitters(
+        int index, org.oncraft.render.schema.v2.RenderParticleEmitter.Builder builderForValue) {
+      if (particleEmittersBuilder_ == null) {
+        ensureParticleEmittersIsMutable();
+        particleEmitters_.set(index, builderForValue.build());
+        onChanged();
+      } else {
+        particleEmittersBuilder_.setMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder addParticleEmitters(org.oncraft.render.schema.v2.RenderParticleEmitter value) {
+      if (particleEmittersBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureParticleEmittersIsMutable();
+        particleEmitters_.add(value);
+        onChanged();
+      } else {
+        particleEmittersBuilder_.addMessage(value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder addParticleEmitters(
+        int index, org.oncraft.render.schema.v2.RenderParticleEmitter value) {
+      if (particleEmittersBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureParticleEmittersIsMutable();
+        particleEmitters_.add(index, value);
+        onChanged();
+      } else {
+        particleEmittersBuilder_.addMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder addParticleEmitters(
+        org.oncraft.render.schema.v2.RenderParticleEmitter.Builder builderForValue) {
+      if (particleEmittersBuilder_ == null) {
+        ensureParticleEmittersIsMutable();
+        particleEmitters_.add(builderForValue.build());
+        onChanged();
+      } else {
+        particleEmittersBuilder_.addMessage(builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder addParticleEmitters(
+        int index, org.oncraft.render.schema.v2.RenderParticleEmitter.Builder builderForValue) {
+      if (particleEmittersBuilder_ == null) {
+        ensureParticleEmittersIsMutable();
+        particleEmitters_.add(index, builderForValue.build());
+        onChanged();
+      } else {
+        particleEmittersBuilder_.addMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder addAllParticleEmitters(
+        java.lang.Iterable<? extends org.oncraft.render.schema.v2.RenderParticleEmitter> values) {
+      if (particleEmittersBuilder_ == null) {
+        ensureParticleEmittersIsMutable();
+        com.google.protobuf.AbstractMessageLite.Builder.addAll(
+            values, particleEmitters_);
+        onChanged();
+      } else {
+        particleEmittersBuilder_.addAllMessages(values);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder clearParticleEmitters() {
+      if (particleEmittersBuilder_ == null) {
+        particleEmitters_ = java.util.Collections.emptyList();
+        bitField0_ = (bitField0_ & ~0x00020000);
+        onChanged();
+      } else {
+        particleEmittersBuilder_.clear();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public Builder removeParticleEmitters(int index) {
+      if (particleEmittersBuilder_ == null) {
+        ensureParticleEmittersIsMutable();
+        particleEmitters_.remove(index);
+        onChanged();
+      } else {
+        particleEmittersBuilder_.remove(index);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderParticleEmitter.Builder getParticleEmittersBuilder(
+        int index) {
+      return getParticleEmittersFieldBuilder().getBuilder(index);
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderParticleEmitterOrBuilder getParticleEmittersOrBuilder(
+        int index) {
+      if (particleEmittersBuilder_ == null) {
+        return particleEmitters_.get(index);  } else {
+        return particleEmittersBuilder_.getMessageOrBuilder(index);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public java.util.List<? extends org.oncraft.render.schema.v2.RenderParticleEmitterOrBuilder> 
+         getParticleEmittersOrBuilderList() {
+      if (particleEmittersBuilder_ != null) {
+        return particleEmittersBuilder_.getMessageOrBuilderList();
+      } else {
+        return java.util.Collections.unmodifiableList(particleEmitters_);
+      }
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderParticleEmitter.Builder addParticleEmittersBuilder() {
+      return getParticleEmittersFieldBuilder().addBuilder(
+          org.oncraft.render.schema.v2.RenderParticleEmitter.getDefaultInstance());
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderParticleEmitter.Builder addParticleEmittersBuilder(
+        int index) {
+      return getParticleEmittersFieldBuilder().addBuilder(
+          index, org.oncraft.render.schema.v2.RenderParticleEmitter.getDefaultInstance());
+    }
+    /**
+     * <pre>
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * </pre>
+     *
+     * <code>repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;</code>
+     */
+    public java.util.List<org.oncraft.render.schema.v2.RenderParticleEmitter.Builder> 
+         getParticleEmittersBuilderList() {
+      return getParticleEmittersFieldBuilder().getBuilderList();
+    }
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderParticleEmitter, org.oncraft.render.schema.v2.RenderParticleEmitter.Builder, org.oncraft.render.schema.v2.RenderParticleEmitterOrBuilder> 
+        getParticleEmittersFieldBuilder() {
+      if (particleEmittersBuilder_ == null) {
+        particleEmittersBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
+            org.oncraft.render.schema.v2.RenderParticleEmitter, org.oncraft.render.schema.v2.RenderParticleEmitter.Builder, org.oncraft.render.schema.v2.RenderParticleEmitterOrBuilder>(
+                particleEmitters_,
+                ((bitField0_ & 0x00020000) != 0),
+                getParentForChildren(),
+                isClean());
+        particleEmitters_ = null;
+      }
+      return particleEmittersBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

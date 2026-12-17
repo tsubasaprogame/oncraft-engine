@@ -11,22 +11,33 @@
 //! — свойство клиента, а не графического API. Так же оно окажется в одном
 //! месте, когда появятся свободная камера и зум.
 
+use std::collections::BTreeMap;
+
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use oncraft_client_core::{
-    chase_camera_frame, orbit_camera_frame, prepare_entities, prepare_frame, BodyKind, CameraFrame,
-    CameraView, ChaseCameraSpec, EntityMesh, FrameInput, PreparedEntity, PreparedFrame,
-    ProjectionKind, RenderOrigin, SnapshotState, ViewDescription, VisualBody, VisualEntity,
-    VisualShip, WorldPosition, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR, DEFAULT_ORTHO_HALF_HEIGHT,
+    chase_camera_frame, evaluate_particle_emitters, orbit_camera_frame, prepare_entities,
+    prepare_frame, BodyKind, CameraFrame, CameraView, ChaseCameraSpec, EntityMesh,
+    EvaluatedParticle, EvaluatedParticleFrame, FrameInput, ParticleBlend as EvaluatedParticleBlend,
+    ParticleLod, ParticlePresetLibrary, PreparedEntity, PreparedFrame, ProjectionKind,
+    RenderOrigin, SnapshotState, ViewDescription, VisualBody, VisualEntity, VisualShip,
+    WorldPosition, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR, DEFAULT_ORTHO_HALF_HEIGHT,
 };
 use oncraft_protocol::{
     RenderBodyKind, RenderCamera, RenderCameraMode, RenderCameraProjection, RenderEntity,
-    RenderMeshKind, RenderModelInstance, RenderSkinnedEntity, RenderSkinnedMeshKind,
+    RenderMeshKind, RenderModelInstance, RenderParticleEmitter, RenderSkinnedEntity,
+    RenderSkinnedMeshKind, RenderSnapshot, RenderVector3,
 };
 use oncraft_wgpu_renderer::{
     bar_mesh, capsule_mesh, srgb_to_linear_channel, DirectionalLight, Material, ModelInstanceDraw,
-    ModelInstanceFrame, PbrDraw, PbrFrame, PbrMesh, SkinnedDraw, SkinnedFrame, SkinnedMesh,
+    ModelInstanceFrame, Particle as RendererParticle, ParticleBlend as RendererParticleBlend,
+    ParticleEmitter as RendererParticleEmitter, ParticleFrame as RendererParticleFrame,
+    ParticleTexture, PbrDraw, PbrFrame, PbrMesh, SkinnedDraw, SkinnedFrame, SkinnedMesh,
     SkinnedMeshHandle, BAR_MESH_JOINTS, CAPSULE_MESH_JOINTS, MAX_SKIN_JOINTS,
+    PARTICLE_SOFT_DISC_SIZE,
 };
+
+use crate::model_animation::AnimationPlayback;
+use crate::model_scene::{LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel};
 
 /// Визуальные корабли из авторитетного состояния.
 pub fn visual_ships(state: &SnapshotState) -> Vec<VisualShip> {
@@ -898,6 +909,403 @@ pub fn snapshot_model_instances_for(
     Some(SnapshotModelInstanceFrame { instances })
 }
 
+/// Native scene resources used to resolve `attachId`/`attachBone` emitters.
+#[derive(Clone, Copy)]
+pub struct ParticleAttachmentContext<'a> {
+    pub models: &'a [LoadedNamedModel],
+    pub model_playbacks: &'a BTreeMap<String, AnimationPlayback>,
+    pub model_scene: Option<&'a LoadedModelScene>,
+    pub model_scene_playback: Option<&'a AnimationPlayback>,
+    pub attachments: &'a [LoadedBoneAttachment],
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AttachmentTransform {
+    /// Transform from emitter-local coordinates into the target's surrounding
+    /// space (a bone matrix inside a model, or identity for root targets).
+    local: Mat4,
+    /// Base target translation in `f64` world metres.
+    translation: [f64; 3],
+    /// Base rotation/scale applied after `local`.
+    rotation: Quat,
+    scale: Vec3,
+    /// Combined target orientation used to rotate local emitter rotation.
+    orientation: Quat,
+}
+
+impl AttachmentTransform {
+    fn from_trs(
+        position: &RenderVector3,
+        rotation_euler: &RenderVector3,
+        scale: &RenderVector3,
+    ) -> Option<Self> {
+        if !vector_is_finite(position)
+            || !vector_is_finite(rotation_euler)
+            || !vector_is_finite(scale)
+        {
+            return None;
+        }
+        let rotation = Quat::from_euler(
+            EulerRot::YXZ,
+            rotation_euler.y as f32,
+            rotation_euler.x as f32,
+            rotation_euler.z as f32,
+        );
+        let scale = Vec3::new(scale.x as f32, scale.y as f32, scale.z as f32);
+        if !quat_is_finite(rotation) || !scale.is_finite() {
+            return None;
+        }
+        Some(Self {
+            local: Mat4::IDENTITY,
+            translation: [position.x, position.y, position.z],
+            rotation,
+            scale,
+            orientation: rotation,
+        })
+    }
+
+    fn from_model_instance(
+        instance: &RenderModelInstance,
+        bone: Option<&str>,
+        context: &ParticleAttachmentContext<'_>,
+    ) -> Option<Self> {
+        let base = Self::from_trs(&instance.position, &instance.rotation, &instance.scale)?;
+        let Some(bone) = bone else {
+            return Some(base);
+        };
+        let model = context
+            .models
+            .iter()
+            .find(|model| model.id == instance.model_id)?;
+        let animation = model.loaded.animation.as_ref()?;
+        let node = animation.node_index(bone)?;
+        let playback = context.model_playbacks.get(&model.id)?;
+        let worlds = playback.world_matrices(animation);
+        let bone_world = *worlds.get(node)?;
+        if !mat4_is_finite(bone_world) {
+            return None;
+        }
+        let (bone_scale, bone_rotation, _) = bone_world.to_scale_rotation_translation();
+        if !bone_scale.is_finite() || !quat_is_finite(bone_rotation) {
+            return None;
+        }
+        let orientation = (base.rotation * bone_rotation).normalize();
+        if !quat_is_finite(orientation) {
+            return None;
+        }
+        Some(Self {
+            local: bone_world,
+            orientation,
+            ..base
+        })
+    }
+
+    fn from_scene_matrix(matrix: Mat4) -> Option<Self> {
+        if !mat4_is_finite(matrix) {
+            return None;
+        }
+        let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
+        if !scale.is_finite() || !quat_is_finite(rotation) || !translation.is_finite() {
+            return None;
+        }
+        Some(Self {
+            local: Mat4::from_scale_rotation_translation(scale, rotation, Vec3::ZERO),
+            translation: [
+                f64::from(translation.x),
+                f64::from(translation.y),
+                f64::from(translation.z),
+            ],
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+            orientation: rotation,
+        })
+    }
+
+    fn world_position(&self, local_point: &RenderVector3) -> Option<WorldPosition> {
+        if !vector_is_finite(local_point) {
+            return None;
+        }
+        let local = Vec3::new(
+            local_point.x as f32,
+            local_point.y as f32,
+            local_point.z as f32,
+        );
+        if !local.is_finite() {
+            return None;
+        }
+        let transformed = self.local.transform_point3(local);
+        let offset = self.rotation * (transformed * self.scale);
+        if !transformed.is_finite() || !offset.is_finite() {
+            return None;
+        }
+        WorldPosition::new(
+            self.translation[0] + f64::from(offset.x),
+            self.translation[1] + f64::from(offset.y),
+            self.translation[2] + f64::from(offset.z),
+        )
+        .ok()
+    }
+}
+
+fn vector_is_finite(vector: &RenderVector3) -> bool {
+    vector.x.is_finite() && vector.y.is_finite() && vector.z.is_finite()
+}
+
+fn quat_is_finite(rotation: Quat) -> bool {
+    rotation.is_finite() && rotation.length_squared() > 1.0e-12
+}
+
+fn mat4_is_finite(matrix: Mat4) -> bool {
+    matrix.to_cols_array().iter().all(|value| value.is_finite())
+}
+
+fn resolve_scene_node(
+    attach_id: &str,
+    bone: Option<&str>,
+    context: &ParticleAttachmentContext<'_>,
+) -> Option<usize> {
+    let scene = context.model_scene?;
+    context.model_scene_playback?;
+    let animation = scene.animation.as_ref()?;
+    match bone {
+        None => animation.node_index(attach_id),
+        Some(bone) if attach_id == "model-scene" || attach_id == "scene" || attach_id == bone => {
+            animation.node_index(bone)
+        }
+        Some(_) => None,
+    }
+}
+
+fn resolve_attachment_transform(
+    attach_id: &str,
+    bone: Option<&str>,
+    snapshot: &RenderSnapshot,
+    context: &ParticleAttachmentContext<'_>,
+) -> Option<AttachmentTransform> {
+    if let Some(instance) = snapshot
+        .model_instances
+        .iter()
+        .find(|instance| instance.id == attach_id)
+    {
+        return AttachmentTransform::from_model_instance(instance, bone, context);
+    }
+    if let Some(entity) = snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.id == attach_id)
+    {
+        if bone.is_some() {
+            return None;
+        }
+        return AttachmentTransform::from_trs(&entity.position, &entity.rotation, &entity.scale);
+    }
+    if let Some(entity) = snapshot
+        .skinned_entities
+        .iter()
+        .find(|entity| entity.id == attach_id)
+    {
+        if bone.is_some() {
+            return None;
+        }
+        return AttachmentTransform::from_trs(&entity.position, &entity.rotation, &entity.scale);
+    }
+    if let Some(node) = resolve_scene_node(attach_id, bone, context) {
+        let scene = context.model_scene?;
+        let playback = context.model_scene_playback?;
+        let animation = scene.animation.as_ref()?;
+        let worlds = playback.world_matrices(animation);
+        if let Some(world) = worlds.get(node) {
+            if let Some(transform) = AttachmentTransform::from_scene_matrix(*world) {
+                return Some(transform);
+            }
+        }
+    }
+    if let Some(attachment) = context
+        .attachments
+        .iter()
+        .find(|attachment| attachment.model.id == attach_id || attachment.bone == attach_id)
+    {
+        if let Some(bone) = bone {
+            if bone != attachment.bone {
+                return None;
+            }
+        }
+        let scene = context.model_scene?;
+        let playback = context.model_scene_playback?;
+        let animation = scene.animation.as_ref()?;
+        let worlds = playback.world_matrices(animation);
+        if let Some(world) = worlds.get(attachment.node) {
+            return AttachmentTransform::from_scene_matrix(*world);
+        }
+        return None;
+    }
+    if let Some(model) = context.models.iter().find(|model| model.id == attach_id) {
+        let animation = model.loaded.animation.as_ref()?;
+        if let Some(bone) = bone {
+            let node = animation.node_index(bone)?;
+            let worlds = match context.model_playbacks.get(&model.id) {
+                Some(playback) => playback.world_matrices(animation),
+                None => animation.world_matrices(None, 0.0, false),
+            };
+            return AttachmentTransform::from_scene_matrix(*worlds.get(node)?);
+        }
+        return Some(AttachmentTransform {
+            local: Mat4::IDENTITY,
+            translation: [0.0, 0.0, 0.0],
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+            orientation: Quat::IDENTITY,
+        });
+    }
+    None
+}
+
+/// Resolve one emitter's world transform; attached emitters use
+/// `attach_id`/`attach_bone` and treat `position`/`rotation` as local offsets.
+fn resolve_particle_emitter(
+    emitter: &RenderParticleEmitter,
+    snapshot: &RenderSnapshot,
+    context: &ParticleAttachmentContext<'_>,
+) -> Option<RenderParticleEmitter> {
+    let Some(attach_id) = emitter.attach_id.as_deref().filter(|id| !id.is_empty()) else {
+        return Some(emitter.clone());
+    };
+    if !vector_is_finite(&emitter.rotation) {
+        return None;
+    }
+    let bone = emitter
+        .attach_bone
+        .as_deref()
+        .filter(|bone| !bone.is_empty());
+    let target = resolve_attachment_transform(attach_id, bone, snapshot, context)?;
+    let position = target.world_position(&emitter.position)?;
+    let local_rotation = Quat::from_euler(
+        EulerRot::YXZ,
+        emitter.rotation.y as f32,
+        emitter.rotation.x as f32,
+        emitter.rotation.z as f32,
+    );
+    if !quat_is_finite(local_rotation) {
+        return None;
+    }
+    let combined = (target.orientation * local_rotation).normalize();
+    if !quat_is_finite(combined) {
+        return None;
+    }
+    let (y, x, z) = combined.to_euler(EulerRot::YXZ);
+    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+        return None;
+    }
+    let mut resolved = emitter.clone();
+    resolved.position = RenderVector3 {
+        x: position.x,
+        y: position.y,
+        z: position.z,
+    };
+    resolved.rotation = RenderVector3 {
+        x: f64::from(x),
+        y: f64::from(y),
+        z: f64::from(z),
+    };
+    Some(resolved)
+}
+
+/// Build the renderer particle frame for snapshot `particleEmitters`.
+///
+/// Returns `None` when there are no emitters, no loaded presets, no drawable
+/// particles or all attached emitters fail to resolve. Evaluation is stateless
+/// and deterministic from `(seed, age_seconds, tick)`. Positions are
+/// origin-relative metres; custom camera frames subtract `frame.eye` to match
+/// the renderer's camera-relative `view_proj`.
+pub fn particle_frame_for(
+    snapshot: &RenderSnapshot,
+    presets: &ParticlePresetLibrary,
+    tick: i64,
+    view: &ViewDescription,
+    context: &ParticleAttachmentContext<'_>,
+    lod: ParticleLod,
+) -> Option<RendererParticleFrame> {
+    if snapshot.particle_emitters.is_empty() || presets.is_empty() {
+        return None;
+    }
+    let resolved: Vec<RenderParticleEmitter> = snapshot
+        .particle_emitters
+        .iter()
+        .filter_map(|emitter| resolve_particle_emitter(emitter, snapshot, context))
+        .collect();
+    if resolved.is_empty() {
+        return None;
+    }
+    let evaluated = evaluate_particle_emitters(presets, &resolved, tick, view.render_origin, lod);
+    if evaluated.is_empty() {
+        return None;
+    }
+    Some(renderer_particle_frame(
+        &evaluated,
+        view.custom_frame.as_ref(),
+    ))
+}
+
+fn renderer_particle_frame(
+    evaluated: &EvaluatedParticleFrame,
+    custom_frame: Option<&CameraFrame>,
+) -> RendererParticleFrame {
+    let eye = custom_frame.map(|frame| frame.eye);
+    let mut frame = RendererParticleFrame::new();
+    let mut atlas_texture: Option<ParticleTexture> = None;
+    for emitter in &evaluated.emitters {
+        let particles: Vec<RendererParticle> = emitter
+            .particles
+            .iter()
+            .map(|particle| renderer_particle(particle, eye))
+            .collect();
+        if particles.is_empty() {
+            continue;
+        }
+        let mut renderer_emitter =
+            RendererParticleEmitter::with_particles(emitter.capacity, particles);
+        if emitter.atlas_columns.saturating_mul(emitter.atlas_rows) > 1 {
+            let texture = atlas_texture
+                .get_or_insert_with(|| ParticleTexture::soft_disc(PARTICLE_SOFT_DISC_SIZE))
+                .clone();
+            renderer_emitter = renderer_emitter.with_texture(
+                texture,
+                emitter.atlas_columns.max(1),
+                emitter.atlas_rows.max(1),
+            );
+        }
+        frame.push_emitter(renderer_emitter);
+    }
+    frame
+}
+
+fn renderer_particle(particle: &EvaluatedParticle, eye: Option<Vec3>) -> RendererParticle {
+    let position = match eye {
+        Some(eye) => [
+            particle.position[0] - eye.x,
+            particle.position[1] - eye.y,
+            particle.position[2] - eye.z,
+        ],
+        None => particle.position,
+    };
+    RendererParticle {
+        position,
+        velocity: particle.velocity,
+        age: particle.age,
+        lifetime: particle.lifetime,
+        size: particle.size,
+        rotation: particle.rotation,
+        color: particle.color,
+        alpha: particle.alpha,
+        blend: match particle.blend {
+            EvaluatedParticleBlend::Alpha => RendererParticleBlend::Alpha,
+            EvaluatedParticleBlend::Additive => RendererParticleBlend::Additive,
+        },
+        softness: particle.softness,
+        texture_index: particle.texture_index,
+    }
+}
+
 /// Камера, сфокусированная на корабле игрока.
 ///
 /// Если игрока в снапшоте нет, камера остаётся в начале координат: пустой
@@ -1154,6 +1562,7 @@ mod tests {
             }),
             skinned_entities: Vec::new(),
             model_instances: Vec::new(),
+            particle_emitters: Vec::new(),
             race_hud: None,
             rpg_hud: None,
         };
@@ -1791,5 +2200,648 @@ mod tests {
         // Out-of-range and non-finite inputs clamp instead of producing NaNs.
         assert_eq!(rest, rpg_viewmodel_draws(&frame, f32::NAN, -1.0));
         assert_eq!(swung, rpg_viewmodel_draws(&frame, 2.0, 3.0));
+    }
+
+    fn particle_test_library() -> ParticlePresetLibrary {
+        let mut library = ParticlePresetLibrary::new();
+        library
+            .insert_json(
+                r#"{
+                    "schema": "oncraft.particle-preset",
+                    "version": 1,
+                    "id": "thruster",
+                    "capacity": 32,
+                    "lifetime": { "min": 4.0, "max": 5.0 },
+                    "rate": 20.0,
+                    "speed": { "min": 1.0, "max": 2.0 },
+                    "sizeCurve": [
+                        { "t": 0.0, "value": 0.25 },
+                        { "t": 1.0, "value": 0.0 }
+                    ],
+                    "colorStart": [1.0, 0.8, 0.4, 1.0],
+                    "colorEnd": [0.5, 0.1, 0.05, 0.0],
+                    "atlas": { "columns": 2, "rows": 2 }
+                }"#,
+            )
+            .expect("thruster preset");
+        library
+            .insert_json(
+                r#"{
+                    "schema": "oncraft.particle-preset",
+                    "version": 1,
+                    "id": "smoke",
+                    "capacity": 8,
+                    "lifetime": { "min": 1.5, "max": 2.5 },
+                    "rate": 4.0,
+                    "speed": { "min": 0.5, "max": 0.5 },
+                    "sizeCurve": [
+                        { "t": 0.0, "value": 0.5 },
+                        { "t": 1.0, "value": 0.0 }
+                    ],
+                    "colorStart": [0.5, 0.5, 0.5, 1.0],
+                    "colorEnd": [0.5, 0.5, 0.5, 0.0]
+                }"#,
+            )
+            .expect("smoke preset");
+        library
+    }
+
+    fn test_emitter(
+        id: &str,
+        preset_id: &str,
+        seed: i64,
+        age_seconds: f64,
+    ) -> RenderParticleEmitter {
+        RenderParticleEmitter {
+            id: id.to_string(),
+            preset_id: preset_id.to_string(),
+            seed,
+            age_seconds,
+            position: RenderVector3 {
+                x: 10.0,
+                y: 2.0,
+                z: -3.0,
+            },
+            rotation: RenderVector3::default(),
+            attach_id: None,
+            attach_bone: None,
+            scale: None,
+            tint: None,
+        }
+    }
+
+    fn empty_particle_context<'a>(
+        models: &'a [LoadedNamedModel],
+        playbacks: &'a BTreeMap<String, AnimationPlayback>,
+        attachments: &'a [LoadedBoneAttachment],
+    ) -> ParticleAttachmentContext<'a> {
+        ParticleAttachmentContext {
+            models,
+            model_playbacks: playbacks,
+            model_scene: None,
+            model_scene_playback: None,
+            attachments,
+        }
+    }
+
+    fn flat_view(width: f32, height: f32) -> ViewDescription {
+        let camera = CameraView {
+            view_width: width,
+            view_height: height,
+            ..CameraView::default()
+        };
+        ViewDescription::new(camera, width as u32, height as u32)
+    }
+
+    #[test]
+    fn particle_frame_requires_emitters_presets_and_known_presets() {
+        let mut state = entity_snapshot(RenderCameraMode::Orbit);
+        let view = flat_view(800.0, 600.0);
+        let models = Vec::new();
+        let playbacks = BTreeMap::new();
+        let attachments = Vec::new();
+        let context = empty_particle_context(&models, &playbacks, &attachments);
+        let presets = particle_test_library();
+
+        assert!(particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &context,
+            ParticleLod::High
+        )
+        .is_none());
+
+        state.snapshot.particle_emitters = vec![test_emitter("p", "thruster", 1, 1.0)];
+        assert!(particle_frame_for(
+            &state.snapshot,
+            &ParticlePresetLibrary::new(),
+            7,
+            &view,
+            &context,
+            ParticleLod::High
+        )
+        .is_none());
+
+        state.snapshot.particle_emitters = vec![test_emitter("p", "unknown", 1, 1.0)];
+        assert!(particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &context,
+            ParticleLod::High
+        )
+        .is_none());
+
+        state.snapshot.particle_emitters = vec![test_emitter("p", "thruster", 1, -1.0)];
+        assert!(particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &context,
+            ParticleLod::High
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn particle_frame_is_deterministic_seeded_and_lod_limited() {
+        let mut state = entity_snapshot(RenderCameraMode::Orbit);
+        state.snapshot.tick = 120;
+        state.snapshot.particle_emitters = vec![test_emitter("p", "thruster", 42, 1.0)];
+        let view = flat_view(800.0, 600.0);
+        let models = Vec::new();
+        let playbacks = BTreeMap::new();
+        let attachments = Vec::new();
+        let context = empty_particle_context(&models, &playbacks, &attachments);
+        let presets = particle_test_library();
+
+        let first = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            120,
+            &view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("particle frame");
+        let second = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            120,
+            &view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("particle frame");
+        assert_eq!(first, second);
+
+        assert_eq!(1, first.emitters.len());
+        let emitter = &first.emitters[0];
+        assert_eq!(32, emitter.capacity);
+        assert!(emitter.particles.len() > 8);
+        assert!(emitter.particles.len() <= 32);
+        assert!(emitter.texture.is_some());
+        assert_eq!(2, emitter.texture_columns);
+        assert_eq!(2, emitter.texture_rows);
+        assert!(emitter
+            .particles
+            .iter()
+            .all(|particle| particle.texture_index < 4));
+
+        let mut reseeded = state.snapshot.clone();
+        reseeded.particle_emitters[0].seed = 43;
+        let other_seed =
+            particle_frame_for(&reseeded, &presets, 120, &view, &context, ParticleLod::High)
+                .expect("particle frame");
+        assert_ne!(first, other_seed);
+
+        let later_tick = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            121,
+            &view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("particle frame");
+        assert_ne!(first, later_tick);
+
+        let low = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            120,
+            &view,
+            &context,
+            ParticleLod::Low,
+        )
+        .expect("low lod frame");
+        assert_eq!(8, low.emitters[0].capacity);
+        assert!(low.emitters[0].particles.len() <= 8);
+        assert!(low.emitters[0].particles.len() < first.emitters[0].particles.len());
+    }
+
+    #[test]
+    fn particle_frame_uses_render_origin_and_subtracts_custom_camera_eye() {
+        let mut state = entity_snapshot(RenderCameraMode::Orbit);
+        let mut emitter = test_emitter("p", "smoke", 9, 0.75);
+        emitter.position = RenderVector3 {
+            x: 20.0,
+            y: 3.0,
+            z: -4.0,
+        };
+        state.snapshot.particle_emitters = vec![emitter];
+        let models = Vec::new();
+        let playbacks = BTreeMap::new();
+        let attachments = Vec::new();
+        let context = empty_particle_context(&models, &playbacks, &attachments);
+        let presets = particle_test_library();
+
+        let base_view = flat_view(800.0, 600.0);
+        let base = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            30,
+            &base_view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("base frame");
+        assert!(!base.emitters[0].particles.is_empty());
+
+        let origin = RenderOrigin::new(5.0, 1.0, -2.0).expect("origin");
+        let origin_view = flat_view(800.0, 600.0).with_render_origin(origin);
+        let shifted = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            30,
+            &origin_view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("shifted frame");
+        assert_eq!(
+            base.emitters[0].particles.len(),
+            shifted.emitters[0].particles.len()
+        );
+        for (before, after) in base.emitters[0]
+            .particles
+            .iter()
+            .zip(&shifted.emitters[0].particles)
+        {
+            assert!((after.position[0] - (before.position[0] - 5.0)).abs() < 1e-4);
+            assert!((after.position[1] - (before.position[1] - 1.0)).abs() < 1e-4);
+            assert!((after.position[2] - (before.position[2] + 2.0)).abs() < 1e-4);
+        }
+
+        let eye = Vec3::new(2.0, 3.0, 4.0);
+        let camera_frame = CameraFrame::from_look_at(
+            eye,
+            eye + Vec3::new(0.0, 0.0, 10.0),
+            CAMERA_FOV_Y,
+            CAMERA_NEAR,
+            CAMERA_FAR,
+            800.0,
+            600.0,
+        )
+        .expect("camera");
+        let custom_view = flat_view(800.0, 600.0).with_camera_frame(camera_frame);
+        let custom = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            30,
+            &custom_view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("custom frame");
+        for (before, after) in base.emitters[0]
+            .particles
+            .iter()
+            .zip(&custom.emitters[0].particles)
+        {
+            assert!((after.position[0] - (before.position[0] - eye.x)).abs() < 1e-4);
+            assert!((after.position[1] - (before.position[1] - eye.y)).abs() < 1e-4);
+            assert!((after.position[2] - (before.position[2] - eye.z)).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn particle_emitter_attaches_to_entity_with_local_transform() {
+        let mut state = entity_snapshot(RenderCameraMode::Orbit);
+        let entity = state
+            .snapshot
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == "b-car")
+            .expect("car entity");
+        entity.position = RenderVector3 {
+            x: 25.0,
+            y: 0.5,
+            z: 100.0,
+        };
+        entity.rotation = RenderVector3 {
+            x: 0.0,
+            y: std::f64::consts::FRAC_PI_2,
+            z: 0.0,
+        };
+        entity.scale = RenderVector3 {
+            x: 2.0,
+            y: 2.0,
+            z: 2.0,
+        };
+
+        let local = RenderVector3 {
+            x: 1.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        let mut attached = test_emitter("p", "thruster", 3, 0.0);
+        attached.position = local;
+        attached.attach_id = Some("b-car".to_string());
+        state.snapshot.particle_emitters = vec![attached];
+
+        let world = Vec3::new(25.0, 0.5, 100.0)
+            + Quat::from_euler(EulerRot::YXZ, std::f32::consts::FRAC_PI_2, 0.0, 0.0)
+                * (Vec3::new(local.x as f32, local.y as f32, local.z as f32) * 2.0);
+        let models = Vec::new();
+        let playbacks = BTreeMap::new();
+        let attachments = Vec::new();
+        let context = empty_particle_context(&models, &playbacks, &attachments);
+        let presets = particle_test_library();
+        let view = flat_view(800.0, 600.0);
+
+        let attached_frame = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("attached frame");
+        assert_eq!(1, attached_frame.emitters[0].particles.len());
+        let actual = attached_frame.emitters[0].particles[0].position;
+        assert!(
+            (actual[0] - world.x).abs() < 1e-4,
+            "{actual:?} != {world:?}"
+        );
+        assert!(
+            (actual[1] - world.y).abs() < 1e-4,
+            "{actual:?} != {world:?}"
+        );
+        assert!(
+            (actual[2] - world.z).abs() < 1e-4,
+            "{actual:?} != {world:?}"
+        );
+
+        // Unknown ids and bones on plain entities fail; unresolved emitters
+        // are dropped without failing resolvable siblings.
+        let mut unknown = test_emitter("missing", "thruster", 3, 0.0);
+        unknown.attach_id = Some("does-not-exist".to_string());
+        let mut bone_on_entity = test_emitter("bone", "thruster", 3, 0.0);
+        bone_on_entity.attach_id = Some("b-car".to_string());
+        bone_on_entity.attach_bone = Some("hand".to_string());
+        state.snapshot.particle_emitters = vec![bone_on_entity, unknown];
+        assert!(particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &context,
+            ParticleLod::High
+        )
+        .is_none());
+
+        let mut valid = test_emitter("valid", "thruster", 3, 0.0);
+        valid.attach_id = Some("b-car".to_string());
+        let mut unresolved = test_emitter("missing", "thruster", 3, 0.0);
+        unresolved.attach_id = Some("does-not-exist".to_string());
+        state.snapshot.particle_emitters = vec![valid, unresolved];
+        let mixed = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("one resolvable emitter");
+        assert_eq!(1, mixed.emitters.len());
+        assert_eq!(1, mixed.emitters[0].particles.len());
+    }
+
+    #[test]
+    fn particle_emitter_follows_animated_scene_bone_and_attachment() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/model-scene/skinned-hero.glb");
+        let scene = crate::model_scene::load_model_scene(&path).expect("skinned fixture");
+        let animation = scene.animation.as_ref().expect("animation");
+        let node = animation.node_index("hand").expect("hand bone");
+        let attachments = crate::model_scene::load_bone_attachments(
+            &[crate::model_scene::BoneAttachmentSpec {
+                bone: "hand".to_string(),
+                path: path.clone(),
+            }],
+            Some(animation),
+        )
+        .expect("attachment");
+        let mut playback = AnimationPlayback::new(animation, Some("wave")).expect("wave clip");
+        playback.toggle_loop();
+        let models: Vec<LoadedNamedModel> = Vec::new();
+        let playbacks: BTreeMap<String, AnimationPlayback> = BTreeMap::new();
+        let presets = particle_test_library();
+        let view = flat_view(800.0, 600.0);
+        let mut state = entity_snapshot(RenderCameraMode::Orbit);
+        let mut emitter = test_emitter("p", "thruster", 11, 0.0);
+        emitter.position = RenderVector3::default();
+        emitter.attach_id = Some("model-scene".to_string());
+        emitter.attach_bone = Some("hand".to_string());
+        state.snapshot.particle_emitters = vec![emitter];
+
+        let actual = {
+            let context = ParticleAttachmentContext {
+                models: &models,
+                model_playbacks: &playbacks,
+                model_scene: Some(&scene),
+                model_scene_playback: Some(&playback),
+                attachments: &attachments,
+            };
+            let frame = particle_frame_for(
+                &state.snapshot,
+                &presets,
+                7,
+                &view,
+                &context,
+                ParticleLod::High,
+            )
+            .expect("bone emitter");
+            let actual = frame.emitters[0].particles[0].position;
+            let expected = playback.world_matrices(animation)[node].w_axis.truncate();
+            assert!(
+                (actual[0] - expected.x).abs() < 1e-4,
+                "actual={actual:?} expected={expected:?}"
+            );
+            assert!(
+                (actual[1] - expected.y).abs() < 1e-4,
+                "actual={actual:?} expected={expected:?}"
+            );
+            assert!(
+                (actual[2] - expected.z).abs() < 1e-4,
+                "actual={actual:?} expected={expected:?}"
+            );
+
+            // The `--attach` model id resolves to the same animated bone.
+            let mut attached_emitter = test_emitter("p", "thruster", 11, 0.0);
+            attached_emitter.position = RenderVector3::default();
+            attached_emitter.attach_id = Some("attach:0".to_string());
+            state.snapshot.particle_emitters = vec![attached_emitter];
+            let attached_frame = particle_frame_for(
+                &state.snapshot,
+                &presets,
+                7,
+                &view,
+                &context,
+                ParticleLod::High,
+            )
+            .expect("attachment emitter");
+            let attached_pos = attached_frame.emitters[0].particles[0].position;
+            assert!((attached_pos[0] - expected.x).abs() < 1e-4);
+            assert!((attached_pos[1] - expected.y).abs() < 1e-4);
+            assert!((attached_pos[2] - expected.z).abs() < 1e-4);
+
+            // A bone name that does not match the attachment fails resolution.
+            let mut wrong_bone = test_emitter("p", "thruster", 11, 0.0);
+            wrong_bone.position = RenderVector3::default();
+            wrong_bone.attach_id = Some("attach:0".to_string());
+            wrong_bone.attach_bone = Some("not-a-bone".to_string());
+            state.snapshot.particle_emitters = vec![wrong_bone];
+            assert!(particle_frame_for(
+                &state.snapshot,
+                &presets,
+                7,
+                &view,
+                &context,
+                ParticleLod::High
+            )
+            .is_none());
+            actual
+        };
+
+        // Advancing the clip moves the hand bone and the emitter with it.
+        playback.advance(0.5);
+        let context = ParticleAttachmentContext {
+            models: &models,
+            model_playbacks: &playbacks,
+            model_scene: Some(&scene),
+            model_scene_playback: Some(&playback),
+            attachments: &attachments,
+        };
+        let mut emitter = test_emitter("p", "thruster", 11, 0.0);
+        emitter.position = RenderVector3::default();
+        emitter.attach_id = Some("model-scene".to_string());
+        emitter.attach_bone = Some("hand".to_string());
+        state.snapshot.particle_emitters = vec![emitter];
+        let moved = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("moved bone emitter");
+        let moved_pos = moved.emitters[0].particles[0].position;
+        let moved_expected = playback.world_matrices(animation)[node].w_axis.truncate();
+        assert!((moved_pos[1] - moved_expected.y).abs() < 1e-4);
+        assert!(
+            (moved_pos[1] - actual[1]).abs() > 1e-3,
+            "hand bone should move mid-clip"
+        );
+    }
+
+    #[test]
+    fn particle_emitter_follows_model_instance_bone() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/model-scene/skinned-hero.glb");
+        let loaded = crate::model_scene::load_model_scene(&path).expect("skinned fixture");
+        let models = vec![LoadedNamedModel {
+            id: "hero".to_string(),
+            loaded,
+        }];
+        let animation = models[0].loaded.animation.as_ref().expect("animation");
+        let node = animation.node_index("hand").expect("hand bone");
+        let mut playback = AnimationPlayback::new(animation, Some("wave")).expect("wave clip");
+        playback.toggle_loop();
+        let bone = playback.world_matrices(animation)[node];
+        let mut playbacks = BTreeMap::new();
+        playbacks.insert("hero".to_string(), playback);
+
+        let mut state = entity_snapshot(RenderCameraMode::Orbit);
+        state.snapshot.model_instances = vec![RenderModelInstance {
+            id: "inst-1".to_string(),
+            model_id: "hero".to_string(),
+            position: RenderVector3 {
+                x: 10.0,
+                y: 20.0,
+                z: 30.0,
+            },
+            rotation: RenderVector3::default(),
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+            tint: None,
+            emissive: None,
+            layer: None,
+            clip: None,
+            clip_time: None,
+            next_clip: None,
+            next_clip_time: None,
+            blend_weight: None,
+            attachments: Vec::new(),
+        }];
+        let mut emitter = test_emitter("p", "thruster", 5, 0.0);
+        emitter.position = RenderVector3::default();
+        emitter.attach_id = Some("inst-1".to_string());
+        emitter.attach_bone = Some("hand".to_string());
+        state.snapshot.particle_emitters = vec![emitter];
+
+        let presets = particle_test_library();
+        let view = flat_view(800.0, 600.0);
+        let attachments: Vec<LoadedBoneAttachment> = Vec::new();
+        let context = ParticleAttachmentContext {
+            models: &models,
+            model_playbacks: &playbacks,
+            model_scene: None,
+            model_scene_playback: None,
+            attachments: &attachments,
+        };
+        let frame = particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &context,
+            ParticleLod::High,
+        )
+        .expect("instance bone emitter");
+        let actual = frame.emitters[0].particles[0].position;
+        let expected = Vec3::new(10.0, 20.0, 30.0) + bone.w_axis.truncate();
+        assert!(
+            (actual[0] - expected.x).abs() < 1e-4,
+            "actual={actual:?} expected={expected:?} bone={bone:?}"
+        );
+        assert!(
+            (actual[1] - expected.y).abs() < 1e-4,
+            "actual={actual:?} expected={expected:?}"
+        );
+        assert!(
+            (actual[2] - expected.z).abs() < 1e-4,
+            "actual={actual:?} expected={expected:?}"
+        );
+
+        // Without a per-model playback the skinned bone cannot be resolved.
+        let no_playbacks = BTreeMap::new();
+        let no_playback_context = ParticleAttachmentContext {
+            models: &models,
+            model_playbacks: &no_playbacks,
+            model_scene: None,
+            model_scene_playback: None,
+            attachments: &attachments,
+        };
+        assert!(particle_frame_for(
+            &state.snapshot,
+            &presets,
+            7,
+            &view,
+            &no_playback_context,
+            ParticleLod::High
+        )
+        .is_none());
     }
 }

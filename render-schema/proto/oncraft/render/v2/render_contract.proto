@@ -164,6 +164,23 @@ message RenderModelInstance {
   repeated RenderBoneAttachment attachments = 14;
 }
 
+// One scene-configured deterministic particle emitter. `position` is world
+// metres (f64), `rotation` is Euler YXZ radians. `attach_id`/`attach_bone`
+// attach the emitter to an existing scene node or bone; `scale` and `tint`
+// are optional so an absent value keeps its serialized absence.
+message RenderParticleEmitter {
+  string id = 1;
+  string preset_id = 2;
+  int64 seed = 3;
+  double age_seconds = 4;
+  RenderVector3 position = 5;
+  RenderVector3 rotation = 6;
+  optional string attach_id = 7;
+  optional string attach_bone = 8;
+  optional double scale = 9;
+  optional RenderColor tint = 10;
+}
+
 message RenderModuleState {
   int32 slot_index = 1;
   string module_id = 2;
@@ -432,8 +449,11 @@ message RenderSnapshot {
   // Additive v1 dynamic model-instance channel. An empty list is not encoded,
   // so an absent channel re-encodes exactly like older v2 payloads.
   repeated RenderModelInstance model_instances = 103;
+  // Additive v1 particle-emitter channel. An empty list is not encoded, so an
+  // absent channel re-encodes exactly like older v2 payloads.
+  repeated RenderParticleEmitter particle_emitters = 104;
 
-  reserved 104 to 199; // v2 minor additions
+  reserved 105 to 199; // v2 minor additions
   reserved 200 to 299; // v3
 }
 

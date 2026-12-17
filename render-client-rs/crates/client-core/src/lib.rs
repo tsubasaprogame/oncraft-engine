@@ -24,6 +24,7 @@ pub mod hover;
 pub mod input;
 pub mod interpolation;
 pub mod motion;
+pub mod particles;
 pub mod presentation;
 pub mod runtime;
 pub mod terrain;
@@ -56,6 +57,13 @@ pub use hover::{hover_target_at, HoverKind, HoverTargetView, HOVER_RADIUS_PX};
 pub use input::{command_for, Action, InputError};
 pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
 pub use motion::{pulse, HudMotionState, SmoothValue};
+pub use particles::{
+    evaluate_particle_emitter, evaluate_particle_emitters, evaluate_size_curve, particle_seed,
+    splitmix64_mix, EvaluatedParticle, EvaluatedParticleEmitter, EvaluatedParticleFrame,
+    ParticleBlend, ParticleBudget, ParticleLod, ParticlePreset, ParticlePresetError,
+    ParticlePresetLibrary, ParticleSizeKey, SplitMix64, MAX_FRAME_PARTICLES,
+    PARTICLE_PRESET_SCHEMA, PARTICLE_PRESET_VERSION, PARTICLE_TICKS_PER_SECOND,
+};
 pub use presentation::{
     ActivityView, CargoView, ChoiceView, CombatView, DialogueView, FacilityView, FuelView,
     HudMotion, MarketView, ModuleView, OfferView, PresentationModel, RaceHudView, RacePhaseView,
