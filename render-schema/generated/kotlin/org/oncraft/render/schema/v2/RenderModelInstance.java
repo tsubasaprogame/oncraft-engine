@@ -11,6 +11,8 @@ package org.oncraft.render.schema.v2;
  * local size, identical to the v1 JSON contract. `tint` multiplies the model
  * material base colour; `emissive` adds to its emissive. The model_id names a
  * client-side registered asset (`--model &lt;id&gt;=&lt;path&gt;`).
+ * Per-instance animation fields (9..13) and bone attachments (14) are additive
+ * schema-v1 fields; absent optional fields stay absent on the wire.
  * </pre>
  *
  * Protobuf type {@code oncraft.render.v2.RenderModelInstance}
@@ -28,6 +30,9 @@ private static final long serialVersionUID = 0L;
     id_ = "";
     modelId_ = "";
     layer_ = "";
+    clip_ = "";
+    nextClip_ = "";
+    attachments_ = java.util.Collections.emptyList();
   }
 
   @java.lang.Override
@@ -306,6 +311,198 @@ private static final long serialVersionUID = 0L;
     }
   }
 
+  public static final int CLIP_FIELD_NUMBER = 9;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object clip_ = "";
+  /**
+   * <code>optional string clip = 9;</code>
+   * @return Whether the clip field is set.
+   */
+  @java.lang.Override
+  public boolean hasClip() {
+    return ((bitField0_ & 0x00000040) != 0);
+  }
+  /**
+   * <code>optional string clip = 9;</code>
+   * @return The clip.
+   */
+  @java.lang.Override
+  public java.lang.String getClip() {
+    java.lang.Object ref = clip_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      clip_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>optional string clip = 9;</code>
+   * @return The bytes for clip.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getClipBytes() {
+    java.lang.Object ref = clip_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      clip_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int CLIP_TIME_FIELD_NUMBER = 10;
+  private double clipTime_ = 0D;
+  /**
+   * <code>optional double clip_time = 10;</code>
+   * @return Whether the clipTime field is set.
+   */
+  @java.lang.Override
+  public boolean hasClipTime() {
+    return ((bitField0_ & 0x00000080) != 0);
+  }
+  /**
+   * <code>optional double clip_time = 10;</code>
+   * @return The clipTime.
+   */
+  @java.lang.Override
+  public double getClipTime() {
+    return clipTime_;
+  }
+
+  public static final int NEXT_CLIP_FIELD_NUMBER = 11;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object nextClip_ = "";
+  /**
+   * <code>optional string next_clip = 11;</code>
+   * @return Whether the nextClip field is set.
+   */
+  @java.lang.Override
+  public boolean hasNextClip() {
+    return ((bitField0_ & 0x00000100) != 0);
+  }
+  /**
+   * <code>optional string next_clip = 11;</code>
+   * @return The nextClip.
+   */
+  @java.lang.Override
+  public java.lang.String getNextClip() {
+    java.lang.Object ref = nextClip_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      nextClip_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>optional string next_clip = 11;</code>
+   * @return The bytes for nextClip.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getNextClipBytes() {
+    java.lang.Object ref = nextClip_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      nextClip_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int NEXT_CLIP_TIME_FIELD_NUMBER = 12;
+  private double nextClipTime_ = 0D;
+  /**
+   * <code>optional double next_clip_time = 12;</code>
+   * @return Whether the nextClipTime field is set.
+   */
+  @java.lang.Override
+  public boolean hasNextClipTime() {
+    return ((bitField0_ & 0x00000200) != 0);
+  }
+  /**
+   * <code>optional double next_clip_time = 12;</code>
+   * @return The nextClipTime.
+   */
+  @java.lang.Override
+  public double getNextClipTime() {
+    return nextClipTime_;
+  }
+
+  public static final int BLEND_WEIGHT_FIELD_NUMBER = 13;
+  private double blendWeight_ = 0D;
+  /**
+   * <code>optional double blend_weight = 13;</code>
+   * @return Whether the blendWeight field is set.
+   */
+  @java.lang.Override
+  public boolean hasBlendWeight() {
+    return ((bitField0_ & 0x00000400) != 0);
+  }
+  /**
+   * <code>optional double blend_weight = 13;</code>
+   * @return The blendWeight.
+   */
+  @java.lang.Override
+  public double getBlendWeight() {
+    return blendWeight_;
+  }
+
+  public static final int ATTACHMENTS_FIELD_NUMBER = 14;
+  @SuppressWarnings("serial")
+  private java.util.List<org.oncraft.render.schema.v2.RenderBoneAttachment> attachments_;
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  @java.lang.Override
+  public java.util.List<org.oncraft.render.schema.v2.RenderBoneAttachment> getAttachmentsList() {
+    return attachments_;
+  }
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  @java.lang.Override
+  public java.util.List<? extends org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder> 
+      getAttachmentsOrBuilderList() {
+    return attachments_;
+  }
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  @java.lang.Override
+  public int getAttachmentsCount() {
+    return attachments_.size();
+  }
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderBoneAttachment getAttachments(int index) {
+    return attachments_.get(index);
+  }
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  @java.lang.Override
+  public org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder getAttachmentsOrBuilder(
+      int index) {
+    return attachments_.get(index);
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -344,6 +541,24 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000020) != 0)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 8, layer_);
     }
+    if (((bitField0_ & 0x00000040) != 0)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 9, clip_);
+    }
+    if (((bitField0_ & 0x00000080) != 0)) {
+      output.writeDouble(10, clipTime_);
+    }
+    if (((bitField0_ & 0x00000100) != 0)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 11, nextClip_);
+    }
+    if (((bitField0_ & 0x00000200) != 0)) {
+      output.writeDouble(12, nextClipTime_);
+    }
+    if (((bitField0_ & 0x00000400) != 0)) {
+      output.writeDouble(13, blendWeight_);
+    }
+    for (int i = 0; i < attachments_.size(); i++) {
+      output.writeMessage(14, attachments_.get(i));
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -381,6 +596,28 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000020) != 0)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(8, layer_);
+    }
+    if (((bitField0_ & 0x00000040) != 0)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(9, clip_);
+    }
+    if (((bitField0_ & 0x00000080) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeDoubleSize(10, clipTime_);
+    }
+    if (((bitField0_ & 0x00000100) != 0)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(11, nextClip_);
+    }
+    if (((bitField0_ & 0x00000200) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeDoubleSize(12, nextClipTime_);
+    }
+    if (((bitField0_ & 0x00000400) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeDoubleSize(13, blendWeight_);
+    }
+    for (int i = 0; i < attachments_.size(); i++) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(14, attachments_.get(i));
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -431,6 +668,36 @@ private static final long serialVersionUID = 0L;
       if (!getLayer()
           .equals(other.getLayer())) return false;
     }
+    if (hasClip() != other.hasClip()) return false;
+    if (hasClip()) {
+      if (!getClip()
+          .equals(other.getClip())) return false;
+    }
+    if (hasClipTime() != other.hasClipTime()) return false;
+    if (hasClipTime()) {
+      if (java.lang.Double.doubleToLongBits(getClipTime())
+          != java.lang.Double.doubleToLongBits(
+              other.getClipTime())) return false;
+    }
+    if (hasNextClip() != other.hasNextClip()) return false;
+    if (hasNextClip()) {
+      if (!getNextClip()
+          .equals(other.getNextClip())) return false;
+    }
+    if (hasNextClipTime() != other.hasNextClipTime()) return false;
+    if (hasNextClipTime()) {
+      if (java.lang.Double.doubleToLongBits(getNextClipTime())
+          != java.lang.Double.doubleToLongBits(
+              other.getNextClipTime())) return false;
+    }
+    if (hasBlendWeight() != other.hasBlendWeight()) return false;
+    if (hasBlendWeight()) {
+      if (java.lang.Double.doubleToLongBits(getBlendWeight())
+          != java.lang.Double.doubleToLongBits(
+              other.getBlendWeight())) return false;
+    }
+    if (!getAttachmentsList()
+        .equals(other.getAttachmentsList())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -469,6 +736,33 @@ private static final long serialVersionUID = 0L;
     if (hasLayer()) {
       hash = (37 * hash) + LAYER_FIELD_NUMBER;
       hash = (53 * hash) + getLayer().hashCode();
+    }
+    if (hasClip()) {
+      hash = (37 * hash) + CLIP_FIELD_NUMBER;
+      hash = (53 * hash) + getClip().hashCode();
+    }
+    if (hasClipTime()) {
+      hash = (37 * hash) + CLIP_TIME_FIELD_NUMBER;
+      hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+          java.lang.Double.doubleToLongBits(getClipTime()));
+    }
+    if (hasNextClip()) {
+      hash = (37 * hash) + NEXT_CLIP_FIELD_NUMBER;
+      hash = (53 * hash) + getNextClip().hashCode();
+    }
+    if (hasNextClipTime()) {
+      hash = (37 * hash) + NEXT_CLIP_TIME_FIELD_NUMBER;
+      hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+          java.lang.Double.doubleToLongBits(getNextClipTime()));
+    }
+    if (hasBlendWeight()) {
+      hash = (37 * hash) + BLEND_WEIGHT_FIELD_NUMBER;
+      hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+          java.lang.Double.doubleToLongBits(getBlendWeight()));
+    }
+    if (getAttachmentsCount() > 0) {
+      hash = (37 * hash) + ATTACHMENTS_FIELD_NUMBER;
+      hash = (53 * hash) + getAttachmentsList().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -574,6 +868,8 @@ private static final long serialVersionUID = 0L;
    * local size, identical to the v1 JSON contract. `tint` multiplies the model
    * material base colour; `emissive` adds to its emissive. The model_id names a
    * client-side registered asset (`--model &lt;id&gt;=&lt;path&gt;`).
+   * Per-instance animation fields (9..13) and bone attachments (14) are additive
+   * schema-v1 fields; absent optional fields stay absent on the wire.
    * </pre>
    *
    * Protobuf type {@code oncraft.render.v2.RenderModelInstance}
@@ -613,6 +909,7 @@ private static final long serialVersionUID = 0L;
         getScaleFieldBuilder();
         getTintFieldBuilder();
         getEmissiveFieldBuilder();
+        getAttachmentsFieldBuilder();
       }
     }
     @java.lang.Override
@@ -647,6 +944,18 @@ private static final long serialVersionUID = 0L;
         emissiveBuilder_ = null;
       }
       layer_ = "";
+      clip_ = "";
+      clipTime_ = 0D;
+      nextClip_ = "";
+      nextClipTime_ = 0D;
+      blendWeight_ = 0D;
+      if (attachmentsBuilder_ == null) {
+        attachments_ = java.util.Collections.emptyList();
+      } else {
+        attachments_ = null;
+        attachmentsBuilder_.clear();
+      }
+      bitField0_ = (bitField0_ & ~0x00002000);
       return this;
     }
 
@@ -673,9 +982,22 @@ private static final long serialVersionUID = 0L;
     @java.lang.Override
     public org.oncraft.render.schema.v2.RenderModelInstance buildPartial() {
       org.oncraft.render.schema.v2.RenderModelInstance result = new org.oncraft.render.schema.v2.RenderModelInstance(this);
+      buildPartialRepeatedFields(result);
       if (bitField0_ != 0) { buildPartial0(result); }
       onBuilt();
       return result;
+    }
+
+    private void buildPartialRepeatedFields(org.oncraft.render.schema.v2.RenderModelInstance result) {
+      if (attachmentsBuilder_ == null) {
+        if (((bitField0_ & 0x00002000) != 0)) {
+          attachments_ = java.util.Collections.unmodifiableList(attachments_);
+          bitField0_ = (bitField0_ & ~0x00002000);
+        }
+        result.attachments_ = attachments_;
+      } else {
+        result.attachments_ = attachmentsBuilder_.build();
+      }
     }
 
     private void buildPartial0(org.oncraft.render.schema.v2.RenderModelInstance result) {
@@ -720,6 +1042,26 @@ private static final long serialVersionUID = 0L;
       if (((from_bitField0_ & 0x00000080) != 0)) {
         result.layer_ = layer_;
         to_bitField0_ |= 0x00000020;
+      }
+      if (((from_bitField0_ & 0x00000100) != 0)) {
+        result.clip_ = clip_;
+        to_bitField0_ |= 0x00000040;
+      }
+      if (((from_bitField0_ & 0x00000200) != 0)) {
+        result.clipTime_ = clipTime_;
+        to_bitField0_ |= 0x00000080;
+      }
+      if (((from_bitField0_ & 0x00000400) != 0)) {
+        result.nextClip_ = nextClip_;
+        to_bitField0_ |= 0x00000100;
+      }
+      if (((from_bitField0_ & 0x00000800) != 0)) {
+        result.nextClipTime_ = nextClipTime_;
+        to_bitField0_ |= 0x00000200;
+      }
+      if (((from_bitField0_ & 0x00001000) != 0)) {
+        result.blendWeight_ = blendWeight_;
+        to_bitField0_ |= 0x00000400;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -798,6 +1140,51 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000080;
         onChanged();
       }
+      if (other.hasClip()) {
+        clip_ = other.clip_;
+        bitField0_ |= 0x00000100;
+        onChanged();
+      }
+      if (other.hasClipTime()) {
+        setClipTime(other.getClipTime());
+      }
+      if (other.hasNextClip()) {
+        nextClip_ = other.nextClip_;
+        bitField0_ |= 0x00000400;
+        onChanged();
+      }
+      if (other.hasNextClipTime()) {
+        setNextClipTime(other.getNextClipTime());
+      }
+      if (other.hasBlendWeight()) {
+        setBlendWeight(other.getBlendWeight());
+      }
+      if (attachmentsBuilder_ == null) {
+        if (!other.attachments_.isEmpty()) {
+          if (attachments_.isEmpty()) {
+            attachments_ = other.attachments_;
+            bitField0_ = (bitField0_ & ~0x00002000);
+          } else {
+            ensureAttachmentsIsMutable();
+            attachments_.addAll(other.attachments_);
+          }
+          onChanged();
+        }
+      } else {
+        if (!other.attachments_.isEmpty()) {
+          if (attachmentsBuilder_.isEmpty()) {
+            attachmentsBuilder_.dispose();
+            attachmentsBuilder_ = null;
+            attachments_ = other.attachments_;
+            bitField0_ = (bitField0_ & ~0x00002000);
+            attachmentsBuilder_ = 
+              com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
+                 getAttachmentsFieldBuilder() : null;
+          } else {
+            attachmentsBuilder_.addAllMessages(other.attachments_);
+          }
+        }
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -874,6 +1261,44 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000080;
               break;
             } // case 66
+            case 74: {
+              clip_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000100;
+              break;
+            } // case 74
+            case 81: {
+              clipTime_ = input.readDouble();
+              bitField0_ |= 0x00000200;
+              break;
+            } // case 81
+            case 90: {
+              nextClip_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000400;
+              break;
+            } // case 90
+            case 97: {
+              nextClipTime_ = input.readDouble();
+              bitField0_ |= 0x00000800;
+              break;
+            } // case 97
+            case 105: {
+              blendWeight_ = input.readDouble();
+              bitField0_ |= 0x00001000;
+              break;
+            } // case 105
+            case 114: {
+              org.oncraft.render.schema.v2.RenderBoneAttachment m =
+                  input.readMessage(
+                      org.oncraft.render.schema.v2.RenderBoneAttachment.parser(),
+                      extensionRegistry);
+              if (attachmentsBuilder_ == null) {
+                ensureAttachmentsIsMutable();
+                attachments_.add(m);
+              } else {
+                attachmentsBuilder_.addMessage(m);
+              }
+              break;
+            } // case 114
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -1717,6 +2142,524 @@ private static final long serialVersionUID = 0L;
       bitField0_ |= 0x00000080;
       onChanged();
       return this;
+    }
+
+    private java.lang.Object clip_ = "";
+    /**
+     * <code>optional string clip = 9;</code>
+     * @return Whether the clip field is set.
+     */
+    public boolean hasClip() {
+      return ((bitField0_ & 0x00000100) != 0);
+    }
+    /**
+     * <code>optional string clip = 9;</code>
+     * @return The clip.
+     */
+    public java.lang.String getClip() {
+      java.lang.Object ref = clip_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        clip_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
+    }
+    /**
+     * <code>optional string clip = 9;</code>
+     * @return The bytes for clip.
+     */
+    public com.google.protobuf.ByteString
+        getClipBytes() {
+      java.lang.Object ref = clip_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        clip_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>optional string clip = 9;</code>
+     * @param value The clip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setClip(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      clip_ = value;
+      bitField0_ |= 0x00000100;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>optional string clip = 9;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearClip() {
+      clip_ = getDefaultInstance().getClip();
+      bitField0_ = (bitField0_ & ~0x00000100);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>optional string clip = 9;</code>
+     * @param value The bytes for clip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setClipBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      clip_ = value;
+      bitField0_ |= 0x00000100;
+      onChanged();
+      return this;
+    }
+
+    private double clipTime_ ;
+    /**
+     * <code>optional double clip_time = 10;</code>
+     * @return Whether the clipTime field is set.
+     */
+    @java.lang.Override
+    public boolean hasClipTime() {
+      return ((bitField0_ & 0x00000200) != 0);
+    }
+    /**
+     * <code>optional double clip_time = 10;</code>
+     * @return The clipTime.
+     */
+    @java.lang.Override
+    public double getClipTime() {
+      return clipTime_;
+    }
+    /**
+     * <code>optional double clip_time = 10;</code>
+     * @param value The clipTime to set.
+     * @return This builder for chaining.
+     */
+    public Builder setClipTime(double value) {
+
+      clipTime_ = value;
+      bitField0_ |= 0x00000200;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>optional double clip_time = 10;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearClipTime() {
+      bitField0_ = (bitField0_ & ~0x00000200);
+      clipTime_ = 0D;
+      onChanged();
+      return this;
+    }
+
+    private java.lang.Object nextClip_ = "";
+    /**
+     * <code>optional string next_clip = 11;</code>
+     * @return Whether the nextClip field is set.
+     */
+    public boolean hasNextClip() {
+      return ((bitField0_ & 0x00000400) != 0);
+    }
+    /**
+     * <code>optional string next_clip = 11;</code>
+     * @return The nextClip.
+     */
+    public java.lang.String getNextClip() {
+      java.lang.Object ref = nextClip_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        nextClip_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
+    }
+    /**
+     * <code>optional string next_clip = 11;</code>
+     * @return The bytes for nextClip.
+     */
+    public com.google.protobuf.ByteString
+        getNextClipBytes() {
+      java.lang.Object ref = nextClip_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        nextClip_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>optional string next_clip = 11;</code>
+     * @param value The nextClip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNextClip(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      nextClip_ = value;
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>optional string next_clip = 11;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNextClip() {
+      nextClip_ = getDefaultInstance().getNextClip();
+      bitField0_ = (bitField0_ & ~0x00000400);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>optional string next_clip = 11;</code>
+     * @param value The bytes for nextClip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNextClipBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      nextClip_ = value;
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return this;
+    }
+
+    private double nextClipTime_ ;
+    /**
+     * <code>optional double next_clip_time = 12;</code>
+     * @return Whether the nextClipTime field is set.
+     */
+    @java.lang.Override
+    public boolean hasNextClipTime() {
+      return ((bitField0_ & 0x00000800) != 0);
+    }
+    /**
+     * <code>optional double next_clip_time = 12;</code>
+     * @return The nextClipTime.
+     */
+    @java.lang.Override
+    public double getNextClipTime() {
+      return nextClipTime_;
+    }
+    /**
+     * <code>optional double next_clip_time = 12;</code>
+     * @param value The nextClipTime to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNextClipTime(double value) {
+
+      nextClipTime_ = value;
+      bitField0_ |= 0x00000800;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>optional double next_clip_time = 12;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNextClipTime() {
+      bitField0_ = (bitField0_ & ~0x00000800);
+      nextClipTime_ = 0D;
+      onChanged();
+      return this;
+    }
+
+    private double blendWeight_ ;
+    /**
+     * <code>optional double blend_weight = 13;</code>
+     * @return Whether the blendWeight field is set.
+     */
+    @java.lang.Override
+    public boolean hasBlendWeight() {
+      return ((bitField0_ & 0x00001000) != 0);
+    }
+    /**
+     * <code>optional double blend_weight = 13;</code>
+     * @return The blendWeight.
+     */
+    @java.lang.Override
+    public double getBlendWeight() {
+      return blendWeight_;
+    }
+    /**
+     * <code>optional double blend_weight = 13;</code>
+     * @param value The blendWeight to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBlendWeight(double value) {
+
+      blendWeight_ = value;
+      bitField0_ |= 0x00001000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>optional double blend_weight = 13;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearBlendWeight() {
+      bitField0_ = (bitField0_ & ~0x00001000);
+      blendWeight_ = 0D;
+      onChanged();
+      return this;
+    }
+
+    private java.util.List<org.oncraft.render.schema.v2.RenderBoneAttachment> attachments_ =
+      java.util.Collections.emptyList();
+    private void ensureAttachmentsIsMutable() {
+      if (!((bitField0_ & 0x00002000) != 0)) {
+        attachments_ = new java.util.ArrayList<org.oncraft.render.schema.v2.RenderBoneAttachment>(attachments_);
+        bitField0_ |= 0x00002000;
+       }
+    }
+
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderBoneAttachment, org.oncraft.render.schema.v2.RenderBoneAttachment.Builder, org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder> attachmentsBuilder_;
+
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public java.util.List<org.oncraft.render.schema.v2.RenderBoneAttachment> getAttachmentsList() {
+      if (attachmentsBuilder_ == null) {
+        return java.util.Collections.unmodifiableList(attachments_);
+      } else {
+        return attachmentsBuilder_.getMessageList();
+      }
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public int getAttachmentsCount() {
+      if (attachmentsBuilder_ == null) {
+        return attachments_.size();
+      } else {
+        return attachmentsBuilder_.getCount();
+      }
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderBoneAttachment getAttachments(int index) {
+      if (attachmentsBuilder_ == null) {
+        return attachments_.get(index);
+      } else {
+        return attachmentsBuilder_.getMessage(index);
+      }
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder setAttachments(
+        int index, org.oncraft.render.schema.v2.RenderBoneAttachment value) {
+      if (attachmentsBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureAttachmentsIsMutable();
+        attachments_.set(index, value);
+        onChanged();
+      } else {
+        attachmentsBuilder_.setMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder setAttachments(
+        int index, org.oncraft.render.schema.v2.RenderBoneAttachment.Builder builderForValue) {
+      if (attachmentsBuilder_ == null) {
+        ensureAttachmentsIsMutable();
+        attachments_.set(index, builderForValue.build());
+        onChanged();
+      } else {
+        attachmentsBuilder_.setMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder addAttachments(org.oncraft.render.schema.v2.RenderBoneAttachment value) {
+      if (attachmentsBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureAttachmentsIsMutable();
+        attachments_.add(value);
+        onChanged();
+      } else {
+        attachmentsBuilder_.addMessage(value);
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder addAttachments(
+        int index, org.oncraft.render.schema.v2.RenderBoneAttachment value) {
+      if (attachmentsBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureAttachmentsIsMutable();
+        attachments_.add(index, value);
+        onChanged();
+      } else {
+        attachmentsBuilder_.addMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder addAttachments(
+        org.oncraft.render.schema.v2.RenderBoneAttachment.Builder builderForValue) {
+      if (attachmentsBuilder_ == null) {
+        ensureAttachmentsIsMutable();
+        attachments_.add(builderForValue.build());
+        onChanged();
+      } else {
+        attachmentsBuilder_.addMessage(builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder addAttachments(
+        int index, org.oncraft.render.schema.v2.RenderBoneAttachment.Builder builderForValue) {
+      if (attachmentsBuilder_ == null) {
+        ensureAttachmentsIsMutable();
+        attachments_.add(index, builderForValue.build());
+        onChanged();
+      } else {
+        attachmentsBuilder_.addMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder addAllAttachments(
+        java.lang.Iterable<? extends org.oncraft.render.schema.v2.RenderBoneAttachment> values) {
+      if (attachmentsBuilder_ == null) {
+        ensureAttachmentsIsMutable();
+        com.google.protobuf.AbstractMessageLite.Builder.addAll(
+            values, attachments_);
+        onChanged();
+      } else {
+        attachmentsBuilder_.addAllMessages(values);
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder clearAttachments() {
+      if (attachmentsBuilder_ == null) {
+        attachments_ = java.util.Collections.emptyList();
+        bitField0_ = (bitField0_ & ~0x00002000);
+        onChanged();
+      } else {
+        attachmentsBuilder_.clear();
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public Builder removeAttachments(int index) {
+      if (attachmentsBuilder_ == null) {
+        ensureAttachmentsIsMutable();
+        attachments_.remove(index);
+        onChanged();
+      } else {
+        attachmentsBuilder_.remove(index);
+      }
+      return this;
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderBoneAttachment.Builder getAttachmentsBuilder(
+        int index) {
+      return getAttachmentsFieldBuilder().getBuilder(index);
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder getAttachmentsOrBuilder(
+        int index) {
+      if (attachmentsBuilder_ == null) {
+        return attachments_.get(index);  } else {
+        return attachmentsBuilder_.getMessageOrBuilder(index);
+      }
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public java.util.List<? extends org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder> 
+         getAttachmentsOrBuilderList() {
+      if (attachmentsBuilder_ != null) {
+        return attachmentsBuilder_.getMessageOrBuilderList();
+      } else {
+        return java.util.Collections.unmodifiableList(attachments_);
+      }
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderBoneAttachment.Builder addAttachmentsBuilder() {
+      return getAttachmentsFieldBuilder().addBuilder(
+          org.oncraft.render.schema.v2.RenderBoneAttachment.getDefaultInstance());
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public org.oncraft.render.schema.v2.RenderBoneAttachment.Builder addAttachmentsBuilder(
+        int index) {
+      return getAttachmentsFieldBuilder().addBuilder(
+          index, org.oncraft.render.schema.v2.RenderBoneAttachment.getDefaultInstance());
+    }
+    /**
+     * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+     */
+    public java.util.List<org.oncraft.render.schema.v2.RenderBoneAttachment.Builder> 
+         getAttachmentsBuilderList() {
+      return getAttachmentsFieldBuilder().getBuilderList();
+    }
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        org.oncraft.render.schema.v2.RenderBoneAttachment, org.oncraft.render.schema.v2.RenderBoneAttachment.Builder, org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder> 
+        getAttachmentsFieldBuilder() {
+      if (attachmentsBuilder_ == null) {
+        attachmentsBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
+            org.oncraft.render.schema.v2.RenderBoneAttachment, org.oncraft.render.schema.v2.RenderBoneAttachment.Builder, org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder>(
+                attachments_,
+                ((bitField0_ & 0x00002000) != 0),
+                getParentForChildren(),
+                isClean());
+        attachments_ = null;
+      }
+      return attachmentsBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

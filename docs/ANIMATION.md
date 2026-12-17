@@ -80,6 +80,8 @@ AnimationJson.writeSkeleton(skeleton, id = "humanoid", name = "Humanoid")
 AnimationJson.readSkeleton(json)
 AnimationJson.writeClip(clip, skeleton)
 AnimationJson.readClip(json, skeleton)
+AnimationJson.writeStateMachine(machine, name = "locomotion")
+AnimationJson.readStateMachine(json, skeleton, clipsById)
 ```
 
 - Every document declares `schemaVersion` (currently `1`) and explicit units: `metres`, `seconds`,
@@ -99,20 +101,31 @@ AnimationJson.readClip(json, skeleton)
 - Quaternions are written exactly as the core stores them and are **not** normalised by the format
   layer. A value that the core accepted stays bit-identical across write and read.
 
-Limitations: state-machine graphs, transitions, parameter sets, clip graphs, events and blend trees
-are not serialized yet. Only skeletons and single clips have a document schema.
+- State-machine documents (`writeStateMachine`/`readStateMachine`) use the same v1
+  envelope (`schemaVersion`, `units`, `name`) plus `initialState`, `parameters`,
+  `states` and `transitions`. States reference clips by name; the reader resolves
+  them from a caller-supplied `Map<String, AnimationClip>` and validates every
+  state clip against the skeleton. Parameter declarations keep their order and
+  typed default values; transition order is preserved because equal priorities
+  are broken by earliest-in-list. Conditions are `NUMERIC` (with `comparison` and
+  finite numeric `value`), `BOOL` or `STRING` (equality). Unknown fields are
+  ignored; missing fields, non-finite numbers, type mismatches and duplicate
+  declarations are rejected.
+
+Limitations: clip graphs, events and blend trees are not serialized yet. Skeletons,
+single clips and state-machine graphs have v1 documents.
 
 ## Not implemented
 
-- GPU skinning / bone palettes and the render contract.
+- GPU skinning / bone palettes and the render contract live in `:render-api`,
+  `:render-protocol-v2` and the Rust natives, not in `:animation-core`.
 - Morph targets, IK, constraints, additive layers, blend trees, root motion extraction.
 - State-machine events/notifications, transition interruption, per-state blend masks and
   parameter-driven blend spaces.
-- State-machine/clip-graph serialization. Skeleton and single-clip JSON v1 is available in
-  `:animation-format`; clips and state graphs are otherwise still constructed in Kotlin.
+- State-machine/clip-graph serialization beyond the v1 state-machine document.
 
 ## Tests
 
 ```powershell
-.\gradlew.bat :animation-core:test :animation-core:check --console=plain
+.\gradlew.bat :animation-core:test :animation-format:test :render-api:test :render-protocol-v2:test --console=plain
 ```

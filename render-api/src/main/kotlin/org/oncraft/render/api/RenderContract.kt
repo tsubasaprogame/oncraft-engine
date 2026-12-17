@@ -124,6 +124,12 @@ data class RenderEntity(
  * — непрозрачный тег для игрового кода; рендер его не интерпретирует.
  * `modelId` ссылается на именованный ассет, зарегистрированный клиентом
  * (`--model <id>=<path>`); неизвестный id пропускается с однократным логом.
+ *
+ * Анимация аддитивна и поэкземплярна. `clip` — имя клипа скелетной модели
+ * (`null` — прежнее общее проигрывание/стартовый клип), `clipTime` — секунды
+ * внутри клипа. Для кроссфейда `nextClip`/`nextClipTime` задают входящий клип,
+ * а `blendWeight` — его вес в `0..1` (0 — только `clip`, 1 — только `nextClip`).
+ * `attachments` — дочерние модели, прикреплённые к костям этого экземпляра.
  */
 data class RenderModelInstance(
     val id: String,
@@ -138,6 +144,54 @@ data class RenderModelInstance(
     /** Необязательный слой/тег для игрового кода; рендер его не интерпретирует. */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val layer: String? = null,
+    /** Имя текущего клипа; `null` — общий/стартовый клип клиента. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clip: String? = null,
+    /** Время текущего клипа в секундах. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clipTime: Double? = null,
+    /** Входящий клип во время кроссфейда. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextClip: String? = null,
+    /** Время входящего клипа в секундах. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextClipTime: Double? = null,
+    /** Вес `nextClip` в диапазоне `0..1`; `null` — без кроссфейда. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val blendWeight: Double? = null,
+    /** Дочерние модели на костях этого экземпляра. */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val attachments: List<RenderBoneAttachment> = emptyList(),
+)
+
+/**
+ * Модель, прикреплённая к кости родительского [RenderModelInstance].
+ *
+ * Итоговая матрица — `instanceWorld * boneWorld * localOffset`, где
+ * `position`/`rotation`/`scale` задают локальное смещение относительно кости
+ * (метры, углы Эйлера YXZ в радианах, множитель масштаба). `modelId` ссылается
+ * на зарегистрированный ассет; анимационные поля необязательны и дают
+ * вложенной модели собственный клип/фазу/кроссфейд, как у
+ * [RenderModelInstance]. Отсутствующие анимационные поля опускаются в JSON.
+ */
+data class RenderBoneAttachment(
+    /** Имя кости-родителя в скелете модели-владельца. */
+    val bone: String,
+    /** Идентификатор зарегистрированной модели-потомка. */
+    val modelId: String,
+    val position: RenderVector3 = RenderVector3(),
+    val rotation: RenderVector3 = RenderVector3(),
+    val scale: RenderVector3 = RenderVector3(1.0, 1.0, 1.0),
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clip: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clipTime: Double? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextClip: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextClipTime: Double? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val blendWeight: Double? = null,
 )
 
 /** Фаза заезда в необязательном гоночном HUD. */

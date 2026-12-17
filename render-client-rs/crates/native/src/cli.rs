@@ -139,6 +139,36 @@ impl ClipSpec {
     }
 }
 
+/// Startup animation state-machine selection.
+///
+/// `--model-state-machine <FILE>` targets `--model-scene`;
+/// `--model-state-machine <ID>=<FILE>` targets a named `--model` asset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateMachineSpec {
+    /// `None` selects a state machine on `--model-scene`; `Some(id)` on `--model`.
+    pub target: Option<String>,
+    pub path: PathBuf,
+}
+
+impl StateMachineSpec {
+    pub fn parse(value: &str) -> Result<Self, CliError> {
+        let (target, path) = match value.split_once('=') {
+            Some((target, path)) => (Some(target.trim()), path.trim()),
+            None => (None, value.trim()),
+        };
+        if path.is_empty() || target.is_some_and(|target| target.is_empty()) {
+            return Err(CliError::InvalidValue {
+                flag: "--model-state-machine".to_string(),
+                value: value.to_string(),
+            });
+        }
+        Ok(Self {
+            target: target.map(str::to_string),
+            path: PathBuf::from(path),
+        })
+    }
+}
+
 fn protocol_from_env() -> Result<ProtocolMode, CliError> {
     match std::env::var("oncraft.render.protocol") {
         Ok(value) => ProtocolMode::parse(&value).ok_or_else(|| CliError::InvalidValue {
@@ -256,6 +286,8 @@ pub struct Args {
     pub ignore_scene_hash: bool,
     /// Startup clip override(s); see [`ClipSpec`].
     pub clips: Vec<ClipSpec>,
+    /// Startup animation state-machine document(s); see [`StateMachineSpec`].
+    pub state_machines: Vec<StateMachineSpec>,
     /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
     pub attachments: Vec<BoneAttachmentSpec>,
     /// Optional `oncraft.ui-document` JSON (schema v1-v3) rendered by the native overlay.
@@ -358,6 +390,7 @@ impl Default for Args {
             bake_scene: None,
             ignore_scene_hash: false,
             clips: Vec::new(),
+            state_machines: Vec::new(),
             attachments: Vec::new(),
             ui_document: None,
             ui_screen: None,
@@ -428,6 +461,8 @@ Window (winit + wgpu):
   --model-camera <MODE>    orbit (default) or front framing for --model-scene
   --model-clip <CLIP>      startup clip for --model-scene (name, 0-based index
                            or none); repeatable as <ID>=<CLIP> for --model assets
+  --model-state-machine <FILE>  startup animation state machine for --model-scene;
+                           repeatable as <ID>=<FILE> for --model assets
   --attach <BONE>=<FILE>   attach a model to a named skeleton node of
                            --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
@@ -577,6 +612,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--model-clip" => {
                 let value = take_value(&mut iter, &flag)?;
                 parsed.clips.push(ClipSpec::parse(&value)?);
+            }
+            "--model-state-machine" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.state_machines.push(StateMachineSpec::parse(&value)?);
             }
             "--attach" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -801,13 +840,14 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
     }
     if parsed.bake_scene.is_some()
         && (!parsed.clips.is_empty()
+            || !parsed.state_machines.is_empty()
             || !parsed.attachments.is_empty()
             || parsed.model_camera != ModelCameraMode::Orbit
             || !parsed.models.is_empty())
     {
         return Err(CliError::Conflict(
-            "--bake-scene bakes the scene only; drop playback flags (--model-clip, --attach, \
-             --model-camera, --model)"
+            "--bake-scene bakes the scene only; drop playback flags (--model-clip, \
+             --model-state-machine, --attach, --model-camera, --model)"
                 .to_string(),
         ));
     }
@@ -911,6 +951,43 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                     spec.target.as_deref().unwrap_or("--model-scene")
                 ),
             });
+        }
+    }
+    let mut state_machine_targets = std::collections::BTreeSet::new();
+    for spec in &parsed.state_machines {
+        match &spec.target {
+            None if parsed.model_scene.is_none() => {
+                return Err(CliError::Conflict(
+                    "--model-state-machine <FILE> requires --model-scene".to_string(),
+                ));
+            }
+            Some(id) if parsed.models.is_empty() => {
+                return Err(CliError::Conflict(
+                    "--model-state-machine <ID>=<FILE> requires --model".to_string(),
+                ));
+            }
+            Some(id) if !parsed.models.iter().any(|model| &model.id == id) => {
+                return Err(CliError::InvalidValue {
+                    flag: "--model-state-machine".to_string(),
+                    value: format!("{id} is not a registered --model id"),
+                });
+            }
+            _ => {}
+        }
+        if !state_machine_targets.insert(spec.target.clone()) {
+            return Err(CliError::InvalidValue {
+                flag: "--model-state-machine".to_string(),
+                value: format!(
+                    "duplicate state machine selection for {}",
+                    spec.target.as_deref().unwrap_or("--model-scene")
+                ),
+            });
+        }
+        if clip_targets.contains(&spec.target) {
+            let target = spec.target.as_deref().unwrap_or("--model-scene");
+            return Err(CliError::Conflict(format!(
+                "--model-clip and --model-state-machine cannot both select animation for {target}"
+            )));
         }
     }
     if parsed.model_scene.is_some() {
@@ -1905,6 +1982,113 @@ mod tests {
         }
         assert!(USAGE.contains("--attach"));
         assert!(USAGE.contains("--model-clip"));
+        assert!(USAGE.contains("--model-state-machine"));
+    }
+
+    #[test]
+    fn animation_state_machine_flags_parse_and_validate() {
+        let args = run_args(&[
+            "--window",
+            "--model-scene",
+            "assets/hero.glb",
+            "--model-state-machine",
+            "fixtures/hero.state-machine.json",
+        ]);
+        assert_eq!(
+            vec![StateMachineSpec {
+                target: None,
+                path: PathBuf::from("fixtures/hero.state-machine.json"),
+            }],
+            args.state_machines
+        );
+
+        let named = run_args(&[
+            "--window",
+            "--demo",
+            "--model",
+            "hero=assets/hero.glb",
+            "--model-state-machine",
+            "hero=fixtures/hero.state-machine.json",
+        ]);
+        assert_eq!(
+            Some("hero".to_string()),
+            named.state_machines[0].target,
+            "named target parses"
+        );
+        assert_eq!(
+            PathBuf::from("fixtures/hero.state-machine.json"),
+            named.state_machines[0].path
+        );
+
+        for items in [
+            vec!["--model-state-machine", "hero.json"],
+            vec![
+                "--window",
+                "--demo",
+                "--model-state-machine",
+                "hero=hero.json",
+            ],
+            vec![
+                "--window",
+                "--demo",
+                "--model",
+                "hero=hero.glb",
+                "--model-state-machine",
+                "missing=hero.json",
+            ],
+            vec![
+                "--window",
+                "--model-scene",
+                "scene.glb",
+                "--model-state-machine",
+                "hero.json",
+                "--model-state-machine",
+                "other.json",
+            ],
+            vec![
+                "--window",
+                "--model-scene",
+                "scene.glb",
+                "--model-clip",
+                "walk",
+                "--model-state-machine",
+                "hero.json",
+            ],
+            vec![
+                "--window",
+                "--demo",
+                "--model",
+                "hero=hero.glb",
+                "--model-clip",
+                "hero=wave",
+                "--model-state-machine",
+                "hero=hero.json",
+            ],
+            vec![
+                "--bake-scene",
+                "out.glb",
+                "--model-scene",
+                "scene.glb",
+                "--model-state-machine",
+                "hero.json",
+            ],
+        ] {
+            assert!(
+                matches!(
+                    parse_args(&items),
+                    Err(CliError::Conflict(_)) | Err(CliError::InvalidValue { .. })
+                ),
+                "{items:?} must be rejected"
+            );
+        }
+        assert!(StateMachineSpec::parse("hero.json").is_ok());
+        assert!(StateMachineSpec::parse("ship=hero.json").is_ok());
+        for bad in ["", "ship=", "=hero.json", "  "] {
+            assert!(
+                StateMachineSpec::parse(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
     }
 
     #[test]

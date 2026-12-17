@@ -491,6 +491,107 @@ fn model_instances_round_trip_and_stay_additive() {
     );
     assert_eq!(1.0, instance.scale.x);
     assert!(instance.tint.is_none());
+    assert!(instance.clip.is_none());
+    assert!(instance.clip_time.is_none());
+    assert!(instance.next_clip.is_none());
+    assert!(instance.next_clip_time.is_none());
+    assert!(instance.blend_weight.is_none());
+    assert!(instance.attachments.is_empty());
+}
+
+#[test]
+fn model_instance_animation_and_attachments_round_trip_additively() {
+    let line = fixture("model-animation-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(&line).unwrap() else {
+        panic!("model-animation fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(3, snapshot.model_instances.len());
+    let animated = &snapshot.model_instances[0];
+    assert_eq!("ship-a", animated.id);
+    assert_eq!(Some("idle"), animated.clip.as_deref());
+    assert_eq!(Some(0.25), animated.clip_time);
+    assert_eq!(Some("wave"), animated.next_clip.as_deref());
+    assert_eq!(Some(0.1), animated.next_clip_time);
+    assert_eq!(Some(0.4), animated.blend_weight);
+    let torch = &animated.attachments[0];
+    assert_eq!("hand_r", torch.bone);
+    assert_eq!("torch", torch.model_id);
+    assert_eq!(0.1, torch.position.x);
+    assert_eq!(0.2, torch.position.y);
+    assert_eq!(0.3, torch.position.z);
+    assert_eq!(0.5, torch.rotation.y);
+    assert_eq!(1.0, torch.scale.x);
+    assert_eq!(Some("glow"), torch.clip.as_deref());
+    assert_eq!(Some(0.5), torch.clip_time);
+    assert_eq!(Some("flare"), torch.next_clip.as_deref());
+    assert_eq!(Some(0.05), torch.next_clip_time);
+    assert_eq!(Some(0.25), torch.blend_weight);
+
+    let second = &snapshot.model_instances[1];
+    assert_eq!(Some("wave"), second.clip.as_deref());
+    assert_eq!(Some(1.25), second.clip_time);
+    assert!(second.next_clip.is_none());
+    let shield = &second.attachments[0];
+    assert_eq!("hand_l", shield.bone);
+    assert_eq!("shield", shield.model_id);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), shield.position);
+    assert_eq!(0.0, shield.rotation.x);
+    assert_eq!(1.0, shield.scale.y);
+    assert!(shield.clip.is_none());
+    assert!(shield.clip_time.is_none());
+
+    let station = &snapshot.model_instances[2];
+    assert!(station.clip.is_none());
+    assert!(station.attachments.is_empty());
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""clip":"idle""#), "{encoded}");
+    assert!(encoded.contains(r#""clipTime":0.25"#), "{encoded}");
+    assert!(encoded.contains(r#""nextClip":"wave""#), "{encoded}");
+    assert!(encoded.contains(r#""blendWeight":0.4"#), "{encoded}");
+    assert!(encoded.contains(r#""attachments""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded model-animation fixture must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Instances without animation or attachments omit the new keys entirely.
+    let RenderServerMessage::Snapshot(legacy) =
+        decode_server_line(&fixture("model-instances-snapshot-v1.json")).unwrap()
+    else {
+        panic!("legacy model-instance fixture must decode as SNAPSHOT");
+    };
+    let legacy_json = serde_json::to_string(&legacy).unwrap();
+    for key in [
+        "\"clip\"",
+        "\"clipTime\"",
+        "\"nextClip\"",
+        "\"nextClipTime\"",
+        "\"blendWeight\"",
+        "\"attachments\"",
+    ] {
+        assert!(
+            !legacy_json.contains(key),
+            "{key} leaked into {legacy_json}"
+        );
+    }
+
+    // A minimal attachment relies on the documented transform defaults.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "modelInstances":[{"id":"m1","modelId":"ship","attachments":[{"bone":"root","modelId":"prop"}]}]
+    }"#;
+    let RenderServerMessage::Snapshot(minimal) = decode_server_line(minimal).unwrap() else {
+        panic!("minimal attachment snapshot must decode");
+    };
+    let attachment = &minimal.model_instances[0].attachments[0];
+    assert_eq!(
+        oncraft_protocol::RenderVector3::default(),
+        attachment.position
+    );
+    assert_eq!(1.0, attachment.scale.z);
+    assert!(attachment.clip.is_none());
 }
 
 #[test]

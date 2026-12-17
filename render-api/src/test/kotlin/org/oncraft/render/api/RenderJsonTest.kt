@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RenderJsonTest {
@@ -1137,6 +1138,119 @@ class RenderJsonTest {
         assertEquals(null, restored.modelInstances[1].tint)
         assertEquals(null, restored.modelInstances[1].emissive)
         assertEquals(RenderVector3(2.0, 1.5, 2.0), restored.modelInstances[1].scale)
+    }
+
+    @Test
+    fun `model instance animation and bone attachments survive schema one json round trip`() {
+        val torch = RenderBoneAttachment(
+            bone = "hand_r",
+            modelId = "torch",
+            position = RenderVector3(0.1, 0.2, 0.3),
+            rotation = RenderVector3(0.0, 0.5, 0.0),
+            scale = RenderVector3(1.0, 1.0, 1.0),
+            clip = "glow",
+            clipTime = 0.5,
+            nextClip = "flare",
+            nextClipTime = 0.05,
+            blendWeight = 0.25,
+        )
+        val animated = RenderModelInstance(
+            id = "ship-a",
+            modelId = "ship",
+            position = RenderVector3(-3.0, 0.0, -10.0),
+            rotation = RenderVector3(0.0, 0.35, 0.0),
+            clip = "idle",
+            clipTime = 0.25,
+            nextClip = "wave",
+            nextClipTime = 0.1,
+            blendWeight = 0.4,
+            attachments = listOf(torch),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 91,
+            tick = 12,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            modelInstances = listOf(animated),
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        val restored = RenderJson.decodeServerMessage(encoded)
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertTrue(encoded.contains("\"clip\":\"idle\""), encoded)
+        assertTrue(encoded.contains("\"clipTime\":0.25"), encoded)
+        assertTrue(encoded.contains("\"nextClip\":\"wave\""), encoded)
+        assertTrue(encoded.contains("\"nextClipTime\":0.1"), encoded)
+        assertTrue(encoded.contains("\"blendWeight\":0.4"), encoded)
+        assertTrue(encoded.contains("\"attachments\":["), encoded)
+        assertTrue(encoded.contains("\"bone\":\"hand_r\""), encoded)
+        assertTrue(encoded.contains("\"modelId\":\"torch\""), encoded)
+        val restoredTorch = restored.modelInstances.single().attachments.single()
+        assertEquals(RenderVector3(0.1, 0.2, 0.3), restoredTorch.position)
+        assertEquals("glow", restoredTorch.clip)
+        assertEquals(0.5, restoredTorch.clipTime)
+        assertEquals("flare", restoredTorch.nextClip)
+        assertEquals(0.05, restoredTorch.nextClipTime)
+        assertEquals(0.25, restoredTorch.blendWeight)
+    }
+
+    @Test
+    fun `model instance animation fields and attachments are additive schema one fields`() {
+        val plain = RenderModelInstance(
+            id = "asteroid-1",
+            modelId = "rock",
+            position = RenderVector3(-4.0, 0.0, 7.5),
+        )
+        val encodedInstance = RenderJson.encode(plain)
+        for (key in listOf(
+            "clip",
+            "clipTime",
+            "nextClip",
+            "nextClipTime",
+            "blendWeight",
+            "attachments",
+        )) {
+            assertFalse(encodedInstance.contains("\"$key\""), "$key leaked into $encodedInstance")
+        }
+
+        val legacy = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":2,"tick":0,
+                 "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+                 "modelInstances":[{"id":"m1","modelId":"ship",
+                   "attachments":[{"bone":"root","modelId":"prop","futureField":42}]}]}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(legacy)
+        val instance = legacy.modelInstances.single()
+        assertNull(instance.clip)
+        assertNull(instance.clipTime)
+        assertNull(instance.nextClip)
+        assertNull(instance.nextClipTime)
+        assertNull(instance.blendWeight)
+        val attachment = instance.attachments.single()
+        assertEquals("root", attachment.bone)
+        assertEquals("prop", attachment.modelId)
+        assertEquals(RenderVector3(), attachment.position)
+        assertEquals(RenderVector3(), attachment.rotation)
+        assertEquals(RenderVector3(1.0, 1.0, 1.0), attachment.scale)
+        assertNull(attachment.clip)
+        assertNull(attachment.clipTime)
+        assertNull(attachment.nextClip)
+        assertNull(attachment.nextClipTime)
+        assertNull(attachment.blendWeight)
+
+        // A default attachment omits all optional animation fields from JSON.
+        val minimalAttachment = RenderJson.encode(
+            RenderBoneAttachment(bone = "root", modelId = "prop"),
+        )
+        for (key in listOf("clip", "clipTime", "nextClip", "nextClipTime", "blendWeight")) {
+            assertFalse(minimalAttachment.contains("\"$key\""), "$key leaked into $minimalAttachment")
+        }
     }
 
     @Test

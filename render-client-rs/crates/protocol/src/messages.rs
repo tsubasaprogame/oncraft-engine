@@ -224,6 +224,35 @@ pub struct RenderSkinnedEntity {
     pub palette: Vec<f64>,
 }
 
+/// Child model attached to one bone of a parent [`RenderModelInstance`].
+///
+/// The world transform is `parent_instance_world * bone_world * local_offset`.
+/// `position`/`rotation`/`scale` are the local offset relative to the bone
+/// (metres, Euler YXZ radians, scale multiplier). Optional animation fields let
+/// the child play its own clip/phase/crossfade independently of the parent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderBoneAttachment {
+    pub bone: String,
+    pub model_id: String,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default = "default_entity_scale")]
+    pub scale: RenderVector3,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_clip_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_weight: Option<f64>,
+}
+
 /// One dynamic instance of a named imported model.
 ///
 /// `model_id` names a client-side registered asset (`--model <id>=<path>`).
@@ -232,6 +261,12 @@ pub struct RenderSkinnedEntity {
 /// model's local size. `tint` multiplies the material base colour and
 /// `emissive` adds to the material emissive. Unknown model ids are skipped by
 /// the renderer with one log per id.
+///
+/// Per-instance animation is additive: `clip`/`clip_time` select the active
+/// clip and phase in seconds, `next_clip`/`next_clip_time`/`blend_weight`
+/// describe an optional crossfade (weight `0..1` for `next_clip`), and
+/// `attachments` attach child models to bones. Absent fields keep the legacy
+/// shared/default playback and are omitted from JSON.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderModelInstance {
@@ -249,6 +284,18 @@ pub struct RenderModelInstance {
     pub emissive: Option<RenderColor>,
     #[serde(default)]
     pub layer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_clip_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<RenderBoneAttachment>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

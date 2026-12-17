@@ -124,17 +124,16 @@ in the `--model-scene` preview:
 - Skinned nodes are removed from the static asset registration; their geometry
   is drawn through `SkinnedFrame` instead, so the bind pose never double-draws
   behind the animation.
-- Every snapshot instance of that model gets its own model matrix and tint but
-  shares the model's clip clock. All instances of one model are one
-  `SkinnedFrame` with one mesh list, so a crowd does not clone mesh buffers per
-  instance.
+- Every snapshot instance of that model gets its own model matrix and tint.
+  Instances without per-instance animation fields share the model's clip clock;
+  an instance may instead carry its own `clip`/`clipTime` and crossfade fields
+  (see below). All instances of one model still share one `SkinnedFrame` with
+  one mesh list, so a crowd does not clone mesh buffers per instance.
 - `[` / `]` switch the clip for every animated named model at once. Space and R
   stay bound to the live game scene; only `--model-scene` claims them for
   pause/restart.
 - Non-skinned instances keep the original static `modelInstances` path; the two
   families share the frame graph and depth buffer.
-- Per-instance clip time is not in the schema yet: all instances of a model play
-  the same clip at the same time.
 
 Clip switches (`[` / `]` keys and UI-document `next`/`previous` actions) do a
 crossfade of `CLIP_FADE_SECONDS` = 0.18 s instead of an instant cut. During the
@@ -144,6 +143,40 @@ linearly; time of the incoming clip starts at 0. The playback clock/weights live
 in `client-core::animation::AnimationPlayer` (GPU-free), while
 `native::model_animation::AnimationPlayback` adds pause/speed/looping and builds
 `SkinnedFrame`s. Attachments follow the blended pose too.
+
+Per-instance animation is additive on `RenderModelInstance` (JSON v1 and binary
+v2): `clip` (name, 0-based index, or `none`/`bind-pose`), `clipTime` in seconds,
+and optional `nextClip`/`nextClipTime`/`blendWeight` for a custom crossfade.
+When `clip` is absent the shared playback (or model state machine) sample is
+used. Unknown clips, non-finite times and out-of-range weights are logged and
+that instance is skipped without failing its siblings. Draw ids for instances
+with an `id` are stable (`<id>:<draw-id>`). Bone palettes are cached per model in
+a bounded deterministic cache keyed by millisecond-quantized clip times (64
+entries); the cached pose is evaluated at the quantized sample, so results do
+not depend on insertion order. Attachment matrices use the same quantized
+sample so props align with the rendered skin.
+
+Instances can also carry `attachments` (`RenderBoneAttachment { bone, modelId,
+position, rotation, scale, clip?, clipTime?, nextClip?, nextClipTime?,
+blendWeight? }`). The child model is placed at `parentWorld * boneWorld *
+localOffset` and may sample its own clip fields; it must be a registered
+skinned model with a playback. Unknown models/bones, non-skinned children and
+non-finite offsets are logged and skipped. The `--attach` scene flag remains
+covered below.
+
+Model state machines can be started from `--model-state-machine <FILE>` for
+`--model-scene`, or repeatably as `--model-state-machine <ID>=<FILE>` for named
+`--model` assets. The document is the v1 animation state-machine JSON (see
+[ANIMATION.md](ANIMATION.md)); clip names are resolved against the target and
+parameter defaults/state selection drive the shared sample. As with clips, a
+bad target, schema or missing clip is a startup error. State-machine samples
+are already wrapped/clamped, so they are skinned with `looping = false`; an
+explicit per-instance `clip` keeps the playback's looping flag.
+
+```bat
+oncraft-native.exe --window --model-scene render-client-rs\fixtures\model-scene\multi-clip-hero.glb ^
+  --model-state-machine render-client-rs\fixtures\model-scene\multi-clip.state-machine.json --no-audio
+```
 
 Startup clip selection uses the same selector in both modes (clip name, 0-based
 index, or `none` for the bind pose):
@@ -738,6 +771,8 @@ oncraft-native.exe --window --model-scene export\hero.glb ^
   be checked without playing a clip.
 - Attachments are static models in this version; an attached model's own clips
   are not played. Emissive materials make them usable as simple glowing effects.
+- For attached models that animate on their own, use per-instance
+  `RenderModelInstance.attachments` with registered `--model` assets.
 
 Current skinned-path limits:
 
@@ -748,12 +783,13 @@ Current skinned-path limits:
   cascade map through `shadow_skinning.wgsl`; blend draws use the transparent
   pipeline without depth writes and are excluded from depth prepass, shadow
   casting and velocity.
-- Morph-target `weights` channels are parsed but skipped, and there is no
-  blending between clips.
+- Morph-target `weights` channels are parsed but skipped; state-machine-driven
+  clip transitions are available, but arbitrary runtime graph editing and blend
+  masks are not.
 - At most 128 joints per skin and four vertex influences, matching the GPU
   skinning renderer.
-- All instances of one named model share a clip clock; per-instance clip/time
-  is not part of `modelInstances` yet.
+- Instances without per-instance animation fields still share one clip clock per
+  model; per-instance palettes are bounded by the 64-entry quantized cache.
 
 ## 6. Limits and remaining work
 

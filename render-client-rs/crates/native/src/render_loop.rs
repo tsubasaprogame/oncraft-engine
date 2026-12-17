@@ -733,6 +733,171 @@ pub fn model_instance_frame_for(
     Some(ModelInstanceFrame::with_instances(instances))
 }
 
+/// One snapshot `modelInstance` with additive per-instance animation fields
+/// and bone attachments, converted to render space.
+///
+/// Static rendering only needs [`Self::draw`]; the skinned path consumes the
+/// animation fields and resolves attachments against registered child models.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotModelInstance {
+    pub draw: ModelInstanceDraw,
+    pub clip: Option<String>,
+    pub clip_time: Option<f32>,
+    pub next_clip: Option<String>,
+    pub next_clip_time: Option<f32>,
+    pub blend_weight: Option<f32>,
+    pub attachments: Vec<SnapshotBoneAttachment>,
+}
+
+/// One bone attachment of a [`SnapshotModelInstance`]. `position`, `rotation`
+/// (Euler YXZ radians) and `scale` are the local offset relative to the bone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotBoneAttachment {
+    pub bone: String,
+    pub model_id: String,
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+    pub scale: [f32; 3],
+    pub clip: Option<String>,
+    pub clip_time: Option<f32>,
+    pub next_clip: Option<String>,
+    pub next_clip_time: Option<f32>,
+    pub blend_weight: Option<f32>,
+}
+
+impl SnapshotBoneAttachment {
+    /// Local offset matrix in bone space: scale * rotation(YXZ) * translation.
+    pub fn local_offset(&self) -> Mat4 {
+        let rotation = Quat::from_euler(
+            EulerRot::YXZ,
+            self.rotation[1],
+            self.rotation[0],
+            self.rotation[2],
+        );
+        Mat4::from_scale_rotation_translation(
+            Vec3::from_array(self.scale),
+            rotation,
+            Vec3::from_array(self.position),
+        )
+    }
+}
+
+/// Render-space model instances from a snapshot, including additive animation
+/// metadata. Returns `None` when there are no valid instances.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotModelInstanceFrame {
+    pub instances: Vec<SnapshotModelInstance>,
+}
+
+fn optional_time_seconds(value: Option<f64>) -> Option<f32> {
+    value.map(|value| {
+        if value.is_finite() && (value as f32).is_finite() {
+            value as f32
+        } else {
+            f32::NAN
+        }
+    })
+}
+
+fn finite_offset_component(value: f64) -> Option<f32> {
+    let value = value as f32;
+    value.is_finite().then_some(value)
+}
+
+/// Convert snapshot `modelInstances` with additive animation fields into
+/// render-space instances. Invalid transforms/attachment offsets are logged
+/// and skipped.
+pub fn snapshot_model_instances_for(
+    state: &SnapshotState,
+    view: &ViewDescription,
+) -> Option<SnapshotModelInstanceFrame> {
+    if state.snapshot.model_instances.is_empty() {
+        return None;
+    }
+    let frame = camera_frame_for_view(view)?;
+    let mut instances = Vec::with_capacity(state.snapshot.model_instances.len());
+    for instance in &state.snapshot.model_instances {
+        let Some(world_model) = model_instance_world_model(instance, frame.render_origin) else {
+            eprintln!(
+                "model instance '{}' skipped: transform contains a non-finite value",
+                instance.id
+            );
+            continue;
+        };
+        let mut draw = ModelInstanceDraw::new(
+            instance.id.clone(),
+            instance.model_id.clone(),
+            frame.render_model(world_model),
+        );
+        if let Some(tint) = instance.tint {
+            draw.tint = [
+                srgb_to_linear_channel(tint.r),
+                srgb_to_linear_channel(tint.g),
+                srgb_to_linear_channel(tint.b),
+                tint.a,
+            ];
+        }
+        if let Some(emissive) = instance.emissive {
+            draw.emissive = [emissive.r, emissive.g, emissive.b];
+        }
+        let mut attachments = Vec::with_capacity(instance.attachments.len());
+        for attachment in &instance.attachments {
+            let position = [
+                finite_offset_component(attachment.position.x),
+                finite_offset_component(attachment.position.y),
+                finite_offset_component(attachment.position.z),
+            ];
+            let rotation = [
+                finite_offset_component(attachment.rotation.x),
+                finite_offset_component(attachment.rotation.y),
+                finite_offset_component(attachment.rotation.z),
+            ];
+            let scale = [
+                finite_offset_component(attachment.scale.x),
+                finite_offset_component(attachment.scale.y),
+                finite_offset_component(attachment.scale.z),
+            ];
+            if position
+                .iter()
+                .chain(rotation.iter())
+                .chain(scale.iter())
+                .any(|value| value.is_none())
+            {
+                eprintln!(
+                    "bone attachment '{}' on instance '{}' skipped: transform contains a non-finite value",
+                    attachment.bone, instance.id
+                );
+                continue;
+            }
+            attachments.push(SnapshotBoneAttachment {
+                bone: attachment.bone.clone(),
+                model_id: attachment.model_id.clone(),
+                position: position.map(|value| value.unwrap_or(0.0)),
+                rotation: rotation.map(|value| value.unwrap_or(0.0)),
+                scale: scale.map(|value| value.unwrap_or(1.0)),
+                clip: attachment.clip.clone(),
+                clip_time: optional_time_seconds(attachment.clip_time),
+                next_clip: attachment.next_clip.clone(),
+                next_clip_time: optional_time_seconds(attachment.next_clip_time),
+                blend_weight: optional_time_seconds(attachment.blend_weight),
+            });
+        }
+        instances.push(SnapshotModelInstance {
+            draw,
+            clip: instance.clip.clone(),
+            clip_time: optional_time_seconds(instance.clip_time),
+            next_clip: instance.next_clip.clone(),
+            next_clip_time: optional_time_seconds(instance.next_clip_time),
+            blend_weight: optional_time_seconds(instance.blend_weight),
+            attachments,
+        });
+    }
+    if instances.is_empty() {
+        return None;
+    }
+    Some(SnapshotModelInstanceFrame { instances })
+}
+
 /// Камера, сфокусированная на корабле игрока.
 ///
 /// Если игрока в снапшоте нет, камера остаётся в начале координат: пустой
@@ -1508,6 +1673,12 @@ mod tests {
                 a: 1.0,
             }),
             layer: Some("ships".to_string()),
+            clip: None,
+            clip_time: None,
+            next_clip: None,
+            next_clip_time: None,
+            blend_weight: None,
+            attachments: Vec::new(),
         }]);
         // Keep the snapshot camera target present.
         let frame = chase_frame_for(&state, 1280.0, 720.0, origin).expect("chase");
@@ -1564,6 +1735,12 @@ mod tests {
             tint: None,
             emissive: None,
             layer: None,
+            clip: None,
+            clip_time: None,
+            next_clip: None,
+            next_clip_time: None,
+            blend_weight: None,
+            attachments: Vec::new(),
         }]);
         let frame = chase_frame_for(&state, 800.0, 600.0, RenderOrigin::ZERO).expect("chase");
         let view = view_with(frame, 800.0, 600.0);

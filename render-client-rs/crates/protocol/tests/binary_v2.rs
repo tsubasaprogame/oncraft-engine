@@ -366,6 +366,58 @@ fn model_instances_match_between_json_and_binary() {
 }
 
 #[test]
+fn model_instance_animation_and_attachments_survive_binary_v2() {
+    let json_line = fixture_text("model-animation-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(from_json) = decode_server_line(&json_line).unwrap() else {
+        panic!("model-animation JSON fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(3, from_json.model_instances.len());
+    assert_eq!(Some(0.25), from_json.model_instances[0].clip_time);
+    assert_eq!(1, from_json.model_instances[0].attachments.len());
+    assert!(from_json.model_instances[2].clip.is_none());
+
+    let envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(from_json.clone())).unwrap();
+    let encoded = encode_envelope_frame(&envelope).unwrap();
+    let decoded = decode_frame(&encoded).unwrap();
+    let restored = snapshot_from(&decoded);
+    assert_eq!(from_json.model_instances, restored.model_instances);
+
+    // Presence and absence both survive the proto wire: the requested clip
+    // time stays present, and the station has no clip/attachment channel.
+    let Some(v2::render_envelope::Message::Snapshot(proto)) = decoded.message else {
+        panic!("expected snapshot envelope");
+    };
+    assert_eq!(Some(0.25), proto.model_instances[0].clip_time);
+    assert_eq!(Some(0.4), proto.model_instances[0].blend_weight);
+    assert_eq!("hand_r", proto.model_instances[0].attachments[0].bone);
+    assert_eq!(Some(0.5), proto.model_instances[0].attachments[0].clip_time);
+    assert!(proto.model_instances[2].clip.is_none());
+    assert!(proto.model_instances[2].attachments.is_empty());
+
+    // Legacy model instances without animation still survive binary v2, and
+    // empty channels/attachments add no fields to old payloads.
+    let legacy_line = fixture_text("model-instances-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(legacy_from_json) = decode_server_line(&legacy_line).unwrap()
+    else {
+        panic!("model-instance JSON fixture must decode as SNAPSHOT");
+    };
+    let legacy_envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(legacy_from_json.clone()))
+            .unwrap();
+    let legacy_restored = snapshot_from(&legacy_envelope);
+    assert_eq!(
+        legacy_from_json.model_instances,
+        legacy_restored.model_instances
+    );
+    let Some(v2::render_envelope::Message::Snapshot(legacy_proto)) = legacy_envelope.message else {
+        panic!("expected snapshot envelope");
+    };
+    assert!(legacy_proto.model_instances[0].clip.is_none());
+    assert!(legacy_proto.model_instances[0].attachments.is_empty());
+}
+
+#[test]
 fn old_v2_payload_without_skinned_field_reencodes_byte_identically() {
     let bytes = std::fs::read(fixture("envelope-v2.bin")).unwrap();
     let envelope = decode_frame(&bytes).unwrap();

@@ -16,7 +16,8 @@
 //! `RenderSnapshot.skinned_entities` is carried by the v2 schema (field 102),
 //! so JSON Lines and binary transport expose the same native skinned frame.
 //! `RenderSnapshot.model_instances` is carried as field 103, so dynamic
-//! imported-model instances also survive binary transport.
+//! imported-model instances also survive binary transport, including their
+//! additive per-instance animation fields and bone attachments.
 //!
 //! `RenderSnapshot.race_hud` is an additive schema-v1 JSON field that the v2
 //! protobuf message does not contain yet, so binary transport drops it along

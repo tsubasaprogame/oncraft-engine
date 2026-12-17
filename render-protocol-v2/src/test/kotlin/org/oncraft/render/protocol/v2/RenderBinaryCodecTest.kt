@@ -42,6 +42,9 @@ class RenderBinaryCodecTest {
     private fun modelInstanceSnapshot(): RenderSnapshot =
         assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture("model-instances-snapshot-v1.json")))
 
+    private fun modelAnimationSnapshot(): RenderSnapshot =
+        assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture("model-animation-snapshot-v1.json")))
+
     private fun roundTrip(snapshot: RenderSnapshot): RenderSnapshot {
         val frame = RenderBinaryFrame.encode(RenderBinaryCodec.snapshotEnvelope(snapshot).toByteArray())
         val envelope = RenderBinaryCodec.decodeEnvelopeFrame(frame)
@@ -336,6 +339,42 @@ class RenderBinaryCodecTest {
         assertEquals(0.8f, decoded.modelInstances[0].tint?.r)
         assertEquals(0.2f, decoded.modelInstances[1].emissive?.g)
         assertEquals(2.0, decoded.modelInstances[2].scale.x)
+    }
+
+    @Test
+    fun `model instance animation and attachments round trip through binary v2`() {
+        val original = modelAnimationSnapshot()
+        assertEquals(3, original.modelInstances.size)
+
+        val decoded = roundTrip(original)
+
+        assertEquals(original.modelInstances, decoded.modelInstances)
+        val animated = decoded.modelInstances[0]
+        assertEquals("idle", animated.clip)
+        assertEquals(0.25, animated.clipTime)
+        assertEquals("wave", animated.nextClip)
+        assertEquals(0.1, animated.nextClipTime)
+        assertEquals(0.4, animated.blendWeight)
+        val torch = animated.attachments.single()
+        assertEquals("hand_r", torch.bone)
+        assertEquals("torch", torch.modelId)
+        assertEquals(0.1, torch.position.x)
+        assertEquals(0.5, torch.rotation.y)
+        assertEquals(1.0, torch.scale.x)
+        assertEquals("glow", torch.clip)
+        assertEquals(0.5, torch.clipTime)
+        assertEquals("flare", torch.nextClip)
+        assertEquals(0.05, torch.nextClipTime)
+        assertEquals(0.25, torch.blendWeight)
+
+        val shield = decoded.modelInstances[1].attachments.single()
+        assertEquals("hand_l", shield.bone)
+        assertEquals("shield", shield.modelId)
+        assertNull(shield.clip)
+        assertNull(shield.clipTime)
+        assertNull(decoded.modelInstances[2].clip)
+        assertTrue(decoded.modelInstances[2].attachments.isEmpty())
+        assertNull(decoded.modelInstances[1].nextClip)
     }
 
     @Test

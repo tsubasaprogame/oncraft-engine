@@ -187,6 +187,46 @@ class SnapshotV1RoundTripTest {
     }
 
     @Test
+    fun `model instance animation and attachments parse with generated types`() {
+        val snapshot = RenderSnapshot.newBuilder()
+            .also { JsonFormat.parser().ignoringUnknownFields().merge(fixture("model-animation-snapshot-v1.json"), it) }
+            .build()
+
+        assertEquals(3, snapshot.modelInstancesCount)
+        val animated = snapshot.getModelInstances(0)
+        assertEquals("idle", animated.clip)
+        assertEquals(0.25, animated.clipTime)
+        assertEquals("wave", animated.nextClip)
+        assertEquals(0.1, animated.nextClipTime)
+        assertEquals(0.4, animated.blendWeight)
+        assertEquals(1, animated.attachmentsCount)
+        val torch = animated.getAttachments(0)
+        assertEquals("hand_r", torch.bone)
+        assertEquals("torch", torch.modelId)
+        assertEquals(0.1, torch.position.x)
+        assertEquals(0.5, torch.rotation.y)
+        assertEquals(1.0, torch.scale.x)
+        assertEquals("glow", torch.clip)
+        assertEquals(0.5, torch.clipTime)
+        assertEquals("flare", torch.nextClip)
+        assertEquals(0.05, torch.nextClipTime)
+        assertEquals(0.25, torch.blendWeight)
+
+        val shield = snapshot.getModelInstances(1).getAttachments(0)
+        assertEquals("hand_l", shield.bone)
+        assertFalse(shield.hasClip())
+        assertFalse(shield.hasClipTime())
+        assertFalse(snapshot.getModelInstances(2).hasClip())
+        assertEquals(0, snapshot.getModelInstances(2).attachmentsCount)
+
+        val printed = JsonFormat.printer().print(snapshot)
+        val reparsed = RenderSnapshot.newBuilder()
+            .also { JsonFormat.parser().ignoringUnknownFields().merge(printed, it) }
+            .build()
+        assertEquals(snapshot.modelInstancesList, reparsed.modelInstancesList)
+    }
+
+    @Test
     fun `unknown json fields are ignored like v1`() {
         val withFutureField = fixture().replaceFirst("{", """{"futureField":123,""")
         val snapshot = RenderSnapshot.newBuilder()

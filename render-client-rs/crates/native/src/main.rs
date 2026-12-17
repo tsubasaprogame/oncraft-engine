@@ -64,10 +64,16 @@ fn run_with(args: Args) -> i32 {
             .iter()
             .find(|spec| spec.target.is_none())
             .map(|spec| spec.clip.as_str());
+        let scene_state_machine = args
+            .state_machines
+            .iter()
+            .find(|spec| spec.target.is_none())
+            .map(|spec| spec.path.as_path());
         return run_model_scene_headless(
             path,
             args.material_overrides.as_deref(),
             scene_clip,
+            scene_state_machine,
             &args.attachments,
             args.presentation,
             !args.ignore_scene_hash,
@@ -127,6 +133,10 @@ fn run_with(args: Args) -> i32 {
                 }
             }
             if let Err(error) = print_named_clip_selection(&models, &args.clips) {
+                eprintln!("{error}");
+                return 2;
+            }
+            if let Err(error) = print_named_state_machine_selection(&models, &args.state_machines) {
                 eprintln!("{error}");
                 return 2;
             }
@@ -296,6 +306,7 @@ fn run_model_scene_headless(
     path: &std::path::Path,
     overrides_path: Option<&std::path::Path>,
     clip: Option<&str>,
+    state_machine: Option<&std::path::Path>,
     attachments: &[oncraft_native::BoneAttachmentSpec],
     presentation: bool,
     verify_base_hash: bool,
@@ -347,6 +358,18 @@ fn run_model_scene_headless(
         if let Err(error) = print_scene_clip_selection(&loaded, selector) {
             eprintln!("{error}");
             return 2;
+        }
+    }
+    if let Some(state_machine_path) = state_machine {
+        match oncraft_native::StateMachine::load_file(state_machine_path, loaded.animation.as_ref())
+        {
+            Ok(machine) => {
+                print_state_machine_selection("model-scene", state_machine_path, &machine)
+            }
+            Err(error) => {
+                eprintln!("--model-state-machine: model-scene: {error}");
+                return 2;
+            }
         }
     }
     for attachment in &attachments {
@@ -486,6 +509,47 @@ fn print_named_clip_selection(
         }
     }
     Ok(())
+}
+
+fn print_named_state_machine_selection(
+    models: &[oncraft_native::LoadedNamedModel],
+    specs: &[oncraft_native::StateMachineSpec],
+) -> Result<(), String> {
+    for spec in specs {
+        let Some(target) = spec.target.as_deref() else {
+            continue;
+        };
+        let model = models
+            .iter()
+            .find(|model| model.id == target)
+            .ok_or_else(|| format!("--model-state-machine: unknown model id '{target}'"))?;
+        let machine =
+            oncraft_native::StateMachine::load_file(&spec.path, model.loaded.animation.as_ref())
+                .map_err(|error| format!("--model-state-machine: model '{}': {error}", model.id))?;
+        print_state_machine_selection(&model.id, &spec.path, &machine);
+    }
+    Ok(())
+}
+
+fn print_state_machine_selection(
+    target: &str,
+    path: &std::path::Path,
+    machine: &oncraft_native::StateMachine,
+) {
+    let state = machine.current_state();
+    println!(
+        "state-machine-selected: target={} path={} name={} initial={} states={} transitions={} parameters={} current={} clip={} time={:.3}s",
+        target,
+        path.display(),
+        machine.name(),
+        machine.initial_state(),
+        machine.states().len(),
+        machine.transitions().len(),
+        machine.parameters().declarations().len(),
+        state.name,
+        state.clip,
+        machine.current_time_seconds()
+    );
 }
 
 fn print_model_scene_summary(loaded: &oncraft_native::LoadedModelScene) {

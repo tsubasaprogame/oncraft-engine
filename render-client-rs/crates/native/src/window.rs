@@ -70,16 +70,18 @@ use crate::input_router::{
 };
 use crate::model_animation::{AnimationPlayback, ModelAnimation};
 use crate::model_scene::{
-    animated_instances_frame, attachment_frame, merge_skinned_frames, without_skinned_instances,
+    animated_snapshot_instances_frame_with_state_machines, attachment_frame,
+    attachment_frame_with_sample, merge_skinned_frames, without_skinned_instances,
     LoadedBoneAttachment, LoadedModelScene, LoadedNamedModel, ModelSceneBounds,
 };
 use crate::pick::{closest, project_point, screen_ray, Aabb, Ray};
 use crate::render_loop::{
     fps_viewmodel_draws, frame_for, model_instance_frame_for, model_instance_world_model,
     pbr_frame_for, rpg_viewmodel_draws, scene_camera_eye_world, scene_camera_frame_for,
-    skinned_frame_for,
+    skinned_frame_for, snapshot_model_instances_for,
 };
 use crate::scene_edit;
+use crate::state_machine::StateMachine;
 use crate::ui::{
     build_overlay_with_state as build_ui_overlay_with_state, UiAssets, UiClickResult, UiData,
     UiDocument, UiFrameOptions, UiInteractionState, UiOverlay, UiPointerState,
@@ -131,6 +133,10 @@ pub struct WindowOptions {
     pub models: Vec<LoadedNamedModel>,
     /// Startup clip overrides for the model scene and named models.
     pub clips: Vec<ClipSpec>,
+    /// Startup state machine for `--model-scene`, compiled against its clips.
+    pub scene_state_machine: Option<StateMachine>,
+    /// Startup state machines per named `--model` id, compiled against clips.
+    pub state_machines: BTreeMap<String, StateMachine>,
     /// `--attach` bone attachments for the model scene.
     pub attachments: Vec<LoadedBoneAttachment>,
     /// Optional external UI document rendered by the native overlay. `None`
@@ -190,6 +196,8 @@ impl Default for WindowOptions {
             model_scene: None,
             models: Vec::new(),
             clips: Vec::new(),
+            scene_state_machine: None,
+            state_machines: BTreeMap::new(),
             attachments: Vec::new(),
             ui_document: None,
             ui_screen: None,
@@ -458,6 +466,35 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         _ => Vec::new(),
     };
     validate_startup_clips(model_scene.as_ref(), &models, &args.clips)?;
+    let scene_state_machine = match args
+        .state_machines
+        .iter()
+        .find(|spec| spec.target.is_none())
+    {
+        Some(spec) => Some(load_startup_state_machine(
+            &spec.path,
+            model_scene
+                .as_ref()
+                .and_then(|loaded| loaded.animation.as_ref()),
+            "--model-scene",
+        )?),
+        None => None,
+    };
+    let mut state_machines = BTreeMap::new();
+    for spec in &args.state_machines {
+        let Some(id) = spec.target.as_deref() else {
+            continue;
+        };
+        let model = models.iter().find(|model| model.id == id).ok_or_else(|| {
+            WindowError::ModelScene(format!("--model-state-machine: unknown model id '{id}'"))
+        })?;
+        let machine = load_startup_state_machine(
+            &spec.path,
+            model.loaded.animation.as_ref(),
+            &format!("model '{id}'"),
+        )?;
+        state_machines.insert(id.to_string(), machine);
+    }
     for model in &models {
         println!(
             "model-asset: id={} path={} source={} draws={} meshes={} materials={} textures={} animated_draws={} clips={}",
@@ -536,6 +573,8 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         model_scene,
         models,
         clips: args.clips.clone(),
+        scene_state_machine,
+        state_machines,
         attachments,
         ui_document,
         ui_screen: args.ui_screen.clone(),
@@ -1213,6 +1252,31 @@ fn validate_startup_clips(
     Ok(())
 }
 
+/// Load and validate a startup `--model-state-machine` document before any GPU
+/// work. The document is compiled against the target model's clips.
+fn load_startup_state_machine(
+    path: &std::path::Path,
+    animation: Option<&ModelAnimation>,
+    target: &str,
+) -> Result<StateMachine, WindowError> {
+    let machine = StateMachine::load_file(path, animation).map_err(|error| {
+        WindowError::ModelScene(format!("--model-state-machine: {target}: {error}"))
+    })?;
+    let state = machine.current_state();
+    println!(
+        "state-machine: target={target} path={} name={} initial={} states={} transitions={} parameters={} current={} clip={}",
+        path.display(),
+        machine.name(),
+        machine.initial_state(),
+        machine.states().len(),
+        machine.transitions().len(),
+        machine.parameters().declarations().len(),
+        state.name,
+        state.clip
+    );
+    Ok(machine)
+}
+
 /// Merge snapshot instances with attachment instances. Attachment ids are
 /// generated from the registered `attach:N` name, so they never collide.
 fn merge_model_instance_frames(
@@ -1315,6 +1379,10 @@ struct WindowApp {
     model_playback: Option<AnimationPlayback>,
     /// Clip playback per named skinned model, keyed by `--model` id.
     model_playbacks: BTreeMap<String, AnimationPlayback>,
+    /// State machine driving `--model-scene` when configured.
+    model_state_machine: Option<StateMachine>,
+    /// State machines driving named models, keyed by `--model` id.
+    model_state_machines: BTreeMap<String, StateMachine>,
     /// Explicit orbit camera for the bridge-free model scene.
     model_orbit: Option<ModelSceneCamera>,
     /// Last rendered view, reused by picking so a click and the image agree.
@@ -2235,6 +2303,8 @@ impl WindowApp {
                 }
             }
         }
+        let model_state_machine = options.scene_state_machine.clone();
+        let model_state_machines = options.state_machines.clone();
         Self {
             size: [options.width.max(1), options.height.max(1)],
             ui_scale: 1.0,
@@ -2253,6 +2323,8 @@ impl WindowApp {
             camera,
             model_playback,
             model_playbacks,
+            model_state_machine,
+            model_state_machines,
             model_orbit,
             last_view: None,
             selection: None,
@@ -3817,6 +3889,16 @@ impl WindowApp {
                 }
             }
         }
+        if let Some(machine) = self.model_state_machine.as_mut() {
+            if let Err(error) = machine.update(dt_seconds) {
+                eprintln!("state-machine update skipped: {error}");
+            }
+        }
+        for machine in self.model_state_machines.values_mut() {
+            if let Err(error) = machine.update(dt_seconds) {
+                eprintln!("state-machine update skipped: {error}");
+            }
+        }
         let scene_to_view = imported_scene_model_matrix(&view);
         let imported_skinned = match (
             self.options
@@ -3825,17 +3907,33 @@ impl WindowApp {
                 .and_then(|loaded| loaded.animation.as_ref()),
             self.model_playback.as_ref(),
         ) {
-            (Some(animation), Some(playback)) => {
-                Some(playback.frame_with_model(animation, scene_to_view))
-            }
+            (Some(animation), Some(playback)) => match self.model_state_machine.as_ref() {
+                Some(machine) => Some(playback.frame_with_sample(
+                    animation,
+                    machine.sample(),
+                    false,
+                    scene_to_view,
+                )),
+                None => Some(playback.frame_with_model(animation, scene_to_view)),
+            },
             _ => None,
         };
         let snapshot_instances = state
             .as_ref()
-            .and_then(|state| model_instance_frame_for(state, &view));
-        let named_skinned = animated_instances_frame(
+            .and_then(|state| snapshot_model_instances_for(state, &view));
+        let snapshot_static_instances = snapshot_instances.as_ref().map(|frame| {
+            ModelInstanceFrame::with_instances(
+                frame
+                    .instances
+                    .iter()
+                    .map(|instance| instance.draw.clone())
+                    .collect(),
+            )
+        });
+        let named_skinned = animated_snapshot_instances_frame_with_state_machines(
             &self.options.models,
             &self.model_playbacks,
+            &self.model_state_machines,
             snapshot_instances.as_ref(),
         );
         let attachment_instances = match (
@@ -3846,7 +3944,15 @@ impl WindowApp {
             self.model_playback.as_ref(),
         ) {
             (Some(animation), Some(playback)) if !self.options.attachments.is_empty() => {
-                attachment_frame(animation, playback, &self.options.attachments)
+                match self.model_state_machine.as_ref() {
+                    Some(machine) => attachment_frame_with_sample(
+                        animation,
+                        machine.sample(),
+                        false,
+                        &self.options.attachments,
+                    ),
+                    None => attachment_frame(animation, playback, &self.options.attachments),
+                }
             }
             _ => None,
         };
@@ -3858,7 +3964,7 @@ impl WindowApp {
             imported_skinned,
         ]);
         let model_instances = without_skinned_instances(
-            merge_model_instance_frames(snapshot_instances, attachment_instances),
+            merge_model_instance_frames(snapshot_static_instances, attachment_instances),
             &self.options.models,
         );
         let counts = FrameCounts {
