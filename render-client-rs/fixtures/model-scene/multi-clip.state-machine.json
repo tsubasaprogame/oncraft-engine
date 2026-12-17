@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "name": "hero-demo",
+  "units": {
+    "length": "metres",
+    "time": "seconds",
+    "angle": "radians"
+  },
+  "initialState": "idle",
+  "parameters": [
+    {
+      "name": "moving",
+      "type": "FLOAT",
+      "defaultValue": 0.0
+    },
+    {
+      "name": "jump",
+      "type": "BOOL",
+      "defaultValue": false
+    }
+  ],
+  "states": [
+    {
+      "name": "idle",
+      "clip": "wave",
+      "loop": true,
+      "speed": 1.0,
+      "startTimeSeconds": 0.0
+    },
+    {
+      "name": "jump",
+      "clip": "jump",
+      "loop": false,
+      "speed": 1.0,
+      "startTimeSeconds": 0.0
+    },
+    {
+      "name": "spin",
+      "clip": "spin",
+      "loop": true,
+      "speed": 1.0,
+      "startTimeSeconds": 0.0
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "jump",
+      "conditions": [
+        {
+          "type": "BOOL",
+          "parameter": "jump",
+          "value": true
+        }
+      ],
+      "durationSeconds": 0.2,
+      "priority": 2
+    },
+    {
+      "from": "idle",
+      "to": "spin",
+      "conditions": [
+        {
+          "type": "NUMERIC",
+          "parameter": "moving",
+          "comparison": "GREATER",
+          "value": 0.5
+        }
+      ],
+      "durationSeconds": 0.1,
+      "priority": 1
+    },
+    {
+      "from": "jump",
+      "to": "idle",
+      "conditions": [
+        {
+          "type": "BOOL",
+          "parameter": "jump",
+          "value": false
+        }
+      ],
+      "durationSeconds": 0.0,
+      "priority": 1
+    }
+  ]
+}

@@ -55,6 +55,10 @@ include(":fps-core")
 // Runnable FPS arena demo: Jolt world -> RenderSnapshot -> native wgpu client.
 include(":fps-demo")
 
+// Runnable original RPG vertical slice: Cinderwatch escape -> Thornvale road ->
+// Alderwatch Spear Gate, with an additive RPG HUD channel.
+include(":rpg-demo")
+
 // Deterministic, genre-agnostic ECS foundation: entities, typed components,
 // stable queries, deferred structural commands and engine-plugin wiring.
 include(":ecs-core")

@@ -11,8 +11,17 @@ import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.oncraft.animation.AnimationClip
+import org.oncraft.animation.AnimationCondition
+import org.oncraft.animation.AnimationParameter
+import org.oncraft.animation.AnimationParameterSet
+import org.oncraft.animation.AnimationParameterType
+import org.oncraft.animation.AnimationParameterValue
+import org.oncraft.animation.AnimationState
+import org.oncraft.animation.AnimationStateMachine
+import org.oncraft.animation.AnimationTransition
 import org.oncraft.animation.Bone
 import org.oncraft.animation.BoneChannel
+import org.oncraft.animation.NumericComparison
 import org.oncraft.animation.Quat
 import org.oncraft.animation.QuatKey
 import org.oncraft.animation.Skeleton
@@ -39,6 +48,9 @@ import org.oncraft.animation.VectorKey
 object AnimationJson {
     /** Document id used by [writeSkeleton] when the caller does not supply one. */
     const val DEFAULT_SKELETON_ID: String = "skeleton"
+
+    /** Document name used by [writeStateMachine] when the caller does not supply one. */
+    const val DEFAULT_STATE_MACHINE_NAME: String = "stateMachine"
 
     private val mapper: ObjectMapper = ObjectMapper()
         .registerModule(KotlinModule.Builder().build())
@@ -123,6 +135,47 @@ object AnimationJson {
         val clip = document.toClip()
         skeleton?.let { clip.validateFor(it) }
         return clip
+    }
+
+    /**
+     * Serializes [machine] as a canonical v1 state-machine document.
+     *
+     * States reference their clips by [AnimationClip.name]; clip channels and the skeleton are not
+     * embedded. [name] is document metadata and must be non-blank. Transition order and parameter
+     * declaration order are preserved because both affect deterministic evaluation.
+     */
+    fun writeStateMachine(
+        machine: AnimationStateMachine,
+        name: String = DEFAULT_STATE_MACHINE_NAME,
+    ): String {
+        if (name.isBlank()) {
+            throw AnimationFormatException("Animation state machine document name must not be blank")
+        }
+        return encode(machine.toStateMachineDocument(name))
+    }
+
+    /**
+     * Parses a v1 state-machine document and constructs a validated [AnimationStateMachine].
+     *
+     * [clips] resolves every state's clip name; a state that references a missing clip is a
+     * format-level error. The core constructs the machine with [skeleton], so it still validates
+     * state names, clip/skeleton compatibility, transitions and parameters.
+     *
+     * @throws AnimationFormatException for malformed JSON, an unsupported schema version or units,
+     *   missing required fields, non-finite numbers, invalid enum values, a blank document name or
+     *   an unknown clip reference.
+     * @throws org.oncraft.animation.AnimationException when the core rejects the machine itself.
+     */
+    fun readStateMachine(
+        json: String,
+        skeleton: Skeleton,
+        clips: Map<String, AnimationClip>,
+    ): AnimationStateMachine {
+        val root = parseObject(json, "Animation state machine")
+        validateVersion(root.requiredInt("schemaVersion", "Animation state machine document"))
+        val document = parseStateMachineDocument(root)
+        validateUnits(document.units, "Animation state machine document")
+        return document.toStateMachine(skeleton, clips)
     }
 
     private fun encode(document: Any): String = try {
@@ -282,6 +335,134 @@ object AnimationJson {
         )
     }
 
+    private fun parseStateMachineDocument(root: ObjectNode): AnimationStateMachineDocument {
+        val context = "Animation state machine document"
+        return AnimationStateMachineDocument(
+            schemaVersion = root.requiredInt("schemaVersion", context),
+            name = root.requiredText("name", context),
+            units = parseUnits(root.requiredObject("units", context), "$context units"),
+            initialState = root.requiredText("initialState", context),
+            parameters = root.requiredArray("parameters", context).mapIndexed { index, node ->
+                parseParameter(node, index)
+            },
+            states = root.requiredArray("states", context).mapIndexed { index, node ->
+                parseState(node, index)
+            },
+            transitions = root.requiredArray("transitions", context).mapIndexed { index, node ->
+                parseTransition(node, index)
+            },
+        )
+    }
+
+    private fun parseParameter(node: JsonNode, index: Int): AnimationParameterDocument {
+        val context = "Animation state machine parameter[$index]"
+        val objectNode = node.requireObject(context)
+        val type = parseParameterType(objectNode.requiredText("type", context), "$context type")
+        val defaultValue: Any = when (type) {
+            AnimationParameterType.FLOAT ->
+                objectNode.requiredFiniteFloat("defaultValue", context)
+            AnimationParameterType.BOOL -> objectNode.requiredBoolean("defaultValue", context)
+            AnimationParameterType.STRING -> objectNode.requiredText("defaultValue", context)
+        }
+        return AnimationParameterDocument(
+            name = objectNode.requiredText("name", context),
+            type = type,
+            defaultValue = defaultValue,
+        )
+    }
+
+    private fun parseState(node: JsonNode, index: Int): AnimationStateDocument {
+        val context = "Animation state machine state[$index]"
+        val objectNode = node.requireObject(context)
+        return AnimationStateDocument(
+            name = objectNode.requiredText("name", context),
+            clip = objectNode.requiredText("clip", context),
+            loop = objectNode.requiredBoolean("loop", context),
+            speed = objectNode.requiredFiniteFloat("speed", context),
+            startTimeSeconds = objectNode.requiredFiniteFloat("startTimeSeconds", context),
+        )
+    }
+
+    private fun parseTransition(node: JsonNode, index: Int): AnimationTransitionDocument {
+        val context = "Animation state machine transition[$index]"
+        val objectNode = node.requireObject(context)
+        return AnimationTransitionDocument(
+            from = objectNode.requiredText("from", context),
+            to = objectNode.requiredText("to", context),
+            conditions = objectNode.requiredArray("conditions", context).mapIndexed {
+                    conditionIndex,
+                    conditionNode,
+                ->
+                parseCondition(conditionNode, "$context.conditions[$conditionIndex]")
+            },
+            durationSeconds = objectNode.requiredFiniteFloat("durationSeconds", context),
+            priority = objectNode.requiredInt("priority", context),
+        )
+    }
+
+    private fun parseCondition(node: JsonNode, context: String): AnimationConditionDocument {
+        val objectNode = node.requireObject(context)
+        val type = parseConditionType(objectNode.requiredText("type", context), "$context field 'type'")
+        val parameter = objectNode.requiredText("parameter", context)
+        return when (type) {
+            AnimationConditionType.NUMERIC -> AnimationConditionDocument(
+                type = type,
+                parameter = parameter,
+                comparison = parseNumericComparison(
+                    objectNode.requiredText("comparison", context),
+                    "$context field 'comparison'",
+                ),
+                value = objectNode.requiredFiniteFloat("value", context),
+            )
+            AnimationConditionType.BOOL -> {
+                rejectComparison(objectNode, type, context)
+                AnimationConditionDocument(
+                    type = type,
+                    parameter = parameter,
+                    value = objectNode.requiredBoolean("value", context),
+                )
+            }
+            AnimationConditionType.STRING -> {
+                rejectComparison(objectNode, type, context)
+                AnimationConditionDocument(
+                    type = type,
+                    parameter = parameter,
+                    value = objectNode.requiredText("value", context),
+                )
+            }
+        }
+    }
+
+    private fun rejectComparison(objectNode: ObjectNode, type: AnimationConditionType, context: String) {
+        val comparison = objectNode.get("comparison")
+        if (comparison != null && !comparison.isNull) {
+            throw AnimationFormatException(
+                "$context of type $type must not declare field 'comparison'",
+            )
+        }
+    }
+
+    private fun parseParameterType(text: String, context: String): AnimationParameterType =
+        AnimationParameterType.entries.firstOrNull { it.name == text }
+            ?: throw AnimationFormatException(
+                "$context has unsupported parameter type '$text' " +
+                    "(supported: ${AnimationParameterType.entries.joinToString(", ") { it.name }})",
+            )
+
+    private fun parseConditionType(text: String, context: String): AnimationConditionType =
+        AnimationConditionType.entries.firstOrNull { it.name == text }
+            ?: throw AnimationFormatException(
+                "$context has unsupported condition type '$text' " +
+                    "(supported: ${AnimationConditionType.entries.joinToString(", ") { it.name }})",
+            )
+
+    private fun parseNumericComparison(text: String, context: String): NumericComparison =
+        NumericComparison.entries.firstOrNull { it.name == text }
+            ?: throw AnimationFormatException(
+                "$context has unsupported numeric comparison '$text' " +
+                    "(supported: ${NumericComparison.entries.joinToString(", ") { it.name }})",
+            )
+
     private fun SkeletonDocument.toSkeleton(): Skeleton {
         if (id.isBlank()) {
             throw AnimationFormatException("Skeleton document id must not be blank")
@@ -396,6 +577,183 @@ object AnimationJson {
             )
         },
     )
+
+    private fun AnimationStateMachineDocument.toStateMachine(
+        skeleton: Skeleton,
+        clips: Map<String, AnimationClip>,
+    ): AnimationStateMachine {
+        if (name.isBlank()) {
+            throw AnimationFormatException("Animation state machine document name must not be blank")
+        }
+        if (initialState.isBlank()) {
+            throw AnimationFormatException("Animation state machine initialState must not be blank")
+        }
+        val declaredParameters = parameters.map { parameter ->
+            val value = when (parameter.type) {
+                AnimationParameterType.FLOAT -> {
+                    val number = parameter.defaultValue as? Number
+                        ?: throw AnimationFormatException(
+                            "Animation parameter '${parameter.name}' default value must be a number",
+                        )
+                    val default = number.toFloat()
+                    if (!default.isFinite()) {
+                        throw AnimationFormatException(
+                            "Animation parameter '${parameter.name}' default value must be finite, " +
+                                "got $default",
+                        )
+                    }
+                    AnimationParameterValue.FloatValue(default)
+                }
+                AnimationParameterType.BOOL -> AnimationParameterValue.BoolValue(
+                    parameter.defaultValue as? Boolean
+                        ?: throw AnimationFormatException(
+                            "Animation parameter '${parameter.name}' default value must be a boolean",
+                        ),
+                )
+                AnimationParameterType.STRING -> AnimationParameterValue.StringValue(
+                    parameter.defaultValue as? String
+                        ?: throw AnimationFormatException(
+                            "Animation parameter '${parameter.name}' default value must be a string",
+                        ),
+                )
+            }
+            AnimationParameter(parameter.name, parameter.type, value)
+        }
+        val coreStates = states.map { state ->
+            if (state.clip.isBlank()) {
+                throw AnimationFormatException(
+                    "Animation state '${state.name}' clip reference must not be blank",
+                )
+            }
+            val clip = clips[state.clip] ?: throw AnimationFormatException(
+                "Animation state '${state.name}' references unknown clip '${state.clip}'",
+            )
+            AnimationState(
+                name = state.name,
+                clip = clip,
+                loop = state.loop,
+                speed = state.speed,
+                startTimeSeconds = state.startTimeSeconds,
+            )
+        }
+        val coreTransitions = transitions.map { transition ->
+            AnimationTransition(
+                from = transition.from,
+                to = transition.to,
+                conditions = transition.conditions.map { it.toCoreCondition() },
+                durationSeconds = transition.durationSeconds,
+                priority = transition.priority,
+            )
+        }
+        return AnimationStateMachine(
+            skeleton = skeleton,
+            states = coreStates,
+            initialState = initialState,
+            transitions = coreTransitions,
+            parameters = AnimationParameterSet(declaredParameters),
+        )
+    }
+
+    private fun AnimationConditionDocument.toCoreCondition(): AnimationCondition = when (type) {
+        AnimationConditionType.NUMERIC -> {
+            val comparison = comparison ?: throw AnimationFormatException(
+                "Animation NUMERIC condition for '$parameter' must declare a comparison",
+            )
+            val number = value as? Number ?: throw AnimationFormatException(
+                "Animation NUMERIC condition for '$parameter' must compare against a number",
+            )
+            val threshold = number.toFloat()
+            if (!threshold.isFinite()) {
+                throw AnimationFormatException(
+                    "Animation NUMERIC condition for '$parameter' must compare against a finite " +
+                        "value, got $threshold",
+                )
+            }
+            AnimationCondition.Numeric(parameter, comparison, threshold)
+        }
+        AnimationConditionType.BOOL -> {
+            if (comparison != null) {
+                throw AnimationFormatException(
+                    "Animation BOOL condition for '$parameter' must not declare a comparison",
+                )
+            }
+            AnimationCondition.BoolEquals(
+                parameter,
+                value as? Boolean ?: throw AnimationFormatException(
+                    "Animation BOOL condition for '$parameter' must compare against a boolean",
+                ),
+            )
+        }
+        AnimationConditionType.STRING -> {
+            if (comparison != null) {
+                throw AnimationFormatException(
+                    "Animation STRING condition for '$parameter' must not declare a comparison",
+                )
+            }
+            AnimationCondition.StringEquals(
+                parameter,
+                value as? String ?: throw AnimationFormatException(
+                    "Animation STRING condition for '$parameter' must compare against a string",
+                ),
+            )
+        }
+    }
+
+    private fun AnimationStateMachine.toStateMachineDocument(name: String): AnimationStateMachineDocument =
+        AnimationStateMachineDocument(
+            schemaVersion = AnimationFormat.CURRENT_VERSION,
+            name = name,
+            units = AnimationUnits.CANONICAL,
+            initialState = initialState,
+            parameters = parameters.declarations.map { parameter ->
+                AnimationParameterDocument(
+                    name = parameter.name,
+                    type = parameter.type,
+                    defaultValue = when (val value = parameter.defaultValue) {
+                        is AnimationParameterValue.FloatValue -> value.value
+                        is AnimationParameterValue.BoolValue -> value.value
+                        is AnimationParameterValue.StringValue -> value.value
+                    },
+                )
+            },
+            states = states.map { state ->
+                AnimationStateDocument(
+                    name = state.name,
+                    clip = state.clip.name,
+                    loop = state.loop,
+                    speed = state.speed,
+                    startTimeSeconds = state.startTimeSeconds,
+                )
+            },
+            transitions = transitions.map { transition ->
+                AnimationTransitionDocument(
+                    from = transition.from,
+                    to = transition.to,
+                    conditions = transition.conditions.map { it.toDocument() },
+                    durationSeconds = transition.durationSeconds,
+                    priority = transition.priority,
+                )
+            },
+        )
+
+    private fun AnimationCondition.toDocument(): AnimationConditionDocument = when (this) {
+        is AnimationCondition.Numeric -> AnimationConditionDocument(
+            type = AnimationConditionType.NUMERIC,
+            parameter = parameter,
+            comparison = comparison,
+            value = value,
+        )
+        is AnimationCondition.BoolEquals -> AnimationConditionDocument(
+            type = AnimationConditionType.BOOL,
+            parameter = parameter,
+            value = value,
+        )
+        is AnimationCondition.StringEquals -> AnimationConditionDocument(
+            type = AnimationConditionType.STRING,
+            parameter = parameter,
+            value = value,
+        )
+    }
 }
 
 private fun JsonNode.requireObject(context: String): ObjectNode {

@@ -753,6 +753,113 @@ public object RenderSnapshotKt {
       _builder.clearModelInstances()
     }
 
+
+    /**
+     * An uninstantiable, behaviorless type to represent the field in
+     * generics.
+     */
+    @kotlin.OptIn(com.google.protobuf.kotlin.OnlyForUseByGeneratedProtoCode::class)
+    public class ParticleEmittersProxy private constructor() : com.google.protobuf.kotlin.DslProxy()
+    /**
+     * ```
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;`
+     */
+     public val particleEmitters: com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderParticleEmitter, ParticleEmittersProxy>
+      @kotlin.jvm.JvmSynthetic
+      get() = com.google.protobuf.kotlin.DslList(
+        _builder.getParticleEmittersList()
+      )
+    /**
+     * ```
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;`
+     * @param value The particleEmitters to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("addParticleEmitters")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderParticleEmitter, ParticleEmittersProxy>.add(value: org.oncraft.render.schema.v2.RenderParticleEmitter) {
+      _builder.addParticleEmitters(value)
+    }
+    /**
+     * ```
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;`
+     * @param value The particleEmitters to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("plusAssignParticleEmitters")
+    @Suppress("NOTHING_TO_INLINE")
+    public inline operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderParticleEmitter, ParticleEmittersProxy>.plusAssign(value: org.oncraft.render.schema.v2.RenderParticleEmitter) {
+      add(value)
+    }
+    /**
+     * ```
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;`
+     * @param values The particleEmitters to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("addAllParticleEmitters")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderParticleEmitter, ParticleEmittersProxy>.addAll(values: kotlin.collections.Iterable<org.oncraft.render.schema.v2.RenderParticleEmitter>) {
+      _builder.addAllParticleEmitters(values)
+    }
+    /**
+     * ```
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;`
+     * @param values The particleEmitters to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("plusAssignAllParticleEmitters")
+    @Suppress("NOTHING_TO_INLINE")
+    public inline operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderParticleEmitter, ParticleEmittersProxy>.plusAssign(values: kotlin.collections.Iterable<org.oncraft.render.schema.v2.RenderParticleEmitter>) {
+      addAll(values)
+    }
+    /**
+     * ```
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;`
+     * @param index The index to set the value at.
+     * @param value The particleEmitters to set.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("setParticleEmitters")
+    public operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderParticleEmitter, ParticleEmittersProxy>.set(index: kotlin.Int, value: org.oncraft.render.schema.v2.RenderParticleEmitter) {
+      _builder.setParticleEmitters(index, value)
+    }
+    /**
+     * ```
+     * Additive v1 particle-emitter channel. An empty list is not encoded, so an
+     * absent channel re-encodes exactly like older v2 payloads.
+     * ```
+     *
+     * `repeated .oncraft.render.v2.RenderParticleEmitter particle_emitters = 104;`
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("clearParticleEmitters")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderParticleEmitter, ParticleEmittersProxy>.clear() {
+      _builder.clearParticleEmitters()
+    }
+
   }
 }
 @kotlin.jvm.JvmSynthetic

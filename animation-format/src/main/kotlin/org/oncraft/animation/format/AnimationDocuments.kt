@@ -1,8 +1,11 @@
 package org.oncraft.animation.format
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
+import org.oncraft.animation.AnimationParameterType
+import org.oncraft.animation.NumericComparison
 
 /**
  * Versioned JSON representation of a [org.oncraft.animation.Skeleton].
@@ -90,4 +93,74 @@ data class VectorKeyDocument @JsonCreator constructor(
 data class QuaternionKeyDocument @JsonCreator constructor(
     @JsonProperty("timeSeconds") val timeSeconds: Float,
     @JsonProperty("value") val value: QuaternionDocument,
+)
+
+/** Kind of an [AnimationConditionDocument]: numeric comparison, boolean equality or string equality. */
+enum class AnimationConditionType {
+    NUMERIC,
+    BOOL,
+    STRING,
+}
+
+/**
+ * Versioned JSON representation of an [org.oncraft.animation.AnimationStateMachine].
+ *
+ * The document is a graph definition: [states] reference clips by `clip` name and do not embed
+ * clip channels, so the reader resolves them from a caller-supplied clip library. [parameters]
+ * records declarations and default values in declaration order. [transitions] preserve their
+ * order because equal priorities are broken by the earliest transition in the list.
+ */
+@JsonPropertyOrder("schemaVersion", "name", "units", "initialState", "parameters", "states", "transitions")
+data class AnimationStateMachineDocument @JsonCreator constructor(
+    @JsonProperty("schemaVersion") val schemaVersion: Int,
+    @JsonProperty("name") val name: String,
+    @JsonProperty("units") val units: AnimationUnits,
+    @JsonProperty("initialState") val initialState: String,
+    @JsonProperty("parameters") val parameters: List<AnimationParameterDocument>,
+    @JsonProperty("states") val states: List<AnimationStateDocument>,
+    @JsonProperty("transitions") val transitions: List<AnimationTransitionDocument>,
+)
+
+/**
+ * One typed parameter declaration. [defaultValue] is a JSON number for `FLOAT`, a JSON boolean
+ * for `BOOL` and a JSON string for `STRING`.
+ */
+@JsonPropertyOrder("name", "type", "defaultValue")
+data class AnimationParameterDocument @JsonCreator constructor(
+    @JsonProperty("name") val name: String,
+    @JsonProperty("type") val type: AnimationParameterType,
+    @JsonProperty("defaultValue") val defaultValue: Any,
+)
+
+/** One state of an [AnimationStateMachineDocument]; [clip] is the referenced clip's name. */
+@JsonPropertyOrder("name", "clip", "loop", "speed", "startTimeSeconds")
+data class AnimationStateDocument @JsonCreator constructor(
+    @JsonProperty("name") val name: String,
+    @JsonProperty("clip") val clip: String,
+    @JsonProperty("loop") val loop: Boolean,
+    @JsonProperty("speed") val speed: Float,
+    @JsonProperty("startTimeSeconds") val startTimeSeconds: Float,
+)
+
+/** One directed transition of an [AnimationStateMachineDocument]. */
+@JsonPropertyOrder("from", "to", "conditions", "durationSeconds", "priority")
+data class AnimationTransitionDocument @JsonCreator constructor(
+    @JsonProperty("from") val from: String,
+    @JsonProperty("to") val to: String,
+    @JsonProperty("conditions") val conditions: List<AnimationConditionDocument>,
+    @JsonProperty("durationSeconds") val durationSeconds: Float,
+    @JsonProperty("priority") val priority: Int,
+)
+
+/**
+ * One transition condition. `NUMERIC` carries a `comparison` and a finite numeric `value`;
+ * `BOOL` and `STRING` omit `comparison` and compare equality against a boolean/string `value`.
+ */
+@JsonPropertyOrder("type", "parameter", "comparison", "value")
+data class AnimationConditionDocument @JsonCreator constructor(
+    @JsonProperty("type") val type: AnimationConditionType,
+    @JsonProperty("parameter") val parameter: String,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonProperty("comparison") val comparison: NumericComparison? = null,
+    @JsonProperty("value") val value: Any,
 )

@@ -1,0 +1,67 @@
+{
+  "schemaVersion" : 1,
+  "name" : "locomotion",
+  "units" : {
+    "length" : "metres",
+    "time" : "seconds",
+    "angle" : "radians"
+  },
+  "initialState" : "idle",
+  "parameters" : [ {
+    "name" : "speed",
+    "type" : "FLOAT",
+    "defaultValue" : 0.0
+  }, {
+    "name" : "grounded",
+    "type" : "BOOL",
+    "defaultValue" : true
+  }, {
+    "name" : "mode",
+    "type" : "STRING",
+    "defaultValue" : "idle"
+  } ],
+  "states" : [ {
+    "name" : "idle",
+    "clip" : "idle",
+    "loop" : true,
+    "speed" : 1.5,
+    "startTimeSeconds" : 0.25
+  }, {
+    "name" : "wave",
+    "clip" : "wave",
+    "loop" : false,
+    "speed" : 0.5,
+    "startTimeSeconds" : 0.0
+  } ],
+  "transitions" : [ {
+    "from" : "idle",
+    "to" : "wave",
+    "conditions" : [ {
+      "type" : "NUMERIC",
+      "parameter" : "speed",
+      "comparison" : "GREATER",
+      "value" : 0.5
+    }, {
+      "type" : "BOOL",
+      "parameter" : "grounded",
+      "value" : true
+    } ],
+    "durationSeconds" : 0.25,
+    "priority" : 2
+  }, {
+    "from" : "wave",
+    "to" : "idle",
+    "conditions" : [ {
+      "type" : "STRING",
+      "parameter" : "mode",
+      "value" : "idle"
+    }, {
+      "type" : "NUMERIC",
+      "parameter" : "speed",
+      "comparison" : "LESS_OR_EQUAL",
+      "value" : 0.1
+    } ],
+    "durationSeconds" : 0.0,
+    "priority" : 0
+  } ]
+}

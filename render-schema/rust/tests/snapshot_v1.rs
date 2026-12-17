@@ -13,6 +13,8 @@ const SKINNED_SNAPSHOT_V1: &str =
     include_str!("../../../render-client-rs/fixtures/skinned-snapshot-v1.json");
 const MODEL_INSTANCES_V1: &str =
     include_str!("../../../render-client-rs/fixtures/model-instances-snapshot-v1.json");
+const MODEL_ANIMATION_V1: &str =
+    include_str!("../../../render-client-rs/fixtures/model-animation-snapshot-v1.json");
 
 #[test]
 fn skinned_entities_parse_with_generated_types() {
@@ -68,6 +70,39 @@ fn model_instances_parse_and_round_trip_with_generated_types() {
     assert_eq!(2.0, station.scale.as_ref().expect("scale").x);
 
     let json = serde_json::to_string(&snapshot).expect("model-instance snapshot serializes");
+    let reparsed: RenderSnapshot = serde_json::from_str(&json).expect("reparses");
+    assert_eq!(snapshot.model_instances, reparsed.model_instances);
+}
+
+#[test]
+fn model_instance_animation_and_attachments_round_trip_with_generated_types() {
+    let snapshot: RenderSnapshot =
+        serde_json::from_str(MODEL_ANIMATION_V1).expect("model-animation fixture parses");
+
+    assert_eq!(3, snapshot.model_instances.len());
+    let animated = &snapshot.model_instances[0];
+    assert_eq!(animated.clip.as_deref(), Some("idle"));
+    assert_eq!(animated.clip_time, Some(0.25));
+    assert_eq!(animated.next_clip.as_deref(), Some("wave"));
+    assert_eq!(animated.next_clip_time, Some(0.1));
+    assert_eq!(animated.blend_weight, Some(0.4));
+    let torch = &animated.attachments[0];
+    assert_eq!(torch.bone, "hand_r");
+    assert_eq!(torch.model_id, "torch");
+    assert_eq!(torch.position.as_ref().expect("position").x, 0.1);
+    assert_eq!(torch.rotation.as_ref().expect("rotation").y, 0.5);
+    assert_eq!(torch.scale.as_ref().expect("scale").x, 1.0);
+    assert_eq!(torch.clip.as_deref(), Some("glow"));
+    assert_eq!(torch.clip_time, Some(0.5));
+    assert_eq!(torch.next_clip.as_deref(), Some("flare"));
+    assert_eq!(torch.next_clip_time, Some(0.05));
+    assert_eq!(torch.blend_weight, Some(0.25));
+    assert!(snapshot.model_instances[1].next_clip.is_none());
+    assert!(snapshot.model_instances[1].attachments[0].clip.is_none());
+    assert!(snapshot.model_instances[2].clip.is_none());
+    assert!(snapshot.model_instances[2].attachments.is_empty());
+
+    let json = serde_json::to_string(&snapshot).expect("model-animation snapshot serializes");
     let reparsed: RenderSnapshot = serde_json::from_str(&json).expect("reparses");
     assert_eq!(snapshot.model_instances, reparsed.model_instances);
 }

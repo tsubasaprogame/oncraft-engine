@@ -2,9 +2,16 @@ package org.oncraft.animation.format
 
 import org.junit.jupiter.api.Test
 import org.oncraft.animation.AnimationClip
+import org.oncraft.animation.AnimationCondition
 import org.oncraft.animation.AnimationException
+import org.oncraft.animation.AnimationParameter
+import org.oncraft.animation.AnimationParameterSet
+import org.oncraft.animation.AnimationState
+import org.oncraft.animation.AnimationStateMachine
+import org.oncraft.animation.AnimationTransition
 import org.oncraft.animation.Bone
 import org.oncraft.animation.BoneChannel
+import org.oncraft.animation.NumericComparison
 import org.oncraft.animation.Quat
 import org.oncraft.animation.QuatKey
 import org.oncraft.animation.Skeleton
@@ -256,6 +263,238 @@ class AnimationJsonTest {
         assertTrue(error.message!!.contains("at least one bone channel"))
     }
 
+    @Test
+    fun `state machine round-trips with parameters states transitions and canonical field order`() {
+        val skeleton = sampleSkeleton()
+        val clips = sampleClips().associateBy { it.name }
+        val json = AnimationJson.writeStateMachine(sampleStateMachine(), name = "locomotion")
+        assertOrder(
+            json,
+            "\"schemaVersion\"",
+            "\"name\"",
+            "\"units\"",
+            "\"initialState\"",
+            "\"parameters\"",
+            "\"states\"",
+            "\"transitions\"",
+        )
+        assertOrder(
+            json,
+            "\"initialState\" : \"idle\"",
+            "\"states\"",
+            "\"transitions\"",
+            "\"from\" : \"idle\"",
+        )
+        assertTrue(json.indexOf("\"name\" : \"speed\"") < json.indexOf("\"name\" : \"grounded\""))
+        assertTrue(json.indexOf("\"name\" : \"grounded\"") < json.indexOf("\"name\" : \"mode\""))
+        assertTrue(json.indexOf("\"name\" : \"idle\"") < json.indexOf("\"name\" : \"wave\""))
+        assertTrue(
+            json.indexOf("\"from\" : \"idle\"") < json.indexOf("\"from\" : \"wave\""),
+            "transition order must be preserved",
+        )
+        assertTrue(json.contains("\"type\" : \"NUMERIC\""))
+        assertTrue(json.contains("\"comparison\" : \"GREATER\""))
+        assertTrue(json.contains("\"type\" : \"BOOL\""))
+        assertTrue(json.contains("\"type\" : \"STRING\""))
+        assertEquals(2, Regex("\"comparison\"").findAll(json).count())
+
+        val machine = AnimationJson.readStateMachine(json, skeleton, clips)
+        assertEquals("idle", machine.initialState)
+        assertEquals(listOf("idle", "wave"), machine.states.map { it.name })
+        assertEquals(listOf("idle", "wave"), machine.states.map { it.clip.name })
+        assertEquals(listOf(1.5f, 0.5f), machine.states.map { it.speed })
+        assertEquals(listOf(0.25f, 0f), machine.states.map { it.startTimeSeconds })
+        assertEquals(listOf(true, false), machine.states.map { it.loop })
+        assertEquals(listOf("speed", "grounded", "mode"), machine.parameters.names)
+        assertEquals(0f, machine.parameters.getFloat("speed"))
+        assertEquals(true, machine.parameters.getBool("grounded"))
+        assertEquals("idle", machine.parameters.getString("mode"))
+        assertEquals(listOf("idle", "wave"), machine.transitions.map { it.from })
+        assertEquals(listOf("wave", "idle"), machine.transitions.map { it.to })
+        assertEquals(listOf(0.25f, 0f), machine.transitions.map { it.durationSeconds })
+        assertEquals(listOf(2, 0), machine.transitions.map { it.priority })
+        assertEquals(
+            listOf(
+                AnimationCondition.Numeric("speed", NumericComparison.GREATER, 0.5f),
+                AnimationCondition.BoolEquals("grounded", true),
+            ),
+            machine.transitions[0].conditions,
+        )
+        assertEquals(
+            listOf(
+                AnimationCondition.StringEquals("mode", "idle"),
+                AnimationCondition.Numeric("speed", NumericComparison.LESS_OR_EQUAL, 0.1f),
+            ),
+            machine.transitions[1].conditions,
+        )
+
+        machine.update(0f)
+        assertEquals("idle", machine.currentState.name)
+        machine.setParameter("speed", 1f)
+        machine.update(0.1f)
+        assertEquals("idle", machine.currentState.name)
+        assertEquals("wave", machine.nextState?.name)
+        assertTrue(machine.isTransitioning)
+        assertEquals("wave", machine.nextState?.clip?.name)
+    }
+
+    @Test
+    fun `canonical state machine fixture matches writer output`() {
+        assertEquals(
+            stateMachineFixture().trim(),
+            AnimationJson.writeStateMachine(sampleStateMachine(), name = "locomotion"),
+        )
+    }
+
+    @Test
+    fun `state machine write read write is idempotent`() {
+        val skeleton = sampleSkeleton()
+        val clips = sampleClips().associateBy { it.name }
+
+        val json = AnimationJson.writeStateMachine(sampleStateMachine(), name = "locomotion")
+
+        assertEquals(
+            json,
+            AnimationJson.writeStateMachine(
+                AnimationJson.readStateMachine(json, skeleton, clips),
+                name = "locomotion",
+            ),
+        )
+    }
+
+    @Test
+    fun `state machine unknown fields are ignored at document and nested levels`() {
+        val skeleton = sampleSkeleton()
+        val clips = sampleClips().associateBy { it.name }
+        val json = stateMachineFixture()
+            .replace(
+                "\"schemaVersion\" : 1,",
+                "\"schemaVersion\" : 1,\n  \"futureTopLevel\" : {\"a\" : 1},",
+            )
+            .replaceFirst("\"initialState\" : \"idle\",", "\"initialState\" : \"idle\",\n  \"futureGraph\" : [1, 2],")
+            .replaceFirst("\"clip\" : \"idle\",", "\"clip\" : \"idle\",\n      \"futureState\" : true,")
+            .replaceFirst("\"priority\" : 2,", "\"priority\" : 2,\n      \"futureTransition\" : \"x\",")
+
+        val machine = AnimationJson.readStateMachine(json, skeleton, clips)
+
+        assertEquals("idle", machine.initialState)
+        assertEquals(2, machine.transitions.size)
+    }
+
+    @Test
+    fun `state machine rejects unsupported version and units`() {
+        val skeleton = sampleSkeleton()
+        val clips = sampleClips().associateBy { it.name }
+        val future = stateMachineFixture().replaceFirst("\"schemaVersion\" : 1", "\"schemaVersion\" : 2")
+        val versionError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(future, skeleton, clips)
+        }
+        assertTrue(versionError.message!!.contains("Unsupported animation schema version 2"))
+
+        val wrongUnits = stateMachineFixture().replace("\"length\" : \"metres\"", "\"length\" : \"feet\"")
+        val unitsError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(wrongUnits, skeleton, clips)
+        }
+        assertTrue(unitsError.message!!.contains("unsupported units"))
+    }
+
+    @Test
+    fun `state machine missing required fields are rejected`() {
+        val skeleton = sampleSkeleton()
+        val clips = sampleClips().associateBy { it.name }
+        val noClip = stateMachineFixture().replaceFirst("\"clip\" : \"idle\",\n", "")
+        val clipError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(noClip, skeleton, clips)
+        }
+        assertTrue(clipError.message!!.contains("missing required field 'clip'"))
+
+        val noTransitions = stateMachineFixture().replace("\"transitions\" : [", "\"futureTransitions\" : [")
+        val transitionsError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(noTransitions, skeleton, clips)
+        }
+        assertTrue(transitionsError.message!!.contains("missing required field 'transitions'"))
+    }
+
+    @Test
+    fun `state machine non-finite numbers are rejected`() {
+        val skeleton = sampleSkeleton()
+        val clips = sampleClips().associateBy { it.name }
+        val nanSpeed = stateMachineFixture().replaceFirst("\"speed\" : 1.5", "\"speed\" : \"NaN\"")
+        val speedError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(nanSpeed, skeleton, clips)
+        }
+        assertTrue(speedError.message!!.contains("must be finite"))
+
+        val overflowDuration = stateMachineFixture()
+            .replaceFirst("\"durationSeconds\" : 0.25", "\"durationSeconds\" : 1e400")
+        val durationError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(overflowDuration, skeleton, clips)
+        }
+        assertTrue(durationError.message!!.contains("must be finite"))
+
+        val nanCondition = stateMachineFixture().replace("\"value\" : 0.5", "\"value\" : \"Infinity\"")
+        val conditionError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(nanCondition, skeleton, clips)
+        }
+        assertTrue(conditionError.message!!.contains("must be finite"))
+    }
+
+    @Test
+    fun `state machine rejects malformed parameter and condition documents`() {
+        val skeleton = sampleSkeleton()
+        val clips = sampleClips().associateBy { it.name }
+
+        val badType = stateMachineFixture().replaceFirst("\"type\" : \"FLOAT\"", "\"type\" : \"VECTOR\"")
+        val typeError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(badType, skeleton, clips)
+        }
+        assertTrue(typeError.message!!.contains("unsupported parameter type 'VECTOR'"))
+
+        val badDefault = stateMachineFixture()
+            .replaceFirst("\"defaultValue\" : 0.0", "\"defaultValue\" : true")
+        val defaultError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(badDefault, skeleton, clips)
+        }
+        assertTrue(defaultError.message!!.contains("must be a number"))
+
+        val badComparison = stateMachineFixture().replaceFirst("\"comparison\" : \"GREATER\"", "\"comparison\" : \"NEAR\"")
+        val comparisonError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(badComparison, skeleton, clips)
+        }
+        assertTrue(comparisonError.message!!.contains("unsupported numeric comparison 'NEAR'"))
+
+        val boolWithComparison = stateMachineFixture()
+            .replaceFirst("\"parameter\" : \"grounded\",", "\"parameter\" : \"grounded\",\n        \"comparison\" : \"EQUALS\",")
+        val comparisonFieldError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(boolWithComparison, skeleton, clips)
+        }
+        assertTrue(comparisonFieldError.message!!.contains("must not declare field 'comparison'"))
+    }
+
+    @Test
+    fun `state machine rejects unknown clip and core validation failures`() {
+        val skeleton = sampleSkeleton()
+        val clips = sampleClips().associateBy { it.name }
+
+        val unknownClip = stateMachineFixture().replaceFirst("\"clip\" : \"idle\"", "\"clip\" : \"missing\"")
+        val clipError = assertFailsWith<AnimationFormatException> {
+            AnimationJson.readStateMachine(unknownClip, skeleton, clips)
+        }
+        assertTrue(clipError.message!!.contains("references unknown clip 'missing'"))
+
+        val duplicateState = stateMachineFixture().replaceFirst("\"name\" : \"wave\"", "\"name\" : \"idle\"")
+        val stateError = assertFailsWith<AnimationException> {
+            AnimationJson.readStateMachine(duplicateState, skeleton, clips)
+        }
+        assertTrue(stateError.message!!.contains("Duplicate animation state name 'idle'"))
+
+        val missingTarget = stateMachineFixture().replaceFirst("\"to\" : \"wave\"", "\"to\" : \"missing\"")
+        val transitionError = assertFailsWith<AnimationException> {
+            AnimationJson.readStateMachine(missingTarget, skeleton, clips)
+        }
+        assertTrue(transitionError.message!!.contains("target state 'missing' does not exist"))
+    }
+
     private fun fixture(name: String): String =
         checkNotNull(javaClass.getResourceAsStream("/fixtures/$name")) {
             "Missing test fixture $name"
@@ -264,6 +503,75 @@ class AnimationJsonTest {
     private fun skeletonFixture(): String = fixture("humanoid.skeleton.json")
 
     private fun clipFixture(): String = fixture("wave.clip.json")
+
+    private fun stateMachineFixture(): String = fixture("locomotion.state-machine.json")
+
+    private fun sampleClips(): List<AnimationClip> = listOf(
+        sampleClip(),
+        AnimationClip(
+            "idle",
+            1.5f,
+            listOf(
+                BoneChannel(
+                    boneIndex = 0,
+                    translation = listOf(
+                        VectorKey(0f, Vec3.ZERO),
+                        VectorKey(1.5f, Vec3(0f, 0.1f, 0f)),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    private fun sampleStateMachine(): AnimationStateMachine = AnimationStateMachine(
+        skeleton = sampleSkeleton(),
+        states = listOf(
+            AnimationState(
+                name = "idle",
+                clip = sampleClips()[1],
+                loop = true,
+                speed = 1.5f,
+                startTimeSeconds = 0.25f,
+            ),
+            AnimationState(
+                name = "wave",
+                clip = sampleClips()[0],
+                loop = false,
+                speed = 0.5f,
+                startTimeSeconds = 0f,
+            ),
+        ),
+        initialState = "idle",
+        transitions = listOf(
+            AnimationTransition(
+                from = "idle",
+                to = "wave",
+                conditions = listOf(
+                    AnimationCondition.Numeric("speed", NumericComparison.GREATER, 0.5f),
+                    AnimationCondition.BoolEquals("grounded", true),
+                ),
+                durationSeconds = 0.25f,
+                priority = 2,
+            ),
+            AnimationTransition(
+                from = "wave",
+                to = "idle",
+                conditions = listOf(
+                    AnimationCondition.StringEquals("mode", "idle"),
+                    AnimationCondition.Numeric("speed", NumericComparison.LESS_OR_EQUAL, 0.1f),
+                ),
+                durationSeconds = 0f,
+                priority = 0,
+            ),
+        ),
+        parameters = AnimationParameterSet(
+            listOf(
+                AnimationParameter.float("speed", 0f),
+                AnimationParameter.bool("grounded", true),
+                AnimationParameter.string("mode", "idle"),
+            ),
+        ),
+    )
 
     private fun sampleSkeleton(): Skeleton = Skeleton(
         listOf(

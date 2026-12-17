@@ -59,7 +59,9 @@ private tooling are not part of this export.
 - [Render backend contract](render-backend-contract.md) - backend boundaries.
 - [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol v1 (PNG) / v2 (raw RGBA8, camera-only delta, revision cancel).
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
-- [Model scene runtime](MODEL-SCENE-RUNTIME.md) - imported glTF/GLB/OCPK scenes, GPU-skinned clips with 0.18 s crossfade, bone attachments, five-slot PBR textures and material overrides (including named `--model` targets), the play-in-editor, `oncraft.scene-edit` v2 and standalone baking.
+- [Model scene runtime](MODEL-SCENE-RUNTIME.md) - imported glTF/GLB/OCPK scenes, GPU-skinned clips with 0.18 s crossfade, per-instance animation and bone attachments, state machines, five-slot PBR textures and material overrides (including named `--model` targets), the play-in-editor, `oncraft.scene-edit` v2 and standalone baking.
+- [Particles](RENDER-PARTICLES.md) - opt-in GPU billboards, data-driven `particleEmitters`, presets, deterministic stateless spawning, LOD/budget and attachments.
+- [RPG demo](RPG.md) - `play-rpg.bat`, original RPG slice, `SET_RPG_INPUT` and `rpgHud`.
 - [UI Document](UI-DOCUMENT.md) - versioned native overlay document v3 (v1/v2 still load): anchored/clamped windows, nested panels, lists, buttons, tooltips, PNG image widgets, palette themes plus collapsible/scrollable/modal/`zIndex` windows, logical HUD pixels and limits.
 - [UI Control](UI-CONTROL.md) - opt-in loopback control endpoint for the native client: line-JSON v1, mandatory token, action listing and invoke through the click dispatcher with logical HUD `rect`s; UI-document actions only, no gameplay authority.
 - [Asset pack](ASSET-PACK.md) - OCPK v1 container, reader/registry and streaming.

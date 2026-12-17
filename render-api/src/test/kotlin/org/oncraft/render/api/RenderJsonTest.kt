@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RenderJsonTest {
@@ -240,6 +241,155 @@ class RenderJsonTest {
         assertIs<RenderSnapshot>(legacy)
         assertEquals(null, legacy.raceHud)
         assertFalse(RenderJson.encode(legacy).contains("raceHud"))
+    }
+
+    @Test
+    fun `rpg hud and input command are additive schema-v1 payloads`() {
+        val hud = RenderRpgHud(
+            phase = RenderRpgPhase.COMBAT,
+            health = 82,
+            maxHealth = 100,
+            magicka = 42,
+            maxMagicka = 60,
+            stamina = 76,
+            maxStamina = 100,
+            compassHeading = 12.5,
+            objectiveBearing = -35.0,
+            objectiveDistance = 48.25,
+            locationName = "Thornvale",
+            questTitle = "The Road to Alderwatch",
+            questObjective = "Defeat the Gloamfang raiders (3 remaining)",
+            questStep = 3,
+            questStepCount = 5,
+            interactionPrompt = "Open the rusted postern",
+            bannerTitle = "Ambush on the King's Road",
+            bannerSubtitle = "Gloamfang raiders block the way",
+            bannerTicksRemaining = 120,
+            viewmodelSwing = 0.5,
+            spellFlash = 0.25,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 8,
+            tick = 240,
+            systemId = "rpg-demo",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            rpgHud = hud,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"rpgHud\""))
+        assertTrue(encoded.contains("\"locationName\":\"Thornvale\""))
+        assertTrue(encoded.contains("\"phase\":\"COMBAT\""))
+        assertTrue(encoded.contains("\"interactionPrompt\":\"Open the rusted postern\""))
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(hud, restored.rpgHud)
+
+        val command = RenderCommand(
+            commandId = "rpg-1",
+            kind = RenderCommandKind.SET_RPG_INPUT,
+            moveX = -0.5,
+            moveZ = 1.0,
+            jump = true,
+            sprint = false,
+            lookYawDelta = 12.0,
+            lookPitchDelta = -4.0,
+            attack = true,
+            cast = false,
+            interact = true,
+        )
+        val encodedCommand = RenderJson.encode(command)
+        assertTrue(encodedCommand.contains("\"kind\":\"SET_RPG_INPUT\""))
+        assertTrue(encodedCommand.contains("\"attack\":true"))
+        assertEquals(command, RenderJson.decodeCommand(encodedCommand))
+
+        val legacyCommand = RenderJson.decodeCommand(
+            """{"schemaVersion":1,"commandId":"c","kind":"SET_RPG_INPUT","type":"COMMAND"}""",
+        )
+        assertEquals(null, legacyCommand.attack)
+        assertEquals(null, legacyCommand.cast)
+        assertEquals(null, legacyCommand.interact)
+
+        // Old snapshots without the field stay valid and omit it when encoded.
+        val legacy = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"rpg-demo","worldPhase":"RESOLVING","ships":[],"bodies":[]}""",
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(null, legacy.rpgHud)
+        assertFalse(RenderJson.encode(legacy).contains("rpgHud"))
+    }
+
+    @Test
+    fun `particle emitters are an additive snapshot payload`() {
+        val emitters = listOf(
+            RenderParticleEmitter(
+                id = "engine",
+                presetId = "thruster",
+                seed = 9_007_199_254_740_991L,
+                ageSeconds = 12.5,
+                position = RenderVector3(16_000.5, 2.0, -80.25),
+                rotation = RenderVector3(0.1, 0.2, 0.3),
+                attachId = "ship-a",
+                attachBone = "Nozzle",
+                scale = 1.5,
+                tint = RenderColor(1f, 0.5f, 0.25f, 0.75f),
+            ),
+            RenderParticleEmitter(
+                id = "world",
+                presetId = "smoke",
+                seed = -7,
+                ageSeconds = 0.25,
+            ),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 6,
+            tick = 42,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            particleEmitters = emitters,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"particleEmitters\""))
+        assertTrue(encoded.contains("\"presetId\":\"thruster\""))
+        assertTrue(encoded.contains("\"attachBone\":\"Nozzle\""))
+        assertFalse(encoded.contains("\"attachId\":null"), encoded)
+        assertFalse(encoded.contains("\"scale\":null"), encoded)
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(emitters, restored.particleEmitters)
+
+        // Minimal emitters rely on defaults; unknown fields are ignored.
+        val minimal = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],""" +
+                """"particleEmitters":[{"id":"m","presetId":"sparks","futureField":42}]}""",
+        )
+        assertIs<RenderSnapshot>(minimal)
+        val emitter = minimal.particleEmitters.single()
+        assertEquals(0L, emitter.seed)
+        assertEquals(0.0, emitter.ageSeconds)
+        assertEquals(RenderVector3(), emitter.position)
+        assertEquals(RenderVector3(), emitter.rotation)
+        assertEquals(null, emitter.attachId)
+        assertEquals(null, emitter.attachBone)
+        assertEquals(null, emitter.scale)
+        assertEquals(null, emitter.tint)
+
+        // Old snapshots decode with an empty channel and omit it on encode.
+        val legacy = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[]}""",
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertTrue(legacy.particleEmitters.isEmpty())
+        assertFalse(RenderJson.encode(legacy).contains("particleEmitters"))
     }
 
     @Test
@@ -1057,6 +1207,119 @@ class RenderJsonTest {
         assertEquals(null, restored.modelInstances[1].tint)
         assertEquals(null, restored.modelInstances[1].emissive)
         assertEquals(RenderVector3(2.0, 1.5, 2.0), restored.modelInstances[1].scale)
+    }
+
+    @Test
+    fun `model instance animation and bone attachments survive schema one json round trip`() {
+        val torch = RenderBoneAttachment(
+            bone = "hand_r",
+            modelId = "torch",
+            position = RenderVector3(0.1, 0.2, 0.3),
+            rotation = RenderVector3(0.0, 0.5, 0.0),
+            scale = RenderVector3(1.0, 1.0, 1.0),
+            clip = "glow",
+            clipTime = 0.5,
+            nextClip = "flare",
+            nextClipTime = 0.05,
+            blendWeight = 0.25,
+        )
+        val animated = RenderModelInstance(
+            id = "ship-a",
+            modelId = "ship",
+            position = RenderVector3(-3.0, 0.0, -10.0),
+            rotation = RenderVector3(0.0, 0.35, 0.0),
+            clip = "idle",
+            clipTime = 0.25,
+            nextClip = "wave",
+            nextClipTime = 0.1,
+            blendWeight = 0.4,
+            attachments = listOf(torch),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 91,
+            tick = 12,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            modelInstances = listOf(animated),
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        val restored = RenderJson.decodeServerMessage(encoded)
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertTrue(encoded.contains("\"clip\":\"idle\""), encoded)
+        assertTrue(encoded.contains("\"clipTime\":0.25"), encoded)
+        assertTrue(encoded.contains("\"nextClip\":\"wave\""), encoded)
+        assertTrue(encoded.contains("\"nextClipTime\":0.1"), encoded)
+        assertTrue(encoded.contains("\"blendWeight\":0.4"), encoded)
+        assertTrue(encoded.contains("\"attachments\":["), encoded)
+        assertTrue(encoded.contains("\"bone\":\"hand_r\""), encoded)
+        assertTrue(encoded.contains("\"modelId\":\"torch\""), encoded)
+        val restoredTorch = restored.modelInstances.single().attachments.single()
+        assertEquals(RenderVector3(0.1, 0.2, 0.3), restoredTorch.position)
+        assertEquals("glow", restoredTorch.clip)
+        assertEquals(0.5, restoredTorch.clipTime)
+        assertEquals("flare", restoredTorch.nextClip)
+        assertEquals(0.05, restoredTorch.nextClipTime)
+        assertEquals(0.25, restoredTorch.blendWeight)
+    }
+
+    @Test
+    fun `model instance animation fields and attachments are additive schema one fields`() {
+        val plain = RenderModelInstance(
+            id = "asteroid-1",
+            modelId = "rock",
+            position = RenderVector3(-4.0, 0.0, 7.5),
+        )
+        val encodedInstance = RenderJson.encode(plain)
+        for (key in listOf(
+            "clip",
+            "clipTime",
+            "nextClip",
+            "nextClipTime",
+            "blendWeight",
+            "attachments",
+        )) {
+            assertFalse(encodedInstance.contains("\"$key\""), "$key leaked into $encodedInstance")
+        }
+
+        val legacy = RenderJson.decodeServerMessage(
+            """
+                {"type":"SNAPSHOT","schemaVersion":1,"sequence":2,"tick":0,
+                 "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+                 "modelInstances":[{"id":"m1","modelId":"ship",
+                   "attachments":[{"bone":"root","modelId":"prop","futureField":42}]}]}
+            """.trimIndent(),
+        )
+        assertIs<RenderSnapshot>(legacy)
+        val instance = legacy.modelInstances.single()
+        assertNull(instance.clip)
+        assertNull(instance.clipTime)
+        assertNull(instance.nextClip)
+        assertNull(instance.nextClipTime)
+        assertNull(instance.blendWeight)
+        val attachment = instance.attachments.single()
+        assertEquals("root", attachment.bone)
+        assertEquals("prop", attachment.modelId)
+        assertEquals(RenderVector3(), attachment.position)
+        assertEquals(RenderVector3(), attachment.rotation)
+        assertEquals(RenderVector3(1.0, 1.0, 1.0), attachment.scale)
+        assertNull(attachment.clip)
+        assertNull(attachment.clipTime)
+        assertNull(attachment.nextClip)
+        assertNull(attachment.nextClipTime)
+        assertNull(attachment.blendWeight)
+
+        // A default attachment omits all optional animation fields from JSON.
+        val minimalAttachment = RenderJson.encode(
+            RenderBoneAttachment(bone = "root", modelId = "prop"),
+        )
+        for (key in listOf("clip", "clipTime", "nextClip", "nextClipTime", "blendWeight")) {
+            assertFalse(minimalAttachment.contains("\"$key\""), "$key leaked into $minimalAttachment")
+        }
     }
 
     @Test

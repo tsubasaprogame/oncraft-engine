@@ -58,10 +58,12 @@ pub enum Key {
     D,
     /// Race reset.
     R,
-    /// FPS sprint / FPS reload.
+    /// FPS sprint / FPS reload / RPG spell and interact.
     Shift,
     Control,
     F,
+    Q,
+    E,
     /// Цифры 1..=9.
     Digit(u8),
 }
@@ -276,6 +278,114 @@ pub fn fps_input_command(
     command.reload = Some(input.reload);
     command.look_yaw_delta = Some(input.look_yaw_delta);
     command.look_pitch_delta = Some(input.look_pitch_delta);
+    if reset {
+        command.reset = Some(true);
+    }
+    command
+}
+
+/// First-person RPG input sent to the RPG demo as `SET_RPG_INPUT`.
+///
+/// `move_x`/`move_z` are in `-1..1`, look deltas are raw mouse counts. Attack,
+/// cast and interact are level booleans; the server owns edge latching and
+/// cooldowns, while reset is a one-shot edge flag.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RpgInput {
+    pub move_x: f64,
+    pub move_z: f64,
+    pub jump: bool,
+    pub sprint: bool,
+    pub look_yaw_delta: f64,
+    pub look_pitch_delta: f64,
+    pub attack: bool,
+    pub cast: bool,
+    pub interact: bool,
+}
+
+/// Held-key state for RPG mode. R is an edge action handled by the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RpgKeyState {
+    w: bool,
+    s: bool,
+    a: bool,
+    d: bool,
+    space: bool,
+    shift: bool,
+    q: bool,
+    e: bool,
+    lmb: bool,
+    rmb: bool,
+    reset: bool,
+}
+
+impl RpgKeyState {
+    /// Update a held key. Returns true when [key] belongs to RPG mode.
+    pub fn set_key(&mut self, key: Key, pressed: bool) -> bool {
+        match key {
+            Key::W => self.w = pressed,
+            Key::S => self.s = pressed,
+            Key::A => self.a = pressed,
+            Key::D => self.d = pressed,
+            Key::Space => self.space = pressed,
+            Key::Shift => self.shift = pressed,
+            Key::Q => self.q = pressed,
+            Key::E => self.e = pressed,
+            Key::R => {
+                self.reset = pressed;
+                return true;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Update a mouse button. Left attacks, right casts. Returns true when
+    /// the button belongs to RPG mode.
+    pub fn set_mouse(&mut self, button: PointerButton, pressed: bool) -> bool {
+        match button {
+            PointerButton::Left => self.lmb = pressed,
+            PointerButton::Right => self.rmb = pressed,
+        }
+        true
+    }
+
+    pub fn take_reset(&mut self) -> bool {
+        let reset = self.reset;
+        self.reset = false;
+        reset
+    }
+
+    pub fn input(&self, look_yaw_delta: f64, look_pitch_delta: f64) -> RpgInput {
+        RpgInput {
+            move_x: axis(self.d, self.a),
+            move_z: axis(self.w, self.s),
+            jump: self.space,
+            sprint: self.shift,
+            look_yaw_delta,
+            look_pitch_delta,
+            attack: self.lmb,
+            cast: self.q || self.rmb,
+            interact: self.e,
+        }
+    }
+}
+
+/// Build the additive `SET_RPG_INPUT` command.
+pub fn rpg_input_command(
+    command_id: impl Into<String>,
+    input: &RpgInput,
+    reset: bool,
+) -> RenderCommand {
+    let mut command = RenderCommand::new(command_id, RenderCommandKind::SetRpgInput);
+    command.move_x = Some(input.move_x);
+    command.move_z = Some(input.move_z);
+    command.jump = Some(input.jump);
+    command.sprint = Some(input.sprint);
+    command.look_yaw_delta = Some(input.look_yaw_delta);
+    command.look_pitch_delta = Some(input.look_pitch_delta);
+    command.attack = Some(input.attack);
+    command.cast = Some(input.cast);
+    command.interact = Some(input.interact);
     if reset {
         command.reset = Some(true);
     }
@@ -1749,6 +1859,85 @@ mod tests {
         );
 
         let heartbeat = fps_input_command("1-10", &input, false);
+        let heartbeat_line = oncraft_protocol::encode_command_line(&heartbeat).unwrap();
+        assert!(
+            !heartbeat_line.contains("\"reset\""),
+            "heartbeat must not repeat reset: {heartbeat_line}"
+        );
+    }
+
+    #[test]
+    fn rpg_key_state_maps_wasd_mouse_and_actions() {
+        let mut keys = RpgKeyState::default();
+        assert!(keys.set_key(Key::W, true));
+        assert!(keys.set_key(Key::A, true));
+        assert!(keys.set_key(Key::Space, true));
+        assert!(keys.set_key(Key::Shift, true));
+        assert!(keys.set_key(Key::E, true));
+        assert!(keys.set_key(Key::Q, true));
+        assert!(keys.set_key(Key::R, true));
+        assert!(keys.set_mouse(PointerButton::Left, true));
+        assert!(
+            keys.set_mouse(PointerButton::Left, true),
+            "left button belongs to RPG mode"
+        );
+        assert!(keys.set_mouse(PointerButton::Right, true));
+        assert!(
+            !keys.set_key(Key::C, true),
+            "space HUD keys stay outside RPG mode"
+        );
+
+        let input = keys.input(8.0, -4.0);
+        assert_eq!(-1.0, input.move_x);
+        assert_eq!(1.0, input.move_z);
+        assert!(input.jump);
+        assert!(input.sprint);
+        assert!(input.attack);
+        assert!(input.cast);
+        assert!(input.interact);
+        assert_eq!(8.0, input.look_yaw_delta);
+        assert_eq!(-4.0, input.look_pitch_delta);
+        assert!(keys.take_reset());
+        assert!(!keys.take_reset());
+
+        assert!(keys.set_key(Key::Q, false));
+        assert!(keys.input(0.0, 0.0).cast, "RMB still casts");
+        assert!(keys.set_mouse(PointerButton::Right, false));
+        assert!(!keys.input(0.0, 0.0).cast);
+    }
+
+    #[test]
+    fn rpg_input_command_serializes_additive_fields() {
+        let input = RpgInput {
+            move_x: -0.5,
+            move_z: 1.0,
+            jump: true,
+            sprint: false,
+            look_yaw_delta: 6.0,
+            look_pitch_delta: -2.0,
+            attack: true,
+            cast: true,
+            interact: true,
+        };
+        let command = rpg_input_command("1-9", &input, true);
+        assert_eq!(
+            oncraft_protocol::RenderCommandKind::SetRpgInput,
+            command.kind
+        );
+        let line = oncraft_protocol::encode_command_line(&command).unwrap();
+        assert!(line.contains(r#""kind":"SET_RPG_INPUT""#), "{line}");
+        assert!(line.contains(r#""moveZ":1.0"#), "{line}");
+        assert!(line.contains(r#""lookYawDelta":6.0"#), "{line}");
+        assert!(line.contains(r#""attack":true"#), "{line}");
+        assert!(line.contains(r#""cast":true"#), "{line}");
+        assert!(line.contains(r#""interact":true"#), "{line}");
+        assert!(line.contains(r#""reset":true"#), "{line}");
+        assert_eq!(
+            command,
+            oncraft_protocol::decode_command_line(&line).unwrap()
+        );
+
+        let heartbeat = rpg_input_command("1-10", &input, false);
         let heartbeat_line = oncraft_protocol::encode_command_line(&heartbeat).unwrap();
         assert!(
             !heartbeat_line.contains("\"reset\""),

@@ -72,6 +72,7 @@ pub enum RenderCommandKind {
     Refuel,
     SetVehicleInput,
     SetFpsInput,
+    SetRpgInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,6 +224,35 @@ pub struct RenderSkinnedEntity {
     pub palette: Vec<f64>,
 }
 
+/// Child model attached to one bone of a parent [`RenderModelInstance`].
+///
+/// The world transform is `parent_instance_world * bone_world * local_offset`.
+/// `position`/`rotation`/`scale` are the local offset relative to the bone
+/// (metres, Euler YXZ radians, scale multiplier). Optional animation fields let
+/// the child play its own clip/phase/crossfade independently of the parent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderBoneAttachment {
+    pub bone: String,
+    pub model_id: String,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default = "default_entity_scale")]
+    pub scale: RenderVector3,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_clip_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_weight: Option<f64>,
+}
+
 /// One dynamic instance of a named imported model.
 ///
 /// `model_id` names a client-side registered asset (`--model <id>=<path>`).
@@ -231,6 +261,12 @@ pub struct RenderSkinnedEntity {
 /// model's local size. `tint` multiplies the material base colour and
 /// `emissive` adds to the material emissive. Unknown model ids are skipped by
 /// the renderer with one log per id.
+///
+/// Per-instance animation is additive: `clip`/`clip_time` select the active
+/// clip and phase in seconds, `next_clip`/`next_clip_time`/`blend_weight`
+/// describe an optional crossfade (weight `0..1` for `next_clip`), and
+/// `attachments` attach child models to bones. Absent fields keep the legacy
+/// shared/default playback and are omitted from JSON.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderModelInstance {
@@ -248,6 +284,51 @@ pub struct RenderModelInstance {
     pub emissive: Option<RenderColor>,
     #[serde(default)]
     pub layer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_clip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_clip_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<RenderBoneAttachment>,
+}
+
+/// One scene-configured deterministic particle emitter.
+///
+/// `preset_id` names a client-side loaded `oncraft.particle-preset` document
+/// (`--particle-presets`). `position` is world metres (`f64`, subtracted from
+/// the render origin before the `f32` cast), `rotation` is Euler YXZ radians.
+/// `seed` and `age_seconds` drive stateless evaluation. When `attach_id` is
+/// present the emitter transform is resolved relative to a model-instance,
+/// skinned entity or entity bone instead of the world position; `attach_bone`
+/// names an optional bone/node on that attachment target. `scale` multiplies
+/// particle size and speed; `tint` multiplies the output colour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderParticleEmitter {
+    pub id: String,
+    pub preset_id: String,
+    #[serde(default)]
+    pub seed: i64,
+    #[serde(default)]
+    pub age_seconds: f64,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach_bone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<RenderColor>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -697,6 +778,103 @@ pub struct RenderRaceHud {
     pub total_cars: i32,
 }
 
+/// High-level state of the optional [`RenderRpgHud`] channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderRpgPhase {
+    #[default]
+    Exploring,
+    Combat,
+    Complete,
+    Defeated,
+}
+
+/// Optional RPG HUD payload: vitals, compass, quest tracker, interaction
+/// prompt and banner.
+///
+/// Additive schema-v1 JSON field of [`RenderSnapshot`]: absent decodes as
+/// `None` and `None` serializes without the key. Binary schema v2 does not
+/// carry this channel yet.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderRpgHud {
+    #[serde(default)]
+    pub phase: RenderRpgPhase,
+    #[serde(default = "default_rpg_health")]
+    pub health: i32,
+    #[serde(default = "default_rpg_health")]
+    pub max_health: i32,
+    #[serde(default = "default_rpg_magicka")]
+    pub magicka: i32,
+    #[serde(default = "default_rpg_magicka")]
+    pub max_magicka: i32,
+    #[serde(default = "default_rpg_health")]
+    pub stamina: i32,
+    #[serde(default = "default_rpg_health")]
+    pub max_stamina: i32,
+    /// Player heading in degrees, 0 = +Z, clockwise (compass bearing).
+    #[serde(default)]
+    pub compass_heading: f64,
+    /// Objective bearing in degrees relative to facing (-180..180, 0 ahead).
+    #[serde(default)]
+    pub objective_bearing: f64,
+    #[serde(default)]
+    pub objective_distance: f64,
+    #[serde(default)]
+    pub location_name: String,
+    #[serde(default)]
+    pub quest_title: String,
+    #[serde(default)]
+    pub quest_objective: String,
+    #[serde(default = "default_rpg_step")]
+    pub quest_step: i32,
+    #[serde(default = "default_rpg_step")]
+    pub quest_step_count: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_subtitle: Option<String>,
+    #[serde(default)]
+    pub banner_ticks_remaining: i64,
+    /// 0..1 sword swing progress for the native first-person viewmodel.
+    #[serde(default)]
+    pub viewmodel_swing: f64,
+    /// 0..1 spell cast flash for the native first-person viewmodel.
+    #[serde(default)]
+    pub spell_flash: f64,
+}
+
+/// Defaults to match the Kotlin `RenderRpgHud` data-class defaults.
+impl RenderRpgHud {
+    pub fn with_defaults() -> Self {
+        Self {
+            health: 100,
+            max_health: 100,
+            magicka: 60,
+            max_magicka: 60,
+            stamina: 100,
+            max_stamina: 100,
+            quest_step: 1,
+            quest_step_count: 1,
+            ..Self::default()
+        }
+    }
+}
+
+fn default_rpg_health() -> i32 {
+    100
+}
+
+fn default_rpg_magicka() -> i32 {
+    60
+}
+
+fn default_rpg_step() -> i32 {
+    1
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderSnapshot {
@@ -750,11 +928,22 @@ pub struct RenderSnapshot {
     /// `RenderModelInstance`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_instances: Vec<RenderModelInstance>,
+    /// Scene-configured particle emitters. Additive schema-v1 field: absent
+    /// decodes as an empty list and an empty list serializes without the key.
+    /// Binary schema v2 carries the same channel through
+    /// `RenderParticleEmitter`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub particle_emitters: Vec<RenderParticleEmitter>,
     /// Optional race HUD. Additive schema-v1 field: absent decodes as `None`
     /// and `None` serializes without the key. Binary schema v2 does not know
     /// this channel yet, so a v2 round-trip drops it; JSON Lines keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub race_hud: Option<RenderRaceHud>,
+    /// Optional RPG HUD. Additive schema-v1 field: absent decodes as `None`
+    /// and `None` serializes without the key. Binary schema v2 does not carry
+    /// this channel yet; JSON Lines keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpg_hud: Option<RenderRpgHud>,
 }
 
 fn default_schema_version() -> u32 {
@@ -859,6 +1048,13 @@ pub struct RenderCommand {
     pub fire: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<bool>,
+    /// RPG demo buttons, additive payload for `SET_RPG_INPUT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attack: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interact: Option<bool>,
     #[serde(default = "command_type")]
     pub r#type: RenderMessageType,
 }
@@ -890,6 +1086,9 @@ impl RenderCommand {
             look_pitch_delta: None,
             fire: None,
             reload: None,
+            attack: None,
+            cast: None,
+            interact: None,
             r#type: RenderMessageType::Command,
         }
     }

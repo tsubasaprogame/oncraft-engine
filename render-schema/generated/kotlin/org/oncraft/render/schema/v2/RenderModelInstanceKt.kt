@@ -15,6 +15,8 @@ public inline fun renderModelInstance(block: org.oncraft.render.schema.v2.Render
  * local size, identical to the v1 JSON contract. `tint` multiplies the model
  * material base colour; `emissive` adds to its emissive. The model_id names a
  * client-side registered asset (`--model <id>=<path>`).
+ * Per-instance animation fields (9..13) and bone attachments (14) are additive
+ * schema-v1 fields; absent optional fields stay absent on the wire.
  * ```
  *
  * Protobuf type `oncraft.render.v2.RenderModelInstance`
@@ -216,6 +218,198 @@ public object RenderModelInstanceKt {
     public fun hasLayer(): kotlin.Boolean {
       return _builder.hasLayer()
     }
+
+    /**
+     * `optional string clip = 9;`
+     */
+    public var clip: kotlin.String
+      @JvmName("getClip")
+      get() = _builder.getClip()
+      @JvmName("setClip")
+      set(value) {
+        _builder.setClip(value)
+      }
+    /**
+     * `optional string clip = 9;`
+     */
+    public fun clearClip() {
+      _builder.clearClip()
+    }
+    /**
+     * `optional string clip = 9;`
+     * @return Whether the clip field is set.
+     */
+    public fun hasClip(): kotlin.Boolean {
+      return _builder.hasClip()
+    }
+
+    /**
+     * `optional double clip_time = 10;`
+     */
+    public var clipTime: kotlin.Double
+      @JvmName("getClipTime")
+      get() = _builder.getClipTime()
+      @JvmName("setClipTime")
+      set(value) {
+        _builder.setClipTime(value)
+      }
+    /**
+     * `optional double clip_time = 10;`
+     */
+    public fun clearClipTime() {
+      _builder.clearClipTime()
+    }
+    /**
+     * `optional double clip_time = 10;`
+     * @return Whether the clipTime field is set.
+     */
+    public fun hasClipTime(): kotlin.Boolean {
+      return _builder.hasClipTime()
+    }
+
+    /**
+     * `optional string next_clip = 11;`
+     */
+    public var nextClip: kotlin.String
+      @JvmName("getNextClip")
+      get() = _builder.getNextClip()
+      @JvmName("setNextClip")
+      set(value) {
+        _builder.setNextClip(value)
+      }
+    /**
+     * `optional string next_clip = 11;`
+     */
+    public fun clearNextClip() {
+      _builder.clearNextClip()
+    }
+    /**
+     * `optional string next_clip = 11;`
+     * @return Whether the nextClip field is set.
+     */
+    public fun hasNextClip(): kotlin.Boolean {
+      return _builder.hasNextClip()
+    }
+
+    /**
+     * `optional double next_clip_time = 12;`
+     */
+    public var nextClipTime: kotlin.Double
+      @JvmName("getNextClipTime")
+      get() = _builder.getNextClipTime()
+      @JvmName("setNextClipTime")
+      set(value) {
+        _builder.setNextClipTime(value)
+      }
+    /**
+     * `optional double next_clip_time = 12;`
+     */
+    public fun clearNextClipTime() {
+      _builder.clearNextClipTime()
+    }
+    /**
+     * `optional double next_clip_time = 12;`
+     * @return Whether the nextClipTime field is set.
+     */
+    public fun hasNextClipTime(): kotlin.Boolean {
+      return _builder.hasNextClipTime()
+    }
+
+    /**
+     * `optional double blend_weight = 13;`
+     */
+    public var blendWeight: kotlin.Double
+      @JvmName("getBlendWeight")
+      get() = _builder.getBlendWeight()
+      @JvmName("setBlendWeight")
+      set(value) {
+        _builder.setBlendWeight(value)
+      }
+    /**
+     * `optional double blend_weight = 13;`
+     */
+    public fun clearBlendWeight() {
+      _builder.clearBlendWeight()
+    }
+    /**
+     * `optional double blend_weight = 13;`
+     * @return Whether the blendWeight field is set.
+     */
+    public fun hasBlendWeight(): kotlin.Boolean {
+      return _builder.hasBlendWeight()
+    }
+
+    /**
+     * An uninstantiable, behaviorless type to represent the field in
+     * generics.
+     */
+    @kotlin.OptIn(com.google.protobuf.kotlin.OnlyForUseByGeneratedProtoCode::class)
+    public class AttachmentsProxy private constructor() : com.google.protobuf.kotlin.DslProxy()
+    /**
+     * `repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;`
+     */
+     public val attachments: com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderBoneAttachment, AttachmentsProxy>
+      @kotlin.jvm.JvmSynthetic
+      get() = com.google.protobuf.kotlin.DslList(
+        _builder.getAttachmentsList()
+      )
+    /**
+     * `repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;`
+     * @param value The attachments to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("addAttachments")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderBoneAttachment, AttachmentsProxy>.add(value: org.oncraft.render.schema.v2.RenderBoneAttachment) {
+      _builder.addAttachments(value)
+    }
+    /**
+     * `repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;`
+     * @param value The attachments to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("plusAssignAttachments")
+    @Suppress("NOTHING_TO_INLINE")
+    public inline operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderBoneAttachment, AttachmentsProxy>.plusAssign(value: org.oncraft.render.schema.v2.RenderBoneAttachment) {
+      add(value)
+    }
+    /**
+     * `repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;`
+     * @param values The attachments to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("addAllAttachments")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderBoneAttachment, AttachmentsProxy>.addAll(values: kotlin.collections.Iterable<org.oncraft.render.schema.v2.RenderBoneAttachment>) {
+      _builder.addAllAttachments(values)
+    }
+    /**
+     * `repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;`
+     * @param values The attachments to add.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("plusAssignAllAttachments")
+    @Suppress("NOTHING_TO_INLINE")
+    public inline operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderBoneAttachment, AttachmentsProxy>.plusAssign(values: kotlin.collections.Iterable<org.oncraft.render.schema.v2.RenderBoneAttachment>) {
+      addAll(values)
+    }
+    /**
+     * `repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;`
+     * @param index The index to set the value at.
+     * @param value The attachments to set.
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("setAttachments")
+    public operator fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderBoneAttachment, AttachmentsProxy>.set(index: kotlin.Int, value: org.oncraft.render.schema.v2.RenderBoneAttachment) {
+      _builder.setAttachments(index, value)
+    }
+    /**
+     * `repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;`
+     */
+    @kotlin.jvm.JvmSynthetic
+    @kotlin.jvm.JvmName("clearAttachments")
+    public fun com.google.protobuf.kotlin.DslList<org.oncraft.render.schema.v2.RenderBoneAttachment, AttachmentsProxy>.clear() {
+      _builder.clearAttachments()
+    }
+
   }
 }
 @kotlin.jvm.JvmSynthetic

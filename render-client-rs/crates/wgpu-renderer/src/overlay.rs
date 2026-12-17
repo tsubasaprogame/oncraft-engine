@@ -16,7 +16,7 @@
 use bytemuck::{Pod, Zeroable};
 use oncraft_client_core::{
     BodyKind, CameraView, ContextMenuView, HoverTargetView, PreparedBody, PresentationModel,
-    RacePhaseView, RichTextView, Screen, SpaceScene, MAP_TO_WORLD,
+    RacePhaseView, RichTextView, RpgPhaseView, Screen, SpaceScene, MAP_TO_WORLD,
 };
 
 use crate::b8::{palette, Fonts, Paint, RichRun, Role};
@@ -381,6 +381,9 @@ pub fn build_overlay(
     }
     if model.ship_screen_open {
         return build_ship_screen(model, size, atlas);
+    }
+    if model.rpg_hud.is_some() {
+        return build_rpg_hud(model, size, atlas);
     }
     if model.screen == Screen::Space {
         if model.race_hud.is_some() {
@@ -917,6 +920,332 @@ fn shield_color(ship: &oncraft_client_core::ShipStatusView) -> [f32; 4] {
     } else {
         palette::MUTED
     }
+}
+
+/// First-person RPG HUD over the scene: vitals, compass strip with the
+/// objective marker, quest tracker, interaction prompt, event banner and
+/// phase states. Every value comes from `rpgHud`; there are no mock numbers.
+pub fn build_rpg_hud(
+    model: &PresentationModel,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+) -> OverlayFrame {
+    const HEALTH: [f32; 4] = [0.86, 0.30, 0.28, 1.0];
+    const MAGICKA: [f32; 4] = [0.25, 0.62, 0.96, 1.0];
+    const STAMINA: [f32; 4] = [0.38, 0.78, 0.42, 1.0];
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let margin = 18.0;
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
+    let Some(hud) = model.rpg_hud.as_ref() else {
+        return ui.frame;
+    };
+
+    // Crosshair: small 4-dir reticle in the middle of the screen.
+    let cx = width * 0.5;
+    let cy = height * 0.5;
+    let reticle = [0.92, 0.95, 0.97, 0.72];
+    ui.rect([cx - 7.0, cy - 0.75, cx - 2.0, cy + 0.75], reticle);
+    ui.rect([cx + 2.0, cy - 0.75, cx + 7.0, cy + 0.75], reticle);
+    ui.rect([cx - 0.75, cy - 7.0, cx + 0.75, cy - 2.0], reticle);
+    ui.rect([cx - 0.75, cy + 2.0, cx + 0.75, cy + 7.0], reticle);
+
+    // Top-left: current location and phase.
+    let location = if hud.location_name.is_empty() {
+        "—"
+    } else {
+        hud.location_name.as_str()
+    };
+    let loc_w = (fonts.measure(Role::Heading, location) + 28.0).clamp(170.0, 320.0);
+    let loc = [margin, margin, margin + loc_w, margin + 58.0];
+    ui.cut_panel(loc, palette::PANEL, palette::LINE);
+    ui.text(
+        Role::Eyebrow,
+        "ЛОКАЦИЯ",
+        loc[0] + 12.0,
+        loc[1] + 12.0,
+        palette::MUTED,
+    );
+    let phase_label = match hud.phase {
+        RpgPhaseView::Exploring => "ИССЛЕДОВАНИЕ",
+        RpgPhaseView::Combat => "БОЙ",
+        RpgPhaseView::Complete => "ЗАВЕРШЕНО",
+        RpgPhaseView::Defeated => "ПОРАЖЕНИЕ",
+    };
+    let phase_color = match hud.phase {
+        RpgPhaseView::Combat | RpgPhaseView::Defeated => palette::DANGER,
+        RpgPhaseView::Complete => palette::RICH_REPUTATION,
+        RpgPhaseView::Exploring => palette::ACCENT,
+    };
+    ui.text_right(
+        Role::Eyebrow,
+        phase_label,
+        loc[2] - 12.0,
+        loc[1] + 12.0,
+        phase_color,
+    );
+    let location_fit = ui.fit(Role::Heading, location, loc_w - 24.0);
+    ui.text(
+        Role::Heading,
+        &location_fit,
+        loc[0] + 12.0,
+        loc[1] + 30.0,
+        palette::INK,
+    );
+
+    // Top-center: compass strip. Heading 0 = +Z, clockwise; the objective
+    // bearing is relative to facing with 0 ahead.
+    let compass_w = 420.0_f32.min(width - margin * 2.0 - 2.0);
+    let half = compass_w * 0.5;
+    let compass = [cx - half, margin, cx + half, margin + 54.0];
+    ui.cut_panel(compass, palette::PANEL, palette::ACCENT);
+    let inner = half - 14.0;
+    ui.rect(
+        [cx - 0.75, compass[1] + 6.0, cx + 0.75, compass[3] - 6.0],
+        palette::ACCENT_STRONG,
+    );
+    let normalized_heading = hud.compass_heading.rem_euclid(360.0);
+    for step in 0..8 {
+        let tick_heading = step as f64 * 45.0;
+        let delta = ((tick_heading - normalized_heading + 540.0).rem_euclid(360.0)) - 180.0;
+        if delta.abs() > 90.0 {
+            continue;
+        }
+        let x = cx + (delta / 90.0) as f32 * inner;
+        let cardinal = match step {
+            0 => Some("N"),
+            2 => Some("E"),
+            4 => Some("S"),
+            6 => Some("W"),
+            _ => None,
+        };
+        if let Some(label) = cardinal {
+            ui.text_center(Role::Small, label, x, compass[1] + 14.0, palette::INK);
+        } else {
+            ui.rect(
+                [x - 0.5, compass[1] + 18.0, x + 0.5, compass[1] + 28.0],
+                palette::MUTED,
+            );
+        }
+    }
+    let bearing = hud.objective_bearing.clamp(-180.0, 180.0);
+    let marker_x = cx + (bearing / 90.0).clamp(-1.0, 1.0) as f32 * inner;
+    let marker = [0.98, 0.82, 0.36, 1.0];
+    ui.rect(
+        [
+            marker_x - 2.0,
+            compass[1] + 4.0,
+            marker_x + 2.0,
+            compass[1] + 34.0,
+        ],
+        marker,
+    );
+    ui.text_center(
+        Role::Eyebrow,
+        &format!("{:.0} М", hud.objective_distance.max(0.0)),
+        marker_x.clamp(compass[0] + 28.0, compass[2] - 28.0),
+        compass[1] + 36.0,
+        marker,
+    );
+
+    // Top-right: quest tracker.
+    let quest_w = 300.0_f32.min(width - margin * 2.0 - 2.0);
+    let quest = [
+        width - margin - quest_w,
+        margin,
+        width - margin,
+        margin + 92.0,
+    ];
+    ui.cut_panel(quest, palette::PANEL, palette::LINE);
+    ui.text(
+        Role::Eyebrow,
+        &format!(
+            "ЗАДАНИЕ {} / {}",
+            hud.quest_step.max(1),
+            hud.quest_step_count.max(1)
+        ),
+        quest[0] + 12.0,
+        quest[1] + 10.0,
+        palette::ACCENT_STRONG,
+    );
+    let title = if hud.quest_title.is_empty() {
+        "—".to_string()
+    } else {
+        ui.fit(Role::Body, &hud.quest_title, quest_w - 24.0)
+    };
+    ui.text(
+        Role::Body,
+        &title,
+        quest[0] + 12.0,
+        quest[1] + 30.0,
+        palette::INK,
+    );
+    ui.hairline(
+        quest[0] + 12.0,
+        quest[1] + 52.0,
+        quest_w - 24.0,
+        palette::LINE,
+    );
+    let objective = if hud.quest_objective.is_empty() {
+        "—".to_string()
+    } else {
+        ui.fit(Role::Small, &hud.quest_objective, quest_w - 24.0)
+    };
+    ui.text(
+        Role::Small,
+        &objective,
+        quest[0] + 12.0,
+        quest[1] + 60.0,
+        palette::SOFT,
+    );
+    let progress = if hud.quest_step_count > 1 {
+        (hud.quest_step.clamp(0, hud.quest_step_count) as f32) / hud.quest_step_count as f32
+    } else {
+        0.0
+    };
+    ui.bar(
+        quest[0] + 12.0,
+        quest[3] - 8.0,
+        quest_w - 24.0,
+        2.0,
+        progress,
+        palette::ACCENT,
+    );
+
+    // Bottom-left: vitals with numeric readouts.
+    let vit_w = 276.0;
+    let vit_h = 108.0;
+    let vitals = [
+        margin,
+        height - margin - vit_h,
+        margin + vit_w,
+        height - margin,
+    ];
+    ui.cut_panel(vitals, palette::PANEL, palette::LINE);
+    let rows = [
+        ("ЗДОРОВЬЕ", hud.health, hud.max_health, HEALTH),
+        ("МАГИЯ", hud.magicka, hud.max_magicka, MAGICKA),
+        ("ВЫНОСЛИВОСТЬ", hud.stamina, hud.max_stamina, STAMINA),
+    ];
+    for (index, (label, value, maximum, color)) in rows.iter().enumerate() {
+        let top = vitals[1] + 8.0 + index as f32 * 32.0;
+        ui.text(Role::Eyebrow, label, vitals[0] + 12.0, top, palette::MUTED);
+        ui.text_right(
+            Role::Small,
+            &format!("{}/{}", (*value).max(0), (*maximum).max(1)),
+            vitals[2] - 12.0,
+            top,
+            palette::INK,
+        );
+        let fraction = if *maximum > 0 {
+            *value as f32 / *maximum as f32
+        } else {
+            0.0
+        };
+        ui.bar(
+            vitals[0] + 12.0,
+            top + 18.0,
+            vit_w - 24.0,
+            6.0,
+            fraction,
+            *color,
+        );
+    }
+
+    // Center-bottom: interaction prompt.
+    if let Some(prompt) = hud.interaction_prompt.as_deref() {
+        if !prompt.is_empty() {
+            let prompt_line = format!("[E] {prompt}");
+            let prompt_w = (fonts.measure(Role::Body, &prompt_line) + 40.0).clamp(220.0, 560.0);
+            let rect = [
+                cx - prompt_w * 0.5,
+                height - margin - 150.0,
+                cx + prompt_w * 0.5,
+                height - margin - 114.0,
+            ];
+            ui.cut_panel(rect, palette::PANEL_RAISED, palette::ACCENT);
+            let fitted = ui.fit(Role::Body, &prompt_line, prompt_w - 28.0);
+            ui.text_center(Role::Body, &fitted, cx, rect[1] + 11.0, palette::INK);
+        }
+    }
+
+    // Top-center under compass: timed event banner.
+    if hud.banner_ticks_remaining > 0 {
+        if let Some(title) = hud.banner_title.as_deref() {
+            if !title.is_empty() {
+                let banner_w = 440.0_f32.min(width - margin * 2.0 - 2.0);
+                let (top, bottom) = if hud
+                    .banner_subtitle
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty())
+                {
+                    (compass[3] + 16.0, compass[3] + 94.0)
+                } else {
+                    (compass[3] + 16.0, compass[3] + 66.0)
+                };
+                let banner = [cx - banner_w * 0.5, top, cx + banner_w * 0.5, bottom];
+                ui.cut_panel(banner, palette::PANEL, marker);
+                let fitted_title = ui.fit(Role::Heading, title, banner_w - 32.0);
+                ui.text_center(
+                    Role::Heading,
+                    &fitted_title,
+                    cx,
+                    banner[1] + 14.0,
+                    palette::INK,
+                );
+                if let Some(subtitle) = hud.banner_subtitle.as_deref() {
+                    if !subtitle.is_empty() {
+                        let fitted = ui.fit(Role::Small, subtitle, banner_w - 32.0);
+                        ui.text_center(Role::Small, &fitted, cx, banner[1] + 44.0, palette::SOFT);
+                    }
+                }
+            }
+        }
+    }
+
+    // Completion / defeat overlay banner.
+    match hud.phase {
+        RpgPhaseView::Complete => {
+            let rect = [cx - 180.0, height * 0.30, cx + 180.0, height * 0.30 + 74.0];
+            ui.cut_panel(rect, palette::PANEL, palette::RICH_REPUTATION);
+            ui.text_center(
+                Role::Display,
+                "АЛЬДЕРВОТЧ",
+                cx,
+                rect[1] + 10.0,
+                palette::INK,
+            );
+            ui.text_center(
+                Role::Small,
+                "Город за стенами достигнут",
+                cx,
+                rect[1] + 48.0,
+                palette::SOFT,
+            );
+        }
+        RpgPhaseView::Defeated => {
+            let rect = [cx - 180.0, height * 0.30, cx + 180.0, height * 0.30 + 74.0];
+            ui.cut_panel(rect, palette::PANEL, palette::DANGER);
+            ui.text_center(
+                Role::Display,
+                "ПОРАЖЕНИЕ",
+                cx,
+                rect[1] + 10.0,
+                palette::DANGER,
+            );
+            ui.text_center(
+                Role::Small,
+                "Нажмите R, чтобы начать заново",
+                cx,
+                rect[1] + 48.0,
+                palette::SOFT,
+            );
+        }
+        RpgPhaseView::Exploring | RpgPhaseView::Combat => {}
+    }
+
+    ui.frame
 }
 
 /// Компактный гоночный HUD поверх сцены: круг и позиция, чекпоинт, времена
@@ -2787,6 +3116,72 @@ mod tests {
             .replace("\"playerFinished\":false", "\"playerFinished\":true");
         let frame = build_overlay(&model(&finished), [1280, 720], &atlas());
         assert!(frame.lines.iter().any(|line| line == "ФИНИШ"));
+    }
+
+    const RPG_HUD: &str = r#"{
+        "type":"SNAPSHOT","sequence":8,"tick":240,"systemId":"rpg-demo",
+        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "rpgHud":{"phase":"COMBAT","health":82,"maxHealth":100,"magicka":42,
+            "maxMagicka":60,"stamina":76,"maxStamina":100,"compassHeading":12.5,
+            "objectiveBearing":-35.0,"objectiveDistance":48.25,
+            "locationName":"Thornvale","questTitle":"The Road to Alderwatch",
+            "questObjective":"Defeat the Gloamfang raiders",
+            "questStep":3,"questStepCount":5,
+            "interactionPrompt":"Open the rusted postern",
+            "bannerTitle":"Ambush on the King's Road",
+            "bannerSubtitle":"Gloamfang raiders block the way",
+            "bannerTicksRemaining":120,"viewmodelSwing":0.5,"spellFlash":0.25}
+    }"#;
+
+    #[test]
+    fn rpg_hud_replaces_the_space_cockpit_and_shows_snapshot_values() {
+        let frame = build_overlay(&model(RPG_HUD), [1280, 720], &atlas());
+        for expected in [
+            "Thornvale",
+            "БОЙ",
+            "ЗАДАНИЕ 3 / 5",
+            "The Road to Alderwatch",
+            "Defeat the Gloamfang raiders",
+            "ЗДОРОВЬЕ",
+            "82/100",
+            "МАГИЯ",
+            "42/60",
+            "ВЫНОСЛИВОСТЬ",
+            "76/100",
+            "48 М",
+            "[E] Open the rusted postern",
+            "Ambush on the King's Road",
+            "Gloamfang raiders block the way",
+            "N",
+            "E",
+        ] {
+            assert!(
+                frame.lines.iter().any(|line| line == expected),
+                "missing {expected:?}: {:?}",
+                frame.lines
+            );
+        }
+        assert!(frame.regions.is_empty());
+        for legacy in ["КОРПУС", "ОРУЖИЕ", "АКТИВНОСТИ", "ТОПЛИВО", "КРУГ"]
+        {
+            assert!(
+                !frame.lines.iter().any(|line| line == legacy),
+                "legacy HUD leaked into RPG HUD: {legacy}: {:?}",
+                frame.lines
+            );
+        }
+    }
+
+    #[test]
+    fn rpg_hud_shows_complete_and_defeated_banners() {
+        let complete = RPG_HUD.replace("\"phase\":\"COMBAT\"", "\"phase\":\"COMPLETE\"");
+        let frame = build_overlay(&model(&complete), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "АЛЬДЕРВОТЧ"));
+        assert!(frame.lines.iter().any(|line| line == "ЗАВЕРШЕНО"));
+
+        let defeated = RPG_HUD.replace("\"phase\":\"COMBAT\"", "\"phase\":\"DEFEATED\"");
+        let frame = build_overlay(&model(&defeated), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "ПОРАЖЕНИЕ"));
     }
 
     #[test]

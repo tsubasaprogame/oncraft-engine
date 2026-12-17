@@ -139,6 +139,36 @@ impl ClipSpec {
     }
 }
 
+/// Startup animation state-machine selection.
+///
+/// `--model-state-machine <FILE>` targets `--model-scene`;
+/// `--model-state-machine <ID>=<FILE>` targets a named `--model` asset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateMachineSpec {
+    /// `None` selects a state machine on `--model-scene`; `Some(id)` on `--model`.
+    pub target: Option<String>,
+    pub path: PathBuf,
+}
+
+impl StateMachineSpec {
+    pub fn parse(value: &str) -> Result<Self, CliError> {
+        let (target, path) = match value.split_once('=') {
+            Some((target, path)) => (Some(target.trim()), path.trim()),
+            None => (None, value.trim()),
+        };
+        if path.is_empty() || target.is_some_and(|target| target.is_empty()) {
+            return Err(CliError::InvalidValue {
+                flag: "--model-state-machine".to_string(),
+                value: value.to_string(),
+            });
+        }
+        Ok(Self {
+            target: target.map(str::to_string),
+            path: PathBuf::from(path),
+        })
+    }
+}
+
 fn protocol_from_env() -> Result<ProtocolMode, CliError> {
     match std::env::var("oncraft.render.protocol") {
         Ok(value) => ProtocolMode::parse(&value).ok_or_else(|| CliError::InvalidValue {
@@ -220,7 +250,7 @@ pub struct Args {
     /// HUD; `--ui-document` overlays stay independent.
     pub no_hud: bool,
     /// Sky pass override for window frames. `None` picks Atmosphere for
-    /// `--race` and Space otherwise.
+    /// `--race`/`--rpg` and Space otherwise.
     pub sky: Option<SkyMode>,
     /// Disable the default FXAA edge antialiasing in window frames.
     pub no_fxaa: bool,
@@ -229,6 +259,9 @@ pub struct Args {
     pub net_input: bool,
     /// First-person demo input: WASD + mouse look + LMB fire, sent as `SET_FPS_INPUT`.
     pub fps: bool,
+    /// RPG demo input: WASD + mouse look + LMB sword + RMB/Q spell + E interact, sent as
+    /// `SET_RPG_INPUT`. Shows the RPG HUD and defaults to the atmosphere sky.
+    pub rpg: bool,
     /// Не показывать окно (нужно автоматическому smoke-прогону).
     pub hidden: bool,
     /// Opt-in egui inspector window (`--debug-ui`).
@@ -253,6 +286,8 @@ pub struct Args {
     pub ignore_scene_hash: bool,
     /// Startup clip override(s); see [`ClipSpec`].
     pub clips: Vec<ClipSpec>,
+    /// Startup animation state-machine document(s); see [`StateMachineSpec`].
+    pub state_machines: Vec<StateMachineSpec>,
     /// Repeatable `--attach <BONE>=<FILE>` bone attachments for `model_scene`.
     pub attachments: Vec<BoneAttachmentSpec>,
     /// Optional `oncraft.ui-document` JSON (schema v1-v3) rendered by the native overlay.
@@ -269,6 +304,9 @@ pub struct Args {
     /// Repeatable `--model <id>=<path>` assets used by snapshot
     /// `modelInstances`. Each model is uploaded once and cached by id.
     pub models: Vec<NamedModelSpec>,
+    /// Directory or OCPK pack with `oncraft.particle-preset` v1 documents used
+    /// by snapshot `particleEmitters`.
+    pub particle_presets: Option<PathBuf>,
     /// Camera preset used when framing `--model-scene`.
     pub model_camera: ModelCameraMode,
     /// Начальный поворот камеры в радианах; нужен для сравнимых кадров.
@@ -296,9 +334,9 @@ impl Args {
     }
 
     /// Effective renderer sky fallback: an explicit `--sky` wins, otherwise
-    /// race uses the outdoor atmosphere sky and every other mode keeps space.
+    /// race/RPG use the outdoor atmosphere sky and every other mode keeps space.
     pub fn effective_sky_mode(&self) -> SkyMode {
-        self.sky.unwrap_or(if self.race {
+        self.sky.unwrap_or(if self.race || self.rpg {
             SkyMode::Atmosphere
         } else {
             SkyMode::Space
@@ -343,6 +381,7 @@ impl Default for Args {
             no_fxaa: false,
             net_input: false,
             fps: false,
+            rpg: false,
             hidden: false,
             debug_ui: false,
             input_map: None,
@@ -354,6 +393,7 @@ impl Default for Args {
             bake_scene: None,
             ignore_scene_hash: false,
             clips: Vec::new(),
+            state_machines: Vec::new(),
             attachments: Vec::new(),
             ui_document: None,
             ui_screen: None,
@@ -361,6 +401,7 @@ impl Default for Args {
             ui_control_port: None,
             ui_control_token: None,
             models: Vec::new(),
+            particle_presets: None,
             model_camera: ModelCameraMode::Orbit,
             camera_yaw: None,
             camera_distance: None,
@@ -421,9 +462,13 @@ Window (winit + wgpu):
                            validate it and print mesh/draw counts
   --model <ID>=<FILE>      register a named model (JSON, OCPK or glTF/GLB) for
                            snapshot modelInstances; repeatable, ids must be unique
+  --particle-presets <PATH> directory or OCPK pack with oncraft.particle-preset v1
+                           documents for snapshot particleEmitters (needs --window)
   --model-camera <MODE>    orbit (default) or front framing for --model-scene
   --model-clip <CLIP>      startup clip for --model-scene (name, 0-based index
                            or none); repeatable as <ID>=<CLIP> for --model assets
+  --model-state-machine <FILE>  startup animation state machine for --model-scene;
+                           repeatable as <ID>=<FILE> for --model assets
   --attach <BONE>=<FILE>   attach a model to a named skeleton node of
                            --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
@@ -445,6 +490,9 @@ Window (winit + wgpu):
   --no-fxaa                disable the default FXAA edge antialiasing (needs --window)
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
+  --rpg                    RPG input: WASD, mouse look, Space jump, Shift sprint, LMB sword,
+                           RMB/Q spell, E interact, R reset; shows the RPG HUD and defaults
+                           to the atmosphere sky
   --scene <FILE>           snapshot JSON for --demo
   --screenshot <FILE>      render one frame offscreen to PNG (no window); use
                            with --scene/--demo and optional camera flags
@@ -549,6 +597,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--net-input" => parsed.net_input = true,
             "--fps" => parsed.fps = true,
+            "--rpg" => parsed.rpg = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
             "--screenshot" => {
                 parsed.screenshot = Some(PathBuf::from(take_value(&mut iter, &flag)?));
@@ -569,6 +618,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--model-clip" => {
                 let value = take_value(&mut iter, &flag)?;
                 parsed.clips.push(ClipSpec::parse(&value)?);
+            }
+            "--model-state-machine" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.state_machines.push(StateMachineSpec::parse(&value)?);
             }
             "--attach" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -613,6 +666,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                     });
                 }
                 parsed.models.push(spec);
+            }
+            "--particle-presets" => {
+                parsed.particle_presets = Some(PathBuf::from(take_value(&mut iter, &flag)?));
             }
             "--model-camera" => {
                 let value = take_value(&mut iter, &flag)?;
@@ -716,6 +772,33 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         }
     }
 
+    if parsed.rpg {
+        for (conflict, flag) in [
+            (parsed.race, "--race"),
+            (parsed.fps, "--fps"),
+            (parsed.net_input, "--net-input"),
+        ] {
+            if conflict {
+                return Err(CliError::Conflict(format!(
+                    "--rpg cannot be combined with {flag}"
+                )));
+            }
+        }
+        if parsed.demo {
+            return Err(CliError::Conflict(
+                "--rpg needs a live bridge; --demo is offline".to_string(),
+            ));
+        }
+        if parsed.snapshot.is_some() {
+            return Err(CliError::Conflict(
+                "--rpg needs a live bridge; --snapshot replays a file".to_string(),
+            ));
+        }
+        if !parsed.window {
+            return Err(CliError::Conflict("--rpg needs --window".to_string()));
+        }
+    }
+
     if parsed.model_camera != ModelCameraMode::Orbit && parsed.model_scene.is_none() {
         return Err(CliError::Conflict(
             "--model-camera requires --model-scene".to_string(),
@@ -766,13 +849,16 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
     }
     if parsed.bake_scene.is_some()
         && (!parsed.clips.is_empty()
+            || !parsed.state_machines.is_empty()
             || !parsed.attachments.is_empty()
             || parsed.model_camera != ModelCameraMode::Orbit
-            || !parsed.models.is_empty())
+            || !parsed.models.is_empty()
+            || parsed.particle_presets.is_some())
     {
         return Err(CliError::Conflict(
-            "--bake-scene bakes the scene only; drop playback flags (--model-clip, --attach, \
-             --model-camera, --model)"
+            "--bake-scene bakes the scene only; drop playback flags (--model-clip, \
+             --model-state-machine, --attach, --model-camera, --model, \
+             --particle-presets)"
                 .to_string(),
         ));
     }
@@ -878,6 +964,43 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             });
         }
     }
+    let mut state_machine_targets = std::collections::BTreeSet::new();
+    for spec in &parsed.state_machines {
+        match &spec.target {
+            None if parsed.model_scene.is_none() => {
+                return Err(CliError::Conflict(
+                    "--model-state-machine <FILE> requires --model-scene".to_string(),
+                ));
+            }
+            Some(id) if parsed.models.is_empty() => {
+                return Err(CliError::Conflict(
+                    "--model-state-machine <ID>=<FILE> requires --model".to_string(),
+                ));
+            }
+            Some(id) if !parsed.models.iter().any(|model| &model.id == id) => {
+                return Err(CliError::InvalidValue {
+                    flag: "--model-state-machine".to_string(),
+                    value: format!("{id} is not a registered --model id"),
+                });
+            }
+            _ => {}
+        }
+        if !state_machine_targets.insert(spec.target.clone()) {
+            return Err(CliError::InvalidValue {
+                flag: "--model-state-machine".to_string(),
+                value: format!(
+                    "duplicate state machine selection for {}",
+                    spec.target.as_deref().unwrap_or("--model-scene")
+                ),
+            });
+        }
+        if clip_targets.contains(&spec.target) {
+            let target = spec.target.as_deref().unwrap_or("--model-scene");
+            return Err(CliError::Conflict(format!(
+                "--model-clip and --model-state-machine cannot both select animation for {target}"
+            )));
+        }
+    }
     if parsed.model_scene.is_some() {
         if !parsed.models.is_empty() {
             return Err(CliError::Conflict(
@@ -890,6 +1013,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.race, "--race"),
             (parsed.net_input, "--net-input"),
             (parsed.fps, "--fps"),
+            (parsed.rpg, "--rpg"),
         ] {
             if set {
                 return Err(CliError::Conflict(format!(
@@ -916,7 +1040,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                     .to_string(),
             ));
         }
-        if parsed.race || parsed.net_input || parsed.fps {
+        if parsed.race || parsed.net_input || parsed.fps || parsed.rpg {
             return Err(CliError::Conflict(
                 "--screenshot is offline and cannot use live input".to_string(),
             ));
@@ -990,9 +1114,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.no_hud, "--no-hud"),
             (parsed.sky.is_some(), "--sky"),
             (parsed.no_fxaa, "--no-fxaa"),
+            (parsed.particle_presets.is_some(), "--particle-presets"),
             (parsed.input_map.is_some(), "--input-map"),
             (parsed.net_input, "--net-input"),
             (parsed.fps, "--fps"),
+            (parsed.rpg, "--rpg"),
             (parsed.benchmark_seconds.is_some(), "--benchmark-seconds"),
             (
                 parsed.benchmark_warmup_seconds.is_some(),
@@ -1185,6 +1311,39 @@ mod tests {
                 "{items:?} must conflict"
             );
         }
+    }
+
+    #[test]
+    fn rpg_parses_for_a_window_and_conflicts_with_other_modes() {
+        let window = run_args(&["--window", "--rpg"]);
+        assert!(window.rpg);
+        assert!(!window.race);
+        assert!(!window.fps);
+        assert!(!window.net_input);
+        assert_eq!(SkyMode::Atmosphere, window.effective_sky_mode());
+        assert_eq!(
+            SkyMode::Space,
+            run_args(&["--window", "--rpg", "--sky", "space"]).effective_sky_mode()
+        );
+        assert_eq!(FrameOptions::FXAA, window.frame_options());
+
+        for items in [
+            vec!["--rpg"],
+            vec!["--window", "--rpg", "--race"],
+            vec!["--window", "--rpg", "--fps"],
+            vec!["--window", "--rpg", "--net-input"],
+            vec!["--window", "--rpg", "--demo"],
+            vec!["--rpg", "--snapshot", "in.json"],
+            vec!["--model-scene", "scene.json", "--rpg"],
+            vec!["--window", "--model-scene", "scene.json", "--rpg"],
+            vec!["--screenshot", "shot.png", "--rpg"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must conflict"
+            );
+        }
+        assert!(USAGE.contains("--rpg"));
     }
 
     #[test]
@@ -1835,6 +1994,113 @@ mod tests {
         }
         assert!(USAGE.contains("--attach"));
         assert!(USAGE.contains("--model-clip"));
+        assert!(USAGE.contains("--model-state-machine"));
+    }
+
+    #[test]
+    fn animation_state_machine_flags_parse_and_validate() {
+        let args = run_args(&[
+            "--window",
+            "--model-scene",
+            "assets/hero.glb",
+            "--model-state-machine",
+            "fixtures/hero.state-machine.json",
+        ]);
+        assert_eq!(
+            vec![StateMachineSpec {
+                target: None,
+                path: PathBuf::from("fixtures/hero.state-machine.json"),
+            }],
+            args.state_machines
+        );
+
+        let named = run_args(&[
+            "--window",
+            "--demo",
+            "--model",
+            "hero=assets/hero.glb",
+            "--model-state-machine",
+            "hero=fixtures/hero.state-machine.json",
+        ]);
+        assert_eq!(
+            Some("hero".to_string()),
+            named.state_machines[0].target,
+            "named target parses"
+        );
+        assert_eq!(
+            PathBuf::from("fixtures/hero.state-machine.json"),
+            named.state_machines[0].path
+        );
+
+        for items in [
+            vec!["--model-state-machine", "hero.json"],
+            vec![
+                "--window",
+                "--demo",
+                "--model-state-machine",
+                "hero=hero.json",
+            ],
+            vec![
+                "--window",
+                "--demo",
+                "--model",
+                "hero=hero.glb",
+                "--model-state-machine",
+                "missing=hero.json",
+            ],
+            vec![
+                "--window",
+                "--model-scene",
+                "scene.glb",
+                "--model-state-machine",
+                "hero.json",
+                "--model-state-machine",
+                "other.json",
+            ],
+            vec![
+                "--window",
+                "--model-scene",
+                "scene.glb",
+                "--model-clip",
+                "walk",
+                "--model-state-machine",
+                "hero.json",
+            ],
+            vec![
+                "--window",
+                "--demo",
+                "--model",
+                "hero=hero.glb",
+                "--model-clip",
+                "hero=wave",
+                "--model-state-machine",
+                "hero=hero.json",
+            ],
+            vec![
+                "--bake-scene",
+                "out.glb",
+                "--model-scene",
+                "scene.glb",
+                "--model-state-machine",
+                "hero.json",
+            ],
+        ] {
+            assert!(
+                matches!(
+                    parse_args(&items),
+                    Err(CliError::Conflict(_)) | Err(CliError::InvalidValue { .. })
+                ),
+                "{items:?} must be rejected"
+            );
+        }
+        assert!(StateMachineSpec::parse("hero.json").is_ok());
+        assert!(StateMachineSpec::parse("ship=hero.json").is_ok());
+        for bad in ["", "ship=", "=hero.json", "  "] {
+            assert!(
+                StateMachineSpec::parse(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
     }
 
     #[test]
@@ -2077,6 +2343,34 @@ mod tests {
                 other => panic!("{items:?}: expected conflict, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn particle_presets_flag_is_window_only_and_conflicts_with_bake_scene() {
+        let args = run_args(&["--window", "--particle-presets", "fixtures/particles"]);
+        assert_eq!(
+            Some(PathBuf::from("fixtures/particles")),
+            args.particle_presets
+        );
+        assert_eq!(None, run_args(&["--window"]).particle_presets);
+        assert!(matches!(
+            parse_args(&["--particle-presets", "fixtures/particles"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&["--particle-presets"]),
+            Err(CliError::MissingValue(_))
+        ));
+        assert!(matches!(
+            parse_args(&[
+                "--bake-scene",
+                "scene.json",
+                "--particle-presets",
+                "fixtures/particles"
+            ]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(USAGE.contains("--particle-presets <PATH>"));
     }
 
     #[test]

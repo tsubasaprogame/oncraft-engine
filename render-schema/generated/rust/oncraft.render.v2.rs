@@ -65,11 +65,39 @@ pub struct RenderSkinnedEntity {
     #[prost(double, repeated, tag = "9")]
     pub palette: ::prost::alloc::vec::Vec<f64>,
 }
+/// Child model attached to one bone of a parent RenderModelInstance. Its world
+/// transform is parentInstanceWorld * boneWorld * localOffset. All fields are
+/// additive; optional animation fields give the child its own clip state.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RenderBoneAttachment {
+    #[prost(string, tag = "1")]
+    pub bone: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub model_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "3")]
+    pub position: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "4")]
+    pub rotation: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "5")]
+    pub scale: ::core::option::Option<RenderVector3>,
+    #[prost(string, optional, tag = "6")]
+    pub clip: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(double, optional, tag = "7")]
+    pub clip_time: ::core::option::Option<f64>,
+    #[prost(string, optional, tag = "8")]
+    pub next_clip: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(double, optional, tag = "9")]
+    pub next_clip_time: ::core::option::Option<f64>,
+    #[prost(double, optional, tag = "10")]
+    pub blend_weight: ::core::option::Option<f64>,
+}
 /// One dynamic instance of a named imported model. `position` is world metres
 /// (f64), `rotation` is Euler YXZ radians and `scale` multiplies the model's
 /// local size, identical to the v1 JSON contract. `tint` multiplies the model
 /// material base colour; `emissive` adds to its emissive. The model_id names a
 /// client-side registered asset (`--model <id>=<path>`).
+/// Per-instance animation fields (9..13) and bone attachments (14) are additive
+/// schema-v1 fields; absent optional fields stay absent on the wire.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RenderModelInstance {
     #[prost(string, tag = "1")]
@@ -88,6 +116,45 @@ pub struct RenderModelInstance {
     pub emissive: ::core::option::Option<RenderColor>,
     #[prost(string, optional, tag = "8")]
     pub layer: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "9")]
+    pub clip: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(double, optional, tag = "10")]
+    pub clip_time: ::core::option::Option<f64>,
+    #[prost(string, optional, tag = "11")]
+    pub next_clip: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(double, optional, tag = "12")]
+    pub next_clip_time: ::core::option::Option<f64>,
+    #[prost(double, optional, tag = "13")]
+    pub blend_weight: ::core::option::Option<f64>,
+    #[prost(message, repeated, tag = "14")]
+    pub attachments: ::prost::alloc::vec::Vec<RenderBoneAttachment>,
+}
+/// One scene-configured deterministic particle emitter. `position` is world
+/// metres (f64), `rotation` is Euler YXZ radians. `attach_id`/`attach_bone`
+/// attach the emitter to an existing scene node or bone; `scale` and `tint`
+/// are optional so an absent value keeps its serialized absence.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RenderParticleEmitter {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub preset_id: ::prost::alloc::string::String,
+    #[prost(int64, tag = "3")]
+    pub seed: i64,
+    #[prost(double, tag = "4")]
+    pub age_seconds: f64,
+    #[prost(message, optional, tag = "5")]
+    pub position: ::core::option::Option<RenderVector3>,
+    #[prost(message, optional, tag = "6")]
+    pub rotation: ::core::option::Option<RenderVector3>,
+    #[prost(string, optional, tag = "7")]
+    pub attach_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "8")]
+    pub attach_bone: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(double, optional, tag = "9")]
+    pub scale: ::core::option::Option<f64>,
+    #[prost(message, optional, tag = "10")]
+    pub tint: ::core::option::Option<RenderColor>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderModuleState {
@@ -593,6 +660,10 @@ pub struct RenderSnapshot {
     /// so an absent channel re-encodes exactly like older v2 payloads.
     #[prost(message, repeated, tag = "103")]
     pub model_instances: ::prost::alloc::vec::Vec<RenderModelInstance>,
+    /// Additive v1 particle-emitter channel. An empty list is not encoded, so an
+    /// absent channel re-encodes exactly like older v2 payloads.
+    #[prost(message, repeated, tag = "104")]
+    pub particle_emitters: ::prost::alloc::vec::Vec<RenderParticleEmitter>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RenderCommand {

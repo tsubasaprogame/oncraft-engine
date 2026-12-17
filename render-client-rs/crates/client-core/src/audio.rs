@@ -581,7 +581,9 @@ fn snapshot(
         camera: None,
         skinned_entities: Vec::new(),
         model_instances: Vec::new(),
+        particle_emitters: Vec::new(),
         race_hud: None,
+        rpg_hud: None,
     }
 }
 

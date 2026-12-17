@@ -20,8 +20,8 @@
 //! Everything here is clock-free: callers pass the clip time. The same clip,
 //! time and scene produce bit-identical palettes on every run.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Quat, Vec3};
 use oncraft_client_core::animation::{AnimationPlayer, AnimationSample, ClipInfo};
@@ -49,6 +49,58 @@ pub struct ModelAnimation {
     /// the scene's texture list changes so repeated material syncs reuse the
     /// same `Arc` pointers and the renderer's GPU texture cache.
     texture_cache: Vec<Arc<ModelTexture>>,
+    /// Bounded, deterministic bone-palette cache keyed by the quantized clip
+    /// sample. Shared by every instance of this model.
+    palette_cache: PaletteCache,
+}
+
+/// Capacity of the per-model bone-palette cache (different quantized samples).
+pub const BONE_PALETTE_CACHE_CAPACITY: usize = 64;
+
+/// Deterministic quantization of clip times in the palette cache key: one
+/// millisecond ticks. The cached pose is evaluated at this quantized time so
+/// the result never depends on which raw sample populated the cache first.
+const PALETTE_TIME_TICKS_PER_SECOND: f64 = 1000.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct PaletteKey {
+    clip: Option<usize>,
+    time_ticks: i64,
+    next_clip: Option<usize>,
+    next_time_ticks: i64,
+    next_weight_ticks: i64,
+    looping: bool,
+}
+
+#[derive(Debug, Clone)]
+struct CachedPalettes {
+    palettes: Vec<Vec<Mat4>>,
+}
+
+#[derive(Debug, Default)]
+struct PaletteCacheState {
+    entries: BTreeMap<PaletteKey, CachedPalettes>,
+    /// Insertion order used for deterministic bounded eviction.
+    order: VecDeque<PaletteKey>,
+}
+
+/// Interior-mutable cache wrapper. Clones start empty and equality ignores the
+/// cache contents, so `ModelAnimation` keeps value semantics for scene diffs.
+#[derive(Debug, Default)]
+struct PaletteCache {
+    state: Mutex<PaletteCacheState>,
+}
+
+impl Clone for PaletteCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for PaletteCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 /// One public clip description for CLI/HUD diagnostics.
@@ -182,6 +234,42 @@ impl AnimationPlayback {
         self.frame_for_instances(animation, &[AnimationInstance::new(model)])
     }
 
+    /// Skinning frame for an explicit shared sample (for example a
+    /// state-machine output). `shared_looping` applies to instances that use
+    /// the shared sample; per-instance clip fields keep the playback's looping
+    /// flag.
+    pub fn frame_with_sample(
+        &self,
+        animation: &ModelAnimation,
+        sample: AnimationSample,
+        shared_looping: bool,
+        model: Mat4,
+    ) -> SkinnedFrame {
+        self.frame_for_instances_with_sample(
+            animation,
+            sample,
+            shared_looping,
+            &[AnimationInstance::new(model)],
+        )
+    }
+
+    /// Skinning frame for many instances using an explicit shared sample.
+    /// Per-instance clip fields override the shared sample.
+    pub fn frame_for_instances_with_sample(
+        &self,
+        animation: &ModelAnimation,
+        sample: AnimationSample,
+        shared_looping: bool,
+        instances: &[AnimationInstance],
+    ) -> SkinnedFrame {
+        animation.frame_for_instances_blended_with_shared_looping(
+            sample,
+            shared_looping,
+            self.looping,
+            instances,
+        )
+    }
+
     /// Skinning frame for every instance of the model, with crossfade applied.
     pub fn frame_for_instances(
         &self,
@@ -200,15 +288,32 @@ impl AnimationPlayback {
 /// One animated instance of a skinned model in a frame.
 ///
 /// Snapshot `modelInstances` give every instance its own world transform and
-/// tint; the palette is shared because all instances play the same clip at the
-/// same time. `model` is already in the frame's render space.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// tint. Per-instance animation fields are additive: when `clip` is present the
+/// instance samples its own clip/phase/crossfade independently of the shared
+/// playback clock; otherwise it uses the shared sample. `model` is already in
+/// the frame's render space.
+#[derive(Debug, Clone, PartialEq)]
 pub struct AnimationInstance {
     pub model: Mat4,
     /// Linear RGBA multiplier applied to every draw's base colour.
     pub tint: [f32; 4],
     /// Linear RGB added to every draw's emissive.
     pub emissive: [f32; 3],
+    /// Stable instance identity. When present, draw ids are derived from this
+    /// id (`<id>:<draw-id>`) and stay stable across frame reordering. `None`
+    /// keeps the legacy `<draw-id>#<instance-index>` scheme.
+    pub id: Option<String>,
+    /// Active clip selector (name, 0-based index, or `none`/`bind-pose`).
+    /// `None` keeps the shared playback sample.
+    pub clip: Option<String>,
+    /// Active clip time in seconds; defaults to `0` when `clip` is set.
+    pub clip_time: Option<f32>,
+    /// Optional incoming crossfade clip selector.
+    pub next_clip: Option<String>,
+    /// Incoming crossfade clip time in seconds; defaults to `0`.
+    pub next_clip_time: Option<f32>,
+    /// Incoming crossfade weight in `0..1`; defaults to `0`.
+    pub blend_weight: Option<f32>,
 }
 
 impl AnimationInstance {
@@ -217,7 +322,36 @@ impl AnimationInstance {
             model,
             tint: [1.0; 4],
             emissive: [0.0; 3],
+            id: None,
+            clip: None,
+            clip_time: None,
+            next_clip: None,
+            next_clip_time: None,
+            blend_weight: None,
         }
+    }
+
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Set the per-instance animation fields from optional snapshot values.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_animation(
+        mut self,
+        clip: Option<String>,
+        clip_time: Option<f32>,
+        next_clip: Option<String>,
+        next_clip_time: Option<f32>,
+        blend_weight: Option<f32>,
+    ) -> Self {
+        self.clip = clip;
+        self.clip_time = clip_time;
+        self.next_clip = next_clip;
+        self.next_clip_time = next_clip_time;
+        self.blend_weight = blend_weight;
+        self
     }
 }
 
@@ -557,6 +691,7 @@ impl ModelAnimation {
             clips,
             order,
             texture_cache: Vec::new(),
+            palette_cache: PaletteCache::default(),
         }))
     }
 
@@ -691,36 +826,59 @@ impl ModelAnimation {
         looping: bool,
         instances: &[AnimationInstance],
     ) -> SkinnedFrame {
-        let world = self.world_pose(clip, time, looping);
-        self.frame_from_world(&world, instances)
+        let shared = AnimationSample {
+            clip,
+            time,
+            next_clip: None,
+            next_time: time,
+            weight: 1.0,
+            next_weight: 0.0,
+        };
+        self.frame_for_instances_blended(shared, looping, instances)
     }
 
     /// Skinning frame for one clip sample, blending two clips during a
-    /// crossfade.
+    /// crossfade. Instances with per-instance `clip` fields sample their own
+    /// clip/phase/crossfade; the others reuse the shared `sample`.
     pub fn frame_for_instances_blended(
         &self,
         sample: AnimationSample,
         looping: bool,
         instances: &[AnimationInstance],
     ) -> SkinnedFrame {
-        self.frame_from_world(&self.world_pose_blended(&sample, looping), instances)
+        self.frame_for_instances_blended_with_shared_looping(sample, looping, looping, instances)
     }
 
-    /// Shared draw builder for an already evaluated node world pose.
-    fn frame_from_world(&self, world: &[Mat4], instances: &[AnimationInstance]) -> SkinnedFrame {
-        let palettes: Vec<Vec<Mat4>> = self
-            .skins
-            .iter()
-            .map(|skin| {
-                skin.joints
-                    .iter()
-                    .zip(&skin.inverse_bind)
-                    .map(|(joint, inverse_bind)| world[*joint] * *inverse_bind)
-                    .collect()
-            })
-            .collect();
+    /// Like [`Self::frame_for_instances_blended`], but the shared sample and
+    /// per-instance clip fields can use different looping flags. State-machine
+    /// samples are already resolved (wrapped/clamped) and must be sampled with
+    /// `shared_looping = false`; explicit per-instance clip fields keep the
+    /// playback's `instance_looping` flag.
+    pub fn frame_for_instances_blended_with_shared_looping(
+        &self,
+        sample: AnimationSample,
+        shared_looping: bool,
+        instance_looping: bool,
+        instances: &[AnimationInstance],
+    ) -> SkinnedFrame {
         let mut draws = Vec::with_capacity(self.draws.len().saturating_mul(instances.len()));
         for (instance_index, instance) in instances.iter().enumerate() {
+            let looping = if instance.clip.is_some() {
+                instance_looping
+            } else {
+                shared_looping
+            };
+            let resolved = match self.resolve_instance_sample(instance, sample, looping) {
+                Ok(resolved) => resolved,
+                Err(error) => {
+                    eprintln!(
+                        "model instance '{}' skipped: {error}",
+                        instance.id.as_deref().unwrap_or("<anonymous>")
+                    );
+                    continue;
+                }
+            };
+            let palettes = self.palettes_for_sample(&resolved, looping);
             for draw in &self.draws {
                 let mut material = draw.material;
                 material.base_color = [
@@ -734,9 +892,15 @@ impl ModelAnimation {
                     draw.material.emissive[1].max(0.0) + instance.emissive[1].max(0.0),
                     draw.material.emissive[2].max(0.0) + instance.emissive[2].max(0.0),
                 ];
+                let id = match instance.id.as_deref() {
+                    Some(instance_id) if !instance_id.is_empty() => {
+                        format!("{instance_id}:{}", draw.id)
+                    }
+                    _ => format!("{}#{instance_index}", draw.id),
+                };
                 draws.push(
                     SkinnedDraw::new(
-                        format!("{}#{instance_index}", draw.id),
+                        id,
                         SkinnedMeshHandle::new(draw.mesh as u32),
                         instance.model,
                         material,
@@ -747,6 +911,113 @@ impl ModelAnimation {
             }
         }
         SkinnedFrame::with_content(DirectionalLight::default(), self.meshes.clone(), draws)
+    }
+
+    /// Resolve the animation sample for one instance.
+    ///
+    /// When `instance.clip` is absent the shared sample is used unchanged.
+    /// Otherwise `clip`/`clip_time`/`next_clip`/`next_clip_time`/`blend_weight`
+    /// are parsed strictly; unknown clips and non-finite times return an error
+    /// so the caller can log and skip the instance.
+    pub fn resolve_instance_sample(
+        &self,
+        instance: &AnimationInstance,
+        shared: AnimationSample,
+        _looping: bool,
+    ) -> Result<AnimationSample, String> {
+        let Some(selector) = instance.clip.as_deref() else {
+            return Ok(shared);
+        };
+        let clip = self.resolve_instance_clip(selector)?;
+        let time = instance_finite_time(instance.clip_time, 0.0, "clipTime")?;
+        let (next_clip, next_time, next_weight) = match instance.next_clip.as_deref() {
+            None => (None, 0.0, 0.0),
+            Some(selector) => {
+                let next = self.resolve_instance_clip(selector)?;
+                let next_time = instance_finite_time(instance.next_clip_time, 0.0, "nextClipTime")?;
+                let weight = match instance.blend_weight {
+                    None => 0.0,
+                    Some(value) if value.is_finite() => value.clamp(0.0, 1.0),
+                    Some(value) => {
+                        return Err(format!("blendWeight must be finite, got {value}"));
+                    }
+                };
+                (next, next_time, weight)
+            }
+        };
+        Ok(AnimationSample {
+            clip,
+            time,
+            next_clip,
+            next_time,
+            weight: (1.0 - next_weight).clamp(0.0, 1.0),
+            next_weight,
+        })
+    }
+
+    fn resolve_instance_clip(&self, selector: &str) -> Result<Option<usize>, String> {
+        match selector {
+            "none" | "bind-pose" => Ok(None),
+            name => self
+                .resolve_clip(name)
+                .map(Some)
+                .ok_or_else(|| format!("animation clip '{name}' is not present")),
+        }
+    }
+
+    fn palettes_from_world(&self, world: &[Mat4]) -> Vec<Vec<Mat4>> {
+        self.skins
+            .iter()
+            .map(|skin| {
+                skin.joints
+                    .iter()
+                    .zip(&skin.inverse_bind)
+                    .map(|(joint, inverse_bind)| world[*joint] * *inverse_bind)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Bone palettes for a sample through the bounded cache. The key uses
+    /// millisecond-quantized clip times; the cached pose is evaluated at that
+    /// quantized sample so results do not depend on insertion order.
+    fn palettes_for_sample(&self, sample: &AnimationSample, looping: bool) -> Vec<Vec<Mat4>> {
+        let canonical = canonical_sample(sample);
+        let key = palette_key(&canonical, looping);
+        if let Ok(state) = self.palette_cache.state.lock() {
+            if let Some(cached) = state.entries.get(&key) {
+                return cached.palettes.clone();
+            }
+        }
+        let world = self.world_pose_blended(&canonical, looping);
+        let palettes = self.palettes_from_world(&world);
+        if let Ok(mut state) = self.palette_cache.state.lock() {
+            if !state.entries.contains_key(&key) {
+                while state.entries.len() >= BONE_PALETTE_CACHE_CAPACITY {
+                    let Some(oldest) = state.order.pop_front() else {
+                        break;
+                    };
+                    state.entries.remove(&oldest);
+                }
+                state.entries.insert(
+                    key,
+                    CachedPalettes {
+                        palettes: palettes.clone(),
+                    },
+                );
+                state.order.push_back(key);
+            }
+        }
+        palettes
+    }
+
+    /// Number of entries currently held in the bounded palette cache.
+    pub fn palette_cache_len(&self) -> usize {
+        self.palette_cache
+            .state
+            .lock()
+            .map(|state| state.entries.len())
+            .unwrap_or(0)
     }
 
     /// World matrix of a named node at a clip time. This is the attachment point
@@ -814,6 +1085,13 @@ impl ModelAnimation {
 
     fn world_pose(&self, clip: Option<usize>, time: f32, looping: bool) -> Vec<Mat4> {
         self.compose_world(&self.local_pose(clip, time, looping))
+    }
+
+    /// World pose for a sample using the same quantized canonical sample as
+    /// the bone-palette cache. Attachments use this so they align with the
+    /// rendered skin.
+    pub fn world_pose_for_sample(&self, sample: &AnimationSample, looping: bool) -> Vec<Mat4> {
+        self.world_pose_blended(&canonical_sample(sample), looping)
     }
 
     /// World pose for a playback sample, blending two clips when a crossfade is
@@ -884,6 +1162,78 @@ impl ModelAnimation {
             };
         }
         world
+    }
+}
+
+fn instance_finite_time(value: Option<f32>, default: f32, field: &str) -> Result<f32, String> {
+    match value {
+        None => Ok(default),
+        Some(value) if value.is_finite() => Ok(value),
+        Some(value) => Err(format!("{field} must be finite, got {value}")),
+    }
+}
+
+fn quantize_ticks(seconds: f32) -> i64 {
+    if !seconds.is_finite() {
+        return 0;
+    }
+    (f64::from(seconds) * PALETTE_TIME_TICKS_PER_SECOND)
+        .round()
+        .clamp(-9.0e15, 9.0e15) as i64
+}
+
+fn ticks_to_seconds(ticks: i64) -> f32 {
+    (ticks as f64 / PALETTE_TIME_TICKS_PER_SECOND) as f32
+}
+
+fn quantize_weight(weight: f32) -> f32 {
+    if !weight.is_finite() {
+        return 0.0;
+    }
+    let ticks = (f64::from(weight.clamp(0.0, 1.0)) * 1000.0).round() as i64;
+    (ticks as f64 / 1000.0) as f32
+}
+
+/// Canonical sample used by the palette cache: quantized times/weights, and
+/// crossfade/outgoing fields dropped when they cannot affect the pose.
+pub(crate) fn canonical_sample(sample: &AnimationSample) -> AnimationSample {
+    let clip = sample.clip;
+    let time = if clip.is_some() {
+        ticks_to_seconds(quantize_ticks(sample.time))
+    } else {
+        0.0
+    };
+    let next_weight = if sample.next_clip.is_some() {
+        quantize_weight(sample.next_weight)
+    } else {
+        0.0
+    };
+    let (next_clip, next_time) = if next_weight > 0.0 {
+        (
+            sample.next_clip,
+            ticks_to_seconds(quantize_ticks(sample.next_time)),
+        )
+    } else {
+        (None, 0.0)
+    };
+    AnimationSample {
+        clip,
+        time,
+        next_clip,
+        next_time,
+        weight: (1.0 - next_weight).clamp(0.0, 1.0),
+        next_weight,
+    }
+}
+
+fn palette_key(sample: &AnimationSample, looping: bool) -> PaletteKey {
+    PaletteKey {
+        clip: sample.clip,
+        time_ticks: quantize_ticks(sample.time),
+        next_clip: sample.next_clip,
+        next_time_ticks: quantize_ticks(sample.next_time),
+        next_weight_ticks: (f64::from(sample.next_weight) * 1000.0).round() as i64,
+        looping,
     }
 }
 

@@ -123,4 +123,95 @@ public interface RenderModelInstanceOrBuilder extends
    */
   com.google.protobuf.ByteString
       getLayerBytes();
+
+  /**
+   * <code>optional string clip = 9;</code>
+   * @return Whether the clip field is set.
+   */
+  boolean hasClip();
+  /**
+   * <code>optional string clip = 9;</code>
+   * @return The clip.
+   */
+  java.lang.String getClip();
+  /**
+   * <code>optional string clip = 9;</code>
+   * @return The bytes for clip.
+   */
+  com.google.protobuf.ByteString
+      getClipBytes();
+
+  /**
+   * <code>optional double clip_time = 10;</code>
+   * @return Whether the clipTime field is set.
+   */
+  boolean hasClipTime();
+  /**
+   * <code>optional double clip_time = 10;</code>
+   * @return The clipTime.
+   */
+  double getClipTime();
+
+  /**
+   * <code>optional string next_clip = 11;</code>
+   * @return Whether the nextClip field is set.
+   */
+  boolean hasNextClip();
+  /**
+   * <code>optional string next_clip = 11;</code>
+   * @return The nextClip.
+   */
+  java.lang.String getNextClip();
+  /**
+   * <code>optional string next_clip = 11;</code>
+   * @return The bytes for nextClip.
+   */
+  com.google.protobuf.ByteString
+      getNextClipBytes();
+
+  /**
+   * <code>optional double next_clip_time = 12;</code>
+   * @return Whether the nextClipTime field is set.
+   */
+  boolean hasNextClipTime();
+  /**
+   * <code>optional double next_clip_time = 12;</code>
+   * @return The nextClipTime.
+   */
+  double getNextClipTime();
+
+  /**
+   * <code>optional double blend_weight = 13;</code>
+   * @return Whether the blendWeight field is set.
+   */
+  boolean hasBlendWeight();
+  /**
+   * <code>optional double blend_weight = 13;</code>
+   * @return The blendWeight.
+   */
+  double getBlendWeight();
+
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  java.util.List<org.oncraft.render.schema.v2.RenderBoneAttachment> 
+      getAttachmentsList();
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  org.oncraft.render.schema.v2.RenderBoneAttachment getAttachments(int index);
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  int getAttachmentsCount();
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  java.util.List<? extends org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder> 
+      getAttachmentsOrBuilderList();
+  /**
+   * <code>repeated .oncraft.render.v2.RenderBoneAttachment attachments = 14;</code>
+   */
+  org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder getAttachmentsOrBuilder(
+      int index);
 }

@@ -234,8 +234,10 @@ fn every_command_kind_round_trips() {
         RenderCommandKind::SellMarketItem,
         RenderCommandKind::Refuel,
         RenderCommandKind::SetVehicleInput,
+        RenderCommandKind::SetFpsInput,
+        RenderCommandKind::SetRpgInput,
     ];
-    assert_eq!(kinds.len(), 22);
+    assert_eq!(kinds.len(), 24);
     for kind in kinds {
         let mut command = RenderCommand::new("round-trip", kind);
         command.x = Some(1);
@@ -489,6 +491,107 @@ fn model_instances_round_trip_and_stay_additive() {
     );
     assert_eq!(1.0, instance.scale.x);
     assert!(instance.tint.is_none());
+    assert!(instance.clip.is_none());
+    assert!(instance.clip_time.is_none());
+    assert!(instance.next_clip.is_none());
+    assert!(instance.next_clip_time.is_none());
+    assert!(instance.blend_weight.is_none());
+    assert!(instance.attachments.is_empty());
+}
+
+#[test]
+fn model_instance_animation_and_attachments_round_trip_additively() {
+    let line = fixture("model-animation-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(&line).unwrap() else {
+        panic!("model-animation fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(3, snapshot.model_instances.len());
+    let animated = &snapshot.model_instances[0];
+    assert_eq!("ship-a", animated.id);
+    assert_eq!(Some("idle"), animated.clip.as_deref());
+    assert_eq!(Some(0.25), animated.clip_time);
+    assert_eq!(Some("wave"), animated.next_clip.as_deref());
+    assert_eq!(Some(0.1), animated.next_clip_time);
+    assert_eq!(Some(0.4), animated.blend_weight);
+    let torch = &animated.attachments[0];
+    assert_eq!("hand_r", torch.bone);
+    assert_eq!("torch", torch.model_id);
+    assert_eq!(0.1, torch.position.x);
+    assert_eq!(0.2, torch.position.y);
+    assert_eq!(0.3, torch.position.z);
+    assert_eq!(0.5, torch.rotation.y);
+    assert_eq!(1.0, torch.scale.x);
+    assert_eq!(Some("glow"), torch.clip.as_deref());
+    assert_eq!(Some(0.5), torch.clip_time);
+    assert_eq!(Some("flare"), torch.next_clip.as_deref());
+    assert_eq!(Some(0.05), torch.next_clip_time);
+    assert_eq!(Some(0.25), torch.blend_weight);
+
+    let second = &snapshot.model_instances[1];
+    assert_eq!(Some("wave"), second.clip.as_deref());
+    assert_eq!(Some(1.25), second.clip_time);
+    assert!(second.next_clip.is_none());
+    let shield = &second.attachments[0];
+    assert_eq!("hand_l", shield.bone);
+    assert_eq!("shield", shield.model_id);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), shield.position);
+    assert_eq!(0.0, shield.rotation.x);
+    assert_eq!(1.0, shield.scale.y);
+    assert!(shield.clip.is_none());
+    assert!(shield.clip_time.is_none());
+
+    let station = &snapshot.model_instances[2];
+    assert!(station.clip.is_none());
+    assert!(station.attachments.is_empty());
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""clip":"idle""#), "{encoded}");
+    assert!(encoded.contains(r#""clipTime":0.25"#), "{encoded}");
+    assert!(encoded.contains(r#""nextClip":"wave""#), "{encoded}");
+    assert!(encoded.contains(r#""blendWeight":0.4"#), "{encoded}");
+    assert!(encoded.contains(r#""attachments""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded model-animation fixture must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Instances without animation or attachments omit the new keys entirely.
+    let RenderServerMessage::Snapshot(legacy) =
+        decode_server_line(&fixture("model-instances-snapshot-v1.json")).unwrap()
+    else {
+        panic!("legacy model-instance fixture must decode as SNAPSHOT");
+    };
+    let legacy_json = serde_json::to_string(&legacy).unwrap();
+    for key in [
+        "\"clip\"",
+        "\"clipTime\"",
+        "\"nextClip\"",
+        "\"nextClipTime\"",
+        "\"blendWeight\"",
+        "\"attachments\"",
+    ] {
+        assert!(
+            !legacy_json.contains(key),
+            "{key} leaked into {legacy_json}"
+        );
+    }
+
+    // A minimal attachment relies on the documented transform defaults.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "modelInstances":[{"id":"m1","modelId":"ship","attachments":[{"bone":"root","modelId":"prop"}]}]
+    }"#;
+    let RenderServerMessage::Snapshot(minimal) = decode_server_line(minimal).unwrap() else {
+        panic!("minimal attachment snapshot must decode");
+    };
+    let attachment = &minimal.model_instances[0].attachments[0];
+    assert_eq!(
+        oncraft_protocol::RenderVector3::default(),
+        attachment.position
+    );
+    assert_eq!(1.0, attachment.scale.z);
+    assert!(attachment.clip.is_none());
 }
 
 #[test]
@@ -550,6 +653,110 @@ fn race_hud_round_trips_and_stays_additive() {
     assert!(hud.next_checkpoint_id.is_none());
     assert!(hud.last_lap_ticks.is_none());
     assert!(hud.best_lap_ticks.is_none());
+}
+
+#[test]
+fn rpg_hud_and_input_round_trip_and_stay_additive() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":8,"tick":240,
+        "systemId":"rpg-demo","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "rpgHud":{
+            "phase":"COMBAT","health":82,"maxHealth":100,"magicka":42,
+            "maxMagicka":60,"stamina":76,"maxStamina":100,"compassHeading":12.5,
+            "objectiveBearing":-35.0,"objectiveDistance":48.25,
+            "locationName":"Thornvale","questTitle":"The Road to Alderwatch",
+            "questObjective":"Defeat the Gloamfang raiders (3 remaining)",
+            "questStep":3,"questStepCount":5,
+            "interactionPrompt":"Open the rusted postern",
+            "bannerTitle":"Ambush on the King's Road",
+            "bannerSubtitle":"Gloamfang raiders block the way",
+            "bannerTicksRemaining":120,"viewmodelSwing":0.5,"spellFlash":0.25
+        }
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("rpg-hud snapshot must decode as SNAPSHOT");
+    };
+    let hud = snapshot.rpg_hud.as_ref().expect("rpg hud");
+    assert_eq!(oncraft_protocol::RenderRpgPhase::Combat, hud.phase);
+    assert_eq!(82, hud.health);
+    assert_eq!(42, hud.magicka);
+    assert_eq!(76, hud.stamina);
+    assert_eq!(12.5, hud.compass_heading);
+    assert_eq!(-35.0, hud.objective_bearing);
+    assert_eq!(48.25, hud.objective_distance);
+    assert_eq!("Thornvale", hud.location_name);
+    assert_eq!("The Road to Alderwatch", hud.quest_title);
+    assert_eq!(3, hud.quest_step);
+    assert_eq!(5, hud.quest_step_count);
+    assert_eq!(
+        Some("Open the rusted postern"),
+        hud.interaction_prompt.as_deref()
+    );
+    assert_eq!(
+        Some("Ambush on the King's Road"),
+        hud.banner_title.as_deref()
+    );
+    assert_eq!(120, hud.banner_ticks_remaining);
+    assert_eq!(0.5, hud.viewmodel_swing);
+    assert_eq!(0.25, hud.spell_flash);
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""rpgHud""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded rpg-hud snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Absent channel decodes as None and stays omitted on encode.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.rpg_hud.is_none());
+    assert!(!serde_json::to_string(&plain).unwrap().contains("rpgHud"));
+
+    // Minimal payload relies on defaults and ignores unknown future fields.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"rpg-demo","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "rpgHud":{"locationName":"Thornvale","futureField":42}
+    }"#;
+    let RenderServerMessage::Snapshot(minimal) = decode_server_line(minimal).unwrap() else {
+        panic!("minimal rpg-hud snapshot must decode");
+    };
+    let hud = minimal.rpg_hud.as_ref().expect("rpg hud");
+    assert_eq!(oncraft_protocol::RenderRpgPhase::Exploring, hud.phase);
+    assert_eq!(100, hud.health);
+    assert_eq!(60, hud.magicka);
+    assert_eq!(100, hud.stamina);
+    assert_eq!(1, hud.quest_step);
+    assert_eq!(1, hud.quest_step_count);
+    assert!(hud.interaction_prompt.is_none());
+    assert!(hud.banner_title.is_none());
+
+    // RPG input command carries attack/cast/interact additively.
+    let command_line = r#"{
+        "type":"COMMAND","schemaVersion":1,"commandId":"rpg-1","kind":"SET_RPG_INPUT",
+        "moveX":-0.5,"moveZ":1.0,"jump":true,"sprint":false,
+        "lookYawDelta":12.0,"lookPitchDelta":-4.0,
+        "attack":true,"cast":false,"interact":true
+    }"#;
+    let command = decode_command_line(command_line).unwrap();
+    assert_eq!(RenderCommandKind::SetRpgInput, command.kind);
+    assert_eq!(Some(true), command.attack);
+    assert_eq!(Some(false), command.cast);
+    assert_eq!(Some(true), command.interact);
+    let encoded_command = encode_command_line(&command).unwrap();
+    assert_eq!(command, decode_command_line(&encoded_command).unwrap());
+
+    let legacy = decode_command_line(
+        r#"{"type":"COMMAND","schemaVersion":1,"commandId":"c","kind":"SET_RPG_INPUT"}"#,
+    )
+    .unwrap();
+    assert!(legacy.attack.is_none());
+    assert!(legacy.cast.is_none());
+    assert!(legacy.interact.is_none());
 }
 
 #[test]
@@ -639,6 +846,91 @@ fn rich_text_round_trips_and_stays_additive() {
     };
     let old_json = serde_json::to_string(&old).unwrap();
     assert!(!old_json.contains("rich"), "{old_json}");
+}
+
+#[test]
+fn particle_emitters_round_trip_and_stay_additive() {
+    let line = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":6,"tick":42,
+        "systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],
+        "particleEmitters":[
+            {"id":"engine","presetId":"thruster","seed":9007199254740991,
+             "ageSeconds":12.5,
+             "position":{"x":16000.5,"y":2.0,"z":-80.25},
+             "rotation":{"x":0.1,"y":0.2,"z":0.3},
+             "attachId":"ship-a","attachBone":"Nozzle","scale":1.5,
+             "tint":{"r":1.0,"g":0.5,"b":0.25,"a":0.75}},
+            {"id":"smoke","presetId":"smoke","seed":-7,"ageSeconds":0.25,
+             "attachId":null,"attachBone":null,"scale":null,"tint":null,
+             "futureField":42},
+            {"id":"minimal","presetId":"sparks"}
+        ]
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("particle-emitter snapshot must decode as SNAPSHOT");
+    };
+    assert_eq!(1, snapshot.schema_version);
+    assert_eq!(3, snapshot.particle_emitters.len());
+    let engine = &snapshot.particle_emitters[0];
+    assert_eq!("engine", engine.id);
+    assert_eq!("thruster", engine.preset_id);
+    assert_eq!(9_007_199_254_740_991, engine.seed);
+    assert_eq!(12.5, engine.age_seconds);
+    assert_eq!(16_000.5, engine.position.x);
+    assert_eq!(2.0, engine.position.y);
+    assert_eq!(-80.25, engine.position.z);
+    assert_eq!(0.1, engine.rotation.x);
+    assert_eq!(0.3, engine.rotation.z);
+    assert_eq!(Some("ship-a"), engine.attach_id.as_deref());
+    assert_eq!(Some("Nozzle"), engine.attach_bone.as_deref());
+    assert_eq!(Some(1.5), engine.scale);
+    let tint = engine.tint.expect("tint");
+    assert_eq!((1.0, 0.5, 0.25, 0.75), (tint.r, tint.g, tint.b, tint.a));
+
+    let smoke = &snapshot.particle_emitters[1];
+    assert_eq!(-7, smoke.seed);
+    assert_eq!(0.25, smoke.age_seconds);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), smoke.position);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), smoke.rotation);
+    assert!(smoke.attach_id.is_none());
+    assert!(smoke.attach_bone.is_none());
+    assert!(smoke.scale.is_none());
+    assert!(smoke.tint.is_none());
+
+    let minimal = &snapshot.particle_emitters[2];
+    assert_eq!("minimal", minimal.id);
+    assert_eq!("sparks", minimal.preset_id);
+    assert_eq!(0, minimal.seed);
+    assert_eq!(0.0, minimal.age_seconds);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), minimal.position);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), minimal.rotation);
+    assert!(minimal.scale.is_none());
+    assert!(minimal.tint.is_none());
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""particleEmitters""#), "{encoded}");
+    assert!(encoded.contains(r#""presetId":"thruster""#), "{encoded}");
+    assert!(encoded.contains(r#""attachBone":"Nozzle""#), "{encoded}");
+    assert!(!encoded.contains("futureField"), "{encoded}");
+    // Optional emitter fields are omitted when absent, not serialized as null.
+    assert!(
+        !encoded.contains(r#""attachId":null"#),
+        "null attachId leaked into {encoded}"
+    );
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded particle-emitter snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // An empty channel is omitted, so old snapshots stay byte-compatible.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.particle_emitters.is_empty());
+    let plain_json = serde_json::to_string(&plain).unwrap();
+    assert!(!plain_json.contains("particleEmitters"), "{plain_json}");
 }
 
 #[test]

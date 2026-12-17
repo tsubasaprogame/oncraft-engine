@@ -37,6 +37,8 @@ Vulkan/DX12-capable adapter.
 .\play-race.bat -SmokeTest
 .\play-fps.bat
 .\play-fps.bat -SmokeTest
+.\play-rpg.bat
+.\play-rpg.bat -SmokeTest
 .\play-destruction.bat
 .\play-destruction.bat -SmokeTest
 .\play-template.bat
@@ -54,6 +56,10 @@ Vulkan/DX12-capable adapter.
 `play-fps.bat` runs the Jolt first-person arena (WASD, mouse look, Space jump,
 Shift sprint, Ctrl crouch, LMB fire, F reload, R reset). See
 [docs/FPS.md](docs/FPS.md) and [docs/NAVMESH.md](docs/NAVMESH.md).
+
+`play-rpg.bat` runs the original first-person RPG slice (WASD, mouse look, Space
+jump, Shift sprint, LMB sword, RMB/Q spell, E interact, R reset). See
+[docs/RPG.md](docs/RPG.md).
 
 Prediction demo without a window:
 
@@ -233,7 +239,7 @@ Kotlin/JVM (authoritative)                     Rust + wgpu (renderer)
 | Skinning | GPU linear blend skinning, 4 influences / 128 joints per draw, full PBR direct light with five glTF texture slots, `normalScale`/`occlusionStrength`/`emissiveStrength`/`doubleSided`/alpha modes, opaque/mask/transparent skinning paths, shared CSM casting/sampling, flow-keyed depth prepass and motion vectors, sRGB and HDR targets; additive `RenderSkinnedEntity` JSON v1 + binary v2 channel with two-bone `BAR`/`CAPSULE` meshes and an animated `BAR` demo |
 | Water | Depth-aware refraction/foam, SSR/reflection, graded LOD rings |
 | Sky | Atmosphere, aerial perspective/fog, star field, clouds |
-| Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR |
+| Particles | Opt-in GPU billboards, additive/alpha, soft depth fade, HDR; data-driven `RenderSnapshot.particleEmitters` with JSON `oncraft.particle-preset` v1 presets, deterministic stateless spawning, LOD/budget and bone/entity/model-scene attachments |
 | Anti-aliasing | FXAA and camera-only TAA with history, neighborhood clamp and reset rules |
 | Motion | Opt-in depth prepass and per-object PBR + skinned motion vectors feeding TAA |
 | Generic entities | Additive `RenderEntity` BOX/SPHERE/CAPSULE channel with ORBIT/CHASE camera for non-space scenes |
@@ -313,14 +319,15 @@ See [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) and
   hierarchies, TRS transforms, keyed clips with loop/clamp sampling, shortest-path
   slerp, a playback player, normalized two-clip blending and a state machine with
   typed parameters, conditions, priorities and crossfades.
-- `animation-format` - versioned JSON v1 for skeletons and clips: explicit units,
-  canonical field/channel/key order, finite-number validation and round-trip
-  fixtures. Jackson stays out of `animation-core`.
+- `animation-format` - versioned JSON v1 for skeletons, clips and state-machine
+  graphs: explicit units, canonical field/channel/key order, finite-number validation
+  and round-trip fixtures. Jackson stays out of `animation-core`.
 - Pure Kotlin/JVM; no wall clock, RNG, GPU or native dependencies. The renderer
   consumes an additive `RenderSkinnedEntity` channel in JSON v1 and binary v2
   (two-bone `BAR`/`CAPSULE` procedural meshes). The native client also plays
-  imported glTF skins and clips with GPU skinning, per-instance transform/tint
-  and bone attachments. Morph targets, IK and blend trees are follow-up work.
+  imported glTF skins and clips with GPU skinning, per-instance transform/tint,
+  per-instance clip/time crossfades, bone attachments and `--model-state-machine`
+  playback. Morph targets, IK and blend trees are follow-up work.
 - See [`docs/ANIMATION.md`](docs/ANIMATION.md) for conventions and limits.
 
 ### Assets
@@ -494,6 +501,7 @@ See [docs/MODEL-SCENE-RUNTIME.md](docs/MODEL-SCENE-RUNTIME.md) and
 | `forza-telemetry` | Forza Data Out parser, session recorder, physics estimator and Jolt preset mapper |
 | `packaging` | Deterministic portable Windows race-demo archive with manifest, launcher and bundled jlink runtime |
 | `race-demo`, `race-rules` | Runnable Jolt race slice; tick-based countdown, lap timing, standings and waypoint AI |
+| `rpg-demo` | Original first-person RPG vertical slice with additive `SET_RPG_INPUT` / `rpgHud` |
 | `asset-pipeline` | Content manifest, PNG import, cache, OCPK v1 writer/reader |
 | `scene-model` | SceneDocument v1, prefabs, validation and reflection metadata |
 | `*-model` / `*-engine` | Domain: entity, ship, galaxy, combat, activity, dialogue, market, inventory, social, reputation, stat |
@@ -572,6 +580,24 @@ It loads `config/forza-superbee.preset.json`: 1970 Dodge Super Bee (A/700/AWD),
 telemetry-derived; mass, drag area and max steer are explicit manual overrides
 because the recorded sprint did not excite those fits enough. The preset carries
 warnings describing that split.
+
+## Runnable RPG demo
+
+An original first-person RPG vertical slice lives in `rpg-demo` with no
+third-party content or assets:
+
+```powershell
+.\play-rpg.bat
+.\play-rpg.bat -SmokeTest
+```
+
+The slice runs from the Cinderwatch escape through the Thornvale valley and
+Gloamfang ambush to the Alderwatch Spear Gate. Snapshots carry the additive
+schema-v1 `rpgHud` field (location, phase, health/magicka/stamina, compass,
+quest tracker and prompts) and input uses additive `SET_RPG_INPUT` commands.
+The native `--rpg` mode renders the HUD overlay and an original client-local
+sword/focus PBR viewmodel. See [docs/RPG.md](docs/RPG.md) and
+[docs/RUNNING-NATIVE.md](docs/RUNNING-NATIVE.md).
 
 ## Runnable destruction demo
 
@@ -780,6 +806,7 @@ Rust client remain separate processes.
 - [docs/RUNTIME-MODES.md](docs/RUNTIME-MODES.md) - scoped ECS/event modes.
 - [docs/INPUT-MAP.md](docs/INPUT-MAP.md), [docs/INPUT-MAP-NATIVE.md](docs/INPUT-MAP-NATIVE.md) - input map and native rebinding.
 - [docs/ANIMATION.md](docs/ANIMATION.md), [docs/SCENE_PREVIEW.md](docs/SCENE_PREVIEW.md) - animation and scene tooling.
+- [docs/RPG.md](docs/RPG.md), [docs/RENDER-PARTICLES.md](docs/RENDER-PARTICLES.md) - RPG vertical slice and data-driven particles.
 - [docs/DEBUG-UI.md](docs/DEBUG-UI.md) - native egui inspector, hot reload and stats.
 - [docs/RENDER-HIZ-OCCLUSION.md](docs/RENDER-HIZ-OCCLUSION.md) - Hi-Z occlusion and reprojection.
 - [docs/RENDER-AUDIT-2026-12-10.md](docs/RENDER-AUDIT-2026-12-10.md) - renderer clippy cleanup and audit.

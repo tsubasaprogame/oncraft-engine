@@ -904,6 +904,30 @@ impl WgpuRenderer {
         self.render_frame(frame, view, presentation, None, None, None, options)
     }
 
+    /// HUD-кадр с opt-in частицами. `particles = None` побайтово совпадает с
+    /// [`Self::render_with_presentation_options`].
+    pub fn render_with_presentation_particles_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        particles: Option<&ParticleFrame>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            presentation,
+            None,
+            None,
+            particles,
+            None,
+            options,
+            None,
+            None,
+        )
+    }
+
     /// Upload or clear the static imported-model scene.
     ///
     /// The scene is converted to GPU buffers and textures once; the next
@@ -1309,6 +1333,34 @@ impl WgpuRenderer {
         )
     }
 
+    /// Full sRGB path with optional particles and explicit per-frame options.
+    /// `particles = None` is byte-identical to
+    /// [`Self::render_with_presentation_and_pbr_and_skinned_options`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_presentation_and_pbr_and_skinned_particles_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        skinned: Option<&SkinnedFrame>,
+        particles: Option<&ParticleFrame>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            presentation,
+            pbr,
+            None,
+            particles,
+            None,
+            options,
+            skinned,
+            None,
+        )
+    }
+
     /// Same frame as [`Self::render_with_presentation_and_pbr_and_skinned`],
     /// plus one optional inline overlay callback.
     ///
@@ -1358,6 +1410,36 @@ impl WgpuRenderer {
             pbr,
             None,
             None,
+            None,
+            options,
+            skinned,
+            overlay,
+        )
+    }
+
+    /// Same frame as
+    /// [`Self::render_with_presentation_and_pbr_and_skinned_and_overlay_options`]
+    /// with optional particles. `particles = None` is byte-identical to the
+    /// particle-free entry point.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_presentation_and_pbr_and_skinned_and_overlay_particles_options<'a>(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        skinned: Option<&SkinnedFrame>,
+        particles: Option<&ParticleFrame>,
+        options: FrameOptions,
+        overlay: Option<OverlayCallback<'a>>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            presentation,
+            pbr,
+            None,
+            particles,
             None,
             options,
             skinned,
@@ -1732,6 +1814,33 @@ impl WgpuRenderer {
         options: FrameOptions,
     ) -> Result<FrameTimings, RenderError> {
         self.render_frame(frame, view, presentation, pbr, None, None, options)
+    }
+
+    /// HUD-модель, PBR-сцена и opt-in частицы с per-frame опциями.
+    /// `particles = None` побайтово совпадает с
+    /// [`Self::render_with_presentation_and_pbr_options`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_presentation_and_pbr_particles_options(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: Option<&PbrFrame>,
+        particles: Option<&ParticleFrame>,
+        options: FrameOptions,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame_with_particles_and_skinned(
+            frame,
+            view,
+            presentation,
+            pbr,
+            None,
+            particles,
+            None,
+            options,
+            None,
+            None,
+        )
     }
 
     /// Whether this renderer can run FXAA.

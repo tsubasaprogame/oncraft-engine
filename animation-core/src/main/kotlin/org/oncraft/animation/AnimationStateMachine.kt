@@ -26,7 +26,7 @@ package org.oncraft.animation
 class AnimationStateMachine(
     val skeleton: Skeleton,
     states: List<AnimationState>,
-    initialState: String,
+    val initialState: String,
     transitions: List<AnimationTransition> = emptyList(),
     val parameters: AnimationParameterSet = AnimationParameterSet(),
 ) {

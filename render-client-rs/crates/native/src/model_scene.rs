@@ -30,6 +30,8 @@ use oncraft_wgpu_renderer::{
 };
 
 use crate::model_animation::{AnimationInstance, AnimationPlayback, ModelAnimation};
+use crate::render_loop::{SnapshotModelInstance, SnapshotModelInstanceFrame};
+use crate::state_machine::StateMachine;
 
 /// Entry id of the cooked scene inside an OCPK pack.
 pub const SCENE_ENTRY_ID: &str = "scene/imported.json";
@@ -474,6 +476,28 @@ pub fn attachment_frame(
         return None;
     }
     let worlds = playback.world_matrices(animation);
+    attachment_frame_from_worlds(&worlds, attachments)
+}
+
+/// Attachment instances placed from an explicit shared sample (for example a
+/// state-machine output). `looping` matches how the sample is skinned.
+pub fn attachment_frame_with_sample(
+    animation: &ModelAnimation,
+    sample: oncraft_client_core::animation::AnimationSample,
+    looping: bool,
+    attachments: &[LoadedBoneAttachment],
+) -> Option<ModelInstanceFrame> {
+    if attachments.is_empty() {
+        return None;
+    }
+    let worlds = animation.world_pose_for_sample(&sample, looping);
+    attachment_frame_from_worlds(&worlds, attachments)
+}
+
+fn attachment_frame_from_worlds(
+    worlds: &[Mat4],
+    attachments: &[LoadedBoneAttachment],
+) -> Option<ModelInstanceFrame> {
     let mut instances = Vec::with_capacity(attachments.len());
     for attachment in attachments {
         let Some(world) = worlds.get(attachment.node) else {
@@ -542,12 +566,202 @@ pub fn animated_instances_frame(
                 model: draw.model,
                 tint: draw.tint,
                 emissive: draw.emissive,
+                ..AnimationInstance::new(draw.model)
             })
             .collect();
         if draws.is_empty() {
             continue;
         }
         frames.push(Some(playback.frame_for_instances(animation, &draws)));
+    }
+    merge_skinned_frames(frames)
+}
+
+/// Skinning frame for snapshot instances of named skinned models, honoring
+/// additive per-instance clip/phase/crossfade fields and animated bone
+/// attachments.
+///
+/// Each instance independently resolves its sample (falling back to the
+/// model's shared playback when `clip` is absent). Attachments are placed at
+/// `parent_instance_world * bone_world * local_offset`, sample the child
+/// model's own clip fields (or its shared playback), and receive stable draw
+/// ids derived from the parent instance id, bone name, attachment index and
+/// child draw id. Unknown models/bones and non-finite clip fields are logged
+/// and skipped without failing the frame.
+pub fn animated_snapshot_instances_frame(
+    models: &[LoadedNamedModel],
+    playbacks: &BTreeMap<String, AnimationPlayback>,
+    instances: Option<&SnapshotModelInstanceFrame>,
+) -> Option<SkinnedFrame> {
+    animated_snapshot_instances_frame_with_state_machines(
+        models,
+        playbacks,
+        &BTreeMap::new(),
+        instances,
+    )
+}
+
+/// Like [`animated_snapshot_instances_frame`], but named models with a loaded
+/// state machine use its current sample for instances that do not carry their
+/// own per-instance clip fields. State-machine times are already resolved, so
+/// their shared sample is skinned with `looping = false`; explicit
+/// per-instance clips keep the playback's looping flag.
+pub fn animated_snapshot_instances_frame_with_state_machines(
+    models: &[LoadedNamedModel],
+    playbacks: &BTreeMap<String, AnimationPlayback>,
+    state_machines: &BTreeMap<String, StateMachine>,
+    instances: Option<&SnapshotModelInstanceFrame>,
+) -> Option<SkinnedFrame> {
+    let instances = instances?;
+    let mut frames = Vec::new();
+    let mut attachment_instances: Vec<(String, Vec<AnimationInstance>)> = Vec::new();
+    for model in models {
+        let Some(animation) = model.loaded.animation.as_ref() else {
+            continue;
+        };
+        let Some(playback) = playbacks.get(&model.id) else {
+            continue;
+        };
+        let matching: Vec<&SnapshotModelInstance> = instances
+            .instances
+            .iter()
+            .filter(|instance| instance.draw.model_id == model.id)
+            .collect();
+        if matching.is_empty() {
+            continue;
+        }
+        let state_machine = state_machines.get(&model.id);
+        let shared = match state_machine {
+            Some(machine) => machine.sample(),
+            None => playback.sample(),
+        };
+        let shared_looping = state_machine.is_none() && playback.looping;
+        let mut valid_instances = Vec::with_capacity(matching.len());
+        let mut valid_parents = Vec::with_capacity(matching.len());
+        for snapshot in matching {
+            let mut instance = AnimationInstance::new(snapshot.draw.model);
+            instance.tint = snapshot.draw.tint;
+            instance.emissive = snapshot.draw.emissive;
+            instance.id = Some(snapshot.draw.id.clone());
+            instance.clip = snapshot.clip.clone();
+            instance.clip_time = snapshot.clip_time;
+            instance.next_clip = snapshot.next_clip.clone();
+            instance.next_clip_time = snapshot.next_clip_time;
+            instance.blend_weight = snapshot.blend_weight;
+            let sample =
+                match animation.resolve_instance_sample(&instance, shared, playback.looping) {
+                    Ok(sample) => sample,
+                    Err(error) => {
+                        eprintln!("model instance '{}' skipped: {error}", snapshot.draw.id);
+                        continue;
+                    }
+                };
+            let instance_looping = if instance.clip.is_some() {
+                playback.looping
+            } else {
+                shared_looping
+            };
+            valid_instances.push(instance);
+            valid_parents.push((snapshot, sample, instance_looping));
+        }
+        if valid_instances.is_empty() {
+            continue;
+        }
+        frames.push(Some(playback.frame_for_instances_with_sample(
+            animation,
+            shared,
+            shared_looping,
+            &valid_instances,
+        )));
+        for (snapshot, sample, parent_looping) in valid_parents {
+            if snapshot.attachments.is_empty() {
+                continue;
+            }
+            let parent_world = animation.world_pose_for_sample(&sample, parent_looping);
+            for (attachment_index, attachment) in snapshot.attachments.iter().enumerate() {
+                let Some(child_model) = models.iter().find(|model| model.id == attachment.model_id)
+                else {
+                    eprintln!(
+                        "bone attachment '{}' on instance '{}' skipped: unknown model '{}'",
+                        attachment.bone, snapshot.draw.id, attachment.model_id
+                    );
+                    continue;
+                };
+                if child_model.loaded.animation.is_none() {
+                    eprintln!(
+                        "bone attachment '{}' on instance '{}' skipped: model '{}' has no skinned animation",
+                        attachment.bone, snapshot.draw.id, attachment.model_id
+                    );
+                    continue;
+                }
+                if !playbacks.contains_key(&child_model.id) {
+                    eprintln!(
+                        "bone attachment '{}' on instance '{}' skipped: model '{}' has no playback",
+                        attachment.bone, snapshot.draw.id, attachment.model_id
+                    );
+                    continue;
+                }
+                let Some(bone_node) = animation.node_index(&attachment.bone) else {
+                    eprintln!(
+                        "bone attachment '{}' on instance '{}' skipped: bone is not present in model '{}'",
+                        attachment.bone, snapshot.draw.id, model.id
+                    );
+                    continue;
+                };
+                let Some(bone_world) = parent_world.get(bone_node).copied() else {
+                    continue;
+                };
+                let child_world = snapshot.draw.model * bone_world * attachment.local_offset();
+                let child_instance_id = format!(
+                    "{}:{}:{}",
+                    snapshot.draw.id, attachment.bone, attachment_index
+                );
+                let mut child = AnimationInstance::new(child_world);
+                child.id = Some(child_instance_id);
+                child.clip = attachment.clip.clone();
+                child.clip_time = attachment.clip_time;
+                child.next_clip = attachment.next_clip.clone();
+                child.next_clip_time = attachment.next_clip_time;
+                child.blend_weight = attachment.blend_weight;
+                let list = match attachment_instances
+                    .iter_mut()
+                    .find(|(model_id, _)| model_id == &child_model.id)
+                {
+                    Some((_, list)) => list,
+                    None => {
+                        attachment_instances.push((child_model.id.clone(), Vec::new()));
+                        &mut attachment_instances
+                            .last_mut()
+                            .expect("just pushed attachment model")
+                            .1
+                    }
+                };
+                list.push(child);
+            }
+        }
+    }
+    for (model_id, child_instances) in attachment_instances {
+        let Some(model) = models.iter().find(|model| model.id == model_id) else {
+            continue;
+        };
+        let Some(animation) = model.loaded.animation.as_ref() else {
+            continue;
+        };
+        let Some(playback) = playbacks.get(&model_id) else {
+            continue;
+        };
+        let state_machine = state_machines.get(&model_id);
+        let shared = match state_machine {
+            Some(machine) => machine.sample(),
+            None => playback.sample(),
+        };
+        let shared_looping = state_machine.is_none() && playback.looping;
+        frames.push(Some(playback.frame_for_instances_with_sample(
+            animation,
+            shared,
+            shared_looping,
+            &child_instances,
+        )));
     }
     merge_skinned_frames(frames)
 }

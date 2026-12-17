@@ -366,6 +366,58 @@ fn model_instances_match_between_json_and_binary() {
 }
 
 #[test]
+fn model_instance_animation_and_attachments_survive_binary_v2() {
+    let json_line = fixture_text("model-animation-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(from_json) = decode_server_line(&json_line).unwrap() else {
+        panic!("model-animation JSON fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(3, from_json.model_instances.len());
+    assert_eq!(Some(0.25), from_json.model_instances[0].clip_time);
+    assert_eq!(1, from_json.model_instances[0].attachments.len());
+    assert!(from_json.model_instances[2].clip.is_none());
+
+    let envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(from_json.clone())).unwrap();
+    let encoded = encode_envelope_frame(&envelope).unwrap();
+    let decoded = decode_frame(&encoded).unwrap();
+    let restored = snapshot_from(&decoded);
+    assert_eq!(from_json.model_instances, restored.model_instances);
+
+    // Presence and absence both survive the proto wire: the requested clip
+    // time stays present, and the station has no clip/attachment channel.
+    let Some(v2::render_envelope::Message::Snapshot(proto)) = decoded.message else {
+        panic!("expected snapshot envelope");
+    };
+    assert_eq!(Some(0.25), proto.model_instances[0].clip_time);
+    assert_eq!(Some(0.4), proto.model_instances[0].blend_weight);
+    assert_eq!("hand_r", proto.model_instances[0].attachments[0].bone);
+    assert_eq!(Some(0.5), proto.model_instances[0].attachments[0].clip_time);
+    assert!(proto.model_instances[2].clip.is_none());
+    assert!(proto.model_instances[2].attachments.is_empty());
+
+    // Legacy model instances without animation still survive binary v2, and
+    // empty channels/attachments add no fields to old payloads.
+    let legacy_line = fixture_text("model-instances-snapshot-v1.json");
+    let RenderServerMessage::Snapshot(legacy_from_json) = decode_server_line(&legacy_line).unwrap()
+    else {
+        panic!("model-instance JSON fixture must decode as SNAPSHOT");
+    };
+    let legacy_envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(legacy_from_json.clone()))
+            .unwrap();
+    let legacy_restored = snapshot_from(&legacy_envelope);
+    assert_eq!(
+        legacy_from_json.model_instances,
+        legacy_restored.model_instances
+    );
+    let Some(v2::render_envelope::Message::Snapshot(legacy_proto)) = legacy_envelope.message else {
+        panic!("expected snapshot envelope");
+    };
+    assert!(legacy_proto.model_instances[0].clip.is_none());
+    assert!(legacy_proto.model_instances[0].attachments.is_empty());
+}
+
+#[test]
 fn old_v2_payload_without_skinned_field_reencodes_byte_identically() {
     let bytes = std::fs::read(fixture("envelope-v2.bin")).unwrap();
     let envelope = decode_frame(&bytes).unwrap();
@@ -449,6 +501,92 @@ fn rich_text_round_trips_through_binary_v2() {
     let reencoded =
         envelope_from_server_message(&RenderServerMessage::Snapshot(old_snapshot)).unwrap();
     assert_eq!(old_bytes, encode_envelope_frame(&reencoded).unwrap());
+}
+
+#[test]
+fn particle_emitters_round_trip_through_binary_v2() {
+    use oncraft_protocol::RenderParticleEmitter;
+
+    let mut original = fixture_snapshot();
+    original.particle_emitters = vec![
+        RenderParticleEmitter {
+            id: "engine".to_string(),
+            preset_id: "thruster".to_string(),
+            seed: -9_007_199_254_740_991,
+            age_seconds: 12.5,
+            position: RenderVector3 {
+                x: 16_000.5,
+                y: 2.0,
+                z: -80.25,
+            },
+            rotation: RenderVector3 {
+                x: 0.1,
+                y: 0.2,
+                z: 0.3,
+            },
+            attach_id: Some("ship-a".to_string()),
+            attach_bone: Some("Nozzle".to_string()),
+            scale: Some(1.5),
+            tint: Some(RenderColor {
+                r: 1.0,
+                g: 0.5,
+                b: 0.25,
+                a: 0.75,
+            }),
+        },
+        RenderParticleEmitter {
+            id: "world".to_string(),
+            preset_id: "sparks".to_string(),
+            seed: 9_007_199_254_740_991,
+            age_seconds: 0.25,
+            position: RenderVector3::default(),
+            rotation: RenderVector3::default(),
+            attach_id: None,
+            attach_bone: None,
+            scale: None,
+            tint: None,
+        },
+    ];
+
+    let envelope =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(original.clone())).unwrap();
+    let encoded = encode_envelope_frame(&envelope).unwrap();
+    let decoded = decode_frame(&encoded).unwrap();
+    let Some(v2::render_envelope::Message::Snapshot(proto)) = &decoded.message else {
+        panic!("expected snapshot envelope");
+    };
+    assert_eq!(2, proto.particle_emitters.len());
+    assert_eq!("thruster", proto.particle_emitters[0].preset_id);
+    assert_eq!(
+        Some("ship-a".to_string()),
+        proto.particle_emitters[0].attach_id
+    );
+    assert_eq!(
+        Some("Nozzle".to_string()),
+        proto.particle_emitters[0].attach_bone
+    );
+    assert_eq!(Some(1.5), proto.particle_emitters[0].scale);
+    assert!(proto.particle_emitters[0].tint.is_some());
+    assert!(proto.particle_emitters[1].attach_id.is_none());
+    assert!(proto.particle_emitters[1].attach_bone.is_none());
+    assert!(proto.particle_emitters[1].scale.is_none());
+    assert!(proto.particle_emitters[1].tint.is_none());
+
+    let restored = snapshot_from(&decoded);
+    assert_eq!(original.particle_emitters, restored.particle_emitters);
+    assert_eq!(-9_007_199_254_740_991, restored.particle_emitters[0].seed);
+    assert!(restored.particle_emitters[1].attach_id.is_none());
+    assert!(restored.particle_emitters[1].scale.is_none());
+    assert!(restored.particle_emitters[1].tint.is_none());
+
+    // An empty channel stays absent, so old v2 payloads re-encode identically.
+    let bytes = std::fs::read(fixture("envelope-v2.bin")).unwrap();
+    let old = decode_frame(&bytes).unwrap();
+    let old_snapshot = snapshot_from(&old);
+    assert!(old_snapshot.particle_emitters.is_empty());
+    let reencoded =
+        envelope_from_server_message(&RenderServerMessage::Snapshot(old_snapshot)).unwrap();
+    assert_eq!(bytes, encode_envelope_frame(&reencoded).unwrap());
 }
 
 #[test]

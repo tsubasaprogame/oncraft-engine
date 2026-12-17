@@ -80,7 +80,9 @@ data class AnimationParameter(
 class AnimationParameterSet(
     parameters: List<AnimationParameter> = emptyList(),
 ) {
-    private val declarations: Map<String, AnimationParameter>
+    /** Declarations in declaration order, including their default values. */
+    val declarations: List<AnimationParameter> = parameters.toList()
+    private val declarationsByName: Map<String, AnimationParameter>
     private val values: MutableMap<String, AnimationParameterValue>
 
     init {
@@ -90,7 +92,7 @@ class AnimationParameterSet(
                 throw AnimationException("Duplicate animation parameter name '${parameter.name}'")
             }
         }
-        declarations = byName
+        declarationsByName = byName
         values = LinkedHashMap(parameters.size)
         for (parameter in parameters) {
             values[parameter.name] = parameter.defaultValue
@@ -99,11 +101,11 @@ class AnimationParameterSet(
 
     /** Declared names in declaration order. */
     val names: List<String>
-        get() = declarations.keys.toList()
+        get() = declarationsByName.keys.toList()
 
-    fun contains(name: String): Boolean = declarations.containsKey(name)
+    fun contains(name: String): Boolean = declarationsByName.containsKey(name)
 
-    fun typeOf(name: String): AnimationParameterType? = declarations[name]?.type
+    fun typeOf(name: String): AnimationParameterType? = declarationsByName[name]?.type
 
     fun setFloat(name: String, value: Float) {
         setValue(name, AnimationParameterValue.FloatValue(value), AnimationParameterType.FLOAT)
@@ -143,13 +145,13 @@ class AnimationParameterSet(
 
     /** Restores every declared parameter to its default value. */
     fun reset() {
-        for ((name, declaration) in declarations) {
-            values[name] = declaration.defaultValue
+        for (declaration in declarations) {
+            values[declaration.name] = declaration.defaultValue
         }
     }
 
     private fun setValue(name: String, value: AnimationParameterValue, expected: AnimationParameterType) {
-        val declaration = declarations[name] ?: throw missingParameter(name)
+        val declaration = declarationsByName[name] ?: throw missingParameter(name)
         if (declaration.type != expected) {
             throw AnimationException(
                 "Animation parameter '$name' is declared ${declaration.type} and cannot be set from a $expected value",

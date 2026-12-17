@@ -24,10 +24,12 @@ pub mod input_router;
 pub mod material_overrides;
 pub mod model_animation;
 pub mod model_scene;
+pub mod particle_presets;
 pub mod pick;
 pub mod render_loop;
 pub mod scene_edit;
 pub mod screenshot;
+pub mod state_machine;
 pub mod ui;
 pub mod ui_control;
 pub mod window;
@@ -41,7 +43,7 @@ pub use bridge::{
     read_snapshot, read_snapshot_file, write_snapshot_file, BridgeClient, BridgeSummary,
     NativeSession, PlayerSummary, SendError, CONNECT_TIMEOUT,
 };
-pub use cli::{parse, Args, CliAction, CliError, ProtocolMode, USAGE};
+pub use cli::{parse, Args, CliAction, CliError, ClipSpec, ProtocolMode, StateMachineSpec, USAGE};
 pub use input::{
     actions_for_click, actions_for_key, nearest_landable, pending_assignments, pick_ship, Click,
     InputState, Key, PointerButton, PICK_RADIUS_PX,
@@ -54,17 +56,22 @@ pub use model_animation::{
     CLIP_FADE_SECONDS,
 };
 pub use model_scene::{
-    animated_instances_frame, attachment_frame, load_bone_attachments, load_model_scene,
+    animated_instances_frame, animated_snapshot_instances_frame,
+    animated_snapshot_instances_frame_with_state_machines, attachment_frame,
+    attachment_frame_with_sample, load_bone_attachments, load_model_scene,
     load_model_scene_with_options, load_named_models, merge_skinned_frames,
     without_skinned_instances, BoneAttachmentSpec, LoadedBoneAttachment, LoadedModelScene,
     LoadedNamedModel, ModelSceneBounds, ModelSceneLoadError, ModelSceneSummary, NamedModelSpec,
     SceneLoadOptions, SceneSource, MAX_MODEL_ID_LEN, SCENE_ENTRY_ID,
 };
+pub use particle_presets::{load_particle_presets, ParticlePresetLoadError};
 pub use pick::{closest, ray_aabb, screen_ray, Aabb, Ray};
 pub use render_loop::{
     camera_following_player, frame_for, model_instance_frame_for, model_instance_world_model,
-    pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities, visual_ships,
+    particle_frame_for, pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities,
+    visual_ships, ParticleAttachmentContext,
 };
+pub use state_machine::{AnimationState, ParameterSet, StateMachine, StateMachineDocument};
 pub use ui::{
     build_overlay as build_ui_overlay, build_overlay_with_state as build_ui_overlay_with_state,
     UiAction, UiAnchor, UiClickResult, UiData, UiDocument, UiDocumentError, UiFrameOptions,

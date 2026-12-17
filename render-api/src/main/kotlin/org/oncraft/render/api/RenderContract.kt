@@ -43,6 +43,12 @@ enum class RenderCommandKind {
      * omitted axes keep the previous value; look deltas are raw mouse counts.
      */
     SET_FPS_INPUT,
+
+    /**
+     * RPG demo input. Uses the shared first-person axes/look fields plus the
+     * additive attack/cast/interact buttons; omitted fields keep their value.
+     */
+    SET_RPG_INPUT,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -118,6 +124,12 @@ data class RenderEntity(
  * — непрозрачный тег для игрового кода; рендер его не интерпретирует.
  * `modelId` ссылается на именованный ассет, зарегистрированный клиентом
  * (`--model <id>=<path>`); неизвестный id пропускается с однократным логом.
+ *
+ * Анимация аддитивна и поэкземплярна. `clip` — имя клипа скелетной модели
+ * (`null` — прежнее общее проигрывание/стартовый клип), `clipTime` — секунды
+ * внутри клипа. Для кроссфейда `nextClip`/`nextClipTime` задают входящий клип,
+ * а `blendWeight` — его вес в `0..1` (0 — только `clip`, 1 — только `nextClip`).
+ * `attachments` — дочерние модели, прикреплённые к костям этого экземпляра.
  */
 data class RenderModelInstance(
     val id: String,
@@ -132,6 +144,83 @@ data class RenderModelInstance(
     /** Необязательный слой/тег для игрового кода; рендер его не интерпретирует. */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val layer: String? = null,
+    /** Имя текущего клипа; `null` — общий/стартовый клип клиента. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clip: String? = null,
+    /** Время текущего клипа в секундах. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clipTime: Double? = null,
+    /** Входящий клип во время кроссфейда. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextClip: String? = null,
+    /** Время входящего клипа в секундах. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextClipTime: Double? = null,
+    /** Вес `nextClip` в диапазоне `0..1`; `null` — без кроссфейда. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val blendWeight: Double? = null,
+    /** Дочерние модели на костях этого экземпляра. */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val attachments: List<RenderBoneAttachment> = emptyList(),
+)
+
+/**
+ * Модель, прикреплённая к кости родительского [RenderModelInstance].
+ *
+ * Итоговая матрица — `instanceWorld * boneWorld * localOffset`, где
+ * `position`/`rotation`/`scale` задают локальное смещение относительно кости
+ * (метры, углы Эйлера YXZ в радианах, множитель масштаба). `modelId` ссылается
+ * на зарегистрированный ассет; анимационные поля необязательны и дают
+ * вложенной модели собственный клип/фазу/кроссфейд, как у
+ * [RenderModelInstance]. Отсутствующие анимационные поля опускаются в JSON.
+ */
+data class RenderBoneAttachment(
+    /** Имя кости-родителя в скелете модели-владельца. */
+    val bone: String,
+    /** Идентификатор зарегистрированной модели-потомка. */
+    val modelId: String,
+    val position: RenderVector3 = RenderVector3(),
+    val rotation: RenderVector3 = RenderVector3(),
+    val scale: RenderVector3 = RenderVector3(1.0, 1.0, 1.0),
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clip: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clipTime: Double? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextClip: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val nextClipTime: Double? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val blendWeight: Double? = null,
+)
+
+/**
+ * Один настроенный сценой детерминированный эмиттер частиц.
+ *
+ * `presetId` ссылается на клиентский пресет `oncraft.particle-preset`
+ * (`--particle-presets`). `position` — мировые метры (`Double`, f64), клиент
+ * вычитает `renderOrigin` до перевода в `f32`; `rotation` — углы Эйлера YXZ
+ * в радианах. `seed` и `ageSeconds` задают безсостояние-детерминированную
+ * эмиссию. При заданном `attachId` эмиттер крепится к узлу/кости сцены
+ * вместо мировых координат; `attachBone` уточняет кость. `scale` умножает
+ * размер и скорость частиц, `tint` — цвет (sRGB). Необязательные поля не
+ * сериализуются при `null`.
+ */
+data class RenderParticleEmitter(
+    val id: String,
+    val presetId: String,
+    val seed: Long = 0,
+    val ageSeconds: Double = 0.0,
+    val position: RenderVector3 = RenderVector3(),
+    val rotation: RenderVector3 = RenderVector3(),
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val attachId: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val attachBone: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val scale: Double? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val tint: RenderColor? = null,
 )
 
 /** Фаза заезда в необязательном гоночном HUD. */
@@ -161,6 +250,45 @@ data class RenderRaceHud(
     /** Позиция игрока в классификации, с единицы. */
     val position: Int = 1,
     val totalCars: Int = 1,
+)
+
+/** High-level state of the optional RPG HUD. */
+enum class RenderRpgPhase { EXPLORING, COMBAT, COMPLETE, DEFEATED }
+
+/**
+ * Optional RPG HUD channel: vitals, compass, quest tracker, interaction prompt
+ * and banner. Additive schema-v1 JSON field; `null` hides the HUD and is not
+ * serialized. Binary schema v2 does not carry this channel yet.
+ */
+data class RenderRpgHud(
+    val phase: RenderRpgPhase = RenderRpgPhase.EXPLORING,
+    val health: Int = 100,
+    val maxHealth: Int = 100,
+    val magicka: Int = 60,
+    val maxMagicka: Int = 60,
+    val stamina: Int = 100,
+    val maxStamina: Int = 100,
+    /** Player heading in degrees, 0 = +Z, clockwise (compass bearing). */
+    val compassHeading: Double = 0.0,
+    /** Objective bearing in degrees relative to facing (-180..180, 0 ahead). */
+    val objectiveBearing: Double = 0.0,
+    val objectiveDistance: Double = 0.0,
+    val locationName: String = "",
+    val questTitle: String = "",
+    val questObjective: String = "",
+    val questStep: Int = 1,
+    val questStepCount: Int = 1,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val interactionPrompt: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val bannerTitle: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val bannerSubtitle: String? = null,
+    val bannerTicksRemaining: Long = 0,
+    /** 0..1 sword swing progress for the native first-person viewmodel. */
+    val viewmodelSwing: Double = 0.0,
+    /** 0..1 spell cast flash for the native first-person viewmodel. */
+    val spellFlash: Double = 0.0,
 )
 
 /** Примитив для GPU-скиннинга: двухкостный `BAR` или двухкостный `CAPSULE`. */
@@ -575,6 +703,13 @@ data class RenderSnapshot(
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val modelInstances: List<RenderModelInstance> = emptyList(),
     /**
+     * Эмиттеры частиц. Аддитивное поле schema v1: пустой список не
+     * сериализуется, поэтому старые снапшоты остаются байт-в-байт прежними.
+     * Binary schema v2 передаёт тот же канал полем `particleEmitters` (104).
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val particleEmitters: List<RenderParticleEmitter> = emptyList(),
+    /**
      * Необязательный гоночный HUD. Аддитивное поле schema v1: `null` — HUD
      * не выводится (космический режим или старый снапшот). Binary schema v2
      * пока не знает об этом поле и теряет его при перекодировании; JSON Lines
@@ -582,6 +717,12 @@ data class RenderSnapshot(
      */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val raceHud: RenderRaceHud? = null,
+    /**
+     * Optional RPG HUD. Additive schema v1 field: `null` hides the HUD and is
+     * not serialized; binary schema v2 drops it during re-encoding.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val rpgHud: RenderRpgHud? = null,
 ) : RenderServerMessage
 
 data class RenderCommand(
@@ -619,6 +760,10 @@ data class RenderCommand(
     val lookPitchDelta: Double? = null,
     val fire: Boolean? = null,
     val reload: Boolean? = null,
+    /** RPG demo buttons, additive payload for [RenderCommandKind.SET_RPG_INPUT]. */
+    val attack: Boolean? = null,
+    val cast: Boolean? = null,
+    val interact: Boolean? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

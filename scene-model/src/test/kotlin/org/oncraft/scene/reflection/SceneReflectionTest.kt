@@ -21,7 +21,7 @@ class SceneReflectionTest {
     @Test
     fun `built-in descriptors cover all current environment components`() {
         assertEquals(
-            listOf("transform", "terrain", "water", "vegetation", "lighting", "sky"),
+            listOf("transform", "terrain", "water", "vegetation", "lighting", "sky", "particle_emitter"),
             registry.components().map { it.id },
         )
         registry.components().forEach { component ->
@@ -75,6 +75,26 @@ class SceneReflectionTest {
         assertEquals(1.6, registry.defaultValue("sky", "starIntensity")?.number)
         assertEquals(1337, registry.defaultValue("sky", "seed")?.integer)
         assertEquals(0.00035, registry.defaultValue("sky", "fogDensity")?.number)
+    }
+
+    @Test
+    fun `particle emitter descriptor mirrors emitter contract defaults`() {
+        val descriptor = registry.component(BuiltInSceneDescriptors.PARTICLE_EMITTER)!!
+        assertEquals(
+            listOf("presetId", "seed", "ageSeconds", "position", "rotation", "attachId", "attachBone", "scale", "tint"),
+            descriptor.properties.map { it.name },
+        )
+        assertEquals("", registry.defaultValue("particle_emitter", "presetId")?.text)
+        assertEquals(0, registry.defaultValue("particle_emitter", "seed")?.integer)
+        assertEquals(0.0, registry.defaultValue("particle_emitter", "ageSeconds")?.number)
+        assertEquals(SceneVector3.ZERO, registry.defaultValue("particle_emitter", "position")?.vector)
+        assertEquals(SceneVector3.ZERO, registry.defaultValue("particle_emitter", "rotation")?.vector)
+        assertEquals("", registry.defaultValue("particle_emitter", "attachId")?.text)
+        assertEquals("", registry.defaultValue("particle_emitter", "attachBone")?.text)
+        assertEquals(1.0, registry.defaultValue("particle_emitter", "scale")?.number)
+        assertEquals(SceneVector3.ONE, registry.defaultValue("particle_emitter", "tint")?.vector)
+        assertEquals(0.0, registry.property("particle_emitter", "ageSeconds")?.min)
+        assertTrue(registry.property("particle_emitter", "scale")?.min == 0.0)
     }
 
     @Test
