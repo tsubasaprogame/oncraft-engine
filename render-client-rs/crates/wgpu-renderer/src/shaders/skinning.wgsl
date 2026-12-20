@@ -247,6 +247,7 @@ struct Surface {
     emissive: vec3<f32>,
     alpha: f32,
     visible: bool,
+    foliage: bool,
 };
 
 /// Decode the packed material lanes and sampled textures exactly like the
@@ -258,6 +259,7 @@ fn decode_surface(
     front_facing: bool,
 ) -> Surface {
     let double_sided = material.material_params.z > 0.5;
+    let foliage = material.material_params.w > 0.5;
     let alpha_cutoff = material.params.z;
     var base = material.base_color;
     if (material.texture_flags.x > 0.5) {
@@ -272,7 +274,7 @@ fn decode_surface(
     }
 
     var normal = normalize_or_zero(input.normal);
-    if (!front_facing) {
+    if (!front_facing && !foliage) {
         normal = -normal;
     }
     if (material.texture_flags.y > 0.5) {
@@ -316,6 +318,7 @@ fn decode_surface(
     // target stays valid for compositing; only blend draws emit base alpha.
     surface.alpha = select(1.0, clamp(base.a, 0.0, 1.0), material.params.w > 0.5);
     surface.visible = visible;
+    surface.foliage = foliage;
     return surface;
 }
 
@@ -357,8 +360,10 @@ fn shade_surface(input: VertexOutput, surface: Surface, visibility: f32) -> vec3
     let l = normalize(frame.light_direction.xyz);
     let h = normalize(v + l);
 
-    let n_dot_l = max(dot(n, l), 0.0);
-    let n_dot_v = max(dot(n, v), 1e-4);
+    let raw_ndot_l = dot(n, l);
+    let n_dot_l = select(max(raw_ndot_l, 0.0), abs(raw_ndot_l), surface.foliage);
+    let raw_ndot_v = dot(n, v);
+    let n_dot_v = max(select(raw_ndot_v, abs(raw_ndot_v), surface.foliage), 1e-4);
     let n_dot_h = max(dot(n, h), 0.0);
     let h_dot_v = max(dot(h, v), 0.0);
 
@@ -482,7 +487,7 @@ fn fs_depth(
     @builtin(front_facing) front_facing: bool,
 ) {
     let samples = sample_surface(input);
-    let double_sided = material.material_params.z > 0.5;
+    let double_sided = material.material_params.z > 0.5 || material.material_params.w > 0.5;
     var base = material.base_color;
     if (material.texture_flags.x > 0.5) {
         base = base * samples.base;

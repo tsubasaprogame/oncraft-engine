@@ -559,7 +559,8 @@ impl WgpuRenderer {
                 index & 128 != 0,
             )
         });
-        let model_scene = ModelSceneRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT);
+        let model_scene =
+            ModelSceneRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
 
         Ok(Self {
             adapter,
@@ -761,7 +762,7 @@ impl WgpuRenderer {
                 index & 128 != 0,
             )
         });
-        let model_scene = ModelSceneRenderer::new(&device, &queue, format, HDR_FORMAT);
+        let model_scene = ModelSceneRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
 
         Ok(Self {
             adapter: adapter_choice,
@@ -2275,6 +2276,10 @@ impl WgpuRenderer {
                 // caster order is preserved; a frame without active skinned
                 // shadows is a no-op here.
                 self.skinning.encode_shadow_into(pass);
+                // Imported static/dynamic scene draws cast last. Blend draws
+                // are excluded by the encoder; without active model casters
+                // this is a no-op.
+                self.model_scene.encode_shadow_into(pass, cascade);
             },
         );
     }
@@ -2920,12 +2925,16 @@ impl WgpuRenderer {
 
         // A custom frame with a matching, non-empty terrain frame opts into one
         // shared CSM: PBR cubes/spheres, terrain chunks and vegetation cards
-        // all draw into and sample the single PBR map. Without a custom frame,
-        // without terrain, with an empty terrain frame or with PBR shadows
+        // all draw into and sample the single PBR map. A model-scene frame
+        // with opaque/masked imported draws opts into the same map even without
+        // terrain, because the imported world is its only shadow source.
+        // Without a custom frame, with no casters at all or with PBR shadows
         // disabled the existing separate paths stay in charge.
+        let model_scene_casters = self.model_scene.has_shadow_casters();
+        let pbr_shadows_enabled = pbr.is_none_or(|frame| frame.shadows);
         let shared_shadows = custom_frame.is_some()
-            && terrain.is_some_and(|frame| !frame.is_empty())
-            && pbr.is_none_or(|frame| frame.shadows);
+            && (terrain.is_some_and(|frame| !frame.is_empty()) || model_scene_casters)
+            && pbr_shadows_enabled;
 
         // A custom frame owns every camera in the frame. Validate the terrain
         // matrix before preparing any shadow state so a mismatch is rejected
@@ -2948,10 +2957,12 @@ impl WgpuRenderer {
         // PBR-данные готовятся до кодирования: uniform и инстансы уходят в
         // очередь до submit, а узел графа только открывает pass. Пустой
         // `PbrFrame` очищает счётчики и не трогает ни цвет, ни глубину.
-        // CSM считается только для непустого кадра с включёнными тенями;
-        // иначе узел `shadow` не откроет ни одного pass-а. В shared-режиме
-        // каскады считаются один раз из `CameraFrame` и используются всеми
-        // тремя получателями.
+        // CSM считается для непустого кадра с включёнными тенями; иначе узел
+        // `shadow` не откроет ни одного pass-а. В shared-режиме каскады
+        // считаются один раз из `CameraFrame` и используются PBR, terrain,
+        // растительностью, скиненными и импортированными моделями. Ветка
+        // `else` сохраняет прежний путь PBR и добавляет model-scene кадры без
+        // PBR/terrain, которым нужен общий CSM.
         let mut csm_frame: Option<CsmFrame> = None;
         let mut shared_csm: Option<CsmFrame> = None;
         if shared_shadows {
@@ -2970,18 +2981,21 @@ impl WgpuRenderer {
                     far: camera_far,
                 },
             ));
-        } else if let Some(pbr_frame) = pbr {
-            if !pbr_frame.is_empty() && pbr_frame.shadows {
+        } else {
+            let pbr_wants_csm = pbr.is_some_and(|frame| !frame.is_empty() && frame.shadows);
+            let model_wants_csm = model_scene_casters && pbr_shadows_enabled;
+            if pbr_wants_csm || model_wants_csm {
                 // Custom frames are camera-relative: PBR instances are
                 // pre-translated with `CameraFrame::render_model` and the CSM
                 // eye is the render origin. The default path keeps the world
                 // eye and the client-core near/far range.
+                let light = pbr.map(|frame| frame.light).unwrap_or_default();
                 csm_frame = Some(self.shadow.prepare(
                     &self.queue,
                     CsmCamera {
                         eye: camera_eye,
                         forward: camera_forward,
-                        light_direction: pbr_frame.light.unit_direction(),
+                        light_direction: light.unit_direction(),
                         aspect: camera_aspect,
                         near: camera_near,
                         far: camera_far,
@@ -3077,6 +3091,7 @@ impl WgpuRenderer {
             camera_eye,
             &model_light,
             scene_translation,
+            shared_csm.as_ref().or(csm_frame.as_ref()),
         );
         // Per-cascade PBR caster selection is a shared-CSM-only step. The
         // default PBR shadow path keeps drawing its full batches, so nothing
@@ -3388,7 +3403,22 @@ impl WgpuRenderer {
                 }
                 FRAME_PASS_SHADOW => {
                     if let Some(csm) = csm_frame.as_ref() {
-                        self.pbr.encode_shadow(&mut encoder, &self.shadow, csm);
+                        self.shadow.encode_caster_passes(
+                            &mut encoder,
+                            csm.cascade_count,
+                            "oncraft-shadow",
+                            |pass, cascade| {
+                                self.pbr.encode_shadow_into(pass, self.shadow.pipeline());
+                                self.model_scene.encode_shadow_into(pass, cascade);
+                            },
+                        );
+                    } else if let Some(csm) = shared_csm.as_ref() {
+                        // A shared frame without a terrain node (model-scene
+                        // only) encodes its casters here instead of the terrain
+                        // pass, before the PBR/colour receivers sample the map.
+                        if terrain.is_none() {
+                            self.encode_shared_shadow(&mut encoder, csm);
+                        }
                     }
                 }
                 FRAME_PASS_DEPTH_PREPASS => {

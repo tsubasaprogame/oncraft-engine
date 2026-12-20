@@ -5,14 +5,42 @@
 //! scene uploads once and is encoded into the PBR colour/depth pass.
 
 use glam::{Mat4, Vec3};
-use oncraft_client_core::{CameraView, PreparedFrame, ViewDescription};
+use oncraft_client_core::{
+    CameraFrame, CameraView, PreparedFrame, ViewDescription, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
+};
 use oncraft_wgpu_renderer::{
-    ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelMaterial, ModelMesh,
-    ModelScene, ModelSceneError, ModelTexture, ModelWrap, RendererOptions, Vertex, WgpuRenderer,
+    ModelAlphaMode, ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelMaterial,
+    ModelMesh, ModelScene, ModelSceneError, ModelTexture, ModelWrap, RendererOptions, Vertex,
+    WgpuRenderer,
 };
 
 fn view(width: u32, height: u32) -> ViewDescription {
     ViewDescription::new(CameraView::default(), width, height)
+}
+
+fn custom_view(width: u32, height: u32) -> ViewDescription {
+    let frame = CameraFrame::from_look_at(
+        Vec3::new(2.0, 3.0, 5.0),
+        Vec3::new(0.0, 0.5, 0.0),
+        CAMERA_FOV_Y,
+        CAMERA_NEAR,
+        CAMERA_FAR,
+        width as f32,
+        height as f32,
+    )
+    .expect("valid camera frame");
+    let mut view = ViewDescription::new(
+        CameraView {
+            view_width: width as f32,
+            view_height: height as f32,
+            ..CameraView::default()
+        },
+        width,
+        height,
+    )
+    .with_camera_frame(frame);
+    view.elapsed_seconds = 2.0;
+    view
 }
 
 fn triangle_mesh() -> ModelMesh {
@@ -188,6 +216,45 @@ fn noop_model_scene_updates_one_draw_in_place() {
         Err(ModelSceneError::NonFiniteDrawTransform(0)) => {}
         other => panic!("expected NonFiniteDrawTransform, got {other:?}"),
     }
+}
+
+#[test]
+fn noop_model_scene_casts_into_the_shared_csm() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let prepared = PreparedFrame::default();
+    renderer
+        .set_model_scene(Some(&scene_with_texture()))
+        .expect("scene upload");
+
+    // A custom frame with opaque imported draws shares one CSM even without
+    // terrain or PBR content: the model scene both receives and casts.
+    renderer
+        .render_with_presentation(&prepared, &custom_view(320, 200), None)
+        .expect("custom-frame model scene with CSM");
+    assert!(renderer.shared_shadow_active());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert_eq!(4, renderer.shared_shadow_cascade_count());
+    assert_eq!(2, renderer.model_scene_draw_count());
+
+    // The default (non-custom) path keeps its own CSM and clears the shared
+    // flag without releasing the map.
+    renderer
+        .render_with_presentation(&prepared, &view(320, 200), None)
+        .expect("default-view model scene with CSM");
+    assert!(!renderer.shared_shadow_active());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    // Blend-only materials cast nothing, so the custom frame does not opt in.
+    let mut blend_scene = scene_with_texture();
+    blend_scene.materials[0].alpha_mode = ModelAlphaMode::Blend;
+    renderer
+        .set_model_scene(Some(&blend_scene))
+        .expect("blend scene upload");
+    renderer
+        .render_with_presentation(&prepared, &custom_view(320, 200), None)
+        .expect("blend-only custom-frame model scene");
+    assert!(!renderer.shared_shadow_active());
 }
 
 #[test]

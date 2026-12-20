@@ -35,6 +35,27 @@ fn transmission_material_becomes_alpha_blend() {
 }
 
 #[test]
+fn foliage_extension_enables_two_sided_same_normal_material() {
+    let scene = import(&support::foliage_glb(), &options());
+    assert_eq!(
+        vec!["ONCRAFT_materials_foliage".to_string()],
+        scene.source.extensions_used
+    );
+    let material = &scene.materials[0];
+    assert!(material.foliage);
+    assert!(material.double_sided);
+    let value: serde_json::Value =
+        serde_json::from_slice(&pretty(&scene)).expect("cooked scene JSON");
+    assert_eq!(value["materials"][0]["foliage"], true);
+
+    let standard = import(&support::full_glb(), &options());
+    assert!(!standard.materials[0].foliage);
+    let value: serde_json::Value =
+        serde_json::from_slice(&pretty(&standard)).expect("cooked scene JSON");
+    assert!(value["materials"][0].get("foliage").is_none());
+}
+
+#[test]
 fn imports_minimal_triangle_glb() {
     let scene = import(&support::minimal_glb(), &options());
     assert_eq!(scene.format, "oncraft.gltf");
@@ -295,6 +316,11 @@ fn rejects_non_finite_positions() {
     let bytes = support::glb(&support::minimal_json(false), &bin);
     let error = import_bytes(&bytes, None, &options()).expect_err("NaN position");
     assert!(matches!(error, ImportError::NonFinite { .. }), "{error:?}");
+    let message = error.to_string();
+    assert!(message.contains("vertex position"), "{message}");
+    assert!(message.contains("mesh 0"), "{message}");
+    assert!(message.contains("triangle"), "{message}");
+    assert!(message.contains("vertex 0 component 0"), "{message}");
 }
 
 #[test]

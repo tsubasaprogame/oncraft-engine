@@ -31,6 +31,7 @@ use crate::model_asset::{generate_mip_chain, TextureAsset};
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
 use crate::scene::{Vertex, VERTEX_BYTES};
+use crate::shadow::{CsmFrame, ShadowRenderer, CASCADE_COUNT};
 
 /// Maximum number of vertices one imported mesh may contain.
 pub const MAX_MODEL_VERTICES: usize = 4_000_000;
@@ -149,6 +150,10 @@ pub struct ModelMaterial {
     pub alpha_mode: ModelAlphaMode,
     /// Render back faces and flip their shading normal.
     pub double_sided: bool,
+    /// Two-sided foliage shading: render both faces with the same geometric
+    /// normal (no back-face flip) and wrapped diffuse (`abs(N·L)`), so both
+    /// sides of a billboard respond identically to light.
+    pub foliage: bool,
 }
 
 impl Default for ModelMaterial {
@@ -168,6 +173,7 @@ impl Default for ModelMaterial {
             alpha_cutoff: 0.0,
             alpha_mode: ModelAlphaMode::Opaque,
             double_sided: false,
+            foliage: false,
         }
     }
 }
@@ -637,7 +643,7 @@ struct ModelInstance {
     /// `w` occlusion.
     texture_flags: [f32; 4],
     /// `x` normal scale, `y` occlusion strength, `z` double-sided flag,
-    /// `w` reserved.
+    /// `w` foliage flag.
     material_params: [f32; 4],
 }
 
@@ -658,7 +664,7 @@ pub(crate) struct PackedModelMaterial {
     /// `w` occlusion.
     pub texture_flags: [f32; 4],
     /// `x` normal scale, `y` occlusion strength, `z` double-sided flag,
-    /// `w` reserved.
+    /// `w` foliage flag.
     pub material_params: [f32; 4],
 }
 
@@ -764,14 +770,15 @@ pub(crate) fn pack_model_material_lanes(
         material_params: [
             material.normal_scale,
             material.occlusion_strength.clamp(0.0, 1.0),
-            flag(material.double_sided),
-            0.0,
+            flag(material.double_sided || material.foliage),
+            flag(material.foliage),
         ],
     }
 }
 
-/// Per-frame uniform: camera and one directional light.
-#[repr(C)]
+/// Per-frame uniform: camera, one directional light and the shared CSM
+/// cascades consumed by `model_scene.wgsl`.
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 struct ModelFrameUniform {
     view_proj: [[f32; 4]; 4],
@@ -783,12 +790,43 @@ struct ModelFrameUniform {
     /// sets `-eye` when the view uses a camera-relative `CameraFrame`; the
     /// imported scene itself stays authored in world space.
     scene_translation: [f32; 4],
+    /// Light view-projection per cascade in the same render space as
+    /// `view_proj` (camera-relative for custom frames).
+    light_view_proj: [[[f32; 4]; 4]; CASCADE_COUNT],
+    /// Far view-space distance of each cascade; unused slots repeat `far`.
+    cascade_splits: [f32; CASCADE_COUNT],
+    /// `x` one shadow texel in UV units, `y` receiver compare bias,
+    /// `z` reserved, `w` active cascade count (`0` disables sampling).
+    shadow_params: [f32; 4],
 }
 
 impl ModelFrameUniform {
     fn new(view_proj: Mat4, eye: Vec3, light: &DirectionalLight, scene_translation: Vec3) -> Self {
+        Self::with_csm(view_proj, eye, light, scene_translation, None)
+    }
+
+    /// Pack the original frame plus the shared cascades. `None` keeps the
+    /// unshadowed path: identity light matrices and `cascade_count == 0`, so
+    /// the shader returns full visibility.
+    fn with_csm(
+        view_proj: Mat4,
+        eye: Vec3,
+        light: &DirectionalLight,
+        scene_translation: Vec3,
+        csm: Option<&CsmFrame>,
+    ) -> Self {
         let direction = light.unit_direction();
         let intensity = light.intensity.max(0.0);
+        let mut light_view_proj = [Mat4::IDENTITY.to_cols_array_2d(); CASCADE_COUNT];
+        let mut cascade_splits = [0.0; CASCADE_COUNT];
+        let mut shadow_params = [0.0; 4];
+        if let Some(csm) = csm {
+            for (target, matrix) in light_view_proj.iter_mut().zip(csm.light_view_proj.iter()) {
+                *target = matrix.to_cols_array_2d();
+            }
+            cascade_splits = csm.splits;
+            shadow_params = [csm.texel_uv, csm.depth_bias, 0.0, csm.cascade_count as f32];
+        }
         Self {
             view_proj: view_proj.to_cols_array_2d(),
             camera_position: [eye.x, eye.y, eye.z, 1.0],
@@ -811,8 +849,21 @@ impl ModelFrameUniform {
                 scene_translation.z,
                 0.0,
             ],
+            light_view_proj,
+            cascade_splits,
+            shadow_params,
         }
     }
+}
+
+/// Per-cascade uniform for the depth-only model-scene shadow caster: the light
+/// view-projection plus the same render-space translation the colour shader
+/// applies to static scene geometry.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct ModelShadowUniform {
+    view_proj: [[f32; 4]; 4],
+    scene_translation: [f32; 4],
 }
 
 const MODEL_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
@@ -990,8 +1041,13 @@ pub(crate) struct ModelSceneRenderer {
     hdr_pipeline: wgpu::RenderPipeline,
     blend_pipeline: wgpu::RenderPipeline,
     hdr_blend_pipeline: wgpu::RenderPipeline,
+    /// Depth-only alpha-tested caster for the shared CSM.
+    shadow_pipeline: wgpu::RenderPipeline,
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
+    /// Per-cascade light matrix + scene translation for `shadow_pipeline`.
+    shadow_uniforms: [wgpu::Buffer; CASCADE_COUNT],
+    shadow_cascade_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
     texture_bgl: wgpu::BindGroupLayout,
     fallback: FallbackTexture,
     meshes: Vec<GpuModelMesh>,
@@ -1022,6 +1078,8 @@ pub(crate) struct ModelSceneRenderer {
     dynamic_instance_count: u32,
     dynamic_stats: ModelInstanceStats,
     warned_unknown: BTreeSet<String>,
+    /// Last prepared frame received an active CSM with casters to draw.
+    shadow_active: bool,
 }
 
 impl ModelSceneRenderer {
@@ -1030,21 +1088,43 @@ impl ModelSceneRenderer {
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
         hdr_color_format: wgpu::TextureFormat,
+        shadow: &ShadowRenderer,
     ) -> Self {
         let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("oncraft-model-frame-bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<ModelFrameUniform>() as u64,
-                    ),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<ModelFrameUniform>() as u64,
+                        ),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                // Shared CSM depth array and comparison sampler. The same
+                // bindings PBR uses, so model-scene receivers read the map the
+                // shadow node fills.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
         });
         let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("oncraft-model-frame-uniform"),
@@ -1055,10 +1135,20 @@ impl ModelSceneRenderer {
         let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("oncraft-model-frame-bg"),
             layout: &frame_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_uniform.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(shadow.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(shadow.sampler()),
+                },
+            ],
         });
         let texture_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("oncraft-model-texture-bgl"),
@@ -1073,6 +1163,49 @@ impl ModelSceneRenderer {
             label: Some("oncraft-model-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/model_scene.wgsl").into()),
         });
+        let shadow_frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-model-shadow-frame-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(
+                        std::mem::size_of::<ModelShadowUniform>() as u64,
+                    ),
+                },
+                count: None,
+            }],
+        });
+        let shadow_uniforms: [wgpu::Buffer; CASCADE_COUNT] = std::array::from_fn(|_| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("oncraft-model-shadow-uniform"),
+                size: std::mem::size_of::<ModelShadowUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let shadow_cascade_bind_groups: [wgpu::BindGroup; CASCADE_COUNT] =
+            std::array::from_fn(|cascade| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("oncraft-model-shadow-cascade-bg"),
+                    layout: &shadow_frame_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: shadow_uniforms[cascade].as_entire_binding(),
+                    }],
+                })
+            });
+        // The caster reuses the full material bind group layout: it only reads
+        // the base texture/sampler at bindings 0/1 and gets alpha cutoff,
+        // sidedness and foliage from the instance lanes.
+        let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-model-shadow-layout"),
+            bind_group_layouts: &[Some(&shadow_frame_bgl), Some(&texture_bgl)],
+            immediate_size: 0,
+        });
+        let shadow_pipeline = create_model_shadow_pipeline(device, &shadow_layout);
         let pipeline = create_model_pipeline(
             device,
             &shader,
@@ -1113,8 +1246,11 @@ impl ModelSceneRenderer {
             hdr_pipeline,
             blend_pipeline,
             hdr_blend_pipeline,
+            shadow_pipeline,
             frame_uniform,
             frame_bind_group,
+            shadow_uniforms,
+            shadow_cascade_bind_groups,
             texture_bgl,
             fallback,
             meshes: Vec::new(),
@@ -1137,6 +1273,7 @@ impl ModelSceneRenderer {
             dynamic_instance_count: 0,
             dynamic_stats: ModelInstanceStats::default(),
             warned_unknown: BTreeSet::new(),
+            shadow_active: false,
         }
     }
 
@@ -1176,6 +1313,7 @@ impl ModelSceneRenderer {
         self.dynamic_blend_order.clear();
         self.dynamic_instance_count = 0;
         self.dynamic_stats = ModelInstanceStats::default();
+        self.shadow_active = false;
     }
 
     /// Move one uploaded static draw without touching meshes, textures or
@@ -1214,6 +1352,13 @@ impl ModelSceneRenderer {
     /// skinned scenes with no static draws.
     pub(crate) fn is_active(&self) -> bool {
         self.scene_active
+    }
+
+    /// `true` when at least one opaque or masked static/dynamic draw can cast
+    /// into the shared CSM. Blend draws stay out of the depth pass.
+    pub(crate) fn has_shadow_casters(&self) -> bool {
+        self.draws.iter().any(|draw| !draw.blend)
+            || self.dynamic_draws.iter().any(|draw| !draw.blend)
     }
 
     /// Drop every registered model and all dynamic instance state, leaving the
@@ -1577,6 +1722,10 @@ impl ModelSceneRenderer {
     /// Refresh the camera/light uniform. Runs once per frame; geometry,
     /// textures and instance data stay cached from [`Self::set_scene`].
     /// Transparent draws are ordered far-to-near against the current eye.
+    ///
+    /// `csm` carries the shared cascades used by the colour shader and the
+    /// per-cascade caster uniforms. `None` keeps the unshadowed path: the
+    /// uniform advertises zero cascades and the caster is not encoded.
     pub(crate) fn prepare(
         &mut self,
         queue: &wgpu::Queue,
@@ -1584,12 +1733,35 @@ impl ModelSceneRenderer {
         eye: Vec3,
         light: &DirectionalLight,
         scene_translation: Vec3,
+        csm: Option<&CsmFrame>,
     ) {
         if self.draws.is_empty() && self.dynamic_draws.is_empty() {
+            self.shadow_active = false;
             return;
         }
-        let uniform = ModelFrameUniform::new(view_proj, eye, light, scene_translation);
+        let uniform = match csm {
+            Some(csm) => {
+                ModelFrameUniform::with_csm(view_proj, eye, light, scene_translation, Some(csm))
+            }
+            None => ModelFrameUniform::new(view_proj, eye, light, scene_translation),
+        };
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
+        if let Some(csm) = csm {
+            let translation = [
+                scene_translation.x,
+                scene_translation.y,
+                scene_translation.z,
+                0.0,
+            ];
+            for (buffer, matrix) in self.shadow_uniforms.iter().zip(csm.light_view_proj.iter()) {
+                let shadow_uniform = ModelShadowUniform {
+                    view_proj: matrix.to_cols_array_2d(),
+                    scene_translation: translation,
+                };
+                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&shadow_uniform));
+            }
+        }
+        self.shadow_active = csm.is_some_and(|csm| csm.cascade_count > 0);
 
         self.blend_order = sorted_blend_order(
             self.draws
@@ -1605,6 +1777,37 @@ impl ModelSceneRenderer {
                 .filter_map(|(index, draw)| draw.blend.then_some((index, draw.center))),
             eye,
         );
+    }
+
+    /// Draw every opaque/masked static and dynamic draw from `self` into an
+    /// already-open shared cascade pass. The caller opens the pass and binds
+    /// nothing else: this overrides group 0 with the model-scene per-cascade
+    /// light matrix + translation and leaves the shared cascade map intact.
+    pub(crate) fn encode_shadow_into(&self, pass: &mut wgpu::RenderPass<'_>, cascade: usize) {
+        if !self.shadow_active || !self.has_shadow_casters() {
+            return;
+        }
+        let Some(bind_group) = self.shadow_cascade_bind_groups.get(cascade) else {
+            return;
+        };
+        pass.set_pipeline(&self.shadow_pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        if !self.draws.is_empty() {
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            for draw in &self.draws {
+                if !draw.blend {
+                    self.encode_static_draw(pass, draw);
+                }
+            }
+        }
+        if !self.dynamic_draws.is_empty() {
+            pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
+            for draw in &self.dynamic_draws {
+                if !draw.blend {
+                    self.encode_dynamic_draw(pass, draw);
+                }
+            }
+        }
     }
 
     /// Encode the static draws into the already-open PBR colour/depth targets.
@@ -2124,6 +2327,57 @@ fn create_model_pipeline(
     })
 }
 
+/// Depth-only alpha-tested caster for imported static/dynamic draws. Both
+/// faces are rasterised; the fragment shader discards back faces of
+/// single-sided non-foliage materials so double-sided and foliage silhouettes
+/// cast their true shape. Blend draws never reach this pipeline.
+fn create_model_shadow_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-model-shadow-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_model_scene.wgsl").into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-model-shadow-pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(model_vertex_layout()), Some(model_instance_layout())],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
+            },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2217,12 +2471,20 @@ mod tests {
             occlusion_strength: 1.5,
             emissive_texture: Some(4),
             double_sided: true,
+            foliage: true,
             alpha_mode: ModelAlphaMode::Blend,
             ..ModelMaterial::default()
         };
         let instance = ModelInstance::with_override(Mat4::IDENTITY, &material, [1.0; 4], [0.0; 3]);
         assert_eq!([1.0, 1.0, 1.0, 1.0], instance.texture_flags);
-        assert_eq!([0.5, 1.0, 1.0, 0.0], instance.material_params);
+        assert_eq!([0.5, 1.0, 1.0, 1.0], instance.material_params);
+        let foliage_only = ModelMaterial {
+            foliage: true,
+            ..ModelMaterial::default()
+        };
+        let foliage =
+            ModelInstance::with_override(Mat4::IDENTITY, &foliage_only, [1.0; 4], [0.0; 3]);
+        assert_eq!([1.0, 1.0, 1.0, 1.0], foliage.material_params);
         assert_eq!(1.0, instance.emissive_flags[3]);
         assert_eq!(1.0, instance.params[3]);
         let opaque = ModelInstance::with_override(
@@ -2352,7 +2614,77 @@ mod tests {
             Vec3::new(-1.0, -2.0, -3.0),
         );
         assert_eq!([-1.0, -2.0, -3.0, 0.0], uniform.scene_translation);
-        assert_eq!(0, std::mem::size_of::<ModelFrameUniform>() % 16);
+        assert_eq!(432, std::mem::size_of::<ModelFrameUniform>());
+        assert_eq!(16, std::mem::align_of::<ModelFrameUniform>());
+        assert_eq!(
+            128,
+            std::mem::offset_of!(ModelFrameUniform, scene_translation)
+        );
+        assert_eq!(
+            144,
+            std::mem::offset_of!(ModelFrameUniform, light_view_proj)
+        );
+        assert_eq!(400, std::mem::offset_of!(ModelFrameUniform, cascade_splits));
+        assert_eq!(416, std::mem::offset_of!(ModelFrameUniform, shadow_params));
+        assert_eq!(
+            [Mat4::IDENTITY.to_cols_array_2d(); CASCADE_COUNT],
+            uniform.light_view_proj
+        );
+        assert_eq!([0.0; CASCADE_COUNT], uniform.cascade_splits);
+        assert_eq!([0.0; 4], uniform.shadow_params);
+    }
+
+    #[test]
+    fn frame_uniform_packs_active_csm_cascades() {
+        let csm = CsmFrame {
+            light_view_proj: [
+                Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0)),
+                Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0)),
+                Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0)),
+                Mat4::IDENTITY,
+            ],
+            splits: [10.0, 20.0, 40.0, 80.0],
+            texel_uv: 1.0 / 2048.0,
+            depth_bias: 0.002,
+            shadow_strength: 1.0,
+            cascade_count: 4,
+        };
+        let uniform = ModelFrameUniform::with_csm(
+            Mat4::IDENTITY,
+            Vec3::ZERO,
+            &DirectionalLight::default(),
+            Vec3::new(-4.0, 0.0, 0.0),
+            Some(&csm),
+        );
+        assert_eq!(
+            csm.light_view_proj[0].to_cols_array_2d(),
+            uniform.light_view_proj[0]
+        );
+        assert_eq!(
+            csm.light_view_proj[2].to_cols_array_2d(),
+            uniform.light_view_proj[2]
+        );
+        assert_eq!([10.0, 20.0, 40.0, 80.0], uniform.cascade_splits);
+        assert_eq!([1.0 / 2048.0, 0.002, 0.0, 4.0], uniform.shadow_params);
+        assert_eq!([-4.0, 0.0, 0.0, 0.0], uniform.scene_translation);
+    }
+
+    #[test]
+    fn shadow_uniform_packs_light_matrix_and_translation() {
+        assert_eq!(80, std::mem::size_of::<ModelShadowUniform>());
+        assert_eq!(16, std::mem::align_of::<ModelShadowUniform>());
+        assert_eq!(0, std::mem::offset_of!(ModelShadowUniform, view_proj));
+        assert_eq!(
+            64,
+            std::mem::offset_of!(ModelShadowUniform, scene_translation)
+        );
+        let matrix = Mat4::from_translation(Vec3::new(5.0, 6.0, 7.0));
+        let uniform = ModelShadowUniform {
+            view_proj: matrix.to_cols_array_2d(),
+            scene_translation: [-1.0, -2.0, -3.0, 0.0],
+        };
+        assert_eq!(matrix.to_cols_array_2d(), uniform.view_proj);
+        assert_eq!([-1.0, -2.0, -3.0, 0.0], uniform.scene_translation);
     }
 
     #[test]

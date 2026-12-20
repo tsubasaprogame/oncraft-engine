@@ -397,6 +397,8 @@ pub struct SkinnedPbrMaterial {
     pub occlusion_strength: f32,
     pub alpha_mode: ModelAlphaMode,
     pub double_sided: bool,
+    /// Two-sided foliage shading (same normal on both faces + wrapped diffuse).
+    pub foliage: bool,
 }
 
 impl Default for SkinnedPbrMaterial {
@@ -411,6 +413,7 @@ impl Default for SkinnedPbrMaterial {
             occlusion_strength: 1.0,
             alpha_mode: ModelAlphaMode::Opaque,
             double_sided: false,
+            foliage: false,
         }
     }
 }
@@ -514,6 +517,7 @@ fn packed_draw_material(draw: &SkinnedDraw) -> (PackedModelMaterial, ModelAlphaM
         alpha_cutoff: draw.material.alpha_cutoff,
         alpha_mode,
         double_sided: pbr.is_some_and(|pbr| pbr.double_sided),
+        foliage: pbr.is_some_and(|pbr| pbr.foliage),
     };
     (
         pack_model_material_lanes(&material, [1.0; 4], [0.0; 3]),

@@ -88,6 +88,10 @@ pub struct MaterialPatch {
     /// Render both faces of the material.
     #[serde(default)]
     pub double_sided: Option<bool>,
+    /// Two-sided foliage shading: both faces keep the same normal and use
+    /// wrapped diffuse lighting.
+    #[serde(default)]
+    pub foliage: Option<bool>,
 }
 
 impl MaterialPatch {
@@ -101,6 +105,7 @@ impl MaterialPatch {
             && self.normal_scale.is_none()
             && self.occlusion_strength.is_none()
             && self.double_sided.is_none()
+            && self.foliage.is_none()
     }
 
     fn validate(&self, context: &str) -> Result<(), MaterialOverrideError> {
@@ -188,6 +193,9 @@ impl MaterialPatch {
         }
         if let Some(double_sided) = self.double_sided {
             material.double_sided = double_sided;
+        }
+        if let Some(foliage) = self.foliage {
+            material.foliage = foliage;
         }
     }
 }
@@ -684,7 +692,8 @@ mod tests {
                   "patch": {
                     "normalScale": 0.25,
                     "occlusionStrength": 2.5,
-                    "doubleSided": true
+                    "doubleSided": true,
+                    "foliage": true
                   }
                 }
               ]
@@ -695,6 +704,7 @@ mod tests {
         assert_eq!(0.25, material.normal_scale);
         assert_eq!(1.0, material.occlusion_strength);
         assert!(material.double_sided);
+        assert!(material.foliage);
         let bad = MaterialPatch {
             normal_scale: Some(f32::INFINITY),
             ..MaterialPatch::default()

@@ -7,6 +7,7 @@ document covers the runtime half added on top of it.
 
 - Renderer module: `render-client-rs/crates/wgpu-renderer/src/model_scene.rs`
 - Shader: `render-client-rs/crates/wgpu-renderer/src/shaders/model_scene.wgsl`
+- Shadow caster: `render-client-rs/crates/wgpu-renderer/src/shaders/shadow_model_scene.wgsl`
 - Loader: `render-client-rs/crates/native/src/model_scene.rs`
 - Animation: `render-client-rs/crates/native/src/model_animation.rs`
 - Material overrides: `render-client-rs/crates/native/src/material_overrides.rs`
@@ -228,7 +229,7 @@ duplicate ids, unknown ids, non-finite transforms and the headless diagnostics;
 |---|---|
 | Node hierarchy | TRS (`translation`, `rotation` quaternion, `scale`) composed as `parent_world * local`; cycles and missing parents fail with a clear error |
 | Meshes/primitives | Base geometry only (`geometry`), one draw per `node × primitive`; shared meshes are uploaded once |
-| Materials | Base-colour/metallic/roughness/emissive factors, `emissiveStrength`, glTF alpha mode (opaque/mask/blend) with cutoff, a `KHR_materials_transmission` alpha approximation, `doubleSided`, `normalScale` and `occlusionStrength` |
+| Materials | Base-colour/metallic/roughness/emissive factors, `emissiveStrength`, glTF alpha mode (opaque/mask/blend) with cutoff, a `KHR_materials_transmission` alpha approximation, `doubleSided`, `ONCRAFT_materials_foliage` (`foliage`), `normalScale` and `occlusionStrength` |
 | Textures | All five glTF PBR slots (baseColor, metallicRoughness, normal, occlusion, emissive); RGBA8 blobs only, content-addressed; per-material bind group with 5 textures + 5 samplers; CPU box-filter mip chain; base-colour/emissive upload as sRGB (`Rgba8UnormSrgb`), normal/metallic-roughness/occlusion as linear (`Rgba8Unorm`); a texture referenced by both an sRGB and a linear slot uploads linear |
 | Samplers | Wrap modes (repeat/clamp/mirror) and nearest/linear filters mapped to wgpu |
 | Faces | Pipeline back-face culling is disabled because imported assets disagree about winding; single-sided materials discard back faces in the shader and double-sided materials flip the normal on back faces (see Shading) |
@@ -259,6 +260,10 @@ the glTF material graph, extended with all five PBR texture slots:
 - The emissive texture multiplies the emissive factor × `emissiveStrength`.
 - Single-sided materials discard back faces; double-sided materials disable
   back-face discard and flip the normal on back faces.
+- Foliage materials (`foliage: true`, from `ONCRAFT_materials_foliage`) are
+  double-sided but keep the same normal on both faces and use wrapped diffuse
+  (`abs(N·L)`) instead of flipping the normal on back faces; this applies to
+  static and skinned draws and their shadow casters.
 - `opaque`/`mask` fragments write alpha `1.0`; `blend` uses source-over blending.
 - Empty texture slots fall back to white (sRGB/linear) and a flat normal
   `[128, 128, 255, 255]`.
@@ -590,12 +595,19 @@ ignores alpha, `MASK` discards below `alphaCutoff`, and `BLEND` uses source-over
 blending. Blend draws use a separate pipeline without depth writes and are
 ordered far-to-near against the current camera; opaque and masked draws keep
 writing depth. The opaque/mask fragment path writes alpha `1.0` so the colour
-target never inherits a stray source alpha. Skinned draws follow the same
-mapping, including all five texture slots, `normalScale`, `occlusionStrength`,
-`doubleSided` and the transparent blend pipeline: blend skinned draws are
-excluded from the depth prepass, shared-CSM shadow casting and velocity pass,
-while opaque and masked skinned draws cast alpha-tested/double-sided shadows into
-the shared cascade map.
+target never inherits a stray source alpha. Opaque and masked static and dynamic
+model-scene draws receive the shared CSM through a 3×3 PCF lookup in
+`model_scene.wgsl` and cast into the same cascade map through
+`shadow_model_scene.wgsl` (alpha-tested; double-sided and foliage materials
+rasterise both faces, blend draws are excluded). A camera-relative custom frame
+activates the shared map for model-scene casters even without terrain or PBR
+draws; a default camera frame keeps the legacy PBR CSM pass and adds the same
+model-scene casters to it. Skinned draws follow the same mapping, including all
+five texture slots, `normalScale`, `occlusionStrength`, `doubleSided` and the
+transparent blend pipeline: blend skinned draws are excluded from the depth
+prepass, shared-CSM shadow casting and velocity pass, while opaque and masked
+skinned draws cast alpha-tested/double-sided shadows into the shared cascade
+map.
 
 `KHR_materials_transmission` is accepted and approximated with the same alpha
 path: an already-`BLEND` material keeps its authored alpha, while an `OPAQUE`
@@ -652,9 +664,10 @@ them instead of drawing a skinned node in bind pose:
   normalises weights, and evaluates linear, step and cubic-spline translation,
   rotation and scale channels.
 - Each skinned draw carries an optional `SkinnedPbrMaterial` (five texture
-  slots, normal/occlusion strengths, `alpha_mode` and `double_sided`) alongside
-  the source-compatible factor fields. `ModelAnimation::sync_materials` rebuilds
-  it from the scene material after loading and after material/object overrides.
+  slots, normal/occlusion strengths, `alpha_mode`, `double_sided` and
+  `foliage`) alongside the source-compatible factor fields.
+  `ModelAnimation::sync_materials` rebuilds it from the scene material after
+  loading and after material/object overrides.
 - `LoadedModelScene::playback_scene()` removes the static bind-pose copies of
   skinned nodes, so they are drawn exactly once by the GPU skinning path. A
   scene with skins but no clips still draws the bind pose.
@@ -793,7 +806,10 @@ Current skinned-path limits:
 
 ## 6. Limits and remaining work
 
-Supported today is deliberately bounded:
+Supported today is deliberately bounded. Importer resource limits (counts,
+  sizes, texture budgets) are tabulated in
+  [GLTF-IMPORT.md §3](GLTF-IMPORT.md#3-resource-limits); exceeding one fails
+  with `ImportError::LimitExceeded { limit, value, max }` before allocation:
 
 - **Clip playback only.** Skinned nodes are converted through
   `ModelAnimation`; there is no blending between clips, no animation state
@@ -804,8 +820,8 @@ Supported today is deliberately bounded:
   base primitive.
 - **Full material graph on the static and skinned paths.** All five texture
   slots (base colour, metallic-roughness, normal, occlusion, emissive) are
-  sampled, along with `normalScale`, `occlusionStrength`, alpha modes and
-  `doubleSided`. The shader is still a directional-lit metallic/roughness
+  sampled, along with `normalScale`, `occlusionStrength`, alpha modes,
+  `doubleSided` and `foliage` (`ONCRAFT_materials_foliage`). The shader is still a directional-lit metallic/roughness
   approximation, not the full glTF material graph: there is no clearcoat, sheen,
   transmission texture or refraction, and no anisotropy beyond
   metallic-roughness.
@@ -817,9 +833,13 @@ Supported today is deliberately bounded:
   blobs only; a KTX2 texture in any of the five slots is rejected with an
   actionable message to re-cook with `--texture-format rgba8`. The importer's
   KTX2/BC7 path remains available for a future compressed sampler.
-- **No CSM shadows from static imported meshes yet.** Static imported draws
-  receive the existing directional light but do not cast into the shared cascade
-  map; skinned opaque/masked draws do cast through `shadow_skinning.wgsl`.
+- **Imported draws join the shared CSM, but casters are not culled per
+  cascade.** Static and dynamic opaque/masked draws receive the shared cascade
+  map (`shadow_visibility`, 3×3 PCF, matching PBR) and cast through
+  `shadow_model_scene.wgsl`; blend draws do not cast. Every caster draw is
+  encoded into each active cascade, so large imported worlds pay the full
+  draw-call count per cascade (the cascade light frustum still bounds depth
+  coverage, but there is no per-cascade CPU culling or LOD).
 - **Model-scene camera is bounds-derived.** The bridge-free viewer uses an
   explicit camera frame: distance is fitted to the scene radius, near/far scale
   with it, and the live space camera's 10–250 clamp does not apply. Millimetre
@@ -833,9 +853,9 @@ Supported today is deliberately bounded:
 - **One material per primitive, no per-instance material overrides beyond tint
   and emissive.** Runtime `--material-overrides` patches the loaded
   `--model-scene`, named `--model` assets and attachments (static and skinned)
-  at load time, including `normalScale`, `occlusionStrength` and `doubleSided`
-  patches, and is not applied per `modelInstances` entry. The shader remains the
-  directional-lit approximation described above.
+  at load time, including `normalScale`, `occlusionStrength`, `doubleSided` and
+  `foliage` patches, and is not applied per `modelInstances` entry. The shader
+  remains the directional-lit approximation described above.
 - **No per-instance culling or batching across models.** Instances are grouped
   per registered model draw; there is no LOD, impostor or occlusion culling for
   them.

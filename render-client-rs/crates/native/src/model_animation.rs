@@ -1292,6 +1292,7 @@ fn pbr_from_imported(material: &ImportedMaterial) -> SkinnedPbrMaterial {
         occlusion_strength: material.occlusion_strength.unwrap_or(1.0).clamp(0.0, 1.0),
         alpha_mode: alpha_mode_from_imported(material.alpha_mode),
         double_sided: material.double_sided,
+        foliage: material.foliage,
         ..SkinnedPbrMaterial::default()
     }
 }
@@ -1327,6 +1328,7 @@ fn pbr_from_scene(material: &ModelMaterial, textures: &[Arc<ModelTexture>]) -> S
         occlusion_strength: material.occlusion_strength,
         alpha_mode: material.alpha_mode,
         double_sided: material.double_sided,
+        foliage: material.foliage,
     }
 }
 

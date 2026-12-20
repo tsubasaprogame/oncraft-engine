@@ -1544,6 +1544,7 @@ fn convert_material(
         alpha_cutoff,
         alpha_mode,
         double_sided: material.double_sided,
+        foliage: material.foliage,
     })
 }
 
@@ -1855,6 +1856,7 @@ mod tests {
             alpha_mode: AlphaMode::Opaque,
             alpha_cutoff: None,
             double_sided: true,
+            foliage: false,
             base_color_texture: Some(oncraft_render_import::schema::TextureRef {
                 texture: 0,
                 tex_coord: 0,
@@ -1977,6 +1979,7 @@ mod tests {
     #[test]
     fn skinned_nodes_move_to_the_animation_runtime() {
         let mut scene = tiny_scene();
+        scene.materials[0].foliage = true;
         let geometry = &mut scene.meshes[0].primitives[0].geometry;
         geometry.joints = Some(vec![[0, 0, 0, 0]; 3]);
         geometry.weights = Some(vec![[1.0, 0.0, 0.0, 0.0]; 3]);
@@ -2050,6 +2053,7 @@ mod tests {
         assert!(pbr.occlusion_texture.is_none());
         assert!(pbr.emissive_texture.is_none());
         assert!(pbr.double_sided);
+        assert!(pbr.foliage);
         assert_eq!(ModelAlphaMode::Opaque, pbr.alpha_mode);
         assert_eq!(frame.draws[0].material.base_color, [0.8, 0.2, 0.1, 1.0]);
         assert_eq!(frame.draws[0].material.emissive, [0.2, 0.4, 0.6]);
@@ -2242,6 +2246,24 @@ mod tests {
             error.to_string().contains("non-finite occlusion strength"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn foliage_flag_survives_static_material_conversion() {
+        let mut scene = tiny_scene();
+        scene.materials[0].base_color_texture = None;
+        scene.materials[0].foliage = true;
+        scene.materials[0].double_sided = true;
+        let material = convert_material(&scene.materials[0], &BTreeMap::new())
+            .expect("foliage material converts");
+        assert!(material.foliage);
+        assert!(material.double_sided);
+
+        let mut foliage_only = scene.materials[0].clone();
+        foliage_only.double_sided = false;
+        let material = convert_material(&foliage_only, &BTreeMap::new())
+            .expect("foliage-only material converts");
+        assert!(material.foliage);
     }
 
     #[test]
