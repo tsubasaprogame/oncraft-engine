@@ -156,6 +156,7 @@ Space Rangers 2) на OnCraft: что совпадает, что требует 
 | [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | Объём 1.0 и Playable Slice |
 | [ROADMAP.md](ROADMAP.md) | Общие приоритеты и датированные аудиты |
 | [TD-REGISTRY.md](TD-REGISTRY.md) | Реестр технических задач |
+| [TD-BACKLOG-IMPORT-ROBUSTNESS.md](TD-BACKLOG-IMPORT-ROBUSTNESS.md) | Бэклог: валидация вершин при импорте glTF/GLB, публикация лимитов импортёра, blend материалов дороги, нагрузочный тест большой статической сцены |
 | [WORK-BREAKDOWN.md](WORK-BREAKDOWN.md) | Фазы квестовой работы |
 | [COMBAT-ROADMAP.md](COMBAT-ROADMAP.md) | Боевая модель и следующие шаги |
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | Слоты, модули и лоадаут |

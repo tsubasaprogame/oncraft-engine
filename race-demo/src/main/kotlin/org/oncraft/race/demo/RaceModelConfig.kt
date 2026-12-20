@@ -111,6 +111,8 @@ data class RaceModelConfig(
     val liveryId: String? = null,
     val healthRatio: Float = 1f,
     val world: RaceWorldConfig = RaceWorldConfig.EMPTY,
+    /** Optional loaded `oncraft.race-track` v1 package (terrain, start pose, checkpoints). */
+    val track: LoadedRaceTrack? = null,
 ) {
     init {
         require(liveryId == null || liveryId.isNotBlank()) { "Livery id must not be blank" }
@@ -137,7 +139,7 @@ data class RaceModelConfig(
             wheelRearRight != null
 
     val isEmpty: Boolean
-        get() = !hasModelPaths && manifest == null && car == null && world.isEmpty
+        get() = !hasModelPaths && manifest == null && car == null && world.isEmpty && track == null
 
     /** Manifest path as supplied on the CLI/system property, when a manifest is loaded. */
     val manifestPath: String?
@@ -237,6 +239,10 @@ class RaceModelConfigException(message: String) : IllegalArgumentException(messa
  * - `--world-position x,y,z`, `--world-yaw <degrees>`, `--world-scale <factor>`:
  *   race-world placement of the baked world model origin (defaults `0,0,0`,
  *   `0`, `1`); they require a world model/manifest.
+ * - `--track <path>` or `--track=<path>`: local-only `oncraft.race-track` v1
+ *   package (`track.json` + heightmap, see [RaceTrackPackageLoader]). A sibling
+ *   `world.glb` is used as the native `world` model when no explicit world
+ *   model or manifest is supplied.
  *
  * System properties [RaceModelProperties] and [RaceWorldProperties] fill
  * unspecified slots. A CLI option overrides the corresponding property. Model
@@ -276,6 +282,8 @@ object RaceModelConfigParser {
         val propertyWorldYaw = property(RaceWorldProperties.YAW)?.trim()?.takeIf { it.isNotEmpty() }
         val propertyWorldScale =
             property(RaceWorldProperties.SCALE)?.trim()?.takeIf { it.isNotEmpty() }
+        val propertyTrackPath =
+            property(RaceTrackProperties.PATH)?.trim()?.takeIf { it.isNotEmpty() }
 
         val cliSlots = LinkedHashMap<String, String>()
         var cliManifestPath: String? = null
@@ -286,6 +294,7 @@ object RaceModelConfigParser {
         var cliWorldPosition: String? = null
         var cliWorldYaw: String? = null
         var cliWorldScale: String? = null
+        var cliTrackPath: String? = null
 
         fun putCli(id: String, path: String) {
             if (cliSlots.containsKey(id)) {
@@ -432,6 +441,16 @@ object RaceModelConfigParser {
                     }
                     cliWorldScale = scale
                 }
+                "--track" -> {
+                    if (cliTrackPath != null) {
+                        throw RaceModelConfigException("duplicate --track on the command line")
+                    }
+                    val trackPath = requireValue().trim()
+                    if (trackPath.isEmpty()) {
+                        throw RaceModelConfigException("track package has an empty path")
+                    }
+                    cliTrackPath = trackPath
+                }
                 else -> throw RaceModelConfigException("unknown argument '$argument'")
             }
             index += 1
@@ -464,11 +483,15 @@ object RaceModelConfigParser {
             ?: car?.resolvePath(car.manifest)
         val manifest = manifestPath?.let { RaceTruckManifestLoader.read(it) }
 
+        val trackPath = cliTrackPath ?: propertyTrackPath
+        val trackPackage = trackPath?.let { RaceTrackPackageLoader.read(it) }
+
         val worldModelSlot = slots[RaceModelIds.WORLD]
         val worldManifestPath = cliWorldManifestPath ?: propertyWorldManifestPath
         val worldManifest = worldManifestPath?.let { RaceWorldManifestLoader.read(it) }
         val worldModel = worldModelSlot
             ?: worldManifest?.let { RaceWorldManifestLoader.resolveModelPath(it) }
+            ?: trackPackage?.worldModelPath
         val rawWorldPosition = cliWorldPosition ?: propertyWorldPosition
         val rawWorldYaw = cliWorldYaw ?: propertyWorldYaw
         val rawWorldScale = cliWorldScale ?: propertyWorldScale
@@ -503,6 +526,7 @@ object RaceModelConfigParser {
             liveryId = selectedLivery?.id,
             healthRatio = healthRatio,
             world = worldConfig,
+            track = trackPackage,
         )
     }
 

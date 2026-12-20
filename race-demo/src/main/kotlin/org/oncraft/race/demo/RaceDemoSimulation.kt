@@ -16,6 +16,7 @@ import org.oncraft.race.rules.RaceRulesConfig
 import org.oncraft.race.rules.RaceSession
 import org.oncraft.race.rules.RaceStanding
 import org.oncraft.race.rules.WaypointDriver
+import org.oncraft.race.rules.WaypointDriverConfig
 import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
 import org.oncraft.render.api.RenderCommand
@@ -50,6 +51,7 @@ class RaceDemoSimulation(
     ),
     val botCount: Int = 0,
     val modelConfig: RaceModelConfig = RaceModelConfig.EMPTY,
+    val botWaypoints: List<Vec3> = emptyList(),
 ) : AutoCloseable {
     private val simulation = RaceSimulation(track = track, vehicleConfig = vehicleConfig)
     private val scene = RaceScene(track, skinnedEnabled, vehicleConfig, modelConfig)
@@ -331,17 +333,30 @@ class RaceDemoSimulation(
 
     private fun driveBot(bot: BotCar): JoltVehicleInput {
         val snapshot = bot.simulation.snapshot()
-        val target = snapshot.nextCheckpoint ?: return JoltVehicleInput.IDLE
-        val checkpoints = bot.simulation.track.orderedCheckpoints
-        val next = checkpoints.getOrNull((snapshot.nextCheckpointIndex + 1) % checkpoints.size)
+        val checkpoint = snapshot.nextCheckpoint ?: return JoltVehicleInput.IDLE
         val pose = scene.carPose(snapshot)
+        val position = DriverPoint(pose.position.x, pose.position.z)
+        val target: DriverPoint
+        val nextTarget: DriverPoint?
+        if (botWaypoints.size >= 2) {
+            advanceBotWaypoint(bot, pose.position)
+            val waypoint = botWaypoints[bot.waypointIndex]
+            val nextWaypoint = botWaypoints[(bot.waypointIndex + 1) % botWaypoints.size]
+            target = DriverPoint(waypoint.x, waypoint.z)
+            nextTarget = DriverPoint(nextWaypoint.x, nextWaypoint.z)
+        } else {
+            val checkpoints = bot.simulation.track.orderedCheckpoints
+            val next = checkpoints.getOrNull((snapshot.nextCheckpointIndex + 1) % checkpoints.size)
+            target = DriverPoint(checkpoint.position.x, checkpoint.position.z)
+            nextTarget = next?.let { DriverPoint(it.position.x, it.position.z) }
+        }
         val output = bot.driver.drive(
             DriverObservation(
-                position = DriverPoint(pose.position.x, pose.position.z),
+                position = position,
                 headingRadians = pose.rotation.yaw.toFloat(),
                 speed = snapshot.speed,
-                target = DriverPoint(target.position.x, target.position.z),
-                nextTarget = next?.let { DriverPoint(it.position.x, it.position.z) },
+                target = target,
+                nextTarget = nextTarget,
             ),
         )
         return JoltVehicleInput(
@@ -355,12 +370,34 @@ class RaceDemoSimulation(
         )
     }
 
+    /**
+     * Advances the cyclic route past waypoints already within [WAYPOINT_LOOKAHEAD_DISTANCE]
+     * (3D distance, so steep loops do not collapse into a single horizontal point) so the
+     * pure-pursuit aim point stays just ahead of the car on the centre line.
+     */
+    private fun advanceBotWaypoint(bot: BotCar, position: Vec3) {
+        val lookaheadSq = WAYPOINT_LOOKAHEAD_DISTANCE * WAYPOINT_LOOKAHEAD_DISTANCE
+        var advanced = 0
+        while (advanced < botWaypoints.size) {
+            val waypoint = botWaypoints[bot.waypointIndex]
+            val dx = waypoint.x - position.x
+            val dy = waypoint.y - position.y
+            val dz = waypoint.z - position.z
+            if (dx * dx + dy * dy + dz * dz > lookaheadSq) {
+                break
+            }
+            bot.waypointIndex = (bot.waypointIndex + 1) % botWaypoints.size
+            advanced += 1
+        }
+    }
+
     private fun resetCars() {
         simulation.reset(track.startPose)
         wheelSpinRadians.fill(0.0)
         for (bot in bots) {
             bot.simulation.reset(bot.startPose)
             bot.driver.reset()
+            bot.waypointIndex = 0
         }
         raceSession.restart()
         rulesTick = 0L
@@ -384,7 +421,7 @@ class RaceDemoSimulation(
                 created += BotCar(
                     id = "$BOT_ID_PREFIX$number",
                     simulation = botSimulation,
-                    driver = WaypointDriver(),
+                    driver = WaypointDriver(BOT_DRIVER_CONFIG),
                     startPose = startPose,
                 )
             }
@@ -397,7 +434,18 @@ class RaceDemoSimulation(
 
     private fun botStartPose(number: Int): PhysicsTransform3 {
         val offset = BOT_START_OFFSETS[number - 1]
-        return track.startPose.copy(position = track.startPose.position + offset)
+        val base = track.startPose
+        val position = base.position + offset
+        val terrain = track.terrain ?: return base.copy(position = position)
+        val startGround = terrain.worldHeightAt(base.position.x, base.position.z) ?: return base.copy(
+            position = position,
+        )
+        val botGround = terrain.worldHeightAt(position.x, position.z) ?: return base.copy(
+            position = position,
+        )
+        // Keep each bot the same clearance above terrain as the player's start pose.
+        val clearance = base.position.y - startGround
+        return base.copy(position = Vec3(position.x, botGround + clearance, position.z))
     }
 
     private fun checkOpen() {
@@ -417,6 +465,7 @@ class RaceDemoSimulation(
         val simulation: RaceSimulation,
         val driver: WaypointDriver,
         val startPose: PhysicsTransform3,
+        var waypointIndex: Int = 0,
     ) : AutoCloseable {
         override fun close() {
             simulation.close()
@@ -432,6 +481,13 @@ class RaceDemoSimulation(
         const val DEFAULT_COUNTDOWN_TICKS: Long = 0L
         const val MAX_BOTS: Int = 3
         const val BOT_ID_PREFIX: String = "bot-"
+        private const val WAYPOINT_LOOKAHEAD_DISTANCE: Float = 4.5f
+        private val BOT_DRIVER_CONFIG = WaypointDriverConfig(
+            maxSpeed = 9f,
+            minSpeed = 3f,
+            lookAheadDistance = 5f,
+            lookAheadBlend = 0.1f,
+        )
 
         private val BOT_START_OFFSETS = listOf(
             Vec3(-4f, 0f, -4f),

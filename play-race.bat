@@ -7,6 +7,7 @@ rem Examples:
 rem   play-race.bat
 rem   play-race.bat -SmokeTest
 rem   play-race.bat -Backend gl
+rem   play-race.bat -Sky space
 rem   play-race.bat -Port 4748
 rem
 rem Optional local truck models (native --model truck_body=... / truck_wheel=...):
@@ -18,6 +19,10 @@ rem   play-race.bat -TruckBody "C:\local\body.glb" -TruckWheel "C:\local\wheel.g
 rem Optional local world environment (native --model world=... / host --world-manifest):
 rem   play-race.bat -WorldModel "C:\local\world.ocpk" -WorldPosition "0,0.26,-30"
 rem   play-race.bat -WorldManifest "C:\local\world_manifest.json" -WorldPosition "0,0.26,-30" -WorldYaw 0 -WorldScale 1
+rem Optional local-only oncraft.race-track v1 package (terrain heightmap, start pose,
+rem ordered checkpoints; sibling world.glb auto-registered as the world model):
+rem   play-race.bat -Track "C:\local\Aln1\track.json"
+rem   play-race.bat -Track "C:\local\Aln1\track.json" -Skinned
 rem Bundled original car packages via oncraft.race-car v1 (livery/health select the body stage):
 rem   play-race.bat -TruckCar "race-assets\cars\derby_banger\derby_banger.race-car.json"
 rem   play-race.bat -TruckCar "race-assets\cars\derby_banger\derby_banger.race-car.json" -TruckLivery midnight_wrecker -TruckHealth 0.3

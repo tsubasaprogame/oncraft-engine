@@ -74,17 +74,23 @@ class RaceTrackInstance internal constructor(
     val ground: BodyId,
     val walls: List<BodyId>,
     val obstacles: List<BodyId>,
+    val road: BodyId? = null,
 ) {
     val bodies: List<BodyId>
-        get() = listOf(ground) + walls + obstacles
+        get() = listOfNotNull(ground, road) + walls + obstacles
 }
 
 /**
- * A flat, deterministic race venue: an infinite ground plane, four boundary walls and an
- * optional list of static box obstacles and checkpoints.
+ * A deterministic race venue: an infinite ground plane (or a [JoltShape.HeightField] terrain
+ * when [terrain] is set), four boundary walls (omitted with a terrain), and an optional list of
+ * static box obstacles and checkpoints.
+ *
+ * An optional [roadMesh] adds static triangle-mesh colliders (for example elevated road ribbons
+ * that do not follow the terrain height field).
  *
  * Nothing in this class uses randomness or wall-clock time. The default track is a 120 m x
  * 80 m arena with a start pose on its south edge and four checkpoints in clockwise order.
+ * Terrain tracks use the height field samples for collision and leave the arena walls empty.
  */
 data class RaceTrack(
     val name: String = "default-arena",
@@ -95,6 +101,12 @@ data class RaceTrack(
     val wallThickness: Float = 0.5f,
     val groundFriction: Float = 1.0f,
     val wallFriction: Float = 0.4f,
+    /** Optional terrain height field replacing the flat ground plane and arena walls. */
+    val terrain: JoltShape.HeightField? = null,
+    val terrainFriction: Float = 0.9f,
+    /** Optional elevated road mesh collider resting above or beside the ground. */
+    val roadMesh: JoltShape.TriangleMesh? = null,
+    val roadFriction: Float = 0.9f,
     val obstacles: List<RaceObstacle> = emptyList(),
     val checkpoints: List<RaceCheckpoint> = defaultCheckpoints(),
 ) {
@@ -118,6 +130,12 @@ data class RaceTrack(
         require(wallFriction.isFinite() && wallFriction >= 0f) {
             "Wall friction must be finite and non-negative"
         }
+        require(terrainFriction.isFinite() && terrainFriction >= 0f) {
+            "Terrain friction must be finite and non-negative"
+        }
+        require(roadFriction.isFinite() && roadFriction >= 0f) {
+            "Road friction must be finite and non-negative"
+        }
         require(checkpoints.map { it.id }.toSet().size == checkpoints.size) {
             "Checkpoint ids must be unique"
         }
@@ -130,41 +148,51 @@ data class RaceTrack(
     val orderedCheckpoints: List<RaceCheckpoint> = checkpoints.sortedBy { it.order }
 
     internal fun build(world: JoltPhysicsWorld): RaceTrackInstance {
+        val groundShape = terrain ?: JoltShape.Plane()
         val ground = world.createBody(
             JoltBodyDef(
-                shape = JoltShape.Plane(),
+                shape = groundShape,
                 type = JoltBodyType.STATIC,
-                material = PhysicsMaterial3(friction = groundFriction),
+                material = PhysicsMaterial3(
+                    friction = if (terrain != null) terrainFriction else groundFriction,
+                ),
                 filter = RaceCollisionLayers.GROUND_FILTER,
             ),
         )
 
-        val longHalf = arenaHalfExtentZ + 2f * wallThickness
-        val wideHalf = arenaHalfExtentX + 2f * wallThickness
-        val halfHeight = wallHeight / 2f
-        val walls = buildList {
-            add(
+        val road = roadMesh?.let { mesh ->
+            world.createBody(
+                JoltBodyDef(
+                    shape = mesh,
+                    type = JoltBodyType.STATIC,
+                    material = PhysicsMaterial3(friction = roadFriction),
+                    filter = RaceCollisionLayers.GROUND_FILTER,
+                ),
+            )
+        }
+
+        val walls = if (terrain != null) {
+            emptyList()
+        } else {
+            val longHalf = arenaHalfExtentZ + 2f * wallThickness
+            val wideHalf = arenaHalfExtentX + 2f * wallThickness
+            val halfHeight = wallHeight / 2f
+            listOf(
                 createStaticBox(
                     world,
                     center = Vec3(arenaHalfExtentX + wallThickness, halfHeight, 0f),
                     halfExtents = Vec3(wallThickness, halfHeight, longHalf),
                 ),
-            )
-            add(
                 createStaticBox(
                     world,
                     center = Vec3(-arenaHalfExtentX - wallThickness, halfHeight, 0f),
                     halfExtents = Vec3(wallThickness, halfHeight, longHalf),
                 ),
-            )
-            add(
                 createStaticBox(
                     world,
                     center = Vec3(0f, halfHeight, arenaHalfExtentZ + wallThickness),
                     halfExtents = Vec3(wideHalf, halfHeight, wallThickness),
                 ),
-            )
-            add(
                 createStaticBox(
                     world,
                     center = Vec3(0f, halfHeight, -arenaHalfExtentZ - wallThickness),
@@ -177,7 +205,7 @@ data class RaceTrack(
             createStaticBox(world, obstacle.center, obstacle.halfExtents, obstacle.friction)
         }
 
-        return RaceTrackInstance(ground = ground, walls = walls, obstacles = obstacleBodies)
+        return RaceTrackInstance(ground = ground, walls = walls, obstacles = obstacleBodies, road = road)
     }
 
     private fun createStaticBox(
