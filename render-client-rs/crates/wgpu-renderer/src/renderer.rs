@@ -1034,6 +1034,18 @@ impl WgpuRenderer {
         self.model_scene.triangle_count()
     }
 
+    /// Static and dynamic draws that survived frustum culling in the last
+    /// prepared frame. Before the first frame this equals the loaded draw count.
+    pub fn model_scene_visible_draw_count(&self) -> u32 {
+        self.model_scene.visible_draw_count()
+    }
+
+    /// Opaque/masked draws that survived the light-frustum test for one CSM
+    /// cascade in the last prepared frame.
+    pub fn model_scene_shadow_caster_count(&self, cascade: usize) -> u32 {
+        self.model_scene.shadow_caster_count(cascade)
+    }
+
     /// Нарисовать кадр с PBR-геометрией и одним направленным светом.
     ///
     /// PBR-узел графа открывает render pass только при непустом

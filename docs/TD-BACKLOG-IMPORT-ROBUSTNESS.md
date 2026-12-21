@@ -145,7 +145,7 @@ caster рендерит обе стороны. Тесты: `render-import` (фи
 материалов травы, чтобы обе стороны оставались видимыми. В локальном пилотном
 порте трава уже пересобрана с `ONCRAFT_materials_foliage`.
 
-### 2.6. LOD/инстансинг и пространственное разбиение растительности из GLB (P3)
+### 2.6. LOD/инстансинг и пространственное разбиение растительности из GLB (P3) — реализовано
 
 **Проблема.** Импортированные модели не поддерживают LOD, а инстансинга
 травы/кустов нет. Конвертер сливает всю траву в один mesh/node на материал:
@@ -153,7 +153,28 @@ bounding box — весь террейн, поэтому frustum-отсечен�
 кусты и в кадре всегда рисуются все 3–5 полей травы. Без ручного разбиения
 на чанки масштабировать это на большие сцены нечем.
 
-**Варианты:**
+**Что сделано:**
+- Конвертер (`sr3_world.py`) режет траву по сетке `GRASS_CHUNK_SIZE = 128.0` м на
+  отдельные ноды `grass_<material>_<cx>_<cz>` с собственными bounds; порядок RNG
+  сохранён, поэтому картинка травы совпадает с монолитным мешем. Перегенерированы
+  все три трека: Aln1 — 293 чанка (28 800 208 B), Aln2 — 108 (36 909 220 B),
+  Aln3 — 134 (24 765 208 B); NaN/OOB = 0.
+- `ModelSceneRenderer` получил frustum culling: `MeshBounds` на draw/группу,
+  `Frustum` камеры и per-cascade `CascadeFrustum`; blend-списки сортируются
+  только по видимым draws. Статические draws проверяются в authored-пространстве
+  со сдвигом `scene_translation`, динамические (`modelInstances`) —
+  camera-relative без сдвига (bounds — объединение инстансов одной draw-модели,
+  не индивидуальный инстанс). Счётчики: `WgpuRenderer::model_scene_visible_draw_count()`,
+  `model_scene_shadow_caster_count(cascade)`.
+- Тени: `shadow_model_scene.wgsl` / `encode_shadow_into` кодируют в каждый каскад
+  только opaque/masked draws, чьи bounds пересекают light-frustum каскада.
+- Тесты: `model_scene_noop` — `noop_dynamic_model_far_instance_is_frustum_culled`
+  и регресс `noop_dynamic_instances_stay_visible_beside_a_static_scene`
+  (4 visible / 4 caster на каскад).
+- LOD/impostor'ов и instanced-канала нет — чанки в конвертере закрывают задачу
+  для больших сцен с травой.
+
+**Варианты (исторически):**
 1. Чанки по сетке на стороне конвертера (0 изменений движка —
    предпочтительно сейчас).
 2. Instanced-канал или mesh-LOD в импортёре (дороже: контракт, шейдеры,
@@ -194,8 +215,8 @@ PBR/terrain/vegetation.
   (парсинг/entry points/PCF/кастер), `model_scene_noop`
   (`noop_model_scene_casts_into_the_shared_csm`: custom frame без terrain/PBR,
   default-кадр, blend-only без shared CSM).
-- Ограничение: per-cascade culling импортированных кастеров не делается —
-  каждый opaque/mask draw кодируется во все активные каскады.
+- Per-cascade culling импортированных кастеров добавлен в рамках 2.6: в каждый
+  каскад кодируются только opaque/mask draws, пересекающие light-frustum каскада.
 
 ---
 
@@ -211,5 +232,6 @@ PBR/terrain/vegetation.
   реализована; влияет только на визуальную точность травы в контрсвете, для
   использования конвертеру нужно проставить расширение и пересобрать траву
   (сейчас обходится геометрическими нормалями).
-- 2.6 — на пилотных сценах трава (13–20 тыс. кустов, 54–80 тыс.
-  треугольников) не мешает кадру; чанки дешевле сделать в конвертере.
+- 2.6 — реализовано: чанки травы 128 м в конвертере (Aln1 293 / Aln2 108 /
+  Aln3 134 чанка), frustum culling и per-cascade shadow culling в
+  `ModelSceneRenderer`; LOD/instanced-канал не добавлялись.

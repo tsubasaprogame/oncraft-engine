@@ -219,6 +219,75 @@ fn noop_model_scene_updates_one_draw_in_place() {
 }
 
 #[test]
+fn noop_dynamic_model_far_instance_is_frustum_culled() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let scene = scene_with_texture();
+    renderer
+        .register_model_asset("world", &scene)
+        .expect("world uploads on NOOP");
+
+    let far = ModelInstanceFrame::with_instances(vec![ModelInstanceDraw::new(
+        "world",
+        "world",
+        Mat4::from_translation(Vec3::new(1_000_000.0, 0.0, 0.0)),
+    )]);
+    renderer.set_model_instances(Some(&far));
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("far dynamic model is culled");
+    assert_eq!(2, renderer.model_scene_draw_count());
+    assert_eq!(0, renderer.model_scene_visible_draw_count());
+    for cascade in 0..4 {
+        assert_eq!(0, renderer.model_scene_shadow_caster_count(cascade));
+    }
+
+    // Dynamic instances arrive in camera-relative render space: the world
+    // target (0, 0.5, 0) minus the custom eye (2, 3, 5).
+    let near = ModelInstanceFrame::with_instances(vec![ModelInstanceDraw::new(
+        "world",
+        "world",
+        Mat4::from_translation(Vec3::new(-2.0, -2.5, -5.0)),
+    )]);
+    renderer.set_model_instances(Some(&near));
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("near dynamic model is visible");
+    assert_eq!(2, renderer.model_scene_visible_draw_count());
+    for cascade in 0..4 {
+        assert_eq!(2, renderer.model_scene_shadow_caster_count(cascade));
+    }
+}
+
+#[test]
+fn noop_dynamic_instances_stay_visible_beside_a_static_scene() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let scene = scene_with_texture();
+    renderer
+        .register_model_asset("world", &scene)
+        .expect("world uploads on NOOP");
+    renderer
+        .set_model_scene(Some(&scene))
+        .expect("static scene uploads");
+    let near = ModelInstanceFrame::with_instances(vec![ModelInstanceDraw::new(
+        "world",
+        "world",
+        Mat4::from_translation(Vec3::new(-2.0, -2.5, -5.0)),
+    )]);
+    renderer.set_model_instances(Some(&near));
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("static + dynamic frame");
+    // Both static draws and both dynamic draws stay visible: the instance
+    // matrix is already camera-relative and must not be shifted a second time.
+    assert_eq!(4, renderer.model_scene_visible_draw_count());
+    for cascade in 0..4 {
+        assert_eq!(4, renderer.model_scene_shadow_caster_count(cascade));
+    }
+}
+
+#[test]
 fn noop_model_scene_casts_into_the_shared_csm() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
         .expect("noop renderer");
@@ -269,4 +338,30 @@ fn noop_model_scene_rejects_a_bad_index_before_creating_gpu_objects() {
         Err(ModelSceneError::IndexOutOfRange { .. })
     ));
     assert_eq!(0, renderer.model_scene_draw_count());
+}
+
+#[test]
+fn noop_model_scene_frustum_culls_far_chunks_and_shadow_casters() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let mut scene = scene_with_texture();
+    // A chunk far outside both the camera frustum and every CSM cascade.
+    scene.draws.push(ModelDraw {
+        mesh: 0,
+        material: 0,
+        model: Mat4::from_translation(Vec3::new(1_000_000.0, 0.0, 0.0)),
+    });
+    renderer
+        .set_model_scene(Some(&scene))
+        .expect("scene upload");
+    assert_eq!(3, renderer.model_scene_draw_count());
+    assert_eq!(3, renderer.model_scene_visible_draw_count());
+
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("custom-frame model scene with culling");
+    assert_eq!(2, renderer.model_scene_visible_draw_count());
+    for cascade in 0..4 {
+        assert_eq!(2, renderer.model_scene_shadow_caster_count(cascade));
+    }
 }

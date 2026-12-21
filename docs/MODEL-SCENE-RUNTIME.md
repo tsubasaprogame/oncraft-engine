@@ -607,7 +607,15 @@ five texture slots, `normalScale`, `occlusionStrength`, `doubleSided` and the
 transparent blend pipeline: blend skinned draws are excluded from the depth
 prepass, shared-CSM shadow casting and velocity pass, while opaque and masked
 skinned draws cast alpha-tested/double-sided shadows into the shared cascade
-map.
+map. Opaque/masked static and dynamic draws are frustum-culled before encoding:
+static bounds (`MeshBounds` per draw) are tested in authored space with
+`scene_translation`, while camera-relative dynamic instances are tested without
+it using the union bounds of each model draw; blend draws sort only visible
+draws and never cast. Shadow casters are culled per cascade against the cascade
+light frustum and encoded only into cascades they intersect.
+`WgpuRenderer::model_scene_visible_draw_count()` and
+`model_scene_shadow_caster_count(cascade)` return the last prepared frame's
+counts.
 
 `KHR_materials_transmission` is accepted and approximated with the same alpha
 path: an already-`BLEND` material keeps its authored alpha, while an `OPAQUE`
@@ -833,13 +841,14 @@ Supported today is deliberately bounded. Importer resource limits (counts,
   blobs only; a KTX2 texture in any of the five slots is rejected with an
   actionable message to re-cook with `--texture-format rgba8`. The importer's
   KTX2/BC7 path remains available for a future compressed sampler.
-- **Imported draws join the shared CSM, but casters are not culled per
-  cascade.** Static and dynamic opaque/masked draws receive the shared cascade
-  map (`shadow_visibility`, 3×3 PCF, matching PBR) and cast through
-  `shadow_model_scene.wgsl`; blend draws do not cast. Every caster draw is
-  encoded into each active cascade, so large imported worlds pay the full
-  draw-call count per cascade (the cascade light frustum still bounds depth
-  coverage, but there is no per-cascade CPU culling or LOD).
+- **Imported draws join the shared CSM and are frustum-culled per camera and
+  per cascade.** Static and dynamic opaque/masked draws receive the shared
+  cascade map (`shadow_visibility`, 3×3 PCF, matching PBR) and cast through
+  `shadow_model_scene.wgsl`; blend draws do not cast. Static draws test their
+  authored-space bounds with `scene_translation`, dynamic draws test the union
+  bounds of each model's instances in camera-relative space (not per individual
+  instance). Every opaque/masked caster intersecting a cascade's light frustum
+  is encoded into that cascade; there is still no LOD or occlusion culling.
 - **Model-scene camera is bounds-derived.** The bridge-free viewer uses an
   explicit camera frame: distance is fitted to the scene radius, near/far scale
   with it, and the live space camera's 10–250 clamp does not apply. Millimetre
@@ -857,8 +866,8 @@ Supported today is deliberately bounded. Importer resource limits (counts,
   `foliage` patches, and is not applied per `modelInstances` entry. The shader
   remains the directional-lit approximation described above.
 - **No per-instance culling or batching across models.** Instances are grouped
-  per registered model draw; there is no LOD, impostor or occlusion culling for
-  them.
+  per registered model draw and culled with the group's union bounds; there is
+  no per-instance culling, LOD, impostor or occlusion culling for them.
 - **Full snapshots only.** `RenderSnapshotDelta` does not carry
   `modelInstances` yet (the same as `entities`); a delta-only stream keeps the
   last full snapshot's model instances until the next full snapshot.

@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
 
+use crate::culling::Frustum;
 use crate::model_asset::{generate_mip_chain, TextureAsset};
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
@@ -984,6 +985,75 @@ pub(crate) struct GpuModelTexture {
     pub(crate) _texture: wgpu::Texture,
 }
 
+/// Conservative axis-aligned bounds of one draw, in authored world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MeshBounds {
+    min: Vec3,
+    max: Vec3,
+}
+
+impl MeshBounds {
+    fn from_arrays(min: [f32; 3], max: [f32; 3]) -> Option<Self> {
+        let a = Vec3::from_array(min);
+        let b = Vec3::from_array(max);
+        if !a.is_finite() || !b.is_finite() {
+            return None;
+        }
+        Some(Self {
+            min: a.min(b),
+            max: a.max(b),
+        })
+    }
+
+    /// Transform all eight corners and enclose them in a new AABB.
+    fn transform(self, model: Mat4) -> Option<Self> {
+        if !model.is_finite() || !self.min.is_finite() || !self.max.is_finite() {
+            return None;
+        }
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        for x in [self.min.x, self.max.x] {
+            for y in [self.min.y, self.max.y] {
+                for z in [self.min.z, self.max.z] {
+                    let point = model.transform_point3(Vec3::new(x, y, z));
+                    if !point.is_finite() {
+                        return None;
+                    }
+                    min = min.min(point);
+                    max = max.max(point);
+                }
+            }
+        }
+        Some(Self { min, max })
+    }
+
+    fn translated(self, offset: Vec3) -> Option<Self> {
+        if !offset.is_finite() {
+            return None;
+        }
+        let min = self.min + offset;
+        let max = self.max + offset;
+        (min.is_finite() && max.is_finite()).then_some(Self { min, max })
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        }
+    }
+
+    fn visible_in(self, offset: Vec3, frustum: &Frustum) -> bool {
+        self.translated(offset)
+            .is_none_or(|bounds| frustum.classify_aabb(bounds.min, bounds.max).is_visible())
+    }
+}
+
+/// Culling rule: missing or invalid bounds never hide a draw.
+fn bounds_visible(bounds: Option<MeshBounds>, offset: Vec3, frustum: &Frustum) -> bool {
+    bounds.is_none_or(|bounds| bounds.visible_in(offset, frustum))
+}
+
 struct GpuModelDraw {
     mesh: u32,
     bind_group: u32,
@@ -992,6 +1062,10 @@ struct GpuModelDraw {
     local_center: Vec3,
     /// World-space centre used to sort transparent draws.
     center: Vec3,
+    /// Mesh-local AABB used to refresh `world_bounds` after a draw move.
+    local_bounds: Option<MeshBounds>,
+    /// Authored-world-space AABB for frustum culling; `None` stays visible.
+    world_bounds: Option<MeshBounds>,
     blend: bool,
 }
 
@@ -1014,6 +1088,8 @@ struct RegisteredModelDraw {
     triangles: u32,
     /// Local-space centre; instances transform it for transparent sorting.
     center: Vec3,
+    /// Mesh-local AABB used to build per-group dynamic culling bounds.
+    local_bounds: Option<MeshBounds>,
 }
 
 /// One named model uploaded once and reused by every dynamic instance.
@@ -1032,6 +1108,8 @@ struct DynamicModelDraw {
     instance_end: u32,
     /// Average world-space centre of this instance group.
     center: Vec3,
+    /// Union of the transformed draw bounds for this instance group.
+    bounds: Option<MeshBounds>,
     blend: bool,
 }
 
@@ -1080,6 +1158,16 @@ pub(crate) struct ModelSceneRenderer {
     warned_unknown: BTreeSet<String>,
     /// Last prepared frame received an active CSM with casters to draw.
     shadow_active: bool,
+    /// Visibility of each static/dynamic draw for the last prepared camera.
+    static_visible: Vec<bool>,
+    dynamic_visible: Vec<bool>,
+    visible_static_draws: u32,
+    visible_dynamic_draws: u32,
+    /// Authored-world translation used for the last prepared frame.
+    scene_translation: Vec3,
+    /// Per-cascade light frustums used to cull shadow casters.
+    cascade_frustums: [Option<Frustum>; CASCADE_COUNT],
+    shadow_caster_counts: [u32; CASCADE_COUNT],
 }
 
 impl ModelSceneRenderer {
@@ -1274,6 +1362,13 @@ impl ModelSceneRenderer {
             dynamic_stats: ModelInstanceStats::default(),
             warned_unknown: BTreeSet::new(),
             shadow_active: false,
+            static_visible: Vec::new(),
+            dynamic_visible: Vec::new(),
+            visible_static_draws: 0,
+            visible_dynamic_draws: 0,
+            scene_translation: Vec3::ZERO,
+            cascade_frustums: [None; CASCADE_COUNT],
+            shadow_caster_counts: [0; CASCADE_COUNT],
         }
     }
 
@@ -1297,6 +1392,29 @@ impl ModelSceneRenderer {
         self.triangle_count
     }
 
+    pub(crate) fn visible_draw_count(&self) -> u32 {
+        self.visible_static_draws
+            .saturating_add(self.visible_dynamic_draws)
+    }
+
+    pub(crate) fn shadow_caster_count(&self, cascade: usize) -> u32 {
+        self.shadow_caster_counts.get(cascade).copied().unwrap_or(0)
+    }
+
+    /// Static draws are authored in world space and shifted by the frame's
+    /// `scene_translation`; dynamic instances arrive in camera-relative render
+    /// space (`CameraFrame::render_model`), so they pass no extra offset.
+    fn visible_in_cascade(&self, bounds: Option<MeshBounds>, offset: Vec3, cascade: usize) -> bool {
+        match self
+            .cascade_frustums
+            .get(cascade)
+            .and_then(|frustum| frustum.as_ref())
+        {
+            Some(frustum) => bounds_visible(bounds, offset, frustum),
+            None => true,
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.meshes.clear();
         self.textures.clear();
@@ -1314,6 +1432,13 @@ impl ModelSceneRenderer {
         self.dynamic_instance_count = 0;
         self.dynamic_stats = ModelInstanceStats::default();
         self.shadow_active = false;
+        self.static_visible.clear();
+        self.dynamic_visible.clear();
+        self.visible_static_draws = 0;
+        self.visible_dynamic_draws = 0;
+        self.scene_translation = Vec3::ZERO;
+        self.cascade_frustums = [None; CASCADE_COUNT];
+        self.shadow_caster_counts = [0; CASCADE_COUNT];
     }
 
     /// Move one uploaded static draw without touching meshes, textures or
@@ -1344,6 +1469,7 @@ impl ModelSceneRenderer {
         );
         if let Some(draw) = self.draws.get_mut(index) {
             draw.center = model.transform_point3(draw.local_center);
+            draw.world_bounds = draw.local_bounds.and_then(|bounds| bounds.transform(model));
         }
         Ok(())
     }
@@ -1366,6 +1492,8 @@ impl ModelSceneRenderer {
     pub(crate) fn clear_registered_models(&mut self) {
         self.registered.clear();
         self.dynamic_draws.clear();
+        self.dynamic_visible.clear();
+        self.visible_dynamic_draws = 0;
         self.dynamic_blend_order.clear();
         self.dynamic_instance_count = 0;
         self.dynamic_stats = ModelInstanceStats::default();
@@ -1452,6 +1580,7 @@ impl ModelSceneRenderer {
                     (min[1] + max[1]) * 0.5,
                     (min[2] + max[2]) * 0.5,
                 ),
+                local_bounds: MeshBounds::from_arrays(min, max),
             });
         }
         self.registered.insert(
@@ -1478,7 +1607,9 @@ impl ModelSceneRenderer {
         frame: Option<&ModelInstanceFrame>,
     ) -> ModelInstanceStats {
         self.dynamic_draws.clear();
+        self.dynamic_visible.clear();
         self.dynamic_instance_count = 0;
+        self.visible_dynamic_draws = 0;
         let mut stats = ModelInstanceStats {
             registered_models: self.registered.len() as u32,
             ..ModelInstanceStats::default()
@@ -1530,6 +1661,8 @@ impl ModelSceneRenderer {
                 let start = gpu_instances.len() as u32;
                 let mut center_sum = Vec3::ZERO;
                 let mut center_count = 0u32;
+                let mut group_bounds: Option<MeshBounds> = None;
+                let mut group_unbounded = false;
                 for instance in &instances {
                     if gpu_instances.len() >= MAX_MODEL_INSTANCES {
                         stats.skipped_instances += 1;
@@ -1545,6 +1678,15 @@ impl ModelSceneRenderer {
                         instance.emissive,
                     ));
                     stats.triangles = stats.triangles.saturating_add(u64::from(draw.triangles));
+                    match draw.local_bounds.and_then(|bounds| bounds.transform(model)) {
+                        Some(instance_bounds) => {
+                            group_bounds = Some(match group_bounds {
+                                Some(current) => current.union(instance_bounds),
+                                None => instance_bounds,
+                            });
+                        }
+                        None => group_unbounded = true,
+                    }
                 }
                 let end = gpu_instances.len() as u32;
                 if end == start {
@@ -1559,6 +1701,7 @@ impl ModelSceneRenderer {
                     instance_start: start,
                     instance_end: end,
                     center: center_sum / center_count.max(1) as f32,
+                    bounds: if group_unbounded { None } else { group_bounds },
                     blend: draw.material.alpha_mode == ModelAlphaMode::Blend,
                 });
             }
@@ -1588,6 +1731,8 @@ impl ModelSceneRenderer {
         );
         self.dynamic_instance_count = gpu_instances.len() as u32;
         self.dynamic_draws = draws;
+        self.dynamic_visible = vec![true; self.dynamic_draws.len()];
+        self.visible_dynamic_draws = self.dynamic_draws.len() as u32;
         self.dynamic_stats = stats;
         stats
     }
@@ -1681,6 +1826,7 @@ impl ModelSceneRenderer {
                 (min[1] + max[1]) * 0.5,
                 (min[2] + max[2]) * 0.5,
             );
+            let local_bounds = MeshBounds::from_arrays(min, max);
             draws.push(GpuModelDraw {
                 mesh: u32::try_from(draw.mesh)
                     .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
@@ -1688,6 +1834,8 @@ impl ModelSceneRenderer {
                 instance: index as u32,
                 local_center,
                 center: draw.model.transform_point3(local_center),
+                local_bounds,
+                world_bounds: local_bounds.and_then(|bounds| bounds.transform(draw.model)),
                 blend: material.alpha_mode == ModelAlphaMode::Blend,
             });
         }
@@ -1696,6 +1844,8 @@ impl ModelSceneRenderer {
         self.instance_count = instances.len() as u32;
         self.instance_data = instances;
         self.draws = draws;
+        self.static_visible = vec![true; self.draws.len()];
+        self.visible_static_draws = self.draws.len() as u32;
         self.draw_count = scene.draws.len() as u32;
         // Per-draw triangles: one mesh may be instanced by several nodes.
         self.triangle_count = scene
@@ -1737,6 +1887,15 @@ impl ModelSceneRenderer {
     ) {
         if self.draws.is_empty() && self.dynamic_draws.is_empty() {
             self.shadow_active = false;
+            self.blend_order.clear();
+            self.dynamic_blend_order.clear();
+            self.static_visible.clear();
+            self.dynamic_visible.clear();
+            self.visible_static_draws = 0;
+            self.visible_dynamic_draws = 0;
+            self.scene_translation = scene_translation;
+            self.cascade_frustums = [None; CASCADE_COUNT];
+            self.shadow_caster_counts = [0; CASCADE_COUNT];
             return;
         }
         let uniform = match csm {
@@ -1762,21 +1921,68 @@ impl ModelSceneRenderer {
             }
         }
         self.shadow_active = csm.is_some_and(|csm| csm.cascade_count > 0);
+        self.scene_translation = scene_translation;
+        self.cascade_frustums =
+            std::array::from_fn(|cascade| csm.and_then(|csm| csm.cascade_frustum(cascade)));
 
-        self.blend_order = sorted_blend_order(
-            self.draws
-                .iter()
-                .enumerate()
-                .filter_map(|(index, draw)| draw.blend.then_some((index, draw.center))),
+        let frustum = Frustum::from_view_proj(view_proj);
+        let static_visible: Vec<bool> = self
+            .draws
+            .iter()
+            .map(|draw| bounds_visible(draw.world_bounds, scene_translation, &frustum))
+            .collect();
+        let dynamic_visible: Vec<bool> = self
+            .dynamic_draws
+            .iter()
+            .map(|draw| bounds_visible(draw.bounds, Vec3::ZERO, &frustum))
+            .collect();
+        self.visible_static_draws =
+            static_visible.iter().filter(|visible| **visible).count() as u32;
+        self.visible_dynamic_draws =
+            dynamic_visible.iter().filter(|visible| **visible).count() as u32;
+        let blend_order = sorted_blend_order(
+            self.draws.iter().enumerate().filter_map(|(index, draw)| {
+                (draw.blend && static_visible.get(index).copied().unwrap_or(true))
+                    .then_some((index, draw.center))
+            }),
             eye,
         );
-        self.dynamic_blend_order = sorted_blend_order(
+        let dynamic_blend_order = sorted_blend_order(
             self.dynamic_draws
                 .iter()
                 .enumerate()
-                .filter_map(|(index, draw)| draw.blend.then_some((index, draw.center))),
+                .filter_map(|(index, draw)| {
+                    (draw.blend && dynamic_visible.get(index).copied().unwrap_or(true))
+                        .then_some((index, draw.center))
+                }),
             eye,
         );
+        let shadow_caster_counts: [u32; CASCADE_COUNT] = std::array::from_fn(|cascade| {
+            if !self.shadow_active {
+                return 0;
+            }
+            let Some(frustum) = self.cascade_frustums[cascade].as_ref() else {
+                return 0;
+            };
+            let static_casters = self
+                .draws
+                .iter()
+                .filter(|draw| {
+                    !draw.blend && bounds_visible(draw.world_bounds, scene_translation, frustum)
+                })
+                .count();
+            let dynamic_casters = self
+                .dynamic_draws
+                .iter()
+                .filter(|draw| !draw.blend && bounds_visible(draw.bounds, Vec3::ZERO, frustum))
+                .count();
+            (static_casters + dynamic_casters) as u32
+        });
+        self.static_visible = static_visible;
+        self.dynamic_visible = dynamic_visible;
+        self.blend_order = blend_order;
+        self.dynamic_blend_order = dynamic_blend_order;
+        self.shadow_caster_counts = shadow_caster_counts;
     }
 
     /// Draw every opaque/masked static and dynamic draw from `self` into an
@@ -1795,7 +2001,9 @@ impl ModelSceneRenderer {
         if !self.draws.is_empty() {
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for draw in &self.draws {
-                if !draw.blend {
+                if !draw.blend
+                    && self.visible_in_cascade(draw.world_bounds, self.scene_translation, cascade)
+                {
                     self.encode_static_draw(pass, draw);
                 }
             }
@@ -1803,7 +2011,7 @@ impl ModelSceneRenderer {
         if !self.dynamic_draws.is_empty() {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for draw in &self.dynamic_draws {
-                if !draw.blend {
+                if !draw.blend && self.visible_in_cascade(draw.bounds, Vec3::ZERO, cascade) {
                     self.encode_dynamic_draw(pass, draw);
                 }
             }
@@ -1850,16 +2058,16 @@ impl ModelSceneRenderer {
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
         if !self.draws.is_empty() {
             pass.set_vertex_buffer(1, self.instances.slice(..));
-            for draw in &self.draws {
-                if !draw.blend {
+            for (index, draw) in self.draws.iter().enumerate() {
+                if !draw.blend && self.static_visible.get(index).copied().unwrap_or(true) {
                     self.encode_static_draw(&mut pass, draw);
                 }
             }
         }
         if !self.dynamic_draws.is_empty() {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
-            for draw in &self.dynamic_draws {
-                if !draw.blend {
+            for (index, draw) in self.dynamic_draws.iter().enumerate() {
+                if !draw.blend && self.dynamic_visible.get(index).copied().unwrap_or(true) {
                     self.encode_dynamic_draw(&mut pass, draw);
                 }
             }
@@ -2701,5 +2909,45 @@ mod tests {
             eye,
         );
         assert_eq!(vec![1, 2, 3, 0], order);
+    }
+
+    #[test]
+    fn mesh_bounds_transform_translate_and_cull_conservatively() {
+        let local = MeshBounds::from_arrays([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]).unwrap();
+        let moved = local
+            .transform(Mat4::from_translation(Vec3::new(0.0, 0.0, -10.0)))
+            .unwrap();
+        assert_eq!(Vec3::new(-1.0, -1.0, -11.0), moved.min);
+        assert_eq!(Vec3::new(1.0, 1.0, -9.0), moved.max);
+
+        use glam::camera::rh::proj::directx;
+        let frustum = Frustum::from_view_proj(directx::perspective(1.0, 1.6, 0.1, 100.0));
+        assert!(moved.visible_in(Vec3::ZERO, &frustum));
+        let behind = local
+            .transform(Mat4::from_translation(Vec3::new(0.0, 0.0, 10.0)))
+            .unwrap();
+        assert!(!behind.visible_in(Vec3::ZERO, &frustum));
+        let far = local
+            .transform(Mat4::from_translation(Vec3::new(200.0, 0.0, -10.0)))
+            .unwrap();
+        assert!(!far.visible_in(Vec3::ZERO, &frustum));
+        // `scene_translation` carries authored-world bounds into render space.
+        assert!(far.visible_in(Vec3::new(-200.0, 0.0, 0.0), &frustum));
+        assert!(bounds_visible(None, Vec3::ZERO, &frustum));
+        assert!(!bounds_visible(Some(behind), Vec3::ZERO, &frustum));
+
+        // Rotation expands the AABB conservatively around all eight corners.
+        let rotated = local
+            .transform(Mat4::from_rotation_z(std::f32::consts::FRAC_PI_4))
+            .unwrap();
+        let extent = 2.0_f32.sqrt();
+        assert!((rotated.max.x - extent).abs() < 1e-5);
+        assert!((rotated.max.y - extent).abs() < 1e-5);
+
+        // Invalid bounds disable culling instead of hiding geometry.
+        assert!(MeshBounds::from_arrays([f32::NAN, 0.0, 0.0], [1.0, 1.0, 1.0]).is_none());
+        assert!(local
+            .transform(Mat4::from_translation(Vec3::new(f32::INFINITY, 0.0, 0.0)))
+            .is_none());
     }
 }
