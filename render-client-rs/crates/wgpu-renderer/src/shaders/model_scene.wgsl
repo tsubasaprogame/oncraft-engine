@@ -15,9 +15,17 @@ struct Frame {
     // sets `-eye` for a camera-relative `CameraFrame`; the scene stays
     // authored in world space.
     scene_translation: vec4<f32>,
+    // Shared CSM cascades in the same render space as `view_proj`.
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    // x texel in UV units, y receiver compare bias, z reserved, w active
+    // cascade count (`0` disables sampling).
+    shadow_params: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var shadow_map: texture_depth_2d_array;
+@group(0) @binding(2) var shadow_sampler: sampler_comparison;
 
 @group(1) @binding(0) var base_texture: texture_2d<f32>;
 @group(1) @binding(1) var base_sampler: sampler;
@@ -94,6 +102,68 @@ fn normalize_or_zero(value: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, 1.0, 0.0);
 }
 
+/// Cascade whose far split is the first one beyond `view_depth`.
+///
+/// Returns -1 when shadows are disabled. Unused uniform slots repeat `far`, so
+/// the fallback to the last active cascade is always valid.
+fn shadow_cascade(view_depth: f32) -> i32 {
+    let count = i32(frame.shadow_params.w);
+    if (count <= 0) {
+        return -1;
+    }
+    var cascade = count - 1;
+    for (var i = 0; i < 4; i = i + 1) {
+        if (i < count && view_depth < frame.cascade_splits[i]) {
+            cascade = i;
+            break;
+        }
+    }
+    return cascade;
+}
+
+/// 3x3 comparison PCF at one render-space position, matching `pbr.wgsl`.
+///
+/// Disabled frames report full visibility. A point outside the active cascade
+/// is treated as fully lit so the map edge never darkens the frame.
+fn shadow_visibility(world: vec3<f32>, n_dot_l: f32) -> f32 {
+    let count = i32(frame.shadow_params.w);
+    if (count <= 0) {
+        return 1.0;
+    }
+    let view_clip = frame.view_proj * vec4<f32>(world, 1.0);
+    let cascade = shadow_cascade(view_clip.w);
+    if (cascade < 0) {
+        return 1.0;
+    }
+    let light_clip = frame.light_view_proj[cascade] * vec4<f32>(world, 1.0);
+    if (light_clip.w <= 1e-6) {
+        return 1.0;
+    }
+    let ndc = light_clip.xyz / light_clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return 1.0;
+    }
+    let texel = frame.shadow_params.x;
+    let slope = clamp(1.0 - n_dot_l, 0.0, 1.0);
+    let bias = frame.shadow_params.y * (1.0 + 2.0 * slope);
+    let reference = ndc.z - bias;
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            sum = sum + textureSampleCompare(
+                shadow_map,
+                shadow_sampler,
+                uv + offset,
+                cascade,
+                reference,
+            );
+        }
+    }
+    return sum / 9.0;
+}
+
 /// Derivative-based tangent frame so normal maps do not require a per-vertex
 /// tangent attribute on the shared scene vertex layout. Derivatives are taken
 /// by the caller in uniform control flow and passed in.
@@ -148,6 +218,7 @@ fn fs_main(
     let duv2 = dpdy(input.uv);
 
     let double_sided = input.material_params.z > 0.5;
+    let foliage = input.material_params.w > 0.5;
     if (!double_sided && !front_facing) {
         discard;
     }
@@ -162,7 +233,7 @@ fn fs_main(
     }
 
     var normal = normalize_or_zero(input.normal);
-    if (!front_facing) {
+    if (!front_facing && !foliage) {
         normal = -normal;
     }
     if (input.texture_flags.y > 0.5) {
@@ -198,13 +269,15 @@ fn fs_main(
     let light_direction = normalize(frame.light_direction.xyz);
     let view_direction = normalize(frame.camera_position.xyz - input.world);
     let half_vector = normalize(light_direction + view_direction);
-    let ndotl = max(dot(normal, light_direction), 0.0);
+    let raw_ndotl = dot(normal, light_direction);
+    let ndotl = select(max(raw_ndotl, 0.0), abs(raw_ndotl), foliage);
     let ndoth = max(dot(normal, half_vector), 0.0);
     let specular_power = mix(256.0, 16.0, roughness);
     let specular = pow(ndoth, specular_power) * mix(0.04, 1.0, metallic);
 
     let diffuse = base.rgb * (1.0 - metallic);
-    let direct = frame.light_color.rgb * ndotl;
+    let visibility = shadow_visibility(input.world, ndotl);
+    let direct = frame.light_color.rgb * ndotl * visibility;
     let ambient = frame.ambient.rgb * base.rgb * occlusion;
     let color = ambient + direct * (diffuse + vec3<f32>(specular)) + emissive;
     // `params.w` marks blend materials. Opaque and masked fragments write a

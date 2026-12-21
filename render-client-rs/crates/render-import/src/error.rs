@@ -39,7 +39,7 @@ pub enum ImportError {
         context: String,
     },
 
-    #[error("resource limit exceeded: {limit} = {value} > {max}")]
+    #[error("resource limit exceeded: {limit} = {value} > {max} (see docs/GLTF-IMPORT.md#3-resource-limits)")]
     LimitExceeded {
         limit: &'static str,
         value: u64,

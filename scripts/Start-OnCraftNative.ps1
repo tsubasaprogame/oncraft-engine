@@ -34,6 +34,10 @@ param(
     [string]$WorldPosition = '',
     [string]$WorldYaw = '',
     [string]$WorldScale = '',
+    # Optional local `oncraft.race-track` v1 package (track.json + heightmap +
+    # sibling world.glb) for -Race. Its sibling world.glb is registered as the
+    # native `world` model when -WorldModel/-WorldManifest are omitted.
+    [string]$Track = '',
     [int]$Port = 4747,
     [ValidateSet('auto', 'dx12', 'vulkan', 'gl')]
     [string]$Backend = 'auto',
@@ -42,6 +46,9 @@ param(
     [switch]$NoAudio,
     [switch]$NoVsync,
     [switch]$DebugUi,
+    # Optional native sky pass override for window frames (`--sky`).
+    [ValidateSet('', 'atmosphere', 'space')]
+    [string]$Sky = '',
     [switch]$Prediction,
     # Ranges mirror NetRenderCli validation: prediction delay 0..120 ticks,
     # remote interpolation delay 0..1000 ticks.
@@ -283,6 +290,21 @@ if ($Race) {
             else {
                 throw "World model for manifest '$WorldManifest' not found: expected '$worldCooked' or '$worldRaw'"
             }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Track)) {
+        if (-not [System.IO.Path]::IsPathRooted($Track)) {
+            $Track = Join-Path $root $Track
+        }
+        if (-not (Test-Path -LiteralPath $Track -PathType Leaf)) {
+            throw "Track package not found: $Track"
+        }
+        $trackDir = Split-Path -Parent $Track
+        $trackWorld = Join-Path $trackDir 'world.glb'
+        if ([string]::IsNullOrWhiteSpace($WorldModel) -and
+            [string]::IsNullOrWhiteSpace($WorldManifest) -and
+            (Test-Path -LiteralPath $trackWorld -PathType Leaf)) {
+            $WorldModel = $trackWorld
         }
     }
     if (-not [string]::IsNullOrWhiteSpace($WorldModel)) { $raceModelSpecs += "world=$WorldModel" }
@@ -628,6 +650,9 @@ function New-ClientArguments {
         $clientArgs += '--debug-ui'
     }
     if (-not $Headless) {
+        if (-not [string]::IsNullOrWhiteSpace($Sky)) {
+            $clientArgs += @('--sky', $Sky)
+        }
         if (-not [string]::IsNullOrWhiteSpace($Adapter)) {
             $clientArgs += @('--adapter', $Adapter)
         }
@@ -777,6 +802,7 @@ try {
             if (-not [string]::IsNullOrWhiteSpace($WorldPosition)) { $env:ORG_GRADLE_PROJECT_raceWorldPosition = $WorldPosition } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldPosition -ErrorAction SilentlyContinue }
             if (-not [string]::IsNullOrWhiteSpace($WorldYaw)) { $env:ORG_GRADLE_PROJECT_raceWorldYaw = $WorldYaw } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldYaw -ErrorAction SilentlyContinue }
             if (-not [string]::IsNullOrWhiteSpace($WorldScale)) { $env:ORG_GRADLE_PROJECT_raceWorldScale = $WorldScale } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldScale -ErrorAction SilentlyContinue }
+            if (-not [string]::IsNullOrWhiteSpace($Track)) { $env:ORG_GRADLE_PROJECT_raceTrack = $Track } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceTrack -ErrorAction SilentlyContinue }
         }
         if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template -and -not $Fps -and -not $Rpg) {
             $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"

@@ -181,6 +181,35 @@ pub fn transmission_glb() -> Vec<u8> {
     glb(json, &minimal_bin())
 }
 
+/// Minimal triangle with an `ONCRAFT_materials_foliage` material.
+pub fn foliage_glb() -> Vec<u8> {
+    let json = r#"{
+      "asset":{"version":"2.0","generator":"fixture"},
+      "extensionsUsed":["ONCRAFT_materials_foliage"],
+      "buffers":[{"byteLength":42}],
+      "bufferViews":[
+        {"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},
+        {"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}
+      ],
+      "accessors":[
+        {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+        {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}
+      ],
+      "materials":[{
+        "name":"grass",
+        "pbrMetallicRoughness":{"baseColorFactor":[0.2,0.8,0.1,1.0],"metallicFactor":0.0,"roughnessFactor":0.4},
+        "alphaMode":"MASK",
+        "doubleSided":false,
+        "extensions":{"ONCRAFT_materials_foliage":{}}
+      }],
+      "meshes":[{"name":"billboard","primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0,"mode":4}]}],
+      "nodes":[{"name":"node","mesh":0}],
+      "scenes":[{"nodes":[0]}],
+      "scene":0
+    }"#;
+    glb(json, &minimal_bin())
+}
+
 pub fn png_2x2() -> Vec<u8> {
     let pixels = vec![
         255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,

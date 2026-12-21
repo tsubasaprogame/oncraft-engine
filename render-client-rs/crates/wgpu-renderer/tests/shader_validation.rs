@@ -169,6 +169,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::DepthFragment,
     ),
     (
+        // Depth-only alpha-tested caster for imported model-scene draws.
+        "shadow_model_scene",
+        include_str!("../src/shaders/shadow_model_scene.wgsl"),
+        Kind::DepthFragment,
+    ),
+    (
         "tonemap",
         include_str!("../src/shaders/tonemap.wgsl"),
         Kind::Fullscreen,
@@ -431,6 +437,77 @@ fn skinned_shadow_and_velocity_sample_base_texture_before_discard() {
     assert!(
         shadow.contains("material.material_params.z > 0.5"),
         "shadow caster must read double_sided from packed material lanes"
+    );
+}
+
+#[test]
+fn foliage_materials_shade_both_faces_without_flipping() {
+    for (name, source) in [
+        (
+            "model_scene",
+            include_str!("../src/shaders/model_scene.wgsl"),
+        ),
+        ("skinning", include_str!("../src/shaders/skinning.wgsl")),
+    ] {
+        assert!(
+            source.contains("material_params.w > 0.5"),
+            "{name}.wgsl must read the foliage flag from packed material lanes"
+        );
+        assert!(
+            source.contains("if (!front_facing && !foliage)"),
+            "{name}.wgsl must keep the same normal on foliage back faces"
+        );
+        assert!(
+            source.contains("abs(raw_ndotl)") || source.contains("abs(raw_ndot_l)"),
+            "{name}.wgsl must use wrapped diffuse for foliage"
+        );
+    }
+    let shadow = include_str!("../src/shaders/shadow_skinning.wgsl");
+    assert!(
+        shadow.contains("material.material_params.z > 0.5 || material.material_params.w > 0.5"),
+        "shadow caster must render foliage back faces too"
+    );
+}
+
+#[test]
+fn model_scene_samples_the_shared_csm_and_casts_both_sided_silhouettes() {
+    let source = include_str!("../src/shaders/model_scene.wgsl");
+    for token in [
+        "shadow_map: texture_depth_2d_array",
+        "shadow_sampler: sampler_comparison",
+        "fn shadow_visibility",
+        "textureSampleCompare(",
+        "let visibility = shadow_visibility(input.world, ndotl);",
+        "let direct = frame.light_color.rgb * ndotl * visibility;",
+    ] {
+        assert!(
+            source.contains(token),
+            "model_scene.wgsl must contain `{token}`"
+        );
+    }
+    let shadow = include_str!("../src/shaders/shadow_model_scene.wgsl");
+    for token in [
+        "scene_translation.xyz",
+        "shadow.view_proj * translated",
+        "textureSample(base_texture, base_sampler, input.uv)",
+        "let double_sided = input.material_params.z > 0.5 || input.material_params.w > 0.5;",
+        "if (!double_sided && !front_facing)",
+        "let alpha_cutoff = input.params.z;",
+        "if (alpha_cutoff > 0.0 && base.a < alpha_cutoff)",
+    ] {
+        assert!(
+            shadow.contains(token),
+            "shadow_model_scene.wgsl must contain `{token}`"
+        );
+    }
+    let body = &shadow[shadow.find("fn fs_main(").expect("fs_main present")..];
+    let sample_at = body
+        .find("textureSample(base_texture, base_sampler, input.uv)")
+        .expect("base sample present");
+    let discard_at = body.find("discard;").expect("alpha discard present");
+    assert!(
+        sample_at < discard_at,
+        "shadow_model_scene.wgsl must sample the base texture before discarding"
     );
 }
 

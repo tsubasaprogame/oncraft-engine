@@ -29,11 +29,14 @@ const KTX2_IDENTIFIER: [u8; 12] = [
     0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
 ];
 
+const FOLIAGE_MATERIAL_EXTENSION: &str = "ONCRAFT_materials_foliage";
+
 const SUPPORTED_EXTENSIONS: &[&str] = &[
     "KHR_lights_punctual",
     "KHR_materials_emissive_strength",
     "KHR_materials_transmission",
     "KHR_texture_basisu",
+    FOLIAGE_MATERIAL_EXTENSION,
 ];
 
 /// Options for one import.
@@ -811,6 +814,13 @@ fn import_sampler(texture: &gltf::Texture) -> ImportedSampler {
     }
 }
 
+fn material_context(material: &gltf::Material<'_>, position: usize) -> String {
+    match material.name() {
+        Some(name) => format!("material {position} ({name:?})"),
+        None => format!("material {position}"),
+    }
+}
+
 fn import_materials(
     document: &gltf::Document,
     texture_count: usize,
@@ -818,39 +828,28 @@ fn import_materials(
     let mut materials = Vec::new();
     for (position, material) in document.materials().enumerate() {
         let pbr = material.pbr_metallic_roughness();
+        let context = material_context(&material, position);
         ensure_finite_4(
             "material base color factor",
-            &format!("material {position}"),
+            &context,
             pbr.base_color_factor(),
         )?;
-        ensure_finite(
-            "material metallic factor",
-            &format!("material {position}"),
-            pbr.metallic_factor(),
-        )?;
+        ensure_finite("material metallic factor", &context, pbr.metallic_factor())?;
         ensure_finite(
             "material roughness factor",
-            &format!("material {position}"),
+            &context,
             pbr.roughness_factor(),
         )?;
         ensure_finite_3(
             "material emissive factor",
-            &format!("material {position}"),
+            &context,
             material.emissive_factor(),
         )?;
         if let Some(strength) = material.emissive_strength() {
-            ensure_finite(
-                "material emissive strength",
-                &format!("material {position}"),
-                strength,
-            )?;
+            ensure_finite("material emissive strength", &context, strength)?;
         }
         if let Some(cutoff) = material.alpha_cutoff() {
-            ensure_finite(
-                "material alpha cutoff",
-                &format!("material {position}"),
-                cutoff,
-            )?;
+            ensure_finite("material alpha cutoff", &context, cutoff)?;
         }
         let mut alpha_mode = match material.alpha_mode() {
             gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
@@ -864,11 +863,7 @@ fn import_materials(
         // `1 - transmissionFactor`. The transmission texture is not sampled.
         if let Some(transmission) = material.transmission() {
             let factor = transmission.transmission_factor();
-            ensure_finite(
-                "material transmission factor",
-                &format!("material {position}"),
-                factor,
-            )?;
+            ensure_finite("material transmission factor", &context, factor)?;
             let factor = factor.clamp(0.0, 1.0);
             if factor > 0.0 && alpha_mode == AlphaMode::Opaque {
                 alpha_mode = AlphaMode::Blend;
@@ -886,11 +881,7 @@ fn import_materials(
         let normal_info = material.normal_texture();
         let normal_scale = normal_info.as_ref().map(|info| info.scale());
         if let Some(scale) = normal_scale {
-            ensure_finite(
-                "material normal scale",
-                &format!("material {position}"),
-                scale,
-            )?;
+            ensure_finite("material normal scale", &context, scale)?;
         }
         let normal_texture = normal_info
             .map(|info| texture_ref(info.texture().index(), info.tex_coord(), texture_count))
@@ -898,11 +889,7 @@ fn import_materials(
         let occlusion_info = material.occlusion_texture();
         let occlusion_strength = occlusion_info.as_ref().map(|info| info.strength());
         if let Some(strength) = occlusion_strength {
-            ensure_finite(
-                "material occlusion strength",
-                &format!("material {position}"),
-                strength,
-            )?;
+            ensure_finite("material occlusion strength", &context, strength)?;
         }
         let occlusion_texture = occlusion_info
             .map(|info| texture_ref(info.texture().index(), info.tex_coord(), texture_count))
@@ -911,6 +898,12 @@ fn import_materials(
             .emissive_texture()
             .map(|info| texture_ref(info.texture().index(), info.tex_coord(), texture_count))
             .transpose()?;
+        // Vendor extension: presence opts a material into two-sided foliage
+        // shading (same normal on both faces + wrapped diffuse). It implies
+        // double-sided geometry so the source does not need both switches.
+        let foliage = material
+            .extension_value(FOLIAGE_MATERIAL_EXTENSION)
+            .is_some();
         materials.push(ImportedMaterial {
             index: to_u32(material.index().unwrap_or(position), "material index")?,
             name: material.name().map(str::to_owned),
@@ -921,7 +914,8 @@ fn import_materials(
             emissive_strength: material.emissive_strength(),
             alpha_mode,
             alpha_cutoff: material.alpha_cutoff(),
-            double_sided: material.double_sided(),
+            double_sided: material.double_sided() || foliage,
+            foliage,
             base_color_texture,
             metallic_roughness_texture,
             normal_texture,
@@ -972,6 +966,7 @@ fn import_meshes(
         for primitive in mesh.primitives() {
             primitives.push(import_primitive(
                 mesh_index,
+                mesh.name(),
                 &primitive,
                 buffers,
                 materials.len(),
@@ -992,6 +987,7 @@ fn import_meshes(
 
 fn import_primitive(
     mesh_index: usize,
+    mesh_name: Option<&str>,
     primitive: &gltf::Primitive<'_>,
     buffers: &[gltf::buffer::Data],
     material_count: usize,
@@ -999,7 +995,10 @@ fn import_primitive(
     totals: &mut Totals,
 ) -> Result<ImportedPrimitive, ImportError> {
     let primitive_index = primitive.index();
-    let context = format!("mesh {mesh_index} primitive {primitive_index}");
+    let context = match mesh_name {
+        Some(name) => format!("mesh {mesh_index} ({name:?}) primitive {primitive_index}"),
+        None => format!("mesh {mesh_index} primitive {primitive_index}"),
+    };
     validate_attribute_sets(mesh_index, primitive)?;
     let get_buffer = |buffer: Buffer<'_>| buffers.get(buffer.index()).map(|data| data.0.as_slice());
     let reader = primitive.reader(get_buffer);
@@ -1854,11 +1853,23 @@ fn ensure_finite(field: &'static str, context: &str, value: f32) -> Result<(), I
 }
 
 fn ensure_finite_3(field: &'static str, context: &str, value: [f32; 3]) -> Result<(), ImportError> {
-    ensure_finite_floats(field, context, &value)
+    if let Some(component) = value.iter().position(|value| !value.is_finite()) {
+        return Err(ImportError::non_finite(
+            field,
+            format!("{context} component {component}"),
+        ));
+    }
+    Ok(())
 }
 
 fn ensure_finite_4(field: &'static str, context: &str, value: [f32; 4]) -> Result<(), ImportError> {
-    ensure_finite_floats(field, context, &value)
+    if let Some(component) = value.iter().position(|value| !value.is_finite()) {
+        return Err(ImportError::non_finite(
+            field,
+            format!("{context} component {component}"),
+        ));
+    }
+    Ok(())
 }
 
 fn ensure_finite_floats(
@@ -1866,11 +1877,13 @@ fn ensure_finite_floats(
     context: &str,
     values: &[f32],
 ) -> Result<(), ImportError> {
-    if values.iter().all(|value| value.is_finite()) {
-        Ok(())
-    } else {
-        Err(ImportError::non_finite(field, context))
+    if let Some(index) = values.iter().position(|value| !value.is_finite()) {
+        return Err(ImportError::non_finite(
+            field,
+            format!("{context} index {index}"),
+        ));
     }
+    Ok(())
 }
 
 fn ensure_finite_slice<const N: usize>(
@@ -1878,15 +1891,15 @@ fn ensure_finite_slice<const N: usize>(
     context: &str,
     values: &[[f32; N]],
 ) -> Result<(), ImportError> {
-    if values
-        .iter()
-        .flat_map(|value| value.iter())
-        .all(|component| component.is_finite())
-    {
-        Ok(())
-    } else {
-        Err(ImportError::non_finite(field, context))
+    for (index, value) in values.iter().enumerate() {
+        if let Some(component) = value.iter().position(|value| !value.is_finite()) {
+            return Err(ImportError::non_finite(
+                field,
+                format!("{context} vertex {index} component {component}"),
+            ));
+        }
     }
+    Ok(())
 }
 
 fn sort_scene(scene: &mut ImportedScene) {

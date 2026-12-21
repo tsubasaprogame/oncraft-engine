@@ -5,14 +5,42 @@
 //! scene uploads once and is encoded into the PBR colour/depth pass.
 
 use glam::{Mat4, Vec3};
-use oncraft_client_core::{CameraView, PreparedFrame, ViewDescription};
+use oncraft_client_core::{
+    CameraFrame, CameraView, PreparedFrame, ViewDescription, CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
+};
 use oncraft_wgpu_renderer::{
-    ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelMaterial, ModelMesh,
-    ModelScene, ModelSceneError, ModelTexture, ModelWrap, RendererOptions, Vertex, WgpuRenderer,
+    ModelAlphaMode, ModelDraw, ModelFilter, ModelInstanceDraw, ModelInstanceFrame, ModelMaterial,
+    ModelMesh, ModelScene, ModelSceneError, ModelTexture, ModelWrap, RendererOptions, Vertex,
+    WgpuRenderer,
 };
 
 fn view(width: u32, height: u32) -> ViewDescription {
     ViewDescription::new(CameraView::default(), width, height)
+}
+
+fn custom_view(width: u32, height: u32) -> ViewDescription {
+    let frame = CameraFrame::from_look_at(
+        Vec3::new(2.0, 3.0, 5.0),
+        Vec3::new(0.0, 0.5, 0.0),
+        CAMERA_FOV_Y,
+        CAMERA_NEAR,
+        CAMERA_FAR,
+        width as f32,
+        height as f32,
+    )
+    .expect("valid camera frame");
+    let mut view = ViewDescription::new(
+        CameraView {
+            view_width: width as f32,
+            view_height: height as f32,
+            ..CameraView::default()
+        },
+        width,
+        height,
+    )
+    .with_camera_frame(frame);
+    view.elapsed_seconds = 2.0;
+    view
 }
 
 fn triangle_mesh() -> ModelMesh {
@@ -191,6 +219,114 @@ fn noop_model_scene_updates_one_draw_in_place() {
 }
 
 #[test]
+fn noop_dynamic_model_far_instance_is_frustum_culled() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let scene = scene_with_texture();
+    renderer
+        .register_model_asset("world", &scene)
+        .expect("world uploads on NOOP");
+
+    let far = ModelInstanceFrame::with_instances(vec![ModelInstanceDraw::new(
+        "world",
+        "world",
+        Mat4::from_translation(Vec3::new(1_000_000.0, 0.0, 0.0)),
+    )]);
+    renderer.set_model_instances(Some(&far));
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("far dynamic model is culled");
+    assert_eq!(2, renderer.model_scene_draw_count());
+    assert_eq!(0, renderer.model_scene_visible_draw_count());
+    for cascade in 0..4 {
+        assert_eq!(0, renderer.model_scene_shadow_caster_count(cascade));
+    }
+
+    // Dynamic instances arrive in camera-relative render space: the world
+    // target (0, 0.5, 0) minus the custom eye (2, 3, 5).
+    let near = ModelInstanceFrame::with_instances(vec![ModelInstanceDraw::new(
+        "world",
+        "world",
+        Mat4::from_translation(Vec3::new(-2.0, -2.5, -5.0)),
+    )]);
+    renderer.set_model_instances(Some(&near));
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("near dynamic model is visible");
+    assert_eq!(2, renderer.model_scene_visible_draw_count());
+    for cascade in 0..4 {
+        assert_eq!(2, renderer.model_scene_shadow_caster_count(cascade));
+    }
+}
+
+#[test]
+fn noop_dynamic_instances_stay_visible_beside_a_static_scene() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let scene = scene_with_texture();
+    renderer
+        .register_model_asset("world", &scene)
+        .expect("world uploads on NOOP");
+    renderer
+        .set_model_scene(Some(&scene))
+        .expect("static scene uploads");
+    let near = ModelInstanceFrame::with_instances(vec![ModelInstanceDraw::new(
+        "world",
+        "world",
+        Mat4::from_translation(Vec3::new(-2.0, -2.5, -5.0)),
+    )]);
+    renderer.set_model_instances(Some(&near));
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("static + dynamic frame");
+    // Both static draws and both dynamic draws stay visible: the instance
+    // matrix is already camera-relative and must not be shifted a second time.
+    assert_eq!(4, renderer.model_scene_visible_draw_count());
+    for cascade in 0..4 {
+        assert_eq!(4, renderer.model_scene_shadow_caster_count(cascade));
+    }
+}
+
+#[test]
+fn noop_model_scene_casts_into_the_shared_csm() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let prepared = PreparedFrame::default();
+    renderer
+        .set_model_scene(Some(&scene_with_texture()))
+        .expect("scene upload");
+
+    // A custom frame with opaque imported draws shares one CSM even without
+    // terrain or PBR content: the model scene both receives and casts.
+    renderer
+        .render_with_presentation(&prepared, &custom_view(320, 200), None)
+        .expect("custom-frame model scene with CSM");
+    assert!(renderer.shared_shadow_active());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+    assert_eq!(4, renderer.shared_shadow_cascade_count());
+    assert_eq!(2, renderer.model_scene_draw_count());
+
+    // The default (non-custom) path keeps its own CSM and clears the shared
+    // flag without releasing the map.
+    renderer
+        .render_with_presentation(&prepared, &view(320, 200), None)
+        .expect("default-view model scene with CSM");
+    assert!(!renderer.shared_shadow_active());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    // Blend-only materials cast nothing, so the custom frame does not opt in.
+    let mut blend_scene = scene_with_texture();
+    blend_scene.materials[0].alpha_mode = ModelAlphaMode::Blend;
+    renderer
+        .set_model_scene(Some(&blend_scene))
+        .expect("blend scene upload");
+    renderer
+        .render_with_presentation(&prepared, &custom_view(320, 200), None)
+        .expect("blend-only custom-frame model scene");
+    assert!(!renderer.shared_shadow_active());
+}
+
+#[test]
 fn noop_model_scene_rejects_a_bad_index_before_creating_gpu_objects() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 64, 64)
         .expect("noop renderer");
@@ -202,4 +338,30 @@ fn noop_model_scene_rejects_a_bad_index_before_creating_gpu_objects() {
         Err(ModelSceneError::IndexOutOfRange { .. })
     ));
     assert_eq!(0, renderer.model_scene_draw_count());
+}
+
+#[test]
+fn noop_model_scene_frustum_culls_far_chunks_and_shadow_casters() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let mut scene = scene_with_texture();
+    // A chunk far outside both the camera frustum and every CSM cascade.
+    scene.draws.push(ModelDraw {
+        mesh: 0,
+        material: 0,
+        model: Mat4::from_translation(Vec3::new(1_000_000.0, 0.0, 0.0)),
+    });
+    renderer
+        .set_model_scene(Some(&scene))
+        .expect("scene upload");
+    assert_eq!(3, renderer.model_scene_draw_count());
+    assert_eq!(3, renderer.model_scene_visible_draw_count());
+
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("custom-frame model scene with culling");
+    assert_eq!(2, renderer.model_scene_visible_draw_count());
+    for cascade in 0..4 {
+        assert_eq!(2, renderer.model_scene_shadow_caster_count(cascade));
+    }
 }

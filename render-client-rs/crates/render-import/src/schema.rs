@@ -136,6 +136,11 @@ pub struct ImportedMaterial {
     pub alpha_mode: AlphaMode,
     pub alpha_cutoff: Option<f32>,
     pub double_sided: bool,
+    /// `ONCRAFT_materials_foliage`: render both faces with the same geometric
+    /// normal and two-sided (wrapped) diffuse lighting. Omitted when false so
+    /// existing cooked JSON stays byte-compatible.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub foliage: bool,
     pub base_color_texture: Option<TextureRef>,
     pub metallic_roughness_texture: Option<TextureRef>,
     pub normal_texture: Option<TextureRef>,
@@ -400,4 +405,8 @@ impl ImportedScene {
             stats: ImportStats::default(),
         }
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }

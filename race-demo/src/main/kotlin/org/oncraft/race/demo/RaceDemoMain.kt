@@ -44,14 +44,18 @@ fun main(args: Array<String>) {
     val port = configuredPort()
     val presetPath = configuredPresetPath()
     val botCount = configuredBotCount()
+    val track = modelConfig.track?.track ?: RaceDemoTrack.create()
+    val botWaypoints = modelConfig.track?.waypoints.orEmpty()
     val simulation = if (presetPath == null) {
         // An `oncraft.race-car` spec supplies the vehicle physics when no
         // telemetry preset overrides it; without both, defaults are unchanged.
         val vehicleConfig = modelConfig.car?.toJoltVehicleConfig() ?: JoltVehicleConfig()
         RaceDemoSimulation(
+            track = track,
             vehicleConfig = vehicleConfig,
             botCount = botCount,
             modelConfig = modelConfig,
+            botWaypoints = botWaypoints,
         )
     } else {
         try {
@@ -63,9 +67,11 @@ fun main(args: Array<String>) {
                     "${preset.engine.maxPower.unit} gears=${preset.drivetrain.gearRatios.size}",
             )
             RaceDemoSimulation(
+                track = track,
                 vehicleConfig = vehicle,
                 botCount = botCount,
                 modelConfig = modelConfig,
+                botWaypoints = botWaypoints,
             )
         } catch (error: Exception) {
             System.err.println("race-demo: cannot load preset '$presetPath': ${error.message}")
@@ -120,6 +126,14 @@ fun main(args: Array<String>) {
                 "race-demo: car=${car.id} livery=${modelConfig.liveryId ?: car.defaultLivery} " +
                     "health=${"%.2f".format(java.util.Locale.ROOT, modelConfig.healthRatio)} " +
                     "stage=${stage.id}",
+            )
+        }
+        modelConfig.track?.let { loaded ->
+            println(
+                "race-demo: trackPackage=${loaded.sourcePath ?: "<memory>"} " +
+                    "checkpoints=${loaded.track.orderedCheckpoints.size} " +
+                    "waypoints=${loaded.waypoints.size} " +
+                    "terrainSamples=${loaded.track.terrain?.sampleCount ?: 0}",
             )
         }
         modelConfig.world.takeUnless { it.isEmpty }?.let { world ->

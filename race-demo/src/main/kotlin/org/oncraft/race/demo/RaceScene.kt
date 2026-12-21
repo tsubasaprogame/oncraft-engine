@@ -1,5 +1,7 @@
 package org.oncraft.race.demo
 
+import kotlin.math.cos
+import kotlin.math.sin
 import org.oncraft.animation.AnimationClip
 import org.oncraft.animation.AnimationPlayer
 import org.oncraft.animation.Bone
@@ -132,13 +134,55 @@ class RaceScene(
                 pose,
                 opponents,
                 hidePlayerBox = truckModelInstances.isNotEmpty(),
-                includePlaceholders = !worldConfigured,
+                includePlaceholders = !worldConfigured && track.terrain == null,
             ),
-            camera = CHASE_CAMERA,
+            camera = chaseCamera(pose),
             skinnedEntities = buildSkinnedEntities(race.tick),
             modelInstances = modelInstances,
             raceHud = raceHud,
         )
+    }
+
+    /**
+     * Chase camera with deterministic terrain clearance: flat tracks keep [CHASE_CAMERA]
+     * byte-compatible, while height-field tracks raise [RenderCamera.height] just enough
+     * that the sightline from the eye behind the car to the chassis stays above the
+     * interpolated terrain (hills behind the car would otherwise swallow the camera).
+     */
+    private fun chaseCamera(pose: RaceCarPose): RenderCamera {
+        val terrain = track.terrain ?: return CHASE_CAMERA
+        val baseHeight = CHASE_CAMERA.height ?: return CHASE_CAMERA
+        val distance = CHASE_CAMERA.distance ?: return CHASE_CAMERA
+        val yaw = pose.rotation.yaw
+        // Native chase yaw is entity yaw + PI, so the eye sits behind the car's forward axis.
+        val directionX = -sin(yaw).toFloat()
+        val directionZ = -cos(yaw).toFloat()
+        val car = pose.position
+        var required = baseHeight
+        for (step in 1..CAMERA_CLEARANCE_SAMPLES) {
+            val fraction = step.toFloat() / CAMERA_CLEARANCE_SAMPLES.toFloat()
+            val ground = terrain.worldHeightAt(
+                car.x + directionX * distance.toFloat() * fraction,
+                car.z + directionZ * distance.toFloat() * fraction,
+            ) ?: continue
+            // Sightline height at this fraction is car.y + fraction * height. The eye
+            // itself needs wider clearance; intermediate points only need to stay above
+            // the surface so hills between the car and the eye do not occlude the car.
+            val margin = if (step == CAMERA_CLEARANCE_SAMPLES) {
+                CAMERA_TERRAIN_CLEARANCE
+            } else {
+                CAMERA_SIGHTLINE_MARGIN
+            }
+            val needed = (ground.toDouble() + margin - car.y.toDouble()) /
+                fraction.toDouble()
+            if (needed > required) {
+                required = needed
+            }
+        }
+        if (required <= baseHeight) {
+            return CHASE_CAMERA
+        }
+        return CHASE_CAMERA.copy(height = required.coerceAtMost(CAMERA_MAX_TERRAIN_HEIGHT))
     }
 
     private fun buildEntities(
@@ -233,24 +277,37 @@ class RaceScene(
         )
     }
 
-    private fun checkpoints(nextIndex: Int): List<RenderEntity> =
-        track.orderedCheckpoints.mapIndexed { index, checkpoint ->
+    private fun checkpoints(nextIndex: Int): List<RenderEntity> {
+        val terrainTrack = track.terrain != null
+        return track.orderedCheckpoints.mapIndexed { index, checkpoint ->
             val isNext = index == nextIndex
             val color = when {
                 isNext -> RenderColor(r = 0.15f, g = 0.95f, b = 0.55f)
                 index < nextIndex -> RenderColor(r = 0.18f, g = 0.55f, b = 0.75f)
                 else -> RenderColor(r = 0.22f, g = 0.38f, b = 0.52f)
             }
+            val position = if (terrainTrack) {
+                checkpoint.position
+            } else {
+                Vec3(checkpoint.position.x, 0.05f, checkpoint.position.z)
+            }
+            val scale = if (terrainTrack) {
+                // A slim vertical beacon marks the trigger volume without walling off the road.
+                Vec3(0.8f, 6f, 0.8f)
+            } else {
+                Vec3(8f, 0.1f, 8f)
+            }
             box(
                 id = "checkpoint-${checkpoint.id}",
-                position = Vec3(checkpoint.position.x, 0.05f, checkpoint.position.z),
-                scale = Vec3(8f, 0.1f, 8f),
+                position = position,
+                scale = scale,
                 color = color,
                 roughness = if (isNext) 0.35f else 0.8f,
                 emissive = if (isNext) RenderColor(r = 0.10f, g = 0.85f, b = 0.40f) else null,
                 layer = "checkpoint",
             )
         }
+    }
 
     private fun car(pose: RaceCarPose, hidden: Boolean = false): RenderEntity = box(
         id = CAR_ID,
@@ -327,14 +384,17 @@ class RaceScene(
             palette.addAll(multiply(transformToColumnMajor(world[index]), barInverseBind[index]).toList())
         }
         val start = track.startPose.position
+        val barX = start.x + 3f
+        val barZ = start.z + 2.5f
+        val barY = (track.terrain?.worldHeightAt(barX, barZ) ?: 0f) + 0.02f
         return listOf(
             RenderSkinnedEntity(
                 id = SKINNED_ID,
                 mesh = RenderSkinnedMeshKind.BAR,
                 position = RenderVector3(
-                    x = (start.x + 3f).toDouble(),
-                    y = 0.02,
-                    z = (start.z + 2.5f).toDouble(),
+                    x = barX.toDouble(),
+                    y = barY.toDouble(),
+                    z = barZ.toDouble(),
                 ),
                 rotation = RenderVector3(x = 0.0, y = 0.35, z = 0.0),
                 scale = RenderVector3(x = 0.7, y = 1.8, z = 0.7),
@@ -420,6 +480,10 @@ class RaceScene(
         const val CAR_ID: String = "car"
         const val SKINNED_ID: String = "skinned-bar"
         const val PHYSICS_HZ: Float = 60f
+        const val CAMERA_CLEARANCE_SAMPLES: Int = 10
+        const val CAMERA_TERRAIN_CLEARANCE: Double = 1.5
+        const val CAMERA_SIGHTLINE_MARGIN: Double = 0.35
+        const val CAMERA_MAX_TERRAIN_HEIGHT: Double = 80.0
 
         fun skinnedEnabledFromProperty(): Boolean =
             System.getProperty("oncraft.race.skinned")?.trim()?.equals("true", ignoreCase = true) == true

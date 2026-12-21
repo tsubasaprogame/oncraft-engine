@@ -35,7 +35,7 @@ contains no `unsafe` blocks.
 | `TEXCOORD_0..3` | Preserved; sets must be contiguous from 0 |
 | `COLOR_0..1` | Preserved as RGBA f32 |
 | `JOINTS_0` / `WEIGHTS_0` | Preserved as `[u16; 4]` / `[f32; 4]` |
-| Materials | Base color, metallic/roughness, emissive, alpha mode/cutoff, double-sided, `normalTexture.scale` → `normal_scale`, `occlusionTexture.strength` → `occlusion_strength`, `KHR_materials_transmission` → alpha blend approximation |
+| Materials | Base color, metallic/roughness, emissive, alpha mode/cutoff, double-sided, `normalTexture.scale` → `normal_scale`, `occlusionTexture.strength` → `occlusion_strength`, `KHR_materials_transmission` → alpha blend approximation, `ONCRAFT_materials_foliage` → `foliage` |
 | PBR texture slots | Base color, metallic/roughness, normal, occlusion, emissive |
 | Samplers | Mag/min filter and wrap modes |
 | Skins | Joint node indices, skeleton root, inverse bind matrices |
@@ -108,7 +108,10 @@ unreferenced.
 | Cameras / lights | 4096 / 4096 |
 
 Failures are typed `ImportError` values with the limit name, actual value and
-maximum value.
+maximum value. Non-finite attribute, animation, node, camera/light or material
+values are rejected with `ImportError::NonFinite`; the message names the mesh
+(index and name when present), primitive, field and first offending
+vertex/component or element index (or material index/name).
 
 ## 4. CLI
 
@@ -199,7 +202,10 @@ nodes, meshes, materials, textures, skins, animations, cameras, lights, stats
   (glTF `occlusionTexture.strength`) fields. Both are snake_case and are emitted
   only when they differ from the glTF default `1.0`; on load they default to
   `1.0`, so older cooked JSON stays compatible. Values must be finite —
-  non-finite scales/strengths fail the import.
+  non-finite scales/strengths fail the import. `foliage: true` is emitted only
+  for materials carrying `ONCRAFT_materials_foliage`; on load it defaults to
+  `false` and is omitted when false, so existing cooked JSON stays
+  byte-compatible.
 - `textures`: source image index, MIME, `format` (`rgba8` or `ktx2`), width,
   height, byte length, SHA-256, relative blob path, optional `encoding`
   metadata (encoder/version/basis format/output format/VkFormat/mips/colour
@@ -273,12 +279,20 @@ Supported extension names:
 - `KHR_materials_emissive_strength`
 - `KHR_materials_transmission`
 - `KHR_texture_basisu`
+- `ONCRAFT_materials_foliage` (vendor extension)
 
 `KHR_materials_transmission` is approximated with source-over alpha: a
 material that is already `BLEND` keeps its authored alpha, while an `OPAQUE`
 material with `transmissionFactor > 0` becomes `BLEND` with
 `alpha = 1 - transmissionFactor`. The transmission texture and refraction are
 not simulated; the renderer has no transmission pass.
+
+`ONCRAFT_materials_foliage` is a vendor extension for two-sided foliage
+billboards and grass cards. A material that carries it sets `foliage: true`
+and implies `double_sided: true` in the cooked scene. The runtime renders both
+faces with the same geometric normal (no back-face flip) and wrapped diffuse
+(`abs(N·L)`), including skinned draws and shadow casting. Materials without
+the extension are unaffected.
 
 Any other extension in `extensionsUsed` or `extensionsRequired` is rejected.
 This includes `KHR_draco_mesh_compression` and `EXT_meshopt_compression`: the

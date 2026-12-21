@@ -105,7 +105,7 @@ fn fs_main(
     // Sample the base texture unconditionally before any discard or branch so
     // implicit LOD selection stays in uniform control flow.
     let base_sample = textureSample(base_texture, base_sampler, input.uv);
-    let double_sided = material.material_params.z > 0.5;
+    let double_sided = material.material_params.z > 0.5 || material.material_params.w > 0.5;
     if (!double_sided && !front_facing) {
         discard;
     }

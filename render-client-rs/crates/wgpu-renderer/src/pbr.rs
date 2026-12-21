@@ -2665,20 +2665,6 @@ impl PbrRenderer {
         self.gpu.as_ref().is_some_and(|gpu| gpu.sphere.active)
     }
 
-    /// Encode one depth-only pass per active cascade using the light matrices
-    /// prepared for this frame. Reuses the PBR mesh and instance buffers; the
-    /// caller must have uploaded them with [`Self::prepare`].
-    pub(crate) fn encode_shadow(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        shadow: &ShadowRenderer,
-        frame: &CsmFrame,
-    ) {
-        shadow.encode_caster_passes(encoder, frame.cascade_count, "oncraft-shadow", |pass, _| {
-            self.encode_shadow_into(pass, shadow.pipeline());
-        });
-    }
-
     /// Draw the PBR cube/sphere batches into an already-open cascade pass.
     ///
     /// The caller has bound group 0 to the cascade light matrix. A shared CSM

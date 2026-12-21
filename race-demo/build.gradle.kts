@@ -29,6 +29,7 @@ tasks.named<JavaExec>("run") {
         "oncraft.race.world.position",
         "oncraft.race.world.yaw",
         "oncraft.race.world.scale",
+        "oncraft.race.track",
     ).forEach { name ->
         System.getProperty(name)?.let { systemProperty(name, it) }
     }
@@ -51,6 +52,7 @@ tasks.named<JavaExec>("run") {
         "raceWorldPosition" to "oncraft.race.world.position",
         "raceWorldYaw" to "oncraft.race.world.yaw",
         "raceWorldScale" to "oncraft.race.world.scale",
+        "raceTrack" to "oncraft.race.track",
     ).forEach { (gradleProperty, systemPropertyName) ->
         providers.gradleProperty(gradleProperty).orNull?.let { value ->
             systemProperty(systemPropertyName, value)

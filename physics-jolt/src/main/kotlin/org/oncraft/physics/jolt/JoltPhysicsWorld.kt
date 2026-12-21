@@ -15,13 +15,17 @@ import com.github.stephengold.joltjni.ConvexHullShapeSettings
 import com.github.stephengold.joltjni.CustomContactListener
 import com.github.stephengold.joltjni.ExtendedUpdateSettings
 import com.github.stephengold.joltjni.FixedConstraintSettings
+import com.github.stephengold.joltjni.Float3
+import com.github.stephengold.joltjni.HeightFieldShapeSettings
 import com.github.stephengold.joltjni.JobSystemSingleThreaded
 import com.github.stephengold.joltjni.Jolt
 import com.github.stephengold.joltjni.JoltPhysicsObject
 import com.github.stephengold.joltjni.LinearCurve
+import com.github.stephengold.joltjni.MeshShapeSettings
 import com.github.stephengold.joltjni.ObjectLayerPairFilterTable
 import com.github.stephengold.joltjni.ObjectVsBroadPhaseLayerFilterTable
 import com.github.stephengold.joltjni.PhysicsSystem
+import com.github.stephengold.joltjni.PhysicsMaterialList
 import com.github.stephengold.joltjni.PlaneShape
 import com.github.stephengold.joltjni.RRayCast
 import com.github.stephengold.joltjni.RVec3
@@ -1379,6 +1383,73 @@ class JoltPhysicsWorld(
                 NativeShape(native, native)
             } finally {
                 result.close()
+                settings.close()
+            }
+        }
+
+        is JoltShape.HeightField -> {
+            val materials = PhysicsMaterialList()
+            try {
+                val settings = HeightFieldShapeSettings(
+                    shape.heights,
+                    shape.offset.toJoltVec3(),
+                    shape.scale.toJoltVec3(),
+                    shape.sampleCount,
+                    null,
+                    materials,
+                )
+                try {
+                    settings.setBitsPerSample(shape.bitsPerSample)
+                    val result = settings.create()
+                    try {
+                        check(result.isValid) {
+                            "Invalid height field: ${result.error ?: "unknown error"}"
+                        }
+                        val native = result.get()
+                        NativeShape(native, native)
+                    } finally {
+                        result.close()
+                    }
+                } finally {
+                    settings.close()
+                }
+            } finally {
+                materials.close()
+            }
+        }
+
+        is JoltShape.TriangleMesh -> {
+            val settings = MeshShapeSettings()
+            try {
+                val vertexCount = shape.vertexCount
+                val triangleCount = shape.triangleCount
+                settings.reserveTriangleVertices(vertexCount)
+                settings.reserveIndexedTriangles(triangleCount)
+                for (index in 0 until vertexCount) {
+                    val base = index * 3
+                    settings.addTriangleVertex(
+                        Float3(shape.vertices[base], shape.vertices[base + 1], shape.vertices[base + 2]),
+                    )
+                }
+                for (index in 0 until triangleCount) {
+                    val base = index * 3
+                    settings.addIndexedTriangle(
+                        shape.indices[base],
+                        shape.indices[base + 1],
+                        shape.indices[base + 2],
+                    )
+                }
+                val result = settings.create()
+                try {
+                    check(result.isValid) {
+                        "Invalid triangle mesh: ${result.error ?: "unknown error"}"
+                    }
+                    val native = result.get()
+                    NativeShape(native, native)
+                } finally {
+                    result.close()
+                }
+            } finally {
                 settings.close()
             }
         }
