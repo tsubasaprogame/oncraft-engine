@@ -76,6 +76,8 @@ data class RaceCarSpec(
     val liveries: List<RaceCarLivery>,
     val parts: List<RaceCarPart>,
     val damage: RaceCarDamage,
+    /** Optional `oncraft.body-mounts` v1 table describing replaceable body-shell mounts. */
+    val mounts: String? = null,
     val baseDir: Path? = null,
     val sourcePath: String? = null,
 ) {
@@ -237,6 +239,7 @@ object RaceCarSpecLoader {
         }
         val manifest = requiredString(visualNode.get("manifest"), "visual.manifest", where)
         val wheelModel = requiredString(visualNode.get("wheelModel"), "visual.wheelModel", where)
+        val mounts = optionalString(visualNode.get("mounts"), "visual.mounts", where)?.takeIf { it.isNotEmpty() }
         val defaultLiveryNode = requiredString(visualNode.get("defaultLivery"), "visual.defaultLivery", where)
 
         val liveriesNode = visualNode.get("liveries")
@@ -315,6 +318,7 @@ object RaceCarSpecLoader {
             liveries = liveries,
             parts = parts,
             damage = damage,
+            mounts = mounts,
             baseDir = baseDir,
             sourcePath = sourcePath,
         )
@@ -408,6 +412,7 @@ object RaceCarSpecLoader {
         val files = LinkedHashSet<String>()
         files += spec.manifest
         files += spec.wheelModel
+        spec.mounts?.let { files += it }
         for (livery in spec.liveries) {
             files += livery.bodyModel
             files += livery.bodyModelDamaged
