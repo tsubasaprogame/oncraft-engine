@@ -98,6 +98,11 @@ pub struct PresentationModel {
     pub race_hud: Option<RaceHudView>,
     /// RPG HUD из аддитивного `rpgHud` снапшота; `None` — не RPG.
     pub rpg_hud: Option<RpgHudView>,
+    /// IRON YARD HUD из аддитивного `ironYardHud` снапшота; `None` — не IRON YARD.
+    pub iron_yard_hud: Option<oncraft_protocol::RenderIronYardHud>,
+    /// Визуальный канал сцены из аддитивного `ironYardScene` снапшота;
+    /// `None` — сцена не присылалась (JSON-only канал, binary v2 его не несёт).
+    pub iron_yard_scene: Option<oncraft_protocol::RenderIronYardScene>,
 }
 
 /// Фаза RPG HUD.
@@ -649,6 +654,8 @@ impl PresentationModel {
             market_quantity: 1,
             race_hud: snapshot.race_hud.as_ref().map(RaceHudView::from_wire),
             rpg_hud: snapshot.rpg_hud.as_ref().map(RpgHudView::from_wire),
+            iron_yard_hud: snapshot.iron_yard_hud.clone(),
+            iron_yard_scene: snapshot.iron_yard_scene.clone(),
         }
     }
 

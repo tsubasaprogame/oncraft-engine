@@ -1565,6 +1565,8 @@ mod tests {
             particle_emitters: Vec::new(),
             race_hud: None,
             rpg_hud: None,
+            iron_yard_hud: None,
+            iron_yard_scene: None,
         };
         SnapshotState::from_full(snapshot)
     }

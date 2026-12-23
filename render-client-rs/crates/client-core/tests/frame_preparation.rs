@@ -58,6 +58,8 @@ fn snapshot(sequence: i64, ships: Vec<RenderShip>) -> RenderSnapshot {
         particle_emitters: Vec::new(),
         race_hud: None,
         rpg_hud: None,
+        iron_yard_hud: None,
+        iron_yard_scene: None,
     }
 }
 

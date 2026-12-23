@@ -62,13 +62,15 @@ use crate::debug_ui::{
 use crate::gamepad::GamepadAdapter;
 use crate::input::{
     actions_for_click, actions_for_key, choose_context_item, pending_assignments, Click, FpsInput,
-    FpsKeyState, InputState, Key, PointerButton, RaceInput, RpgInput, RpgKeyState,
+    FpsKeyState, InputState, IronYardAction, IronYardKeyState, Key, PointerButton, RaceInput,
+    RpgInput, RpgKeyState,
 };
 use crate::input_map::{key_code_name, physical_key_name, InputMapCommand, InputMapStore};
 use crate::input_router::{
     key_owner, route_primary_press, route_wheel, InputLayer, InputRouter, KeyOwner, OverlayState,
     PrimaryHit, RightMove, RightPress, RightRelease,
 };
+use crate::iron_yard::IronYardRuntime;
 use crate::model_animation::{AnimationPlayback, ModelAnimation};
 use crate::model_scene::{
     animated_snapshot_instances_frame_with_state_machines, attachment_frame,
@@ -169,6 +171,9 @@ pub struct WindowOptions {
     /// First-person RPG input layout: WASD, mouse look, jump, sprint,
     /// LMB sword, RMB/Q spell, E interact, R reset.
     pub rpg: bool,
+    /// IRON YARD input layout: held keys plus contextual UI actions over
+    /// `SET_IRON_YARD_INPUT`; shows the IRON YARD HUD only.
+    pub iron_yard: bool,
     /// Начальные параметры камеры для сравнимых с эталоном кадров.
     pub camera_yaw: Option<f32>,
     pub camera_distance: Option<f32>,
@@ -214,6 +219,7 @@ impl Default for WindowOptions {
             net_input: false,
             fps: false,
             rpg: false,
+            iron_yard: false,
             camera_yaw: None,
             camera_distance: None,
             hidden: false,
@@ -616,6 +622,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         net_input: args.net_input,
         fps: args.fps,
         rpg: args.rpg,
+        iron_yard: args.iron_yard,
         camera_yaw: args.camera_yaw,
         camera_distance: args.camera_distance,
         hidden: args.hidden,
@@ -1445,6 +1452,9 @@ struct WindowApp {
     rpg_keys: RpgKeyState,
     rpg_look_dx: f32,
     rpg_look_dy: f32,
+    iron_yard_last_sent: Option<Instant>,
+    iron_yard_keys: IronYardKeyState,
+    iron_yard_world: Option<IronYardRuntime>,
     audio: NativeAudioEngine,
     audio_scene: AudioScene,
     /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
@@ -2293,6 +2303,24 @@ impl WindowApp {
                 }
             })
             .unwrap_or_else(|| SELECTION_SCREEN.to_string());
+        let iron_yard_world = if options.iron_yard {
+            match IronYardRuntime::load_default() {
+                Ok(world) => {
+                    println!(
+                        "iron-yard: loaded scene pack with {} geometries and {} objects",
+                        world.graph.geometry_count(),
+                        world.graph.asset.objects.len()
+                    );
+                    Some(world)
+                }
+                Err(error) => {
+                    eprintln!("iron-yard: 3D scene disabled (HUD only): {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let protocol = options.protocol;
         let hud_atlas = match GlyphAtlas::embedded_cuts(&oncraft_wgpu_renderer::b8::SIZES) {
             Ok(atlas) => Some(atlas),
@@ -2378,6 +2406,9 @@ impl WindowApp {
             rpg_keys: RpgKeyState::default(),
             rpg_look_dx: 0.0,
             rpg_look_dy: 0.0,
+            iron_yard_last_sent: None,
+            iron_yard_keys: IronYardKeyState::default(),
+            iron_yard_world,
             audio,
             audio_scene: AudioScene::new(),
             hud_atlas,
@@ -3474,6 +3505,111 @@ impl WindowApp {
         }
     }
 
+    /// IRON YARD mode owns held keys and sends `SET_IRON_YARD_INPUT`. The key
+    /// set is always the complete held set, so releases and focus loss clear
+    /// stale input on the server.
+    fn handle_iron_yard_key(&mut self, code: KeyCode, pressed: bool) {
+        let Some(name) = iron_yard_code(code) else {
+            return;
+        };
+        let changed = self.iron_yard_keys.set_key(name, pressed);
+        if pressed {
+            if let Some(action) = self.iron_yard_key_action(name) {
+                self.send_iron_yard_action(&action);
+            }
+        }
+        if changed {
+            self.send_iron_yard_input(true);
+        }
+    }
+
+    /// Contextual UI action for a key press, derived from the last `ironYardHud`.
+    /// Driving keys are not turned into actions; only explicit menu verbs are.
+    fn iron_yard_key_action(&self, name: &str) -> Option<IronYardAction> {
+        let hud = self
+            .live_state()
+            .and_then(|state| state.snapshot.iron_yard_hud);
+        let state = hud.as_ref().map(|hud| hud.state.as_str()).unwrap_or("");
+        let mode = hud.as_ref().map(|hud| hud.mode.as_str()).unwrap_or("");
+        match name {
+            "KeyM" => Some(IronYardAction::new("sound", None)),
+            "KeyK" => Some(IronYardAction::new("kick", None)),
+            "KeyT" if state == "menu" => Some(IronYardAction::new("test", None)),
+            "KeyB" | "Escape" if state == "menu" && mode != "shop" => {
+                Some(IronYardAction::new("back", None))
+            }
+            "Enter" => match (state, mode) {
+                ("menu", "shop") => Some(IronYardAction::new("go", None)),
+                ("menu", _) if hud.as_ref().is_some_and(|hud| hud.strike_enabled) => {
+                    Some(IronYardAction::new("strike", None))
+                }
+                ("over", _) | ("paused", _) => Some(IronYardAction::new("again", None)),
+                _ => None,
+            },
+            name if state == "menu" && mode == "shop" => iron_yard_digit(name)
+                .map(|index| IronYardAction::new("pick", Some(f64::from(index)))),
+            name if state == "menu" && mode == "test" => iron_yard_digit(name)
+                .map(|index| IronYardAction::new("angleTest", Some(f64::from(index)))),
+            _ => None,
+        }
+    }
+
+    fn send_iron_yard_input(&mut self, force: bool) {
+        if !self.options.iron_yard || self.demo.is_some() || !self.connected() {
+            return;
+        }
+        if !force
+            && self
+                .iron_yard_last_sent
+                .is_some_and(|last| last.elapsed() < RACE_HEARTBEAT)
+        {
+            return;
+        }
+        let keys = self.iron_yard_keys.keys();
+        let result = self
+            .client
+            .as_mut()
+            .map(|client| client.send_iron_yard_input(Some(&keys), None));
+        match result {
+            Some(Ok(_)) => self.iron_yard_last_sent = Some(Instant::now()),
+            Some(Err(SendError::Io(error))) => {
+                self.last_error = Some(format!("send failed: {error}"));
+                if let Some(client) = self.client.take() {
+                    client.shutdown();
+                }
+            }
+            Some(Err(error)) => eprintln!("iron yard input rejected: {error}"),
+            None => {}
+        }
+    }
+
+    fn send_iron_yard_action(&mut self, action: &IronYardAction) {
+        if !self.options.iron_yard || self.demo.is_some() || !self.connected() {
+            return;
+        }
+        let result = self
+            .client
+            .as_mut()
+            .map(|client| client.send_iron_yard_input(None, Some(action)));
+        match result {
+            Some(Ok(_)) => self.iron_yard_last_sent = Some(Instant::now()),
+            Some(Err(SendError::Io(error))) => {
+                self.last_error = Some(format!("send failed: {error}"));
+                if let Some(client) = self.client.take() {
+                    client.shutdown();
+                }
+            }
+            Some(Err(error)) => eprintln!("iron yard action rejected: {error}"),
+            None => {}
+        }
+    }
+
+    fn poll_iron_yard_input(&mut self) {
+        if self.options.iron_yard && self.demo.is_none() {
+            self.send_iron_yard_input(false);
+        }
+    }
+
     /// Poll the optional gamepad once per frame. A snapshot change is applied
     /// to the shared resolver immediately; in vehicle modes it also bypasses
     /// the heartbeat so a new button/axis value is not delayed.
@@ -3872,6 +4008,8 @@ impl WindowApp {
                     model.race_hud.is_some()
                 } else if self.options.rpg {
                     model.rpg_hud.is_some()
+                } else if self.options.iron_yard {
+                    model.iron_yard_hud.is_some()
                 } else {
                     true
                 }
@@ -3984,10 +4122,19 @@ impl WindowApp {
             named_skinned,
             imported_skinned,
         ]);
-        let model_instances = without_skinned_instances(
+        let mut model_instances = without_skinned_instances(
             merge_model_instance_frames(snapshot_static_instances, attachment_instances),
             &self.options.models,
         );
+        if let Some(iy) = self.iron_yard_world.as_mut() {
+            if let Some(cam_frame) = chase {
+                let scene = state
+                    .as_ref()
+                    .and_then(|state| state.snapshot.iron_yard_scene.as_ref());
+                let iy_frame = iy.build_instances(scene, &cam_frame);
+                model_instances = merge_model_instance_frames(model_instances, Some(iy_frame));
+            }
+        }
         let particle_frame = state.as_ref().and_then(|state| {
             let context = ParticleAttachmentContext {
                 models: &self.options.models,
@@ -4426,6 +4573,22 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         self.size = [width, height];
         self.camera.resize(width as f32, height as f32);
         self.adapter = Some(adapter.clone());
+        if let Some(iy) = self.iron_yard_world.as_ref() {
+            let assets = iy.model_assets();
+            let mut uploaded = 0u32;
+            for (id, scene) in &assets {
+                if let Err(error) = renderer.register_model_asset(id, scene) {
+                    self.startup_error = Some(WindowError::ModelScene(format!(
+                        "iron-yard model {id}: {error}"
+                    )));
+                    event_loop.exit();
+                    return;
+                }
+                uploaded += 1;
+            }
+            println!("iron-yard: registered {uploaded} model assets for dynamic instances");
+        }
+
         self.renderer = Some(renderer);
         self.window = Some(window.clone());
         if self.debug.enabled() {
@@ -4537,6 +4700,18 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     self.rpg_look_dy = 0.0;
                     self.send_rpg_input(true);
                 }
+                if self.options.iron_yard {
+                    // JS blur: release every key, then pause a running race.
+                    self.iron_yard_keys = IronYardKeyState::default();
+                    self.send_iron_yard_input(true);
+                    if self
+                        .live_state()
+                        .and_then(|state| state.snapshot.iron_yard_hud)
+                        .is_some_and(|hud| hud.state == "playing")
+                    {
+                        self.send_iron_yard_action(&IronYardAction::new("pause", None));
+                    }
+                }
                 self.send_race_input(true);
                 self.send_fps_input(true);
             }
@@ -4566,7 +4741,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.ctrl = modifiers.state().control_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.options.fps || self.options.rpg {
+                if self.options.fps || self.options.rpg || self.options.iron_yard {
                     return;
                 }
                 let x = position.x as f32;
@@ -4602,7 +4777,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.last_cursor_y = Some(y);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if self.options.fps || self.options.rpg {
+                if self.options.fps || self.options.rpg || self.options.iron_yard {
                     return;
                 }
                 let lines = match delta {
@@ -4628,6 +4803,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 }
                 if self.options.rpg {
                     self.handle_rpg_mouse(button, state == ElementState::Pressed);
+                    return;
+                }
+                if self.options.iron_yard {
                     return;
                 }
                 match button {
@@ -4739,6 +4917,8 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                         self.handle_fps_key(code, pressed);
                     } else if self.options.rpg {
                         self.handle_rpg_key(code, pressed);
+                    } else if self.options.iron_yard {
+                        self.handle_iron_yard_key(code, pressed);
                     } else if self.vehicle_input_enabled() {
                         self.handle_vehicle_key(code, pressed);
                     } else if pressed
@@ -4771,6 +4951,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         self.poll_race_input();
         self.poll_fps_input();
         self.poll_rpg_input();
+        self.poll_iron_yard_input();
         self.refresh_debug_data();
         self.debug.tick(event_loop);
         if let Some(window) = &self.window {
@@ -4903,6 +5084,53 @@ fn key_from_code(code: KeyCode) -> Option<Key> {
     }
 }
 
+/// Map a physical key to the JS `KeyboardEvent.code` string expected by the
+/// IRON YARD demo's `SET_IRON_YARD_INPUT` held-key set.
+fn iron_yard_code(code: KeyCode) -> Option<&'static str> {
+    match code {
+        KeyCode::KeyW => Some("KeyW"),
+        KeyCode::KeyA => Some("KeyA"),
+        KeyCode::KeyS => Some("KeyS"),
+        KeyCode::KeyD => Some("KeyD"),
+        KeyCode::KeyR => Some("KeyR"),
+        KeyCode::KeyP => Some("KeyP"),
+        KeyCode::KeyT => Some("KeyT"),
+        KeyCode::KeyB => Some("KeyB"),
+        KeyCode::KeyM => Some("KeyM"),
+        KeyCode::KeyK => Some("KeyK"),
+        KeyCode::Space => Some("Space"),
+        KeyCode::ShiftLeft => Some("ShiftLeft"),
+        KeyCode::ShiftRight => Some("ShiftRight"),
+        KeyCode::ArrowLeft => Some("ArrowLeft"),
+        KeyCode::ArrowRight => Some("ArrowRight"),
+        KeyCode::ArrowUp => Some("ArrowUp"),
+        KeyCode::ArrowDown => Some("ArrowDown"),
+        KeyCode::Enter | KeyCode::NumpadEnter => Some("Enter"),
+        KeyCode::Escape => Some("Escape"),
+        KeyCode::Digit1 => Some("Digit1"),
+        KeyCode::Digit2 => Some("Digit2"),
+        KeyCode::Digit3 => Some("Digit3"),
+        KeyCode::Digit4 => Some("Digit4"),
+        KeyCode::Digit5 => Some("Digit5"),
+        KeyCode::Digit6 => Some("Digit6"),
+        KeyCode::Digit7 => Some("Digit7"),
+        KeyCode::Digit8 => Some("Digit8"),
+        KeyCode::Digit9 => Some("Digit9"),
+        _ => None,
+    }
+}
+
+/// Zero-based index for `Digit1`..`Digit9`, used by `pick` and `angleTest`.
+fn iron_yard_digit(name: &str) -> Option<u32> {
+    let digit = name.strip_prefix("Digit")?;
+    let n: u32 = digit.parse().ok()?;
+    if (1..=9).contains(&n) {
+        Some(n - 1)
+    } else {
+        None
+    }
+}
+
 /// Разобрать backend из строки CLI.
 pub fn parse_backend(value: &str) -> Option<NativeBackend> {
     NativeBackend::parse(value)
@@ -4935,6 +5163,19 @@ mod tests {
         assert!(options.exit_after.is_none());
         assert!(options.input_map.is_none());
         assert!(options.particle_presets.is_empty());
+    }
+
+    #[test]
+    fn iron_yard_mode_maps_js_codes() {
+        assert_eq!(Some("KeyW"), iron_yard_code(KeyCode::KeyW));
+        assert_eq!(Some("ShiftLeft"), iron_yard_code(KeyCode::ShiftLeft));
+        assert_eq!(Some("Digit3"), iron_yard_code(KeyCode::Digit3));
+        assert_eq!(Some("Enter"), iron_yard_code(KeyCode::NumpadEnter));
+        assert_eq!(None, iron_yard_code(KeyCode::F12));
+        assert_eq!(Some(0), iron_yard_digit("Digit1"));
+        assert_eq!(Some(8), iron_yard_digit("Digit9"));
+        assert_eq!(None, iron_yard_digit("Digit0"));
+        assert_eq!(None, iron_yard_digit("Key1"));
     }
 
     #[test]

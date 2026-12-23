@@ -392,6 +392,68 @@ pub fn rpg_input_command(
     command
 }
 
+/// Held-key set for IRON YARD. Keys are the JS `code` names (`KeyW`,
+/// `ArrowLeft`, `ShiftLeft`, `Space`, ...) in stable sorted order; the server
+/// receives the complete set, never deltas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IronYardKeyState {
+    keys: BTreeSet<String>,
+}
+
+impl IronYardKeyState {
+    /// Update a held key. Returns true when the held set changed.
+    pub fn set_key(&mut self, code: &str, pressed: bool) -> bool {
+        if pressed {
+            self.keys.insert(code.to_string())
+        } else {
+            self.keys.remove(code)
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.keys.clear();
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.keys.iter().cloned().collect()
+    }
+}
+
+/// Discrete IRON YARD UI action (`test`, `strike`, `go`, `pick`, `angleTest`,
+/// `sound`, ...), optionally with its numeric value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IronYardAction {
+    pub verb: String,
+    pub value: Option<f64>,
+}
+
+impl IronYardAction {
+    pub fn new(verb: impl Into<String>, value: Option<f64>) -> Self {
+        Self {
+            verb: verb.into(),
+            value,
+        }
+    }
+}
+
+/// Build the additive `SET_IRON_YARD_INPUT` command. `keys` is the complete
+/// held-key set; `action` is one discrete UI verb. At least one must be present.
+pub fn iron_yard_input_command(
+    command_id: impl Into<String>,
+    keys: Option<&[String]>,
+    action: Option<&IronYardAction>,
+) -> RenderCommand {
+    let mut command = RenderCommand::new(command_id, RenderCommandKind::SetIronYardInput);
+    if let Some(keys) = keys {
+        command.iron_yard_keys = Some(keys.to_vec());
+    }
+    if let Some(action) = action {
+        command.iron_yard_action = Some(action.verb.clone());
+        command.iron_yard_value = action.value;
+    }
+    command
+}
+
 /// Локальное состояние интерфейса, которое не приходит от ядра.
 ///
 /// Здесь только выбор игрока: какие орудия он «взял», какой корабль выбрал,
@@ -1864,6 +1926,43 @@ mod tests {
             !heartbeat_line.contains("\"reset\""),
             "heartbeat must not repeat reset: {heartbeat_line}"
         );
+    }
+
+    #[test]
+    fn iron_yard_key_state_keeps_sorted_complete_held_set() {
+        let mut keys = IronYardKeyState::default();
+        assert!(keys.set_key("KeyW", true));
+        assert!(keys.set_key("ShiftLeft", true));
+        assert!(!keys.set_key("KeyW", true));
+        assert_eq!(vec!["KeyW", "ShiftLeft"], keys.keys());
+        assert!(keys.set_key("KeyW", false));
+        assert_eq!(vec!["ShiftLeft"], keys.keys());
+        keys.clear();
+        assert!(keys.keys().is_empty());
+    }
+
+    #[test]
+    fn iron_yard_input_command_serializes_keys_and_action() {
+        let keys = vec!["KeyW".to_string(), "ShiftLeft".to_string()];
+        let command = iron_yard_input_command("iy-1", Some(&keys), None);
+        assert_eq!(
+            oncraft_protocol::RenderCommandKind::SetIronYardInput,
+            command.kind
+        );
+        let line = oncraft_protocol::encode_command_line(&command).unwrap();
+        assert!(line.contains(r#""kind":"SET_IRON_YARD_INPUT""#), "{line}");
+        assert!(
+            line.contains(r#""ironYardKeys":["KeyW","ShiftLeft"]"#),
+            "{line}"
+        );
+        assert!(!line.contains("ironYardAction"), "{line}");
+
+        let action = IronYardAction::new("pick", Some(3.0));
+        let command = iron_yard_input_command("iy-2", None, Some(&action));
+        let line = oncraft_protocol::encode_command_line(&command).unwrap();
+        assert!(line.contains(r#""ironYardAction":"pick""#), "{line}");
+        assert!(line.contains(r#""ironYardValue":3.0"#), "{line}");
+        assert!(!line.contains("ironYardKeys"), "{line}");
     }
 
     #[test]

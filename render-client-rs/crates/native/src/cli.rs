@@ -262,6 +262,10 @@ pub struct Args {
     /// RPG demo input: WASD + mouse look + LMB sword + RMB/Q spell + E interact, sent as
     /// `SET_RPG_INPUT`. Shows the RPG HUD and defaults to the atmosphere sky.
     pub rpg: bool,
+    /// IRON YARD demo input: held keys + contextual UI actions, sent as
+    /// `SET_IRON_YARD_INPUT`. Shows the IRON YARD HUD and defaults to the
+    /// atmosphere sky.
+    pub iron_yard: bool,
     /// Не показывать окно (нужно автоматическому smoke-прогону).
     pub hidden: bool,
     /// Opt-in egui inspector window (`--debug-ui`).
@@ -336,11 +340,12 @@ impl Args {
     /// Effective renderer sky fallback: an explicit `--sky` wins, otherwise
     /// race/RPG use the outdoor atmosphere sky and every other mode keeps space.
     pub fn effective_sky_mode(&self) -> SkyMode {
-        self.sky.unwrap_or(if self.race || self.rpg {
-            SkyMode::Atmosphere
-        } else {
-            SkyMode::Space
-        })
+        self.sky
+            .unwrap_or(if self.race || self.rpg || self.iron_yard {
+                SkyMode::Atmosphere
+            } else {
+                SkyMode::Space
+            })
     }
 
     /// Per-frame renderer options for the window. FXAA is on by default so
@@ -382,6 +387,7 @@ impl Default for Args {
             net_input: false,
             fps: false,
             rpg: false,
+            iron_yard: false,
             hidden: false,
             debug_ui: false,
             input_map: None,
@@ -493,6 +499,9 @@ Window (winit + wgpu):
   --rpg                    RPG input: WASD, mouse look, Space jump, Shift sprint, LMB sword,
                            RMB/Q spell, E interact, R reset; shows the RPG HUD and defaults
                            to the atmosphere sky
+  --iron-yard              IRON YARD input: W/S/A/D or arrows drive, Space handbrake, Shift
+                           nitro, R reset, P pause, Enter UI action, 1-9 pick/zone, T test/back,
+                           M sound, K shake; shows the IRON YARD HUD and defaults to atmosphere
   --scene <FILE>           snapshot JSON for --demo
   --screenshot <FILE>      render one frame offscreen to PNG (no window); use
                            with --scene/--demo and optional camera flags
@@ -598,6 +607,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--net-input" => parsed.net_input = true,
             "--fps" => parsed.fps = true,
             "--rpg" => parsed.rpg = true,
+            "--iron-yard" => parsed.iron_yard = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
             "--screenshot" => {
                 parsed.screenshot = Some(PathBuf::from(take_value(&mut iter, &flag)?));
@@ -772,10 +782,39 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         }
     }
 
+    if parsed.iron_yard {
+        for (conflict, flag) in [
+            (parsed.race, "--race"),
+            (parsed.fps, "--fps"),
+            (parsed.rpg, "--rpg"),
+            (parsed.net_input, "--net-input"),
+        ] {
+            if conflict {
+                return Err(CliError::Conflict(format!(
+                    "--iron-yard cannot be combined with {flag}"
+                )));
+            }
+        }
+        if parsed.demo {
+            return Err(CliError::Conflict(
+                "--iron-yard needs a live bridge; --demo is offline".to_string(),
+            ));
+        }
+        if parsed.snapshot.is_some() {
+            return Err(CliError::Conflict(
+                "--iron-yard needs a live bridge; --snapshot replays a file".to_string(),
+            ));
+        }
+        if !parsed.window {
+            return Err(CliError::Conflict("--iron-yard needs --window".to_string()));
+        }
+    }
+
     if parsed.rpg {
         for (conflict, flag) in [
             (parsed.race, "--race"),
             (parsed.fps, "--fps"),
+            (parsed.iron_yard, "--iron-yard"),
             (parsed.net_input, "--net-input"),
         ] {
             if conflict {
@@ -1014,6 +1053,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.net_input, "--net-input"),
             (parsed.fps, "--fps"),
             (parsed.rpg, "--rpg"),
+            (parsed.iron_yard, "--iron-yard"),
         ] {
             if set {
                 return Err(CliError::Conflict(format!(
@@ -1040,7 +1080,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                     .to_string(),
             ));
         }
-        if parsed.race || parsed.net_input || parsed.fps || parsed.rpg {
+        if parsed.race || parsed.net_input || parsed.fps || parsed.rpg || parsed.iron_yard {
             return Err(CliError::Conflict(
                 "--screenshot is offline and cannot use live input".to_string(),
             ));
@@ -1119,6 +1159,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.net_input, "--net-input"),
             (parsed.fps, "--fps"),
             (parsed.rpg, "--rpg"),
+            (parsed.iron_yard, "--iron-yard"),
             (parsed.benchmark_seconds.is_some(), "--benchmark-seconds"),
             (
                 parsed.benchmark_warmup_seconds.is_some(),
@@ -1344,6 +1385,39 @@ mod tests {
             );
         }
         assert!(USAGE.contains("--rpg"));
+    }
+
+    #[test]
+    fn iron_yard_parses_for_a_window_and_conflicts_with_other_modes() {
+        let window = run_args(&["--window", "--iron-yard"]);
+        assert!(window.iron_yard);
+        assert!(!window.race);
+        assert!(!window.rpg);
+        assert!(!window.fps);
+        assert_eq!(SkyMode::Atmosphere, window.effective_sky_mode());
+        assert_eq!(
+            SkyMode::Space,
+            run_args(&["--window", "--iron-yard", "--sky", "space"]).effective_sky_mode()
+        );
+
+        for items in [
+            vec!["--iron-yard"],
+            vec!["--window", "--iron-yard", "--race"],
+            vec!["--window", "--iron-yard", "--fps"],
+            vec!["--window", "--iron-yard", "--rpg"],
+            vec!["--window", "--iron-yard", "--net-input"],
+            vec!["--window", "--iron-yard", "--demo"],
+            vec!["--iron-yard", "--snapshot", "in.json"],
+            vec!["--model-scene", "scene.json", "--iron-yard"],
+            vec!["--window", "--model-scene", "scene.json", "--iron-yard"],
+            vec!["--screenshot", "shot.png", "--iron-yard"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must conflict"
+            );
+        }
+        assert!(USAGE.contains("--iron-yard"));
     }
 
     #[test]

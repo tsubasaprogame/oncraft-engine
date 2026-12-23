@@ -2629,6 +2629,7 @@ name = "oncraft-wgpu-renderer"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "flate2",
  "fontdue",
  "glam",
  "naga",
