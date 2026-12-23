@@ -219,6 +219,18 @@ Ctrl (присед), LMB (огонь), F (перезарядка), R (респа
 фиксированному скрипту, отрыв деталей в стабильном порядке, сброс цикла и native-окно.
 Документация: [docs/DESTRUCTION-DEMO.md](docs/DESTRUCTION-DEMO.md).
 
+### IRON YARD (demolition derby)
+
+```powershell
+.\play-iron-yard.bat
+.\play-iron-yard.bat -SmokeTest
+```
+
+`play-iron-yard.bat` — детерминированное демолишн-дерби Derby Six с 3D-сценой арены и
+гаражом/тюнингом: 9 машин, сменные детали, зоны повреждений, N₂O, радар и таблица очков.
+Управление: WASD/стрелки, Space (ручник), Shift (N₂O), R (сброс), P (пауза), мышь по
+кнопкам HUD. Документация: [docs/IRON-YARD.md](docs/IRON-YARD.md).
+
 ### Стартовый шаблон игры
 
 ```powershell

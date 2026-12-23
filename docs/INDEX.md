@@ -81,6 +81,7 @@
 | [RUNNING-RACE.md](RUNNING-RACE.md) | `play-race.bat`, `play-skinned.bat`, `play-forza.bat`, smoke и ограничения |
 | [FORZA-TELEMETRY.md](FORZA-TELEMETRY.md) | Forza Data Out, recorder, estimator и preset mapper |
 | [RPG.md](RPG.md) | `play-rpg.bat`, оригинальный RPG-срез, `SET_RPG_INPUT`/`rpgHud`, управление и проверки |
+| [IRON-YARD.md](IRON-YARD.md) | `play-iron-yard.bat`, демолишн-дерби Derby Six, `SET_IRON_YARD_INPUT`/`ironYardHud`/`ironYardScene`, 3D-сцена IYS1 и управление |
 
 ### Сеть
 

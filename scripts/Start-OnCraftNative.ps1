@@ -8,6 +8,7 @@ param(
     [switch]$NetRender,
     [switch]$Fps,
     [switch]$Rpg,
+    [switch]$IronYard,
     [switch]$Destruction,
     [switch]$Template,
     [string]$Preset = '',
@@ -137,6 +138,17 @@ if ($Rpg) {
     $Fps = $false
 }
 
+# -IronYard owns its own Derby Six host; it is a window-only input mode.
+if ($IronYard) {
+    $Race = $false
+    $Skinned = $false
+    $NetRender = $false
+    $Destruction = $false
+    $Template = $false
+    $Fps = $false
+    $Rpg = $false
+}
+
 # Each host mode swaps only the host application; the native client, transport and logs stay shared.
 $hostProject = if ($NetRender) {
     ':net-render-demo:runSolo'
@@ -155,6 +167,9 @@ elseif ($Fps) {
 }
 elseif ($Rpg) {
     ':rpg-demo:run'
+}
+elseif ($IronYard) {
+    ':iron-yard-demo:run'
 }
 else {
     ':render-bridge:run'
@@ -177,10 +192,13 @@ elseif ($Fps) {
 elseif ($Rpg) {
     ':rpg-demo:classes'
 }
+elseif ($IronYard) {
+    ':iron-yard-demo:classes'
+}
 else {
     ':render-bridge:classes'
 }
-$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } elseif ($Template) { 'Template demo' } elseif ($Fps) { 'FPS demo' } elseif ($Rpg) { 'RPG demo' } else { 'Render bridge' }
+$hostLabel = if ($NetRender) { 'Net render demo' } elseif ($Race) { 'Race demo' } elseif ($Destruction) { 'Destruction demo' } elseif ($Template) { 'Template demo' } elseif ($Fps) { 'FPS demo' } elseif ($Rpg) { 'RPG demo' } elseif ($IronYard) { 'IRON YARD demo' } else { 'Render bridge' }
 
 # Native `--model <id>=<path>` specs for the optional imported truck models.
 $raceModelSpecs = @()
@@ -410,6 +428,7 @@ function Find-Jdk {
         'C:\Program Files\Java',
         'C:\Program Files\Microsoft',
         (Join-Path $env:LOCALAPPDATA 'Java')
+        (Join-Path $env:USERPROFILE '.jdks')
     ) | Where-Object { Test-Path $_ -PathType Container }
 
     $candidates = @(
@@ -646,6 +665,9 @@ function New-ClientArguments {
     if ($Rpg -and -not $Headless) {
         $clientArgs += '--rpg'
     }
+    if ($IronYard -and -not $Headless) {
+        $clientArgs += '--iron-yard'
+    }
     if ($DebugUi -and -not $Headless) {
         $clientArgs += '--debug-ui'
     }
@@ -804,7 +826,7 @@ try {
             if (-not [string]::IsNullOrWhiteSpace($WorldScale)) { $env:ORG_GRADLE_PROJECT_raceWorldScale = $WorldScale } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceWorldScale -ErrorAction SilentlyContinue }
             if (-not [string]::IsNullOrWhiteSpace($Track)) { $env:ORG_GRADLE_PROJECT_raceTrack = $Track } else { Remove-Item Env:ORG_GRADLE_PROJECT_raceTrack -ErrorAction SilentlyContinue }
         }
-        if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template -and -not $Fps -and -not $Rpg) {
+        if ($SmokeTest -and -not $Race -and -not $Destruction -and -not $Template -and -not $Fps -and -not $Rpg -and -not $IronYard) {
             $bridgeExtra = "$bridgeExtra -Doncraft.systemId=sol"
         }
     }
@@ -937,6 +959,15 @@ try {
                 throw "SMOKE FAIL: the RPG snapshot is not using the FIRST_PERSON camera. See $smokeOut"
             }
             Write-Host "SMOKE PASS: RPG snapshot for system=rpg-demo with entities and a FIRST_PERSON camera received. Logs: $logDir"
+        }
+        elseif ($IronYard) {
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=iron-yard\b') {
+                throw "SMOKE FAIL: no IRON YARD snapshot for system=iron-yard was received. See $smokeOut"
+            }
+            if ($smokeText -notmatch '(?m)^(state|final):.*\bcamera=FIRST_PERSON\b') {
+                throw "SMOKE FAIL: the IRON YARD snapshot is not using the FIRST_PERSON camera. See $smokeOut"
+            }
+            Write-Host "SMOKE PASS: IRON YARD snapshot for system=iron-yard with a FIRST_PERSON camera received. Logs: $logDir"
         }
         else {
             if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=sol\b') {
