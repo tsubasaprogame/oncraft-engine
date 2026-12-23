@@ -79,6 +79,11 @@ class SnapshotDeltaBuilder(
         if (base.raceHud != current.raceHud) return null
         // RPG HUD (vitals, compass, quest, banner) is likewise full-frame only.
         if (base.rpgHud != current.rpgHud) return null
+        // IRON YARD HUD and scene channel are not carried by RenderSnapshotDelta
+        // either. Without these checks a session with constant camera and empty
+        // ships would emit empty skip deltas and never deliver HUD/scene updates.
+        if (base.ironYardHud != current.ironYardHud) return null
+        if (base.ironYardScene != current.ironYardScene) return null
         // Полный снапшот с тем же sequence — повтор; дельты не будет.
         if (base.sequence == current.sequence) return null
 

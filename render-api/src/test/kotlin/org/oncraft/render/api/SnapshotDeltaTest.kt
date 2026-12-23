@@ -444,4 +444,41 @@ class SnapshotDeltaTest {
 
         assertNull(builder.build(frame0))
     }
+
+    @Test
+    fun `iron yard hud change requests a full snapshot instead of an empty delta`() {
+        val base = snapshot(10, emptyList()).copy(
+            systemId = "iron-yard",
+            ironYardHud = RenderIronYardHud(speedKmh = 10, timer = "2:00"),
+        )
+        val moved = base.copy(sequence = 11, ironYardHud = base.ironYardHud!!.copy(speedKmh = 42))
+
+        val builder = SnapshotDeltaBuilder()
+        builder.rememberFull(base)
+        assertNull(builder.build(moved))
+    }
+
+    @Test
+    fun `iron yard scene change requests a full snapshot instead of an empty delta`() {
+        val scene0 = RenderIronYardScene(
+            objects = listOf(RenderIronYardObject(index = 1)),
+        )
+        val scene1 = RenderIronYardScene(
+            objects = listOf(RenderIronYardObject(index = 1, position = RenderVector3(5.0, 0.0, 0.0))),
+        )
+        val base = snapshot(20, emptyList()).copy(
+            systemId = "iron-yard",
+            ironYardScene = scene0,
+        )
+        val moved = base.copy(sequence = 21, ironYardScene = scene1)
+
+        val builder = SnapshotDeltaBuilder()
+        builder.rememberFull(base)
+        assertNull(builder.build(moved))
+
+        // Одинаковые каналы при пустых кораблях по-прежнему дают пустую дельту-пропуск.
+        val unchanged = base.copy(sequence = 22)
+        val skip = assertNotNull(builder.build(unchanged))
+        assertEquals(20L, skip.baseSequence)
+    }
 }
