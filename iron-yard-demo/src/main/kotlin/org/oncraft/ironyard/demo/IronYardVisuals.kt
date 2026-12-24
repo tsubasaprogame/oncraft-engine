@@ -586,7 +586,7 @@ fun IronYardVisuals.buildMeshes(
                     rot = zero,
                     scale = unit,
                     color = IronYardPalette.colorForFx("Sparks"),
-                    emissive = 1.4,
+                    emissive = 1.0,
                     alpha = 1.0,
                     blend = true,
                     v = sparkPositions(c, sp, u),
@@ -733,11 +733,17 @@ private fun materialColor(material: String, fallback: String): String {
     }
 }
 
-/** Procedural N2O flame quads in car-root-local space (matches `render` in the JS reference). */
+/**
+ * Procedural N2O flame cones in car-root-local space (stock exhaust tips sit at
+ * `(±33, 11, -126.7)` for `tip1`/`tip-1`). The tiny `r=2.35, len≈26` cones from the
+ * physics-unit port foreshortened to ~62 visible pixels behind the bumper from the
+ * chase camera; radius/length below are tuned for IYS1 scene units (car length ~257).
+ */
 private fun n2oFlamePositions(c: IronYardCar, clock: Double): FloatArray {
     val pattern = c.cfg[11]
     val cnt = if (pattern >= 0) pattern % 3 + 1 else 1
     val exhaust = c.parts["mod_exhaust"]
+    val tip = c.parts["tip1"]
     val cut = exhaust?.free == true || (exhaust == null && c.parts["tip1"]?.free == true)
     val out = FloatArray(432)
     var o = 0
@@ -751,10 +757,11 @@ private fun n2oFlamePositions(c: IronYardCar, clock: Double): FloatArray {
             val step = if (pattern % 3 == 2) 6.1 else 7.3
             val dir = if (pattern < 5) 1.0 else -1.0
             val x = side * (baseX - m * step * dir)
-            val z = -c.l - (if (pattern < 0) 8.0 else 13.0 + pattern * 0.45)
-            val y = c.r - 7.0
-            val r = if (m < cnt && !cut) 2.35 else 0.0
-            val len = r * (11.0 + 3.0 * sin(clock * 42.0 + side + m))
+            val z = tip?.let { it.pz + (if (pattern < 0) -0.5 else -2.0 - pattern * 0.3) }
+                ?: (-c.l - (if (pattern < 0) 8.0 else 13.0 + pattern * 0.45))
+            val y = (tip?.py ?: (c.r - 7.0)) + 2.5
+            val r = if (m < cnt && !cut) 4.6 else 0.0
+            val len = r * (13.0 + 2.5 * sin(clock * 42.0 + side + m))
             for (j in 0 until 8) {
                 val a = j * PI / 4.0
                 val b = a + PI / 4.0

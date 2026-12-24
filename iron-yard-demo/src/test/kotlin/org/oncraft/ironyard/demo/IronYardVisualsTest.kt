@@ -326,4 +326,61 @@ class IronYardVisualsTest {
         assertEquals(4.0, o.position.x, 1e-9)
         assertEquals(8.0, o.position.z, 1e-9)
     }
+
+    @Test
+    fun `fx meshes use local root or world placement and stay in alpha emissive contract`() {
+        val sim = IronYardSimulation()
+        val c = sim.cars[sim.sel]
+        c.active = true
+        sim.setState(IronYardSimulation.State.PLAYING)
+        c.X = 100.0; c.Z = 50.0; c.A = 0.0
+        c.boost = true
+        c.nos = 50.0
+        sim.time = 1.0
+        sim.clock = 1.0
+        c.spark = IronYardCar.Spark(
+            x = 100.0, z = 50.0, t = 0.9, f = 0.8,
+            nx = 0.0, nz = 1.0, slide = 0.0, graze = false, low = false,
+        )
+        c.shards = IronYardCar.Shards(x = 130.0, y = 0.0, z = 80.0, t = 0.8, vx = 20.0, vz = 0.0)
+
+        val meshes = with(IronYardVisuals) {
+            buildMeshes(sim, IronYardMeshTracker(), tick = 10L, sequence = 1L, forceFullGeometry = true)
+        }
+        val n2o = meshes.single { it.id == 3_000_000 + c.i * 10 }
+        assertEquals(c.sceneCar.rootObjectIndex, n2o.objectIndex)
+        assertTrue(n2o.blend)
+        assertEquals(1.0, n2o.emissive, 1e-9)
+        assertTrue(n2o.positions.isNotEmpty())
+        // Active stock jet must span a visible cone along Z (base -> apex ~45-75 units).
+        val nz = n2o.positions.filterIndexed { idx, _ -> idx % 3 == 2 }
+        assertTrue(nz.max() - nz.min() > 40.0, "N2O cone too short to be visible: ${nz.max() - nz.min()}")
+
+        val sparks = meshes.single { it.id == 3_000_000 + c.i * 10 + 1 }
+        assertEquals(-1, sparks.objectIndex)
+        assertEquals(100.0, sparks.position.x, 1e-9)
+        assertEquals(50.0, sparks.position.z, 1e-9)
+        assertEquals(1.0, sparks.emissive, 1e-9)
+        assertTrue(sparks.blend)
+        // Spark vertices are origin-relative offsets (streak length ~20-60 units at u=0.1),
+        // never carrying the +100/+50 world epicenter baked inside positions.
+        val xs = sparks.positions.filterIndexed { idx, _ -> idx % 3 == 0 }
+        assertTrue(xs.max() - xs.min() < 250.0, "spark local x spread out of expected range: ${xs.max() - xs.min()}")
+
+        val shards = meshes.single { it.id == 3_000_000 + c.i * 10 + 2 }
+        assertEquals(-1, shards.objectIndex)
+        assertEquals(130.0, shards.position.x, 1e-9)
+        assertEquals(80.0, shards.position.z, 1e-9)
+        assertTrue(shards.blend)
+
+        for (m in meshes) {
+            assertTrue(m.alpha in 0.0..1.0, "mesh ${m.id} alpha out of 0..1: ${m.alpha}")
+            assertTrue(m.emissive in 0.0..1.0, "mesh ${m.id} emissive out of 0..1: ${m.emissive}")
+            assertTrue(m.positions.all { it.isFinite() })
+        }
+        for (o in IronYardVisuals.buildObjects(sim)) {
+            assertTrue(o.alpha in 0.0..1.0, "object ${o.index} alpha out of 0..1: ${o.alpha}")
+            assertTrue(o.emissive in 0.0..1.0, "object ${o.index} emissive out of 0..1: ${o.emissive}")
+        }
+    }
 }

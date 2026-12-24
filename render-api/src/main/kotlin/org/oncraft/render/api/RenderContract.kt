@@ -501,7 +501,11 @@ data class RenderIronYardObject(
 data class RenderIronYardMesh(
     /** Стабильный id меша внутри канала; `0` — не задан. */
     val id: Int = 0,
-    /** Индекс объекта, которому принадлежит меш; `-1` — общий меш. */
+    /**
+     * Индекс объекта, чьей мировой матрицей умножается локальная матрица меша
+     * (`world[objectIndex] * local`); `-1` — без родительской матрицы, применяется
+     * только локальная матрица самого меша (`position`/`rotation`/`scale`).
+     */
     val objectIndex: Int = -1,
     /** Плоские позиции: по 3 `Double` на вершину. */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
