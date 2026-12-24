@@ -1461,6 +1461,76 @@ const IRON_YARD_CATEGORIES: [&str; 19] = [
     "Шины",
 ];
 
+/// HSL (`h` in degrees `0..360`, `s`/`l` in `0..1`) to `#rrggbb` hex.
+fn hsl_to_hex(h: f32, s: f32, l: f32) -> String {
+    let h = ((h % 360.0) + 360.0) % 360.0;
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h / 60.0;
+    let x = c * (1.0 - (hp.rem_euclid(2.0) - 1.0).abs());
+    let (r1, g1, b1) = if hp < 1.0 {
+        (c, x, 0.0)
+    } else if hp < 2.0 {
+        (x, c, 0.0)
+    } else if hp < 3.0 {
+        (0.0, c, x)
+    } else if hp < 4.0 {
+        (0.0, x, c)
+    } else if hp < 5.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let m = l - c * 0.5;
+    let to_u8 = |v: f32| -> u32 { ((v + m) * 255.0).round().clamp(0.0, 255.0) as u32 };
+    format!("#{:02x}{:02x}{:02x}", to_u8(r1), to_u8(g1), to_u8(b1))
+}
+
+/// 24 deterministic paint shades: 12 hues x (bright, deep) rows.
+fn paint_swatch_palette() -> Vec<String> {
+    let mut out = Vec::with_capacity(24);
+    for (l, s) in [(0.52_f32, 0.74_f32), (0.30_f32, 0.68_f32)] {
+        for i in 0..12 {
+            out.push(hsl_to_hex((i as f32) * 30.0, s, l));
+        }
+    }
+    out
+}
+
+fn iy_swatch(
+    ui: &mut Paint,
+    size: [u32; 2],
+    rect: [f32; 4],
+    hex: &str,
+    chosen: bool,
+    action: &str,
+) {
+    if rect[2] <= rect[0] || rect[3] <= rect[1] {
+        return;
+    }
+    if chosen {
+        push_rect(
+            &mut ui.frame,
+            size[0] as f32,
+            size[1] as f32,
+            rect,
+            palette::ACCENT_STRONG,
+        );
+        push_rect(
+            &mut ui.frame,
+            size[0] as f32,
+            size[1] as f32,
+            [rect[0] + 2.0, rect[1] + 2.0, rect[2] - 2.0, rect[3] - 2.0],
+            hex_overlay_color(hex).unwrap_or([0.5, 0.5, 0.5, 1.0]),
+        );
+    } else if let Some(color) = hex_overlay_color(hex) {
+        push_rect(&mut ui.frame, size[0] as f32, size[1] as f32, rect, color);
+    }
+    ui.frame.regions.push(HitRegion {
+        rect,
+        action: iy_action(action),
+    });
+}
+
 fn iy_action(payload: &str) -> OverlayAction {
     OverlayAction::UiAction {
         id: "iron_yard".to_string(),
@@ -1541,7 +1611,7 @@ pub fn build_iron_yard_hud(
             py += 32.0; // car picker row
             py += 28.0; // preset buttons row
             if hud.paint_visible {
-                py += 18.0;
+                py += 62.0;
             }
             if !hud.hint.is_empty() {
                 py += 20.0;
@@ -1638,22 +1708,26 @@ pub fn build_iron_yard_hud(
         }
         y += 28.0;
         if hud.paint_visible {
-            let text = ui.fit(
-                Role::Small,
-                &format!("Цвет: {}", hud.paint_value),
-                inner - 22.0,
-            );
+            let text = ui.fit(Role::Small, &format!("Цвет: {}", hud.paint_value), inner);
             ui.text(Role::Small, &text, left, y, palette::SOFT);
-            if let Some(swatch) = hex_overlay_color(&hud.paint_value) {
-                push_rect(
-                    &mut ui.frame,
-                    width,
-                    height,
-                    [right - 16.0, y - 2.0, right - 2.0, y + 10.0],
-                    swatch,
+            y += 18.0;
+            for (idx, hex) in paint_swatch_palette().iter().enumerate() {
+                let col = (idx % 12) as f32;
+                let row = (idx / 12) as f32;
+                let gap = 3.0;
+                let sw = ((inner - 11.0 * gap) / 12.0).max(6.0);
+                let bx = left + col * (sw + gap);
+                let by = y + row * 22.0;
+                iy_swatch(
+                    &mut ui,
+                    size,
+                    [bx, by, bx + sw, by + 19.0],
+                    hex,
+                    hud.paint_value.eq_ignore_ascii_case(hex),
+                    &format!("paint:{hex}"),
                 );
             }
-            y += 18.0;
+            y += 44.0;
         }
         if !hud.hint.is_empty() {
             let hint = ui.fit(Role::Small, &hud.hint, inner);
@@ -5073,6 +5147,35 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn iron_yard_custom_paint_palette_has_24_valid_clickable_actions() {
+        let palette = paint_swatch_palette();
+        assert_eq!(24, palette.len());
+        let unique: std::collections::BTreeSet<&String> = palette.iter().collect();
+        assert_eq!(
+            24,
+            unique.len(),
+            "all 24 swatch hex colors must be distinct"
+        );
+        for hex in &palette {
+            assert_eq!(7, hex.len());
+            assert!(hex.starts_with('#'));
+            assert!(hex[1..].bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(hex_overlay_color(hex).is_some());
+        }
+
+        let frame = build_overlay(&model(IRON_YARD_SHOP), [1280, 720], &atlas());
+        let paint_regions: Vec<_> = frame.regions.iter().filter(|r| {
+            matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref().is_some_and(|p| p.starts_with("paint:#")))
+        }).collect();
+        assert_eq!(24, paint_regions.len());
+        for region in paint_regions {
+            let x = (region.rect[0] + region.rect[2]) * 0.5;
+            let y = (region.rect[1] + region.rect[3]) * 0.5;
+            assert_eq!(Some(&region.action), hit_test(&frame, x, y));
         }
     }
 }
