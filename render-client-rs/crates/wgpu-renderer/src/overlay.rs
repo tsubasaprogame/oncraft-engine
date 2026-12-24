@@ -1889,11 +1889,9 @@ pub fn build_iron_yard_hud(
             + if hud.message.is_empty() { 0.0 } else { 28.0 }
             + if hud.summary.is_empty() { 0.0 } else { 26.0 }
             + board_rows * 20.0
-            + if hud.again_label.is_empty() {
-                22.0
-            } else {
-                54.0
-            };
+            // Always reserve the bottom button row: "В гараж" is shown even if
+            // `againLabel` is empty.
+            + 54.0;
         let panel = [
             (cx - 290.0).max(margin),
             (margin + 20.0).min(height - 120.0),
@@ -1946,17 +1944,38 @@ pub fn build_iron_yard_hud(
                 y += 20.0;
             }
         }
-        if !hud.again_label.is_empty() {
+        // Two disjoint CTA buttons: back to garage on the left, next round / new
+        // series on the right, so a finished player can retune between rounds.
+        let left_x0 = panel[0] + 22.0;
+        let right_x1 = panel[2] - 22.0;
+        let gap = 10.0;
+        let total_w = (right_x1 - left_x0 - gap).max(40.0);
+        let back_w = total_w * 0.42;
+        iy_button(
+            &mut ui,
+            size,
+            [
+                left_x0,
+                panel[3] - 38.0,
+                (left_x0 + back_w).min(right_x1),
+                panel[3] - 10.0,
+            ],
+            "В гараж",
+            false,
+            true,
+            "back",
+        );
+        let again_x0 = (left_x0 + back_w + gap).min(right_x1);
+        if again_x0 < right_x1 {
             iy_button(
                 &mut ui,
                 size,
-                [
-                    panel[0] + 40.0,
-                    panel[3] - 38.0,
-                    panel[2] - 40.0,
-                    panel[3] - 10.0,
-                ],
-                &hud.again_label,
+                [again_x0, panel[3] - 38.0, right_x1, panel[3] - 10.0],
+                if hud.again_label.is_empty() {
+                    "Ещё раз"
+                } else {
+                    &hud.again_label
+                },
                 true,
                 true,
                 "again",
@@ -2119,8 +2138,15 @@ pub fn build_iron_yard_hud(
         ];
         ui.cut_panel(modal, palette::PANEL, palette::ACCENT);
         ui.text_center(Role::Heading, "Пауза", cx, modal[1] + 18.0, palette::DANGER);
-        if !hud.message.is_empty() {
-            let msg = ui.fit(Role::Small, &hud.message, modal[2] - modal[0] - 30.0);
+        // Host sets message="Пауза" on pause; avoid printing "Пауза" twice and show
+        // the round label (or any distinct message) as subtitle instead.
+        let subtitle = if !hud.message.is_empty() && hud.message != "Пауза" {
+            hud.message.as_str()
+        } else {
+            hud.heat_label.as_str()
+        };
+        if !subtitle.is_empty() {
+            let msg = ui.fit(Role::Small, subtitle, modal[2] - modal[0] - 30.0);
             ui.text_center(Role::Small, &msg, cx, modal[1] + 42.0, palette::SOFT);
         }
         iy_button(
@@ -4225,8 +4251,19 @@ mod tests {
                 "\"velocityKmh\":45,\"message\":\"Пауза\"",
             );
         let frame = build_overlay(&model(&paused), [1280, 720], &atlas());
-        assert!(frame.lines.iter().any(|line| line == "Пауза"));
+        assert_eq!(
+            frame
+                .lines
+                .iter()
+                .filter(|line| line.as_str() == "Пауза")
+                .count(),
+            1,
+            "pause title must not be duplicated by message subtitle: {:?}",
+            frame.lines
+        );
+        assert!(frame.lines.iter().any(|line| line == "РАУНД 2 / 3"));
         assert!(frame.lines.iter().any(|line| line == "Продолжить"));
+        assert!(frame.regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref() == Some("back"))));
     }
 
     const IRON_YARD_SHOP: &str = r##"{
@@ -4393,7 +4430,54 @@ mod tests {
             .lines
             .iter()
             .any(|line| line.contains("Следующий раунд")));
+        assert!(frame.lines.iter().any(|line| line == "В гараж"));
         assert!(frame.regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref() == Some("again"))));
+        let back = frame
+            .regions
+            .iter()
+            .find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref() == Some("back")))
+            .expect("back hit region");
+        let again = frame
+            .regions
+            .iter()
+            .find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref() == Some("again")))
+            .expect("again hit region");
+        assert!(
+            back.rect[2] <= again.rect[0],
+            "back and again hit rects must not overlap: {:?} {:?}",
+            back.rect,
+            again.rect
+        );
+        let bcx = (back.rect[0] + back.rect[2]) * 0.5;
+        let bcy = (back.rect[1] + back.rect[3]) * 0.5;
+        let acx = (again.rect[0] + again.rect[2]) * 0.5;
+        let acy = (again.rect[1] + again.rect[3]) * 0.5;
+        assert!(
+            matches!(hit_test(&frame, bcx, bcy), Some(OverlayAction::UiAction { id, payload }) if id == "iron_yard" && payload.as_deref() == Some("back"))
+        );
+        assert!(
+            matches!(hit_test(&frame, acx, acy), Some(OverlayAction::UiAction { id, payload }) if id == "iron_yard" && payload.as_deref() == Some("again"))
+        );
+    }
+
+    #[test]
+    fn iron_yard_result_overlay_without_again_label_still_offers_garage() {
+        let json = IRON_YARD_OVER.replace(
+            "\"againLabel\":\"Следующий раунд →\"",
+            "\"againLabel\":\"\"",
+        );
+        let frame = build_overlay(&model(&json), [1280, 720], &atlas());
+        let back = frame
+            .regions
+            .iter()
+            .find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref() == Some("back")))
+            .expect("back hit region must exist even with empty againLabel");
+        assert!(back.rect[3] <= 720.0 - 16.0 - 10.0);
+        let panel_bottom = back.rect[3] + 10.0;
+        assert!(
+            panel_bottom <= 720.0 - 16.0,
+            "panel bottom must stay inside screen: {panel_bottom}"
+        );
     }
 
     #[test]

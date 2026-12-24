@@ -5298,6 +5298,7 @@ fn iron_yard_key_action_for(
         }
         "Escape" if state == "playing" => Some(IronYardAction::new("pause", None)),
         "Escape" if state == "paused" => Some(IronYardAction::new("again", None)),
+        "KeyB" | "Escape" if state == "over" => Some(IronYardAction::new("back", None)),
         "KeyT" if state == "menu" => Some(IronYardAction::new("test", None)),
         "KeyB" | "Escape" if state == "menu" && mode != "shop" => {
             Some(IronYardAction::new("back", None))
@@ -6106,6 +6107,22 @@ mod tests {
             iron_yard_key_action_for("KeyP", Some(&playing)).map(|a| a.verb),
             None,
             "KeyP is handled once via simulation keyDown, not action"
+        );
+        let over = RenderIronYardHud {
+            state: "over".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            iron_yard_key_action_for("Escape", Some(&over)).map(|a| a.verb),
+            Some("back".to_string())
+        );
+        assert_eq!(
+            iron_yard_key_action_for("KeyB", Some(&over)).map(|a| a.verb),
+            Some("back".to_string())
+        );
+        assert_eq!(
+            iron_yard_key_action_for("Enter", Some(&over)).map(|a| a.verb),
+            Some("again".to_string())
         );
 
         // Crash-test strike gating and digit angle mapping.
