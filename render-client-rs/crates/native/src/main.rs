@@ -645,6 +645,12 @@ fn print_summary(label: &str, summary: &BridgeSummary) {
         summary.skinned_entities,
         summary.model_instances
     );
+    if let Some(state) = &summary.iron_yard_state {
+        println!(
+            "  iron-yard: hud={state} objects={} meshes={}",
+            summary.iron_yard_objects, summary.iron_yard_meshes
+        );
+    }
     if let Some(planet) = &summary.planet_id {
         println!("  planet: {planet}");
     }

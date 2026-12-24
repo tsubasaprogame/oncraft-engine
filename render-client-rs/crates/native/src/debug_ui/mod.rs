@@ -501,6 +501,9 @@ mod tests {
             model_instances: 6,
             camera: Some(oncraft_protocol::RenderCameraMode::Chase),
             player: None,
+            iron_yard_state: None,
+            iron_yard_objects: 0,
+            iron_yard_meshes: 0,
         };
         let info = live_snapshot(&summary);
         assert_eq!(7, info.sequence);
