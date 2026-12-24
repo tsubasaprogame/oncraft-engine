@@ -141,6 +141,8 @@ class IronYardCar(val i: Int, val sceneCar: SceneCar) {
     var boost: Boolean = false
     var rearm: Double = 0.0
     var skid: Boolean = false
+    var braking: Boolean = false
+    var reversing: Boolean = false
     var load: Double = 0.0
     var lastHit: String = ""
     var lastTime: Double = -10.0

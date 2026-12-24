@@ -328,6 +328,36 @@ class IronYardVisualsTest {
     }
 
     @Test
+    fun `car root carries stop intensity from braking state and drive updates braking flag`() {
+        val sim = IronYardSimulation(seed = 42L)
+        val c = sim.cars[sim.sel]
+        c.braking = true
+        assertEquals(0.0, rootEmissive(sim), 1e-9, "brake channel off in garage menu")
+
+        sim.reset(false) // PLAYING with ready countdown
+        c.braking = false
+        assertEquals(0.25, rootEmissive(sim), 1e-9, "running tail glow in race")
+        c.braking = true
+        assertEquals(1.0, rootEmissive(sim), 1e-9, "brake bright intensity when braking")
+
+        // Real drive(): Space handbrake lights braking flag, release turns it off.
+        sim.ready = 0.0
+        sim.keyDown("Space")
+        repeat(10) { sim.advance(1.0 / 60.0) }
+        assertTrue(sim.cars[sim.sel].braking, "Space brake sets car.braking")
+        assertEquals(1.0, rootEmissive(sim), 1e-9)
+        sim.keyUp("Space")
+        sim.keys.remove("Space")
+        repeat(5) { sim.advance(1.0 / 60.0) }
+        assertFalse(sim.cars[sim.sel].braking, "releasing brake clears car.braking when coasting")
+    }
+
+    private fun rootEmissive(sim: IronYardSimulation): Double {
+        val rootIdx = sim.cars[sim.sel].sceneCar.rootObjectIndex
+        return IronYardVisuals.buildObjects(sim).single { it.index == rootIdx }.emissive
+    }
+
+    @Test
     fun `fx meshes use local root or world placement and stay in alpha emissive contract`() {
         val sim = IronYardSimulation()
         val c = sim.cars[sim.sel]
