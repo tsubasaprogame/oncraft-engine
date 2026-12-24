@@ -219,6 +219,81 @@ class IronYardPresentationTest {
     }
 
     @Test
+    fun `signal is emitted only during active race or crash test run`() {
+        val sim = IronYardSimulation()
+        val presentation = IronYardPresentation(1280, 720)
+
+        // Shop: sim.time stays 0, which used to leak signal="СТАРТ".
+        assertFalse(sim.busy)
+        sim.garage()
+        var hud = assertNotNull(presentation.snapshot(sim, dt, 0, 0).ironYardHud)
+        assertEquals("", hud.signal)
+        assertEquals(0, hud.signalCountdown)
+        sim.time = 0.2
+        hud = assertNotNull(presentation.snapshot(sim, dt, 1, 1).ironYardHud)
+        assertEquals("", hud.signal)
+
+        // Active race: countdown then START then toast.
+        sim.newHeat(1)
+        sim.ready = 2.4
+        hud = assertNotNull(presentation.snapshot(sim, dt, 2, 2).ironYardHud)
+        assertEquals("3", hud.signal)
+        assertEquals(3, hud.signalCountdown)
+
+        sim.ready = 0.0
+        sim.time = 0.2
+        hud = assertNotNull(presentation.snapshot(sim, dt, 3, 3).ironYardHud)
+        assertEquals("СТАРТ", hud.signal)
+        assertEquals(0, hud.signalCountdown)
+
+        sim.toast = "МОЩНЫЙ ТАРАН  +90"
+        sim.sub = "BISON"
+        sim.until = 5.0
+        sim.time = 4.0
+        hud = assertNotNull(presentation.snapshot(sim, dt, 4, 4).ironYardHud)
+        assertEquals("МОЩНЫЙ ТАРАН  +90", hud.signal)
+        assertEquals("BISON", hud.signalSub)
+
+        // Pausing hides race signal behind clean modal.
+        sim.handleAction("pause")
+        hud = assertNotNull(presentation.snapshot(sim, dt, 5, 5).ironYardHud)
+        assertEquals("paused", hud.state)
+        assertEquals("", hud.signal)
+        assertEquals("", hud.signalSub)
+
+        // Crash-test run (menu + test) can emit START, inspect lab must not.
+        sim.garage()
+        sim.launch(false)
+        sim.ready = 0.0
+        sim.time = 0.1
+        hud = assertNotNull(presentation.snapshot(sim, dt, 6, 6).ironYardHud)
+        assertEquals("test", hud.mode)
+        assertEquals("СТАРТ", hud.signal)
+
+        var guard = 0
+        while (sim.mode != IronYardSimulation.Mode.INSPECT && guard < 200) {
+            sim.advance(0.05)
+            guard += 1
+        }
+        assertEquals(IronYardSimulation.Mode.INSPECT, sim.mode)
+        hud = assertNotNull(presentation.snapshot(sim, dt, 7, 7).ironYardHud)
+        assertEquals("inspect", hud.mode)
+        assertEquals("", hud.signal)
+
+        // Finished round never carries stale toast in signal.
+        sim.handleAction("go")
+        sim.ready = 0.0
+        sim.time = 1.0
+        sim.until = 10.0
+        sim.toast = "УДАР"
+        sim.cars[sim.sel].hp = 0.0
+        sim.advance(dt)
+        val overHud = assertNotNull(presentation.snapshot(sim, dt, 8, 8).ironYardHud)
+        assertEquals("over", overHud.state)
+        assertEquals("", overHud.signal)
+    }
+
+    @Test
     fun `recoil shifts the camera only while a pulse is fresh and enabled`() {
         val sim = IronYardSimulation()
         val presentation = IronYardPresentation()

@@ -376,10 +376,19 @@ class IronYardPresentation(
             "Мотор " + Math.round(100 - 37 * p.engine) + "% · Подвеска " +
             Math.round(100 - 10 * susp) + "% · Потери " + p.loss
 
+        // Signal is only meaningful while a race or crash-test run is actually
+        // executing; in shop `sim.time` stays 0 so an unguarded check emitted
+        // "СТАРТ" into shop HUD JSON (only hidden by the native early return).
+        val signalActive = sim.state == IronYardSimulation.State.PLAYING ||
+            (sim.state == IronYardSimulation.State.MENU && sim.mode == IronYardSimulation.Mode.TEST)
         val signal: String
         val signalSub: String
         val countdown: Int
-        if (sim.ready > 0) {
+        if (!signalActive) {
+            countdown = 0
+            signal = ""
+            signalSub = ""
+        } else if (sim.ready > 0) {
             countdown = ceil(sim.ready).toInt()
             signal = countdown.toString()
             signalSub = ""

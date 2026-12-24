@@ -59,6 +59,8 @@ class IronYardDemoSimulationTest {
         assertFalse(hud.muted)
         assertEquals("2:00", hud.timer)
         assertEquals("РАУНД 1 / 3", hud.heatLabel)
+        assertEquals("", hud.signal)
+        assertEquals(0, hud.signalCountdown)
         assertEquals(0, hud.speedKmh)
         assertEquals("N", hud.gear)
         assertEquals(9, hud.carNames.size)
