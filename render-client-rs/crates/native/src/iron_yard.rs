@@ -894,7 +894,9 @@ fn resolve_dynamic_indices(
             return Some(base.to_vec());
         }
     }
-    Some((0..m.positions.len() as u32).collect())
+    // Non-indexed triangle soup: one index per vertex, and each vertex is 3 floats
+    // in flat `positions` (so 0..vertex_count, never 0..positions.len()).
+    Some((0..vertex_count as u32).collect())
 }
 
 /// Single source of truth for whether a dynamic mesh entry will actually produce
@@ -2945,5 +2947,68 @@ mod tests {
             .instances
             .iter()
             .any(|i| i.model_id == dyn_model_id(built_id)));
+    }
+
+    #[test]
+    fn non_indexed_fx_soup_indices_cover_vertex_count_not_float_count() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let frame = test_frame();
+        // 48 triangles = 144 vertices = 432 flat position floats (N2O flame contract).
+        let positions: Vec<f64> = (0..432).map(|i| (i % 37) as f64).collect();
+        let m = RenderIronYardMesh {
+            id: 3_000_070,
+            object_index: -1,
+            positions,
+            normals: Vec::new(),
+            indices: Vec::new(),
+            visible: true,
+            color: "#146eff".to_string(),
+            emissive: 1.0,
+            alpha: 0.85,
+            blend: true,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+        };
+        let s = RenderIronYardScene {
+            objects: Vec::new(),
+            meshes: vec![m],
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let out = runtime.build_instances(Some(&s), &frame);
+        assert_eq!(out.model_uploads.len(), 1, "FX soup mesh uploads cleanly");
+        let mesh = &out.model_uploads[0].1.meshes[0];
+        assert_eq!(mesh.vertices.len(), 144);
+        assert_eq!(
+            mesh.indices.len(),
+            144,
+            "one index per vertex, not per float"
+        );
+        assert_eq!(mesh.indices.first().copied(), Some(0));
+        assert_eq!(mesh.indices.last().copied(), Some(143));
+        assert!(out
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.model_id == dyn_model_id(3_000_070)));
     }
 }

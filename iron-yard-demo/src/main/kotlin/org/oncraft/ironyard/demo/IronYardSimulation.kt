@@ -1128,7 +1128,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val speed = c.power * (1 - .085 * (flatF + flatR)) * (1 - motorLoss) *
             (if (c.boost) setup.boost else 1.0) * (.92 + .08 * c.hp / 100.0) * (1 - .37 * c.engine) *
             (1 - .09 * (front + rear)) * (if (c.broken != null) .69 else 1.0)
-        steer = if (state == State.MENU) 0.0 else
+        // A wreck (`hp <= 0`) cannot steer: bent-suspension steering pull must not
+        // curve its path. Living cars keep steering input and damage-induced pull.
+        steer = if (state == State.MENU || c.hp <= 0) 0.0 else
             steer * (1 - .38 * front) * (1 - .15 * flatF) + IronYardMath.clip(.086 * (FL - FR) + .035 * (BL - BR) + .068 * pull, -.25, .25)
         val speedRatio = IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.4)
         val sideSpeed = c.vx * b - c.vz * s
@@ -1137,25 +1139,49 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val turnRate = (if (brake) 3.48 else 2.48) * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
         val old = forward
         c.steering = IronYardMath.mix(c.steering, steer, min(1.0, h * (12 - 3 * speedRatio)))
+        val drift: Double
         if (state == State.MENU) {
             if (impactTime >= 0) forward *= exp(-1.55 * h)
+            drift = sideSpeed * exp(-(if (brake) 1.08 else 5.8 * grip) * (if (c.hop > 2) .3 else 1.0) * h)
         } else {
+            val dead = c.hp <= 0
             val stopping = ac * forward < 0 && abs(forward) > 8
             val air = if (c.hop > 2) .25 else 1.0
             val rev = if (ac < 0) min(445.0, speed * .57) else speed
             val rate = if (c.boost) 1.97 else 1.25
             var accel = if (stopping) ac * 1450 * grip else
                 ac * rev * rate * setup.thrust * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
-            if (ac == 0.0) accel = -forward * (if (c.hp > 0) .86 else 2.1)
+            // Rolling resistance: a wreck on its wheels rolls freely instead of
+            // braking harder than a live car's engine braking (`0.86` vs old `2.1`).
+            if (ac == 0.0) accel = -forward * (if (!dead) .86 else .22)
             else if (!stopping) accel -= forward * 1.25 * setup.thrust
-            forward += accel * h * air
+            var nextForward = forward + accel * h * air
+            if (ac == 0.0) {
+                // Coulomb rolling/standing floor brings slow vehicles to an exact stop
+                // without exponential tail creep.
+                val coulomb = (if (!dead) 24.0 else 95.0) * h * air
+                val drop = min(abs(nextForward), coulomb)
+                nextForward = if (nextForward >= 0.0) nextForward - drop else nextForward + drop
+            }
+            forward = nextForward
             if (abs(forward) < 1.2 && ac == 0.0) forward = 0.0
             forward = IronYardMath.clip(forward, min(-445.0, old + 640 * h), max(speed, old - 640 * h))
             if (brake) forward *= exp(-2.1 * h)
+
+            // Lateral friction: exponential tire grip for ordinary slip, capped at a
+            // Coulomb sliding-deceleration ceiling so violent side impacts skid
+            // across the arena instead of losing ~95% lateral speed in 0.5s. Wrecks
+            // slide on unsteered tires without active cornering grip.
+            val latAir = if (c.hop > 2) .3 else 1.0
+            val latRate = (if (dead) 1.5 else if (brake) 1.08 else 5.8 * grip) * latAir
+            val maxDecel = if (dead) 380.0 else 980.0
+            val expDrop = abs(sideSpeed) * (1.0 - exp(-latRate * h))
+            val latDrop = min(expDrop, maxDecel * h * latAir)
+            drift = if (sideSpeed >= 0.0) max(0.0, sideSpeed - latDrop) else min(0.0, sideSpeed + latDrop)
         }
-        val drift = sideSpeed * exp(-(if (brake) 1.08 else 5.8 * grip) * (if (c.hop > 2) .3 else 1.0) * h)
-        c.skid = state == State.PLAYING && c.hp > 0 && c.hop < 1 &&
-            (abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295))
+        c.skid = state == State.PLAYING && c.hop < 1 &&
+            (if (c.hp > 0) abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295)
+            else abs(drift) > 95)
         c.braking = state == State.PLAYING && (brake || (ac < 0.0 && forward > 10.0))
         c.reversing = state == State.PLAYING && forward < -10.0
         c.load = IronYardMath.mix(c.load, IronYardMath.clip((forward - old) / h / 1200.0, -1.0, 1.0), min(1.0, 14 * h))
@@ -1283,6 +1309,30 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         return Overlap(best, nx, nz, c.x + nx * along + nz * t, c.z + nz * along - nx * t)
     }
 
+    /**
+     * Circular arena boundary test at radius 1148 over `c.hull` (already rotated by yaw).
+     * Returns `[nx, nz, contactX, contactZ, penetration]` with outward normal or null.
+     */
+    private fun arenaWallContact(c: IronYardCar): DoubleArray? {
+        var far = 1148.0
+        for (pt in c.hull) far = max(far, hypot(c.x + pt[0], c.z + pt[1]))
+        if (far <= 1148.0) return null
+        var x = 0.0
+        var z = 0.0
+        var num = 0
+        for (pt in c.hull) {
+            if (hypot(c.x + pt[0], c.z + pt[1]) > far - 1.2) {
+                x += c.x + pt[0]
+                z += c.z + pt[1]
+                num++
+            }
+        }
+        x /= num
+        z /= num
+        val r = hypot(x, z)
+        return doubleArrayOf(x / r, z / r, x, z, far - 1148.0)
+    }
+
     fun solve(h: Double) {
         time += h
         val active = cars.filter { it.active }
@@ -1293,29 +1343,11 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
 
         for (a in active.indices) {
             val c = active[a]
-            val s = sin(c.yaw)
-            val b = cos(c.yaw)
-            var far = 1148.0
-            for (pt in c.hull) far = max(far, hypot(c.x + pt[0], c.z + pt[1]))
-            if (far > 1148.0) {
-                var x = 0.0
-                var z = 0.0
-                var num = 0
-                for (pt in c.hull) {
-                    if (hypot(c.x + pt[0], c.z + pt[1]) > far - 1.2) {
-                        x += c.x + pt[0]
-                        z += c.z + pt[1]
-                        num++
-                    }
-                }
-                x /= num
-                z /= num
-                val r = hypot(x, z)
-                val nx = x / r
-                val nz = z / r
-                c.x -= nx * (far - 1148.0)
-                c.z -= nz * (far - 1148.0)
-                contact(c, null, nx, nz, x, z)
+            val wc = arenaWallContact(c)
+            if (wc != null) {
+                c.x -= wc[0] * wc[4]
+                c.z -= wc[1] * wc[4]
+                contact(c, null, wc[0], wc[1], wc[2], wc[3])
                 if (state == State.PLAYING && c.boost) {
                     c.boost = false
                     c.rearm = .52
@@ -1349,6 +1381,15 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     b.x += d * (1 - f) * o.nx
                     b.z += d * (1 - f) * o.nz
                 }
+            }
+        }
+        // Car-car separation above can shove a car through the ring boundary; keep
+        // hulls inside the arena after positional pushes (position-only containment).
+        for (c in active) {
+            val wc = arenaWallContact(c)
+            if (wc != null) {
+                c.x -= wc[0] * wc[4]
+                c.z -= wc[1] * wc[4]
             }
         }
 

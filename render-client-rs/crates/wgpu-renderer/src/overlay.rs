@@ -2023,11 +2023,12 @@ pub fn build_iron_yard_hud(
     // In race `damage` prepends the last hit label ("Скользящий · Переднее Л -1 / ..."),
     // which overflowed 370 px and ellipsized "Потери"; 428 px fits the full line.
     let top_w = if menu { 370.0 } else { 428.0 };
+    let top_h = if menu { 84.0 } else { 92.0 };
     let top = [
         margin,
         margin,
         (margin + top_w).min(width - margin),
-        margin + 84.0,
+        margin + top_h,
     ];
     ui.panel(top, palette::PANEL);
     let left = top[0] + 12.0;
@@ -2443,16 +2444,18 @@ pub fn build_iron_yard_hud(
         let controls = format!("{}   {}", hud.sound_label, hud.kick_label);
         let strip = [
             (cx - 130.0).max(margin),
-            height - margin - 26.0,
+            height - margin - 28.0,
             (cx + 130.0).min(width - margin),
             height - margin,
         ];
         ui.panel(strip, palette::PANEL);
-        ui.text_center(
+        let label = ui.fit(Role::Eyebrow, &controls, strip[2] - strip[0] - 20.0);
+        ui.text_middle(
             Role::Eyebrow,
-            &controls,
-            cx,
-            height - margin - 8.0,
+            &label,
+            strip[0] + 10.0,
+            strip[1],
+            strip[3],
             palette::MUTED,
         );
     }
