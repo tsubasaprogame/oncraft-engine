@@ -365,3 +365,139 @@ fn noop_model_scene_frustum_culls_far_chunks_and_shadow_casters() {
         assert_eq!(2, renderer.model_scene_shadow_caster_count(cascade));
     }
 }
+
+fn quad_scene(alpha_mode: ModelAlphaMode) -> ModelScene {
+    let material = ModelMaterial {
+        base_color: [0.8, 0.2, 0.2, 0.8],
+        alpha_mode,
+        ..Default::default()
+    };
+    ModelScene {
+        meshes: vec![ModelMesh {
+            vertices: vec![
+                Vertex {
+                    position: [0.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [0.0, 0.0],
+                },
+                Vertex {
+                    position: [2.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [1.0, 0.0],
+                },
+                Vertex {
+                    position: [2.0, 2.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [1.0, 1.0],
+                },
+                Vertex {
+                    position: [0.0, 2.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [0.0, 1.0],
+                },
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+        }],
+        materials: vec![material],
+        textures: Vec::new(),
+        draws: vec![ModelDraw {
+            mesh: 0,
+            material: 0,
+            model: Mat4::IDENTITY,
+        }],
+    }
+}
+
+#[test]
+fn noop_upsert_model_asset_replaces_registered_geometry_and_keeps_register_strict() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let id = "iron-yard-dyn-1001";
+
+    // Unknown model id is skipped by set_model_instances before registration/upsert.
+    let instances = ModelInstanceFrame::with_instances(vec![
+        ModelInstanceDraw::new("a", id, Mat4::IDENTITY),
+        ModelInstanceDraw::new("b", id, Mat4::from_translation(Vec3::new(4.0, 0.0, 0.0))),
+    ]);
+    let before = renderer.set_model_instances(Some(&instances));
+    assert_eq!(2, before.skipped_unknown_models);
+
+    // Upsert on a new id inserts it and returns its triangle count.
+    let stats = renderer
+        .upsert_model_asset(id, &quad_scene(ModelAlphaMode::Opaque))
+        .expect("upsert inserts new model");
+    assert_eq!(2, stats.triangles);
+    assert_eq!(1, stats.draws);
+    assert_eq!(1, renderer.registered_model_count());
+
+    // register_model_asset still rejects duplicate ids after upsert.
+    assert!(matches!(
+        renderer.register_model_asset(id, &quad_scene(ModelAlphaMode::Opaque)),
+        Err(ModelSceneError::DuplicateModelId(_))
+    ));
+
+    let expanded = renderer.set_model_instances(Some(&instances));
+    assert_eq!(0, expanded.skipped_unknown_models);
+    assert_eq!(2, expanded.instances);
+    assert_eq!(4, expanded.triangles, "2 instances x 2 triangles per quad");
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
+        .expect("upserted model encodes");
+
+    // Upsert replacing geometry with a smaller triangle mesh reuses same model id slot.
+    let tri = ModelScene {
+        meshes: vec![triangle_mesh()],
+        materials: vec![ModelMaterial::default()],
+        textures: Vec::new(),
+        draws: vec![ModelDraw {
+            mesh: 0,
+            material: 0,
+            model: Mat4::IDENTITY,
+        }],
+    };
+    let replaced = renderer
+        .upsert_model_asset(id, &tri)
+        .expect("upsert replaces geometry");
+    assert_eq!(1, replaced.triangles);
+    assert_eq!(
+        1,
+        renderer.registered_model_count(),
+        "upsert must not grow registry size"
+    );
+
+    let expanded2 = renderer.set_model_instances(Some(&instances));
+    assert_eq!(
+        2, expanded2.triangles,
+        "2 instances x 1 triangle after replacement"
+    );
+    assert_eq!(2, expanded2.instance_draws);
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
+        .expect("replaced geometry encodes cleanly");
+}
+
+#[test]
+fn noop_upsert_model_asset_switches_alpha_mode_and_renders_both_paths() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let id = "iron-yard-dyn-2002";
+    for mode in [
+        ModelAlphaMode::Opaque,
+        ModelAlphaMode::Blend,
+        ModelAlphaMode::Opaque,
+    ] {
+        renderer
+            .upsert_model_asset(id, &quad_scene(mode))
+            .expect("upsert alpha mode");
+        let frame = ModelInstanceFrame::with_instances(vec![
+            ModelInstanceDraw::new("x", id, Mat4::IDENTITY),
+            ModelInstanceDraw::new("y", id, Mat4::from_translation(Vec3::new(1.0, 1.0, 0.0))),
+        ]);
+        let stats = renderer.set_model_instances(Some(&frame));
+        assert_eq!(2, stats.instances);
+        assert_eq!(0, stats.skipped_unknown_models);
+        renderer
+            .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
+            .expect("both opaque and blend pipelines encode after upsert");
+    }
+}
