@@ -465,6 +465,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.susp = hashMapOf("FL" to 0.0, "FR" to 0.0, "BL" to 0.0, "BR" to 0.0)
             c.pitch = 0.0; c.pitchV = 0.0; c.rollV = 0.0; c.roll = 0.0
             c.hop = 0.0; c.up = 0.0; c.steering = 0.0; c.prevT = null; c.load = 0.0; c.skid = false
+            c.braking = false; c.reversing = false
             c.sink = 0.0
             c.lastHit = ""; c.lastTime = -10.0; c.spin = 0.0; c.turn = 0.0; c.hp = 100.0
             c.cool = 0.0; c.reverse = 0.0; c.stuck = 0.0
@@ -1155,6 +1156,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val drift = sideSpeed * exp(-(if (brake) 1.08 else 5.8 * grip) * (if (c.hop > 2) .3 else 1.0) * h)
         c.skid = state == State.PLAYING && c.hp > 0 && c.hop < 1 &&
             (abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295))
+        c.braking = state == State.PLAYING && (brake || (ac < 0.0 && forward > 10.0))
+        c.reversing = state == State.PLAYING && forward < -10.0
         c.load = IronYardMath.mix(c.load, IronYardMath.clip((forward - old) / h / 1200.0, -1.0, 1.0), min(1.0, 14 * h))
         c.vx = forward * s + drift * b
         c.vz = forward * b - drift * s

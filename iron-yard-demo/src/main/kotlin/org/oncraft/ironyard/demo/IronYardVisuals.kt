@@ -39,7 +39,15 @@ object IronYardVisuals {
                 scale = RenderVector3(1.0, 1.0, 1.0),
                 visible = true,
                 color = c.paintColor("hood") ?: IronYardData.native[c.i],
-                emissive = 0.0,
+                // Car root is a kind=0 group (no mesh of its own), so native uses
+                // its `emissive` as the stop-light intensity channel for attached
+                // red lamp lenses/diodes and tail strips (0.25 running glow in
+                // races, 1.0 brake, 0.0 outside active play). Never tints panels.
+                emissive = if (sim.state == IronYardSimulation.State.PLAYING) {
+                    if (c.braking) 1.0 else 0.25
+                } else {
+                    0.0
+                },
                 alpha = 1.0,
                 blend = false,
             )

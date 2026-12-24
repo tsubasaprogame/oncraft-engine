@@ -290,6 +290,31 @@ fn is_billboard_text(name: &str) -> bool {
     name.starts_with("P46 board text")
 }
 
+/// Self-glow `emissive_add` for attached, un-overridden lamp child meshes, by
+/// material role in the mesh name (same naming convention as `base_color_srgb`).
+/// Headlights glow steadily, stop lamps use the host-supplied `stop_intensity`
+/// (braking decision lives only on the host), amber markers glow softly.
+fn base_lamp_emissive(name: &str, stop_intensity: f32) -> f32 {
+    let lower = name.to_ascii_lowercase();
+    let Some(i) = lower.rfind(' ') else {
+        return 0.0;
+    };
+    let parent = &lower[..i];
+    let leaf = &lower[i + 1..];
+    if leaf == "lens" && (parent.contains("lamp") || parent.contains("head")) {
+        return 0.8;
+    }
+    if (parent.contains("red") && (leaf == "diode" || leaf == "lens"))
+        || (parent.contains("tail") && leaf == "strip")
+    {
+        return stop_intensity;
+    }
+    if leaf == "amber" {
+        return 0.3;
+    }
+    0.0
+}
+
 fn base_color_srgb(name: &str) -> [f32; 3] {
     if is_billboard_text(name) {
         // Dark charcoal lettering on the olive (#626f46) billboard face.
@@ -999,7 +1024,20 @@ impl IronYardRuntime {
             };
             let tint_linear = srgb_to_linear_rgb(srgb);
 
-            let emissive_add = ov.map_or(0.0, |o| o.emissive.clamp(0.0, 1.0)) as f32;
+            let ov_emissive = ov.map_or(0.0, |o| o.emissive.clamp(0.0, 1.0)) as f32;
+            let lamp_base = if ov.is_none() {
+                if let Some(root_idx) = car_of[i] {
+                    let stop_i = overrides
+                        .get(&root_idx)
+                        .map_or(0.25, |r| r.emissive.clamp(0.0, 1.0) as f32);
+                    base_lamp_emissive(&base.name, stop_i)
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let emissive_add = ov_emissive.max(lamp_base);
             let emissive = [
                 tint_linear[0] * emissive_add * 1.6,
                 tint_linear[1] * emissive_add * 1.6,
@@ -1801,6 +1839,117 @@ mod tests {
                 "billboard text instance iy-{ti} present in static draw list"
             );
         }
+    }
+
+    #[test]
+    fn attached_lamp_children_glow_by_role_and_follow_host_stop_intensity() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let graph = &runtime.graph;
+        let root_i = graph
+            .asset
+            .objects
+            .iter()
+            .position(|o| o.name == "08 REDLINE")
+            .expect("REDLINE root") as i32;
+
+        let group_child = |group_name: &str, leaf: &str| -> i32 {
+            let g = graph
+                .asset
+                .objects
+                .iter()
+                .position(|o| o.name == group_name)
+                .unwrap_or_else(|| panic!("missing group {group_name}")) as i32;
+            graph
+                .asset
+                .objects
+                .iter()
+                .enumerate()
+                .position(|(i, o)| {
+                    graph.parents[i] == g && o.name.to_ascii_lowercase().ends_with(leaf)
+                })
+                .map(|i| i as i32)
+                .unwrap_or_else(|| panic!("missing {group_name} child {leaf}"))
+        };
+
+        let head_lens = group_child("D7/lampL", " lens");
+        let stop_lens = group_child("D7/redL", " lens");
+        let stop_diode = group_child("D7/redL", " diode");
+        let amber = group_child("D7/redL", " amber");
+        let tail_strip = group_child("D7/tail", " strip");
+        let bezel = group_child("D7/lampL", " bezel"); // non-glowing control
+
+        let scene_with_stop = |stop_emissive: f64| RenderIronYardScene {
+            objects: vec![RenderIronYardObject {
+                index: root_i,
+                position: RenderVector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                rotation: RenderVector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                scale: RenderVector3 {
+                    x: 1.0,
+                    y: 1.0,
+                    z: 1.0,
+                },
+                visible: true,
+                color: "#c43421".to_string(),
+                emissive: stop_emissive,
+                alpha: 1.0,
+                blend: false,
+            }],
+            meshes: Vec::new(),
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+
+        let out_brake = runtime.build_instances(Some(&scene_with_stop(1.0)), &test_frame());
+        let em = |idx: i32, out: &IronYardFrame| {
+            out.model_instances
+                .instances
+                .iter()
+                .find(|i| i.id == format!("iy-{idx}"))
+                .unwrap_or_else(|| panic!("instance iy-{idx} drawn"))
+                .emissive
+        };
+        for idx in [stop_lens, stop_diode, tail_strip] {
+            let e = em(idx, &out_brake);
+            assert!(
+                e[0] > 0.5 && e[0] > e[2] * 2.0,
+                "red stop lamp {idx} glows red on brake: {e:?}"
+            );
+        }
+        assert!(em(head_lens, &out_brake)[0] > 0.5, "headlight lens glows");
+        assert!(em(amber, &out_brake)[0] > 0.1, "amber marker glows softly");
+        assert_eq!(
+            em(bezel, &out_brake),
+            [0.0, 0.0, 0.0],
+            "non-lamp bezel must not glow"
+        );
+
+        let out_park = runtime.build_instances(Some(&scene_with_stop(0.0)), &test_frame());
+        for idx in [stop_lens, stop_diode, tail_strip] {
+            assert_eq!(
+                em(idx, &out_park),
+                [0.0, 0.0, 0.0],
+                "stop lamp {idx} off when host intensity 0"
+            );
+        }
+        assert!(
+            em(head_lens, &out_park)[0] > 0.5,
+            "headlight stays lit independently of stop intensity"
+        );
+        assert_eq!(em(bezel, &out_park), [0.0, 0.0, 0.0]);
     }
 
     #[test]
