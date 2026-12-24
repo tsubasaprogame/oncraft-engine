@@ -286,7 +286,15 @@ fn is_glass_name(name: &str) -> bool {
 /// `IronYardPalette` material keywords plus arena surface colors. Child parts
 /// (`<parent> <leaf>`) are matched by leaf first so e.g. a lamp bezel stays
 /// dark while the lens is bright and a tail guard is metal.
+fn is_billboard_text(name: &str) -> bool {
+    name.starts_with("P46 board text")
+}
+
 fn base_color_srgb(name: &str) -> [f32; 3] {
+    if is_billboard_text(name) {
+        // Dark charcoal lettering on the olive (#626f46) billboard face.
+        return hex_srgb_or("#1b1a18", [0.1, 0.1, 0.1]);
+    }
     if name.starts_with("FX Fire") {
         return hex_srgb_or("#ff7a1f", [1.0, 0.5, 0.1]);
     }
@@ -490,23 +498,25 @@ pub struct IronYardSceneGraph {
     pub asset: oncraft_wgpu_renderer::IronYardSceneAsset,
     pub parents: Vec<i32>,
     base_local: Vec<Mat4>,
-    /// Mesh object indices drawn from the hierarchy (excludes BrakeTrails placeholder
-    /// and unrecoverably flattened billboard text decals).
+    /// Mesh object indices drawn from the hierarchy (excludes only the BrakeTrails
+    /// placeholder; flattened billboard text decals are recentered onto the board).
     mesh_indices: Vec<usize>,
     car_roots: HashSet<usize>,
     blend_geometries: HashSet<usize>,
+    billboard_text_geometries: HashSet<usize>,
 }
 
 impl IronYardSceneGraph {
     pub fn new(asset: oncraft_wgpu_renderer::IronYardSceneAsset) -> Self {
         let parents = infer_parents(&asset.objects);
-        let base_local = asset
+        let mut base_local = asset
             .objects
             .iter()
             .map(|o| base_local_matrix(o.position, o.rotation, o.scale))
             .collect::<Vec<_>>();
         let mut car_roots = HashSet::new();
         let mut blend_geometries = HashSet::new();
+        let mut billboard_text_geometries = HashSet::new();
         for (i, o) in asset.objects.iter().enumerate() {
             if is_car_root(&o.name, o.kind) {
                 car_roots.insert(i);
@@ -521,17 +531,32 @@ impl IronYardSceneGraph {
             {
                 blend_geometries.insert(o.geometry_index as usize);
             }
+            if o.kind == 1 && o.geometry_index >= 0 && is_billboard_text(&o.name) {
+                billboard_text_geometries.insert(o.geometry_index as usize);
+                // In IYS1 the glyph meshes keep skewed flat-canvas vertex offsets
+                // (e.g. x around -360) while the node local position is (0, y, 2.7).
+                // Once vertices are recentered to their own AABB center by
+                // geom_to_centered_model_mesh, place each line cleanly on the
+                // board's +Z front face (board local bounds x[-88,88] y[-41.5,41.5]
+                // z[-2,2]) at its authored line height and 0.6 units proud of it.
+                // Parent in infer_parents is P46/board, so the text also rides the
+                // board piece if the billboard breaks apart.
+                let parent_is_board = parents
+                    .get(i)
+                    .copied()
+                    .filter(|p| *p >= 0)
+                    .and_then(|p| asset.objects.get(p as usize))
+                    .is_some_and(|p| p.name == "P46/board");
+                if parent_is_board {
+                    base_local[i] = Mat4::from_translation(Vec3::new(0.0, o.position[1], 2.6));
+                }
+            }
         }
         let mesh_indices = asset
             .objects
             .iter()
             .enumerate()
-            .filter(|(_, o)| {
-                o.kind == 1
-                    && o.geometry_index >= 0
-                    && o.name != "BrakeTrails"
-                    && !o.name.starts_with("P46 board text")
-            })
+            .filter(|(_, o)| o.kind == 1 && o.geometry_index >= 0 && o.name != "BrakeTrails")
             .map(|(i, _)| i)
             .collect();
 
@@ -542,6 +567,7 @@ impl IronYardSceneGraph {
             mesh_indices,
             car_roots,
             blend_geometries,
+            billboard_text_geometries,
         }
     }
 
@@ -562,8 +588,12 @@ impl IronYardSceneGraph {
                 .map(|o| o.name.as_str())
                 .unwrap_or("");
             let (metallic, roughness) = material_params_for_name(representative_name);
-            let scene =
-                single_mesh_model_scene(&geom_to_model_mesh(geom), false, metallic, roughness);
+            let mesh = if self.billboard_text_geometries.contains(&gi) {
+                geom_to_centered_model_mesh(geom)
+            } else {
+                geom_to_model_mesh(geom)
+            };
+            let scene = single_mesh_model_scene(&mesh, false, metallic, roughness);
             out.push((opaque_model_id(gi), scene));
             if self.blend_geometries.contains(&gi) {
                 out.push((
@@ -575,6 +605,36 @@ impl IronYardSceneGraph {
         out.push((MARK_MODEL_ID.to_string(), mark_quad_model_scene()));
         out
     }
+}
+
+fn geom_to_centered_model_mesh(geom: &oncraft_wgpu_renderer::IronYardGeometry) -> ModelMesh {
+    let mut mesh = geom_to_model_mesh(geom);
+    if mesh.vertices.is_empty() {
+        return mesh;
+    }
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for v in &mesh.vertices {
+        for k in 0..3 {
+            if v.position[k] < min[k] {
+                min[k] = v.position[k];
+            }
+            if v.position[k] > max[k] {
+                max[k] = v.position[k];
+            }
+        }
+    }
+    let c = [
+        0.5 * (min[0] + max[0]),
+        0.5 * (min[1] + max[1]),
+        0.5 * (min[2] + max[2]),
+    ];
+    for v in &mut mesh.vertices {
+        for k in 0..3 {
+            v.position[k] -= c[k];
+        }
+    }
+    mesh
 }
 
 fn geom_to_model_mesh(geom: &oncraft_wgpu_renderer::IronYardGeometry) -> ModelMesh {
@@ -1638,6 +1698,109 @@ mod tests {
             .find(|i| i.id == format!("iy-{n2o_index}"))
             .expect("instance drawn");
         assert_eq!(inst0.tint[3], 0.0);
+    }
+
+    #[test]
+    fn billboard_text_decals_recenter_onto_board_front_face() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let graph = &runtime.graph;
+        let text_indices: Vec<usize> = graph
+            .asset
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| is_billboard_text(&o.name))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(text_indices.len(), 2, "two billboard text lines expected");
+
+        let assets = graph.model_assets();
+        for ti in &text_indices {
+            let o = &graph.asset.objects[*ti];
+            assert!(
+                graph.mesh_indices.contains(ti),
+                "billboard text object must be drawn"
+            );
+            let gi = o.geometry_index as usize;
+            let board_i = graph.parents[*ti];
+            assert!(board_i >= 0 && graph.asset.objects[board_i as usize].name == "P46/board");
+
+            // Board local AABB from its geometry.
+            let bg = &graph.asset.geometries
+                [graph.asset.objects[board_i as usize].geometry_index as usize];
+            let mut bmin = [f32::INFINITY; 3];
+            let mut bmax = [f32::NEG_INFINITY; 3];
+            for p in bg.positions.as_chunks::<3>().0 {
+                for k in 0..3 {
+                    bmin[k] = bmin[k].min(p[k]);
+                    bmax[k] = bmax[k].max(p[k]);
+                }
+            }
+
+            let model_id = opaque_model_id(gi);
+            let scene = assets
+                .iter()
+                .find(|(id, _)| id == &model_id)
+                .expect("text model asset")
+                .1
+                .clone();
+            let verts = &scene.meshes[0].vertices;
+            assert!(!verts.is_empty());
+            for v in verts {
+                let local_pt = graph.base_local[*ti].transform_point3(Vec3::from(v.position));
+                assert!(
+                    local_pt.x >= bmin[0] - 0.5 && local_pt.x <= bmax[0] + 0.5,
+                    "text X inside board face: {}",
+                    local_pt.x
+                );
+                assert!(
+                    local_pt.y >= bmin[1] - 0.5 && local_pt.y <= bmax[1] + 0.5,
+                    "text Y inside board face: {}",
+                    local_pt.y
+                );
+                assert!(
+                    local_pt.z > bmax[2] + 0.2 && local_pt.z < bmax[2] + 2.0,
+                    "text Z sits cleanly in front of board front face: {} vs {}",
+                    local_pt.z,
+                    bmax[2]
+                );
+            }
+
+            let text_srgb = base_color_srgb(&o.name);
+            let board_srgb = base_color_srgb("P46/board");
+            assert!(
+                text_srgb[0] < 0.2 && text_srgb[1] < 0.2,
+                "lettering is dark"
+            );
+            assert!(
+                board_srgb[1] > text_srgb[1] + 0.15,
+                "lettering contrasts against olive board"
+            );
+        }
+
+        // Un-overridden scene draws both text instances via model instances.
+        let scene = RenderIronYardScene {
+            objects: Vec::new(),
+            meshes: Vec::new(),
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let out = runtime.build_instances(Some(&scene), &test_frame());
+        for ti in &text_indices {
+            assert!(
+                out.model_instances
+                    .instances
+                    .iter()
+                    .any(|i| i.id == format!("iy-{ti}")),
+                "billboard text instance iy-{ti} present in static draw list"
+            );
+        }
     }
 
     #[test]
