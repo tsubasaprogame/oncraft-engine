@@ -458,8 +458,13 @@ function Start-BridgeProcess {
     )
 
     $arguments = "/d /s /c `"`"$gradle`" --no-daemon $Project $ExtraArguments --console=plain`""
+    $cmdExe = $env:ComSpec
+    if ([string]::IsNullOrWhiteSpace($cmdExe)) {
+        $winRoot = if ([string]::IsNullOrWhiteSpace($env:SystemRoot)) { 'C:\Windows' } else { $env:SystemRoot }
+        $cmdExe = Join-Path $winRoot 'System32\cmd.exe'
+    }
     $process = Start-Process `
-        -FilePath $env:ComSpec `
+        -FilePath $cmdExe `
         -ArgumentList $arguments `
         -WorkingDirectory $root `
         -WindowStyle Hidden `
