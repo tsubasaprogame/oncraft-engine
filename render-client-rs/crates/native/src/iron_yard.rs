@@ -637,6 +637,11 @@ impl IronYardRuntime {
         self.graph.model_assets()
     }
 
+    #[cfg(test)]
+    pub fn uploaded_dyn_count(&self) -> usize {
+        self.uploaded_dyn.len()
+    }
+
     /// Build render-space model instances for one frame. Safe with `scene = None`
     /// (static yard and parked props still render).
     pub fn build_instances(
@@ -1264,5 +1269,78 @@ mod tests {
         );
         assert!(bad_frame.model_uploads.is_empty());
         assert_eq!(bad_frame.model_instances.instances.len(), baseline);
+    }
+
+    #[test]
+    fn repeated_tuning_cycles_keep_gpu_model_count_bounded() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let frame = test_frame();
+        for cycle in 0..20 {
+            let mut meshes = Vec::new();
+            for slot in 0..40 {
+                let id = 1000 + (slot % (2 + (cycle % 39)));
+                meshes.push(oncraft_protocol::RenderIronYardMesh {
+                    id,
+                    object_index: -1,
+                    positions: vec![0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 4.0, 0.0],
+                    normals: Vec::new(),
+                    indices: vec![0, 1, 2],
+                    visible: true,
+                    color: "#ff8800".to_string(),
+                    emissive: 0.0,
+                    alpha: 1.0,
+                    blend: false,
+                    position: RenderVector3 {
+                        x: 0.0,
+                        y: 10.0,
+                        z: 0.0,
+                    },
+                    rotation: RenderVector3 {
+                        x: 0.0,
+                        y: 0.0,
+                        z: 0.0,
+                    },
+                    scale: RenderVector3 {
+                        x: 1.0,
+                        y: 1.0,
+                        z: 1.0,
+                    },
+                });
+            }
+            // Deduplicate by id to emulate one active mesh per id.
+            let mut seen = std::collections::BTreeSet::new();
+            meshes.retain(|m| seen.insert(m.id));
+            runtime.build_instances(
+                Some(&RenderIronYardScene {
+                    objects: Vec::new(),
+                    meshes: meshes.clone(),
+                    marks: Vec::new(),
+                    marks_changed: false,
+                }),
+                &frame,
+            );
+            // Cached frame with no positions -> zero uploads.
+            for m in &mut meshes {
+                m.positions.clear();
+                m.indices.clear();
+            }
+            let cached = runtime.build_instances(
+                Some(&RenderIronYardScene {
+                    objects: Vec::new(),
+                    meshes,
+                    marks: Vec::new(),
+                    marks_changed: false,
+                }),
+                &frame,
+            );
+            assert!(cached.model_uploads.is_empty());
+        }
+        assert!(runtime.uploaded_dyn_count() <= 40);
     }
 }

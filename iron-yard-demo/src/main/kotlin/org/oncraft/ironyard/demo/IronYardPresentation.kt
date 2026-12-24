@@ -36,7 +36,7 @@ class IronYardPresentation(
     var height: Int = DEFAULT_HEIGHT,
 ) {
     private var camera: RenderCamera? = null
-    private val meshTracker = IronYardMeshTracker()
+    internal val meshTracker = IronYardMeshTracker()
 
     fun snapshot(
         sim: IronYardSimulation,

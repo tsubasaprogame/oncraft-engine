@@ -420,6 +420,9 @@ class IronYardMeshTracker {
     private val sentGeometry = HashSet<Int>()
     private var nextId = 1_000
 
+    /** Number of distinct allocated mesh ids (diagnostics / soak assertions). */
+    val allocatedCount: Int get() = ids.size
+
     fun id(key: String): Int = ids.getOrPut(key) { nextId++ }
 
     fun needsGeometry(id: Int, geometryDirty: Boolean, fullRefresh: Boolean): Boolean =
