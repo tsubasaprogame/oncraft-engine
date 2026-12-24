@@ -4,6 +4,8 @@ import org.oncraft.render.api.RenderIronYardMesh
 import org.oncraft.render.api.RenderIronYardObject
 import org.oncraft.render.api.RenderVector3
 import java.util.LinkedHashMap
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.asin
 import kotlin.math.cos
@@ -12,6 +14,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Трансформы объектов сцены IRON YARD по render(dt) из JS-эталона. */
 object IronYardVisuals {
@@ -80,6 +83,51 @@ object IronYardVisuals {
                     blend = false,
                 )
             }
+            // Painted body panels and tinted glass keep their authored part
+            // anchors (unoverride children inherit the car root pose). The
+            // native renderer applies `alpha`/`blend` to glass geometries.
+            for (p in c.parts.values) {
+                if (p.free || p.off || p.objectIndex < 0) continue
+                val key = p.key
+                val glass = Regex("^(wind|rear|port)").containsMatchIn(key)
+                val panel = Regex("^(hood|roof|deck|quarter|door|fender)").containsMatchIn(key)
+                if (!glass && !panel) continue
+                out += RenderIronYardObject(
+                    index = p.objectIndex,
+                    position = RenderVector3(p.px, p.py, p.pz),
+                    rotation = RenderVector3(
+                        p.rx / IronYardMath.DEG,
+                        p.ry / IronYardMath.DEG,
+                        p.rz / IronYardMath.DEG,
+                    ),
+                    scale = RenderVector3(1.0, 1.0, 1.0),
+                    visible = true,
+                    color = IronYardPalette.colorForPart(c, key),
+                    emissive = IronYardPalette.emissiveForPart(c, key),
+                    alpha = if (glass) c.paintAlpha(key) / 100.0 else 1.0,
+                    blend = glass,
+                )
+            }
+            // Non-hinged parts shifted by impacts (`p.shift`) still move in pose.
+            for (p in c.parts.values) {
+                val s = p.shift ?: continue
+                if (p.hinge != null || p.free || p.off || p.objectIndex < 0) continue
+                out += RenderIronYardObject(
+                    index = p.objectIndex,
+                    position = RenderVector3(p.px + s.x, p.py + s.y, p.pz + s.z),
+                    rotation = RenderVector3(
+                        p.rx / IronYardMath.DEG,
+                        p.ry / IronYardMath.DEG,
+                        (p.rz + s.twist) / IronYardMath.DEG,
+                    ),
+                    scale = RenderVector3(1.0, 1.0, 1.0),
+                    visible = true,
+                    color = IronYardPalette.colorForPart(c, p.key),
+                    emissive = IronYardPalette.emissiveForPart(c, p.key),
+                    alpha = 1.0,
+                    blend = false,
+                )
+            }
             // Hinged parts and hitch children: doors, hood/deck with boost/spoiler,
             // bumpers/rams/lamps — all poses come from the shared helper so stock
             // overrides and built dynamic meshes never diverge.
@@ -135,6 +183,7 @@ object IronYardVisuals {
             val tilt = if (f.tire) f.spinX else if (f.rest != 0) 0.0 else
                 sin(f.age * 4) * 1.34 * IronYardMath.clip((f.y - 5) / 28, 0.0, 1.0)
             val ang = f.angle - c.A
+            val glass = Regex("^(wind|rear|port)").containsMatchIn(f.piece.key)
             out += RenderIronYardObject(
                 index = f.piece.objectIndex,
                 position = RenderVector3(U * cr + W * sr, W * cr - U * sr, V * cp - Y * sp),
@@ -150,8 +199,8 @@ object IronYardVisuals {
                 visible = true,
                 color = IronYardPalette.colorForPart(c, f.piece.key),
                 emissive = IronYardPalette.emissiveForPart(c, f.piece.key),
-                alpha = 1.0,
-                blend = false,
+                alpha = if (glass) c.paintAlpha(f.piece.key) / 100.0 else 1.0,
+                blend = glass,
             )
         }
         // Prop roots: only props displaced by physics or broken (drawProps writes
@@ -219,86 +268,6 @@ object IronYardVisuals {
                 blend = true,
             )
         }
-        // Active N2O flame, sparks and shard bursts use the authored scene FX meshes
-        // (base visible=false, so omitting them on the next frame hides them again).
-        for (c in sim.cars) {
-            if (!c.active) continue
-            val n2o = sim.scene.objectsByName["N2O${c.i}"]
-            if (n2o != null && (c.boost || c.lit)) {
-                val tip = c.parts["tip1"] ?: c.parts["tip-1"]
-                val tx = if (tip != null && !tip.free && !tip.off) tip.px else 0.0
-                val ty = if (tip != null && !tip.free && !tip.off) tip.py else c.r * 0.5
-                val tz = if (tip != null && !tip.free && !tip.off) tip.pz else -c.l * 0.85
-                val flicker = 3.2 + 0.7 * sin(sim.time * 70.0)
-                out += RenderIronYardObject(
-                    index = n2o.index,
-                    position = RenderVector3(tx, ty, tz - 2.0),
-                    rotation = RenderVector3(0.0, 0.0, 0.0),
-                    scale = RenderVector3(flicker, flicker * 0.6, flicker * 1.5),
-                    visible = true,
-                    color = IronYardPalette.colorForFx("N2O"),
-                    emissive = 1.0,
-                    alpha = 0.85,
-                    blend = true,
-                )
-            }
-            val sparkObj = sim.scene.objectsByName["Sparks${c.i}"]
-            val sp = c.spark
-            if (sparkObj != null && sp != null) {
-                val age = sim.time - sp.t
-                if (age in 0.0..0.55) {
-                    val sc = (0.55 - age) * 900.0 * sp.f.coerceIn(0.2, 1.0)
-                    out += RenderIronYardObject(
-                        index = sparkObj.index,
-                        position = RenderVector3(sp.x, if (sp.low) 14.0 else 28.0, sp.z),
-                        rotation = RenderVector3(0.0, age * 9.0, age * 5.0),
-                        scale = RenderVector3(sc, sc, sc),
-                        visible = true,
-                        color = IronYardPalette.colorForFx("Sparks"),
-                        emissive = 1.4,
-                        alpha = (1.0 - age / 0.55).coerceIn(0.0, 1.0),
-                        blend = true,
-                    )
-                }
-            }
-            val shardObj = sim.scene.objectsByName["Shards${c.i}"]
-            val sh = c.shards
-            if (shardObj != null && sh != null) {
-                val age = sim.time - sh.t
-                if (age in 0.0..1.25) {
-                    val sc = 9.0 + 4.0 * (1.0 - age / 1.25)
-                    out += RenderIronYardObject(
-                        index = shardObj.index,
-                        position = RenderVector3(sh.x, sh.y, sh.z),
-                        rotation = RenderVector3(age * 5.0, age * 7.0, age * 3.0),
-                        scale = RenderVector3(sc, sc, 1.0),
-                        visible = true,
-                        color = IronYardPalette.colorForFx("Shards"),
-                        emissive = 0.1,
-                        alpha = (1.0 - age / 1.25).coerceIn(0.0, 1.0),
-                        blend = true,
-                    )
-                }
-            }
-            // Non-hinged parts shifted by impacts (`p.shift`) still move in pose.
-            for (p in c.parts.values) {
-                val s = p.shift
-                if (s != null && p.hinge == null && !p.free && !p.off) {
-                    out += RenderIronYardObject(
-                        index = p.objectIndex,
-                        position = RenderVector3(p.px + s.x, p.py + s.y, p.pz + s.z),
-                        rotation = RenderVector3(0.0, 0.0, s.twist / IronYardMath.DEG),
-                        scale = RenderVector3(1.0, 1.0, 1.0),
-                        visible = true,
-                        color = IronYardPalette.colorForPart(c, p.key),
-                        emissive = IronYardPalette.emissiveForPart(c, p.key),
-                        alpha = 1.0,
-                        blend = false,
-                    )
-                }
-            }
-        }
-
         // Explicitly hide detached (`free`) and disabled (`off`) part nodes for
         // active cars so the client never draws their base-pose mesh in addition
         // to flying debris. Real poses emitted above win over the hide marker.
@@ -454,6 +423,8 @@ fun IronYardVisuals.buildMeshes(
     val fullRefresh = forceFullGeometry || sequence <= 1L || (tick > 0L && tick % 120L == 0L)
     val out = ArrayList<RenderIronYardMesh>()
     val deg = IronYardMath.DEG
+    val zero = RenderVector3(0.0, 0.0, 0.0)
+    val unit = RenderVector3(1.0, 1.0, 1.0)
 
     fun add(
         id: Int,
@@ -547,7 +518,24 @@ fun IronYardVisuals.buildMeshes(
                 }
             }
             val stock = p.mesh
-            if (stock != null && stock.dented && !p.free && !p.off && p.objectIndex >= 0) {
+            val bend = p.bend
+            if (stock != null && bend != null && !p.free && !p.off && p.objectIndex >= 0) {
+                add(
+                    id = 1_000_000 + p.objectIndex,
+                    objectIndex = p.objectIndex,
+                    pos = RenderVector3(0.0, 0.0, 0.0),
+                    rot = RenderVector3(0.0, 0.0, 0.0),
+                    scale = RenderVector3(1.0, 1.0, 1.0),
+                    color = IronYardPalette.colorForPart(c, p.key),
+                    emissive = 0.0,
+                    alpha = 1.0,
+                    blend = false,
+                    v = bend.shown,
+                    indices = stock.indices,
+                    normals = stock.n,
+                    dirty = true,
+                )
+            } else if (stock != null && stock.dented && !p.free && !p.off && p.objectIndex >= 0) {
                 val dirty = stock.changed
                 stock.changed = false
                 add(
@@ -567,13 +555,99 @@ fun IronYardVisuals.buildMeshes(
                 )
             }
         }
+
+        // Procedural crash/build FX: boost flame attached to the car root,
+        // standalone spark streaks and glass shard bursts in world space.
+        if (!sim.dry && c.boost && sim.scene.objectsByName.containsKey("N2O${c.i}")) {
+            add(
+                id = 3_000_000 + c.i * 10,
+                objectIndex = rootIndex,
+                pos = zero,
+                rot = zero,
+                scale = unit,
+                color = IronYardPalette.colorForFx("N2O"),
+                emissive = 1.0,
+                alpha = 0.85,
+                blend = true,
+                v = n2oFlamePositions(c, sim.clock),
+                indices = null,
+                normals = null,
+                dirty = true,
+            )
+        }
+        val sp = c.spark
+        if (sp != null && sim.scene.objectsByName.containsKey("Sparks${c.i}")) {
+            val u = sim.time - sp.t
+            if (u in 0.0..0.56) {
+                add(
+                    id = 3_000_000 + c.i * 10 + 1,
+                    objectIndex = -1,
+                    pos = RenderVector3(sp.x, 0.0, sp.z),
+                    rot = zero,
+                    scale = unit,
+                    color = IronYardPalette.colorForFx("Sparks"),
+                    emissive = 1.4,
+                    alpha = 1.0,
+                    blend = true,
+                    v = sparkPositions(c, sp, u),
+                    indices = null,
+                    normals = null,
+                    dirty = true,
+                )
+            }
+        }
+        val sh = c.shards
+        if (sh != null && sim.scene.objectsByName.containsKey("Shards${c.i}")) {
+            val u = sim.time - sh.t
+            if (u in 0.0..1.25) {
+                add(
+                    id = 3_000_000 + c.i * 10 + 2,
+                    objectIndex = -1,
+                    pos = RenderVector3(sh.x, sh.y, sh.z),
+                    rot = zero,
+                    scale = unit,
+                    color = IronYardPalette.colorForFx("Shards"),
+                    emissive = 0.1,
+                    alpha = 1.0,
+                    blend = true,
+                    v = shardPositions(sh, u),
+                    indices = null,
+                    normals = null,
+                    dirty = true,
+                )
+            }
+        }
     }
 
-    // Flying loose debris that belongs to procedural tuning parts.
+    // Flying loose debris: procedural tuning parts use their built meshes;
+    // dented stock parts keep their deformed geometry as cached dynamic meshes.
     for (f in sim.props.loose) {
-        if (f.piece.built.isEmpty() || f.age > 5.5) continue
+        if (f.age > 5.5) continue
         val c = f.car
         if (!c.active) continue
+        if (f.piece.built.isEmpty()) {
+            val stock = f.piece.mesh ?: continue
+            if (!stock.dented) continue
+            val dirty = stock.changed
+            stock.changed = false
+            val glass = Regex("^(wind|rear|port)").containsMatchIn(f.piece.key)
+            add(
+                id = 1_000_000 + f.piece.objectIndex,
+                objectIndex = f.piece.objectIndex,
+                pos = zero,
+                rot = zero,
+                scale = unit,
+                color = IronYardPalette.colorForPart(c, f.piece.key),
+                emissive = IronYardPalette.emissiveForPart(c, f.piece.key),
+                alpha = if (glass) c.paintAlpha(f.piece.key) / 100.0 else 1.0,
+                blend = glass,
+                v = stock.v,
+                indices = stock.indices,
+                normals = stock.n,
+                dirty = dirty,
+            )
+            continue
+        }
         val x = f.x - c.X
         val z = f.z - c.Z
         val sA = sin(c.A)
@@ -657,4 +731,100 @@ private fun materialColor(material: String, fallback: String): String {
         material.contains("Intake") || material.contains("Black") -> "#1c1f22"
         else -> fallback
     }
+}
+
+/** Procedural N2O flame quads in car-root-local space (matches `render` in the JS reference). */
+private fun n2oFlamePositions(c: IronYardCar, clock: Double): FloatArray {
+    val pattern = c.cfg[11]
+    val cnt = if (pattern >= 0) pattern % 3 + 1 else 1
+    val exhaust = c.parts["mod_exhaust"]
+    val cut = exhaust?.free == true || (exhaust == null && c.parts["tip1"]?.free == true)
+    val out = FloatArray(432)
+    var o = 0
+    for (side in intArrayOf(-1, 1)) {
+        for (m in 0..2) {
+            val baseX = when {
+                pattern < 0 -> c.w - 14.0
+                pattern < 5 -> c.w - 10.0
+                else -> 10.0
+            }
+            val step = if (pattern % 3 == 2) 6.1 else 7.3
+            val dir = if (pattern < 5) 1.0 else -1.0
+            val x = side * (baseX - m * step * dir)
+            val z = -c.l - (if (pattern < 0) 8.0 else 13.0 + pattern * 0.45)
+            val y = c.r - 7.0
+            val r = if (m < cnt && !cut) 2.35 else 0.0
+            val len = r * (11.0 + 3.0 * sin(clock * 42.0 + side + m))
+            for (j in 0 until 8) {
+                val a = j * PI / 4.0
+                val b = a + PI / 4.0
+                out[o++] = (x + r * cos(a)).toFloat()
+                out[o++] = (y + r * sin(a)).toFloat()
+                out[o++] = z.toFloat()
+                out[o++] = (x + r * cos(b)).toFloat()
+                out[o++] = (y + r * sin(b)).toFloat()
+                out[o++] = z.toFloat()
+                out[o++] = x.toFloat()
+                out[o++] = (y + r * .7).toFloat()
+                out[o++] = (z - len).toFloat()
+            }
+        }
+    }
+    return out
+}
+
+/** Procedural glass shard burst in world space (32 independent shard triangles). */
+private fun shardPositions(sh: IronYardCar.Shards, u: Double): FloatArray {
+    val out = FloatArray(32 * 9)
+    var o = 0
+    for (i in 0 until 32) {
+        val a = i * 2.4
+        val r = (52 + (i % 8) * 23) * u
+        val X = u * sh.vx + sin(a) * r
+        val Y = max(1 - sh.y, u * (65 + (i % 6) * 36 - 290 * u))
+        val Z = sh.vz * u + cos(a) * r
+        val f = (1.8 + i % 4) * min(1.0, 4 * (1.25 - u))
+        val b = a + u * (9 + i % 9)
+        out[o++] = (X + cos(b) * f).toFloat()
+        out[o++] = Y.toFloat()
+        out[o++] = (Z + sin(b) * f).toFloat()
+        out[o++] = (X - sin(b) * f).toFloat()
+        out[o++] = (Y + f * cos(b * 1.5)).toFloat()
+        out[o++] = (Z + cos(b) * f).toFloat()
+        out[o++] = (X - cos(b) * f).toFloat()
+        out[o++] = Y.toFloat()
+        out[o++] = (Z - sin(b) * f).toFloat()
+    }
+    return out
+}
+
+/** Procedural spark streaks in spark-origin-local space (`position = {x, 0, z}`). */
+private fun sparkPositions(c: IronYardCar, sp: IronYardCar.Spark, u: Double): FloatArray {
+    val out = FloatArray(26 * 9)
+    var o = 0
+    for (j in 0 until 26) {
+        val life = .29 + .043 * (j % 7)
+        val k = IronYardMath.clip(1 - u / life, 0.0, 1.0)
+        val a = j * 2.4 + c.i
+        val side = if (sp.graze) -sign(sp.slide) * (.7 + .45 * sin(a)) else sin(a)
+        val outwards = if (sp.graze) .28 * cos(a) else cos(a) * .7
+        val dx = if (sp.low) -sin(c.A) + .26 * sin(a) else side * sp.nz + outwards * sp.nx
+        val dz = if (sp.low) -cos(c.A) + .25 * cos(a) else -side * sp.nx + outwards * sp.nz
+        val speed = (145 + 54 * (j % 5)) * IronYardMath.clip(sqrt(sp.f), .6, 1.48)
+        val l = speed * u
+        val b = (if (sp.low) 4.0 else 31.0) + (98 + 44 * (j % 6)) * u - 490 * u * u
+        val y = 1 + abs(b) * (if (b < 0) .24 else 1.0)
+        val len = k * (10 + speed * .046)
+        val wide = (1.4 + sp.f) * k
+        out[o++] = (l * dx).toFloat()
+        out[o++] = y.toFloat()
+        out[o++] = (l * dz).toFloat()
+        out[o++] = ((l - len) * dx).toFloat()
+        out[o++] = (y - (98 + 44 * (j % 6) - 980 * u) * k * .046).toFloat()
+        out[o++] = ((l - len) * dz).toFloat()
+        out[o++] = (l * dx + wide * dz).toFloat()
+        out[o++] = (y + wide).toFloat()
+        out[o++] = (l * dz - wide * dx).toFloat()
+    }
+    return out
 }

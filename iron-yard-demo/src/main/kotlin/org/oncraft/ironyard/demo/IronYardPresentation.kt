@@ -145,6 +145,13 @@ class IronYardPresentation(
             for (p in c.parts.values) {
                 val bend = p.bend ?: continue
                 val t = IronYardMath.clip((sim.time - bend.start) / bend.duration, 0.0, 1.0)
+                val s = if (p.free) 1.0 else 1 - (1 - t) * (1 - t) * (1 - 3.25 * t)
+                val v = p.mesh?.v
+                if (v != null && v.size == bend.shown.size && v.size == bend.src.size) {
+                    for (i in v.indices) {
+                        bend.shown[i] = IronYardMath.mix(bend.src[i].toDouble(), v[i].toDouble(), s).toFloat()
+                    }
+                }
                 if (t >= 1 || p.free) p.bend = null
             }
         }
