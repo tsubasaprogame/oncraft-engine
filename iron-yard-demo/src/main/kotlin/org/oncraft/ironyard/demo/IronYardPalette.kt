@@ -63,7 +63,9 @@ object IronYardPalette {
             name.startsWith("FX Oil") -> "#17191c"
             name.contains("Shards") -> "#9aa3ab"
             name.contains("Sparks") -> "#ffc329"
-            name.contains("N2O") -> "#7fd4ff"
+            // Deep electric blue: pale cyan (#7fd4ff) at emissive=1.0 tone-mapped to
+            // near-white against the sky; low red channel keeps the flame visibly blue.
+            name.contains("N2O") -> "#146eff"
             name.contains("BrakeTrails") -> "#17191c"
             else -> "#2b2f33"
         }

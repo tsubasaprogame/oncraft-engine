@@ -2020,10 +2020,13 @@ pub fn build_iron_yard_hud(
     let paused = hud.state == "paused";
 
     // Верхний левый блок: статус в меню / статистика заезда.
+    // In race `damage` prepends the last hit label ("Скользящий · Переднее Л -1 / ..."),
+    // which overflowed 370 px and ellipsized "Потери"; 428 px fits the full line.
+    let top_w = if menu { 370.0 } else { 428.0 };
     let top = [
         margin,
         margin,
-        (margin + 370.0).min(width - margin),
+        (margin + top_w).min(width - margin),
         margin + 84.0,
     ];
     ui.panel(top, palette::PANEL);
@@ -2438,12 +2441,19 @@ pub fn build_iron_yard_hud(
     }
     if !menu && !paused && !hud.lab_visible {
         let controls = format!("{}   {}", hud.sound_label, hud.kick_label);
+        let strip = [
+            (cx - 130.0).max(margin),
+            height - margin - 26.0,
+            (cx + 130.0).min(width - margin),
+            height - margin,
+        ];
+        ui.panel(strip, palette::PANEL);
         ui.text_center(
             Role::Eyebrow,
             &controls,
             cx,
-            height - margin - 4.0,
-            palette::FAINT,
+            height - margin - 8.0,
+            palette::MUTED,
         );
     }
     ui.frame

@@ -810,18 +810,91 @@ pub struct IronYardFrame {
     pub model_uploads: Vec<(String, ModelScene)>,
 }
 
-fn dynamic_positions_indices_valid(m: &RenderIronYardMesh) -> bool {
-    if !m.positions.len().is_multiple_of(3) || m.positions.iter().any(|v| !v.is_finite()) {
-        return false;
-    }
-    if m.indices.is_empty() {
-        return m.positions.len().is_multiple_of(3);
-    }
-    let vertex_count = m.positions.len() / 3;
-    m.indices.len().is_multiple_of(3)
+fn explicit_indices_usable(m: &RenderIronYardMesh, vertex_count: usize) -> bool {
+    !m.indices.is_empty()
+        && m.indices.len().is_multiple_of(3)
         && m.indices
             .iter()
             .all(|&i| i >= 0 && (i as usize) < vertex_count)
+}
+
+fn u32_indices_usable(indices: &[u32], vertex_count: usize) -> bool {
+    !indices.is_empty()
+        && indices.len().is_multiple_of(3)
+        && indices.iter().all(|&i| (i as usize) < vertex_count)
+}
+
+/// IYS1 base geometry indices for base-backed dynamic meshes: stock body panels
+/// (`1_000_000..2_000_000`) and trash families (`2_000_000..3_000_000`) deform
+/// vertices of an existing scene object without changing its triangle topology.
+fn base_indices_for<'a>(
+    graph: &'a IronYardSceneGraph,
+    m: &RenderIronYardMesh,
+) -> Option<&'a [u32]> {
+    if m.id < 1_000_000 || m.id >= 3_000_000 || m.object_index < 0 {
+        return None;
+    }
+    let base = graph.asset.objects.get(m.object_index as usize)?;
+    let geom = graph.asset.geometries.get(base.geometry_index as usize)?;
+    Some(geom.indices.as_slice())
+}
+
+/// Non-allocating check: geometry indices can be resolved for `positions`.
+fn dynamic_indices_resolvable(
+    m: &RenderIronYardMesh,
+    dyn_indices: &HashMap<i32, Vec<u32>>,
+    graph: &IronYardSceneGraph,
+) -> bool {
+    if !m.positions.len().is_multiple_of(3) || m.positions.iter().any(|v| !v.is_finite()) {
+        return false;
+    }
+    let vertex_count = m.positions.len() / 3;
+    if explicit_indices_usable(m, vertex_count) {
+        return true;
+    }
+    if !m.indices.is_empty() {
+        return false;
+    }
+    if let Some(cached) = dyn_indices.get(&m.id) {
+        if u32_indices_usable(cached, vertex_count) {
+            return true;
+        }
+    }
+    if m.id >= 1_000_000 && m.id < 3_000_000 {
+        if let Some(base) = base_indices_for(graph, m) {
+            return u32_indices_usable(base, vertex_count);
+        }
+    }
+    // Non-indexed triangle soup (procedural FX and non-indexed parts).
+    m.positions.len().is_multiple_of(9)
+}
+
+fn resolve_dynamic_indices(
+    m: &RenderIronYardMesh,
+    dyn_indices: &HashMap<i32, Vec<u32>>,
+    graph: &IronYardSceneGraph,
+) -> Option<Vec<u32>> {
+    if !dynamic_indices_resolvable(m, dyn_indices, graph) {
+        return None;
+    }
+    let vertex_count = m.positions.len() / 3;
+    if explicit_indices_usable(m, vertex_count) {
+        return Some(m.indices.iter().map(|&i| i as u32).collect());
+    }
+    if let Some(cached) = dyn_indices
+        .get(&m.id)
+        .filter(|c| u32_indices_usable(c, vertex_count))
+    {
+        return Some(cached.clone());
+    }
+    if m.id >= 1_000_000 && m.id < 3_000_000 {
+        if let Some(base) =
+            base_indices_for(graph, m).filter(|b| u32_indices_usable(b, vertex_count))
+        {
+            return Some(base.to_vec());
+        }
+    }
+    Some((0..m.positions.len() as u32).collect())
 }
 
 /// Single source of truth for whether a dynamic mesh entry will actually produce
@@ -833,6 +906,8 @@ fn dynamic_entry_drawable(
     n: usize,
     visible: &[bool],
     uploaded_dyn: &HashSet<i32>,
+    dyn_indices: &HashMap<i32, Vec<u32>>,
+    graph: &IronYardSceneGraph,
 ) -> bool {
     if !m.visible || m.id <= 0 || m.object_index >= n as i32 || m.object_index < -1 {
         return false;
@@ -846,7 +921,7 @@ fn dynamic_entry_drawable(
     if !m.positions.is_empty() {
         // Non-empty geometry gets validated and inserted into `uploaded_dyn`
         // right before the draw check in the dynamic loop.
-        return dynamic_positions_indices_valid(m);
+        return dynamic_indices_resolvable(m, dyn_indices, graph);
     }
     uploaded_dyn.contains(&m.id)
 }
@@ -908,6 +983,9 @@ pub struct IronYardRuntime {
     marks: Vec<f64>,
     /// Dynamic mesh ids whose geometry was already uploaded to the GPU.
     uploaded_dyn: HashSet<i32>,
+    /// Resolved triangle indices per uploaded dynamic mesh id, so positions-only
+    /// updates never need to resend topology over JSON Lines.
+    dyn_indices: HashMap<i32, Vec<u32>>,
 }
 
 impl IronYardRuntime {
@@ -921,6 +999,7 @@ impl IronYardRuntime {
             graph: IronYardSceneGraph::new(asset),
             marks: vec![0.0; MARK_SLOTS * MARK_STRIDE],
             uploaded_dyn: HashSet::new(),
+            dyn_indices: HashMap::new(),
         })
     }
 
@@ -1029,7 +1108,14 @@ impl IronYardRuntime {
         let mut suppressed_base = HashSet::new();
         if let Some(scene) = scene {
             for m in &scene.meshes {
-                if dynamic_entry_drawable(m, n, &visible, &self.uploaded_dyn) && m.object_index >= 0
+                if dynamic_entry_drawable(
+                    m,
+                    n,
+                    &visible,
+                    &self.uploaded_dyn,
+                    &self.dyn_indices,
+                    &self.graph,
+                ) && m.object_index >= 0
                 {
                     let idx = m.object_index as usize;
                     if self.graph.asset.objects[idx].kind == 1 {
@@ -1158,7 +1244,14 @@ impl IronYardRuntime {
         let mut model_uploads: Vec<(String, ModelScene)> = Vec::new();
         if let Some(scene) = scene {
             for m in &scene.meshes {
-                if !dynamic_entry_drawable(m, n, &visible, &self.uploaded_dyn) {
+                if !dynamic_entry_drawable(
+                    m,
+                    n,
+                    &visible,
+                    &self.uploaded_dyn,
+                    &self.dyn_indices,
+                    &self.graph,
+                ) {
                     continue;
                 }
                 let Some(local) = local_from_vectors(&m.position, &m.rotation, &m.scale) else {
@@ -1174,8 +1267,12 @@ impl IronYardRuntime {
                 world_model.w_axis.z = ((world_model.w_axis.z as f64) - origin.z) as f32;
 
                 if !m.positions.is_empty() {
-                    if !dynamic_positions_indices_valid(m) {
+                    let Some(indices) = resolve_dynamic_indices(m, &self.dyn_indices, &self.graph)
+                    else {
                         continue;
+                    };
+                    if !m.indices.is_empty() || !self.dyn_indices.contains_key(&m.id) {
+                        self.dyn_indices.insert(m.id, indices.clone());
                     }
                     let positions: Vec<[f32; 3]> = m
                         .positions
@@ -1184,24 +1281,6 @@ impl IronYardRuntime {
                         .iter()
                         .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
                         .collect();
-                    let indices: Vec<u32> = if m.indices.is_empty() {
-                        if !positions.len().is_multiple_of(3) {
-                            continue;
-                        }
-                        (0..positions.len() as u32).collect()
-                    } else {
-                        if !m.indices.len().is_multiple_of(3) {
-                            continue;
-                        }
-                        let idx: Vec<u32> = m.indices.iter().map(|&i| i.max(0) as u32).collect();
-                        if m.indices
-                            .iter()
-                            .any(|&i| i < 0 || i as usize >= positions.len())
-                        {
-                            continue;
-                        }
-                        idx
-                    };
                     let normals: Vec<[f32; 3]> = if m.normals.len() == m.positions.len()
                         && m.normals.iter().all(|v| v.is_finite())
                     {
@@ -2647,5 +2726,224 @@ mod tests {
         assert_eq!(dynamic_material_params("#9AA3AB", false), (0.65, 0.26));
         assert_eq!(dynamic_material_params("#9aa3ab", true), (0.05, 0.2));
         assert!(dynamic_material_params("#c43421", false).1 < 0.5);
+    }
+
+    #[test]
+    fn positions_only_stock_mesh_uses_base_indices_and_smooth_normals() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let root_i = runtime
+            .graph
+            .asset
+            .objects
+            .iter()
+            .position(|o| o.name == "08 REDLINE")
+            .expect("REDLINE root");
+        let panel_i = runtime
+            .graph
+            .asset
+            .objects
+            .iter()
+            .enumerate()
+            .position(|(i, o)| {
+                o.kind == 1 && runtime.graph.parents[i] == root_i as i32 && o.geometry_index >= 0
+            })
+            .map(|i| i as i32)
+            .expect("a direct leaf mesh part on REDLINE");
+        let gi = runtime.graph.asset.objects[panel_i as usize].geometry_index as usize;
+        let base_geom = &runtime.graph.asset.geometries[gi];
+        let expected_indices = base_geom.indices.clone();
+        assert!(
+            !expected_indices.is_empty(),
+            "base panel has triangle indices"
+        );
+        let mut dented_positions: Vec<f64> =
+            base_geom.positions.iter().map(|&v| v as f64).collect();
+        dented_positions[0] += 3.5;
+
+        let dyn_id = 1_000_000 + panel_i;
+        let mk_positions_only = |positions: Vec<f64>| RenderIronYardMesh {
+            id: dyn_id,
+            object_index: panel_i,
+            positions,
+            normals: Vec::new(),
+            indices: Vec::new(),
+            visible: true,
+            color: "#c43421".to_string(),
+            emissive: 0.0,
+            alpha: 1.0,
+            blend: false,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+        };
+        let mk_scene = |meshes: Vec<RenderIronYardMesh>| RenderIronYardScene {
+            objects: vec![RenderIronYardObject {
+                index: root_i as i32,
+                position: RenderVector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                rotation: RenderVector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                scale: RenderVector3 {
+                    x: 1.0,
+                    y: 1.0,
+                    z: 1.0,
+                },
+                visible: true,
+                color: "#c43421".to_string(),
+                emissive: 0.0,
+                alpha: 1.0,
+                blend: false,
+            }],
+            meshes,
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+
+        let frame = test_frame();
+        let out1 = runtime.build_instances(
+            Some(&mk_scene(vec![mk_positions_only(dented_positions.clone())])),
+            &frame,
+        );
+        assert_eq!(
+            out1.model_uploads.len(),
+            1,
+            "positions-only upload builds one model"
+        );
+        assert_eq!(
+            out1.model_uploads[0].1.meshes[0].indices, expected_indices,
+            "omitted indices resolve to IYS1 base geometry indices"
+        );
+        assert_eq!(
+            out1.model_uploads[0].1.meshes[0].vertices.len(),
+            dented_positions.len() / 3
+        );
+        for v in &out1.model_uploads[0].1.meshes[0].vertices {
+            assert!(v.normal.iter().all(|n| n.is_finite()));
+        }
+        assert!(out1
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.model_id == dyn_model_id(dyn_id)));
+        assert!(
+            !out1
+                .model_instances
+                .instances
+                .iter()
+                .any(|i| i.id == format!("iy-{panel_i}")),
+            "drawable positions-only replacement suppresses base panel"
+        );
+
+        // Second positions-only update (different geometry, still omitted indices) reuses topology.
+        dented_positions[3] -= 2.25;
+        let out2 = runtime.build_instances(
+            Some(&mk_scene(vec![mk_positions_only(dented_positions)])),
+            &frame,
+        );
+        assert_eq!(out2.model_uploads.len(), 1);
+        assert_eq!(out2.model_uploads[0].1.meshes[0].indices, expected_indices);
+
+        // Invalid explicit indices outside vertex_count (but < positions.len()) must be rejected
+        // without hiding the base panel.
+        let mut bad = mk_positions_only(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        bad.indices = vec![0, 1, 5];
+        let out_bad = runtime.build_instances(Some(&mk_scene(vec![bad])), &frame);
+        assert!(out_bad.model_uploads.is_empty());
+        assert!(out_bad
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.id == format!("iy-{panel_i}")));
+    }
+
+    #[test]
+    fn positions_only_built_mesh_reuses_cached_indices_by_id() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let frame = test_frame();
+        let built_id = 4242;
+        let mk = |positions: Vec<f64>, indices: Vec<i32>| RenderIronYardMesh {
+            id: built_id,
+            object_index: -1,
+            positions,
+            normals: Vec::new(),
+            indices,
+            visible: true,
+            color: "#9aa3ab".to_string(),
+            emissive: 0.0,
+            alpha: 1.0,
+            blend: false,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+        };
+        let tri_a = vec![0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0];
+        let s1 = RenderIronYardScene {
+            objects: Vec::new(),
+            meshes: vec![mk(tri_a, vec![2, 1, 0])],
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let o1 = runtime.build_instances(Some(&s1), &frame);
+        assert_eq!(o1.model_uploads.len(), 1);
+        assert_eq!(o1.model_uploads[0].1.meshes[0].indices, vec![2, 1, 0]);
+
+        // Same id, positions changed, indices omitted -> reuses cached [2, 1, 0].
+        let tri_b = vec![0.0, 0.0, 5.0, 10.0, 0.0, 5.0, 0.0, 10.0, 5.0];
+        let s2 = RenderIronYardScene {
+            objects: Vec::new(),
+            meshes: vec![mk(tri_b, Vec::new())],
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let o2 = runtime.build_instances(Some(&s2), &frame);
+        assert_eq!(o2.model_uploads.len(), 1);
+        assert_eq!(o2.model_uploads[0].1.meshes[0].indices, vec![2, 1, 0]);
+        assert!(o2
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.model_id == dyn_model_id(built_id)));
     }
 }

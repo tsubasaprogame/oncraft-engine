@@ -23,6 +23,7 @@ class IronYardDemoServer(
         deltaEnabled = false,
         protocolMode = protocolMode,
         onClientConnected = { simulation.requestFullGeometrySync() },
+        mergePendingSnapshots = ::mergeIronYardSnapshots,
     )
 
     val localPort: Int get() = server.localPort
