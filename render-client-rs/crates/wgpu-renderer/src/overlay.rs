@@ -2069,11 +2069,14 @@ pub fn build_iron_yard_hud(
     }
 
     if !menu {
+        // Height 82 (not 70): gives a dedicated N2O/gear row below the 30px Display
+        // speed digits instead of overlapping them or squeezing into the digits'
+        // horizontal band. Nothing else occupies the top-right area below it.
         let right_panel = [
             width - margin - 230.0,
             margin,
             width - margin,
-            margin + 70.0,
+            margin + 82.0,
         ];
         ui.panel(right_panel, palette::PANEL);
         let rx = right_panel[0] + 12.0;
@@ -2082,28 +2085,28 @@ pub fn build_iron_yard_hud(
             Role::Eyebrow,
             &hud.heat_label,
             rx,
-            right_panel[1] + 10.0,
+            right_panel[1] + 8.0,
             palette::MUTED,
         );
         ui.text_right(
             Role::Body,
             &hud.timer,
             rr,
-            right_panel[1] + 8.0,
+            right_panel[1] + 6.0,
             palette::INK,
         );
         ui.text(
             Role::Display,
             &hud.speed_kmh.to_string(),
             rx,
-            right_panel[1] + 30.0,
+            right_panel[1] + 24.0,
             palette::INK,
         );
         ui.text_right(
             Role::Small,
             "КМ/Ч",
             rr,
-            right_panel[1] + 34.0,
+            right_panel[1] + 40.0,
             palette::ACCENT,
         );
         let nos_text = if hud.boosting {
@@ -2116,19 +2119,16 @@ pub fn build_iron_yard_hud(
         } else {
             palette::MUTED
         };
-        ui.text(
-            Role::Small,
-            &nos_text,
-            rx + 54.0,
-            right_panel[1] + 46.0,
-            nos_color,
-        );
-        let gear_text = format!("ПЕРЕДАЧА {}", hud.gear);
+        // Inner width is rr - rx = 206; two 98px budgets leave a >=10px gap, and
+        // y = top+64 sits below the Display line (y = top+24).
+        let nos_fit = ui.fit(Role::Small, &nos_text, 98.0);
+        ui.text(Role::Small, &nos_fit, rx, right_panel[1] + 64.0, nos_color);
+        let gear_text = ui.fit(Role::Small, &format!("ПЕРЕДАЧА {}", hud.gear), 98.0);
         ui.text_right(
             Role::Small,
             &gear_text,
             rr,
-            right_panel[1] + 46.0,
+            right_panel[1] + 64.0,
             palette::MUTED,
         );
     } else {
@@ -4300,6 +4300,38 @@ mod tests {
             frame.lines
         );
         assert!(frame.lines.iter().any(|line| line == "РАУНД 2 / 3"));
+        let boosting = IRON_YARD_PLAYING
+            .replace(
+                "\"nos\":43.0,\"boosting\":true",
+                "\"nos\":100.0,\"boosting\":true",
+            )
+            .replace("\"gear\":\"D4\"", "\"gear\":\"D6\"");
+        let bframe = build_overlay(&model(&boosting), [1280, 720], &atlas());
+        assert!(
+            bframe.lines.iter().any(|line| line == "N2O 100%  ///"),
+            "full N2O boost indicator must fit without ellipsis: {:?}",
+            bframe.lines
+        );
+        assert!(bframe.lines.iter().any(|line| line == "ПЕРЕДАЧА D6"));
+        let atlas_val = atlas();
+        let fonts = Fonts::new(&atlas_val);
+        let nw = fonts.measure(Role::Small, "N2O 100%  ///");
+        let gw = fonts.measure(Role::Small, "ПЕРЕДАЧА D6");
+        assert!(
+            nw <= 98.0 && gw <= 98.0,
+            "labels must fit 98px budgets: {nw} {gw}"
+        );
+        // Inner width rr - rx = 206; measured sum must leave >10px gap.
+        assert!(
+            nw + gw < 196.0,
+            "measured N2O+gear width leaves too little gap: {nw} {gw}"
+        );
+        let lh_display = fonts.line_height(Role::Display);
+        assert!(
+            24.0 + lh_display <= 64.0,
+            "N2O row must sit below Display speed line: lh={lh_display}"
+        );
+
         assert!(frame.lines.iter().any(|line| line == "Продолжить"));
         assert!(frame.regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref() == Some("back"))));
     }

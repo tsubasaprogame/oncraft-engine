@@ -372,8 +372,8 @@ class IronYardPresentation(
             IronYardData.damageName[key] + ": " + (if (v != 0.0) Math.round(100 * v).toString() + "%" else "отрыв")
         }
         val susp = p.susp.values.sum()
-        val damage = (if (sim.time - p.lastTime < 2) p.lastHit + "  /  " else "") +
-            "Мотор " + Math.round(100 - 37 * p.engine) + "% · Подвеска " +
+        val damage = (if (sim.time - p.lastTime < 2) p.lastHit + " / " else "") +
+            "Двиг " + Math.round(100 - 37 * p.engine) + "% · Подв " +
             Math.round(100 - 10 * susp) + "% · Потери " + p.loss
 
         // Signal is only meaningful while a race or crash-test run is actually
