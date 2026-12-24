@@ -1,11 +1,118 @@
 package org.oncraft.ironyard.demo
 
 import org.junit.jupiter.api.Test
+import org.oncraft.render.api.RenderCommand
+import org.oncraft.render.api.RenderCommandKind
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class IronYardPropsFxTest {
+    @Test
+    fun `90s derby battle breaks props via physics contact and drives bounded FX pools`() {
+        val host = IronYardDemoSimulation(publishEveryTicks = 1L)
+        val sim = host.simulation
+        val scene = sim.scene
+        val firePoolSize = scene.fxPools["Fire"]?.size ?: 0
+        val smokePoolSize = scene.fxPools["Smoke"]?.size ?: 0
+        val scorchPoolSize = scene.fxPools["Scorch"]?.size ?: 0
+        val oilPoolSize = scene.fxPools["Oil"]?.size ?: 0
+
+        var maxBrokenAtOnce = 0
+        var sawBlast = false
+        var sawSlick = false
+        var explosionSoundCount = 0
+        var target = -1
+        var targetAge = 0
+
+        for (tick in 1..5400) {
+            if (sim.state != IronYardSimulation.State.PLAYING) {
+                if (sim.state == IronYardSimulation.State.PAUSED) {
+                    host.handleCommand(RenderCommand(commandId = "bt-resume-$tick", kind = RenderCommandKind.SET_IRON_YARD_INPUT, ironYardAction = "again"))
+                } else {
+                    host.handleCommand(RenderCommand(commandId = "bt-go-$tick", kind = RenderCommandKind.SET_IRON_YARD_INPUT, ironYardAction = "go"))
+                }
+            }
+
+            if (sim.state == IronYardSimulation.State.PLAYING && tick % 6 == 0) {
+                val player = sim.cars[sim.sel]
+                // Choose a nearby unbroken barrel target (boom or oil preferred).
+                val candidates = sim.props.props.filter { !it.broken && (it.t.kind == "boom" || it.t.kind == "oil") }
+                    .ifEmpty { sim.props.props.filter { !it.broken } }
+                if (candidates.isNotEmpty()) {
+                    if (target !in candidates.indices || targetAge > 120) {
+                        target = candidates.indices.minByOrNull { i ->
+                            val b = candidates[i].body
+                            if (b == null) Double.MAX_VALUE else kotlin.math.hypot(b.C[0] - player.x, b.C[2] - player.z)
+                        } ?: 0
+                        targetAge = 0
+                    }
+                    targetAge += 6
+                    val chosen = candidates[target.coerceIn(candidates.indices)]
+                    val b = chosen.body
+                    if (b != null) {
+                        val desired = kotlin.math.atan2(b.C[0] - player.x, b.C[2] - player.z)
+                        val err = IronYardMath.wrap(desired - player.yaw)
+                        val keys = mutableListOf("KeyW")
+                        if (err > 0.12) keys += "KeyA" else if (err < -0.12) keys += "KeyD"
+                        if (tick % 45 == 0) keys += "ShiftLeft"
+                        keys.sort()
+                        host.handleCommand(
+                            RenderCommand(
+                                commandId = "bt-keys-$tick",
+                                kind = RenderCommandKind.SET_IRON_YARD_INPUT,
+                                ironYardKeys = keys,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            val snap = host.stepTick() ?: continue
+            val simScene = snap.ironYardScene
+            val objIndices = simScene?.objects.orEmpty().map { it.index }
+            assertEquals(objIndices.size, objIndices.toSet().size, "duplicate object override index at tick $tick")
+            val meshIds = simScene?.meshes.orEmpty().map { it.id }
+            assertEquals(meshIds.size, meshIds.toSet().size, "duplicate mesh id at tick $tick")
+
+            if (tick % 10 == 0) {
+                maxBrokenAtOnce = maxOf(maxBrokenAtOnce, sim.props.props.count { it.broken })
+                if (sim.props.blasts.isNotEmpty()) sawBlast = true
+                if (sim.props.slicks.isNotEmpty()) sawSlick = true
+                for (p in sim.props.props) {
+                    val b = p.body ?: continue
+                    val r = kotlin.math.hypot(b.C[0], b.C[2])
+                    assertTrue(r.isFinite() && b.C[1].isFinite(), "non-finite prop body position ${p.type}")
+                    if (!p.broken) {
+                        assertTrue(r < 1150.0, "unbroken prop body outside arena at tick $tick: r=$r (${b.C[0]}, ${b.C[2]})")
+                    }
+                }
+                var fireVis = 0; var smokeVis = 0; var scorchVis = 0; var oilVis = 0
+                for ((idx, d) in sim.props.fxState) {
+                    if (!d.visible) continue
+                    when {
+                        scene.objects[idx].name.startsWith("FX Fire") -> fireVis++
+                        scene.objects[idx].name.startsWith("FX Smoke") -> smokeVis++
+                        scene.objects[idx].name.startsWith("FX Scorch") -> scorchVis++
+                        scene.objects[idx].name.startsWith("FX Oil") -> oilVis++
+                    }
+                }
+                assertTrue(fireVis <= firePoolSize, "fire pool overflow: $fireVis > $firePoolSize")
+                assertTrue(smokeVis <= smokePoolSize, "smoke pool overflow: $smokeVis > $smokePoolSize")
+                assertTrue(scorchVis <= scorchPoolSize, "scorch pool overflow: $scorchVis > $scorchPoolSize")
+                assertTrue(oilVis <= oilPoolSize, "oil pool overflow: $oilVis > $oilPoolSize")
+                assertTrue(sim.soundEvents.size <= 256)
+            }
+            explosionSoundCount += snap.ironYardHud?.sound.orEmpty().count { it.kind == "explosion" }
+        }
+
+        println("IRON YARD prop battle soak: maxBrokenAtOnce=$maxBrokenAtOnce sawBlast=$sawBlast sawSlick=$sawSlick explosionSounds=$explosionSoundCount")
+        assertTrue(maxBrokenAtOnce > 0, "physics driving in derby must break props, not only direct breakProp calls")
+        assertTrue(sawBlast, "barrel explosions (blasts) must occur during battle")
+        assertTrue(sawSlick, "oil spills (slicks) must occur during battle")
+        assertTrue(explosionSoundCount > 0, "explosion sound events must reach HUD snapshots in battle")
+    }
+
     @Test
     fun `sound drain emits at most 32 oldest events and preserves overflow`() {
         val sim = IronYardSimulation(seed = 7L)
