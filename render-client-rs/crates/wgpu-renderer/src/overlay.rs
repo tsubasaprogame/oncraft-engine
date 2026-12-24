@@ -1438,6 +1438,71 @@ fn format_lap_ticks(ticks: Option<i64>) -> String {
     }
 }
 
+/// Short labels for the 19 tuning categories (`IronYardData.cat` order).
+const IRON_YARD_CATEGORIES: [&str; 19] = [
+    "Эмаль",
+    "Бампер П",
+    "Бампер З",
+    "Фары",
+    "Фонари",
+    "Решётка",
+    "Капот",
+    "Антикрыло",
+    "Диски",
+    "Крыша",
+    "Пороги",
+    "Выхлоп",
+    "Тонировка",
+    "Крыша цв.",
+    "Капот цв.",
+    "Подвеска",
+    "Коробка",
+    "Нитро",
+    "Шины",
+];
+
+fn iy_action(payload: &str) -> OverlayAction {
+    OverlayAction::UiAction {
+        id: "iron_yard".to_string(),
+        payload: Some(payload.to_string()),
+    }
+}
+
+fn iy_button(
+    ui: &mut Paint,
+    size: [u32; 2],
+    rect: [f32; 4],
+    label: &str,
+    chosen: bool,
+    enabled: bool,
+    action: &str,
+) {
+    if rect[2] <= rect[0] || rect[3] <= rect[1] {
+        return;
+    }
+    let bg = if chosen {
+        palette::TRACK
+    } else {
+        palette::PANEL
+    };
+    push_rect(&mut ui.frame, size[0] as f32, size[1] as f32, rect, bg);
+    let text = ui.fit(Role::Small, label, (rect[2] - rect[0] - 10.0).max(1.0));
+    let color = if !enabled {
+        palette::FAINT
+    } else if chosen {
+        palette::ACCENT_STRONG
+    } else {
+        palette::SOFT
+    };
+    ui.text(Role::Small, &text, rect[0] + 5.0, rect[1] + 5.0, color);
+    if enabled && !action.is_empty() {
+        ui.frame.regions.push(HitRegion {
+            rect,
+            action: iy_action(action),
+        });
+    }
+}
+
 fn hex_overlay_color(text: &str) -> Option<[f32; 4]> {
     let hex = text.trim().strip_prefix('#')?;
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -1468,27 +1533,31 @@ pub fn build_iron_yard_hud(
     let cx = width * 0.5;
 
     if hud.state == "menu" && hud.mode == "shop" {
-        // Compact corner cards leave the 3D car in the middle of the viewport
-        // visible instead of stretching opaque panels over the whole screen.
+        // Compact corner cards with clickable controls leave the 3D car visible
+        // in the center. Every HitRegion rectangle is disjoint from the others.
         let left_w = 336.0_f32.min(width - 2.0 * margin);
-        let left_end = margin
-            + 14.0
-            + 72.0
-            + hud.spec_bars.len() as f32 * 26.0
-            + if hud.preset_active.is_empty() {
-                0.0
-            } else {
-                20.0
+        let left_end = {
+            let mut py = margin + 14.0 + 72.0 + hud.spec_bars.len() as f32 * 26.0;
+            py += 32.0; // car picker row
+            py += 28.0; // preset buttons row
+            if hud.paint_visible {
+                py += 18.0;
             }
-            + if hud.paint_visible { 20.0 } else { 0.0 }
-            + if hud.hint.is_empty() { 0.0 } else { 22.0 }
-            + if hud.note.is_empty() { 0.0 } else { 20.0 }
-            + 34.0;
+            if !hud.hint.is_empty() {
+                py += 20.0;
+            }
+            if !hud.note.is_empty() {
+                py += 20.0;
+            }
+            py += 30.0; // utility buttons row
+            py += 38.0; // CTA buttons row
+            (py + 30.0).min(height - margin)
+        };
         let panel = [
             margin,
             margin,
             (margin + left_w).min(width - margin),
-            left_end.min(height - margin),
+            left_end,
         ];
         ui.cut_panel(panel, palette::PANEL, palette::LINE);
         let left = panel[0] + 14.0;
@@ -1533,105 +1602,201 @@ pub fn build_iron_yard_hud(
             }
             y += 26.0;
         }
-        if !hud.preset_active.is_empty() {
-            let presets = hud
-                .preset_active
-                .iter()
-                .enumerate()
-                .map(|(idx, on)| {
-                    if *on {
-                        format!("[{}]", idx + 1)
-                    } else {
-                        format!(" {} ", idx + 1)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            let text = ui.fit(Role::Small, &format!("Пресеты: {presets}"), inner);
-            ui.text(Role::Small, &text, left, y, palette::SOFT);
-            y += 20.0;
+        y += 4.0;
+        // Car picker: 9 buttons mapping to `pick:<0..8>`.
+        let car_gap = 2.0;
+        let car_w = ((inner - 8.0 * car_gap) / 9.0).max(8.0);
+        for car in 0..9 {
+            let bx = left + car as f32 * (car_w + car_gap);
+            let label = format!("{}", car + 1);
+            iy_button(
+                &mut ui,
+                size,
+                [bx, y, bx + car_w, y + 24.0],
+                &label,
+                hud.selected_car == car,
+                true,
+                &format!("pick:{car}"),
+            );
         }
+        y += 32.0;
+        // Presets row (`preset:0..2`).
+        let pre_gap = 6.0;
+        let pre_w = ((inner - 2.0 * pre_gap) / 3.0).max(12.0);
+        for p_idx in 0..3 {
+            let bx = left + p_idx as f32 * (pre_w + pre_gap);
+            let active = hud.preset_active.get(p_idx).copied().unwrap_or(false);
+            iy_button(
+                &mut ui,
+                size,
+                [bx, y, bx + pre_w, y + 24.0],
+                &format!("Пресет {}", p_idx + 1),
+                active,
+                true,
+                &format!("preset:{p_idx}"),
+            );
+        }
+        y += 28.0;
         if hud.paint_visible {
-            let text = ui.fit(Role::Small, &format!("Цвет: {}", hud.paint_value), inner);
+            let text = ui.fit(
+                Role::Small,
+                &format!("Цвет: {}", hud.paint_value),
+                inner - 22.0,
+            );
             ui.text(Role::Small, &text, left, y, palette::SOFT);
-            y += 20.0;
+            if let Some(swatch) = hex_overlay_color(&hud.paint_value) {
+                push_rect(
+                    &mut ui.frame,
+                    width,
+                    height,
+                    [right - 16.0, y - 2.0, right - 2.0, y + 10.0],
+                    swatch,
+                );
+            }
+            y += 18.0;
         }
         if !hud.hint.is_empty() {
             let hint = ui.fit(Role::Small, &hud.hint, inner);
             ui.text(Role::Small, &hint, left, y, palette::MUTED);
-            y += 22.0;
+            y += 20.0;
         }
         if !hud.note.is_empty() {
             let note = ui.fit(Role::Small, &hud.note, inner);
             ui.text(Role::Small, &note, left, y, palette::ACCENT_STRONG);
             y += 20.0;
         }
-        let controls = format!("{}   {}", hud.sound_label, hud.kick_label);
-        ui.text(Role::Eyebrow, &controls, left, y, palette::FAINT);
-
-        let opt_w = 276.0_f32.min(width - margin);
-        let opt_bottom_est = margin
-            + 14.0
-            + 24.0
-            + hud.options.len() as f32 * 21.0
-            + if hud.test_label.is_empty() {
-                16.0
+        // Utility buttons (`stock`, `factory`, `shuffle`).
+        let u_gap = 6.0;
+        let u_w = ((inner - 2.0 * u_gap) / 3.0).max(12.0);
+        for (idx, (label, verb)) in [
+            ("Сток", "stock"),
+            ("Завод", "factory"),
+            ("Случ.", "shuffle"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let bx = left + idx as f32 * (u_w + u_gap);
+            iy_button(
+                &mut ui,
+                size,
+                [bx, y, bx + u_w, y + 24.0],
+                label,
+                false,
+                true,
+                verb,
+            );
+        }
+        y += 30.0;
+        // Main CTAs: crash-test (`test`) and race (`go`).
+        let go_w = inner * 0.44;
+        iy_button(
+            &mut ui,
+            size,
+            [left, y, left + (inner - 8.0) * 0.52, y + 28.0],
+            if hud.test_label.is_empty() {
+                "Краш-тест"
             } else {
-                44.0
-            };
+                hud.test_label.as_str()
+            },
+            false,
+            true,
+            "test",
+        );
+        iy_button(
+            &mut ui,
+            size,
+            [right - go_w, y, right, y + 28.0],
+            "В БОЙ (Enter)",
+            true,
+            true,
+            "go",
+        );
+        y += 38.0;
+        // Sound and camera-shake toggles.
+        let half_w = (inner - 8.0) * 0.5;
+        iy_button(
+            &mut ui,
+            size,
+            [left, y, left + half_w, y + 24.0],
+            &hud.sound_label,
+            !hud.muted,
+            true,
+            "sound",
+        );
+        iy_button(
+            &mut ui,
+            size,
+            [right - half_w, y, right, y + 24.0],
+            &hud.kick_label,
+            hud.recoil,
+            true,
+            "kick",
+        );
+
+        // Right panel: category grid (3 columns) + options (`tune:cat:opt`).
+        let opt_w = 300.0_f32.min(width - margin);
+        let opt_bottom_est = margin + 14.0 + 24.0 + 7.0 * 22.0 + 8.0 + 10.0 * 25.0 + 12.0;
         let opt_panel = [
             (width - margin - opt_w).max(margin),
             margin,
             width - margin,
             opt_bottom_est.min(height - margin),
         ];
-        if opt_panel[2] - opt_panel[0] >= opt_w - 1.0 {
+        if opt_panel[0] > panel[2] {
             ui.cut_panel(opt_panel, palette::PANEL, palette::LINE);
             let ox = opt_panel[0] + 14.0;
             let oright = opt_panel[2] - 14.0;
             let oinner = (oright - ox).max(1.0);
             let mut oy = opt_panel[1] + 14.0;
-            ui.text(Role::Eyebrow, "ОПЦИИ", ox, oy, palette::ACCENT_STRONG);
+            ui.text(Role::Eyebrow, "КАТЕГОРИЯ", ox, oy, palette::ACCENT_STRONG);
             if !hud.option_index.is_empty() {
-                ui.text_right(
-                    Role::Small,
-                    &hud.option_index,
-                    oright,
-                    oy - 2.0,
-                    palette::INK,
-                );
+                ui.text_right(Role::Small, &hud.option_index, oright, oy, palette::INK);
             }
             oy += 24.0;
-            for option in &hud.options {
-                let marker = if option.chosen { "*" } else { " " };
-                let swatch_color = option.swatch.as_deref().and_then(hex_overlay_color);
-                let text_limit = if swatch_color.is_some() {
-                    (oinner - 22.0).max(1.0)
+            let c_w = oinner / 3.0;
+            for (cat_idx, cat_label) in IRON_YARD_CATEGORIES.iter().enumerate() {
+                let col = (cat_idx % 3) as f32;
+                let row = (cat_idx / 3) as f32;
+                let bx = ox + col * c_w;
+                let by = oy + row * 22.0;
+                iy_button(
+                    &mut ui,
+                    size,
+                    [bx, by, bx + c_w - 3.0, by + 20.0],
+                    cat_label,
+                    hud.category == cat_idx as i32,
+                    true,
+                    &format!("category:{cat_idx}"),
+                );
+            }
+            oy += 7.0 * 22.0 + 8.0;
+            for option in hud.options.iter().take(10) {
+                let rect = [ox, oy, oright, oy + 23.0];
+                let opt_label = if option.chosen {
+                    format!("* {}", option.label)
                 } else {
-                    oinner
+                    option.label.clone()
                 };
-                let raw = format!("{marker} {}", option.label);
-                let line = ui.fit(Role::Small, &raw, text_limit);
-                let color = if option.chosen {
-                    palette::ACCENT_STRONG
-                } else {
-                    palette::SOFT
-                };
-                ui.text(Role::Small, &line, ox, oy, color);
-                if let Some(swatch) = swatch_color {
+                iy_button(
+                    &mut ui,
+                    size,
+                    rect,
+                    &opt_label,
+                    option.chosen,
+                    true,
+                    &format!("tune:{}:{}", hud.category, option.index),
+                );
+                if let Some(swatch) = option.swatch.as_deref().and_then(hex_overlay_color) {
                     push_rect(
                         &mut ui.frame,
                         width,
                         height,
-                        [oright - 14.0, oy + 2.0, oright - 2.0, oy + 14.0],
+                        [oright - 20.0, oy + 5.0, oright - 6.0, oy + 18.0],
                         swatch,
                     );
                 }
-                oy += 21.0;
-            }
-            if !hud.test_label.is_empty() {
-                let label = ui.fit(Role::Body, &hud.test_label, oinner);
-                ui.text(Role::Body, &label, ox, opt_panel[3] - 26.0, palette::INK);
+                oy += 25.0;
             }
         }
         return ui.frame;
@@ -1653,7 +1818,7 @@ pub fn build_iron_yard_hud(
             + if hud.again_label.is_empty() {
                 22.0
             } else {
-                48.0
+                54.0
             };
         let panel = [
             (cx - 290.0).max(margin),
@@ -1708,12 +1873,19 @@ pub fn build_iron_yard_hud(
             }
         }
         if !hud.again_label.is_empty() {
-            ui.text_center(
-                Role::Body,
+            iy_button(
+                &mut ui,
+                size,
+                [
+                    panel[0] + 40.0,
+                    panel[3] - 38.0,
+                    panel[2] - 40.0,
+                    panel[3] - 10.0,
+                ],
                 &hud.again_label,
-                cx,
-                panel[3] - 24.0,
-                palette::ACCENT_STRONG,
+                true,
+                true,
+                "again",
             );
         }
         return ui.frame;
@@ -1865,25 +2037,117 @@ pub fn build_iron_yard_hud(
         }
     }
     if paused {
-        let text = if hud.message.is_empty() {
-            "Пауза"
-        } else {
-            hud.message.as_str()
-        };
-        ui.text_center(Role::Display, text, cx, height * 0.22, palette::DANGER);
-        if !hud.again_label.is_empty() {
-            ui.text_center(
-                Role::Body,
-                &hud.again_label,
-                cx,
-                height * 0.22 + 36.0,
-                palette::INK,
+        let modal = [
+            (cx - 170.0).max(margin),
+            (height * 0.2 - 40.0).max(margin),
+            (cx + 170.0).min(width - margin),
+            (height * 0.2 + 122.0).min(height - margin),
+        ];
+        ui.cut_panel(modal, palette::PANEL, palette::ACCENT);
+        ui.text_center(Role::Heading, "Пауза", cx, modal[1] + 18.0, palette::DANGER);
+        if !hud.message.is_empty() {
+            let msg = ui.fit(Role::Small, &hud.message, modal[2] - modal[0] - 30.0);
+            ui.text_center(Role::Small, &msg, cx, modal[1] + 42.0, palette::SOFT);
+        }
+        iy_button(
+            &mut ui,
+            size,
+            [
+                modal[0] + 16.0,
+                modal[1] + 66.0,
+                modal[2] - 16.0,
+                modal[1] + 92.0,
+            ],
+            "Продолжить",
+            true,
+            true,
+            "again",
+        );
+        iy_button(
+            &mut ui,
+            size,
+            [
+                modal[0] + 16.0,
+                modal[1] + 98.0,
+                modal[2] - 16.0,
+                modal[1] + 122.0,
+            ],
+            "В гараж",
+            false,
+            true,
+            "back",
+        );
+    }
+
+    // Clickable crash-test / lab controls (velocity, angle, strike, back).
+    if menu {
+        let panel = [
+            margin,
+            top[3] + 8.0,
+            (margin + 360.0).min(width - margin),
+            (top[3] + 190.0).min(height - margin),
+        ];
+        ui.panel(panel, palette::PANEL);
+        let lx = panel[0] + 12.0;
+        let lr = panel[2] - 12.0;
+        let linner = (lr - lx).max(1.0);
+        let mut ly = panel[1] + 10.0;
+        ui.text(Role::Eyebrow, "СКОРОСТЬ, КМ/Ч", lx, ly, palette::MUTED);
+        ly += 18.0;
+        let v_gap = 5.0;
+        let v_w = ((linner - 3.0 * v_gap) / 4.0).max(12.0);
+        for (idx, v) in [25, 45, 65, 90].iter().enumerate() {
+            let bx = lx + idx as f32 * (v_w + v_gap);
+            iy_button(
+                &mut ui,
+                size,
+                [bx, ly, bx + v_w, ly + 22.0],
+                &format!("{v}"),
+                hud.velocity_kmh == *v,
+                true,
+                &format!("velocity:{v}"),
+            );
+        }
+        ly += 28.0;
+        ui.text(Role::Eyebrow, "УГОЛ УДАРА", lx, ly, palette::MUTED);
+        ly += 18.0;
+        let a_w = ((linner - 8.0 * 2.0) / 9.0).max(10.0);
+        for idx in 0..9 {
+            let bx = lx + idx as f32 * (a_w + 2.0);
+            iy_button(
+                &mut ui,
+                size,
+                [bx, ly, bx + a_w, ly + 22.0],
+                &format!("{}", idx + 1),
+                hud.angle_test == idx,
+                true,
+                &format!("angleTest:{idx}"),
+            );
+        }
+        ly += 28.0;
+        let s_w = ((linner - 12.0) / 3.0).max(12.0);
+        for (idx, (label, verb, enabled)) in [
+            ("Удар (Enter)", "strike", hud.strike_enabled),
+            ("Повтор", "fresh", true),
+            ("Мастерская", "back", true),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let bx = lx + idx as f32 * (s_w + 6.0);
+            iy_button(
+                &mut ui,
+                size,
+                [bx, ly, bx + s_w, ly + 24.0],
+                label,
+                *verb == "strike" && *enabled,
+                *enabled,
+                verb,
             );
         }
     }
 
-    // Лаборатория краш-теста: зоны, шины, крепления, состояние удара.
-    if hud.lab_visible {
+    if hud.lab_visible && !paused {
         let lab_w = 540.0_f32.min(width - 2.0 * margin);
         let lab = [margin, height - 214.0, margin + lab_w, height - margin];
         ui.cut_panel(lab, palette::PANEL, palette::LINE);
@@ -3929,10 +4193,9 @@ mod tests {
             "Цвет: #c43421",
             "Потяни за машину, чтобы повернуть",
             "W/S — выбор",
-            " 1  [2]  3 ",
             "* Эмаль кузова",
             "Золотой",
-            "ЗВУК: ВКЛ   ТРЯСКА: ВКЛ",
+            "Звук: вкл",
         ] {
             let found = frame
                 .lines
@@ -3942,14 +4205,20 @@ mod tests {
         }
         assert!(frame.lines.iter().any(|line| line.contains("Краш-тест")));
         assert!(
-            frame
-                .lines
-                .iter()
-                .any(|line| line.contains("Пресеты:") && line.contains("[2]")),
-            "preset markers missing: {:?}",
-            frame.lines
+            frame.lines.iter().any(|line| line.contains("Пресет 2")),
+            "preset buttons missing"
         );
-        assert!(frame.regions.is_empty());
+        assert!(!frame.regions.is_empty());
+        let tune_region = frame
+            .regions
+            .iter()
+            .find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref() == Some("tune:0:1")))
+            .expect("tune option region");
+        let cxr = (tune_region.rect[0] + tune_region.rect[2]) * 0.5;
+        let cyr = (tune_region.rect[1] + tune_region.rect[3]) * 0.5;
+        assert!(
+            matches!(hit_test(&frame, cxr, cyr), Some(OverlayAction::UiAction { payload, .. }) if payload.as_deref() == Some("tune:0:1"))
+        );
         for legacy in ["КОРПУС", "ОРУЖИЕ", "АКТИВНОСТИ", "ТОПЛИВО", "КРУГ"]
         {
             assert!(!frame.lines.iter().any(|line| line == legacy));
@@ -4050,7 +4319,7 @@ mod tests {
             .lines
             .iter()
             .any(|line| line.contains("Следующий раунд")));
-        assert!(frame.regions.is_empty());
+        assert!(frame.regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id == "iron_yard" && payload.as_deref() == Some("again"))));
     }
 
     #[test]
@@ -4766,5 +5035,44 @@ mod tests {
         assert_eq!(hud_regions, layer.regions.len());
         assert_eq!("earth", layer.lines[0]);
         assert!(layer.lines[1].starts_with("ЭКРАН: "));
+    }
+
+    #[test]
+    fn iron_yard_hit_regions_stay_in_bounds_and_never_overlap() {
+        let playing_json =
+            IRON_YARD_PLAYING.replace("\"state\":\"playing\"", "\"state\":\"paused\"");
+        let playing_race = model(IRON_YARD_PLAYING);
+        let playing_paused = model(&playing_json);
+        for frame in [
+            build_overlay(&model(IRON_YARD_SHOP), [1280, 720], &atlas()),
+            build_overlay(&model(IRON_YARD_LAB), [1280, 720], &atlas()),
+            build_overlay(&model(IRON_YARD_OVER), [1280, 720], &atlas()),
+            build_overlay(&playing_race, [1280, 720], &atlas()),
+            build_overlay(&playing_paused, [1280, 720], &atlas()),
+        ] {
+            for (i, r1) in frame.regions.iter().enumerate() {
+                assert!(
+                    r1.rect[0] >= 0.0
+                        && r1.rect[1] >= 0.0
+                        && r1.rect[2] <= 1280.0
+                        && r1.rect[3] <= 720.0,
+                    "out of bounds: {:?}",
+                    r1.rect
+                );
+                assert!(r1.rect[2] > r1.rect[0] && r1.rect[3] > r1.rect[1]);
+                for r2 in frame.regions.iter().skip(i + 1) {
+                    let overlap_x =
+                        (r1.rect[2].min(r2.rect[2]) - r1.rect[0].max(r2.rect[0])).max(0.0);
+                    let overlap_y =
+                        (r1.rect[3].min(r2.rect[3]) - r1.rect[1].max(r2.rect[1])).max(0.0);
+                    assert!(
+                        overlap_x <= 0.0 || overlap_y <= 0.0,
+                        "overlapping regions: {:?} vs {:?}",
+                        r1.rect,
+                        r2.rect
+                    );
+                }
+            }
+        }
     }
 }

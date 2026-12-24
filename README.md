@@ -624,7 +624,7 @@ mesh deformation. It is the end-to-end check for `destruction-core` +
 
 `play-iron-yard.bat` runs the deterministic Derby Six demolition derby simulation
 and converted `IYS1` arena scene on the native wgpu client (`--iron-yard`), with
-garage tuning meshes, body-panel crumple and `ironYardHud` telemetry. Controls and
+garage tuning meshes, body-panel crumple, clickable garage/lab HUD and `ironYardHud` telemetry. Controls and
 contract: [docs/IRON-YARD.md](docs/IRON-YARD.md).
 
 ### Portable package
