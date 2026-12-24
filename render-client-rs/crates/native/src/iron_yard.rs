@@ -392,7 +392,13 @@ impl IronYardSceneGraph {
             if is_car_root(&o.name, o.kind) {
                 car_roots.insert(i);
             }
-            if o.kind == 1 && o.name.starts_with("FX ") && o.geometry_index >= 0 {
+            if o.kind == 1
+                && o.geometry_index >= 0
+                && (o.name.starts_with("FX ")
+                    || o.name.starts_with("Sparks")
+                    || o.name.starts_with("Shards")
+                    || o.name.starts_with("N2O"))
+            {
                 blend_geometries.insert(o.geometry_index as usize);
             }
         }
@@ -783,7 +789,12 @@ impl IronYardRuntime {
                 id: format!("iy-{i}"),
                 model_id,
                 model: frame.render_model(world_model),
-                tint: [tint_linear[0], tint_linear[1], tint_linear[2], 1.0],
+                tint: [
+                    tint_linear[0],
+                    tint_linear[1],
+                    tint_linear[2],
+                    ov.map_or(1.0, |o| o.alpha).clamp(0.0, 1.0) as f32,
+                ],
                 emissive,
             });
         }
@@ -921,7 +932,12 @@ impl IronYardRuntime {
                     id: format!("iy-dyn-{}", m.id),
                     model_id: dyn_model_id(m.id),
                     model: frame.render_model(world_model),
-                    tint: [tint_linear[0], tint_linear[1], tint_linear[2], 1.0],
+                    tint: [
+                        tint_linear[0],
+                        tint_linear[1],
+                        tint_linear[2],
+                        m.alpha.clamp(0.0, 1.0) as f32,
+                    ],
                     emissive: [
                         tint_linear[0] * emissive_add * 1.6,
                         tint_linear[1] * emissive_add * 1.6,
@@ -1342,5 +1358,109 @@ mod tests {
             assert!(cached.model_uploads.is_empty());
         }
         assert!(runtime.uploaded_dyn_count() <= 40);
+    }
+
+    #[test]
+    fn fx_alpha_and_blend_flags_reach_model_instances() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let n2o_index = runtime
+            .graph
+            .asset
+            .objects
+            .iter()
+            .position(|o| o.name == "N2O0")
+            .expect("N2O0 object index") as i32;
+        let mut root_idx = n2o_index;
+        while runtime.graph.parents[root_idx as usize] >= 0 {
+            root_idx = runtime.graph.parents[root_idx as usize];
+        }
+        let mut objs = vec![RenderIronYardObject {
+            index: root_idx,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+            visible: true,
+            color: "#c43421".to_string(),
+            emissive: 0.0,
+            alpha: 1.0,
+            blend: false,
+        }];
+        objs.push(RenderIronYardObject {
+            index: n2o_index,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 20.0,
+                z: -120.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 3.0,
+                y: 3.0,
+                z: 4.0,
+            },
+            visible: true,
+            color: "#7fd4ff".to_string(),
+            emissive: 1.0,
+            alpha: 0.35,
+            blend: true,
+        });
+        let scene = RenderIronYardScene {
+            objects: objs,
+            meshes: Vec::new(),
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let out = runtime.build_instances(Some(&scene), &test_frame());
+        let inst = out
+            .model_instances
+            .instances
+            .iter()
+            .find(|i| i.id == format!("iy-{n2o_index}"))
+            .expect("N2O instance drawn");
+        assert!(
+            (inst.tint[3] - 0.35).abs() < 1e-5,
+            "alpha tint applied: {}",
+            inst.tint[3]
+        );
+        assert!(
+            inst.model_id.ends_with("-blend"),
+            "N2O uses blend model variant: {}",
+            inst.model_id
+        );
+
+        // Alpha of 0.0 clamps into 0..=1 without negative values.
+        let mut zero_scene = scene;
+        let last_idx = zero_scene.objects.len() - 1;
+        zero_scene.objects[last_idx].alpha = -0.5;
+        let out_zero = runtime.build_instances(Some(&zero_scene), &test_frame());
+        let inst0 = out_zero
+            .model_instances
+            .instances
+            .iter()
+            .find(|i| i.id == format!("iy-{n2o_index}"))
+            .expect("instance drawn");
+        assert_eq!(inst0.tint[3], 0.0);
     }
 }
