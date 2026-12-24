@@ -72,6 +72,89 @@ class IronYardDemoServerTest {
     }
 
     @Test
+    fun `wire input starts heat holds W to accelerate and releases keys cleanly`() {
+        val simulation = IronYardDemoSimulation(publishEveryTicks = 1L)
+        val sim = simulation.simulation
+        IronYardDemoServer(port = 0, simulation = simulation).use { server ->
+            server.start()
+            Socket("127.0.0.1", server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(
+                    InputStreamReader(socket.getInputStream(), Charsets.UTF_8),
+                )
+                val output = socket.getOutputStream()
+                readSnapshot(reader, minTick = 0L)
+
+                fun send(cmd: RenderCommand): CommandAck {
+                    output.write("${RenderJson.encode(cmd)}\n".toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    return readAck(reader, cmd.commandId)
+                }
+
+                fun stepTicks(count: Int): RenderSnapshot {
+                    repeat(count) { simulation.stepTick()?.let(server::publish) }
+                    return readSnapshot(reader, minTick = simulation.tick)
+                }
+
+                // 1. Start race over the wire (`go` UI action).
+                val goAck = send(
+                    RenderCommand(
+                        commandId = "wire-go",
+                        kind = RenderCommandKind.SET_IRON_YARD_INPUT,
+                        ironYardAction = "go",
+                    ),
+                )
+                assertTrue(goAck.accepted)
+                stepTicks(5)
+                assertEquals("playing", sim.state.name.lowercase())
+
+                // 2. Hold W over the wire: `ironYardKeys` is a full held set.
+                val holdAck = send(
+                    RenderCommand(
+                        commandId = "wire-hold-w",
+                        kind = RenderCommandKind.SET_IRON_YARD_INPUT,
+                        ironYardKeys = listOf("KeyW"),
+                    ),
+                )
+                assertTrue(holdAck.accepted)
+                stepTicks(1)
+                assertTrue("KeyW" in sim.keys, "simulation keyDown applied on next tick from wire keys")
+
+                var maxSpeed = 0
+                repeat(18) {
+                    val snap = stepTicks(20)
+                    val km = snap.ironYardHud!!.speedKmh
+                    if (km > maxSpeed) maxSpeed = km
+                }
+                assertTrue(maxSpeed > 30, "held W must accelerate the car past 30 km/h, max=$maxSpeed")
+
+                // 3. Invalid key name rejected on wire without corrupting held set.
+                val badAck = send(
+                    RenderCommand(
+                        commandId = "wire-bad-key",
+                        kind = RenderCommandKind.SET_IRON_YARD_INPUT,
+                        ironYardKeys = listOf("Key W!"),
+                    ),
+                )
+                assertFalse(badAck.accepted)
+                assertEquals("INVALID_INPUT", badAck.code)
+
+                // 4. Explicit empty list releases all held keys on the server.
+                val releaseAck = send(
+                    RenderCommand(
+                        commandId = "wire-release",
+                        kind = RenderCommandKind.SET_IRON_YARD_INPUT,
+                        ironYardKeys = emptyList(),
+                    ),
+                )
+                assertTrue(releaseAck.accepted)
+                stepTicks(3)
+                assertTrue(sim.keys.isEmpty(), "empty ironYardKeys must clear KeyW, got ${sim.keys}")
+            }
+        }
+    }
+
+    @Test
     fun `unsupported commands are acknowledged as rejected`() {
         IronYardDemoSimulation().use { simulation ->
             IronYardDemoServer(port = 0, simulation = simulation).use { server ->
