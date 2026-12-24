@@ -23,8 +23,9 @@ class IronYardDemoSimulation(
     private val publishEveryTicks: Long = 1L,
 ) : AutoCloseable {
     private val desiredKeys = AtomicReference<List<String>?>(null)
-    private val forceGeometryFull = AtomicBoolean(false)
     private var previousKeys: Set<String> = emptySet()
+    private val forceGeometryFull = AtomicBoolean(false)
+
     private val pendingActions = ConcurrentLinkedQueue<PendingAction>()
     private var sequence = 0L
     private var tickCount = 0L
@@ -117,17 +118,28 @@ class IronYardDemoSimulation(
     }
 
     private fun applyInput() {
+        // Two-phase input reconciliation:
+        // 1) Edge pass by `previousKeys`: one-shot side effects inside simulation
+        //    `keyDown` (KeyR reset, KeyP pause) fire only on a fresh press and on
+        //    release via `keyUp` — never repeat while R/P stays held.
         desiredKeys.get()?.let { wanted ->
             val next = wanted.toSet()
-            if (next != previousKeys) {
-                for (code in previousKeys - next) simulation.keyUp(code)
-                for (code in next - previousKeys) simulation.keyDown(code)
-                previousKeys = next
-            }
+            for (code in previousKeys - next) simulation.keyUp(code)
+            for (code in next - previousKeys) simulation.keyDown(code)
+            previousKeys = next
         }
+        // 2) Discrete UI actions (`go`/`reset`/`again` clear simulation.keys via setState).
         while (true) {
             val action = pendingActions.poll() ?: break
             simulation.handleAction(action.raw, action.value)
+        }
+        // 3) Idempotent hold pass (`repeat = true` never re-fires KeyR/KeyP branches)
+        //    for non-edge keys, restoring W/A/S/D if keys were cleared by MENU state
+        //    (where keyDown ignores them) or by `go`/`reset` on this tick.
+        desiredKeys.get()?.let { wanted ->
+            for (code in wanted) {
+                if (code != "KeyR" && code != "KeyP") simulation.keyDown(code, repeat = true)
+            }
         }
     }
 

@@ -93,8 +93,13 @@ class IronYardProps(private val sim: IronYardSimulation) {
                         q.bc[2] + (if (k and 4 != 0) 1 else -1) * q.he[2],
                     )
                     for (i in 0 until 3) {
-                        lo[i] = min(lo[i], c[i] + p0[i])
-                        hi[i] = max(hi[i], c[i] + p0[i])
+                        // Piece-local offset q.p0 (relative to prop root), NOT prop
+                        // scene position p0: `off` is local to root and is later
+                        // added to p0 in body.C = p0 + Q*off. Adding p0 here used to
+                        // put every intact prop's physics body near 2*p0 (outside
+                        // the arena) while its mesh rendered at p0.
+                        lo[i] = min(lo[i], c[i] + q.p0[i])
+                        hi[i] = max(hi[i], c[i] + q.p0[i])
                     }
                 }
             }

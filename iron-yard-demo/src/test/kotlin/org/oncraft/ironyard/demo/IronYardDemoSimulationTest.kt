@@ -31,6 +31,38 @@ class IronYardDemoSimulationTest {
     )
 
     @Test
+    fun `held keys pressed in shop or before go are not dropped after reset clears keys`() {
+        val demo = IronYardDemoSimulation(publishEveryTicks = 1L)
+        val sim = demo.simulation
+
+        // 1) Player holds W in the shop and presses go on the next tick (keys message sent before action).
+        demo.handleCommand(command("early-keys", keys = listOf("KeyW")))
+        demo.handleCommand(command("go-action", action = "go"))
+        repeat(12) { demo.stepTick() }
+        assertEquals(IronYardSimulation.State.PLAYING, sim.state)
+        assertTrue("KeyW" in sim.keys, "held W must be applied after go resets keys: ${sim.keys}")
+        // Clear countdown to drive and verify acceleration under held key.
+        sim.ready = 0.0
+        repeat(60) { demo.stepTick() }
+        val speedAfterW = kotlin.math.hypot(sim.cars[sim.sel].vx, sim.cars[sim.sel].vz)
+        assertTrue(speedAfterW > 150.0, "held W after go accelerates car, speed=$speedAfterW")
+
+        // 2) Key released over wire is removed from sim.keys.
+        demo.handleCommand(command("release-w", keys = emptyList()))
+        demo.stepTick()
+        assertTrue("KeyW" !in sim.keys)
+
+        // 3) Holding W through KeyR reset (which clears sim.keys via setState) keeps W held afterwards.
+        demo.handleCommand(command("hold-again", keys = listOf("KeyW")))
+        demo.stepTick()
+        assertTrue("KeyW" in sim.keys)
+        demo.handleCommand(command("press-r", keys = listOf("KeyW", "KeyR")))
+        demo.stepTick()
+        assertTrue("KeyW" in sim.keys, "W must remain held after KeyR reset clears keys: ${sim.keys}")
+        assertTrue("KeyR" !in sim.keys, "KeyR is one-shot and must not stay in driving key set")
+    }
+
+    @Test
     fun `initial snapshot exposes shop hud and first person camera`() {
         val demo = IronYardDemoSimulation()
         val snapshot = demo.initialSnapshot()
@@ -265,6 +297,14 @@ class IronYardDemoSimulationTest {
         val sim = demo.currentSnapshot()
         assertEquals(0.0, sim.time, 1e-9)
         assertTrue(sim.ready > 2.9, "ready=${sim.ready}")
-        assertTrue(sim.keys.isEmpty())
+        // Physically held W is still down on keyboard after R reset -> stays applied,
+        // while one-shot KeyR itself is not kept in driving keys.
+        assertEquals(setOf("KeyW"), sim.keys)
+        val readyAfterReset = sim.ready
+        repeat(6) { demo.stepTick() }
+        assertTrue(
+            sim.ready < readyAfterReset,
+            "holding KeyR must not re-trigger reset every tick: ready $readyAfterReset -> ${sim.ready}",
+        )
     }
 }

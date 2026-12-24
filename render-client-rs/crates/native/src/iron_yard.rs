@@ -1641,6 +1641,125 @@ mod tests {
     }
 
     #[test]
+    fn fx_pool_fire_scorch_and_oil_overrides_map_to_blend_instances() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let idx_of = |name: &str| -> i32 {
+            runtime
+                .graph
+                .asset
+                .objects
+                .iter()
+                .position(|o| o.name == name)
+                .unwrap_or_else(|| panic!("missing {name}")) as i32
+        };
+        let mk = |index: i32,
+                  x: f64,
+                  y: f64,
+                  z: f64,
+                  sx: f64,
+                  sy: f64,
+                  sz: f64,
+                  color: &str,
+                  emissive: f64,
+                  alpha: f64| {
+            RenderIronYardObject {
+                index,
+                position: RenderVector3 { x, y, z },
+                rotation: RenderVector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                scale: RenderVector3 {
+                    x: sx,
+                    y: sy,
+                    z: sz,
+                },
+                visible: true,
+                color: color.to_string(),
+                emissive,
+                alpha,
+                blend: true,
+            }
+        };
+        let fire_i = idx_of("FX Fire 0");
+        let scorch_i = idx_of("FX Scorch 0");
+        let oil_i = idx_of("FX Oil 0");
+        let scene = RenderIronYardScene {
+            objects: vec![
+                mk(
+                    fire_i, 200.0, 40.0, 120.0, 40.0, 30.0, 40.0, "#ff7a1f", 1.0, 0.7,
+                ),
+                mk(
+                    scorch_i, 210.0, 0.55, 110.0, 85.0, 1.0, 85.0, "#1b1a18", 0.0, 1.0,
+                ),
+                mk(
+                    oil_i, 220.0, 0.86, 100.0, 60.0, 1.0, 60.0, "#17191c", 0.0, 0.95,
+                ),
+            ],
+            meshes: Vec::new(),
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let out = runtime.build_instances(Some(&scene), &test_frame());
+        for (idx, exp_alpha, exp_pos) in [
+            (fire_i, 0.7_f32, (200.0_f32, 40.0_f32, 120.0_f32)),
+            (scorch_i, 1.0_f32, (210.0_f32, 0.55_f32, 110.0_f32)),
+            (oil_i, 0.95_f32, (220.0_f32, 0.86_f32, 100.0_f32)),
+        ] {
+            let inst = out
+                .model_instances
+                .instances
+                .iter()
+                .find(|i| i.id == format!("iy-{idx}"))
+                .unwrap_or_else(|| panic!("FX pool instance iy-{idx} drawn"));
+            assert!(
+                inst.model_id.ends_with("-blend"),
+                "FX pool {idx} must use blend model: {}",
+                inst.model_id
+            );
+            assert!(
+                (inst.tint[3] - exp_alpha).abs() < 1e-5,
+                "alpha mismatch on {idx}: {}",
+                inst.tint[3]
+            );
+            // CameraFrame::render_model is camera-relative (pos - eye); test_frame eye is (0, 270, -490).
+            assert!((inst.model.w_axis.x - exp_pos.0).abs() < 1e-2);
+            assert!((inst.model.w_axis.y - (exp_pos.1 - 270.0)).abs() < 1e-2);
+            assert!((inst.model.w_axis.z - (exp_pos.2 + 490.0)).abs() < 1e-2);
+        }
+        // Scorch and oil use non-opaque-scaled world scale (sx ~ 85 and 60 on X column).
+        let sc = out
+            .model_instances
+            .instances
+            .iter()
+            .find(|i| i.id == format!("iy-{scorch_i}"))
+            .unwrap();
+        assert!(
+            (sc.model.x_axis.x - 85.0).abs() < 1e-2,
+            "scorch X scale preserved: {}",
+            sc.model.x_axis.x
+        );
+        let oil = out
+            .model_instances
+            .instances
+            .iter()
+            .find(|i| i.id == format!("iy-{oil_i}"))
+            .unwrap();
+        assert!(
+            (oil.model.x_axis.x - 60.0).abs() < 1e-2,
+            "oil X scale preserved: {}",
+            oil.model.x_axis.x
+        );
+    }
+
+    #[test]
     fn glass_and_trim_materials_map_to_specific_colors() {
         assert!(is_glass_name("D0/wind"));
         assert!(is_glass_name("D3/portL"));
