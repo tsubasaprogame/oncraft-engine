@@ -22,6 +22,7 @@ class IronYardDemoServer(
         disconnectedAckRetention = 256,
         deltaEnabled = false,
         protocolMode = protocolMode,
+        onClientConnected = { simulation.requestFullGeometrySync() },
     )
 
     val localPort: Int get() = server.localPort

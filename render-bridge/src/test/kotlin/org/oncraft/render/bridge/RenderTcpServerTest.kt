@@ -267,6 +267,31 @@ class RenderTcpServerTest {
         )
     }
 
+    @Test
+    fun `onClientConnected callback fires for every accepted client`() {
+        val connected = java.util.concurrent.atomic.AtomicInteger(0)
+        val server = RenderTcpServer(0, { null }, disconnectedAckRetention = 16, onClientConnected = { connected.incrementAndGet() })
+        server.start()
+        try {
+            val first = connect(server.localPort)
+            awaitCount(connected, 1)
+            val second = connect(server.localPort)
+            awaitCount(connected, 2)
+            first.close()
+            second.close()
+        } finally {
+            server.close()
+        }
+        assertEquals(2, connected.get())
+    }
+
+    private fun awaitCount(counter: java.util.concurrent.atomic.AtomicInteger, expected: Int) {
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (counter.get() < expected && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+        }
+    }
+
     private fun connect(port: Int): TestClient {
         val socket = Socket(java.net.InetAddress.getLoopbackAddress(), port)
         socket.soTimeout = 5_000

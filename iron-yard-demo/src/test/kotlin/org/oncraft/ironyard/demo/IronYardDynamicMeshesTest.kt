@@ -97,4 +97,28 @@ class IronYardDynamicMeshesTest {
         assertFalse(scene2.objects.any { it.index == sim.scene.objectsByName["N2O${c.i}"]!!.index && it.visible })
         assertFalse(scene2.objects.any { it.index == spIdx && it.visible })
     }
+
+    @Test
+    fun `requested full geometry sync bypasses 120 tick cache window`() {
+        val host = IronYardDemoSimulation()
+        host.simulation.handleAction("tune:1:4")
+        host.stepTick()
+        val s1 = host.lastRenderSnapshot()!!.ironYardScene!!.meshes.filter { it.id in 1000..999999 }
+        assertTrue(s1.isNotEmpty() && s1.all { it.positions.isNotEmpty() })
+
+        host.stepTick()
+        host.stepTick()
+        val s3 = host.lastRenderSnapshot()!!.ironYardScene!!.meshes.filter { it.id in 1000..999999 }
+        assertTrue(s3.isNotEmpty() && s3.all { it.positions.isEmpty() })
+
+        host.requestFullGeometrySync()
+        val s4 = host.stepTick()!!
+        val meshes4 = s4.ironYardScene!!.meshes.filter { it.id in 1000..999999 }
+        assertTrue(host.tick % 120L != 0L)
+        assertTrue(meshes4.isNotEmpty() && meshes4.all { it.positions.isNotEmpty() })
+
+        host.stepTick()
+        val s5 = host.lastRenderSnapshot()!!.ironYardScene!!.meshes.filter { it.id in 1000..999999 }
+        assertTrue(s5.all { it.positions.isEmpty() })
+    }
 }

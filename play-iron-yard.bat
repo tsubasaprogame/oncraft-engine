@@ -6,7 +6,7 @@ rem
 rem Controls: W/S/A/D or arrows drive, Space handbrake, Shift nitro, R reset,
 rem P pause, Enter UI action, 1-9 pick/zone, T test/back, M sound, K camera shake.
 rem Mouse: click garage buttons/categories/options, drag empty space to rotate,
-rem scroll wheel cycles options. Q/E switches tuning categories.
+rem scroll wheel cycles options. Q/E switches tuning categories; W/S options, A/D rotate.
 rem
 rem Examples:
 rem   play-iron-yard.bat
