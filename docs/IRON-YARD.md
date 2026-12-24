@@ -159,6 +159,9 @@ play-iron-yard.bat -Port 4748 -Backend gl
 ./play-iron-yard.bat -SmokeTest
 ```
 
+Smoke-проверка требует `system=iron-yard`, камеру `FIRST_PERSON` и декодированные
+нативным клиентом каналы `ironYardHud`/`ironYardScene` (строка `iron-yard: hud=... objects=N meshes=M` с `objects >= 1`).
+
 `IronYardSoakTest` гоняет 90 с симуляции (5400 тиков: гонки, краш-тесты, тюнинг,
 срывы деталей, взрывы) с проверкой конечности трансформов, отсутствия дублей `mesh.id`,
 слива буфера звука, JSON round-trip и ограниченного роста карты mesh-id трекера.

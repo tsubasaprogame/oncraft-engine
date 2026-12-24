@@ -967,6 +967,9 @@ try {
             if ($smokeText -notmatch '(?m)^(state|final):.*\bcamera=FIRST_PERSON\b') {
                 throw "SMOKE FAIL: the IRON YARD snapshot is not using the FIRST_PERSON camera. See $smokeOut"
             }
+            if ($smokeText -notmatch '(?m)^\s*iron-yard: hud=[a-z]+ objects=[1-9]\d* meshes=\d+') {
+                throw "SMOKE FAIL: native client did not decode ironYardHud/ironYardScene channels. See $smokeOut"
+            }
             Write-Host "SMOKE PASS: IRON YARD snapshot for system=iron-yard with a FIRST_PERSON camera received. Logs: $logDir"
         }
         else {

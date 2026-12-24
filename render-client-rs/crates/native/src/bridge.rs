@@ -644,6 +644,10 @@ pub struct BridgeSummary {
     /// Optional snapshot camera mode; `None` is the legacy orbit camera.
     pub camera: Option<RenderCameraMode>,
     pub player: Option<PlayerSummary>,
+    /// IRON YARD HUD state (`menu`, `playing`, ...) when `ironYardHud` decoded.
+    pub iron_yard_state: Option<String>,
+    pub iron_yard_objects: usize,
+    pub iron_yard_meshes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -689,6 +693,15 @@ impl BridgeSummary {
             model_instances: snapshot.model_instances.len(),
             camera: snapshot.camera.as_ref().map(|camera| camera.mode),
             player,
+            iron_yard_state: snapshot.iron_yard_hud.as_ref().map(|h| h.state.clone()),
+            iron_yard_objects: snapshot
+                .iron_yard_scene
+                .as_ref()
+                .map_or(0, |s| s.objects.len()),
+            iron_yard_meshes: snapshot
+                .iron_yard_scene
+                .as_ref()
+                .map_or(0, |s| s.meshes.len()),
         }
     }
 }
@@ -1149,5 +1162,23 @@ mod tests {
         client.send(RenderCommandKind::StartTurn).unwrap();
         client.shutdown();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn summary_reports_iron_yard_hud_and_scene_channel_counts() {
+        let json = serde_json::json!({
+            "schemaVersion": 1, "sequence": 4, "tick": 4, "systemId": "iron-yard",
+            "worldPhase": "RESOLVING", "ships": [], "bodies": [],
+            "ironYardHud": {"state": "playing", "mode": "none"},
+            "ironYardScene": {
+                "objects": [{"index": 10}, {"index": 11}],
+                "meshes": [{"id": 1001, "objectIndex": 10}]
+            }
+        });
+        let snapshot: RenderSnapshot = serde_json::from_value(json).expect("iron yard snapshot");
+        let summary = BridgeSummary::from_snapshot(&snapshot);
+        assert_eq!(summary.iron_yard_state.as_deref(), Some("playing"));
+        assert_eq!(summary.iron_yard_objects, 2);
+        assert_eq!(summary.iron_yard_meshes, 1);
     }
 }
