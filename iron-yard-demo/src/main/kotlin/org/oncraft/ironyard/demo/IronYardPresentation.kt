@@ -11,6 +11,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.tan
 import org.oncraft.render.api.RenderCamera
 import org.oncraft.render.api.RenderCameraMode
 import org.oncraft.render.api.RenderIronYardHud
@@ -212,25 +213,55 @@ class IronYardPresentation(
         )
     }
 
+    /**
+     * Shop camera framed for the native garage HUD, which has panels on BOTH sides
+     * (left card ends at logical x=352, right category/options card starts at W-316;
+     * see `build_iron_yard_hud` in `wgpu-renderer/src/overlay.rs`). The Spline script
+     * shifted the car left by `d*ar*.13` for a single right-hand sidebar, which pushed
+     * half the car behind the native left panel. IYS1 meshes are ~2.17x longer and
+     * ~2.2x wider than physics `l`/`w`, so distance is derived from scene-space size.
+     */
     private fun viewCamera(sim: IronYardSimulation): RenderCamera {
         val w = width.coerceAtLeast(1).toDouble()
         val h = height.coerceAtLeast(1).toDouble()
         val a = sim.angle
         val c = sim.cars[sim.sel]
-        val ar = w / h
         val small = width <= 720 || height <= 510
-        val d = (c.l + 60) * (if (small) 2.75 else 2.17) *
-            max(1.0, (if (small) 1.05 else 1.52) / ar)
-        val offset = if (small) 0.0 else d * ar * .13
-        val ty = if (small) -d * .087 else 22.0
+
+        val margin = 16.0
+        val leftEnd = min(margin + min(336.0, w - 2.0 * margin), w - margin)
+        val optLeft = max(w - margin - 300.0, margin)
+        val (bandLeft, bandRight) = when {
+            optLeft - leftEnd >= 140.0 -> leftEnd to optLeft
+            w - margin - leftEnd >= 140.0 -> leftEnd to (w - margin)
+            else -> margin to (w - margin)
+        }
+        val bandWFrac = max(0.15, (bandRight - bandLeft) / w)
+        val targetFrac = min(if (small) 0.30 else 0.24, bandWFrac * 0.74)
+        val aspect = (w / h).coerceIn(1.05, 1.85)
+        val tanX = tan(FOV_Y.toDouble() / 2.0) * aspect
+        val worldSpan = 0.88 * hypot(2.17 * c.l, 2.2 * c.w)
+        val depth = worldSpan / (2.0 * targetFrac * tanX)
+        val pitchSlope = if (small) 0.36 else 0.40
+        val d = depth / hypot(1.0, pitchSlope)
+
+        // Translating eye+target by lat along camera-right (cos a, 0, -sin a) keeps the
+        // view direction parallel and places the car at desiredNdcX; with ty at car
+        // mid-height the car center also lands on ndc_y = 0.
+        val centerFrac = (bandLeft + bandRight) / (2.0 * w)
+        val desiredNdcX = 2.0 * centerFrac - 1.0
+        val lat = -desiredNdcX * depth * tanX
+        val ty = 38.0
+        val rightX = cos(a)
+        val rightZ = -sin(a)
         return aim(
             sim,
-            d * sin(a) + offset * cos(a),
-            d * .43 + ty,
-            d * cos(a) - offset * sin(a),
-            offset * cos(a),
+            c.X + d * sin(a) + lat * rightX,
+            d * pitchSlope + ty,
+            c.Z + d * cos(a) + lat * rightZ,
+            c.X + lat * rightX,
             ty,
-            -offset * sin(a),
+            c.Z + lat * rightZ,
         )
     }
 

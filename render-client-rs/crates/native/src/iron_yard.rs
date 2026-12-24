@@ -554,12 +554,21 @@ impl IronYardSceneGraph {
         let mut out =
             Vec::with_capacity(self.asset.geometries.len() + self.blend_geometries.len() + 1);
         for (gi, geom) in self.asset.geometries.iter().enumerate() {
-            let scene = single_mesh_model_scene(&geom_to_model_mesh(geom), false);
+            let representative_name = self
+                .asset
+                .objects
+                .iter()
+                .find(|o| o.kind == 1 && o.geometry_index == gi as i32)
+                .map(|o| o.name.as_str())
+                .unwrap_or("");
+            let (metallic, roughness) = material_params_for_name(representative_name);
+            let scene =
+                single_mesh_model_scene(&geom_to_model_mesh(geom), false, metallic, roughness);
             out.push((opaque_model_id(gi), scene));
             if self.blend_geometries.contains(&gi) {
                 out.push((
                     blend_model_id(gi),
-                    single_mesh_model_scene(&geom_to_model_mesh(geom), true),
+                    single_mesh_model_scene(&geom_to_model_mesh(geom), true, 0.05, 0.2),
                 ));
             }
         }
@@ -587,13 +596,57 @@ fn geom_to_model_mesh(geom: &oncraft_wgpu_renderer::IronYardGeometry) -> ModelMe
     }
 }
 
-fn single_mesh_model_scene(mesh: &ModelMesh, blend: bool) -> ModelScene {
+/// (metallic, roughness) chosen for automotive paint, chrome/alloy, bronze,
+/// matte rubber/trim and glossy glass/lamp surfaces. Tuned for IBL=None default
+/// lighting so metallic parts stay bright and show directional speculars.
+pub fn material_params_for_name(name: &str) -> (f32, f32) {
+    let n = name.to_ascii_lowercase();
+    if n.contains("rubber") || n.contains("tire") || n.contains("graphite") || n.contains("intake")
+    {
+        return (0.03, 0.86);
+    }
+    if n.contains("alloy") || n.contains("chrome") {
+        return (0.65, 0.26);
+    }
+    if n.contains("bronze") {
+        return (0.6, 0.3);
+    }
+    if n.contains("ice") || n.contains("glass") || n.contains("lens") {
+        return (0.1, 0.14);
+    }
+    if n.contains("signal") || n.contains("amber") || n.contains("led") {
+        return (0.1, 0.35);
+    }
+    // Automotive enamel / body panels and default trim.
+    (0.22, 0.38)
+}
+
+/// Material parameters for dynamic meshes derived from the part material color.
+pub fn dynamic_material_params(hex_color: &str, blend: bool) -> (f32, f32) {
+    if blend {
+        return (0.05, 0.2);
+    }
+    match hex_color.trim().to_ascii_lowercase().as_str() {
+        "#9aa3ab" => (0.65, 0.26),
+        "#8a6a3f" => (0.55, 0.32),
+        "#2b2f33" | "#1c1f22" | "#15171a" => (0.04, 0.85),
+        "#bfe9ff" => (0.12, 0.16),
+        _ => (0.22, 0.36),
+    }
+}
+
+fn single_mesh_model_scene(
+    mesh: &ModelMesh,
+    blend: bool,
+    metallic: f32,
+    roughness: f32,
+) -> ModelScene {
     ModelScene {
         meshes: vec![mesh.clone()],
         materials: vec![ModelMaterial {
             base_color: [1.0, 1.0, 1.0, 1.0],
-            metallic: 0.05,
-            roughness: 0.58,
+            metallic,
+            roughness,
             alpha_mode: if blend {
                 ModelAlphaMode::Blend
             } else {
@@ -1034,8 +1087,11 @@ impl IronYardRuntime {
                         })
                         .collect();
                     let mesh = ModelMesh { vertices, indices };
-                    model_uploads
-                        .push((dyn_model_id(m.id), single_mesh_model_scene(&mesh, m.blend)));
+                    let (metallic, roughness) = dynamic_material_params(&m.color, m.blend);
+                    model_uploads.push((
+                        dyn_model_id(m.id),
+                        single_mesh_model_scene(&mesh, m.blend, metallic, roughness),
+                    ));
                     self.uploaded_dyn.insert(m.id);
                 }
 
@@ -1753,5 +1809,43 @@ mod tests {
         for c in 0..3 {
             assert!((fx.tint[c] - fx_rgb[c]).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn materials_distinguish_chrome_paint_and_rubber_roughness_and_metallic() {
+        let (cm, cr) = material_params_for_name("D4/wheelFL Alloy");
+        let (rm, rr) = material_params_for_name("D4/wheelFL Rubber");
+        let (pm, pr) = material_params_for_name("D8/hood");
+        assert!(cm > 0.5 && cr < 0.35, "alloy metallic/glossy: {cm} {cr}");
+        assert!(rr > 0.8 && rm < 0.1, "rubber matte: {rm} {rr}");
+        assert!(
+            pm > rm && pr < rr && pr > cr,
+            "paint intermediate: {pm} {pr}"
+        );
+
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if path.exists() {
+            let graph = IronYardSceneGraph::new(
+                decode_iron_yard_scene(&std::fs::read(&path).unwrap()).unwrap(),
+            );
+            let assets = graph.model_assets();
+            // Geometry 130 is Rubber and 133 is Alloy in the IYS1 pack.
+            let (_, rubber_scene) = assets
+                .iter()
+                .find(|(id, _)| id == "iron-yard-geom-130")
+                .unwrap();
+            let (_, alloy_scene) = assets
+                .iter()
+                .find(|(id, _)| id == "iron-yard-geom-133")
+                .unwrap();
+            assert!(rubber_scene.materials[0].roughness > 0.8);
+            assert!(alloy_scene.materials[0].metallic > 0.5);
+        }
+
+        assert_eq!(dynamic_material_params("#9AA3AB", false), (0.65, 0.26));
+        assert_eq!(dynamic_material_params("#9aa3ab", true), (0.05, 0.2));
+        assert!(dynamic_material_params("#c43421", false).1 < 0.5);
     }
 }
