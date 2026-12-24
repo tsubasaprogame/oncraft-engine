@@ -10,17 +10,29 @@ object IronYardPalette {
 
     fun colorForPart(car: IronYardCar, partKey: String): String {
         car.paintColor(partKey)?.let { return it }
+        val k = partKey.lowercase()
         return when {
-            partKey.startsWith("wheel") || partKey.contains("tire") -> "#15171a"
-            partKey.contains("grille") || partKey.contains("mask") || partKey.contains("intake") -> "#1c1f22"
-            partKey.contains("exhaust") || partKey.startsWith("tip") || partKey.contains("alloy") -> "#9aa3ab"
-            partKey.contains("brake") || partKey.contains("tail") -> "#e0203a"
-            partKey.contains("amber") || partKey.contains("turn") -> "#ffb347"
-            partKey.contains("signal") || partKey.contains("lamp") -> "#ffc128"
-            partKey.contains("ice") || partKey.contains("glass") -> "#bfe9ff"
-            partKey.contains("led") -> "#e0203a"
-            partKey.contains("badge") || partKey.contains("trim") || partKey.contains("ivory") -> "#f3ead6"
-            partKey.contains("bronze") -> "#8a6a3f"
+            k.startsWith("wheel") || k.contains("wheel") || k.contains("tire") || k.contains("rubber") -> "#15171a"
+            k.contains("grille") || k.contains("mask") || k.contains("intake") ||
+                k.contains("вентиляция") || k.contains("scoop") || k.contains("shell") ||
+                k.contains("case") || k.contains("bezel") || k.contains("tape") -> "#1c1f22"
+            k.contains("graphite") || k.contains("trim") || k.contains("spoiler") ||
+                k.contains("wing") || k.contains("blade") || k.contains("bull") ||
+                k.contains("bar") || k.contains("rails") || k.contains("skirt") ||
+                k == "ram" || k.startsWith("ram_") || k.startsWith("ram ") ||
+                k.contains("boost") -> "#2b2f33"
+            k.contains("exhaust") || k.contains("alloy") || k.contains("chrome") ||
+                k.startsWith("tip") || k.startsWith("pipe") || k.contains("bolt") ||
+                k.contains("tow") || k.contains("guard") || k.contains("lip") ||
+                k.contains("blower") || k.contains("throttle") || k.contains("butterfly") ||
+                k.contains("pylon") || k.contains("endplate") -> "#9aa3ab"
+            k.contains("brake") || k.contains("tail") || k.contains("red") -> "#e0203a"
+            k.contains("amber") || k.contains("turn") -> "#ffb347"
+            k.contains("signal") || k.contains("lamp") || k.contains("led") ||
+                k.contains("light") || k.contains("diode") || k.contains("lens") -> "#ffc128"
+            k.contains("ice") || k.contains("glass") -> "#bfe9ff"
+            k.contains("badge") || k.contains("ivory") -> "#f3ead6"
+            k.contains("bronze") -> "#8a6a3f"
             else -> "#2b2f33"
         }
     }

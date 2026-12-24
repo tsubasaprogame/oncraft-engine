@@ -74,28 +74,116 @@ class IronYardDynamicMeshesTest {
     }
 
     @Test
-    fun `nitro flame and spark FX objects appear while active`() {
+    fun `stock dent bend blends shown mesh each frame then settles on dented mesh`() {
+        val sim = IronYardSimulation()
+        // reset(false) enters PLAYING so snapshot's renderVisuals advances bends.
+        sim.reset(false)
+        val car = sim.cars[sim.sel]
+        car.active = true
+        val part = car.parts.values.first { it.mesh != null && it.objectIndex >= 0 && !it.free && !it.off }
+        val mesh = assertNotNull(part.mesh)
+        val delta = 20.0f
+        mesh.v = mesh.base.copyOf()
+        mesh.v[0] = mesh.base[0] + delta
+        mesh.dented = true
+        mesh.changed = true
+        val start = sim.time
+        part.bend = CarPart.Bend(
+            src = mesh.base.copyOf(),
+            shown = mesh.base.copyOf(),
+            start = start,
+            duration = 0.2,
+        )
+
+        val presentation = IronYardPresentation(1280, 720)
+        val id = 1_000_000 + part.objectIndex
+        // t = 0.5: s = 1-(1-t)^2*(1-3.25t) = 1.15625 (elastic overshoot past the dent).
+        sim.time = start + 0.1
+        val s1 = presentation.snapshot(sim, 0.0, 2L, 2L).ironYardScene!!.meshes
+        val m1 = s1.single { it.id == id }
+        assertTrue(m1.positions.isNotEmpty(), "bend shown geometry streams every frame")
+        val s = 1 - 0.5 * 0.5 * (1 - 3.25 * 0.5)
+        val expected = mesh.base[0] + delta * s
+        assertEquals(expected.toDouble(), m1.positions[0], 1e-4)
+        assertNotNull(part.bend)
+
+        // Past the duration the bend ends and the settled dented mesh is sent.
+        sim.time = start + 0.25
+        val s2 = presentation.snapshot(sim, 0.0, 3L, 3L).ironYardScene!!.meshes
+        val m2 = s2.single { it.id == id }
+        assertTrue(m2.positions.isNotEmpty())
+        assertEquals(mesh.v[0].toDouble(), m2.positions[0], 1e-5)
+        assertEquals(null, part.bend)
+        assertFalse(mesh.changed)
+
+        // Unchanged dent keeps a transform-only dynamic entry.
+        val s3 = presentation.snapshot(sim, 0.0, 4L, 4L).ironYardScene!!.meshes
+        val m3 = assertNotNull(s3.firstOrNull { it.id == id })
+        assertTrue(m3.positions.isEmpty())
+
+        // Heal drops the dynamic entry and restores the base mesh.
+        mesh.v = mesh.base.copyOf()
+        mesh.dented = false
+        val s4 = presentation.snapshot(sim, 0.0, 5L, 5L).ironYardScene!!.meshes
+        assertFalse(s4.any { it.id == id })
+    }
+
+    @Test
+    fun `nitro flame and spark shard FX are procedural dynamic meshes`() {
         val sim = IronYardSimulation()
         val c = sim.cars[sim.sel]
         c.active = true
-        c.lit = true
         c.boost = true
-        val spIdx = sim.scene.objectsByName["Sparks${c.i}"]!!.index
-        c.spark = IronYardCar.Spark(c.x, c.z, sim.time, 0.55)
+        c.spark = IronYardCar.Spark(12.0, -34.0, sim.time, 0.55)
+        c.shards = IronYardCar.Shards(5.0, 40.0, -6.0, sim.time, 30.0, -20.0)
+        val root = sim.scene.cars[sim.sel].rootObjectIndex
 
         val presentation = IronYardPresentation(1280, 720)
         val scene = assertNotNull(presentation.snapshot(sim, 0.0, 1L, 1L).ironYardScene)
-        val n2oObj = assertNotNull(scene.objects.firstOrNull { it.index == sim.scene.objectsByName["N2O${c.i}"]!!.index })
-        assertTrue(n2oObj.visible)
-        assertTrue(n2oObj.emissive > 0.0)
-        assertTrue(scene.objects.any { it.index == spIdx && it.visible })
+        // FX pools are no longer object overrides; they arrive as dynamic meshes.
+        assertFalse(scene.objects.any { it.index == sim.scene.objectsByName["N2O${c.i}"]!!.index })
+        assertFalse(scene.objects.any { it.index == sim.scene.objectsByName["Sparks${c.i}"]!!.index })
+        assertFalse(scene.objects.any { it.index == sim.scene.objectsByName["Shards${c.i}"]!!.index })
 
-        c.boost = false
-        c.lit = false
-        c.spark = null
+        val n2o = assertNotNull(scene.meshes.firstOrNull { it.id == 3_000_000 + c.i * 10 })
+        assertEquals(root, n2o.objectIndex)
+        assertEquals(432, n2o.positions.size)
+        assertTrue(n2o.blend)
+        assertTrue(n2o.emissive > 0.0)
+        assertEquals(0.85, n2o.alpha, 1e-9)
+
+        val sparks = assertNotNull(scene.meshes.firstOrNull { it.id == 3_000_000 + c.i * 10 + 1 })
+        assertEquals(-1, sparks.objectIndex)
+        assertEquals(26 * 9, sparks.positions.size)
+        assertEquals(12.0, sparks.position.x, 1e-9)
+        assertEquals(0.0, sparks.position.y, 1e-9)
+        assertEquals(-34.0, sparks.position.z, 1e-9)
+        assertTrue(sparks.blend)
+
+        val shards = assertNotNull(scene.meshes.firstOrNull { it.id == 3_000_000 + c.i * 10 + 2 })
+        assertEquals(-1, shards.objectIndex)
+        assertEquals(32 * 9, shards.positions.size)
+        assertEquals(5.0, shards.position.x, 1e-9)
+        assertEquals(40.0, shards.position.y, 1e-9)
+        assertEquals(-6.0, shards.position.z, 1e-9)
+        assertTrue(shards.blend)
+
+        // Every active frame rewrites the FX geometry (dirty), never cached-empty.
+        sim.clock += 0.02
+        sim.time += 0.02
         val scene2 = assertNotNull(presentation.snapshot(sim, 0.0, 2L, 2L).ironYardScene)
-        assertFalse(scene2.objects.any { it.index == sim.scene.objectsByName["N2O${c.i}"]!!.index && it.visible })
-        assertFalse(scene2.objects.any { it.index == spIdx && it.visible })
+        val n2o2 = scene2.meshes.first { it.id == 3_000_000 + c.i * 10 }
+        assertEquals(432, n2o2.positions.size)
+        assertTrue(n2o2.positions != n2o.positions, "flame length follows the clock")
+        assertEquals(26 * 9, scene2.meshes.first { it.id == 3_000_000 + c.i * 10 + 1 }.positions.size)
+        assertEquals(32 * 9, scene2.meshes.first { it.id == 3_000_000 + c.i * 10 + 2 }.positions.size)
+
+        // Once boost is off and the spark/shard windows expire, FX meshes vanish.
+        c.boost = false
+        c.spark = IronYardCar.Spark(12.0, -34.0, sim.time - 0.7, 0.55)
+        c.shards = IronYardCar.Shards(5.0, 40.0, -6.0, sim.time - 1.3, 30.0, -20.0)
+        val scene3 = assertNotNull(presentation.snapshot(sim, 0.0, 3L, 3L).ironYardScene)
+        assertFalse(scene3.meshes.any { it.id >= 3_000_000 })
     }
 
     @Test

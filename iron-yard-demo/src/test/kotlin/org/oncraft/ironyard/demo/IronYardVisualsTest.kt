@@ -238,4 +238,92 @@ class IronYardVisualsTest {
         assertEquals(body.posZ, root.position.z, 1e-9)
         assertEquals(PI / 2, root.rotation.y, 1e-9)
     }
+
+    @Test
+    fun `painted panels and tinted glass emit color alpha and blend overrides`() {
+        val sim = IronYardSimulation()
+        val c = sim.cars[0]
+        c.active = true
+        val objs = IronYardVisuals.buildObjects(sim)
+
+        // Painted body panel: opaque, colour from paintColor, keeps authored anchor.
+        val hood = c.parts["hood"]!!
+        val ho = objs.single { it.index == hood.objectIndex }
+        assertEquals(c.paintColor("hood"), ho.color)
+        assertEquals(1.0, ho.alpha, 1e-9)
+        assertFalse(ho.blend)
+        assertEquals(hood.px, ho.position.x, 1e-9)
+        assertEquals(hood.rz / IronYardMath.DEG, ho.rotation.z, 1e-9)
+
+        // Tinted glass: blended with paintAlpha/100 and the glass paint color.
+        val wind = c.parts["wind"]!!
+        val wo = objs.single { it.index == wind.objectIndex }
+        assertEquals("#182a36", wo.color)
+        assertEquals(0.92, wo.alpha, 1e-9)
+        assertTrue(wo.blend)
+        assertEquals(0.92, objs.single { it.index == c.parts["portL"]!!.objectIndex }.alpha, 1e-9)
+
+        // Paint config flows through: enamel 4 -> #2779dc, glass 2 -> #65727c / 0.76.
+        c.cfg[0] = 4
+        c.cfg[12] = 2
+        val objs2 = IronYardVisuals.buildObjects(sim)
+        assertEquals("#2779dc", objs2.single { it.index == hood.objectIndex }.color)
+        assertEquals(1.0, objs2.single { it.index == hood.objectIndex }.alpha, 1e-9)
+        val wo2 = objs2.single { it.index == wind.objectIndex }
+        assertEquals("#65727c", wo2.color)
+        assertEquals(0.76, wo2.alpha, 1e-9)
+        assertTrue(wo2.blend)
+
+        // Non-painted stock parts stay with the client's base mesh (no override object).
+        assertTrue(objs.none { it.index == c.parts["frameAlloy"]!!.objectIndex })
+    }
+
+    @Test
+    fun `impact shift offsets part pose adds twist and yields to hinge`() {
+        val sim = IronYardSimulation()
+        val c = sim.cars[0]
+        c.active = true
+        val p = c.parts["lampL"]!!
+        p.shift = CarPart.Shift(x = 1.0, y = 2.0, z = 3.0, twist = 12.0)
+        val o = IronYardVisuals.buildObjects(sim).single { it.index == p.objectIndex }
+        assertEquals(p.px + 1.0, o.position.x, 1e-9)
+        assertEquals(p.py + 2.0, o.position.y, 1e-9)
+        assertEquals(p.pz + 3.0, o.position.z, 1e-9)
+        assertEquals(p.rx / IronYardMath.DEG, o.rotation.x, 1e-9)
+        assertEquals(p.ry / IronYardMath.DEG, o.rotation.y, 1e-9)
+        assertEquals((p.rz + 12.0) / IronYardMath.DEG, o.rotation.z, 1e-9)
+        assertEquals(IronYardPalette.colorForPart(c, "lampL"), o.color)
+
+        // Hinge wins over shift and uses the shared hinge pose without the twist.
+        p.hinge = CarPart.Hinge(a = 15.0, side = 1.0)
+        val o2 = IronYardVisuals.buildObjects(sim).single { it.index == p.objectIndex }
+        val pose = with(IronYardVisuals) { computePartLocalPose(sim, c, p) }
+        assertEquals(pose.pos.x, o2.position.x, 1e-9)
+        assertEquals(pose.pos.y, o2.position.y, 1e-9)
+        assertEquals(pose.pos.z, o2.position.z, 1e-9)
+        assertEquals(pose.rot.z, o2.rotation.z, 1e-9)
+    }
+
+    @Test
+    fun `loose glass debris keeps tinted alpha and blend`() {
+        val sim = IronYardSimulation()
+        val c = sim.cars[0]
+        c.active = true
+        c.X = 0.0; c.Z = 0.0; c.A = 0.0; c.hop = 0.0; c.sink = 0.0; c.pitch = 0.0; c.roll = 0.0
+        val piece = c.parts["wind"]!!
+        val f = IronYardProps.Loose(
+            piece = piece, car = c, tire = false, panel = false,
+            x = 4.0, z = 8.0, y = 6.0,
+            vx = 0.0, vz = 0.0, vy = 0.0, angle = 0.0, spin = 0.0,
+        )
+        f.age = 1.0
+        f.rest = 1
+        sim.props.loose += f
+        val o = IronYardVisuals.buildObjects(sim).single { it.index == piece.objectIndex }
+        assertEquals("#182a36", o.color)
+        assertEquals(0.92, o.alpha, 1e-9)
+        assertTrue(o.blend)
+        assertEquals(4.0, o.position.x, 1e-9)
+        assertEquals(8.0, o.position.z, 1e-9)
+    }
 }

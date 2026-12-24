@@ -868,6 +868,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             }
             if (dirty) {
                 p.changed = true
+                mesh.dented = true
                 mesh.changed = true
                 p.bend = if (src != null) CarPart.Bend(src, src.copyOf(), time, .066 + .022 * min(1.7, force)) else null
             }

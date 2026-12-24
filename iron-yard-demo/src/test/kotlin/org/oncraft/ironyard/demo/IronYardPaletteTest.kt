@@ -18,6 +18,17 @@ class IronYardPaletteTest {
         assertEquals("#e0203a", IronYardPalette.colorForPart(car, "tail"))
         assertEquals("#ffc128", IronYardPalette.colorForPart(car, "lampL"))
         assertEquals("#2b2f33", IronYardPalette.colorForPart(car, "mystery"))
+        // Material keys are matched case-insensitively (scene keys are camelCase).
+        assertEquals("#9aa3ab", IronYardPalette.colorForPart(car, "frameAlloy"))
+        assertEquals("#9aa3ab", IronYardPalette.colorForPart(car, "frameMotorAlloy"))
+        assertEquals("#2b2f33", IronYardPalette.colorForPart(car, "frameGraphite"))
+        assertEquals("#8a6a3f", IronYardPalette.colorForPart(car, "frameBronze"))
+        assertEquals("#e0203a", IronYardPalette.colorForPart(car, "redL"))
+        assertEquals("#9aa3ab", IronYardPalette.colorForPart(car, "tip1"))
+        // Glass resolves through paintColor with the tinted-glass table.
+        assertEquals("#182a36", IronYardPalette.colorForPart(car, "wind"))
+        car.cfg[12] = 2
+        assertEquals("#65727c", IronYardPalette.colorForPart(car, "portL"))
     }
 
     @Test

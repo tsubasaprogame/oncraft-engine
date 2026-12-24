@@ -37,7 +37,7 @@ class IronYardDemoSimulation(
 
     val tick: Long get() = tickCount
 
-    /** Asks the next snapshot to carry full dynamic-mesh geometry (new client). */
+    /** Asks the next snapshot to carry full dynamic-mesh geometry and skid marks (new client). */
     fun requestFullGeometrySync() {
         forceGeometryFull.set(true)
     }

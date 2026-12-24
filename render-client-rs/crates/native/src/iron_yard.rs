@@ -274,8 +274,18 @@ fn hex_srgb_or(srgb: &str, fallback: [f32; 3]) -> [f32; 3] {
     parse_hex_srgb(srgb).unwrap_or(fallback)
 }
 
+fn is_glass_name(name: &str) -> bool {
+    let suffix = name.rsplit('/').next().unwrap_or(name);
+    matches!(
+        suffix.to_ascii_lowercase().as_str(),
+        "wind" | "rear" | "portl" | "portr"
+    )
+}
+
 /// Deterministic base sRGB color from an object/material name, mirroring
-/// `IronYardPalette` material keywords plus arena surface colors.
+/// `IronYardPalette` material keywords plus arena surface colors. Child parts
+/// (`<parent> <leaf>`) are matched by leaf first so e.g. a lamp bezel stays
+/// dark while the lens is bright and a tail guard is metal.
 fn base_color_srgb(name: &str) -> [f32; 3] {
     if name.starts_with("FX Fire") {
         return hex_srgb_or("#ff7a1f", [1.0, 0.5, 0.1]);
@@ -289,36 +299,86 @@ fn base_color_srgb(name: &str) -> [f32; 3] {
     if name.starts_with("FX Oil") {
         return hex_srgb_or("#17191c", [0.1, 0.1, 0.1]);
     }
-    let n = name.to_ascii_lowercase();
-    let hex = if n.contains("rubber") || n.contains("tire") {
+    let lower = name.to_ascii_lowercase();
+    let (parent, leaf) = match lower.rfind(' ') {
+        Some(i) => (&lower[..i], &lower[i + 1..]),
+        None => ("", lower.as_str()),
+    };
+    let leaf_hex = if parent.is_empty() {
+        ""
+    } else {
+        match leaf {
+            "rubber" => "#15171a",
+            "graphite" => "#2b2f33",
+            "intake" | "shell" | "case" | "tape" | "bezel" | "base" | "scoop" | "slat"
+            | "visor" | "inlet" => "#1c1f22",
+            "alloy" | "guard" | "lip" | "tow" | "bolt" | "pylon" | "endplate" | "blower"
+            | "throttle" | "butterfly" | "rail" | "rack" | "winch" | "pod" => "#9aa3ab",
+            "bronze" => "#8a6a3f",
+            "ivory" => "#f3ead6",
+            "amber" | "indicator" | "siren" => "#ffb347",
+            "signal" | "light" => "#ffc128",
+            "lens" | "diode" => {
+                if parent.contains("red") && !parent.contains("redline") {
+                    "#e0203a"
+                } else {
+                    "#ffc128"
+                }
+            }
+            "strip" => {
+                if parent.contains("tail") {
+                    "#e0203a"
+                } else {
+                    "#9aa3ab"
+                }
+            }
+            "wing" | "blade" => "#2b2f33",
+            "badge" => "#f3ead6",
+            "glass" => "#182a36",
+            _ => "",
+        }
+    };
+    let hex = if !leaf_hex.is_empty() {
+        leaf_hex
+    } else if lower.contains("rubber") || lower.contains("tire") {
         "#15171a"
-    } else if n.contains("grille") || n.contains("intake") || n.contains("mask") {
+    } else if lower.contains("вентиляция")
+        || lower.contains("grille")
+        || lower.contains("intake")
+        || lower.contains("mask")
+    {
         "#1c1f22"
-    } else if n.contains("graphite") {
+    } else if lower.contains("graphite") {
         "#2b2f33"
-    } else if n.contains("alloy") || n.contains("scrap") {
+    } else if lower.contains("alloy")
+        || lower.contains("scrap")
+        || lower.contains("chrome")
+        || lower.starts_with("n2o")
+    {
         "#9aa3ab"
-    } else if n.contains("bronze") || n.contains("cans") {
+    } else if lower.contains("bronze") || lower.contains("cans") {
         "#8a6a3f"
-    } else if n.contains("ivory") || n.contains("paper") {
+    } else if lower.contains("ivory") || lower.contains("paper") {
         "#f3ead6"
-    } else if n.contains("signal") || n.contains("lamp") || n.contains("led") {
+    } else if lower.contains("signal") || lower.contains("lamp") || lower.contains("led") {
         "#ffc128"
-    } else if n.contains("amber") || n.contains("turn") {
+    } else if lower.contains("amber") || lower.contains("turn") {
         "#ffb347"
-    } else if n.contains("ice") || n.contains("glass") {
+    } else if lower.contains("ice") || lower.contains("glass") {
         "#bfe9ff"
-    } else if n.contains("bricks") || n.contains("rubble") {
+    } else if is_glass_name(name) {
+        "#182a36"
+    } else if lower.contains("bricks") || lower.contains("rubble") {
         "#c43421"
-    } else if n.contains("tail") || n.contains("brake") {
+    } else if lower.contains("tail") || lower.contains("brake") {
         "#e0203a"
-    } else if n.contains("кромка") {
+    } else if lower.contains("кромка") {
         "#c43421"
-    } else if n.contains("блок") || n.contains("бетон") {
+    } else if lower.contains("блок") || lower.contains("бетон") {
         "#8b8a80"
-    } else if n.contains("подиум") {
+    } else if lower.contains("подиум") {
         "#3c3f3c"
-    } else if n.contains("запаска") {
+    } else if lower.contains("запаска") {
         "#15171a"
     } else {
         "#626f46"
@@ -331,9 +391,68 @@ fn base_color_srgb(name: &str) -> [f32; 3] {
 fn is_trim_material(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     [
-        "rubber", "tire", "intake", "grille", "alloy", "graphite", "bronze", "ivory", "signal",
-        "amber", "ice", "lens", "bezel", "tape", "diode", "pipe", "tip", "glass", "wind", "rear",
-        "red", "lamp", "led", "badge", "trim", "mask", "frame",
+        "rubber",
+        "tire",
+        "intake",
+        "grille",
+        "alloy",
+        "graphite",
+        "bronze",
+        "ivory",
+        "signal",
+        "amber",
+        "ice",
+        "lens",
+        "bezel",
+        "tape",
+        "diode",
+        "pipe",
+        "tip",
+        "glass",
+        "wind",
+        "rear",
+        "port",
+        "red",
+        "lamp",
+        "led",
+        "badge",
+        "trim",
+        "mask",
+        "frame",
+        "kit",
+        "tail",
+        "ram",
+        "spoiler",
+        "blade",
+        "shell",
+        "case",
+        "bolt",
+        "guard",
+        "tow",
+        "lip",
+        "strip",
+        "base",
+        "wing",
+        "pylon",
+        "endplate",
+        "blower",
+        "scoop",
+        "throttle",
+        "butterfly",
+        "вентиляция",
+        "slat",
+        "pod",
+        "light",
+        "siren",
+        "rack",
+        "stack",
+        "winch",
+        "inlet",
+        "rail",
+        "bar",
+        "bull",
+        "exhaust",
+        "n2o",
     ]
     .iter()
     .any(|key| n.contains(key))
@@ -397,7 +516,8 @@ impl IronYardSceneGraph {
                 && (o.name.starts_with("FX ")
                     || o.name.starts_with("Sparks")
                     || o.name.starts_with("Shards")
-                    || o.name.starts_with("N2O"))
+                    || o.name.starts_with("N2O")
+                    || is_glass_name(&o.name))
             {
                 blend_geometries.insert(o.geometry_index as usize);
             }
@@ -1462,5 +1582,176 @@ mod tests {
             .find(|i| i.id == format!("iy-{n2o_index}"))
             .expect("instance drawn");
         assert_eq!(inst0.tint[3], 0.0);
+    }
+
+    #[test]
+    fn glass_and_trim_materials_map_to_specific_colors() {
+        assert!(is_glass_name("D0/wind"));
+        assert!(is_glass_name("D3/portL"));
+        assert!(is_glass_name("D3/portR"));
+        assert!(is_glass_name("D5/rear"));
+        assert!(!is_glass_name("D0/window"));
+        assert!(is_trim_material("D0/portL"));
+        assert!(is_trim_material("D0/kit front"));
+        assert!(is_trim_material("D0/tail guard"));
+
+        let hex = |s: &str| hex_srgb_or(s, [0.0; 3]);
+        assert_eq!(base_color_srgb("D0/wind"), hex("#182a36"));
+        assert_eq!(base_color_srgb("D0/portL"), hex("#182a36"));
+        assert_eq!(base_color_srgb("D0/frameAlloy"), hex("#9aa3ab"));
+        assert_eq!(base_color_srgb("D0/frameGraphite"), hex("#2b2f33"));
+        assert_eq!(base_color_srgb("D4/wheelFL Alloy"), hex("#9aa3ab"));
+        assert_eq!(base_color_srgb("D4/wheelFL Rubber"), hex("#15171a"));
+        // Child parts are matched by leaf so a bezel stays dark while the lamp lens lights.
+        assert_eq!(base_color_srgb("D0/lampR bezel"), hex("#1c1f22"));
+        assert_eq!(base_color_srgb("D0/lampR lens"), hex("#ffc128"));
+        assert_eq!(base_color_srgb("D0/tail base"), hex("#1c1f22"));
+        assert_eq!(base_color_srgb("D0/tail strip"), hex("#e0203a"));
+        assert_eq!(base_color_srgb("D0/tail guard"), hex("#9aa3ab"));
+        assert_eq!(base_color_srgb("D0/redL lens"), hex("#e0203a"));
+        assert_eq!(base_color_srgb("D0/redL amber"), hex("#ffb347"));
+    }
+
+    #[test]
+    fn glass_override_blends_and_fx_dynamic_meshes_attach_to_root() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let index_of = |name: &str| {
+            runtime
+                .graph
+                .asset
+                .objects
+                .iter()
+                .position(|o| o.name == name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+        };
+        let root = index_of("01 VANDAL");
+        let wind = index_of("D0/wind");
+        let hood = index_of("D0/hood");
+        let wind_geom = runtime.graph.asset.objects[wind].geometry_index as usize;
+        let hood_geom = runtime.graph.asset.objects[hood].geometry_index as usize;
+        assert!(
+            runtime.graph.blend_geometries.contains(&wind_geom),
+            "wind geometry registered for blending"
+        );
+        let assets = runtime.model_assets();
+        assert!(assets
+            .iter()
+            .any(|(id, scene)| id == &blend_model_id(wind_geom)
+                && scene.materials[0].alpha_mode == ModelAlphaMode::Blend));
+        assert!(assets
+            .iter()
+            .any(|(id, scene)| id == &opaque_model_id(wind_geom)
+                && scene.materials[0].alpha_mode == ModelAlphaMode::Opaque));
+
+        let mk = |index: usize, color: &str, alpha: f64, blend: bool| RenderIronYardObject {
+            index: index as i32,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+            visible: true,
+            color: color.to_string(),
+            emissive: 0.0,
+            alpha,
+            blend,
+        };
+        let fx_mesh = oncraft_protocol::RenderIronYardMesh {
+            id: 3_000_000,
+            object_index: root as i32,
+            positions: vec![0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 4.0, 0.0],
+            normals: Vec::new(),
+            indices: Vec::new(),
+            visible: true,
+            color: "#7fd4ff".to_string(),
+            emissive: 1.0,
+            alpha: 0.85,
+            blend: true,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+        };
+        let scene = RenderIronYardScene {
+            objects: vec![
+                mk(root, "#c43421", 1.0, false),
+                mk(wind, "#182a36", 0.92, true),
+                mk(hood, "#2779dc", 1.0, false),
+            ],
+            meshes: vec![fx_mesh],
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let out = runtime.build_instances(Some(&scene), &test_frame());
+        let instances = &out.model_instances.instances;
+
+        let glass = instances
+            .iter()
+            .find(|i| i.id == format!("iy-{wind}"))
+            .expect("wind override drawn");
+        assert_eq!(glass.model_id, blend_model_id(wind_geom));
+        assert!(
+            (glass.tint[3] - 0.92).abs() < 1e-5,
+            "glass alpha {}",
+            glass.tint[3]
+        );
+        let glass_rgb = srgb_to_linear_rgb(hex_srgb_or("#182a36", [0.0; 3]));
+        for c in 0..3 {
+            assert!((glass.tint[c] - glass_rgb[c]).abs() < 1e-5);
+        }
+
+        let panel = instances
+            .iter()
+            .find(|i| i.id == format!("iy-{hood}"))
+            .expect("hood override drawn");
+        assert_eq!(panel.model_id, opaque_model_id(hood_geom));
+        assert_eq!(panel.tint[3], 1.0);
+        let panel_rgb = srgb_to_linear_rgb(hex_srgb_or("#2779dc", [0.0; 3]));
+        for c in 0..3 {
+            assert!((panel.tint[c] - panel_rgb[c]).abs() < 1e-5);
+        }
+
+        let upload = out
+            .model_uploads
+            .iter()
+            .find(|(id, _)| id == "iron-yard-dyn-3000000")
+            .expect("fx mesh uploaded");
+        assert_eq!(upload.1.materials[0].alpha_mode, ModelAlphaMode::Blend);
+        let fx = instances
+            .iter()
+            .find(|i| i.id == "iy-dyn-3000000")
+            .expect("root-attached fx mesh instance drawn");
+        assert!((fx.tint[3] - 0.85).abs() < 1e-5);
+        let fx_rgb = srgb_to_linear_rgb(hex_srgb_or("#7fd4ff", [0.0; 3]));
+        for c in 0..3 {
+            assert!((fx.tint[c] - fx_rgb[c]).abs() < 1e-5);
+        }
     }
 }

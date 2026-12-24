@@ -48,12 +48,14 @@ class IronYardPresentation(
         val dt = IronYardMath.clip(dtRaw, 0.0, 0.05)
         camera = cameraFor(sim, dt)
         val objects = IronYardVisuals.buildObjects(sim).toMutableList()
-        val marksChanged = sim.marksDirty
+        val marksDirty = sim.marksDirty
+        // A newly connected client needs the whole skid-mark buffer even when
+        // no new trace was written since the last publication.
+        val marksChanged = marksDirty || forceFullGeometry
         val marks = if (marksChanged) sim.marks.map { it.toDouble() } else emptyList()
         sim.marksDirty = false
-        if (marksChanged || sim.marks.any { it != 0f }) {
-            // The BrakeTrails object itself is only meaningful next to marks;
-            // add it once (TODO: reconnect with the full scene is a renderer task).
+        if (marksDirty || sim.marks.any { it != 0f }) {
+            // The BrakeTrails object itself is only meaningful next to marks.
             val trail = sim.scene.objectsByName["BrakeTrails"]
             if (trail != null && objects.none { it.index == trail.index }) {
                 objects += RenderIronYardObject(
@@ -145,6 +147,13 @@ class IronYardPresentation(
             for (p in c.parts.values) {
                 val bend = p.bend ?: continue
                 val t = IronYardMath.clip((sim.time - bend.start) / bend.duration, 0.0, 1.0)
+                val s = if (p.free) 1.0 else 1 - (1 - t) * (1 - t) * (1 - 3.25 * t)
+                val v = p.mesh?.v
+                if (v != null && v.size == bend.shown.size && v.size == bend.src.size) {
+                    for (i in v.indices) {
+                        bend.shown[i] = IronYardMath.mix(bend.src[i].toDouble(), v[i].toDouble(), s).toFloat()
+                    }
+                }
                 if (t >= 1 || p.free) p.bend = null
             }
         }
