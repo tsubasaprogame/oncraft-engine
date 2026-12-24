@@ -1760,6 +1760,147 @@ mod tests {
     }
 
     #[test]
+    fn runtime_clears_stale_dynamic_and_mark_caches_and_reuses_ids_safely_on_resync() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let frame = test_frame();
+
+        let dyn_mesh = |id: i32, pos: Vec<f64>| oncraft_protocol::RenderIronYardMesh {
+            id,
+            object_index: -1,
+            positions: pos,
+            normals: Vec::new(),
+            indices: Vec::new(),
+            visible: true,
+            color: "#7fd4ff".to_string(),
+            emissive: 1.0,
+            alpha: 1.0,
+            blend: true,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+        };
+        let dyn_id = 1_000_777;
+        let verts_a = vec![0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0];
+        let s1 = RenderIronYardScene {
+            objects: Vec::new(),
+            meshes: vec![dyn_mesh(dyn_id, verts_a)],
+            marks: {
+                let mut m = vec![0.0_f64; MARK_SLOTS * MARK_STRIDE];
+                m[0] = 10.0;
+                m[1] = 1.0;
+                m[2] = 10.0;
+                m[3] = 20.0;
+                m[4] = 1.0;
+                m[5] = 10.0;
+                m[6] = 20.0;
+                m[7] = 1.0;
+                m[8] = 20.0;
+                m[9] = 10.0;
+                m[10] = 1.0;
+                m[11] = 20.0;
+                m
+            },
+            marks_changed: true,
+        };
+        let out1 = runtime.build_instances(Some(&s1), &frame);
+        assert!(
+            out1.model_instances
+                .instances
+                .iter()
+                .any(|i| i.model_id == dyn_model_id(dyn_id)),
+            "session 1 draws dynamic mesh"
+        );
+        assert!(
+            out1.model_instances
+                .instances
+                .iter()
+                .any(|i| i.model_id == MARK_MODEL_ID),
+            "session 1 draws skid marks"
+        );
+
+        // Reconnect / fresh host resync: no dynamic meshes active, marks buffer all zeros.
+        let zero_marks = vec![0.0_f64; MARK_SLOTS * MARK_STRIDE];
+        let s2 = RenderIronYardScene {
+            objects: Vec::new(),
+            meshes: Vec::new(),
+            marks: zero_marks,
+            marks_changed: true,
+        };
+        let out2 = runtime.build_instances(Some(&s2), &frame);
+        assert!(
+            !out2
+                .model_instances
+                .instances
+                .iter()
+                .any(|i| i.model_id.starts_with("iron-yard-dyn-") || i.id.starts_with("iy-dyn-")),
+            "stale dynamic instance dropped after resync"
+        );
+        assert!(
+            !out2
+                .model_instances
+                .instances
+                .iter()
+                .any(|i| i.model_id == MARK_MODEL_ID),
+            "old skid marks cleared by full zero marks buffer"
+        );
+
+        // Cache-only follow-up keeps them cleared.
+        let s3 = RenderIronYardScene {
+            objects: Vec::new(),
+            meshes: Vec::new(),
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let out3 = runtime.build_instances(Some(&s3), &frame);
+        assert!(
+            !out3
+                .model_instances
+                .instances
+                .iter()
+                .any(|i| i.model_id == MARK_MODEL_ID),
+            "cleared marks stay cleared on cache-only frames"
+        );
+
+        // Same dynamic id reused by new host with DIFFERENT geometry uploads fresh model asset.
+        let verts_b = vec![50.0, 60.0, 70.0, 80.0, 60.0, 70.0, 50.0, 90.0, 70.0];
+        let s4 = RenderIronYardScene {
+            objects: Vec::new(),
+            meshes: vec![dyn_mesh(dyn_id, verts_b.clone())],
+            marks: Vec::new(),
+            marks_changed: false,
+        };
+        let out4 = runtime.build_instances(Some(&s4), &frame);
+        assert_eq!(
+            out4.model_uploads.len(),
+            1,
+            "resent positions re-upload model even when id was already cached"
+        );
+        assert_eq!(out4.model_uploads[0].0, dyn_model_id(dyn_id));
+        assert_eq!(
+            out4.model_uploads[0].1.meshes[0].vertices[0].position,
+            [50.0, 60.0, 70.0]
+        );
+    }
+
+    #[test]
     fn glass_and_trim_materials_map_to_specific_colors() {
         assert!(is_glass_name("D0/wind"));
         assert!(is_glass_name("D3/portL"));
