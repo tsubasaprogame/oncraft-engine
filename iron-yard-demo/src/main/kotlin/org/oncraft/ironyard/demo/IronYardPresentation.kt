@@ -268,20 +268,37 @@ class IronYardPresentation(
     private fun inspectCamera(sim: IronYardSimulation): RenderCamera {
         val w = width.coerceAtLeast(1).toDouble()
         val h = height.coerceAtLeast(1).toDouble()
-        val p = sim.cars[sim.sel]
-        val d = 403 * max(1.0, 1.28 * h / w)
-        val a = sim.angle + p.A
+        val c = sim.cars[sim.sel]
+        val a = sim.angle + c.A
         val compact = width <= 720 || height <= 510
-        val offset = if (compact) 0.0 else d * .12
-        val tx = p.X + offset * cos(a)
-        val tz = p.Z - offset * sin(a)
+        // Native lab HUD occupies the left column (top card, speed/angle panel and
+        // bottom-left lab report reaching x≈556 logical px). The Spline camera
+        // offset=d*.12 pushed the car further left behind those panels; frame the
+        // car (and nearby rival) in the free right half instead.
+        val rival = sim.cars.firstOrNull { it !== c && it.active }
+        val sep = rival?.let { hypot(c.X - it.X, c.Z - it.Z) } ?: Double.POSITIVE_INFINITY
+        val includeRival = !compact && rival != null && sep < 900.0
+        val ax = if (includeRival) 0.5 * (c.X + rival!!.X) else c.X
+        val az = if (includeRival) 0.5 * (c.Z + rival!!.Z) else c.Z
+        val worldSpan = if (includeRival) max(520.0, sep + 2.17 * c.l) else 2.17 * c.l * 1.9
+        val aspect = (w / h).coerceIn(1.05, 1.85)
+        val tanX = tan(FOV_Y.toDouble() / 2.0) * aspect
+        val targetWFrac = if (compact) 0.62 else 0.38
+        val depth = worldSpan / (2.0 * targetWFrac * tanX)
+        val pitchSlope = 0.40
+        val d = depth / hypot(1.0, pitchSlope)
+        val desiredNdcX = if (compact) 0.0 else 0.34
+        val lat = -desiredNdcX * depth * tanX
+        val ty = 30.0
+        val tx = ax + lat * cos(a)
+        val tz = az - lat * sin(a)
         return aim(
             sim,
             tx + d * sin(a),
-            33 + d * .41,
+            ty + d * pitchSlope,
             tz + d * cos(a),
             tx,
-            33.0,
+            ty,
             tz,
         )
     }
@@ -295,9 +312,25 @@ class IronYardPresentation(
             .24 * sim.time
         val d = (475 + max(0.0, 1 - sim.time * 1.22) * 630) * max(1.0, 1.29 * h / w)
         val p = sim.cars[sim.sel]
-        val tx = if (sim.impactTime < 0) 0.0 else p.X * .74
-        val tz = if (sim.impactTime < 0) 0.0 else p.Z * .74
-        return aim(sim, tx + d * sin(a), d * .57, tz + d * cos(a), tx, 32.0, tz)
+        val baseX = if (sim.impactTime < 0) 0.0 else p.X * .74
+        val baseZ = if (sim.impactTime < 0) 0.0 else p.Z * .74
+        // Nudge view slightly left of the action (ndc_x +0.14 -> x_frac 0.57) so the
+        // line-up clears the left crash-test panel (logical x <= 376).
+        val aspect = (w / h).coerceIn(1.05, 1.85)
+        val tanX = tan(FOV_Y.toDouble() / 2.0) * aspect
+        val depth = hypot(d, d * .57)
+        val lat = -0.14 * depth * tanX
+        val tx = baseX + lat * cos(a)
+        val tz = baseZ - lat * sin(a)
+        return aim(
+            sim,
+            tx + d * sin(a),
+            d * .57 + 32.0,
+            tz + d * cos(a),
+            tx,
+            32.0,
+            tz,
+        )
     }
 
     private fun playingCamera(sim: IronYardSimulation, dt: Double): RenderCamera {

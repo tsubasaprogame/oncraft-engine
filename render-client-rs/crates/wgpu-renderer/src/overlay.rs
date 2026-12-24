@@ -1573,6 +1573,37 @@ fn iy_button(
     }
 }
 
+/// Split `a · b · c` lab readouts into width-bounded lines on separator
+/// boundaries so mount/crush details are not lost to an ellipsis.
+fn wrap_lab_lines(text: &str, role: Role, max_width: f32, fonts: &Fonts<'_>) -> Vec<String> {
+    let parts: Vec<&str> = text
+        .split(" · ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let sep_w = fonts.measure(role, " · ");
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for part in parts {
+        if cur.is_empty() {
+            cur = part.to_string();
+        } else if fonts.measure(role, &cur) + sep_w + fonts.measure(role, part) <= max_width {
+            cur.push_str(" · ");
+            cur.push_str(part);
+        } else {
+            lines.push(cur);
+            cur = part.to_string();
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
 fn hex_overlay_color(text: &str) -> Option<[f32; 4]> {
     let hex = text.trim().strip_prefix('#')?;
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -2254,13 +2285,20 @@ pub fn build_iron_yard_hud(
         let lx = lab[0] + 14.0;
         let lr = lab[2] - 14.0;
         let linner = (lr - lx).max(1.0);
-        let mut ly = lab[1] + 12.0;
+        let mut ly = lab[1] + 10.0;
         let info = ui.fit(Role::Body, &hud.lab_info, linner);
         ui.text(Role::Body, &info, lx, ly, palette::ACCENT_STRONG);
-        ly += 24.0;
-        let text = ui.fit(Role::Small, &hud.lab_text, linner);
-        ui.text(Role::Small, &text, lx, ly, palette::SOFT);
-        ly += 24.0;
+        ly += 22.0;
+        let mut lab_lines = wrap_lab_lines(&hud.lab_text, Role::Small, linner, &fonts);
+        if lab_lines.len() > 4 {
+            lab_lines.truncate(4);
+        }
+        for line in &lab_lines {
+            let fitted = ui.fit(Role::Small, line, linner);
+            ui.text(Role::Small, &fitted, lx, ly, palette::SOFT);
+            ly += 18.0;
+        }
+        ly += 2.0;
         let tile_w = linner / 3.0;
         for (idx, zone) in hud.lab_zones.iter().take(9).enumerate() {
             let col = (idx % 3) as f32;
@@ -2280,11 +2318,11 @@ pub fn build_iron_yard_hud(
                 Role::Small,
                 &zone.text,
                 lx + col * tile_w,
-                ly + row * 22.0,
+                ly + row * 20.0,
                 color,
             );
         }
-        ly += 3.0 * 22.0 + 6.0;
+        ly += 3.0 * 20.0 + 4.0;
         if !hud.rubber.is_empty() {
             let rubber = hud
                 .rubber
@@ -4385,6 +4423,22 @@ mod tests {
             .iter()
             .any(|line| line.starts_with("Зоны: нагрузка в баллах")));
         assert!(frame.lines.iter().any(|line| line == "РАУНД 1 / 3"));
+        assert!(
+            frame
+                .lines
+                .iter()
+                .any(|line| line.contains("Крепления Л / П") && !line.ends_with('…')),
+            "mount text must not be truncated: {:?}",
+            frame.lines
+        );
+        assert!(
+            frame
+                .lines
+                .iter()
+                .any(|line| line.contains("Смятие нос / корма: 8 / 6 см")),
+            "crush text tail must be visible without ellipsis: {:?}",
+            frame.lines
+        );
 
         let disabled = IRON_YARD_LAB.replace("\"strikeEnabled\":true", "\"strikeEnabled\":false");
         let frame = build_overlay(&model(&disabled), [1280, 720], &atlas());

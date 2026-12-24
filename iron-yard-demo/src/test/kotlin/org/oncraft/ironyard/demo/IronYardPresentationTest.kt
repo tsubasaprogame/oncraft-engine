@@ -111,15 +111,44 @@ class IronYardPresentationTest {
         val inspect = assertNotNull(snapshot.camera)
         assertEquals(RenderCameraMode.FIRST_PERSON, inspect.mode)
         val p = sim.cars[sim.sel]
+        val rival = sim.cars.firstOrNull { it !== p && it.active }
+        val includeRival = rival != null && kotlin.math.hypot(p.X - rival.X, p.Z - rival.Z) < 900.0
+        val ax = if (includeRival) 0.5 * (p.X + rival!!.X) else p.X
+        val az = if (includeRival) 0.5 * (p.Z + rival!!.Z) else p.Z
+        val sep = rival?.let { kotlin.math.hypot(p.X - it.X, p.Z - it.Z) } ?: 0.0
+        val iWorldSpan = if (includeRival) max(520.0, sep + 2.17 * p.l) else 2.17 * p.l * 1.9
+        val iTanX = kotlin.math.tan(PI / 6.0) * (1280.0 / 720.0)
+        val iDepth = iWorldSpan / (2.0 * 0.38 * iTanX)
+        val iD = iDepth / kotlin.math.hypot(1.0, 0.40)
+        val iLat = -0.34 * iDepth * iTanX
         val ia = sim.angle + p.A
-        val id = 403 * max(1.0, 1.28 * 720.0 / 1280.0)
-        val iOffset = id * .12
-        val tx = p.X + iOffset * cos(ia)
-        val tz = p.Z - iOffset * sin(ia)
+        val tx = ax + iLat * cos(ia)
+        val tz = az - iLat * sin(ia)
         assertVec(
-            RenderVector3(tx + id * sin(ia), 33 + id * .41, tz + id * cos(ia)),
+            RenderVector3(tx + iD * sin(ia), 30.0 + iD * 0.40, tz + iD * cos(ia)),
             inspect.eyePosition,
+            eps = 1e-3,
         )
+        // Player car must land in the free right area (ndc_x ~ +0.34, ndc_y ~ 0),
+        // well clear of native left panels.
+        val iEye = assertNotNull(inspect.eyePosition)
+        val iyaw = inspect.yaw!!.toDouble()
+        val ipitch = inspect.pitch!!.toDouble()
+        val ifx = sin(iyaw) * cos(ipitch)
+        val ify = sin(ipitch)
+        val ifz = cos(iyaw) * cos(ipitch)
+        var irx = -ifz; var iry = 0.0; var irz = ifx
+        val irl = kotlin.math.hypot(irx, irz)
+        irx /= irl; irz /= irl
+        val iux = iry * ifz - irz * ify
+        val iuy = irz * ifx - irx * ifz
+        val iuz = irx * ify - iry * ifx
+        val relx = p.X - iEye.x; val rely = 30.0 - iEye.y; val relz = p.Z - iEye.z
+        val idepth = relx * ifx + rely * ify + relz * ifz
+        val indcx = (relx * irx + relz * irz) / (idepth * iTanX)
+        val indcy = (relx * iux + rely * iuy + relz * iuz) / (idepth * kotlin.math.tan(PI / 6.0))
+        assertTrue(indcx in 0.05..0.65, "player car ndc_x=$indcx outside right lab area")
+        assertTrue(indcy in -0.35..0.35, "player car ndc_y=$indcy outside vertical center")
     }
 
     @Test

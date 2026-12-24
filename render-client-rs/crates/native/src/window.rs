@@ -5278,21 +5278,23 @@ fn iron_yard_key_action_for(
             let deg = hud.map_or(0.0, |h| h.angle_degrees) + 25.0;
             Some(IronYardAction::new("turn", Some(deg)))
         }
-        "KeyW" | "ArrowUp" if state == "menu" && mode == "test" => {
-            let speeds = [25, 45, 65, 90];
-            let cur_v = hud.map_or(45, |h| h.velocity_kmh);
-            let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
-            Some(IronYardAction::new(
-                format!("velocity:{}", speeds[(idx + 3) % 4]),
-                None,
-            ))
-        }
-        "KeyS" | "ArrowDown" if state == "menu" && mode == "test" => {
+        // Speed and angle controls are drawn in both crash-test ("test") and lab
+        // ("inspect") menus; W/Up/Right step speed up, S/Down/Left step down.
+        "KeyW" | "ArrowUp" | "ArrowRight" if state == "menu" && mode != "shop" => {
             let speeds = [25, 45, 65, 90];
             let cur_v = hud.map_or(45, |h| h.velocity_kmh);
             let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
             Some(IronYardAction::new(
                 format!("velocity:{}", speeds[(idx + 1) % 4]),
+                None,
+            ))
+        }
+        "KeyS" | "ArrowDown" | "ArrowLeft" if state == "menu" && mode != "shop" => {
+            let speeds = [25, 45, 65, 90];
+            let cur_v = hud.map_or(45, |h| h.velocity_kmh);
+            let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
+            Some(IronYardAction::new(
+                format!("velocity:{}", speeds[(idx + 3) % 4]),
                 None,
             ))
         }
@@ -5314,7 +5316,7 @@ fn iron_yard_key_action_for(
         name if state == "menu" && mode == "shop" => {
             iron_yard_digit(name).map(|index| IronYardAction::new("pick", Some(f64::from(index))))
         }
-        name if state == "menu" && mode == "test" => iron_yard_digit(name)
+        name if state == "menu" && mode != "shop" => iron_yard_digit(name)
             .map(|index| IronYardAction::new("angleTest", Some(f64::from(index)))),
         _ => None,
     }
@@ -6040,6 +6042,55 @@ mod tests {
         assert!(iron_yard_action_from_overlay(&OverlayAction::CloseSelection).is_none());
         assert_eq!(iron_yard_code(KeyCode::KeyQ), Some("KeyQ"));
         assert_eq!(iron_yard_code(KeyCode::KeyE), Some("KeyE"));
+    }
+
+    #[test]
+    fn iron_yard_crash_lab_keys_cover_speed_direction_and_angle_in_test_and_inspect() {
+        use oncraft_protocol::RenderIronYardHud;
+
+        for mode in ["test", "inspect"] {
+            let hud45 = RenderIronYardHud {
+                state: "menu".to_string(),
+                mode: mode.to_string(),
+                velocity_kmh: 45,
+                strike_enabled: true,
+                ..Default::default()
+            };
+            for up in ["KeyW", "ArrowUp", "ArrowRight"] {
+                let a = iron_yard_key_action_for(up, Some(&hud45)).unwrap();
+                assert_eq!(a.verb, "velocity:65", "{up} must increase speed in {mode}");
+            }
+            for down in ["KeyS", "ArrowDown", "ArrowLeft"] {
+                let a = iron_yard_key_action_for(down, Some(&hud45)).unwrap();
+                assert_eq!(
+                    a.verb, "velocity:25",
+                    "{down} must decrease speed in {mode}"
+                );
+            }
+            let d3 = iron_yard_key_action_for("Digit3", Some(&hud45)).unwrap();
+            assert_eq!(d3.verb, "angleTest");
+            assert_eq!(
+                d3.value,
+                Some(2.0),
+                "Digit3 selects angle button index 2 in {mode}"
+            );
+            assert_eq!(
+                iron_yard_key_action_for("Enter", Some(&hud45)).map(|a| a.verb),
+                Some("strike".to_string())
+            );
+        }
+
+        // Shop keys keep their garage meaning (no cross-mode leakage).
+        let shop = RenderIronYardHud {
+            state: "menu".to_string(),
+            mode: "shop".to_string(),
+            velocity_kmh: 45,
+            ..Default::default()
+        };
+        assert_eq!(
+            iron_yard_key_action_for("ArrowRight", Some(&shop)).map(|a| a.verb),
+            Some("turn".to_string())
+        );
     }
 
     #[test]
