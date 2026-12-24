@@ -1,0 +1,100 @@
+package org.oncraft.ironyard.demo
+
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class IronYardDynamicMeshesTest {
+    @Test
+    fun `tuning part emits geometry once and reuses cache until rebuilt`() {
+        val sim = IronYardSimulation()
+        sim.handleAction("tune:1:4") // bumper category 1, level 4 -> fit(c, 1, 4)
+        val presentation = IronYardPresentation(1280, 720)
+
+        val first = presentation.snapshot(sim, 1.0 / 60.0, 1L, 1L)
+            .ironYardScene?.meshes.orEmpty()
+            .filter { it.id in 1000..999999 }
+        assertTrue(first.isNotEmpty(), "built bumper meshes must be exported")
+        assertTrue(first.all { it.positions.isNotEmpty() && it.indices.isNotEmpty() }, "first frame sends geometry")
+        assertTrue(first.all { it.objectIndex == sim.scene.cars[sim.sel].rootObjectIndex }, "attached to car root")
+        assertTrue(first.all { it.color.startsWith("#") && it.color.length == 7 })
+
+        // Second snapshot: unchanged geometry omitted from wire lists.
+        val second = presentation.snapshot(sim, 1.0 / 60.0, 2L, 2L)
+            .ironYardScene?.meshes.orEmpty()
+            .filter { it.id in 1000..999999 }
+        assertEquals(first.map { it.id }, second.map { it.id })
+        assertTrue(second.all { it.positions.isEmpty() && it.normals.isEmpty() && it.indices.isEmpty() })
+        assertEquals(
+            first.map { it.positions.size }.sum() > 0,
+            true,
+        )
+
+        // Re-tune to another level rebuilds CarParts and sends geometry for new ids/entries.
+        sim.handleAction("tune:1:7")
+        val third = presentation.snapshot(sim, 1.0 / 60.0, 3L, 3L)
+            .ironYardScene?.meshes.orEmpty()
+            .filter { it.id in 1000..999999 }
+        assertTrue(third.isNotEmpty())
+        assertTrue(third.any { it.positions.isNotEmpty() }, "re-tuned geometry is sent")
+    }
+
+    @Test
+    fun `stock dented panel is streamed while dented and base returns on heal`() {
+        val sim = IronYardSimulation()
+        val car = sim.cars[sim.sel]
+        car.active = true
+        val part = car.parts.values.first { it.mesh != null }
+        val mesh = assertNotNull(part.mesh)
+        mesh.v[0] += 5.0f
+        mesh.dented = true
+        mesh.changed = true
+
+        val presentation = IronYardPresentation(1280, 720)
+        val s1 = presentation.snapshot(sim, 0.01, 10L, 10L)
+            .ironYardScene?.meshes.orEmpty()
+            .filter { it.id >= 1_000_000 }
+        val entry = assertNotNull(s1.firstOrNull { it.objectIndex == part.objectIndex })
+        assertTrue(entry.positions.isNotEmpty())
+
+        // Unchanged dent next frame still emits transform entry without positions.
+        val s2 = presentation.snapshot(sim, 0.01, 11L, 11L)
+            .ironYardScene?.meshes.orEmpty()
+            .first { it.objectIndex == part.objectIndex }
+        assertTrue(s2.positions.isEmpty())
+
+        // Heal/reset clears dented -> host stops emitting stock override.
+        mesh.v = mesh.base.copyOf()
+        mesh.dented = false
+        val s3 = presentation.snapshot(sim, 0.01, 12L, 12L)
+            .ironYardScene?.meshes.orEmpty()
+        assertFalse(s3.any { it.id == 1_000_000 + part.objectIndex })
+    }
+
+    @Test
+    fun `nitro flame and spark FX objects appear while active`() {
+        val sim = IronYardSimulation()
+        val c = sim.cars[sim.sel]
+        c.active = true
+        c.lit = true
+        c.boost = true
+        val spIdx = sim.scene.objectsByName["Sparks${c.i}"]!!.index
+        c.spark = IronYardCar.Spark(c.x, c.z, sim.time, 0.55)
+
+        val presentation = IronYardPresentation(1280, 720)
+        val scene = assertNotNull(presentation.snapshot(sim, 0.0, 1L, 1L).ironYardScene)
+        val n2oObj = assertNotNull(scene.objects.firstOrNull { it.index == sim.scene.objectsByName["N2O${c.i}"]!!.index })
+        assertTrue(n2oObj.visible)
+        assertTrue(n2oObj.emissive > 0.0)
+        assertTrue(scene.objects.any { it.index == spIdx && it.visible })
+
+        c.boost = false
+        c.lit = false
+        c.spark = null
+        val scene2 = assertNotNull(presentation.snapshot(sim, 0.0, 2L, 2L).ironYardScene)
+        assertFalse(scene2.objects.any { it.index == sim.scene.objectsByName["N2O${c.i}"]!!.index && it.visible })
+        assertFalse(scene2.objects.any { it.index == spIdx && it.visible })
+    }
+}

@@ -1512,10 +1512,43 @@ impl ModelSceneRenderer {
         if self.registered.contains_key(id) {
             return Err(ModelSceneError::DuplicateModelId(id.to_string()));
         }
+        let (entry, stats) = self.build_registered_model(device, queue, scene)?;
+        if let Some(entry) = entry {
+            self.registered.insert(id.to_string(), entry);
+            self.warned_unknown.remove(id);
+        }
+        Ok(stats)
+    }
+
+    /// Insert or replace a named model asset. Used by streams that cache mesh
+    /// geometry on the GPU and re-upload only when vertices actually change.
+    pub(crate) fn upsert_model(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: &str,
+        scene: &ModelScene,
+    ) -> Result<ModelSceneStats, ModelSceneError> {
+        let (entry, stats) = self.build_registered_model(device, queue, scene)?;
+        if let Some(entry) = entry {
+            self.registered.insert(id.to_string(), entry);
+        } else {
+            self.registered.remove(id);
+        }
+        self.warned_unknown.remove(id);
+        Ok(stats)
+    }
+
+    fn build_registered_model(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &ModelScene,
+    ) -> Result<(Option<RegisteredModel>, ModelSceneStats), ModelSceneError> {
         scene.validate()?;
         let stats = scene.stats();
         if stats.draws == 0 {
-            return Ok(stats);
+            return Ok((None, stats));
         }
         let max_texture = device.limits().max_texture_dimension_2d;
         for (index, texture) in scene.textures.iter().enumerate() {
@@ -1583,17 +1616,15 @@ impl ModelSceneRenderer {
                 local_bounds: MeshBounds::from_arrays(min, max),
             });
         }
-        self.registered.insert(
-            id.to_string(),
-            RegisteredModel {
+        Ok((
+            Some(RegisteredModel {
                 meshes,
                 _textures: textures,
                 material_bind_groups,
                 draws,
-            },
-        );
-        self.warned_unknown.remove(id);
-        Ok(stats)
+            }),
+            stats,
+        ))
     }
 
     /// Rebuild the dynamic instance buffer for one frame. Draws are grouped by

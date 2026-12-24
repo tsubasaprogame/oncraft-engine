@@ -21,6 +21,7 @@ pub mod gamepad;
 pub mod input;
 pub mod input_map;
 pub mod input_router;
+pub mod iron_yard;
 pub mod material_overrides;
 pub mod model_animation;
 pub mod model_scene;

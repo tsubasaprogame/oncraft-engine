@@ -22,6 +22,7 @@ mod hdr;
 pub mod hiz;
 pub mod ibl;
 pub mod instance_batch;
+pub mod iron_yard_scene;
 pub mod model_asset;
 pub mod model_scene;
 pub mod overlay;
@@ -92,6 +93,11 @@ pub use ibl::{
 pub use instance_batch::{
     cull_ship_instances, ship_instance_bounds, ShipInstance, NPC_COLOR, PLAYER_COLOR,
     SHIP_INSTANCE_BYTES,
+};
+pub use iron_yard_scene::{
+    decode_iron_yard_payload, decode_iron_yard_scene, IronYardGeometry, IronYardObject,
+    IronYardSceneAsset, IronYardSceneError, MAX_IRON_YARD_GEOMETRIES, MAX_IRON_YARD_INDICES,
+    MAX_IRON_YARD_OBJECTS, MAX_IRON_YARD_SCENE_BYTES, MAX_IRON_YARD_VERTICES,
 };
 pub use model_asset::{
     default_layered_sky_dir, default_models_dir, load_earth, load_layered_sky, EarthAsset,

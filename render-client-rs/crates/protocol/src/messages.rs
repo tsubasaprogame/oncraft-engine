@@ -73,6 +73,7 @@ pub enum RenderCommandKind {
     SetVehicleInput,
     SetFpsInput,
     SetRpgInput,
+    SetIronYardInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -875,6 +876,440 @@ fn default_rpg_step() -> i32 {
     1
 }
 
+/// One tuning stat bar in the IRON YARD garage.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardSpecBar {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub fraction: f64,
+    #[serde(default)]
+    pub value: String,
+}
+
+/// One of the ten tuning options for the active IRON YARD category.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardShopOption {
+    #[serde(default)]
+    pub index: i32,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swatch: Option<String>,
+    #[serde(default)]
+    pub chosen: bool,
+}
+
+/// One IRON YARD driver/standings row.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardRankRow {
+    #[serde(default)]
+    pub place: i32,
+    #[serde(default)]
+    pub car: i32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub hp: f64,
+    #[serde(default)]
+    pub wrecked: bool,
+    #[serde(default)]
+    pub score: i32,
+    #[serde(default)]
+    pub total: f64,
+    #[serde(default)]
+    pub player: bool,
+}
+
+/// One IRON YARD radar marker, coordinates in percent of the radar square.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardRadarDot {
+    #[serde(default)]
+    pub car: i32,
+    #[serde(default = "default_iron_yard_radar_center")]
+    pub x: f64,
+    #[serde(default = "default_iron_yard_radar_center")]
+    pub y: f64,
+    #[serde(default)]
+    pub player: bool,
+    #[serde(default)]
+    pub danger: bool,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+}
+
+impl Default for RenderIronYardRadarDot {
+    fn default() -> Self {
+        Self {
+            car: 0,
+            x: default_iron_yard_radar_center(),
+            y: default_iron_yard_radar_center(),
+            player: false,
+            danger: false,
+            visible: true,
+        }
+    }
+}
+
+/// One damage zone tile in the IRON YARD crash-lab telemetry.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardZone {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub damage: f64,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// One IRON YARD tire pressure chip.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardTire {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub pressure: f64,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub flat: bool,
+}
+
+/// Optional IRON YARD HUD and menu payload.
+///
+/// Additive schema-v1 JSON field of [`RenderSnapshot`]: absent decodes as
+/// `None` and `None` serializes without the key. Binary schema v2 does not
+/// carry this channel yet; JSON Lines keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardHud {
+    /// `menu`, `playing`, `paused` or `over`.
+    #[serde(default = "default_iron_yard_state")]
+    pub state: String,
+    /// `shop`, `test`, `inspect` or `none`.
+    #[serde(default = "default_iron_yard_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub selected_car: i32,
+    #[serde(default)]
+    pub category: i32,
+    #[serde(default)]
+    pub angle_degrees: f64,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub spec_text: String,
+    #[serde(default)]
+    pub hint: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub option_index: String,
+    #[serde(default)]
+    pub paint_visible: bool,
+    #[serde(default = "default_iron_yard_paint")]
+    pub paint_value: String,
+    #[serde(default)]
+    pub test_label: String,
+    #[serde(default)]
+    pub again_label: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub board_text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board: Vec<RenderIronYardRankRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spec_bars: Vec<RenderIronYardSpecBar>,
+    #[serde(default)]
+    pub preset_active: Vec<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<RenderIronYardShopOption>,
+    #[serde(default)]
+    pub speed_kmh: i32,
+    #[serde(default = "default_iron_yard_gear")]
+    pub gear: String,
+    /// Nitro reserve `0..100`.
+    #[serde(default)]
+    pub nos: f64,
+    #[serde(default)]
+    pub boosting: bool,
+    #[serde(default = "default_iron_yard_timer")]
+    pub timer: String,
+    #[serde(default)]
+    pub heat_label: String,
+    #[serde(default)]
+    pub signal: String,
+    #[serde(default)]
+    pub signal_sub: String,
+    #[serde(default)]
+    pub signal_countdown: i32,
+    #[serde(default)]
+    pub stats: String,
+    #[serde(default)]
+    pub damage: String,
+    #[serde(default)]
+    pub tire_warn: String,
+    #[serde(default = "default_iron_yard_hp")]
+    pub hp_fraction: f64,
+    #[serde(default)]
+    pub rank_title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rank_rows: Vec<RenderIronYardRankRow>,
+    #[serde(default)]
+    pub lab_visible: bool,
+    #[serde(default)]
+    pub lab_info: String,
+    #[serde(default)]
+    pub lab_text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lab_zones: Vec<RenderIronYardZone>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rubber: Vec<RenderIronYardTire>,
+    #[serde(default = "default_true")]
+    pub strike_enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radar: Vec<RenderIronYardRadarDot>,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default = "default_iron_yard_sound_label")]
+    pub sound_label: String,
+    #[serde(default = "default_true")]
+    pub recoil: bool,
+    #[serde(default = "default_iron_yard_kick_label")]
+    pub kick_label: String,
+    #[serde(default = "default_iron_yard_velocity")]
+    pub velocity_kmh: i32,
+    #[serde(default)]
+    pub angle_test: i32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub car_names: Vec<String>,
+}
+
+impl Default for RenderIronYardHud {
+    fn default() -> Self {
+        Self {
+            state: default_iron_yard_state(),
+            mode: default_iron_yard_mode(),
+            selected_car: 0,
+            category: 0,
+            angle_degrees: 0.0,
+            status: String::new(),
+            spec_text: String::new(),
+            hint: String::new(),
+            note: String::new(),
+            option_index: String::new(),
+            paint_visible: false,
+            paint_value: default_iron_yard_paint(),
+            test_label: String::new(),
+            again_label: String::new(),
+            message: String::new(),
+            summary: String::new(),
+            board_text: String::new(),
+            board: Vec::new(),
+            spec_bars: Vec::new(),
+            preset_active: Vec::new(),
+            options: Vec::new(),
+            speed_kmh: 0,
+            gear: default_iron_yard_gear(),
+            nos: 0.0,
+            boosting: false,
+            timer: default_iron_yard_timer(),
+            heat_label: String::new(),
+            signal: String::new(),
+            signal_sub: String::new(),
+            signal_countdown: 0,
+            stats: String::new(),
+            damage: String::new(),
+            tire_warn: String::new(),
+            hp_fraction: default_iron_yard_hp(),
+            rank_title: String::new(),
+            rank_rows: Vec::new(),
+            lab_visible: false,
+            lab_info: String::new(),
+            lab_text: String::new(),
+            lab_zones: Vec::new(),
+            rubber: Vec::new(),
+            strike_enabled: true,
+            radar: Vec::new(),
+            muted: false,
+            sound_label: default_iron_yard_sound_label(),
+            recoil: true,
+            kick_label: default_iron_yard_kick_label(),
+            velocity_kmh: default_iron_yard_velocity(),
+            angle_test: 0,
+            car_names: Vec::new(),
+        }
+    }
+}
+
+fn default_iron_yard_radar_center() -> f64 {
+    50.0
+}
+
+fn default_iron_yard_state() -> String {
+    "menu".to_string()
+}
+
+fn default_iron_yard_mode() -> String {
+    "shop".to_string()
+}
+
+fn default_iron_yard_paint() -> String {
+    "#000000".to_string()
+}
+
+fn default_iron_yard_gear() -> String {
+    "N".to_string()
+}
+
+fn default_iron_yard_timer() -> String {
+    "2:00".to_string()
+}
+
+fn default_iron_yard_hp() -> f64 {
+    1.0
+}
+
+fn default_iron_yard_sound_label() -> String {
+    "Звук: вкл".to_string()
+}
+
+fn default_iron_yard_kick_label() -> String {
+    "Тряска: вкл".to_string()
+}
+
+fn default_iron_yard_velocity() -> i32 {
+    45
+}
+
+fn default_iron_yard_object_index() -> i32 {
+    -1
+}
+
+fn default_iron_yard_alpha() -> f64 {
+    1.0
+}
+
+fn default_iron_yard_scale() -> RenderVector3 {
+    RenderVector3 {
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+    }
+}
+
+/// Visual channel for the IRON YARD scene.
+///
+/// Additive schema-v1 JSON field of [`RenderSnapshot`]: absent decodes as
+/// `None` and `None` serializes without the key. Binary schema v2 does not
+/// carry this channel yet; JSON Lines keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardScene {
+    /// Changed scene objects; `index` is the object position in the IYS1 scene.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<RenderIronYardObject>,
+    /// Changed mesh geometry (updated vertices/normals/indices).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meshes: Vec<RenderIronYardMesh>,
+    /// Flat tire marks: 240 slots of 12 `f64`. Empty means "marks unchanged";
+    /// `marks_changed` marks an explicit full rewrite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<f64>,
+    /// `true` — `marks` replaces all 240 slots instead of a delta.
+    #[serde(default)]
+    pub marks_changed: bool,
+}
+
+/// One IRON YARD scene object (dummy, mesh instance, camera, light).
+///
+/// `index` is the object position in the source IYS1 scene; `-1` means the
+/// client does not know the object. `position`/`rotation` are world metres /
+/// radians; `scale` is the local multiplier. `color` is sRGB `#rrggbb`, empty
+/// means "no tint"; `emissive` is a `0..1` emission add; `alpha` is `0..1`;
+/// `blend` selects alpha blending instead of the opaque path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardObject {
+    /// Object index in IYS1; `-1` — unknown object.
+    #[serde(default = "default_iron_yard_object_index")]
+    pub index: i32,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default = "default_iron_yard_scale")]
+    pub scale: RenderVector3,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    /// sRGB `#rrggbb`; empty means no tint.
+    #[serde(default)]
+    pub color: String,
+    /// Emission add in `0..1`; `0` means no emission.
+    #[serde(default)]
+    pub emissive: f64,
+    #[serde(default = "default_iron_yard_alpha")]
+    pub alpha: f64,
+    #[serde(default)]
+    pub blend: bool,
+}
+
+/// IRON YARD mesh geometry: vertices/normals/indices for drawing.
+///
+/// `positions` and `normals` are flat arrays (3 `f64` per vertex), `indices`
+/// are triangle indices. `object_index` is the object that owns the geometry
+/// (IYS1 index); `-1` means a shared mesh. Transform fields are local to the
+/// object, with the same defaults as [`RenderIronYardObject`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardMesh {
+    /// Stable mesh id within the channel; `0` means unset.
+    #[serde(default)]
+    pub id: i32,
+    /// Owning object index; `-1` — shared mesh.
+    #[serde(default = "default_iron_yard_object_index")]
+    pub object_index: i32,
+    /// Flat positions: 3 `f64` per vertex.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<f64>,
+    /// Flat normals: 3 `f64` per vertex.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub normals: Vec<f64>,
+    /// Flat triangle indices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<i32>,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    /// sRGB `#rrggbb`; empty means no tint.
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub emissive: f64,
+    #[serde(default = "default_iron_yard_alpha")]
+    pub alpha: f64,
+    #[serde(default)]
+    pub blend: bool,
+    #[serde(default)]
+    pub position: RenderVector3,
+    #[serde(default)]
+    pub rotation: RenderVector3,
+    #[serde(default = "default_iron_yard_scale")]
+    pub scale: RenderVector3,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderSnapshot {
@@ -944,6 +1379,16 @@ pub struct RenderSnapshot {
     /// this channel yet; JSON Lines keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rpg_hud: Option<RenderRpgHud>,
+    /// Optional IRON YARD HUD and menu payload. Additive schema-v1 field:
+    /// absent decodes as `None` and `None` serializes without the key. Binary
+    /// schema v2 does not carry this channel yet; JSON Lines keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iron_yard_hud: Option<RenderIronYardHud>,
+    /// Optional IRON YARD visual scene channel. Additive schema-v1 JSON-only
+    /// field: absent decodes as `None` and `None` serializes without the key.
+    /// Binary schema v2 does not carry this channel yet; JSON Lines keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iron_yard_scene: Option<RenderIronYardScene>,
 }
 
 fn default_schema_version() -> u32 {
@@ -1055,6 +1500,15 @@ pub struct RenderCommand {
     pub cast: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interact: Option<bool>,
+    /// IRON YARD demo input; additive schema-v1 payload for
+    /// `SET_IRON_YARD_INPUT`. `iron_yard_keys` is the complete held-key set,
+    /// `iron_yard_action` a discrete UI action (`tune:3:7`, `go`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iron_yard_keys: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iron_yard_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iron_yard_value: Option<f64>,
     #[serde(default = "command_type")]
     pub r#type: RenderMessageType,
 }
@@ -1089,6 +1543,9 @@ impl RenderCommand {
             attack: None,
             cast: None,
             interact: None,
+            iron_yard_keys: None,
+            iron_yard_action: None,
+            iron_yard_value: None,
             r#type: RenderMessageType::Command,
         }
     }

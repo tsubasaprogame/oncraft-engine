@@ -324,6 +324,217 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `iron yard hud and input command are additive schema-v1 payloads`() {
+        val hud = RenderIronYardHud(
+            state = "playing",
+            mode = "test",
+            selectedCar = 4,
+            category = 7,
+            angleDegrees = -90.5,
+            status = "ИСПЫТАНИЕ  /  Левый бок",
+            specText = "Turbo   /   1380 кг   /   212 км/ч",
+            hint = "WASD",
+            note = "ok",
+            optionIndex = "3 / 10",
+            paintVisible = true,
+            paintValue = "#ff5535",
+            testLabel = "Испытание",
+            againLabel = "Ещё раз",
+            message = "Контакт",
+            summary = "1-е место",
+            boardText = "Турнир",
+            board = listOf(
+                RenderIronYardRankRow(1, 4, "Apex", 74.5, false, 18, 320.5, true),
+            ),
+            specBars = listOf(RenderIronYardSpecBar("Мощность", 0.75, "212 км/ч")),
+            presetActive = listOf(true, false, false),
+            options = listOf(
+                RenderIronYardShopOption(10, "Карбон", "#20242a", true),
+                RenderIronYardShopOption(-1, "Сток", null, false),
+            ),
+            speedKmh = 135,
+            gear = "4",
+            nos = 42.5,
+            boosting = true,
+            timer = "1:12",
+            heatLabel = "Серия 2",
+            signal = "Жёлтый",
+            signalSub = "+120",
+            signalCountdown = 3,
+            stats = "12 ударов",
+            damage = "FL 4%",
+            tireWarn = "BL 0.72",
+            hpFraction = 0.74,
+            rankTitle = "Турнир",
+            rankRows = listOf(RenderIronYardRankRow(1, 4, "Apex", 74.5, false, 18, 320.5, true)),
+            labVisible = true,
+            labInfo = "90 км/ч",
+            labText = "BL 12%",
+            labZones = listOf(RenderIronYardZone("BL", "Зад", 12.0, "Зад")),
+            rubber = listOf(RenderIronYardTire("BL", "Зад лев.", 0.72, "0.72", false)),
+            strikeEnabled = false,
+            radar = listOf(RenderIronYardRadarDot(4, 62.0, 31.0, true, true, true)),
+            muted = true,
+            soundLabel = "Звук: выкл",
+            recoil = false,
+            kickLabel = "Тряска: выкл",
+            velocityKmh = 90,
+            angleTest = 6,
+            carNames = listOf("Club", "Outlaw"),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 21,
+            tick = 420,
+            systemId = "iron-yard",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            ironYardHud = hud,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"ironYardHud\""))
+        assertTrue(encoded.contains("\"selectedCar\":4"))
+        assertTrue(encoded.contains("\"swatch\":\"#20242a\""))
+        assertTrue(encoded.contains("\"message\":\"Контакт\""))
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(hud, restored.ironYardHud)
+
+        val command = RenderCommand(
+            commandId = "iy-1",
+            kind = RenderCommandKind.SET_IRON_YARD_INPUT,
+            ironYardKeys = listOf("KeyW", "ShiftLeft"),
+            ironYardAction = "tune:3:7",
+            ironYardValue = 0.5,
+        )
+        val encodedCommand = RenderJson.encode(command)
+        assertTrue(encodedCommand.contains("\"kind\":\"SET_IRON_YARD_INPUT\""))
+        assertTrue(encodedCommand.contains("\"ironYardAction\":\"tune:3:7\""))
+        assertEquals(command, RenderJson.decodeCommand(encodedCommand))
+
+        val legacyCommand = RenderJson.decodeCommand(
+            """{"schemaVersion":1,"commandId":"c","kind":"SET_IRON_YARD_INPUT","type":"COMMAND"}""",
+        )
+        assertEquals(null, legacyCommand.ironYardKeys)
+        assertEquals(null, legacyCommand.ironYardAction)
+        assertEquals(null, legacyCommand.ironYardValue)
+
+        val legacy = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"iron-yard","worldPhase":"RESOLVING","ships":[],"bodies":[]}""",
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(null, legacy.ironYardHud)
+        assertFalse(RenderJson.encode(legacy).contains("ironYardHud"))
+    }
+
+    @Test
+    fun `iron yard scene is an additive json-only snapshot payload`() {
+        val scene = RenderIronYardScene(
+            objects = listOf(
+                RenderIronYardObject(
+                    index = 42,
+                    position = RenderVector3(12.5, 0.0, -3.25),
+                    rotation = RenderVector3(0.0, 1.5, 0.0),
+                    scale = RenderVector3(1.0, 1.0, 1.0),
+                    visible = true,
+                    color = "#ff5535",
+                    emissive = 0.4,
+                    alpha = 0.8,
+                    blend = true,
+                ),
+                RenderIronYardObject(index = 7),
+            ),
+            meshes = listOf(
+                RenderIronYardMesh(
+                    id = 3,
+                    objectIndex = 42,
+                    positions = listOf(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0),
+                    normals = listOf(0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0),
+                    indices = listOf(0, 1, 2),
+                    visible = true,
+                    color = "#20242a",
+                    emissive = 0.0,
+                    alpha = 1.0,
+                    blend = false,
+                ),
+            ),
+            marks = List(24) { it.toDouble() / 12.0 },
+            marksChanged = true,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 22,
+            tick = 440,
+            systemId = "iron-yard",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            ironYardScene = scene,
+        )
+
+        val encoded = RenderJson.encode(snapshot)
+        assertTrue(encoded.contains("\"ironYardScene\""))
+        assertTrue(encoded.contains("\"objectIndex\":42"))
+        assertTrue(encoded.contains("\"marksChanged\":true"))
+        val restored = RenderJson.decodeServerMessage(encoded)
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        val restoredScene = restored.ironYardScene
+        assertIs<RenderIronYardScene>(restoredScene)
+        assertEquals(2, restoredScene.objects.size)
+        assertEquals("#ff5535", restoredScene.objects.first().color)
+        assertEquals(listOf(0, 1, 2), restoredScene.meshes.single().indices)
+        assertEquals(24, restoredScene.marks.size)
+        assertTrue(restoredScene.marksChanged)
+
+        // Пустой канал не сериализуется и декодируется как null.
+        val plain = RenderSnapshot(
+            sequence = 23,
+            tick = 0,
+            systemId = "iron-yard",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = emptyList(),
+            bodies = emptyList(),
+        )
+        val plainEncoded = RenderJson.encode(plain)
+        assertFalse(plainEncoded.contains("ironYardScene"), plainEncoded)
+        assertEquals(null, plain.ironYardScene)
+
+        // Снапшот без поля (старый wire) декодируется с null.
+        val legacy = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,""" +
+                """"systemId":"iron-yard","worldPhase":"RESOLVING","ships":[],"bodies":[]}""",
+        )
+        assertIs<RenderSnapshot>(legacy)
+        assertEquals(null, legacy.ironYardScene)
+
+        // Минимальный канал полагается на defaults и игнорирует неизвестные поля.
+        val minimal = RenderJson.decodeServerMessage(
+            """{"type":"SNAPSHOT","schemaVersion":1,"sequence":2,"tick":0,""" +
+                """"systemId":"iron-yard","worldPhase":"RESOLVING","ships":[],"bodies":[],""" +
+                """"ironYardScene":{"objects":[{"index":0,"futureField":42}],""" +
+                """"meshes":[{"id":1}]}}""",
+        )
+        assertIs<RenderSnapshot>(minimal)
+        val minimalScene = minimal.ironYardScene
+        assertIs<RenderIronYardScene>(minimalScene)
+        assertEquals(0, minimalScene.objects.single().index)
+        assertEquals("", minimalScene.objects.single().color)
+        assertEquals(RenderVector3(1.0, 1.0, 1.0), minimalScene.objects.single().scale)
+        assertTrue(minimalScene.objects.single().visible)
+        assertEquals(1.0, minimalScene.objects.single().alpha)
+        assertFalse(minimalScene.objects.single().blend)
+        assertEquals(0.0, minimalScene.objects.single().emissive)
+        assertEquals(1, minimalScene.meshes.single().id)
+        assertEquals(-1, minimalScene.meshes.single().objectIndex)
+        assertTrue(minimalScene.meshes.single().positions.isEmpty())
+        assertEquals(emptyList(), minimalScene.marks)
+        assertFalse(minimalScene.marksChanged)
+    }
+
+    @Test
     fun `particle emitters are an additive snapshot payload`() {
         val emitters = listOf(
             RenderParticleEmitter(

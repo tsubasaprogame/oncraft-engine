@@ -146,6 +146,7 @@ UI использует контракт `FlightSession`: карта и сост
 - Корпус — источник базового hull HP и занимает центральный `HULL`-слот; реактор — отдельный модуль.
 - `GridNavigator` отвечает за навигацию внутри системы; `GalaxyEngine` — за маршруты и прыжки между системами.
 - `:destruction-demo` — исполняемая сцена разрушения: Jolt breakable assembly → `RenderSnapshot` entities → native window; не входит в bootstrap slices и не меняет render contract.
+- `:iron-yard-demo` — исполняемый демолишн-дерби Derby Six: детерминированная 2D-симуляция и сцена IYS1 → аддитивные каналы `ironYardScene`/`ironYardHud` (только JSON Lines v1) → native `--iron-yard` (3D-сцена IYS1 через model instances + `upsert_model_asset` динамических мешей тюнинга/смятия); не входит в bootstrap slices. Запуск `play-iron-yard.bat` (`-SmokeTest`), контракт — `docs/IRON-YARD.md`.
 
 ## 3. Сохранения и детерминизм
 

@@ -1,0 +1,69 @@
+{
+  "schema": "oncraft.race-car",
+  "version": 1,
+  "id": "ridgeback_r7",
+  "name": "Ridgeback R7",
+  "class": "trophy-truck",
+  "description": "Original off-road pickup trophy truck with roll bar, snorkel, bull bar and spotlights; body and wheel authored in Spline.",
+  "license": "Original Spline-authored asset for OnCraft (Apache-2.0)",
+  "physics": {
+    "massKg": 1650,
+    "chassisHalfExtents": [
+      0.95,
+      0.5,
+      2.1
+    ],
+    "wheelbaseM": 2.9,
+    "trackWidthM": 1.7,
+    "wheelRadiusM": 0.35,
+    "wheelWidthM": 0.26,
+    "driveMode": "ALL_WHEEL_DRIVE",
+    "engineMaxTorqueNm": 680,
+    "engineMaxRpm": 6200,
+    "engineMinRpm": 1000,
+    "gearRatios": [
+      2.85,
+      1.82,
+      1.3,
+      1.0,
+      0.78
+    ],
+    "differentialRatio": 3.6
+  },
+  "visual": {
+    "modelFrame": {
+      "forward": "-Z",
+      "up": "+Y",
+      "right": "+X",
+      "units": "m"
+    },
+    "manifest": "truck_manifest.json",
+    "wheelModel": "wheel_ridgeback_r7.glb",
+    "defaultLivery": "ridgeback_orange",
+    "liveries": [
+      {
+        "id": "ridgeback_orange",
+        "name": "Ridgeback Orange",
+        "primaryColor": "#D65A1E",
+        "secondaryColor": "#EFE4C8",
+        "bodyModel": "body_ridgeback_r7.glb",
+        "bodyModelDamaged": "body_ridgeback_r7.glb"
+      }
+    ]
+  },
+  "damage": {
+    "stages": [
+      {
+        "id": "clean",
+        "healthRatioMin": 0.5,
+        "modelField": "bodyModel"
+      },
+      {
+        "id": "damaged",
+        "healthRatioMin": 0.0,
+        "modelField": "bodyModelDamaged"
+      }
+    ],
+    "defaultImpactThresholdJ": 180.0
+  }
+}

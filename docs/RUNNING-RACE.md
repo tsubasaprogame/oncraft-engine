@@ -226,6 +226,41 @@ ba --session oncraft-mid script tools\baku\vandal_coupe\build_assets.js ^
 root. The `.glb` files contain no textures or images (procedural PBR materials
 only); optional OCPK copies go to the git-ignored `cooked/` directory.
 
+### Bundled original Scorpione RS package
+
+`race-assets/cars/scorpione_rs/` contains an original wedge fastback rally coupe
+with a mid-rear supercharged engine, generated from the Baku scripts in
+`tools/baku/scorpione_rs/`: `wheel.glb` (shared by all four corners), four clean
+liveries (`body_rosso_furia.glb`, `body_blu_corsa.glb`, `body_giallo_sole.glb`,
+`body_bianco_neve.glb`), four damaged variants (`*_damaged.glb`),
+`truck_manifest.json`, and the `oncraft.race-car` v1 description
+`scorpione_rs.race-car.json` (RWD, 1060 kg, 2.46 m wheelbase, 1.63 m track,
+32 named/detachable part nodes, 0.335 m wheel radius). The body shell is the
+master part; every bolt-on detail references an explicit anchor in
+`body_mounts.json` (`oncraft.body-mounts` v1, schema `visual.mounts`), intended
+for part swapping and visual tuning. It is never selected automatically:
+
+```bat
+play-race.bat -SmokeTest -TruckCar race-assets\cars\scorpione_rs\scorpione_rs.race-car.json
+play-race.bat -TruckCar race-assets\cars\scorpione_rs\scorpione_rs.race-car.json ^
+  -TruckLivery blu_corsa -TruckHealth 0.4
+python tools\blender\cook_race_assets.py --car-dir race-assets\cars\scorpione_rs
+```
+
+Regenerate the package (wheel, clean/damaged bodies for all liveries, manifest,
+spec and body mounts) through the Baku CLI:
+
+```bat
+ba --session oncraft-mid script tools\baku\scorpione_rs\build_assets.js ^
+  --root . --module_paths tools\baku\scorpione_rs
+```
+
+`export.js` writes `truck_manifest.json`, `scorpione_rs.race-car.json` and
+`body_mounts.json` via `fs.write`, so `--root` must be the repository root; it
+also checks that the built objects match every entry in `PARTS`. The `.glb`
+files contain no textures or images (procedural PBR materials only); optional
+OCPK copies go to the git-ignored `cooked/` directory.
+
 ### Optional local truck manifest
 
 `--truck-manifest <path>` (or `--truck-manifest=<path>`,

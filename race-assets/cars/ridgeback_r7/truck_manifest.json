@@ -1,0 +1,73 @@
+{
+  "wheelModels": [],
+  "wheels": [
+    {
+      "index": 0,
+      "axle": "front",
+      "side": "left",
+      "center": [
+        -0.85,
+        0.35,
+        -1.45
+      ],
+      "steered": true,
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "index": 1,
+      "axle": "front",
+      "side": "right",
+      "center": [
+        0.85,
+        0.35,
+        -1.45
+      ],
+      "steered": true,
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "index": 2,
+      "axle": "rear",
+      "side": "left",
+      "center": [
+        -0.85,
+        0.35,
+        1.45
+      ],
+      "steered": false,
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "index": 3,
+      "axle": "rear",
+      "side": "right",
+      "center": [
+        0.85,
+        0.35,
+        1.45
+      ],
+      "steered": false,
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  ]
+}

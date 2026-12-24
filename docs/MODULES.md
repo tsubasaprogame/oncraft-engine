@@ -160,6 +160,7 @@ Rust-часть OCPK reader/registry, GPU residency, KTX2 upload и cell streami
 | `:fps-demo` | Запускаемая FPS-арена: Jolt `CharacterVirtual` → `RenderSnapshot` → native first-person client |
 | `:rpg-demo` | Запускаемый оригинальный RPG-срез: Jolt `CharacterVirtual`, квест и `rpgHud` → native first-person client |
 | `:destruction-demo` | Запускаемая Jolt-сцена разрушения: breakable assembly → render entities → native window |
+| `:iron-yard-demo` | Запускаемый демолишн-дерби IRON YARD: 2D-симуляция Derby Six + сцена IYS1 → `ironYardScene`/`ironYardHud` → native wgpu-клиент |
 | `:forza-telemetry` | Парсер Forza data-out и офлайн-оценка пресета автомобиля |
 | `:packaging` | Детерминированный переносимый Windows-архив race demo |
 
