@@ -66,6 +66,8 @@ class RenderTcpServer(
      */
     private val dualHandshakeGraceMs: Long = 200,
     private val statsSink: (String) -> Unit = { System.out.println(it) },
+    /** Invoked on the accept thread after a new client replaces the previous one. */
+    private val onClientConnected: () -> Unit = {},
 ) : AutoCloseable {
     /** Source-compatible shorthand used by tests and simple hosts. */
     constructor(
@@ -227,6 +229,7 @@ class RenderTcpServer(
                     pendingAcks.drainTo(client.outbound)
                     replaced
                 }
+                onClientConnected()
                 if (previous != null) closeClient(previous)
                 daemonThread("render-tcp-writer") { writerLoop(client) }
                 daemonThread("render-tcp-reader") { readerLoop(client) }

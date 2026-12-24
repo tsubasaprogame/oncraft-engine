@@ -396,8 +396,9 @@ fun IronYardVisuals.buildMeshes(
     tracker: IronYardMeshTracker,
     tick: Long,
     sequence: Long,
+    forceFullGeometry: Boolean = false,
 ): List<RenderIronYardMesh> {
-    val fullRefresh = sequence <= 1L || (tick > 0L && tick % 120L == 0L)
+    val fullRefresh = forceFullGeometry || sequence <= 1L || (tick > 0L && tick % 120L == 0L)
     val out = ArrayList<RenderIronYardMesh>()
     val deg = IronYardMath.DEG
 

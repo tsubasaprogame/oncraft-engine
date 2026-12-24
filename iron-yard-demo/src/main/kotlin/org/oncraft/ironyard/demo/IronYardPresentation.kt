@@ -43,6 +43,7 @@ class IronYardPresentation(
         dtRaw: Double,
         sequence: Long,
         tick: Long,
+        forceFullGeometry: Boolean = false,
     ): RenderSnapshot {
         val dt = IronYardMath.clip(dtRaw, 0.0, 0.05)
         camera = cameraFor(sim, dt)
@@ -82,7 +83,7 @@ class IronYardPresentation(
             camera = camera,
             ironYardHud = buildHud(sim),
             ironYardScene = run {
-                val meshes = IronYardVisuals.buildMeshes(sim, meshTracker, tick, sequence)
+                val meshes = IronYardVisuals.buildMeshes(sim, meshTracker, tick, sequence, forceFullGeometry)
                 if (objects.isEmpty() && marks.isEmpty() && meshes.isEmpty()) null
                 else RenderIronYardScene(objects = objects, meshes = meshes, marks = marks, marksChanged = marksChanged)
             },

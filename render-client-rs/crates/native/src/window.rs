@@ -3550,6 +3550,58 @@ impl WindowApp {
                     None,
                 ))
             }
+            "KeyW" | "ArrowUp" if state == "menu" && mode == "shop" => {
+                let hud = hud.as_ref()?;
+                let cur = hud
+                    .options
+                    .iter()
+                    .position(|o| o.chosen)
+                    .map_or(0, |i| i as i32);
+                let next = (cur + 9) % 10;
+                Some(IronYardAction::new(
+                    format!("tune:{}:{}", hud.category, next),
+                    None,
+                ))
+            }
+            "KeyS" | "ArrowDown" if state == "menu" && mode == "shop" => {
+                let hud = hud.as_ref()?;
+                let cur = hud
+                    .options
+                    .iter()
+                    .position(|o| o.chosen)
+                    .map_or(0, |i| i as i32);
+                let next = (cur + 1) % 10;
+                Some(IronYardAction::new(
+                    format!("tune:{}:{}", hud.category, next),
+                    None,
+                ))
+            }
+            "KeyA" | "ArrowLeft" if state == "menu" && mode == "shop" => {
+                let deg = hud.as_ref().map_or(0.0, |h| h.angle_degrees) - 25.0;
+                Some(IronYardAction::new("turn", Some(deg)))
+            }
+            "KeyD" | "ArrowRight" if state == "menu" && mode == "shop" => {
+                let deg = hud.as_ref().map_or(0.0, |h| h.angle_degrees) + 25.0;
+                Some(IronYardAction::new("turn", Some(deg)))
+            }
+            "KeyW" | "ArrowUp" if state == "menu" && mode == "test" => {
+                let speeds = [25, 45, 65, 90];
+                let cur_v = hud.as_ref().map_or(45, |h| h.velocity_kmh);
+                let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
+                Some(IronYardAction::new(
+                    format!("velocity:{}", speeds[(idx + 3) % 4]),
+                    None,
+                ))
+            }
+            "KeyS" | "ArrowDown" if state == "menu" && mode == "test" => {
+                let speeds = [25, 45, 65, 90];
+                let cur_v = hud.as_ref().map_or(45, |h| h.velocity_kmh);
+                let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
+                Some(IronYardAction::new(
+                    format!("velocity:{}", speeds[(idx + 1) % 4]),
+                    None,
+                ))
+            }
             "KeyT" if state == "menu" => Some(IronYardAction::new("test", None)),
             "KeyB" | "Escape" if state == "menu" && mode != "shop" => {
                 Some(IronYardAction::new("back", None))
@@ -3614,6 +3666,13 @@ impl WindowApp {
             Some(action @ OverlayAction::UiAction { .. }) => {
                 if let Some(iy_action) = iron_yard_action_from_overlay(&action) {
                     self.send_iron_yard_action(&iy_action);
+                    let muted = self
+                        .live_state()
+                        .and_then(|state| state.snapshot.iron_yard_hud)
+                        .is_some_and(|hud| hud.muted);
+                    if !muted {
+                        self.audio.apply(&AudioCommand::PlayUi);
+                    }
                 }
                 self.iron_yard_drag_x = None;
                 self.request_redraw();

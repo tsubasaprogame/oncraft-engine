@@ -1,6 +1,7 @@
 package org.oncraft.ironyard.demo
 
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
@@ -22,6 +23,7 @@ class IronYardDemoSimulation(
     private val publishEveryTicks: Long = 1L,
 ) : AutoCloseable {
     private val desiredKeys = AtomicReference<List<String>?>(null)
+    private val forceGeometryFull = AtomicBoolean(false)
     private var previousKeys: Set<String> = emptySet()
     private val pendingActions = ConcurrentLinkedQueue<PendingAction>()
     private var sequence = 0L
@@ -34,6 +36,11 @@ class IronYardDemoSimulation(
     }
 
     val tick: Long get() = tickCount
+
+    /** Asks the next snapshot to carry full dynamic-mesh geometry (new client). */
+    fun requestFullGeometrySync() {
+        forceGeometryFull.set(true)
+    }
 
     fun handleCommand(command: RenderCommand): CommandAck {
         if (command.schemaVersion != RENDER_SCHEMA_VERSION) {
@@ -82,6 +89,7 @@ class IronYardDemoSimulation(
             dtRaw = TICK_SECONDS,
             sequence = sequence++,
             tick = tickCount,
+            forceFullGeometry = forceGeometryFull.getAndSet(false),
         )
         lastSnapshot = snapshot
         return snapshot
@@ -94,6 +102,7 @@ class IronYardDemoSimulation(
             dtRaw = 0.0,
             sequence = sequence++,
             tick = tickCount,
+            forceFullGeometry = forceGeometryFull.getAndSet(false),
         )
         lastSnapshot = snapshot
         return snapshot
