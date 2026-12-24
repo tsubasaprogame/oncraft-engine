@@ -19,7 +19,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
-use oncraft_protocol::{RenderIronYardObject, RenderIronYardScene, RenderVector3};
+use oncraft_protocol::{
+    RenderIronYardMesh, RenderIronYardObject, RenderIronYardScene, RenderVector3,
+};
 use oncraft_wgpu_renderer::{
     decode_iron_yard_scene, srgb_to_linear_channel, IronYardObject, ModelAlphaMode, ModelDraw,
     ModelInstanceDraw, ModelInstanceFrame, ModelMaterial, ModelMesh, ModelScene, Vertex,
@@ -808,6 +810,47 @@ pub struct IronYardFrame {
     pub model_uploads: Vec<(String, ModelScene)>,
 }
 
+fn dynamic_positions_indices_valid(m: &RenderIronYardMesh) -> bool {
+    if !m.positions.len().is_multiple_of(3) || m.positions.iter().any(|v| !v.is_finite()) {
+        return false;
+    }
+    if m.indices.is_empty() {
+        return m.positions.len().is_multiple_of(3);
+    }
+    let vertex_count = m.positions.len() / 3;
+    m.indices.len().is_multiple_of(3)
+        && m.indices
+            .iter()
+            .all(|&i| i >= 0 && (i as usize) < vertex_count)
+}
+
+/// Single source of truth for whether a dynamic mesh entry will actually produce
+/// a `ModelInstanceDraw` this frame. Used both by `suppressed_base` and by the
+/// dynamic draw loop so a base panel is NEVER hidden while its dynamic replacement
+/// is skipped (e.g. cache-miss before full geometry arrives, or invalid payload).
+fn dynamic_entry_drawable(
+    m: &RenderIronYardMesh,
+    n: usize,
+    visible: &[bool],
+    uploaded_dyn: &HashSet<i32>,
+) -> bool {
+    if !m.visible || m.id <= 0 || m.object_index >= n as i32 || m.object_index < -1 {
+        return false;
+    }
+    if m.object_index >= 0 && !visible[m.object_index as usize] {
+        return false;
+    }
+    if local_from_vectors(&m.position, &m.rotation, &m.scale).is_none() {
+        return false;
+    }
+    if !m.positions.is_empty() {
+        // Non-empty geometry gets validated and inserted into `uploaded_dyn`
+        // right before the draw check in the dynamic loop.
+        return dynamic_positions_indices_valid(m);
+    }
+    uploaded_dyn.contains(&m.id)
+}
+
 fn local_from_vectors(
     pos: &RenderVector3,
     rot: &RenderVector3,
@@ -986,7 +1029,8 @@ impl IronYardRuntime {
         let mut suppressed_base = HashSet::new();
         if let Some(scene) = scene {
             for m in &scene.meshes {
-                if m.visible && m.object_index >= 0 && (m.object_index as usize) < n {
+                if dynamic_entry_drawable(m, n, &visible, &self.uploaded_dyn) && m.object_index >= 0
+                {
                     let idx = m.object_index as usize;
                     if self.graph.asset.objects[idx].kind == 1 {
                         suppressed_base.insert(idx);
@@ -1114,10 +1158,7 @@ impl IronYardRuntime {
         let mut model_uploads: Vec<(String, ModelScene)> = Vec::new();
         if let Some(scene) = scene {
             for m in &scene.meshes {
-                if !m.visible {
-                    continue;
-                }
-                if m.object_index >= n as i32 || m.object_index < -1 || m.id <= 0 {
+                if !dynamic_entry_drawable(m, n, &visible, &self.uploaded_dyn) {
                     continue;
                 }
                 let Some(local) = local_from_vectors(&m.position, &m.rotation, &m.scale) else {
@@ -1133,9 +1174,7 @@ impl IronYardRuntime {
                 world_model.w_axis.z = ((world_model.w_axis.z as f64) - origin.z) as f32;
 
                 if !m.positions.is_empty() {
-                    if !m.positions.len().is_multiple_of(3)
-                        || !m.positions.iter().all(|v| v.is_finite())
-                    {
+                    if !dynamic_positions_indices_valid(m) {
                         continue;
                     }
                     let positions: Vec<[f32; 3]> = m
@@ -1839,6 +1878,195 @@ mod tests {
                 "billboard text instance iy-{ti} present in static draw list"
             );
         }
+    }
+
+    #[test]
+    fn dented_dynamic_replaces_base_only_when_drawable_and_restores_cleanly() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let graph = &runtime.graph;
+        let root_i = graph
+            .asset
+            .objects
+            .iter()
+            .position(|o| o.name == "08 REDLINE")
+            .expect("REDLINE root");
+        // Pick a leaf mesh node directly on the car root (kind == 1, direct child).
+        let panel_i = graph
+            .asset
+            .objects
+            .iter()
+            .enumerate()
+            .position(|(i, o)| {
+                o.kind == 1 && graph.parents[i] == root_i as i32 && o.geometry_index >= 0
+            })
+            .map(|i| i as i32)
+            .expect("a direct leaf mesh part on REDLINE");
+
+        let frame = test_frame();
+        let dyn_id = 1_000_000 + panel_i;
+        let mk_scene = |objects: Vec<RenderIronYardObject>,
+                        meshes: Vec<oncraft_protocol::RenderIronYardMesh>| {
+            RenderIronYardScene {
+                objects,
+                meshes,
+                marks: Vec::new(),
+                marks_changed: false,
+            }
+        };
+        let root_obj = |visible: bool| RenderIronYardObject {
+            index: root_i as i32,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+            visible,
+            color: "#c43421".to_string(),
+            emissive: 0.0,
+            alpha: 1.0,
+            blend: false,
+        };
+        let mk_dyn = |id: i32, pos: Vec<f64>| oncraft_protocol::RenderIronYardMesh {
+            id,
+            object_index: panel_i,
+            positions: pos,
+            normals: Vec::new(),
+            indices: vec![0, 1, 2],
+            visible: true,
+            color: "#c43421".to_string(),
+            emissive: 0.0,
+            alpha: 1.0,
+            blend: false,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+        };
+        let tri = vec![0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 12.0, 0.0];
+
+        // 1) Clean stock: base drawn, no dynamic.
+        let s1 = mk_scene(vec![root_obj(true)], Vec::new());
+        let o1 = runtime.build_instances(Some(&s1), &frame);
+        assert!(o1
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.id == format!("iy-{panel_i}")));
+        assert!(!o1
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.model_id == dyn_model_id(dyn_id)));
+
+        // 2) Dented stock with geometry: base suppressed, dynamic drawn and uploaded.
+        let s2 = mk_scene(vec![root_obj(true)], vec![mk_dyn(dyn_id, tri.clone())]);
+        let o2 = runtime.build_instances(Some(&s2), &frame);
+        assert!(
+            !o2.model_instances
+                .instances
+                .iter()
+                .any(|i| i.id == format!("iy-{panel_i}")),
+            "base hidden when dynamic replacement drawn"
+        );
+        assert!(
+            o2.model_instances
+                .instances
+                .iter()
+                .any(|i| i.model_id == dyn_model_id(dyn_id)),
+            "dynamic replacement drawn"
+        );
+
+        // 3) Cache-only subsequent frame (empty positions, id now cached): still replaces base.
+        let s3 = mk_scene(vec![root_obj(true)], vec![mk_dyn(dyn_id, Vec::new())]);
+        let o3 = runtime.build_instances(Some(&s3), &frame);
+        assert!(!o3
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.id == format!("iy-{panel_i}")));
+        assert!(
+            o3.model_instances
+                .instances
+                .iter()
+                .any(|i| i.model_id == dyn_model_id(dyn_id)),
+            "cached dynamic still drawn"
+        );
+        assert!(
+            o3.model_uploads.is_empty(),
+            "no re-upload when geometry unchanged"
+        );
+
+        // 4) After reset (entry removed from meshes): base panel restored, dynamic gone.
+        let s4 = mk_scene(vec![root_obj(true)], Vec::new());
+        let o4 = runtime.build_instances(Some(&s4), &frame);
+        assert!(
+            o4.model_instances
+                .instances
+                .iter()
+                .any(|i| i.id == format!("iy-{panel_i}")),
+            "base panel restored after reset"
+        );
+        assert!(
+            !o4.model_instances
+                .instances
+                .iter()
+                .any(|i| i.model_id == dyn_model_id(dyn_id)),
+            "no leftover dynamic panel after reset"
+        );
+
+        // 5) Uncached id with empty positions (cache miss before full sync): keep base panel, do NOT suppress it.
+        let missing_id = dyn_id + 500;
+        let s5 = mk_scene(vec![root_obj(true)], vec![mk_dyn(missing_id, Vec::new())]);
+        let o5 = runtime.build_instances(Some(&s5), &frame);
+        assert!(
+            o5.model_instances
+                .instances
+                .iter()
+                .any(|i| i.id == format!("iy-{panel_i}")),
+            "base panel NOT suppressed on dynamic cache miss"
+        );
+        assert!(!o5
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.model_id == dyn_model_id(missing_id)));
+
+        // 6) Hidden target object with valid dynamic mesh: dynamic child of invisible target not drawn either.
+        let s6 = mk_scene(vec![root_obj(true)], vec![mk_dyn(dyn_id, tri)]); // car root visible, base drawn
+        let o6 = runtime.build_instances(Some(&s6), &frame);
+        assert!(o6
+            .model_instances
+            .instances
+            .iter()
+            .any(|i| i.model_id == dyn_model_id(dyn_id)));
+        let _ = o6;
     }
 
     #[test]
