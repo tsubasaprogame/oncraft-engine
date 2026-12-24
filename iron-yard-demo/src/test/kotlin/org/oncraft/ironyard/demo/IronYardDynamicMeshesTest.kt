@@ -182,4 +182,15 @@ class IronYardDynamicMeshesTest {
             it.position.x == ref.pos.x && it.position.y == ref.pos.y && it.rotation.y == ref.rot.y
         })
     }
+
+    @Test
+    fun `paint hex action repaints car root in scene objects`() {
+        val sim = IronYardSimulation()
+        val c = sim.cars[sim.sel]
+        assertTrue(sim.handleAction("paint:#2adfdf"))
+        assertEquals("#2adfdf", c.paintColor("hood"))
+        val root = IronYardVisuals.buildObjects(sim).single { it.index == c.sceneCar.rootObjectIndex }
+        assertEquals("#2adfdf", root.color)
+        assertFalse(sim.handleAction("paint:not-a-color"))
+    }
 }
