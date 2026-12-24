@@ -966,6 +966,18 @@ impl WgpuRenderer {
             .register_model(&self.device, &self.queue, id, scene)
     }
 
+    /// Insert or replace a named model asset under `id`. Geometry and material
+    /// buffers are re-uploaded; existing `modelId` instances pick up the new
+    /// geometry on the next `set_model_instances` call.
+    pub fn upsert_model_asset(
+        &mut self,
+        id: &str,
+        scene: &ModelScene,
+    ) -> Result<ModelSceneStats, ModelSceneError> {
+        self.model_scene
+            .upsert_model(&self.device, &self.queue, id, scene)
+    }
+
     /// Drop every named model and dynamic instance buffer. The static
     /// `set_model_scene` path is untouched.
     pub fn clear_model_assets(&mut self) {

@@ -385,6 +385,9 @@ pub fn build_overlay(
     if model.rpg_hud.is_some() {
         return build_rpg_hud(model, size, atlas);
     }
+    if model.iron_yard_hud.is_some() {
+        return build_iron_yard_hud(model, size, atlas);
+    }
     if model.screen == Screen::Space {
         if model.race_hud.is_some() {
             return build_race_hud(model, size, atlas);
@@ -1432,6 +1435,624 @@ fn format_lap_ticks(ticks: Option<i64>) -> String {
     match ticks {
         Some(ticks) => format!("{:.3}", ticks as f64 / 60.0),
         None => "—".to_string(),
+    }
+}
+
+fn hex_overlay_color(text: &str) -> Option<[f32; 4]> {
+    let hex = text.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()? as f32 / 255.0;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()? as f32 / 255.0;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()? as f32 / 255.0;
+    Some([r, g, b, 1.0])
+}
+
+/// IRON YARD • Derby Six: garage, crash-lab telemetry, race gauges, radar and
+/// standings built from the additive `ironYardHud` channel. The overlay only
+/// lays out snapshot values; no derby rules or demo constants live here.
+pub fn build_iron_yard_hud(
+    model: &PresentationModel,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+) -> OverlayFrame {
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let margin: f32 = 16.0;
+    let fonts = Fonts::new(atlas);
+    let mut ui = Paint::new(&fonts, width, height);
+    let Some(hud) = model.iron_yard_hud.as_ref() else {
+        return ui.frame;
+    };
+    let cx = width * 0.5;
+
+    if hud.state == "menu" && hud.mode == "shop" {
+        // Compact corner cards leave the 3D car in the middle of the viewport
+        // visible instead of stretching opaque panels over the whole screen.
+        let left_w = 336.0_f32.min(width - 2.0 * margin);
+        let left_end = margin
+            + 14.0
+            + 72.0
+            + hud.spec_bars.len() as f32 * 26.0
+            + if hud.preset_active.is_empty() {
+                0.0
+            } else {
+                20.0
+            }
+            + if hud.paint_visible { 20.0 } else { 0.0 }
+            + if hud.hint.is_empty() { 0.0 } else { 22.0 }
+            + if hud.note.is_empty() { 0.0 } else { 20.0 }
+            + 34.0;
+        let panel = [
+            margin,
+            margin,
+            (margin + left_w).min(width - margin),
+            left_end.min(height - margin),
+        ];
+        ui.cut_panel(panel, palette::PANEL, palette::LINE);
+        let left = panel[0] + 14.0;
+        let right = panel[2] - 14.0;
+        let inner = (right - left).max(1.0);
+        let mut y = panel[1] + 14.0;
+        ui.text(
+            Role::Eyebrow,
+            "IRON YARD  /  ГАРАЖ",
+            left,
+            y,
+            palette::ACCENT_STRONG,
+        );
+        y += 22.0;
+        let status = ui.fit(Role::Heading, &hud.status, inner);
+        ui.text(Role::Heading, &status, left, y, palette::INK);
+        y += 26.0;
+        let spec = ui.fit(Role::Small, &hud.spec_text, inner);
+        ui.text(Role::Small, &spec, left, y, palette::MUTED);
+        y += 24.0;
+        for bar in &hud.spec_bars {
+            let label = ui.fit(Role::Small, &bar.label, inner - 78.0);
+            ui.text(Role::Small, &label, left, y, palette::SOFT);
+            ui.text_right(Role::Small, &bar.value, right, y, palette::INK);
+            let frac = bar.fraction.clamp(0.0, 1.0) as f32;
+            let bar_y = y + 15.0;
+            push_rect(
+                &mut ui.frame,
+                width,
+                height,
+                [left, bar_y, left + inner, bar_y + 3.0],
+                palette::TRACK,
+            );
+            if frac > 0.0 {
+                push_rect(
+                    &mut ui.frame,
+                    width,
+                    height,
+                    [left, bar_y, left + inner * frac, bar_y + 3.0],
+                    palette::ACCENT,
+                );
+            }
+            y += 26.0;
+        }
+        if !hud.preset_active.is_empty() {
+            let presets = hud
+                .preset_active
+                .iter()
+                .enumerate()
+                .map(|(idx, on)| {
+                    if *on {
+                        format!("[{}]", idx + 1)
+                    } else {
+                        format!(" {} ", idx + 1)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let text = ui.fit(Role::Small, &format!("Пресеты: {presets}"), inner);
+            ui.text(Role::Small, &text, left, y, palette::SOFT);
+            y += 20.0;
+        }
+        if hud.paint_visible {
+            let text = ui.fit(Role::Small, &format!("Цвет: {}", hud.paint_value), inner);
+            ui.text(Role::Small, &text, left, y, palette::SOFT);
+            y += 20.0;
+        }
+        if !hud.hint.is_empty() {
+            let hint = ui.fit(Role::Small, &hud.hint, inner);
+            ui.text(Role::Small, &hint, left, y, palette::MUTED);
+            y += 22.0;
+        }
+        if !hud.note.is_empty() {
+            let note = ui.fit(Role::Small, &hud.note, inner);
+            ui.text(Role::Small, &note, left, y, palette::ACCENT_STRONG);
+            y += 20.0;
+        }
+        let controls = format!("{}   {}", hud.sound_label, hud.kick_label);
+        ui.text(Role::Eyebrow, &controls, left, y, palette::FAINT);
+
+        let opt_w = 276.0_f32.min(width - margin);
+        let opt_bottom_est = margin
+            + 14.0
+            + 24.0
+            + hud.options.len() as f32 * 21.0
+            + if hud.test_label.is_empty() {
+                16.0
+            } else {
+                44.0
+            };
+        let opt_panel = [
+            (width - margin - opt_w).max(margin),
+            margin,
+            width - margin,
+            opt_bottom_est.min(height - margin),
+        ];
+        if opt_panel[2] - opt_panel[0] >= opt_w - 1.0 {
+            ui.cut_panel(opt_panel, palette::PANEL, palette::LINE);
+            let ox = opt_panel[0] + 14.0;
+            let oright = opt_panel[2] - 14.0;
+            let oinner = (oright - ox).max(1.0);
+            let mut oy = opt_panel[1] + 14.0;
+            ui.text(Role::Eyebrow, "ОПЦИИ", ox, oy, palette::ACCENT_STRONG);
+            if !hud.option_index.is_empty() {
+                ui.text_right(
+                    Role::Small,
+                    &hud.option_index,
+                    oright,
+                    oy - 2.0,
+                    palette::INK,
+                );
+            }
+            oy += 24.0;
+            for option in &hud.options {
+                let marker = if option.chosen { "*" } else { " " };
+                let swatch_color = option.swatch.as_deref().and_then(hex_overlay_color);
+                let text_limit = if swatch_color.is_some() {
+                    (oinner - 22.0).max(1.0)
+                } else {
+                    oinner
+                };
+                let raw = format!("{marker} {}", option.label);
+                let line = ui.fit(Role::Small, &raw, text_limit);
+                let color = if option.chosen {
+                    palette::ACCENT_STRONG
+                } else {
+                    palette::SOFT
+                };
+                ui.text(Role::Small, &line, ox, oy, color);
+                if let Some(swatch) = swatch_color {
+                    push_rect(
+                        &mut ui.frame,
+                        width,
+                        height,
+                        [oright - 14.0, oy + 2.0, oright - 2.0, oy + 14.0],
+                        swatch,
+                    );
+                }
+                oy += 21.0;
+            }
+            if !hud.test_label.is_empty() {
+                let label = ui.fit(Role::Body, &hud.test_label, oinner);
+                ui.text(Role::Body, &label, ox, opt_panel[3] - 26.0, palette::INK);
+            }
+        }
+        return ui.frame;
+    }
+
+    if hud.state == "over" {
+        let board_rows = if !hud.board.is_empty() {
+            hud.board.len()
+        } else {
+            hud.board_text.lines().count()
+        } as f32;
+        let over_bottom_est = margin
+            + 20.0
+            + 18.0
+            + 42.0
+            + if hud.message.is_empty() { 0.0 } else { 28.0 }
+            + if hud.summary.is_empty() { 0.0 } else { 26.0 }
+            + board_rows * 20.0
+            + if hud.again_label.is_empty() {
+                22.0
+            } else {
+                48.0
+            };
+        let panel = [
+            (cx - 290.0).max(margin),
+            (margin + 20.0).min(height - 120.0),
+            (cx + 290.0).min(width - margin),
+            over_bottom_est.min(height - margin - 10.0),
+        ];
+        ui.cut_panel(panel, palette::PANEL, palette::ACCENT);
+        let inner = (panel[2] - panel[0] - 44.0).max(1.0);
+        let mut y = panel[1] + 18.0;
+        ui.text_center(
+            Role::Display,
+            "IRON YARD  /  РЕЗУЛЬТАТ",
+            cx,
+            y,
+            palette::ACCENT_STRONG,
+        );
+        y += 42.0;
+        if !hud.message.is_empty() {
+            let message = ui.fit(Role::Heading, &hud.message, inner);
+            ui.text_center(Role::Heading, &message, cx, y, palette::INK);
+            y += 28.0;
+        }
+        if !hud.summary.is_empty() {
+            let summary = ui.fit(Role::Small, &hud.summary, inner);
+            ui.text_center(Role::Small, &summary, cx, y, palette::MUTED);
+            y += 26.0;
+        }
+        if !hud.board.is_empty() {
+            for row in &hud.board {
+                let mine = if row.player { ">" } else { " " };
+                let wrecked = if row.wrecked { " x" } else { "" };
+                let total = format_score(row.total);
+                let raw = format!(
+                    "{mine} {}. {}  +{}  всего {total}{wrecked}",
+                    row.place, row.name, row.score
+                );
+                let line = ui.fit(Role::Small, &raw, inner);
+                let color = if row.player {
+                    palette::ACCENT_STRONG
+                } else {
+                    palette::SOFT
+                };
+                ui.text(Role::Small, &line, panel[0] + 22.0, y, color);
+                y += 20.0;
+            }
+        } else {
+            for line in hud.board_text.lines() {
+                let fitted = ui.fit(Role::Small, line, inner);
+                ui.text(Role::Small, &fitted, panel[0] + 22.0, y, palette::SOFT);
+                y += 20.0;
+            }
+        }
+        if !hud.again_label.is_empty() {
+            ui.text_center(
+                Role::Body,
+                &hud.again_label,
+                cx,
+                panel[3] - 24.0,
+                palette::ACCENT_STRONG,
+            );
+        }
+        return ui.frame;
+    }
+
+    let menu = hud.state == "menu";
+    let playing = hud.state == "playing";
+    let paused = hud.state == "paused";
+
+    // Верхний левый блок: статус в меню / статистика заезда.
+    let top = [
+        margin,
+        margin,
+        (margin + 370.0).min(width - margin),
+        margin + 84.0,
+    ];
+    ui.panel(top, palette::PANEL);
+    let left = top[0] + 12.0;
+    let inner = (top[2] - left - 12.0).max(1.0);
+    if menu {
+        let title = if hud.mode == "inspect" {
+            "IRON YARD  /  ЛАБОРАТОРИЯ"
+        } else {
+            "IRON YARD  /  КРАШ-ТЕСТ"
+        };
+        ui.text(
+            Role::Eyebrow,
+            title,
+            left,
+            top[1] + 10.0,
+            palette::ACCENT_STRONG,
+        );
+        let status = ui.fit(Role::Body, &hud.status, inner);
+        ui.text(Role::Body, &status, left, top[1] + 32.0, palette::INK);
+        if !hud.spec_text.is_empty() {
+            let spec = ui.fit(Role::Small, &hud.spec_text, inner);
+            ui.text(Role::Small, &spec, left, top[1] + 54.0, palette::MUTED);
+        }
+    } else {
+        ui.text(
+            Role::Eyebrow,
+            "IRON YARD  /  ЗАЕЗД",
+            left,
+            top[1] + 10.0,
+            palette::ACCENT_STRONG,
+        );
+        let stats = ui.fit(Role::Body, &hud.stats, inner);
+        ui.text(Role::Body, &stats, left, top[1] + 30.0, palette::INK);
+        if !hud.damage.is_empty() {
+            let damage = ui.fit(Role::Small, &hud.damage, inner);
+            ui.text(Role::Small, &damage, left, top[1] + 52.0, palette::SOFT);
+        }
+        if !hud.tire_warn.is_empty() {
+            let warn = ui.fit(Role::Small, &hud.tire_warn, inner);
+            ui.text(Role::Small, &warn, left, top[1] + 68.0, palette::DANGER);
+        }
+    }
+
+    if !menu {
+        let right_panel = [
+            width - margin - 230.0,
+            margin,
+            width - margin,
+            margin + 70.0,
+        ];
+        ui.panel(right_panel, palette::PANEL);
+        let rx = right_panel[0] + 12.0;
+        let rr = right_panel[2] - 12.0;
+        ui.text(
+            Role::Eyebrow,
+            &hud.heat_label,
+            rx,
+            right_panel[1] + 10.0,
+            palette::MUTED,
+        );
+        ui.text_right(
+            Role::Body,
+            &hud.timer,
+            rr,
+            right_panel[1] + 8.0,
+            palette::INK,
+        );
+        ui.text(
+            Role::Display,
+            &hud.speed_kmh.to_string(),
+            rx,
+            right_panel[1] + 30.0,
+            palette::INK,
+        );
+        ui.text_right(
+            Role::Small,
+            "КМ/Ч",
+            rr,
+            right_panel[1] + 34.0,
+            palette::ACCENT,
+        );
+        let nos_text = if hud.boosting {
+            format!("N2O {:.0}%  ///", hud.nos)
+        } else {
+            format!("N2O {:.0}%", hud.nos)
+        };
+        let nos_color = if hud.boosting {
+            palette::ACCENT_STRONG
+        } else {
+            palette::MUTED
+        };
+        ui.text(
+            Role::Small,
+            &nos_text,
+            rx + 54.0,
+            right_panel[1] + 46.0,
+            nos_color,
+        );
+        let gear_text = format!("ПЕРЕДАЧА {}", hud.gear);
+        ui.text_right(
+            Role::Small,
+            &gear_text,
+            rr,
+            right_panel[1] + 46.0,
+            palette::MUTED,
+        );
+    } else {
+        ui.text_right(
+            Role::Small,
+            &hud.heat_label,
+            width - margin,
+            margin + 6.0,
+            palette::MUTED,
+        );
+    }
+
+    // Центральный сигнал: обратный отсчёт, СТАРТ или тост заезда.
+    if !hud.signal.is_empty() {
+        ui.text_center(
+            Role::Display,
+            &hud.signal,
+            cx,
+            height * 0.30,
+            palette::ACCENT_STRONG,
+        );
+        if !hud.signal_sub.is_empty() {
+            ui.text_center(
+                Role::Body,
+                &hud.signal_sub,
+                cx,
+                height * 0.30 + 34.0,
+                palette::SOFT,
+            );
+        }
+    }
+    if paused {
+        let text = if hud.message.is_empty() {
+            "Пауза"
+        } else {
+            hud.message.as_str()
+        };
+        ui.text_center(Role::Display, text, cx, height * 0.22, palette::DANGER);
+        if !hud.again_label.is_empty() {
+            ui.text_center(
+                Role::Body,
+                &hud.again_label,
+                cx,
+                height * 0.22 + 36.0,
+                palette::INK,
+            );
+        }
+    }
+
+    // Лаборатория краш-теста: зоны, шины, крепления, состояние удара.
+    if hud.lab_visible {
+        let lab_w = 540.0_f32.min(width - 2.0 * margin);
+        let lab = [margin, height - 214.0, margin + lab_w, height - margin];
+        ui.cut_panel(lab, palette::PANEL, palette::LINE);
+        let lx = lab[0] + 14.0;
+        let lr = lab[2] - 14.0;
+        let linner = (lr - lx).max(1.0);
+        let mut ly = lab[1] + 12.0;
+        let info = ui.fit(Role::Body, &hud.lab_info, linner);
+        ui.text(Role::Body, &info, lx, ly, palette::ACCENT_STRONG);
+        ly += 24.0;
+        let text = ui.fit(Role::Small, &hud.lab_text, linner);
+        ui.text(Role::Small, &text, lx, ly, palette::SOFT);
+        ly += 24.0;
+        let tile_w = linner / 3.0;
+        for (idx, zone) in hud.lab_zones.iter().take(9).enumerate() {
+            let col = (idx % 3) as f32;
+            let row = (idx / 3) as f32;
+            let color = if zone.key.is_empty() {
+                palette::FAINT
+            } else if zone.damage > 1.6 {
+                palette::DANGER
+            } else if zone.damage > 0.8 {
+                palette::ACCENT_STRONG
+            } else if zone.damage > 0.0 {
+                palette::SOFT
+            } else {
+                palette::MUTED
+            };
+            ui.text(
+                Role::Small,
+                &zone.text,
+                lx + col * tile_w,
+                ly + row * 22.0,
+                color,
+            );
+        }
+        ly += 3.0 * 22.0 + 6.0;
+        if !hud.rubber.is_empty() {
+            let rubber = hud
+                .rubber
+                .iter()
+                .map(|tire| format!("{}: {}", tire.label, tire.text))
+                .collect::<Vec<_>>()
+                .join("   ");
+            let fitted = ui.fit(Role::Small, &rubber, (linner - 190.0).max(1.0));
+            ui.text(Role::Small, &fitted, lx, ly, palette::SOFT);
+        }
+        let strike = if hud.strike_enabled {
+            "Удар доступен"
+        } else {
+            "Удар недоступен"
+        };
+        let strike_color = if hud.strike_enabled {
+            palette::ACCENT_STRONG
+        } else {
+            palette::MUTED
+        };
+        ui.text_right(Role::Small, strike, lr, ly, strike_color);
+        let controls = format!("{}   {}", hud.sound_label, hud.kick_label);
+        ui.text(Role::Eyebrow, &controls, lx, lab[3] - 16.0, palette::FAINT);
+    }
+
+    // Радар и общий зачёт — только во время заезда.
+    if playing && !hud.radar.is_empty() {
+        let radar = [
+            margin,
+            height - margin - 166.0,
+            margin + 166.0,
+            height - margin,
+        ];
+        ui.cut_panel(radar, palette::PANEL, palette::LINE);
+        ui.text(
+            Role::Eyebrow,
+            "РАДАР",
+            radar[0] + 10.0,
+            radar[1] + 8.0,
+            palette::MUTED,
+        );
+        let square = [
+            radar[0] + 10.0,
+            radar[1] + 26.0,
+            radar[2] - 10.0,
+            radar[3] - 10.0,
+        ];
+        push_rect(&mut ui.frame, width, height, square, palette::TRACK);
+        let sq_w = (square[2] - square[0]).max(1.0);
+        let sq_h = (square[3] - square[1]).max(1.0);
+        for dot in hud.radar.iter().filter(|dot| dot.visible) {
+            let dx = square[0] + sq_w * (dot.x / 100.0) as f32;
+            let dy = square[1] + sq_h * (dot.y / 100.0) as f32;
+            let color = if dot.player {
+                palette::ACCENT_STRONG
+            } else if dot.danger {
+                palette::DANGER
+            } else {
+                palette::MUTED
+            };
+            let half = if dot.player { 4.0 } else { 3.0 };
+            push_rect(
+                &mut ui.frame,
+                width,
+                height,
+                [dx - half, dy - half, dx + half, dy + half],
+                color,
+            );
+        }
+    }
+    if playing && (!hud.rank_rows.is_empty() || !hud.board.is_empty()) {
+        let rows: &[oncraft_protocol::RenderIronYardRankRow] = if hud.rank_rows.is_empty() {
+            &hud.board
+        } else {
+            &hud.rank_rows
+        };
+        let shown = rows.len().min(9);
+        let panel_h = 34.0 + shown as f32 * 18.0;
+        let panel = [
+            width - margin - 260.0,
+            height - margin - panel_h,
+            width - margin,
+            height - margin,
+        ];
+        ui.cut_panel(panel, palette::PANEL, palette::LINE);
+        let title = if hud.rank_title.is_empty() {
+            "ОБЩИЙ ЗАЧЁТ"
+        } else {
+            hud.rank_title.as_str()
+        };
+        ui.text(
+            Role::Eyebrow,
+            title,
+            panel[0] + 12.0,
+            panel[1] + 8.0,
+            palette::ACCENT_STRONG,
+        );
+        let mut ry = panel[1] + 26.0;
+        for row in rows.iter().take(shown) {
+            let mine = if row.player { ">" } else { " " };
+            let wrecked = if row.wrecked { " x" } else { "" };
+            let total = format_score(row.total);
+            let raw = format!("{mine}{}. {}  {total}{wrecked}", row.place, row.name);
+            let line = ui.fit(Role::Small, &raw, panel[2] - panel[0] - 24.0);
+            let color = if row.player {
+                palette::ACCENT_STRONG
+            } else {
+                palette::SOFT
+            };
+            ui.text(Role::Small, &line, panel[0] + 12.0, ry, color);
+            ry += 18.0;
+        }
+    }
+    if !menu && !paused && !hud.lab_visible {
+        let controls = format!("{}   {}", hud.sound_label, hud.kick_label);
+        ui.text_center(
+            Role::Eyebrow,
+            &controls,
+            cx,
+            height - margin - 4.0,
+            palette::FAINT,
+        );
+    }
+    ui.frame
+}
+
+/// Standings total: integers print without a fractional part, otherwise one digit.
+fn format_score(total: f64) -> String {
+    if total.fract() == 0.0 {
+        format!("{total:.0}")
+    } else {
+        format!("{total:.1}")
     }
 }
 
@@ -3182,6 +3803,254 @@ mod tests {
         let defeated = RPG_HUD.replace("\"phase\":\"COMBAT\"", "\"phase\":\"DEFEATED\"");
         let frame = build_overlay(&model(&defeated), [1280, 720], &atlas());
         assert!(frame.lines.iter().any(|line| line == "ПОРАЖЕНИЕ"));
+    }
+
+    const IRON_YARD_PLAYING: &str = r##"{
+        "type":"SNAPSHOT","sequence":9,"tick":300,"systemId":"iron-yard",
+        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "ironYardHud":{
+            "state":"playing","mode":"test","selectedCar":7,"category":3,
+            "angleDegrees":-42.5,"status":"#76  /  REDLINE",
+            "specText":"Дрэг · V8   /   1380 кг   /   212 км/ч",
+            "speedKmh":128,"gear":"D4","nos":43.0,"boosting":true,
+            "timer":"1:12","heatLabel":"РАУНД 2 / 3",
+            "signal":"","signalSub":"","signalCountdown":0,
+            "stats":"#76  /  5 из 9   •   74%",
+            "damage":"Мотор 92% · Подвеска 88% · Потери 26",
+            "tireWarn":"Переднее Л: 42%","hpFraction":0.74,
+            "rankTitle":"ОБЩИЙ ЗАЧЁТ",
+            "rankRows":[
+                {"place":1,"car":3,"name":"HEARSE","hp":80.0,"wrecked":false,
+                    "score":120,"total":420.0,"player":false},
+                {"place":2,"car":7,"name":"REDLINE","hp":74.0,"wrecked":false,
+                    "score":90,"total":370.5,"player":true}
+            ],
+            "radar":[
+                {"car":7,"x":50.0,"y":50.0,"player":true,"danger":false,"visible":true},
+                {"car":4,"x":62.5,"y":40.0,"player":false,"danger":true,"visible":true}
+            ],
+            "soundLabel":"Звук: вкл","kickLabel":"Тряска: вкл","recoil":true,
+            "velocityKmh":45,"angleTest":0,"againLabel":"Ещё раз"
+        }
+    }"##;
+
+    #[test]
+    fn iron_yard_playing_hud_replaces_the_space_cockpit_and_shows_snapshot_values() {
+        let frame = build_overlay(&model(IRON_YARD_PLAYING), [1280, 720], &atlas());
+        for expected in [
+            "IRON YARD  /  ЗАЕЗД",
+            "#76  /  5 из 9   •   74%",
+            "Мотор 92% · Подвеска 88% · Потери 26",
+            "Переднее Л: 42%",
+            "РАУНД 2 / 3",
+            "1:12",
+            "128",
+            "КМ/Ч",
+            "ПЕРЕДАЧА D4",
+            "N2O 43%  ///",
+            "РАДАР",
+            "ОБЩИЙ ЗАЧЁТ",
+            " 1. HEARSE  420",
+            ">2. REDLINE  370.5",
+        ] {
+            assert!(
+                frame.lines.iter().any(|line| line == expected),
+                "missing {expected:?}: {:?}",
+                frame.lines
+            );
+        }
+        assert!(frame.regions.is_empty());
+        assert!(!frame.solid.is_empty());
+        for legacy in ["КОРПУС", "ОРУЖИЕ", "АКТИВНОСТИ", "ТОПЛИВО", "КРУГ"]
+        {
+            assert!(
+                !frame.lines.iter().any(|line| line == legacy),
+                "space cockpit leaked into IRON YARD HUD: {legacy}: {:?}",
+                frame.lines
+            );
+        }
+
+        let countdown = IRON_YARD_PLAYING
+            .replace("\"signal\":\"\"", "\"signal\":\"3\"")
+            .replace("\"signalCountdown\":0", "\"signalCountdown\":3");
+        let frame = build_overlay(&model(&countdown), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "3"));
+
+        let paused = IRON_YARD_PLAYING
+            .replace("\"state\":\"playing\"", "\"state\":\"paused\"")
+            .replace(
+                "\"againLabel\":\"Ещё раз\"",
+                "\"againLabel\":\"Продолжить\"",
+            )
+            .replace(
+                "\"velocityKmh\":45",
+                "\"velocityKmh\":45,\"message\":\"Пауза\"",
+            );
+        let frame = build_overlay(&model(&paused), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "Пауза"));
+        assert!(frame.lines.iter().any(|line| line == "Продолжить"));
+    }
+
+    const IRON_YARD_SHOP: &str = r##"{
+        "type":"SNAPSHOT","sequence":2,"tick":0,"systemId":"iron-yard",
+        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "ironYardHud":{
+            "state":"menu","mode":"shop","selectedCar":7,"category":0,
+            "angleDegrees":42.0,"status":"#76  /  REDLINE",
+            "specText":"Дрэг · V8   /   1380 кг   /   212 км/ч",
+            "hint":"W/S — выбор","note":"Потяни за машину, чтобы повернуть",
+            "optionIndex":"03 / 10","paintVisible":true,"paintValue":"#c43421",
+            "testLabel":"Краш-тест","againLabel":"Ещё раз",
+            "specBars":[
+                {"label":"Мощность","fraction":0.75,"value":"212 км/ч"},
+                {"label":"Сцепление","fraction":0.5,"value":"0.88"}
+            ],
+            "presetActive":[false,true,false],
+            "options":[
+                {"index":0,"label":"Эмаль кузова","swatch":"#f0442b","chosen":true},
+                {"index":1,"label":"Золотой","swatch":"#ffc128","chosen":false}
+            ],
+            "soundLabel":"Звук: вкл","kickLabel":"Тряска: вкл"
+        }
+    }"##;
+
+    #[test]
+    fn iron_yard_shop_overlay_shows_garage_options_and_stats() {
+        let frame = build_overlay(&model(IRON_YARD_SHOP), [1280, 720], &atlas());
+        for expected in [
+            "IRON YARD  /  ГАРАЖ",
+            "#76  /  REDLINE",
+            "Дрэг · V8   /   1380 кг   /   212 км/ч",
+            "Мощность",
+            "212 км/ч",
+            "Сцепление",
+            "0.88",
+            "03 / 10",
+            "Цвет: #c43421",
+            "Потяни за машину, чтобы повернуть",
+            "W/S — выбор",
+            " 1  [2]  3 ",
+            "* Эмаль кузова",
+            "Золотой",
+            "ЗВУК: ВКЛ   ТРЯСКА: ВКЛ",
+        ] {
+            let found = frame
+                .lines
+                .iter()
+                .any(|line| line == expected || line.contains(expected.trim()));
+            assert!(found, "missing {expected:?}: {:?}", frame.lines);
+        }
+        assert!(frame.lines.iter().any(|line| line.contains("Краш-тест")));
+        assert!(
+            frame
+                .lines
+                .iter()
+                .any(|line| line.contains("Пресеты:") && line.contains("[2]")),
+            "preset markers missing: {:?}",
+            frame.lines
+        );
+        assert!(frame.regions.is_empty());
+        for legacy in ["КОРПУС", "ОРУЖИЕ", "АКТИВНОСТИ", "ТОПЛИВО", "КРУГ"]
+        {
+            assert!(!frame.lines.iter().any(|line| line == legacy));
+        }
+    }
+
+    const IRON_YARD_LAB: &str = r##"{
+        "type":"SNAPSHOT","sequence":3,"tick":220,"systemId":"iron-yard",
+        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "ironYardHud":{
+            "state":"menu","mode":"inspect","selectedCar":7,"category":0,
+            "angleDegrees":-137.5,"status":"ЛОБ · Потери: 12 · Осталось 88%",
+            "specText":"Дрэг · V8   /   1380 кг   /   212 км/ч",
+            "testLabel":"Мастерская","againLabel":"Ещё раз",
+            "heatLabel":"РАУНД 1 / 3","hpFraction":0.88,
+            "labVisible":true,
+            "labInfo":"№ 1 · Передок · 45 км/ч по нормали",
+            "labText":"Зоны: нагрузка в баллах · Мощность 89% · Отрыв: Заднее Л · Узлов на петлях: 4 · Крепления Л / П: Перед 75% / 100% · Зад 100% / 70% · Смятие нос / корма: 8 / 6 см",
+            "labZones":[
+                {"key":"FL","label":"ПЛ","damage":0.5,"text":"ПЛ 5"},
+                {"key":"F","label":"НОС","damage":1.2,"text":"НОС 12"},
+                {"key":"","label":"ЦЕНТР","damage":0.0,"text":"ЦЕНТР"}
+            ],
+            "rubber":[
+                {"key":"FL","label":"ПЛ","pressure":0.0,"text":"ОТРЫВ","flat":true},
+                {"key":"FR","label":"ПП","pressure":0.42,"text":"42%","flat":true}
+            ],
+            "strikeEnabled":true,
+            "soundLabel":"Звук: вкл","kickLabel":"Тряска: вкл"
+        }
+    }"##;
+
+    #[test]
+    fn iron_yard_lab_overlay_shows_damage_zones_rubber_and_strike_state() {
+        let frame = build_overlay(&model(IRON_YARD_LAB), [1280, 720], &atlas());
+        for expected in [
+            "IRON YARD  /  ЛАБОРАТОРИЯ",
+            "ЛОБ · Потери: 12 · Осталось 88%",
+            "Дрэг · V8   /   1380 кг   /   212 км/ч",
+            "№ 1 · Передок · 45 км/ч по нормали",
+            "ПЛ 5",
+            "НОС 12",
+            "ЦЕНТР",
+            "ПЛ: ОТРЫВ   ПП: 42%",
+            "Удар доступен",
+            "ЗВУК: ВКЛ   ТРЯСКА: ВКЛ",
+        ] {
+            let found = frame.lines.iter().any(|line| line == expected);
+            assert!(found, "missing {expected:?}: {:?}", frame.lines);
+        }
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line.starts_with("Зоны: нагрузка в баллах")));
+        assert!(frame.lines.iter().any(|line| line == "РАУНД 1 / 3"));
+
+        let disabled = IRON_YARD_LAB.replace("\"strikeEnabled\":true", "\"strikeEnabled\":false");
+        let frame = build_overlay(&model(&disabled), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "Удар недоступен"));
+    }
+
+    const IRON_YARD_OVER: &str = r##"{
+        "type":"SNAPSHOT","sequence":4,"tick":7200,"systemId":"iron-yard",
+        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "ironYardHud":{
+            "state":"over","mode":"test","selectedCar":7,"category":0,
+            "message":"Раунд 1 / 3 · Победа",
+            "summary":"Выбивания: 2 · Очки: +510 · Всего: 870.5",
+            "againLabel":"Следующий раунд →",
+            "board":[
+                {"place":1,"car":7,"name":"REDLINE","hp":74.0,"wrecked":false,
+                    "score":510,"total":870.5,"player":true},
+                {"place":2,"car":2,"name":"BISON","hp":0.0,"wrecked":true,
+                    "score":300,"total":500.0,"player":false}
+            ],
+            "boardText":"1 | REDLINE | +510 | 870.5 | mine",
+            "soundLabel":"Звук: вкл","kickLabel":"Тряска: вкл"
+        }
+    }"##;
+
+    #[test]
+    fn iron_yard_result_overlay_shows_message_board_and_again_label() {
+        let frame = build_overlay(&model(IRON_YARD_OVER), [1280, 720], &atlas());
+        for expected in [
+            "IRON YARD  /  РЕЗУЛЬТАТ",
+            "Раунд 1 / 3 · Победа",
+            "Выбивания: 2 · Очки: +510 · Всего: 870.5",
+            "> 1. REDLINE  +510  всего 870.5",
+            "  2. BISON  +300  всего 500 x",
+        ] {
+            assert!(
+                frame.lines.iter().any(|line| line == expected),
+                "missing {expected:?}: {:?}",
+                frame.lines
+            );
+        }
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line.contains("Следующий раунд")));
+        assert!(frame.regions.is_empty());
     }
 
     #[test]

@@ -615,6 +615,18 @@ mesh deformation. It is the end-to-end check for `destruction-core` +
 `destruction-jolt`, not a production car asset. See
 [`docs/DESTRUCTION-DEMO.md`](docs/DESTRUCTION-DEMO.md).
 
+### IRON YARD demolition derby
+
+```powershell
+.\play-iron-yard.bat
+.\play-iron-yard.bat -SmokeTest
+```
+
+`play-iron-yard.bat` runs the deterministic Derby Six demolition derby simulation
+and converted `IYS1` arena scene on the native wgpu client (`--iron-yard`), with
+garage tuning meshes, body-panel crumple and `ironYardHud` telemetry. Controls and
+contract: [docs/IRON-YARD.md](docs/IRON-YARD.md).
+
 ### Portable package
 
 `.\gradlew.bat :packaging:distZip` builds a deterministic Windows x86-64 zip

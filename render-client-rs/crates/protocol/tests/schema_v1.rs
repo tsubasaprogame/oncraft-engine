@@ -236,8 +236,9 @@ fn every_command_kind_round_trips() {
         RenderCommandKind::SetVehicleInput,
         RenderCommandKind::SetFpsInput,
         RenderCommandKind::SetRpgInput,
+        RenderCommandKind::SetIronYardInput,
     ];
-    assert_eq!(kinds.len(), 24);
+    assert_eq!(kinds.len(), 25);
     for kind in kinds {
         let mut command = RenderCommand::new("round-trip", kind);
         command.x = Some(1);
@@ -757,6 +758,261 @@ fn rpg_hud_and_input_round_trip_and_stay_additive() {
     assert!(legacy.attack.is_none());
     assert!(legacy.cast.is_none());
     assert!(legacy.interact.is_none());
+}
+
+#[test]
+fn iron_yard_hud_and_input_round_trip_and_stay_additive() {
+    let line = r##"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":21,"tick":420,
+        "systemId":"iron-yard","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "ironYardHud":{
+            "state":"playing","mode":"test","selectedCar":4,"category":7,
+            "angleDegrees":-90.5,"status":"ИСПЫТАНИЕ  /  Левый бок",
+            "specText":"Turbo   /   1380 кг   /   212 км/ч","hint":"WASD",
+            "note":"ok","optionIndex":"3 / 10","paintVisible":true,
+            "paintValue":"#ff5535","testLabel":"Испытание",
+            "againLabel":"Ещё раз","message":"Контакт","summary":"1-е место",
+            "boardText":"Турнир",
+            "board":[{"place":1,"car":4,"name":"Apex","hp":74.5,
+                      "wrecked":false,"score":18,"total":320.5,"player":true}],
+            "specBars":[{"label":"Мощность","fraction":0.75,"value":"212 км/ч"}],
+            "presetActive":[true,false,false],
+            "options":[
+                {"index":10,"label":"Карбон","swatch":"#20242a","chosen":true},
+                {"index":-1,"label":"Сток","chosen":false}
+            ],
+            "speedKmh":135,"gear":"4","nos":42.5,"boosting":true,
+            "timer":"1:12","heatLabel":"Серия 2","signal":"Жёлтый",
+            "signalSub":"+120","signalCountdown":3,"stats":"12 ударов",
+            "damage":"FL 4%","tireWarn":"BL 0.72","hpFraction":0.74,
+            "rankTitle":"Турнир",
+            "rankRows":[{"place":1,"car":4,"name":"Apex","hp":74.5,
+                         "wrecked":false,"score":18,"total":320.5,"player":true}],
+            "labVisible":true,"labInfo":"90 км/ч","labText":"BL 12%",
+            "labZones":[{"key":"BL","label":"Зад","damage":12.0,"text":"Зад"}],
+            "rubber":[{"key":"BL","label":"Зад лев.","pressure":0.72,
+                       "text":"0.72","flat":false}],
+            "strikeEnabled":false,
+            "radar":[{"car":4,"x":62.0,"y":31.0,"player":true,
+                      "danger":true,"visible":true}],
+            "muted":true,"soundLabel":"Звук: выкл","recoil":false,
+            "kickLabel":"Тряска: выкл","velocityKmh":90,"angleTest":6,
+            "carNames":["Club","Outlaw"]
+        }
+    }"##;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("iron-yard snapshot must decode as SNAPSHOT");
+    };
+    let hud = snapshot.iron_yard_hud.as_ref().expect("iron yard hud");
+    assert_eq!("playing", hud.state);
+    assert_eq!("test", hud.mode);
+    assert_eq!(4, hud.selected_car);
+    assert_eq!(7, hud.category);
+    assert_eq!(-90.5, hud.angle_degrees);
+    assert_eq!("ИСПЫТАНИЕ  /  Левый бок", hud.status);
+    assert_eq!(135, hud.speed_kmh);
+    assert_eq!("4", hud.gear);
+    assert_eq!(42.5, hud.nos);
+    assert!(hud.boosting);
+    assert_eq!("1:12", hud.timer);
+    assert_eq!(0.74, hud.hp_fraction);
+    assert!(hud.lab_visible);
+    assert_eq!(1, hud.board.len());
+    assert_eq!("Apex", hud.board[0].name);
+    assert_eq!(1, hud.rank_rows.len());
+    assert_eq!(1, hud.spec_bars.len());
+    assert_eq!(vec![true, false, false], hud.preset_active);
+    assert_eq!(2, hud.options.len());
+    assert_eq!(Some("#20242a"), hud.options[0].swatch.as_deref());
+    assert!(hud.options[0].chosen);
+    assert_eq!(None, hud.options[1].swatch);
+    assert_eq!(1, hud.lab_zones.len());
+    assert_eq!(1, hud.rubber.len());
+    assert_eq!(1, hud.radar.len());
+    assert!(!hud.strike_enabled);
+    assert!(hud.muted);
+    assert!(!hud.recoil);
+    assert_eq!(90, hud.velocity_kmh);
+    assert_eq!(6, hud.angle_test);
+    assert_eq!(vec!["Club", "Outlaw"], hud.car_names);
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""ironYardHud""#), "{encoded}");
+    assert!(!encoded.contains(r#""swatch":null"#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded iron-yard snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Absent channel decodes as None and stays omitted on encode.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.iron_yard_hud.is_none());
+    assert!(!serde_json::to_string(&plain)
+        .unwrap()
+        .contains("ironYardHud"));
+
+    // Minimal payload relies on Kotlin data-class defaults and ignores
+    // unknown future fields.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"iron-yard","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "ironYardHud":{"status":"Гараж","futureField":42}
+    }"#;
+    let RenderServerMessage::Snapshot(minimal_snapshot) = decode_server_line(minimal).unwrap()
+    else {
+        panic!("minimal iron-yard hud must decode");
+    };
+    let minimal_hud = minimal_snapshot.iron_yard_hud.expect("minimal hud");
+    assert_eq!("menu", minimal_hud.state);
+    assert_eq!("shop", minimal_hud.mode);
+    assert_eq!("#000000", minimal_hud.paint_value);
+    assert_eq!("N", minimal_hud.gear);
+    assert_eq!("2:00", minimal_hud.timer);
+    assert_eq!(1.0, minimal_hud.hp_fraction);
+    assert!(minimal_hud.strike_enabled);
+    assert_eq!("Звук: вкл", minimal_hud.sound_label);
+    assert!(minimal_hud.recoil);
+    assert_eq!("Тряска: вкл", minimal_hud.kick_label);
+    assert_eq!(45, minimal_hud.velocity_kmh);
+    assert_eq!(50.0, oncraft_protocol::RenderIronYardRadarDot::default().x);
+    assert!(oncraft_protocol::RenderIronYardRadarDot::default().visible);
+
+    // IRON YARD input command carries keys/action/value additively.
+    let command_line = r#"{
+        "type":"COMMAND","schemaVersion":1,"commandId":"iy-1",
+        "kind":"SET_IRON_YARD_INPUT","ironYardKeys":["KeyW","ShiftLeft"],
+        "ironYardAction":"tune:3:7","ironYardValue":0.5
+    }"#;
+    let command = decode_command_line(command_line).unwrap();
+    assert_eq!(RenderCommandKind::SetIronYardInput, command.kind);
+    assert_eq!(
+        Some(vec!["KeyW".to_string(), "ShiftLeft".to_string()]),
+        command.iron_yard_keys
+    );
+    assert_eq!(Some("tune:3:7"), command.iron_yard_action.as_deref());
+    assert_eq!(Some(0.5), command.iron_yard_value);
+    let encoded_command = encode_command_line(&command).unwrap();
+    assert_eq!(command, decode_command_line(&encoded_command).unwrap());
+
+    let legacy = decode_command_line(
+        r#"{"type":"COMMAND","schemaVersion":1,"commandId":"c","kind":"SET_IRON_YARD_INPUT"}"#,
+    )
+    .unwrap();
+    assert!(legacy.iron_yard_keys.is_none());
+    assert!(legacy.iron_yard_action.is_none());
+    assert!(legacy.iron_yard_value.is_none());
+}
+
+#[test]
+fn iron_yard_scene_round_trips_and_stays_additive() {
+    let line = r##"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":22,"tick":440,
+        "systemId":"iron-yard","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "ironYardScene":{
+            "objects":[
+                {"index":42,"position":{"x":12.5,"y":0.0,"z":-3.25},
+                 "rotation":{"x":0.0,"y":1.5,"z":0.0},
+                 "color":"#ff5535","emissive":0.4,"alpha":0.8,"blend":true},
+                {"index":7}
+            ],
+            "meshes":[
+                {"id":3,"objectIndex":42,
+                 "positions":[0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0,0.0],
+                 "normals":[0.0,1.0,0.0,0.0,1.0,0.0,0.0,1.0,0.0],
+                 "indices":[0,1,2],"color":"#20242a"}
+            ],
+            "marks":[0.0,0.0833,0.1667],
+            "marksChanged":true
+        }
+    }"##;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("iron-yard scene snapshot must decode as SNAPSHOT");
+    };
+    let scene = snapshot.iron_yard_scene.as_ref().expect("iron yard scene");
+    assert_eq!(2, scene.objects.len());
+    assert_eq!(42, scene.objects[0].index);
+    assert_eq!(12.5, scene.objects[0].position.x);
+    assert_eq!(1.5, scene.objects[0].rotation.y);
+    assert_eq!("#ff5535", scene.objects[0].color);
+    assert_eq!(0.4, scene.objects[0].emissive);
+    assert_eq!(0.8, scene.objects[0].alpha);
+    assert!(scene.objects[0].blend);
+    assert_eq!(7, scene.objects[1].index);
+    assert_eq!(
+        oncraft_protocol::RenderVector3::default(),
+        scene.objects[1].position
+    );
+    assert!(scene.objects[1].visible);
+    assert_eq!(1.0, scene.objects[1].scale.x);
+    assert_eq!(1, scene.meshes.len());
+    let mesh = &scene.meshes[0];
+    assert_eq!(3, mesh.id);
+    assert_eq!(42, mesh.object_index);
+    assert_eq!(9, mesh.positions.len());
+    assert_eq!(9, mesh.normals.len());
+    assert_eq!(vec![0, 1, 2], mesh.indices);
+    assert_eq!("#20242a", mesh.color);
+    assert_eq!(3, scene.marks.len());
+    assert!(scene.marks_changed);
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains(r#""ironYardScene""#), "{encoded}");
+    let RenderServerMessage::Snapshot(again) = decode_server_line(&encoded).unwrap() else {
+        panic!("re-encoded iron-yard scene snapshot must stay a SNAPSHOT");
+    };
+    assert_eq!(snapshot, again);
+
+    // Absent channel decodes as None and stays omitted on encode.
+    let RenderServerMessage::Snapshot(plain) =
+        decode_server_line(&fixture("snapshot-v1.json")).unwrap()
+    else {
+        panic!("v1 fixture must decode as SNAPSHOT");
+    };
+    assert!(plain.iron_yard_scene.is_none());
+    assert!(!serde_json::to_string(&plain)
+        .unwrap()
+        .contains("ironYardScene"));
+
+    // Minimal payload relies on documented defaults and ignores unknown fields.
+    let minimal = r#"{
+        "type":"SNAPSHOT","schemaVersion":1,"sequence":1,"tick":0,
+        "systemId":"iron-yard","worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "ironYardScene":{"objects":[{"index":0,"futureField":42}],"meshes":[{"id":1}]}
+    }"#;
+    let RenderServerMessage::Snapshot(minimal_snapshot) = decode_server_line(minimal).unwrap()
+    else {
+        panic!("minimal iron-yard scene must decode");
+    };
+    let minimal_scene = minimal_snapshot.iron_yard_scene.expect("minimal scene");
+    assert_eq!(1, minimal_scene.objects.len());
+    let object = &minimal_scene.objects[0];
+    assert_eq!(0, object.index);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), object.position);
+    assert_eq!(oncraft_protocol::RenderVector3::default(), object.rotation);
+    assert_eq!(1.0, object.scale.x);
+    assert_eq!(1.0, object.scale.y);
+    assert_eq!(1.0, object.scale.z);
+    assert!(object.visible);
+    assert!(object.color.is_empty());
+    assert_eq!(0.0, object.emissive);
+    assert_eq!(1.0, object.alpha);
+    assert!(!object.blend);
+    assert_eq!(1, minimal_scene.meshes.len());
+    let mesh = &minimal_scene.meshes[0];
+    assert_eq!(1, mesh.id);
+    assert_eq!(-1, mesh.object_index);
+    assert!(mesh.positions.is_empty());
+    assert!(mesh.normals.is_empty());
+    assert!(mesh.indices.is_empty());
+    assert!(mesh.visible);
+    assert_eq!(1.0, mesh.scale.x);
+    assert_eq!(1.0, mesh.alpha);
+    assert!(minimal_scene.marks.is_empty());
+    assert!(!minimal_scene.marks_changed);
 }
 
 #[test]

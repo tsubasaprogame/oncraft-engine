@@ -52,6 +52,8 @@ Versions are the locked versions from `Cargo.lock`.
 | pollster | 0.4.0 | Apache-2.0/MIT (legacy expression) | Blocking GPU calls | |
 | fontdue | 0.9.5 | MIT OR Apache-2.0 OR Zlib | Font rasterization | Choose Apache-2.0 |
 | png | 0.17.16 | MIT OR Apache-2.0 | PNG decode/encode | `image` also pulls a second `png` 0.18.x; both are permissive |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | Gzip decode for the IRON YARD IYS1 scene pack | `rust_backend` feature (pure-Rust miniz_oxide), cargo deny clean |
+| miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | Deflate backend for flate2 (already transitive via png) | Locked version via flate2 |
 | gltf | 1.4.1 | MIT OR Apache-2.0 | glTF/GLB parsing | `import`, `utils`, `names`, `extensions` features |
 | image | 0.25.10 | MIT OR Apache-2.0 | PNG/JPEG/WebP decode to RGBA8 | Default formats trimmed; no AVIF/TIFF/EXR |
 | meshopt | 0.7.0 | MIT OR Apache-2.0 | Vertex-cache optimization and LOD | Vendored meshoptimizer C library, upstream MIT |

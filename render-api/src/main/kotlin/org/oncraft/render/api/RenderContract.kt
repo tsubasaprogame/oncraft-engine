@@ -49,6 +49,13 @@ enum class RenderCommandKind {
      * additive attack/cast/interact buttons; omitted fields keep their value.
      */
     SET_RPG_INPUT,
+
+    /**
+     * IRON YARD demo input. Additive payload: [ironYardKeys] replaces the full
+     * held keyboard set, [ironYardAction] carries one discrete UI action
+     * (optionally `kind:arg`) and [ironYardValue] an optional numeric argument.
+     */
+    SET_IRON_YARD_INPUT,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -289,6 +296,217 @@ data class RenderRpgHud(
     val viewmodelSwing: Double = 0.0,
     /** 0..1 spell cast flash for the native first-person viewmodel. */
     val spellFlash: Double = 0.0,
+)
+
+/** One tuning stat bar in the IRON YARD garage. */
+data class RenderIronYardSpecBar(
+    val label: String = "",
+    val fraction: Double = 0.0,
+    val value: String = "",
+)
+
+/** One of the ten tuning options for the active category. */
+data class RenderIronYardShopOption(
+    val index: Int = 0,
+    val label: String = "",
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val swatch: String? = null,
+    val chosen: Boolean = false,
+)
+
+/** One driver/standings row. */
+data class RenderIronYardRankRow(
+    val place: Int = 0,
+    val car: Int = 0,
+    val name: String = "",
+    val hp: Double = 0.0,
+    val wrecked: Boolean = false,
+    val score: Int = 0,
+    val total: Double = 0.0,
+    val player: Boolean = false,
+)
+
+/** One radar marker, coordinates in percent of the radar square. */
+data class RenderIronYardRadarDot(
+    val car: Int = 0,
+    val x: Double = 50.0,
+    val y: Double = 50.0,
+    val player: Boolean = false,
+    val danger: Boolean = false,
+    val visible: Boolean = true,
+)
+
+/** One damage zone tile in the crash lab telemetry. */
+data class RenderIronYardZone(
+    val key: String = "",
+    val label: String = "",
+    val damage: Double = 0.0,
+    val text: String = "",
+)
+
+/** One tire pressure chip. */
+data class RenderIronYardTire(
+    val key: String = "",
+    val label: String = "",
+    val pressure: Double = 0.0,
+    val text: String = "",
+    val flat: Boolean = false,
+)
+
+/**
+ * Optional IRON YARD HUD and menu payload. Additive schema-v1 JSON channel;
+ * `null` hides the entire overlay and is not serialized.
+ */
+data class RenderIronYardHud(
+    /** `menu`, `playing`, `paused` or `over`. */
+    val state: String = "menu",
+    /** `shop`, `test`, `inspect` or `none`. */
+    val mode: String = "shop",
+    val selectedCar: Int = 0,
+    val category: Int = 0,
+    val angleDegrees: Double = 0.0,
+    val status: String = "",
+    val specText: String = "",
+    val hint: String = "",
+    val note: String = "",
+    val optionIndex: String = "",
+    val paintVisible: Boolean = false,
+    val paintValue: String = "#000000",
+    val testLabel: String = "",
+    val againLabel: String = "",
+    val message: String = "",
+    val summary: String = "",
+    val boardText: String = "",
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val board: List<RenderIronYardRankRow> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val specBars: List<RenderIronYardSpecBar> = emptyList(),
+    val presetActive: List<Boolean> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val options: List<RenderIronYardShopOption> = emptyList(),
+    val speedKmh: Int = 0,
+    val gear: String = "N",
+    /** Nitro reserve `0..100`. */
+    val nos: Double = 0.0,
+    val boosting: Boolean = false,
+    val timer: String = "2:00",
+    val heatLabel: String = "",
+    val signal: String = "",
+    val signalSub: String = "",
+    val signalCountdown: Int = 0,
+    val stats: String = "",
+    val damage: String = "",
+    val tireWarn: String = "",
+    val hpFraction: Double = 1.0,
+    val rankTitle: String = "",
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val rankRows: List<RenderIronYardRankRow> = emptyList(),
+    val labVisible: Boolean = false,
+    val labInfo: String = "",
+    val labText: String = "",
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val labZones: List<RenderIronYardZone> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val rubber: List<RenderIronYardTire> = emptyList(),
+    val strikeEnabled: Boolean = true,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val radar: List<RenderIronYardRadarDot> = emptyList(),
+    val muted: Boolean = false,
+    val soundLabel: String = "Звук: вкл",
+    val recoil: Boolean = true,
+    val kickLabel: String = "Тряска: вкл",
+    val velocityKmh: Int = 45,
+    val angleTest: Int = 0,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val carNames: List<String> = emptyList(),
+)
+
+/**
+ * Визуальный канал сцены IRON YARD. Аддитивное поле schema v1, **JSON Lines
+ * только**: binary schema v2 (protobuf) это поле не знает и теряет его при
+ * перекодировании; для binary-канала нужен отдельный тикет.
+ *
+ * `null` у [RenderSnapshot.ironYardScene] — сцена не присылалась. Пустые
+ * списки не сериализуются, поэтому старые снапшоты остаются байт-в-байт
+ * прежними.
+ */
+data class RenderIronYardScene(
+    /** Изменённые объекты сцены; индекс — позиция объекта в формате IYS1. */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val objects: List<RenderIronYardObject> = emptyList(),
+    /** Изменённые меш-геометрии (обновлённые вершины/нормали/индексы). */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val meshes: List<RenderIronYardMesh> = emptyList(),
+    /**
+     * Плоские следы колёс: 240 слотов по 12 `Double` (x, z, age, alpha, ...).
+     * Пустой список — marks не меняются; [marksChanged] помечает явную
+     * перезапись всех слотов.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val marks: List<Double> = emptyList(),
+    /** `true` — [marks] заменяет все 240 слотов целиком, а не дельту. */
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val marksChanged: Boolean = false,
+)
+
+/**
+ * Один объект сцены IRON YARD (пустышка, меш-инстанс, камера, свет).
+ *
+ * Индекс — позиция объекта в исходной сцене IYS1 (формат `IYS1`, см.
+ * `iron-yard-demo`). `position`/`rotation` — мировые метры/радианы, `scale` —
+ * локальный множитель. `color` — sRGB `#rrggbb`; пустая строка — без tint.
+ * `emissive` — добавка свечения `0..1`, `alpha` — прозрачность `0..1`,
+ * `blend` — альфа-смешивание вместо opaque-пути.
+ */
+data class RenderIronYardObject(
+    /** Индекс объекта в IYS1; `-1` — объект неизвестен клиенту. */
+    val index: Int = -1,
+    val position: RenderVector3 = RenderVector3(),
+    /** Радианы, порядок Эйлера как у [RenderEntity] (YXZ). */
+    val rotation: RenderVector3 = RenderVector3(),
+    val scale: RenderVector3 = RenderVector3(1.0, 1.0, 1.0),
+    val visible: Boolean = true,
+    /** sRGB `#rrggbb`; пустая строка — без tint. */
+    val color: String = "",
+    /** Добавка эмиссии `0..1`; `0` — без эмиссии. */
+    val emissive: Double = 0.0,
+    val alpha: Double = 1.0,
+    val blend: Boolean = false,
+)
+
+/**
+ * Меш-геометрия IRON YARD: вершины/нормали/индексы для отрисовки.
+ *
+ * Координаты плоские (`positions` — по 3 `Double` на вершину, `normals` —
+ * так же), индексы — `Int` по треугольнику. `objectIndex` — объект, к которому
+ * привязана геометрия (индекс в IYS1); `-1` — геометрия вне объектов.
+ * Transform-поля (`position`/`rotation`/`scale`) — локальный трансформ относительно
+ * объекта, defaults как у [RenderIronYardObject].
+ */
+data class RenderIronYardMesh(
+    /** Стабильный id меша внутри канала; `0` — не задан. */
+    val id: Int = 0,
+    /** Индекс объекта, которому принадлежит меш; `-1` — общий меш. */
+    val objectIndex: Int = -1,
+    /** Плоские позиции: по 3 `Double` на вершину. */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val positions: List<Double> = emptyList(),
+    /** Плоские нормали: по 3 `Double` на вершину. */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val normals: List<Double> = emptyList(),
+    /** Плоские индексы треугольников. */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val indices: List<Int> = emptyList(),
+    val visible: Boolean = true,
+    /** sRGB `#rrggbb`; пустая строка — без tint. */
+    val color: String = "",
+    /** Добавка эмиссии `0..1`; `0` — без эмиссии. */
+    val emissive: Double = 0.0,
+    val alpha: Double = 1.0,
+    val blend: Boolean = false,
+    val position: RenderVector3 = RenderVector3(),
+    val rotation: RenderVector3 = RenderVector3(),
+    val scale: RenderVector3 = RenderVector3(1.0, 1.0, 1.0),
 )
 
 /** Примитив для GPU-скиннинга: двухкостный `BAR` или двухкостный `CAPSULE`. */
@@ -723,6 +941,21 @@ data class RenderSnapshot(
      */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val rpgHud: RenderRpgHud? = null,
+    /**
+     * Optional IRON YARD shop/race HUD and menu state. Additive schema v1
+     * field: `null` hides the HUD and is not serialized; binary schema v2
+     * drops it during re-encoding.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val ironYardHud: RenderIronYardHud? = null,
+    /**
+     * Визуальный канал сцены IRON YARD. Аддитивное поле schema v1, JSON Lines
+     * only: `null` означает, что сцена не присылалась и не сериализуется;
+     * binary schema v2 пока не знает об этом поле и теряет его при
+     * перекодировании.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val ironYardScene: RenderIronYardScene? = null,
 ) : RenderServerMessage
 
 data class RenderCommand(
@@ -764,6 +997,16 @@ data class RenderCommand(
     val attack: Boolean? = null,
     val cast: Boolean? = null,
     val interact: Boolean? = null,
+    /**
+     * IRON YARD input, additive payload for
+     * [RenderCommandKind.SET_IRON_YARD_INPUT]. `ironYardKeys` is the complete
+     * set of held physical keyboard codes when present (`KeyW`, `Space`, ...);
+     * `ironYardAction` is one discrete UI action (`go`, `test`, `tune:3:7`,
+     * `paint:#ff5535`, ...); `ironYardValue` is an optional numeric argument.
+     */
+    val ironYardKeys: List<String>? = null,
+    val ironYardAction: String? = null,
+    val ironYardValue: Double? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 
