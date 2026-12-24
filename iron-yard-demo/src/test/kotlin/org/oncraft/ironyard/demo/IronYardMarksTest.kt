@@ -52,6 +52,38 @@ class IronYardMarksTest {
     }
 
     @Test
+    fun `reconnect resends the full marks buffer once`() {
+        val sim = IronYardSimulation()
+        val presentation = IronYardPresentation()
+        skidOneTrace(sim)
+
+        val first = assertNotNull(presentation.snapshot(sim, dt, 1, 1).ironYardScene)
+        assertTrue(first.marksChanged)
+        assertEquals(MARK_FLOATS, first.marks.size)
+
+        // No new trace: ordinary frame stays cache-only.
+        val second = assertNotNull(presentation.snapshot(sim, dt, 2, 2).ironYardScene)
+        assertFalse(second.marksChanged)
+        assertTrue(second.marks.isEmpty())
+
+        // A new client (onClientConnected -> requestFullGeometrySync) gets the
+        // whole buffer again, even though marksDirty was already consumed.
+        val reconnect = assertNotNull(
+            presentation.snapshot(sim, dt, 3, 3, forceFullGeometry = true).ironYardScene,
+        )
+        assertTrue(reconnect.marksChanged)
+        assertEquals(MARK_FLOATS, reconnect.marks.size)
+        assertEquals(sim.marks.map { it.toDouble() }, reconnect.marks)
+        val trail = assertNotNull(sim.scene.objectsByName["BrakeTrails"])
+        assertTrue(reconnect.objects.any { it.index == trail.index })
+
+        // The forced resend is one-shot.
+        val after = assertNotNull(presentation.snapshot(sim, dt, 4, 4).ironYardScene)
+        assertFalse(after.marksChanged)
+        assertTrue(after.marks.isEmpty())
+    }
+
+    @Test
     fun `reset clears marks and flags a full overwrite for the client`() {
         val sim = IronYardSimulation()
         val presentation = IronYardPresentation()

@@ -48,12 +48,14 @@ class IronYardPresentation(
         val dt = IronYardMath.clip(dtRaw, 0.0, 0.05)
         camera = cameraFor(sim, dt)
         val objects = IronYardVisuals.buildObjects(sim).toMutableList()
-        val marksChanged = sim.marksDirty
+        val marksDirty = sim.marksDirty
+        // A newly connected client needs the whole skid-mark buffer even when
+        // no new trace was written since the last publication.
+        val marksChanged = marksDirty || forceFullGeometry
         val marks = if (marksChanged) sim.marks.map { it.toDouble() } else emptyList()
         sim.marksDirty = false
-        if (marksChanged || sim.marks.any { it != 0f }) {
-            // The BrakeTrails object itself is only meaningful next to marks;
-            // add it once (TODO: reconnect with the full scene is a renderer task).
+        if (marksDirty || sim.marks.any { it != 0f }) {
+            // The BrakeTrails object itself is only meaningful next to marks.
             val trail = sim.scene.objectsByName["BrakeTrails"]
             if (trail != null && objects.none { it.index == trail.index }) {
                 objects += RenderIronYardObject(

@@ -82,7 +82,10 @@ play-iron-yard.bat -Port 4748 -Backend gl
     `visible`, цвет `#rrggbb` (`color`), `emissive` (`0..1`), `alpha`, `blend`;
   - `marks` / `marksChanged` — 240 слотов следов торможения по 12 `Double`
     (4 мировые угловые точки четырёхугольника). Пустой `marks` при
-    `marksChanged=false` означает «следы не менялись», клиент использует кэш;
+    `marksChanged=false` означает «следы не менялись», клиент использует кэш.
+    При подключении нового клиента (`RenderTcpServer.onClientConnected`) вместе с
+    полной геометрией один раз пересылается весь буфер `marks` с
+    `marksChanged=true`;
   - `meshes` — динамические меши (`RenderIronYardMesh`): тюнинговые детали из
     `IronYardBuild` (`CarPart.built`), смятие стоковых панелей (`CarPart.mesh`,
     включая промежуточную `bend`-геометрию вмятины и сорванные деформированные
