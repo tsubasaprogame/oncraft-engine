@@ -1615,4 +1615,19 @@ class RenderJsonTest {
         assertEquals(RenderCameraProjection.ORTHOGRAPHIC, restored.camera!!.projection)
         assertEquals(12.5f, restored.camera!!.orthoHalfHeight)
     }
+
+    @Test
+    fun `iron yard sound cues stay additive and omit when empty`() {
+        val base = RenderSnapshot(sequence = 5, tick = 5, systemId = "iron-yard", worldPhase = RenderWorldPhase.RESOLVING, ships = emptyList(), bodies = emptyList())
+        val plainJson = RenderJson.encode(base.copy(ironYardHud = RenderIronYardHud(state = "playing")))
+        assertFalse(plainJson.contains("\"sound\""))
+        val hud = RenderIronYardHud(
+            state = "playing",
+            sound = listOf(RenderIronYardSound(kind = "hit", x = 12.0, y = 30.0, z = -44.0, strength = 0.8)),
+        )
+        val json = RenderJson.encode(base.copy(ironYardHud = hud))
+        assertTrue(json.contains("\"sound\""))
+        val decoded = RenderJson.decodeServerMessage(json) as RenderSnapshot
+        assertEquals(hud, decoded.ironYardHud)
+    }
 }

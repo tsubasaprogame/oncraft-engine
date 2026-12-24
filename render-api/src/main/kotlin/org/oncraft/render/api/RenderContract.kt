@@ -357,6 +357,18 @@ data class RenderIronYardTire(
  * Optional IRON YARD HUD and menu payload. Additive schema-v1 JSON channel;
  * `null` hides the entire overlay and is not serialized.
  */
+/**
+ * Одно звуковое событие IRON YARD (удар, отрыв детали, взрыв) в мировых единицах сцены.
+ * Аддитивный тип контракта schema v1; пустой список в HUD не сериализуется.
+ */
+data class RenderIronYardSound(
+    val kind: String = "",
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val z: Double = 0.0,
+    val strength: Double = 1.0,
+)
+
 data class RenderIronYardHud(
     /** `menu`, `playing`, `paused` or `over`. */
     val state: String = "menu",
@@ -419,6 +431,9 @@ data class RenderIronYardHud(
     val angleTest: Int = 0,
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val carNames: List<String> = emptyList(),
+    /** Звуковые события, накопленные с прошлого снапшота; после выдачи буфер очищается. */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val sound: List<RenderIronYardSound> = emptyList(),
 )
 
 /**

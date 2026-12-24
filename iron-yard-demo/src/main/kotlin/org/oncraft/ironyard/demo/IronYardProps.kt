@@ -576,6 +576,11 @@ class IronYardProps(private val sim: IronYardSimulation) {
         val k = blastN++ % 3
         blasts.removeAll { it.k == k }
         blasts += Blast(k, x, z, sim.time)
+        if (!sim.dry) {
+            sim.soundEvents += org.oncraft.render.api.RenderIronYardSound(
+                kind = "explosion", x = x, y = 20.0, z = z, strength = 1.4,
+            )
+        }
         for (c in sim.cars) {
             if (!c.active) continue
             val dx = c.x - x

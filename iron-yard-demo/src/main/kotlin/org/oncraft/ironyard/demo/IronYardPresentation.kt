@@ -391,6 +391,7 @@ class IronYardPresentation(
             kickLabel = if (sim.recoil) "Тряска: вкл" else "Тряска: выкл",
             velocityKmh = sim.velocityKmh,
             angleTest = sim.angleTestIndex,
+            sound = sim.drainSoundEvents(),
             carNames = IronYardData.names,
         )
     }

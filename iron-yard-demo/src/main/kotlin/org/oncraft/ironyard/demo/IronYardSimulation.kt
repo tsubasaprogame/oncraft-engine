@@ -128,6 +128,17 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
     var strikeEnabled: Boolean = true
     var boardRows: List<BoardRow> = emptyList()
     /** Brake-trail quads, 240 slots x 12 floats, exactly like the JS `marks`. */
+    /** Sound events emitted by physics between presentation snapshots (sim thread only). */
+    val soundEvents: MutableList<org.oncraft.render.api.RenderIronYardSound> = ArrayList()
+
+    /** Drains up to [MAX_SOUND_EVENTS] oldest events deterministically. */
+    fun drainSoundEvents(): List<org.oncraft.render.api.RenderIronYardSound> {
+        if (soundEvents.isEmpty()) return emptyList()
+        val out = soundEvents.take(MAX_SOUND_EVENTS).toList()
+        soundEvents.clear()
+        return out
+    }
+
     val marks: FloatArray = FloatArray(MARK_SLOTS * 12)
     /**
      * True when [marks] changed since the last presentation snapshot; the
@@ -348,6 +359,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // (bench/matrix) reuse the simulation across scenarios without resetting props.
         props.loose.clear()
         if (!dry) {
+            soundEvents.clear()
             marks.fill(0f)
             markCursor = 0
             nextMark = 0.0
@@ -632,6 +644,17 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val p = c.parts[k] ?: return
         if (p.free || p.off) return
         p.free = true
+        if (!dry) {
+            val sYaw = sin(c.yaw)
+            val bYaw = cos(c.yaw)
+            soundEvents += org.oncraft.render.api.RenderIronYardSound(
+                kind = "break",
+                x = c.x + p.px * bYaw + p.pz * sYaw,
+                y = c.hop + p.py,
+                z = c.z + p.pz * bYaw - p.px * sYaw,
+                strength = if (k.startsWith("wheel")) 1.1 else 0.9,
+            )
+        }
         c.loss++
         val s = sin(c.yaw)
         val b = cos(c.yaw)
@@ -785,6 +808,15 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
 
         c.spark = IronYardCar.Spark(px, pz, time, force, nx, nz, slide, graze)
+        if (!dry && force > 0.12) {
+            soundEvents += org.oncraft.render.api.RenderIronYardSound(
+                kind = "hit",
+                x = px,
+                y = c.dims[0] * 0.6,
+                z = pz,
+                strength = force.coerceIn(0.15, 2.0),
+            )
+        }
         if (c.i == sel) {
             count++
             if (!dry) {
@@ -1768,6 +1800,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
     companion object {
         /** Number of quad slots in the `BrakeTrails` marks buffer. */
         private const val MARK_SLOTS = 240
+        private const val MAX_SOUND_EVENTS = 32
         private val DEFORM_KINDS = setOf(1, 2, 5, 6, 7, 9, 10, 11)
         private val TIRE_KEYS = listOf("FL", "FR", "BL", "BR")
         private val HINGE_KEYS = listOf(
