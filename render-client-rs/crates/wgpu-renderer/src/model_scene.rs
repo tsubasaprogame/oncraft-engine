@@ -2148,7 +2148,11 @@ impl ModelSceneRenderer {
         let Some(asset) = self.registered.get(&draw.model_id) else {
             return;
         };
-        let mesh = &asset.meshes[draw.mesh as usize];
+        // An upsert may have replaced the model with fewer meshes while the
+        // previous frame's draw list is still pending refresh; skip safely.
+        let Some(mesh) = asset.meshes.get(draw.mesh as usize) else {
+            return;
+        };
         let Some(bind_group) = asset.material_bind_groups.get(draw.bind_group as usize) else {
             return;
         };

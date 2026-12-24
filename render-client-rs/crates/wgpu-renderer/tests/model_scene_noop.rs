@@ -501,3 +501,69 @@ fn noop_upsert_model_asset_switches_alpha_mode_and_renders_both_paths() {
             .expect("both opaque and blend pipelines encode after upsert");
     }
 }
+
+fn two_mesh_two_draw_scene() -> ModelScene {
+    ModelScene {
+        meshes: vec![triangle_mesh(), triangle_mesh()],
+        materials: vec![ModelMaterial::default()],
+        textures: Vec::new(),
+        draws: vec![
+            ModelDraw {
+                mesh: 0,
+                material: 0,
+                model: Mat4::IDENTITY,
+            },
+            ModelDraw {
+                mesh: 1,
+                material: 0,
+                model: Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0)),
+            },
+        ],
+    }
+}
+
+#[test]
+fn noop_upsert_fewer_meshes_before_next_instance_upload_does_not_panic_in_render() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let id = "iron-yard-dyn-shrink";
+    renderer
+        .register_model_asset(id, &two_mesh_two_draw_scene())
+        .expect("register two-draw model");
+    let frame =
+        ModelInstanceFrame::with_instances(vec![ModelInstanceDraw::new("one", id, Mat4::IDENTITY)]);
+    let stats = renderer.set_model_instances(Some(&frame));
+    assert_eq!(2, stats.draw_calls);
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
+        .expect("baseline two-draw model encodes");
+
+    // Replace with a 1-mesh model without re-uploading instance draws yet.
+    let single = ModelScene {
+        meshes: vec![triangle_mesh()],
+        materials: vec![ModelMaterial::default()],
+        textures: Vec::new(),
+        draws: vec![ModelDraw {
+            mesh: 0,
+            material: 0,
+            model: Mat4::IDENTITY,
+        }],
+    };
+    renderer
+        .upsert_model_asset(id, &single)
+        .expect("upsert smaller model");
+    // Render immediately with stale 2-draw dynamic_draws list: must skip safely.
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
+        .expect(
+            "render with stale draw indices must skip out-of-range meshes instead of panicking",
+        );
+
+    // Next instance upload refreshes draw list cleanly to 1 draw.
+    let refreshed = renderer.set_model_instances(Some(&frame));
+    assert_eq!(1, refreshed.draw_calls);
+    assert_eq!(1, refreshed.triangles);
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &view(320, 200), None)
+        .expect("refreshed single-draw model encodes");
+}
