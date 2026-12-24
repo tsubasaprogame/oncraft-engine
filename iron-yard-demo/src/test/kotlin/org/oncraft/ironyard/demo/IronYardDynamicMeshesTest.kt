@@ -193,4 +193,33 @@ class IronYardDynamicMeshesTest {
         assertEquals("#2adfdf", root.color)
         assertFalse(sim.handleAction("paint:not-a-color"))
     }
+
+    @Test
+    fun `tuned rims attach to their wheel groups not car root`() {
+        val sim = IronYardSimulation()
+        val c = sim.cars[sim.sel]
+        c.active = true
+        sim.fit(c, 8, 5) // wheel rims category 8
+        val presentation = IronYardPresentation(1280, 720)
+        val snap = presentation.snapshot(sim, 0.016, 1L, 1L)
+        val meshes = snap.ironYardScene!!.meshes
+
+        for (wk in listOf("wheelFL", "wheelFR", "wheelBL", "wheelBR")) {
+            val wheelPart = c.parts[wk]!!
+            val rimPart = c.parts["mod_rim$wk"] ?: error("missing mod_rim$wk")
+            assertTrue(rimPart.built.isNotEmpty())
+            val rimIds = rimPart.built.indices.map { j -> /* resolve via first mesh count below */ j }
+            // Each built mesh of this rim is exported with parent = this wheel's objectIndex.
+            val mine = meshes.filter { it.objectIndex == wheelPart.objectIndex }
+            assertEquals(rimPart.built.size, mine.size, "rim mesh count for $wk")
+            assertTrue(mine.all { it.positions.isNotEmpty() && it.indices.isNotEmpty() })
+            assertTrue(mine.all { kotlin.math.abs(it.position.y - 0.0) < 1e-9 && kotlin.math.abs(it.position.z - 0.0) < 1e-9 })
+            assertTrue(mine.all { it.position.x == rimPart.px })
+            assertTrue(rimIds.size == mine.size)
+        }
+        // Four different parent wheel groups for four rims.
+        val parentIndices = listOf("wheelFL", "wheelFR", "wheelBL", "wheelBR").map { c.parts[it]!!.objectIndex }
+        assertEquals(4, parentIndices.toSet().size)
+        assertTrue(meshes.filter { it.objectIndex in parentIndices }.all { it.objectIndex != c.sceneCar.rootObjectIndex })
+    }
 }
