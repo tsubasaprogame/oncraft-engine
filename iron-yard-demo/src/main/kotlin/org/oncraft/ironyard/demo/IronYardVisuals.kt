@@ -498,6 +498,13 @@ fun IronYardVisuals.buildMeshes(
         val rootIndex = c.sceneCar.rootObjectIndex
         for (p in c.parts.values) {
             if (p.built.isNotEmpty() && !p.off && !p.free) {
+                // Wheel rims are authored relative to the wheel center and must
+                // spin/steer/scale with their wheel group (`world[wheel]`).
+                val rimWheelKey = if (p.key.startsWith("mod_rimwheel")) {
+                    p.key.removePrefix("mod_rim")
+                } else null
+                val wheelPart = rimWheelKey?.let { c.parts[it] }
+                    ?.takeIf { it.objectIndex >= 0 && !it.free }
                 // Match `buildObjects` override priority: hitch pose wins over
                 // an individual hinge when a child rides on a parent hood/deck.
                 val hp = hitchPose(sim, c, p)
@@ -515,11 +522,18 @@ fun IronYardVisuals.buildMeshes(
                     val id = tracker.id("built:${c.i}:${p.key}:$j")
                     val dirty = dm.changed
                     dm.changed = false
+                    val parentIndex = if (wheelPart != null) wheelPart.objectIndex else rootIndex
+                    val localPos = if (wheelPart != null) {
+                        RenderVector3(p.px, p.py, p.pz)
+                    } else {
+                        pose.pos
+                    }
+                    val localRot = if (wheelPart != null) RenderVector3(0.0, 0.0, 0.0) else pose.rot
                     add(
                         id = id,
-                        objectIndex = rootIndex,
-                        pos = pose.pos,
-                        rot = pose.rot,
+                        objectIndex = parentIndex,
+                        pos = localPos,
+                        rot = localRot,
                         scale = RenderVector3(1.0, 1.0, 1.0),
                         color = materialColor(material, IronYardPalette.colorForPart(c, p.key)),
                         emissive = if (material.contains("Signal") || material.contains("Brake")) 0.35 else 0.0,
