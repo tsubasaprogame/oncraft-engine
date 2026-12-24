@@ -155,6 +155,80 @@ class IronYardDemoServerTest {
     }
 
     @Test
+    fun `wire tune paint velocity and angle actions reach authoritative simulation`() {
+        val simulation = IronYardDemoSimulation(publishEveryTicks = 1L)
+        val sim = simulation.simulation
+        IronYardDemoServer(port = 0, simulation = simulation).use { server ->
+            server.start()
+            Socket("127.0.0.1", server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                val output = socket.getOutputStream()
+                readSnapshot(reader, minTick = 0L)
+
+                fun sendAction(id: String, raw: String, value: Double? = null): CommandAck {
+                    val cmd = RenderCommand(
+                        commandId = id,
+                        kind = RenderCommandKind.SET_IRON_YARD_INPUT,
+                        ironYardAction = raw,
+                        ironYardValue = value,
+                    )
+                    output.write("${RenderJson.encode(cmd)}\n".toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    return readAck(reader, id)
+                }
+
+                fun advanceAndRead(ticks: Int): RenderSnapshot {
+                    repeat(ticks) { simulation.stepTick()?.let(server::publish) }
+                    return readSnapshot(reader, minTick = simulation.tick)
+                }
+
+                // 1. Category switch + tune via wire action.
+                assertTrue(sendAction("w-cat", "category:1").accepted)
+                advanceAndRead(2)
+                assertEquals(1, sim.catID)
+
+                assertTrue(sendAction("w-tune", "tune:1:4").accepted)
+                val tuned = advanceAndRead(1)
+                assertEquals(4, sim.cars[sim.sel].cfg[1])
+                assertTrue(
+                    tuned.ironYardScene!!.meshes.any { it.id in 1000..999999 && it.positions.isNotEmpty() },
+                    "new tune sends built geometry on the very next snapshot over wire",
+                )
+                val cached = advanceAndRead(1)
+                assertTrue(
+                    cached.ironYardScene!!.meshes.filter { it.id in 1000..999999 }.all { it.positions.isEmpty() },
+                    "unchanged built geometry is omitted on following snapshots (server coalesces to newest)",
+                )
+
+                // 2. Custom paint over wire changes car root override color.
+                assertTrue(sendAction("w-cat0", "category:0").accepted)
+                advanceAndRead(1)
+                assertTrue(sendAction("w-paint", "paint:#2adfdf").accepted)
+                val painted = advanceAndRead(2)
+                val carRoot = sim.cars[sim.sel].sceneCar.rootObjectIndex
+                val rootObj = painted.ironYardScene!!.objects.single { it.index == carRoot }
+                assertEquals("#2adfdf", rootObj.color)
+                assertEquals("#2adfdf", sim.cars[sim.sel].paintColor("hood"))
+
+                // 3. Crash-test launch, velocity setting and angle test over wire.
+                assertTrue(sendAction("w-test", "test").accepted)
+                advanceAndRead(3)
+                assertEquals(IronYardSimulation.Mode.TEST, sim.mode)
+
+                assertTrue(sendAction("w-vel", "velocity:65").accepted)
+                val velSnap = advanceAndRead(2)
+                assertEquals(65, sim.velocityKmh)
+                assertEquals(65, velSnap.ironYardHud!!.velocityKmh)
+
+                assertTrue(sendAction("w-ang", "angleTest:3").accepted)
+                advanceAndRead(2)
+                assertEquals(3, sim.angleTestIndex)
+            }
+        }
+    }
+
+    @Test
     fun `unsupported commands are acknowledged as rejected`() {
         IronYardDemoSimulation().use { simulation ->
             IronYardDemoServer(port = 0, simulation = simulation).use { server ->
