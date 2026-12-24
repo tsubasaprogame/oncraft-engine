@@ -37,18 +37,33 @@ class IronYardPresentationTest {
         assertEquals((PI / 3.0).toFloat(), cam.fov)
 
         val c = sim.cars[sim.sel]
+        val eye = assertNotNull(cam.eyePosition)
+        // Horizontal orbit radius d from the band-framed formula and view ray aimed at target.
+        val w = 1280.0
+        val h = 720.0
+        val aspect = w / h
+        val tanX = kotlin.math.tan(cam.fov!!.toDouble() / 2.0) * aspect
+        val targetFrac = 0.24
+        val worldSpan = 0.88 * kotlin.math.hypot(2.17 * c.l, 2.2 * c.w)
+        val depth = worldSpan / (2.0 * targetFrac * tanX)
+        val d = depth / kotlin.math.hypot(1.0, 0.40)
         val a = sim.angle
-        val ar = 1280.0 / 720.0
-        val d = (c.l + 60) * 2.17 * max(1.0, 1.52 / ar)
-        val offset = d * ar * .13
+        val centerFrac = (352.0 + (w - 316.0)) / (2.0 * w)
+        val lat = -(2.0 * centerFrac - 1.0) * depth * tanX
+        val tgt = RenderVector3(lat * cos(a), 38.0, -lat * sin(a))
         assertVec(
             RenderVector3(
-                d * sin(a) + offset * cos(a),
-                d * .43 + 22.0,
-                d * cos(a) - offset * sin(a),
+                d * sin(a) + lat * cos(a),
+                d * 0.40 + 38.0,
+                d * cos(a) - lat * sin(a),
             ),
             cam.eyePosition,
         )
+        val dx = tgt.x - eye.x
+        val dy = tgt.y - eye.y
+        val dz = tgt.z - eye.z
+        assertEquals(kotlin.math.atan2(dx, dz).toFloat(), cam.yaw!!, 1e-5f)
+        assertEquals(kotlin.math.atan2(dy, kotlin.math.hypot(dx, dz)).toFloat(), cam.pitch!!, 1e-5f)
 
         // The crash-test countdown resolves into the inspect lab after 3.6 s.
         sim.launch(false)
@@ -105,6 +120,73 @@ class IronYardPresentationTest {
             RenderVector3(tx + id * sin(ia), 33 + id * .41, tz + id * cos(ia)),
             inspect.eyePosition,
         )
+    }
+
+    @Test
+    fun `shop camera keeps all cars inside native HUD side panels across 360 orbit`() {
+        // Native shop panels in logical HUD units: left [16, 352], right [W-316, W-16].
+        for ((w, h) in listOf(1024 to 576, 1280 to 720, 1920 to 1080)) {
+            val sim = IronYardSimulation()
+            val presentation = IronYardPresentation(w, h)
+            sim.garage()
+            sim.recoil = false
+            sim.pulse = null
+            var seq = 0L
+            for (sel in 0 until 9) {
+                sim.sel = sel
+                val c = sim.cars[sel]
+                val halfW = 1.16 * c.w
+                val halfL = 1.16 * c.l
+                val maxY = 0.96 * c.l
+                for (step in 0 until 36) {
+                    val a = 2.0 * PI * step / 36.0
+                    sim.angle = a
+                    sim.goal = a
+                    val cam = assertNotNull(presentation.snapshot(sim, 0.0, seq, seq).camera)
+                    seq += 1
+                    val eye = assertNotNull(cam.eyePosition)
+                    val yaw = cam.yaw!!.toDouble()
+                    val pitch = cam.pitch!!.toDouble()
+                    val fov = cam.fov!!.toDouble()
+                    val fwdX = sin(yaw) * kotlin.math.cos(pitch)
+                    val fwdY = sin(pitch)
+                    val fwdZ = cos(yaw) * kotlin.math.cos(pitch)
+                    // Matches Python/native right-handed basis used in visual check.
+                    var rx = fwdY * 0.0 - fwdZ * 1.0
+                    var ry = fwdZ * 0.0 - fwdX * 0.0
+                    var rz = fwdX * 1.0 - fwdY * 0.0
+                    val rLen = kotlin.math.hypot(rx, kotlin.math.hypot(ry, rz))
+                    rx /= rLen; ry /= rLen; rz /= rLen
+                    val ux = ry * fwdZ - rz * fwdY
+                    val uy = rz * fwdX - rx * fwdZ
+                    val uz = rx * fwdY - ry * fwdX
+                    val tanHalfFov = kotlin.math.tan(fov / 2.0)
+                    val aspect = w.toDouble() / h.toDouble()
+                    for (x in listOf(-halfW, halfW)) {
+                        for (y in listOf(0.0, maxY)) {
+                            for (z in listOf(-halfL, halfL)) {
+                                val px = c.X + x * cos(c.A) + z * sin(c.A) - eye.x
+                                val py = y + (c.hop - c.sink) - eye.y
+                                val pz = c.Z - x * sin(c.A) + z * cos(c.A) - eye.z
+                                val depthAlong = px * fwdX + py * fwdY + pz * fwdZ
+                                assertTrue(depthAlong > 0.0, "point behind camera sel=$sel a=$a")
+                                val ndcX = (px * rx + py * ry + pz * rz) / (depthAlong * tanHalfFov * aspect)
+                                val ndcY = (px * ux + py * uy + pz * uz) / (depthAlong * tanHalfFov)
+                                val screenX = (ndcX + 1.0) * 0.5 * w
+                                assertTrue(
+                                    screenX >= 352.0 + 8.0 && screenX <= (w - 316.0) - 8.0,
+                                    "car $sel outside free HUD band [352, ${w - 316}] at ${w}x$h: screenX=$screenX a=$a",
+                                )
+                                assertTrue(
+                                    ndcY in -0.85..0.85,
+                                    "car $sel vertical NDC out of frame: $ndcY at ${w}x$h",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test
