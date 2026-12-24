@@ -121,4 +121,26 @@ class IronYardDynamicMeshesTest {
         val s5 = host.lastRenderSnapshot()!!.ironYardScene!!.meshes.filter { it.id in 1000..999999 }
         assertTrue(s5.all { it.positions.isEmpty() })
     }
+
+    @Test
+    fun `hit and eject emit bounded sound events that drain once into hud`() {
+        val sim = IronYardSimulation()
+        sim.dry = false
+        val c = sim.cars[sim.sel]
+        c.active = true
+        sim.hit(c, 0.0, 1.0, 10.0, 120.0, 500.0, 0.0, 300.0)
+        val part = c.parts.entries.first { it.value.objectIndex >= 0 }.value
+        sim.eject(c, part.key, 1.0, 1.0)
+        assertTrue(sim.soundEvents.any { it.kind == "hit" })
+        assertTrue(sim.soundEvents.any { it.kind == "break" })
+
+        val presentation = IronYardPresentation(1280, 720)
+        val snap1 = presentation.snapshot(sim, 0.016, 1L, 1L)
+        val sounds = snap1.ironYardHud!!.sound
+        assertTrue(sounds.any { it.kind == "hit" })
+        assertTrue(sounds.any { it.kind == "break" })
+        // Buffer consumed: next snapshot has no sound field entries.
+        val snap2 = presentation.snapshot(sim, 0.016, 2L, 2L)
+        assertTrue(snap2.ironYardHud!!.sound.isEmpty())
+    }
 }

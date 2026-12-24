@@ -23,6 +23,7 @@ pub mod frame;
 pub mod hover;
 pub mod input;
 pub mod interpolation;
+pub mod iron_yard_audio;
 pub mod motion;
 pub mod particles;
 pub mod presentation;

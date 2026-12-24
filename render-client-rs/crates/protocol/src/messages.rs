@@ -990,6 +990,39 @@ pub struct RenderIronYardTire {
 /// Additive schema-v1 JSON field of [`RenderSnapshot`]: absent decodes as
 /// `None` and `None` serializes without the key. Binary schema v2 does not
 /// carry this channel yet; JSON Lines keeps it.
+/// One discrete IRON YARD sound event (impact, part break, explosion).
+/// Positions are in scene units; empty `sound` is omitted on the wire.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderIronYardSound {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    #[serde(default)]
+    pub z: f64,
+    #[serde(default = "default_iron_yard_sound_strength")]
+    pub strength: f64,
+}
+
+impl Default for RenderIronYardSound {
+    fn default() -> Self {
+        Self {
+            kind: String::new(),
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            strength: default_iron_yard_sound_strength(),
+        }
+    }
+}
+
+fn default_iron_yard_sound_strength() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderIronYardHud {
@@ -1096,6 +1129,9 @@ pub struct RenderIronYardHud {
     pub angle_test: i32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub car_names: Vec<String>,
+    /// Additive sound events since the previous snapshot; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sound: Vec<RenderIronYardSound>,
 }
 
 impl Default for RenderIronYardHud {
@@ -1151,6 +1187,7 @@ impl Default for RenderIronYardHud {
             velocity_kmh: default_iron_yard_velocity(),
             angle_test: 0,
             car_names: Vec::new(),
+            sound: Vec::new(),
         }
     }
 }

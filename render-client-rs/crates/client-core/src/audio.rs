@@ -196,6 +196,7 @@ pub struct AudioScene {
     exploded_targets: BTreeSet<String>,
     engines: BTreeMap<String, AudioPosition>,
     music: Option<MusicTrack>,
+    iron_yard: crate::iron_yard_audio::IronYardAudio,
 }
 
 impl Default for AudioScene {
@@ -219,6 +220,7 @@ impl AudioScene {
             exploded_targets: BTreeSet::new(),
             engines: BTreeMap::new(),
             music: None,
+            iron_yard: crate::iron_yard_audio::IronYardAudio::new(),
         }
     }
 
@@ -226,6 +228,26 @@ impl AudioScene {
     /// звуки, но позиции двигателей обновляются: они зависят от кадра, а не
     /// от нового состояния.
     pub fn update(&mut self, snapshot: &RenderSnapshot, now_nanos: i64) -> Vec<AudioCommand> {
+        if snapshot.iron_yard_hud.is_some() {
+            let mut commands = Vec::new();
+            let muted = snapshot.iron_yard_hud.as_ref().is_some_and(|h| h.muted);
+            if muted {
+                if self.music.take().is_some() {
+                    commands.push(AudioCommand::StopMusic);
+                }
+            } else {
+                self.update_music(snapshot, &mut commands);
+            }
+            commands.extend(self.iron_yard.update(snapshot));
+            self.last = Some((snapshot.system_id.clone(), snapshot.sequence));
+            return commands;
+        }
+        let mut commands = self.iron_yard.clear();
+        commands.extend(self.update_inner(snapshot, now_nanos));
+        commands
+    }
+
+    fn update_inner(&mut self, snapshot: &RenderSnapshot, now_nanos: i64) -> Vec<AudioCommand> {
         let mut commands = Vec::new();
         if self.last.as_ref().is_some_and(|(system, sequence)| {
             system == &snapshot.system_id && snapshot.sequence <= *sequence
@@ -313,11 +335,12 @@ impl AudioScene {
 
     /// Остановить все циклы, музыку и забыть состояние (разрыв/выход).
     pub fn clear(&mut self) -> Vec<AudioCommand> {
-        let mut commands: Vec<AudioCommand> = self
-            .engines
-            .keys()
-            .map(|key| AudioCommand::StopLoop { key: key.clone() })
-            .collect();
+        let mut commands: Vec<AudioCommand> = self.iron_yard.clear();
+        commands.extend(
+            self.engines
+                .keys()
+                .map(|key| AudioCommand::StopLoop { key: key.clone() }),
+        );
         if self.music.take().is_some() {
             commands.push(AudioCommand::StopMusic);
         }
