@@ -134,6 +134,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
     /** Drains up to [MAX_SOUND_EVENTS] oldest events deterministically. */
     fun drainSoundEvents(): List<org.oncraft.render.api.RenderIronYardSound> {
         if (soundEvents.isEmpty()) return emptyList()
+        // Bound stale backlog under extreme simultaneous pile-ups (keep newest).
+        if (soundEvents.size > MAX_SOUND_BACKLOG) {
+            soundEvents.subList(0, soundEvents.size - MAX_SOUND_BACKLOG).clear()
+        }
         val count = minOf(soundEvents.size, MAX_SOUND_EVENTS)
         val out = soundEvents.subList(0, count).toList()
         // Remove only what was emitted; overflow beyond MAX_SOUND_EVENTS stays for
@@ -1805,6 +1809,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         /** Number of quad slots in the `BrakeTrails` marks buffer. */
         private const val MARK_SLOTS = 240
         private const val MAX_SOUND_EVENTS = 32
+        private const val MAX_SOUND_BACKLOG = 256
         private val DEFORM_KINDS = setOf(1, 2, 5, 6, 7, 9, 10, 11)
         private val TIRE_KEYS = listOf("FL", "FR", "BL", "BR")
         private val HINGE_KEYS = listOf(
