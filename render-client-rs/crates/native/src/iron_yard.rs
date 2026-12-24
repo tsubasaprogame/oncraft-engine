@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
-use oncraft_protocol::{RenderIronYardObject, RenderIronYardScene};
+use oncraft_protocol::{RenderIronYardObject, RenderIronYardScene, RenderVector3};
 use oncraft_wgpu_renderer::{
     decode_iron_yard_scene, srgb_to_linear_channel, IronYardObject, ModelAlphaMode, ModelDraw,
     ModelInstanceDraw, ModelInstanceFrame, ModelMaterial, ModelMesh, ModelScene, Vertex,
@@ -532,10 +532,75 @@ fn mark_quad_model_scene() -> ModelScene {
     }
 }
 
+/// Dynamic mesh model id registered via `upsert_model_asset`.
+fn dyn_model_id(id: i32) -> String {
+    format!("iron-yard-dyn-{id}")
+}
+
+/// Frame output of the IRON YARD builder: instances to draw and geometry model
+/// assets that must be upserted on the renderer before `set_model_instances`.
+pub struct IronYardFrame {
+    pub model_instances: ModelInstanceFrame,
+    pub model_uploads: Vec<(String, ModelScene)>,
+}
+
+fn local_from_vectors(
+    pos: &RenderVector3,
+    rot: &RenderVector3,
+    scale: &RenderVector3,
+) -> Option<Mat4> {
+    let pos = [pos.x, pos.y, pos.z];
+    let rot = [rot.x, rot.y, rot.z];
+    let scale = [scale.x, scale.y, scale.z];
+    if !pos.iter().all(|v| v.is_finite())
+        || !rot.iter().all(|v| v.is_finite())
+        || !scale.iter().all(|v| v.is_finite())
+    {
+        return None;
+    }
+    Some(Mat4::from_scale_rotation_translation(
+        Vec3::new(scale[0] as f32, scale[1] as f32, scale[2] as f32),
+        Quat::from_euler(EulerRot::YXZ, rot[1] as f32, rot[0] as f32, rot[2] as f32),
+        Vec3::new(pos[0] as f32, pos[1] as f32, pos[2] as f32),
+    ))
+}
+
+/// Area-weighted smooth normals from flat positions and triangle indices.
+/// Degenerate triangles are ignored; unreferenced vertices default to +Y.
+pub fn compute_smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
+    let mut normals = vec![Vec3::ZERO; positions.len()];
+    for tri in indices.as_chunks::<3>().0 {
+        let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if a >= positions.len() || b >= positions.len() || c >= positions.len() {
+            continue;
+        }
+        let pa = Vec3::from(positions[a]);
+        let pb = Vec3::from(positions[b]);
+        let pc = Vec3::from(positions[c]);
+        let n = (pb - pa).cross(pc - pa);
+        normals[a] += n;
+        normals[b] += n;
+        normals[c] += n;
+    }
+    normals
+        .into_iter()
+        .map(|n| {
+            let unit = n.normalize_or_zero();
+            if unit == Vec3::ZERO {
+                [0.0, 1.0, 0.0]
+            } else {
+                unit.to_array()
+            }
+        })
+        .collect()
+}
+
 /// Per-window IRON YARD render state: scene graph + persistent marks buffer.
 pub struct IronYardRuntime {
     pub graph: IronYardSceneGraph,
     marks: Vec<f64>,
+    /// Dynamic mesh ids whose geometry was already uploaded to the GPU.
+    uploaded_dyn: HashSet<i32>,
 }
 
 impl IronYardRuntime {
@@ -548,6 +613,7 @@ impl IronYardRuntime {
         Ok(Self {
             graph: IronYardSceneGraph::new(asset),
             marks: vec![0.0; MARK_SLOTS * MARK_STRIDE],
+            uploaded_dyn: HashSet::new(),
         })
     }
 
@@ -577,7 +643,7 @@ impl IronYardRuntime {
         &mut self,
         scene: Option<&RenderIronYardScene>,
         frame: &CameraFrame,
-    ) -> ModelInstanceFrame {
+    ) -> IronYardFrame {
         let n = self.graph.asset.objects.len();
         if let Some(scene) = scene {
             if scene.marks_changed || scene.marks.len() == MARK_SLOTS * MARK_STRIDE {
@@ -646,10 +712,24 @@ impl IronYardRuntime {
             };
         }
 
+        // Objects that are drawn through `ironYardScene.meshes` this frame (and
+        // are real mesh objects, not parent groups) skip their base geometry.
+        let mut suppressed_base = HashSet::new();
+        if let Some(scene) = scene {
+            for m in &scene.meshes {
+                if m.visible && m.object_index >= 0 && (m.object_index as usize) < n {
+                    let idx = m.object_index as usize;
+                    if self.graph.asset.objects[idx].kind == 1 {
+                        suppressed_base.insert(idx);
+                    }
+                }
+            }
+        }
+
         let origin = frame.render_origin;
         let mut instances = Vec::with_capacity(2048);
         for &i in &self.graph.mesh_indices {
-            if !visible[i] {
+            if !visible[i] || suppressed_base.contains(&i) {
                 continue;
             }
             if car_of[i].is_some_and(|cr| !active_cars.contains(&cr)) {
@@ -743,7 +823,113 @@ impl IronYardRuntime {
             });
         }
 
-        ModelInstanceFrame::with_instances(instances)
+        // Dynamic meshes: tuning geometry, dented stock panels and deformed trash.
+        let mut model_uploads: Vec<(String, ModelScene)> = Vec::new();
+        if let Some(scene) = scene {
+            for m in &scene.meshes {
+                if !m.visible {
+                    continue;
+                }
+                if m.object_index >= n as i32 || m.object_index < -1 || m.id <= 0 {
+                    continue;
+                }
+                let Some(local) = local_from_vectors(&m.position, &m.rotation, &m.scale) else {
+                    continue;
+                };
+                let mut world_model = if m.object_index >= 0 {
+                    world[m.object_index as usize] * local
+                } else {
+                    local
+                };
+                world_model.w_axis.x = ((world_model.w_axis.x as f64) - origin.x) as f32;
+                world_model.w_axis.y = ((world_model.w_axis.y as f64) - origin.y) as f32;
+                world_model.w_axis.z = ((world_model.w_axis.z as f64) - origin.z) as f32;
+
+                if !m.positions.is_empty() {
+                    if !m.positions.len().is_multiple_of(3)
+                        || !m.positions.iter().all(|v| v.is_finite())
+                    {
+                        continue;
+                    }
+                    let positions: Vec<[f32; 3]> = m
+                        .positions
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
+                        .collect();
+                    let indices: Vec<u32> = if m.indices.is_empty() {
+                        if !positions.len().is_multiple_of(3) {
+                            continue;
+                        }
+                        (0..positions.len() as u32).collect()
+                    } else {
+                        if !m.indices.len().is_multiple_of(3) {
+                            continue;
+                        }
+                        let idx: Vec<u32> = m.indices.iter().map(|&i| i.max(0) as u32).collect();
+                        if m.indices
+                            .iter()
+                            .any(|&i| i < 0 || i as usize >= positions.len())
+                        {
+                            continue;
+                        }
+                        idx
+                    };
+                    let normals: Vec<[f32; 3]> = if m.normals.len() == m.positions.len()
+                        && m.normals.iter().all(|v| v.is_finite())
+                    {
+                        m.normals
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
+                            .collect()
+                    } else {
+                        compute_smooth_normals(&positions, &indices)
+                    };
+                    let vertices: Vec<Vertex> = positions
+                        .iter()
+                        .zip(normals.iter())
+                        .map(|(p, n)| Vertex {
+                            position: *p,
+                            normal: *n,
+                            uv: [0.0, 0.0],
+                        })
+                        .collect();
+                    let mesh = ModelMesh { vertices, indices };
+                    model_uploads
+                        .push((dyn_model_id(m.id), single_mesh_model_scene(&mesh, m.blend)));
+                    self.uploaded_dyn.insert(m.id);
+                }
+
+                if !self.uploaded_dyn.contains(&m.id) {
+                    // Geometry not cached yet (e.g. just connected mid-session):
+                    // skip drawing until a full-geometry snapshot arrives.
+                    continue;
+                }
+
+                let srgb = parse_hex_srgb(&m.color).unwrap_or([0.75, 0.77, 0.8]);
+                let tint_linear = srgb_to_linear_rgb(srgb);
+                let emissive_add = m.emissive.clamp(0.0, 1.0) as f32;
+                instances.push(ModelInstanceDraw {
+                    id: format!("iy-dyn-{}", m.id),
+                    model_id: dyn_model_id(m.id),
+                    model: frame.render_model(world_model),
+                    tint: [tint_linear[0], tint_linear[1], tint_linear[2], 1.0],
+                    emissive: [
+                        tint_linear[0] * emissive_add * 1.6,
+                        tint_linear[1] * emissive_add * 1.6,
+                        tint_linear[2] * emissive_add * 1.6,
+                    ],
+                });
+            }
+        }
+
+        IronYardFrame {
+            model_instances: ModelInstanceFrame::with_instances(instances),
+            model_uploads,
+        }
     }
 }
 
@@ -833,7 +1019,7 @@ mod tests {
         // Static base frame (no overrides): arena ground and ring barrier present.
         let frame = test_frame();
         let base_frame = runtime.build_instances(None, &frame);
-        assert!(!base_frame.is_empty());
+        assert!(!base_frame.model_instances.is_empty());
 
         // Brake marks round-trip and cache across frames when unchanged.
         let mut marks = vec![0.0; MARK_SLOTS * MARK_STRIDE];
@@ -853,7 +1039,10 @@ mod tests {
             marks_changed: true,
         };
         let with_marks = runtime.build_instances(Some(&scene), &frame);
-        assert_eq!(with_marks.instances.len(), base_frame.instances.len() + 1);
+        assert_eq!(
+            with_marks.model_instances.instances.len(),
+            base_frame.model_instances.instances.len() + 1
+        );
         let unchanged = RenderIronYardScene {
             objects: Vec::new(),
             meshes: Vec::new(),
@@ -861,7 +1050,10 @@ mod tests {
             marks_changed: false,
         };
         let cached = runtime.build_instances(Some(&unchanged), &frame);
-        assert_eq!(cached.instances.len(), with_marks.instances.len());
+        assert_eq!(
+            cached.model_instances.instances.len(),
+            with_marks.model_instances.instances.len()
+        );
 
         // Activating one car root draws that car on the static yard; hiding a
         // wheel group inside an active car hides its child meshes too.
@@ -916,10 +1108,11 @@ mod tests {
         };
         let before = runtime
             .build_instances(Some(&active_scene), &frame)
+            .model_instances
             .instances
             .len();
         assert!(
-            before > base_frame.instances.len(),
+            before > base_frame.model_instances.instances.len(),
             "active car adds meshes to static yard"
         );
         let mut hidden_scene = active_scene.clone();
@@ -948,6 +1141,7 @@ mod tests {
         });
         let after_hide = runtime
             .build_instances(Some(&hidden_scene), &frame)
+            .model_instances
             .instances
             .len();
         assert!(
@@ -958,5 +1152,117 @@ mod tests {
         assert!(target < child);
         assert!(runtime.graph.base_local[child].is_finite());
         assert!(runtime.model_assets().len() >= 323);
+    }
+
+    #[test]
+    fn dynamic_mesh_geometry_is_cached_and_only_resent_entries_draw() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../")
+            .join(DEFAULT_IRON_YARD_SCENE_PATH);
+        if !path.exists() {
+            return;
+        }
+        let mut runtime = IronYardRuntime::from_file(&path).expect("decode scene");
+        let frame = test_frame();
+        let baseline = runtime
+            .build_instances(None, &frame)
+            .model_instances
+            .instances
+            .len();
+
+        let mesh = oncraft_protocol::RenderIronYardMesh {
+            id: 777,
+            object_index: -1,
+            positions: vec![0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0],
+            normals: Vec::new(),
+            indices: vec![0, 1, 2],
+            visible: true,
+            color: "#ff0000".to_string(),
+            emissive: 0.0,
+            alpha: 1.0,
+            blend: false,
+            position: RenderVector3 {
+                x: 0.0,
+                y: 5.0,
+                z: 0.0,
+            },
+            rotation: RenderVector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+        };
+        let first = runtime.build_instances(
+            Some(&RenderIronYardScene {
+                objects: Vec::new(),
+                meshes: vec![mesh.clone()],
+                marks: Vec::new(),
+                marks_changed: false,
+            }),
+            &frame,
+        );
+        assert_eq!(first.model_uploads.len(), 1);
+        assert_eq!(first.model_uploads[0].0, "iron-yard-dyn-777");
+        assert_eq!(first.model_instances.instances.len(), baseline + 1);
+        // Normals computed from geometry because `normals` was empty.
+        let normals = compute_smooth_normals(
+            &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
+            &[0, 1, 2],
+        );
+        assert!((normals[0][2] - 1.0).abs() < 1e-5);
+
+        // Second snapshot with empty geometry reuses GPU model, no re-upload.
+        let mut cached_entry = mesh.clone();
+        cached_entry.positions = Vec::new();
+        cached_entry.indices = Vec::new();
+        let second = runtime.build_instances(
+            Some(&RenderIronYardScene {
+                objects: Vec::new(),
+                meshes: vec![cached_entry],
+                marks: Vec::new(),
+                marks_changed: false,
+            }),
+            &frame,
+        );
+        assert!(second.model_uploads.is_empty());
+        assert_eq!(second.model_instances.instances.len(), baseline + 1);
+
+        // Unknown uncached mesh without geometry is skipped safely.
+        let mut unknown = mesh.clone();
+        unknown.id = 778;
+        unknown.positions = Vec::new();
+        unknown.indices = Vec::new();
+        let third = runtime.build_instances(
+            Some(&RenderIronYardScene {
+                objects: Vec::new(),
+                meshes: vec![unknown],
+                marks: Vec::new(),
+                marks_changed: false,
+            }),
+            &frame,
+        );
+        assert_eq!(third.model_instances.instances.len(), baseline);
+
+        // Malformed positions are rejected without poisoning uploads.
+        let mut bad = mesh;
+        bad.id = 779;
+        bad.positions = vec![1.0, 2.0];
+        bad.indices = vec![0, 1, 5];
+        let bad_frame = runtime.build_instances(
+            Some(&RenderIronYardScene {
+                objects: Vec::new(),
+                meshes: vec![bad],
+                marks: Vec::new(),
+                marks_changed: false,
+            }),
+            &frame,
+        );
+        assert!(bad_frame.model_uploads.is_empty());
+        assert_eq!(bad_frame.model_instances.instances.len(), baseline);
     }
 }

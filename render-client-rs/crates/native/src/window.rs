@@ -4126,13 +4126,16 @@ impl WindowApp {
             merge_model_instance_frames(snapshot_static_instances, attachment_instances),
             &self.options.models,
         );
+        let mut iron_yard_uploads = Vec::new();
         if let Some(iy) = self.iron_yard_world.as_mut() {
             if let Some(cam_frame) = chase {
                 let scene = state
                     .as_ref()
                     .and_then(|state| state.snapshot.iron_yard_scene.as_ref());
-                let iy_frame = iy.build_instances(scene, &cam_frame);
-                model_instances = merge_model_instance_frames(model_instances, Some(iy_frame));
+                let iy_built = iy.build_instances(scene, &cam_frame);
+                iron_yard_uploads = iy_built.model_uploads;
+                model_instances =
+                    merge_model_instance_frames(model_instances, Some(iy_built.model_instances));
             }
         }
         let particle_frame = state.as_ref().and_then(|state| {
@@ -4180,6 +4183,11 @@ impl WindowApp {
                 return;
             };
             renderer.set_extra_overlay(ui_frame);
+            for (id, model_scene) in &iron_yard_uploads {
+                if let Err(error) = renderer.upsert_model_asset(id, model_scene) {
+                    eprintln!("iron-yard dynamic mesh upload failed ({id}): {error}");
+                }
+            }
             let instance_stats = renderer.set_model_instances(model_instances.as_ref());
             if self.frames == 0
                 && (instance_stats.instances > 0

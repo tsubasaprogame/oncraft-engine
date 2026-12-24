@@ -481,14 +481,19 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     if (mesh != null && mesh.dented) {
                         mesh.v = mesh.base.copyOf()
                         mesh.dented = false
+                        mesh.changed = true
                     }
                     for (m in p.skins) {
                         if (m.dented) {
                             m.v = m.base.copyOf()
                             m.dented = false
+                            m.changed = true
                         }
                     }
-                    if (p.changed && mesh != null) mesh.v = mesh.base.copyOf()
+                    if (p.changed && mesh != null) {
+                        mesh.v = mesh.base.copyOf()
+                        mesh.changed = true
+                    }
                     p.hinge = null
                     p.bend = null
                     p.changed = false
@@ -615,7 +620,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     changed = true
                     j += 3
                 }
-                if (changed) m.dented = true
+                if (changed) {
+                    m.dented = true
+                    m.changed = true
+                }
             }
         }
     }
@@ -828,6 +836,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             }
             if (dirty) {
                 p.changed = true
+                mesh.changed = true
                 p.bend = if (src != null) CarPart.Bend(src, src.copyOf(), time, .066 + .022 * min(1.7, force)) else null
             }
         }

@@ -36,6 +36,7 @@ class IronYardPresentation(
     var height: Int = DEFAULT_HEIGHT,
 ) {
     private var camera: RenderCamera? = null
+    private val meshTracker = IronYardMeshTracker()
 
     fun snapshot(
         sim: IronYardSimulation,
@@ -80,8 +81,11 @@ class IronYardPresentation(
             bodies = emptyList(),
             camera = camera,
             ironYardHud = buildHud(sim),
-            ironYardScene = if (objects.isEmpty() && marks.isEmpty()) null
-            else RenderIronYardScene(objects = objects, marks = marks, marksChanged = marksChanged),
+            ironYardScene = run {
+                val meshes = IronYardVisuals.buildMeshes(sim, meshTracker, tick, sequence)
+                if (objects.isEmpty() && marks.isEmpty() && meshes.isEmpty()) null
+                else RenderIronYardScene(objects = objects, meshes = meshes, marks = marks, marksChanged = marksChanged)
+            },
         )
     }
 

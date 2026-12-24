@@ -5,7 +5,7 @@ rem opens the native window with --iron-yard and stops the host when the window 
 rem
 rem Controls: W/S/A/D or arrows drive, Space handbrake, Shift nitro, R reset,
 rem P pause, Enter UI action, 1-9 pick/zone, T test/back, M sound, K camera shake.
-rem Garage buttons and tuning categories also work with the mouse.
+rem Garage UI verbs via SET_IRON_YARD_INPUT actions (mouse regions pending).
 rem
 rem Examples:
 rem   play-iron-yard.bat

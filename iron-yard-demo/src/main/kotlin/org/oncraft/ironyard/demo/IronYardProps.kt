@@ -110,6 +110,8 @@ class IronYardProps(private val sim: IronYardSimulation) {
     class Fam(val sceneObject: SceneObject, val v: FloatArray, val base: FloatArray, val nv: FloatArray?, val nb: FloatArray?) {
         var dirty = false
         var changed = false
+        /** Geometry changed (or reset) since the last visual export. */
+        var uploadDirty = false
     }
 
     class Loose(
@@ -279,6 +281,7 @@ class IronYardProps(private val sim: IronYardSimulation) {
                 f.base.copyInto(f.v)
                 if (f.nv != null && f.nb != null) f.nb.copyInto(f.nv)
                 f.changed = false
+                f.uploadDirty = true
             }
             f.dirty = false
         }
@@ -732,6 +735,7 @@ class IronYardProps(private val sim: IronYardSimulation) {
         for (f in fams) if (f.dirty) {
             f.dirty = false
             f.changed = true
+            f.uploadDirty = true
         }
         for (e in blasts) {
             val u = sim.time - e.t0
