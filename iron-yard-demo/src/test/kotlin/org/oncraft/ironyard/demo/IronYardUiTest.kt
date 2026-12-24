@@ -55,24 +55,24 @@ class IronYardUiTest {
         assertFalse(sim.paintVisible)
         assertEquals(
             listOf(
-                "01\u30004.5 сек", "02\u30004.1 сек", "03\u30003.8 сек", "04\u30003.5 сек", "05\u30003.2 сек",
-                "06\u30003.0 сек", "07\u30002.8 сек", "08\u30002.7 сек", "09\u30002.5 сек", "10\u30002.4 сек",
+                "01  4.5 сек", "02  4.1 сек", "03  3.8 сек", "04  3.5 сек", "05  3.2 сек",
+                "06  3.0 сек", "07  2.8 сек", "08  2.7 сек", "09  2.5 сек", "10  2.4 сек",
             ),
             sim.shopOptions.map { it.label },
         )
         assertTrue(sim.shopOptions.all { it.swatch == null })
         sim.setCategory(15)
-        assertEquals("01\u3000Мягкая", sim.shopOptions[0].label)
-        assertEquals("10\u3000Жёсткая", sim.shopOptions[9].label)
+        assertEquals("01  Мягкая", sim.shopOptions[0].label)
+        assertEquals("10  Жёсткая", sim.shopOptions[9].label)
         sim.setCategory(16)
-        assertEquals("01\u3000Старт", sim.shopOptions[0].label)
-        assertEquals("10\u3000Макс.", sim.shopOptions[9].label)
+        assertEquals("01  Старт", sim.shopOptions[0].label)
+        assertEquals("10  Макс.", sim.shopOptions[9].label)
         sim.setCategory(18)
-        assertEquals("01\u3000Лайт", sim.shopOptions[0].label)
-        assertEquals("10\u3000Броня", sim.shopOptions[9].label)
+        assertEquals("01  Лайт", sim.shopOptions[0].label)
+        assertEquals("10  Броня", sim.shopOptions[9].label)
         sim.setCategory(1)
-        assertEquals("01\u3000Club", sim.shopOptions[0].label)
-        assertEquals("10\u3000Outlaw", sim.shopOptions[9].label)
+        assertEquals("01  Club", sim.shopOptions[0].label)
+        assertEquals("10  Outlaw", sim.shopOptions[9].label)
     }
 
     @Test

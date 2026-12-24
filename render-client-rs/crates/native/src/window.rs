@@ -1455,6 +1455,7 @@ struct WindowApp {
     iron_yard_last_sent: Option<Instant>,
     iron_yard_keys: IronYardKeyState,
     iron_yard_world: Option<IronYardRuntime>,
+    iron_yard_drag_x: Option<f32>,
     audio: NativeAudioEngine,
     audio_scene: AudioScene,
     /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
@@ -2409,6 +2410,7 @@ impl WindowApp {
             iron_yard_last_sent: None,
             iron_yard_keys: IronYardKeyState::default(),
             iron_yard_world,
+            iron_yard_drag_x: None,
             audio,
             audio_scene: AudioScene::new(),
             hud_atlas,
@@ -3534,6 +3536,20 @@ impl WindowApp {
         match name {
             "KeyM" => Some(IronYardAction::new("sound", None)),
             "KeyK" => Some(IronYardAction::new("kick", None)),
+            "KeyQ" if state == "menu" && mode == "shop" => {
+                let cat = hud.as_ref().map_or(0, |h| h.category);
+                Some(IronYardAction::new(
+                    format!("category:{}", (cat + 18) % 19),
+                    None,
+                ))
+            }
+            "KeyE" if state == "menu" && mode == "shop" => {
+                let cat = hud.as_ref().map_or(0, |h| h.category);
+                Some(IronYardAction::new(
+                    format!("category:{}", (cat + 1) % 19),
+                    None,
+                ))
+            }
             "KeyT" if state == "menu" => Some(IronYardAction::new("test", None)),
             "KeyB" | "Escape" if state == "menu" && mode != "shop" => {
                 Some(IronYardAction::new("back", None))
@@ -3580,6 +3596,43 @@ impl WindowApp {
             }
             Some(Err(error)) => eprintln!("iron yard input rejected: {error}"),
             None => {}
+        }
+    }
+
+    /// Hit-test the built-in IRON YARD overlay at the current cursor position.
+    fn iron_yard_overlay_action_at_cursor(&self) -> Option<OverlayAction> {
+        let state = self.live_state()?;
+        let model = PresentationModel::from_state(&state);
+        let atlas = self.hud_atlas.as_ref()?;
+        let frame = build_overlay(&model, self.hud_size(), atlas);
+        let (x, y) = self.hud_cursor();
+        hit_test(&frame, x, y).cloned()
+    }
+
+    fn handle_iron_yard_mouse_press(&mut self) {
+        match self.iron_yard_overlay_action_at_cursor() {
+            Some(action @ OverlayAction::UiAction { .. }) => {
+                if let Some(iy_action) = iron_yard_action_from_overlay(&action) {
+                    self.send_iron_yard_action(&iy_action);
+                }
+                self.iron_yard_drag_x = None;
+                self.request_redraw();
+            }
+            Some(_) => {
+                self.iron_yard_drag_x = None;
+            }
+            None => {
+                // Click on open 3D space in the shop starts drag-to-rotate.
+                let in_shop = self
+                    .live_state()
+                    .and_then(|state| state.snapshot.iron_yard_hud)
+                    .is_some_and(|hud| hud.state == "menu" && hud.mode == "shop");
+                self.iron_yard_drag_x = if in_shop {
+                    Some(self.hud_cursor().0)
+                } else {
+                    None
+                };
+            }
         }
     }
 
@@ -4711,6 +4764,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 if self.options.iron_yard {
                     // JS blur: release every key, then pause a running race.
                     self.iron_yard_keys = IronYardKeyState::default();
+                    self.iron_yard_drag_x = None;
                     self.send_iron_yard_input(true);
                     if self
                         .live_state()
@@ -4749,7 +4803,33 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.ctrl = modifiers.state().control_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.options.fps || self.options.rpg || self.options.iron_yard {
+                if self.options.iron_yard {
+                    self.cursor = (position.x as f32, position.y as f32);
+                    self.last_cursor_x = Some(self.cursor.0);
+                    self.last_cursor_y = Some(self.cursor.1);
+                    if let Some(last_lx) = self.iron_yard_drag_x {
+                        let lx = self.hud_cursor().0;
+                        let dx = lx - last_lx;
+                        if dx.abs() >= 1.5 {
+                            if let Some(hud) = self
+                                .live_state()
+                                .and_then(|state| state.snapshot.iron_yard_hud)
+                            {
+                                if hud.state == "menu" && hud.mode == "shop" {
+                                    let deg = hud.angle_degrees + f64::from(dx) * 0.5;
+                                    self.send_iron_yard_action(&IronYardAction::new(
+                                        "turn",
+                                        Some(deg),
+                                    ));
+                                }
+                            }
+                            self.iron_yard_drag_x = Some(lx);
+                        }
+                    }
+                    self.request_redraw();
+                    return;
+                }
+                if self.options.fps || self.options.rpg {
                     return;
                 }
                 let x = position.x as f32;
@@ -4785,7 +4865,35 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.last_cursor_y = Some(y);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if self.options.fps || self.options.rpg || self.options.iron_yard {
+                if self.options.iron_yard {
+                    let step: f64 = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => f64::from(y.signum()),
+                        MouseScrollDelta::PixelDelta(p) => (p.y / 40.0).signum(),
+                    };
+                    if step != 0.0 {
+                        if let Some(hud) = self
+                            .live_state()
+                            .and_then(|state| state.snapshot.iron_yard_hud)
+                        {
+                            if hud.state == "menu" && hud.mode == "shop" {
+                                let cur = hud
+                                    .options
+                                    .iter()
+                                    .position(|o| o.chosen)
+                                    .map_or(0, |i| i as i32);
+                                let next = (cur + step as i32).clamp(0, 9);
+                                if next != cur {
+                                    self.send_iron_yard_action(&IronYardAction::new(
+                                        format!("tune:{}:{}", hud.category, next),
+                                        None,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+                if self.options.fps || self.options.rpg {
                     return;
                 }
                 let lines = match delta {
@@ -4814,6 +4922,13 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     return;
                 }
                 if self.options.iron_yard {
+                    if button == MouseButton::Left {
+                        if state == ElementState::Pressed {
+                            self.handle_iron_yard_mouse_press();
+                        } else {
+                            self.iron_yard_drag_x = None;
+                        }
+                    }
                     return;
                 }
                 match button {
@@ -5102,6 +5217,8 @@ fn iron_yard_code(code: KeyCode) -> Option<&'static str> {
         KeyCode::KeyD => Some("KeyD"),
         KeyCode::KeyR => Some("KeyR"),
         KeyCode::KeyP => Some("KeyP"),
+        KeyCode::KeyQ => Some("KeyQ"),
+        KeyCode::KeyE => Some("KeyE"),
         KeyCode::KeyT => Some("KeyT"),
         KeyCode::KeyB => Some("KeyB"),
         KeyCode::KeyM => Some("KeyM"),
@@ -5129,6 +5246,21 @@ fn iron_yard_code(code: KeyCode) -> Option<&'static str> {
 }
 
 /// Zero-based index for `Digit1`..`Digit9`, used by `pick` and `angleTest`.
+/// Map a clickable overlay action to an IRON YARD UI command.
+/// Only `UiAction` with id `"iron_yard"` and a non-empty payload is routed;
+/// gameplay keyboard/drive input never travels through this path.
+fn iron_yard_action_from_overlay(action: &OverlayAction) -> Option<IronYardAction> {
+    if let OverlayAction::UiAction { id, payload } = action {
+        if id == "iron_yard" {
+            let raw = payload.as_deref()?.trim();
+            if !raw.is_empty() {
+                return Some(IronYardAction::new(raw.to_string(), None));
+            }
+        }
+    }
+    None
+}
+
 fn iron_yard_digit(name: &str) -> Option<u32> {
     let digit = name.strip_prefix("Digit")?;
     let n: u32 = digit.parse().ok()?;
@@ -5809,5 +5941,30 @@ mod tests {
         assert!((home.radius - camera.radius).abs() < 1e-6);
         assert!((home.yaw - camera.yaw).abs() < 1e-6);
         assert!((home.pitch - camera.pitch).abs() < 1e-6);
+    }
+
+    #[test]
+    fn iron_yard_overlay_ui_action_maps_only_iron_yard_namespace() {
+        let ok = iron_yard_action_from_overlay(&OverlayAction::UiAction {
+            id: "iron_yard".to_string(),
+            payload: Some("tune:1:4".to_string()),
+        })
+        .expect("iron yard action");
+        assert_eq!(ok.verb, "tune:1:4");
+        assert_eq!(ok.value, None);
+
+        assert!(iron_yard_action_from_overlay(&OverlayAction::UiAction {
+            id: "nudge".to_string(),
+            payload: Some("tune:1:4".to_string()),
+        })
+        .is_none());
+        assert!(iron_yard_action_from_overlay(&OverlayAction::UiAction {
+            id: "iron_yard".to_string(),
+            payload: Some("   ".to_string()),
+        })
+        .is_none());
+        assert!(iron_yard_action_from_overlay(&OverlayAction::CloseSelection).is_none());
+        assert_eq!(iron_yard_code(KeyCode::KeyQ), Some("KeyQ"));
+        assert_eq!(iron_yard_code(KeyCode::KeyE), Some("KeyE"));
     }
 }

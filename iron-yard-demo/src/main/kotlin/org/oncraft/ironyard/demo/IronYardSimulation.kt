@@ -241,7 +241,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     18 -> IronYardData.optionLabels18[i]
                     else -> IronYardData.series[i]
                 }
-                (i + 1).toString().padStart(2, '0') + "\u3000" + suffix
+                (i + 1).toString().padStart(2, '0') + "  " + suffix
             }
             ShopOption(
                 index = i,
