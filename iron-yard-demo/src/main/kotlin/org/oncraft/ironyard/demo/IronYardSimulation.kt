@@ -134,8 +134,11 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
     /** Drains up to [MAX_SOUND_EVENTS] oldest events deterministically. */
     fun drainSoundEvents(): List<org.oncraft.render.api.RenderIronYardSound> {
         if (soundEvents.isEmpty()) return emptyList()
-        val out = soundEvents.take(MAX_SOUND_EVENTS).toList()
-        soundEvents.clear()
+        val count = minOf(soundEvents.size, MAX_SOUND_EVENTS)
+        val out = soundEvents.subList(0, count).toList()
+        // Remove only what was emitted; overflow beyond MAX_SOUND_EVENTS stays for
+        // the next snapshot instead of being dropped by a full clear().
+        soundEvents.subList(0, count).clear()
         return out
     }
 
