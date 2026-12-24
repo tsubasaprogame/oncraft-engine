@@ -143,4 +143,43 @@ class IronYardDynamicMeshesTest {
         val snap2 = presentation.snapshot(sim, 0.016, 2L, 2L)
         assertTrue(snap2.ironYardHud!!.sound.isEmpty())
     }
+
+    @Test
+    fun `built boost follows hood hinge and built hinged lamp uses arm pose`() {
+        val sim = IronYardSimulation()
+        val c = sim.cars[sim.sel]
+        c.active = true
+        sim.fit(c, 6, 4)
+        val hood = c.parts["hood"]!!
+        val boost = c.parts["mod_boost"]!!
+        assertTrue(boost.built.isNotEmpty())
+
+        val presentation = IronYardPresentation(1280, 720)
+        hood.hinge = CarPart.Hinge(a = 0.0, side = 1.0)
+        val s0 = presentation.snapshot(sim, 0.016, 1L, 1L)
+        val b0 = s0.ironYardScene!!.meshes.filter { m -> m.objectIndex == c.sceneCar.rootObjectIndex }
+        assertTrue(b0.isNotEmpty())
+        assertEquals(boost.px, b0.first().position.x, 1e-9)
+        assertEquals(boost.py, b0.first().position.y, 1e-6)
+        assertEquals(boost.pz, b0.first().position.z, 1e-9)
+        assertEquals(0.0, b0.first().rotation.x, 1e-9)
+
+        hood.hinge!!.a = 25.0
+        val s1 = presentation.snapshot(sim, 0.016, 2L, 2L)
+        val ids0 = b0.map { it.id }.toSet()
+        val b1 = s1.ironYardScene!!.meshes.filter { it.id in ids0 }
+        assertTrue(b1.isNotEmpty())
+        assertTrue(b1.all { it.rotation.x < -0.3 }, "built boost inherits hood rx: ${b1.first().rotation.x}")
+        assertTrue(b1.all { kotlin.math.abs(it.position.y - boost.py) > 1.0 || kotlin.math.abs(it.position.z - boost.pz) > 1.0 })
+        assertTrue(b1.all { it.positions.isEmpty() }, "geometry cached: hinge changes only transform")
+
+        sim.fit(c, 1, 3)
+        val ram = c.parts["mod_ram"]!!
+        ram.hinge = CarPart.Hinge(a = 20.0, side = 1.0)
+        val s2 = presentation.snapshot(sim, 0.016, 3L, 3L)
+        val ref = IronYardVisuals.computePartLocalPose(sim, c, ram)
+        assertTrue(s2.ironYardScene!!.meshes.any {
+            it.position.x == ref.pos.x && it.position.y == ref.pos.y && it.rotation.y == ref.rot.y
+        })
+    }
 }

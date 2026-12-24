@@ -80,76 +80,35 @@ object IronYardVisuals {
                     blend = false,
                 )
             }
-            // Hinged parts: doors, hood/deck with hitch, bumpers/rams — all in car-local space.
+            // Hinged parts and hitch children: doors, hood/deck with boost/spoiler,
+            // bumpers/rams/lamps — all poses come from the shared helper so stock
+            // overrides and built dynamic meshes never diverge.
             for (p in c.parts.values) {
-                val t = p.hinge ?: continue
-                if (p.free || p.off) continue
-                val a = t.a / IronYardMath.DEG
-                val k = p.key.removePrefix("mod_")
-                val door = k.startsWith("door")
-                val front = k == "hood"
-                val side = if (k.endsWith("L")) 1.0 else -1.0
-                var x = p.px
-                var y = p.py
-                var z = p.pz
-                var rx = 0.0
-                var ry = 0.0
-                var rz = 0.0
-                when {
-                    door -> {
-                        x += side * 31.6 * sin(a)
-                        z += 31.6 * (1 - cos(a))
-                        ry = -side * a
-                    }
-                    front || k == "deck" -> {
-                        val len = if (front) c.l - z else c.l + z
-                        y += len * sin(a)
-                        z += (if (front) -1.0 else 1.0) * len * (cos(a) - 1)
-                        rx = (if (front) -1.0 else 1.0) * a
-                        val hitch = if (front) "boost" else "spoiler"
-                        for (key in listOf(hitch, "mod_$hitch")) {
-                            val m = c.parts[key] ?: continue
-                            if (m.off || m.free || (!front && m.py > c.dims[0] + 18)) continue
-                            m.changed = true
-                            val dz = m.pz - p.pz
-                            val dy = m.py - p.py
-                            val sa = sin(rx)
-                            val ca = cos(rx)
-                            out += RenderIronYardObject(
-                                index = m.objectIndex,
-                                position = RenderVector3(m.px, y + dy * ca - dz * sa, z + dz * ca + dy * sa),
-                                rotation = RenderVector3(rx, 0.0, 0.0),
-                                scale = RenderVector3(1.0, 1.0, 1.0),
-                                visible = true,
-                                color = IronYardPalette.colorForPart(c, m.key),
-                                emissive = IronYardPalette.emissiveForPart(c, m.key),
-                                alpha = 1.0,
-                                blend = false,
-                            )
-                        }
-                    }
-                    else -> {
-                        val one = p.mount != null && max(p.mount!![0], p.mount!![1]) >= 1.0
-                        val dir = if (k == "ram") 1.0 else -1.0
-                        val arm = c.w * .71
-                        val theta = if (one) min(a, .155) else a * .45
-                        val wave = if (one) sin(sim.time * 13) * min(1.0, hypot(c.vx, c.vz) / 400.0) else 0.0
-                        y -= arm * sin(theta) + wave
-                        z += dir * (if (one) arm * sin(theta) * .78 else -sin(a) * 14)
-                        x -= t.side * arm * (1 - cos(theta))
-                        rz = -t.side * (theta + wave / IronYardMath.DEG)
-                        ry = -dir * t.side * (if (one) theta * .82 else -a * .32)
-                    }
-                }
-                p.lastPose = doubleArrayOf(x, y, z)
+                if (p.hinge == null || p.free || p.off) continue
+                val pose = computePartLocalPose(sim, c, p)
                 out += RenderIronYardObject(
                     index = p.objectIndex,
-                    position = RenderVector3(x, y, z),
-                    rotation = RenderVector3(rx, ry, rz),
+                    position = pose.pos,
+                    rotation = pose.rot,
                     scale = RenderVector3(1.0, 1.0, 1.0),
                     visible = true,
                     color = IronYardPalette.colorForPart(c, p.key),
                     emissive = IronYardPalette.emissiveForPart(c, p.key),
+                    alpha = 1.0,
+                    blend = false,
+                )
+            }
+            for (key in listOf("boost", "mod_boost", "spoiler", "mod_spoiler")) {
+                val m = c.parts[key] ?: continue
+                val pose = hitchPose(sim, c, m) ?: continue
+                out += RenderIronYardObject(
+                    index = m.objectIndex,
+                    position = pose.pos,
+                    rotation = pose.rot,
+                    scale = RenderVector3(1.0, 1.0, 1.0),
+                    visible = true,
+                    color = IronYardPalette.colorForPart(c, m.key),
+                    emissive = IronYardPalette.emissiveForPart(c, m.key),
                     alpha = 1.0,
                     blend = false,
                 )
@@ -360,6 +319,97 @@ object IronYardVisuals {
     }
 }
 
+/** Car-root-local pose (scene units, radians YXZ like `RenderEntity`). */
+data class LocalPose(val pos: RenderVector3, val rot: RenderVector3) {
+    val x: Double get() = pos.x
+    val y: Double get() = pos.y
+    val z: Double get() = pos.z
+}
+
+/**
+ * Car-root-local pose of a hinged part (`p.hinge != null`). Also updates
+ * `p.lastPose` like the original render loop so `eject` spawns debris from the
+ * current swing position.
+ */
+fun IronYardVisuals.computePartLocalPose(
+    sim: IronYardSimulation,
+    c: IronYardCar,
+    p: CarPart,
+): LocalPose {
+    val t = p.hinge ?: return LocalPose(
+        RenderVector3(p.px, p.py, p.pz),
+        RenderVector3(p.rx / IronYardMath.DEG, p.ry / IronYardMath.DEG, p.rz / IronYardMath.DEG),
+    )
+    val a = t.a / IronYardMath.DEG
+    val k = p.key.removePrefix("mod_")
+    val door = k.startsWith("door")
+    val front = k == "hood"
+    val side = if (k.endsWith("L")) 1.0 else -1.0
+    var x = p.px
+    var y = p.py
+    var z = p.pz
+    var rx = 0.0
+    var ry = 0.0
+    var rz = 0.0
+    when {
+        door -> {
+            x += side * 31.6 * sin(a)
+            z += 31.6 * (1 - cos(a))
+            ry = -side * a
+        }
+        front || k == "deck" -> {
+            val len = if (front) c.l - z else c.l + z
+            y += len * sin(a)
+            z += (if (front) -1.0 else 1.0) * len * (cos(a) - 1)
+            rx = (if (front) -1.0 else 1.0) * a
+        }
+        else -> {
+            val one = p.mount != null && max(p.mount!![0], p.mount!![1]) >= 1.0
+            val dir = if (k == "ram") 1.0 else -1.0
+            val arm = c.w * .71
+            val theta = if (one) min(a, .155) else a * .45
+            val wave = if (one) sin(sim.time * 13) * min(1.0, hypot(c.vx, c.vz) / 400.0) else 0.0
+            y -= arm * sin(theta) + wave
+            z += dir * (if (one) arm * sin(theta) * .78 else -sin(a) * 14)
+            x -= t.side * arm * (1 - cos(theta))
+            rz = -t.side * (theta + wave / IronYardMath.DEG)
+            ry = -dir * t.side * (if (one) theta * .82 else -a * .32)
+        }
+    }
+    p.lastPose = doubleArrayOf(x, y, z)
+    return LocalPose(RenderVector3(x, y, z), RenderVector3(rx, ry, rz))
+}
+
+/**
+ * Car-root-local pose of a `boost`/`spoiler` (or `mod_` variant) riding on its
+ * parent hood/deck hinge. Returns null when the child should not be hitch-driven
+ * (parent has no hinge, missing, or spoiler sits too high on the trunk).
+ */
+fun IronYardVisuals.hitchPose(
+    sim: IronYardSimulation,
+    c: IronYardCar,
+    m: CarPart,
+): LocalPose? {
+    if (m.free || m.off) return null
+    val front = m.key == "boost" || m.key == "mod_boost"
+    val key = if (front) "boost" else if (m.key == "spoiler" || m.key == "mod_spoiler") "spoiler" else return null
+    if (!front && m.py > c.dims[0] + 18) return null
+    val parent = c.parts[if (front) "hood" else "deck"] ?: return null
+    if (parent.hinge == null || parent.free || parent.off) return null
+    val pp = computePartLocalPose(sim, c, parent)
+    val rx = pp.rot.x
+    val dz = m.pz - parent.pz
+    val dy = m.py - parent.py
+    val sa = sin(rx)
+    val ca = cos(rx)
+    m.changed = true
+    m.lastPose = doubleArrayOf(m.px, pp.y + dy * ca - dz * sa, pp.z + dz * ca + dy * sa)
+    return LocalPose(
+        RenderVector3(m.px, pp.y + dy * ca - dz * sa, pp.z + dz * ca + dy * sa),
+        RenderVector3(rx, 0.0, 0.0),
+    )
+}
+
 /**
  * Per-presentation allocator/caching state for dynamic mesh ids. Lives on the
  * presentation instance (never global), so tests with two presentations stay
@@ -445,10 +495,18 @@ fun IronYardVisuals.buildMeshes(
         val rootIndex = c.sceneCar.rootObjectIndex
         for (p in c.parts.values) {
             if (p.built.isNotEmpty() && !p.off && !p.free) {
-                val s = p.shift
-                val px = p.px + (s?.x ?: 0.0)
-                val py = p.py + (s?.y ?: 0.0)
-                val pz = p.pz + (s?.z ?: 0.0)
+                // Match `buildObjects` override priority: hitch pose wins over
+                // an individual hinge when a child rides on a parent hood/deck.
+                val hp = hitchPose(sim, c, p)
+                val pose = hp ?: if (p.hinge != null) {
+                    computePartLocalPose(sim, c, p)
+                } else {
+                    val sh = p.shift
+                    LocalPose(
+                        RenderVector3(p.px + (sh?.x ?: 0.0), p.py + (sh?.y ?: 0.0), p.pz + (sh?.z ?: 0.0)),
+                        RenderVector3(p.rx / deg, p.ry / deg, (p.rz + (sh?.twist ?: 0.0)) / deg),
+                    )
+                }
                 for ((j, entry) in p.built.withIndex()) {
                     val (material, dm) = entry
                     val id = tracker.id("built:${c.i}:${p.key}:$j")
@@ -457,8 +515,8 @@ fun IronYardVisuals.buildMeshes(
                     add(
                         id = id,
                         objectIndex = rootIndex,
-                        pos = RenderVector3(px, py, pz),
-                        rot = RenderVector3(p.rx / deg, p.ry / deg, p.rz / deg),
+                        pos = pose.pos,
+                        rot = pose.rot,
                         scale = RenderVector3(1.0, 1.0, 1.0),
                         color = materialColor(material, IronYardPalette.colorForPart(c, p.key)),
                         emissive = if (material.contains("Signal") || material.contains("Brake")) 0.35 else 0.0,
