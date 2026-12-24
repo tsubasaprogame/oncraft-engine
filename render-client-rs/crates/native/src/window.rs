@@ -3531,95 +3531,7 @@ impl WindowApp {
         let hud = self
             .live_state()
             .and_then(|state| state.snapshot.iron_yard_hud);
-        let state = hud.as_ref().map(|hud| hud.state.as_str()).unwrap_or("");
-        let mode = hud.as_ref().map(|hud| hud.mode.as_str()).unwrap_or("");
-        match name {
-            "KeyM" => Some(IronYardAction::new("sound", None)),
-            "KeyK" => Some(IronYardAction::new("kick", None)),
-            "KeyQ" if state == "menu" && mode == "shop" => {
-                let cat = hud.as_ref().map_or(0, |h| h.category);
-                Some(IronYardAction::new(
-                    format!("category:{}", (cat + 18) % 19),
-                    None,
-                ))
-            }
-            "KeyE" if state == "menu" && mode == "shop" => {
-                let cat = hud.as_ref().map_or(0, |h| h.category);
-                Some(IronYardAction::new(
-                    format!("category:{}", (cat + 1) % 19),
-                    None,
-                ))
-            }
-            "KeyW" | "ArrowUp" if state == "menu" && mode == "shop" => {
-                let hud = hud.as_ref()?;
-                let cur = hud
-                    .options
-                    .iter()
-                    .position(|o| o.chosen)
-                    .map_or(0, |i| i as i32);
-                let next = (cur + 9) % 10;
-                Some(IronYardAction::new(
-                    format!("tune:{}:{}", hud.category, next),
-                    None,
-                ))
-            }
-            "KeyS" | "ArrowDown" if state == "menu" && mode == "shop" => {
-                let hud = hud.as_ref()?;
-                let cur = hud
-                    .options
-                    .iter()
-                    .position(|o| o.chosen)
-                    .map_or(0, |i| i as i32);
-                let next = (cur + 1) % 10;
-                Some(IronYardAction::new(
-                    format!("tune:{}:{}", hud.category, next),
-                    None,
-                ))
-            }
-            "KeyA" | "ArrowLeft" if state == "menu" && mode == "shop" => {
-                let deg = hud.as_ref().map_or(0.0, |h| h.angle_degrees) - 25.0;
-                Some(IronYardAction::new("turn", Some(deg)))
-            }
-            "KeyD" | "ArrowRight" if state == "menu" && mode == "shop" => {
-                let deg = hud.as_ref().map_or(0.0, |h| h.angle_degrees) + 25.0;
-                Some(IronYardAction::new("turn", Some(deg)))
-            }
-            "KeyW" | "ArrowUp" if state == "menu" && mode == "test" => {
-                let speeds = [25, 45, 65, 90];
-                let cur_v = hud.as_ref().map_or(45, |h| h.velocity_kmh);
-                let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
-                Some(IronYardAction::new(
-                    format!("velocity:{}", speeds[(idx + 3) % 4]),
-                    None,
-                ))
-            }
-            "KeyS" | "ArrowDown" if state == "menu" && mode == "test" => {
-                let speeds = [25, 45, 65, 90];
-                let cur_v = hud.as_ref().map_or(45, |h| h.velocity_kmh);
-                let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
-                Some(IronYardAction::new(
-                    format!("velocity:{}", speeds[(idx + 1) % 4]),
-                    None,
-                ))
-            }
-            "KeyT" if state == "menu" => Some(IronYardAction::new("test", None)),
-            "KeyB" | "Escape" if state == "menu" && mode != "shop" => {
-                Some(IronYardAction::new("back", None))
-            }
-            "Enter" => match (state, mode) {
-                ("menu", "shop") => Some(IronYardAction::new("go", None)),
-                ("menu", _) if hud.as_ref().is_some_and(|hud| hud.strike_enabled) => {
-                    Some(IronYardAction::new("strike", None))
-                }
-                ("over", _) | ("paused", _) => Some(IronYardAction::new("again", None)),
-                _ => None,
-            },
-            name if state == "menu" && mode == "shop" => iron_yard_digit(name)
-                .map(|index| IronYardAction::new("pick", Some(f64::from(index)))),
-            name if state == "menu" && mode == "test" => iron_yard_digit(name)
-                .map(|index| IronYardAction::new("angleTest", Some(f64::from(index)))),
-            _ => None,
-        }
+        iron_yard_key_action_for(name, hud.as_ref())
     }
 
     fn send_iron_yard_input(&mut self, force: bool) {
@@ -5305,6 +5217,108 @@ fn iron_yard_code(code: KeyCode) -> Option<&'static str> {
 }
 
 /// Zero-based index for `Digit1`..`Digit9`, used by `pick` and `angleTest`.
+/// Contextual discrete menu action for a pressed IRON YARD key, derived purely
+/// from HUD state. Driving/pause/reset keys that simulation `keyDown` already
+/// handles (`KeyP`, `KeyR`) are intentionally not turned into actions here to
+/// avoid firing a command twice.
+fn iron_yard_key_action_for(
+    name: &str,
+    hud: Option<&oncraft_protocol::RenderIronYardHud>,
+) -> Option<IronYardAction> {
+    let state = hud.as_ref().map(|hud| hud.state.as_str()).unwrap_or("");
+    let mode = hud.as_ref().map(|hud| hud.mode.as_str()).unwrap_or("");
+    match name {
+        "KeyM" => Some(IronYardAction::new("sound", None)),
+        "KeyK" => Some(IronYardAction::new("kick", None)),
+        "KeyQ" if state == "menu" && mode == "shop" => {
+            let cat = hud.map_or(0, |h| h.category);
+            Some(IronYardAction::new(
+                format!("category:{}", (cat + 18) % 19),
+                None,
+            ))
+        }
+        "KeyE" if state == "menu" && mode == "shop" => {
+            let cat = hud.map_or(0, |h| h.category);
+            Some(IronYardAction::new(
+                format!("category:{}", (cat + 1) % 19),
+                None,
+            ))
+        }
+        "KeyW" | "ArrowUp" if state == "menu" && mode == "shop" => {
+            let hud = hud?;
+            let cur = hud
+                .options
+                .iter()
+                .position(|o| o.chosen)
+                .map_or(0, |i| i as i32);
+            let next = (cur + 9) % 10;
+            Some(IronYardAction::new(
+                format!("tune:{}:{}", hud.category, next),
+                None,
+            ))
+        }
+        "KeyS" | "ArrowDown" if state == "menu" && mode == "shop" => {
+            let hud = hud?;
+            let cur = hud
+                .options
+                .iter()
+                .position(|o| o.chosen)
+                .map_or(0, |i| i as i32);
+            let next = (cur + 1) % 10;
+            Some(IronYardAction::new(
+                format!("tune:{}:{}", hud.category, next),
+                None,
+            ))
+        }
+        "KeyA" | "ArrowLeft" if state == "menu" && mode == "shop" => {
+            let deg = hud.map_or(0.0, |h| h.angle_degrees) - 25.0;
+            Some(IronYardAction::new("turn", Some(deg)))
+        }
+        "KeyD" | "ArrowRight" if state == "menu" && mode == "shop" => {
+            let deg = hud.map_or(0.0, |h| h.angle_degrees) + 25.0;
+            Some(IronYardAction::new("turn", Some(deg)))
+        }
+        "KeyW" | "ArrowUp" if state == "menu" && mode == "test" => {
+            let speeds = [25, 45, 65, 90];
+            let cur_v = hud.map_or(45, |h| h.velocity_kmh);
+            let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
+            Some(IronYardAction::new(
+                format!("velocity:{}", speeds[(idx + 3) % 4]),
+                None,
+            ))
+        }
+        "KeyS" | "ArrowDown" if state == "menu" && mode == "test" => {
+            let speeds = [25, 45, 65, 90];
+            let cur_v = hud.map_or(45, |h| h.velocity_kmh);
+            let idx = speeds.iter().position(|&v| v == cur_v).unwrap_or(1);
+            Some(IronYardAction::new(
+                format!("velocity:{}", speeds[(idx + 1) % 4]),
+                None,
+            ))
+        }
+        "Escape" if state == "playing" => Some(IronYardAction::new("pause", None)),
+        "Escape" if state == "paused" => Some(IronYardAction::new("again", None)),
+        "KeyT" if state == "menu" => Some(IronYardAction::new("test", None)),
+        "KeyB" | "Escape" if state == "menu" && mode != "shop" => {
+            Some(IronYardAction::new("back", None))
+        }
+        "Enter" => match (state, mode) {
+            ("menu", "shop") => Some(IronYardAction::new("go", None)),
+            ("menu", _) if hud.is_some_and(|hud| hud.strike_enabled) => {
+                Some(IronYardAction::new("strike", None))
+            }
+            ("over", _) | ("paused", _) => Some(IronYardAction::new("again", None)),
+            _ => None,
+        },
+        name if state == "menu" && mode == "shop" => {
+            iron_yard_digit(name).map(|index| IronYardAction::new("pick", Some(f64::from(index))))
+        }
+        name if state == "menu" && mode == "test" => iron_yard_digit(name)
+            .map(|index| IronYardAction::new("angleTest", Some(f64::from(index)))),
+        _ => None,
+    }
+}
+
 /// Map a clickable overlay action to an IRON YARD UI command.
 /// Only `UiAction` with id `"iron_yard"` and a non-empty payload is routed;
 /// gameplay keyboard/drive input never travels through this path.
@@ -6025,5 +6039,90 @@ mod tests {
         assert!(iron_yard_action_from_overlay(&OverlayAction::CloseSelection).is_none());
         assert_eq!(iron_yard_code(KeyCode::KeyQ), Some("KeyQ"));
         assert_eq!(iron_yard_code(KeyCode::KeyE), Some("KeyE"));
+    }
+
+    #[test]
+    fn iron_yard_key_action_pure_mapping_covers_menu_play_and_escape() {
+        use oncraft_protocol::{RenderIronYardHud, RenderIronYardShopOption};
+
+        let shop_hud = RenderIronYardHud {
+            state: "menu".to_string(),
+            mode: "shop".to_string(),
+            category: 0,
+            angle_degrees: 10.0,
+            options: (0..10)
+                .map(|i| RenderIronYardShopOption {
+                    index: i,
+                    label: format!("opt{i}"),
+                    chosen: i == 0,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(
+            iron_yard_key_action_for("KeyW", Some(&shop_hud)).map(|a| a.verb),
+            Some("tune:0:9".to_string())
+        );
+        assert_eq!(
+            iron_yard_key_action_for("KeyS", Some(&shop_hud)).map(|a| a.verb),
+            Some("tune:0:1".to_string())
+        );
+        assert_eq!(
+            iron_yard_key_action_for("KeyQ", Some(&shop_hud)).map(|a| a.verb),
+            Some("category:18".to_string())
+        );
+        assert_eq!(
+            iron_yard_key_action_for("Enter", Some(&shop_hud)).map(|a| a.verb),
+            Some("go".to_string())
+        );
+        let turn_a = iron_yard_key_action_for("KeyA", Some(&shop_hud)).unwrap();
+        assert_eq!(turn_a.verb, "turn");
+        assert!((turn_a.value.unwrap() - (-15.0)).abs() < 1e-9);
+
+        // Escape pauses active race and resumes paused race (Enter too).
+        let playing = RenderIronYardHud {
+            state: "playing".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            iron_yard_key_action_for("Escape", Some(&playing)).map(|a| a.verb),
+            Some("pause".to_string())
+        );
+        assert_eq!(
+            iron_yard_key_action_for("Enter", Some(&playing)).map(|a| a.verb),
+            None,
+            "Enter must not fire an action mid-race"
+        );
+        let paused = RenderIronYardHud {
+            state: "paused".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            iron_yard_key_action_for("Escape", Some(&paused)).map(|a| a.verb),
+            Some("again".to_string())
+        );
+        assert_eq!(
+            iron_yard_key_action_for("KeyP", Some(&playing)).map(|a| a.verb),
+            None,
+            "KeyP is handled once via simulation keyDown, not action"
+        );
+
+        // Crash-test strike gating and digit angle mapping.
+        let mut test_hud = RenderIronYardHud {
+            state: "menu".to_string(),
+            mode: "test".to_string(),
+            strike_enabled: false,
+            ..Default::default()
+        };
+        assert_eq!(iron_yard_key_action_for("Enter", Some(&test_hud)), None);
+        test_hud.strike_enabled = true;
+        assert_eq!(
+            iron_yard_key_action_for("Enter", Some(&test_hud)).map(|a| a.verb),
+            Some("strike".to_string())
+        );
+        let digit = iron_yard_key_action_for("Digit3", Some(&test_hud)).unwrap();
+        assert_eq!(digit.verb, "angleTest");
+        assert_eq!(digit.value, Some(2.0));
     }
 }
