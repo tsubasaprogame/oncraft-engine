@@ -68,6 +68,17 @@ class RenderTcpServer(
     private val statsSink: (String) -> Unit = { System.out.println(it) },
     /** Invoked on the accept thread after a new client replaces the previous one. */
     private val onClientConnected: () -> Unit = {},
+    /**
+     * Optional merge for two snapshots collapsed while one is still queued in
+     * [ClientConnection.pendingSnapshot]: `(pendingOlder, nextNewer) -> merged`.
+     *
+     * Default is plain last-wins (`{ _, next -> next }`), byte-for-byte the old
+     * behavior. Hosts with incremental payload channels (e.g. IRON YARD dynamic
+     * mesh geometry whose dirty flags are consumed when building a snapshot) pass
+     * a merger that carries unsent payload from `pendingOlder` into `nextNewer` so
+     * snapshot coalescing never drops unsent updates.
+     */
+    private val mergePendingSnapshots: (RenderSnapshot, RenderSnapshot) -> RenderSnapshot = { _, next -> next },
 ) : AutoCloseable {
     /** Source-compatible shorthand used by tests and simple hosts. */
     constructor(
@@ -182,8 +193,18 @@ class RenderTcpServer(
     fun publish(snapshot: RenderSnapshot) {
         latestSnapshot.set(snapshot)
         activeClient.get()?.let { client ->
-            client.pendingSnapshot.set(snapshot)
-            client.signal()
+            offerSnapshot(client, snapshot)
+        }
+    }
+
+    private fun offerSnapshot(client: ClientConnection, snapshot: RenderSnapshot) {
+        while (true) {
+            val previous = client.pendingSnapshot.get()
+            val merged = if (previous != null) mergePendingSnapshots(previous, snapshot) else snapshot
+            if (client.pendingSnapshot.compareAndSet(previous, merged)) {
+                client.signal()
+                return
+            }
         }
     }
 

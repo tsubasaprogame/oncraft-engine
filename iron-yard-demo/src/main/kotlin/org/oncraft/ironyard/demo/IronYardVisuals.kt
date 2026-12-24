@@ -410,6 +410,9 @@ class IronYardMeshTracker {
     }
 }
 
+/** Rounds Float32 vertex data to 1e-5 so JSON carries ~7-char numbers, not 19-char Doubles. */
+private fun roundWireCoord(v: Float): Double = Math.round(v.toDouble() * 100_000.0) / 100_000.0
+
 /**
  * Builds `ironYardScene.meshes` entries for:
  * - active procedural tuning parts (`CarPart.built`, geometry cached by mesh id);
@@ -420,6 +423,15 @@ class IronYardMeshTracker {
  * When `positions` is empty, geometry for [RenderIronYardMesh.id] was sent before
  * and the client reuses its cached GPU model. For stock parts and prop families an
  * entry is only present while deformed, so dropping the entry restores the base mesh.
+ *
+ * Wire economy (JSON Lines, 8 MiB client line cap):
+ * - vertex `positions` are sent only when `sendGeo` (dirty or forced full sync) and
+ *   rounded to 1e-5; coalescing never drops them thanks to `mergeIronYardSnapshots`;
+ * - `normals` are never sent: the native client computes smooth normals from the
+ *   deformed positions (which also shades dents correctly instead of base normals);
+ * - `indices` are sent only for procedural `built` parts (`sendIndices = true`);
+ *   stock panels and trash families (`id` in `1_000_000 until 3_000_000`) reuse the
+ *   IYS1 base geometry indices already present on the client.
  */
 fun IronYardVisuals.buildMeshes(
     sim: IronYardSimulation,
@@ -428,7 +440,7 @@ fun IronYardVisuals.buildMeshes(
     sequence: Long,
     forceFullGeometry: Boolean = false,
 ): List<RenderIronYardMesh> {
-    val fullRefresh = forceFullGeometry || sequence <= 1L || (tick > 0L && tick % 120L == 0L)
+    val fullRefresh = forceFullGeometry || sequence <= 1L
     val out = ArrayList<RenderIronYardMesh>()
     val deg = IronYardMath.DEG
     val zero = RenderVector3(0.0, 0.0, 0.0)
@@ -446,20 +458,16 @@ fun IronYardVisuals.buildMeshes(
         blend: Boolean,
         v: FloatArray,
         indices: IntArray?,
-        normals: FloatArray?,
+        sendIndices: Boolean,
         dirty: Boolean,
     ) {
         val sendGeo = tracker.needsGeometry(id, dirty, fullRefresh)
         out += RenderIronYardMesh(
             id = id,
             objectIndex = objectIndex,
-            positions = if (sendGeo) List(v.size) { v[it].toDouble() } else emptyList(),
-            normals = if (sendGeo && normals != null && normals.size == v.size) {
-                List(normals.size) { normals[it].toDouble() }
-            } else {
-                emptyList()
-            },
-            indices = if (sendGeo && indices != null) indices.toList() else emptyList(),
+            positions = if (sendGeo) List(v.size) { roundWireCoord(v[it]) } else emptyList(),
+            normals = emptyList(),
+            indices = if (sendGeo && sendIndices && indices != null) indices.toList() else emptyList(),
             visible = true,
             color = color,
             emissive = emissive,
@@ -520,7 +528,7 @@ fun IronYardVisuals.buildMeshes(
                         blend = false,
                         v = dm.v,
                         indices = dm.indices,
-                        normals = dm.n,
+                        sendIndices = true,
                         dirty = dirty,
                     )
                 }
@@ -540,7 +548,7 @@ fun IronYardVisuals.buildMeshes(
                     blend = false,
                     v = bend.shown,
                     indices = stock.indices,
-                    normals = stock.n,
+                    sendIndices = false,
                     dirty = true,
                 )
             } else if (stock != null && stock.dented && !p.free && !p.off && p.objectIndex >= 0) {
@@ -558,7 +566,7 @@ fun IronYardVisuals.buildMeshes(
                     blend = false,
                     v = stock.v,
                     indices = stock.indices,
-                    normals = stock.n,
+                    sendIndices = false,
                     dirty = dirty,
                 )
             }
@@ -579,7 +587,7 @@ fun IronYardVisuals.buildMeshes(
                 blend = true,
                 v = n2oFlamePositions(c, sim.clock),
                 indices = null,
-                normals = null,
+                sendIndices = true,
                 dirty = true,
             )
         }
@@ -599,7 +607,7 @@ fun IronYardVisuals.buildMeshes(
                     blend = true,
                     v = sparkPositions(c, sp, u),
                     indices = null,
-                    normals = null,
+                    sendIndices = true,
                     dirty = true,
                 )
             }
@@ -620,7 +628,7 @@ fun IronYardVisuals.buildMeshes(
                     blend = true,
                     v = shardPositions(sh, u),
                     indices = null,
-                    normals = null,
+                    sendIndices = true,
                     dirty = true,
                 )
             }
@@ -651,7 +659,7 @@ fun IronYardVisuals.buildMeshes(
                 blend = glass,
                 v = stock.v,
                 indices = stock.indices,
-                normals = stock.n,
+                sendIndices = false,
                 dirty = dirty,
             )
             continue
@@ -694,7 +702,7 @@ fun IronYardVisuals.buildMeshes(
                 blend = false,
                 v = dm.v,
                 indices = dm.indices,
-                normals = dm.n,
+                sendIndices = true,
                 dirty = dm.changed,
             )
             dm.changed = false
@@ -717,7 +725,7 @@ fun IronYardVisuals.buildMeshes(
             blend = false,
             v = fam.v,
             indices = sim.scene.geometryFor(so)?.indices,
-            normals = fam.nv,
+            sendIndices = false,
             dirty = fam.uploadDirty,
         )
         fam.uploadDirty = false

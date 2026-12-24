@@ -51,10 +51,9 @@ class IronYardPresentation(
         val objects = IronYardVisuals.buildObjects(sim).toMutableList()
         val marksDirty = sim.marksDirty
         // A newly connected client needs the whole skid-mark buffer even when
-        // no new trace was written since the last publication. Also resend
-        // periodically at the same 120-tick cadence as buildMeshes fullRefresh so
-        // a full-sync snapshot lost to server snapshot coalescing self-heals within
-        // <= 2s. Client applies marks idempotently (full buffer replacement).
+        // no new trace was written since the last publication. Coalescing already
+        // merges marks via `mergeIronYardSnapshots`; the 120-tick resend is an extra
+        // cheap idempotent self-heal. Client applies marks as full replacement.
         val periodicFull = tick > 0L && tick % 120L == 0L
         val marksChanged = marksDirty || forceFullGeometry || periodicFull
         val marks = if (marksChanged) sim.marks.map { it.toDouble() } else emptyList()

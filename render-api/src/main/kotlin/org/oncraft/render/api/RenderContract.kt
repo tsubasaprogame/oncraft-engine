@@ -512,13 +512,23 @@ data class RenderIronYardMesh(
      * только локальная матрица самого меша (`position`/`rotation`/`scale`).
      */
     val objectIndex: Int = -1,
-    /** Плоские позиции: по 3 `Double` на вершину. */
+    /** Плоские позиции: по 3 `Double` на вершину; пусто — переиспользовать кэш по [id]. */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val positions: List<Double> = emptyList(),
-    /** Плоские нормали: по 3 `Double` на вершину. */
+    /**
+     * Плоские нормали: по 3 `Double` на вершину. Пусто (и `positions` не пуст) —
+     * native-клиент считает сглаженные нормали по переданным `positions`/`indices`
+     * (для вмятин это точнее запечённых базовых нормалей и заметно меньше на проводе).
+     */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val normals: List<Double> = emptyList(),
-    /** Плоские индексы треугольников. */
+    /**
+     * Плоские индексы треугольников. Если пусты при непустых `positions`, клиент
+     * сначала переиспользует индексы кэшированного меша [id], затем (для мешей на
+     * базе IYS1-объекта, `id` в `1_000_000 until 3_000_000`) — индексы базовой
+     * геометрии объекта [objectIndex], и лишь для процедурного triangle soup строит
+     * последовательные `0..n`.
+     */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val indices: List<Int> = emptyList(),
     val visible: Boolean = true,

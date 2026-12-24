@@ -2523,10 +2523,13 @@ impl WindowApp {
             let error = client.last_error();
             let client = self.client.take().expect("client checked above");
             client.shutdown();
+            match &error {
+                Some(reason) => eprintln!("bridge connection closed; reconnecting: {reason}"),
+                None => eprintln!("bridge connection closed; reconnecting: <no reason recorded>"),
+            }
             if let Some(error) = error {
                 self.last_error = Some(error);
             }
-            eprintln!("bridge connection closed; reconnecting");
         }
         if self
             .last_connect_attempt
@@ -2600,6 +2603,13 @@ impl WindowApp {
             return Some(demo.clone());
         }
         if !self.connected() {
+            // IRON YARD runs a continuous scene at 60 Hz: keep showing the last
+            // received snapshot during a short reconnect backoff instead of
+            // flashing an empty arena without HUD. Fresh connections still have
+            // `session.snapshot() == None` until their first snapshot arrives.
+            if self.iron_yard_world.is_some() {
+                return self.session.snapshot();
+            }
             return None;
         }
         self.session.snapshot()
