@@ -1479,7 +1479,13 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // hot-hatches pivot tighter. MENU crash-lab steering rate calibration unchanged.
         val wheelbase = c.parts["wheelFL"]?.let { abs(it.pz) * 2.0 } ?: (c.l * 1.2)
         val wbFactor = if (state == State.PLAYING) IronYardMath.clip(138.0 / max(60.0, wheelbase), .84, 1.22) else 1.0
-        val turnRate = (if (brake) 3.48 else 2.48) * trailFactor * wbFactor * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
+        // Tire friction circle (PLAYING): driven wheels spend part of their grip budget on
+        // longitudinal thrust at full throttle, leaving slightly less lateral bite. Lifting
+        // throttle mid-turn restores lateral grip (lift-off tuck-in). Identical throttle
+        // level scales all setups equally so suspension tuning comparisons are preserved.
+        val throttleLoad = if (state == State.PLAYING && c.hp > 0 && c.hop <= 2) IronYardMath.clip(ac, 0.0, 1.0) else 0.0
+        val frictionCircleTurn = 1.0 - .12 * throttleLoad
+        val turnRate = (if (brake) 3.48 else 2.48) * trailFactor * wbFactor * frictionCircleTurn * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
         val old = forward
         c.steering = IronYardMath.mix(c.steering, steer, min(1.0, h * (12 - 3 * speedRatio)))
         val drift: Double
@@ -1546,7 +1552,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // rear lateral bite (still much higher than 1.08 so hull rotates instead of
             // skating sideways like on ice).
             val latAir = if (c.hop > 2) .3 else 1.0
-            val latRate = (if (dead) 1.5 else if (brake) (if (state == State.PLAYING) 2.3 * grip else 1.08) else 5.8 * grip) * latAir
+            val frictionCircleLat = if (state == State.PLAYING) (1.0 - .09 * throttleLoad) else 1.0
+            val latRate = (if (dead) 1.5 else if (brake) (if (state == State.PLAYING) 2.3 * grip else 1.08) else (5.8 * grip) * frictionCircleLat) * latAir
             // Friction ceiling mu*N also drops on spilled oil so oil slicks genuinely
             // lengthen sideways slides instead of being masked by the dry-asphalt cap.
             val maxDecel = if (dead) 380.0 else 980.0 * (1.0 - .55 * oil)
