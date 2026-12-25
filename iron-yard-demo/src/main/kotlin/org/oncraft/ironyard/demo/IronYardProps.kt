@@ -477,7 +477,9 @@ class IronYardProps(private val sim: IronYardSimulation) {
             sim.hit(c, nx, nz, px, pz, min(1250.0, 0.34 * vn + 0.66 * j / mc * 0.84), vt, vn)
         }
         if (p != null && b.kind == "prop" && !p.broken) {
-            p.hp -= max(0.0, vn - 60.0) * (0.55 + 0.45 * min(1.6, mc)) / 10.0
+            // Volatile fuel/oil drums rupture on a solid hit instead of surviving multiple rams.
+            val volatileMult = if (p.t.kind == "boom" || p.t.kind == "oil") 1.8 else 1.0
+            p.hp -= max(0.0, vn - 60.0) * (0.55 + 0.45 * min(1.6, mc)) / 10.0 * volatileMult
             if (p.hp <= 0) breakProp(p, nx, nz, vn, c)
         }
     }
@@ -591,18 +593,35 @@ class IronYardProps(private val sim: IronYardSimulation) {
             val dx = c.x - x
             val dz = c.z - z
             val d = hypot(dx, dz)
-            if (d > 310) continue
-            val f = (1.0 - d / 310.0).let { it * it }.let { Math.pow(it, 1.2) }
+            if (d > 340) continue
+            // Overpressure decay (power 1.7 instead of steep 2.4) reaches across ~3 car lengths.
+            val falloff = 1.0 - d / 340.0
+            val f = Math.pow(falloff, 1.7)
             val nx = dx / (if (d == 0.0) 1.0 else d)
             val nz = dz / (if (d == 0.0) 1.0 else d)
-            c.vx += nx * f * 560.0 / c.m
-            c.vz += nz * f * 560.0 / c.m
-            c.up = max(c.up, f * 118.0)
-            c.turn += (rng.next() - 0.5) * 5.0 * f
-            c.rollV += (rng.next() - 0.5) * 90.0 * f
-            if (f > 0.08 && c.hp > 0) {
+            c.vx += nx * f * 780.0 / c.m
+            c.vz += nz * f * 780.0 / c.m
+            c.up = max(c.up, f * 135.0)
+            // Direction from car toward blast in car-local axes (identical to hit()'s dx/dz
+            // projection with nxArg=-nx, nzArg=-nz so both torques reinforce).
+            val cs = kotlin.math.cos(c.yaw)
+            val sn = kotlin.math.sin(c.yaw)
+            val dxL = -nx * cs + nz * sn
+            val dzL = -nx * sn - nz * cs
+            if (c.hp > 0) {
+                c.rollV = IronYardMath.clip(c.rollV + dxL * f * 105.0, -130.0, 130.0)
+                c.pitchV = IronYardMath.clip(c.pitchV - dzL * f * 70.0, -85.0, 85.0)
+                c.turn += (rng.next() - 0.5) * 1.4 * f
+            }
+            // Dedicated short blast gate (0.22s) prevents triple-barrel instant deletion in one
+            // frame while not being swallowed by the car's bumper-hit zone cooldown.
+            if (f > 0.06 && c.hp > 0 && sim.time - c.lastBlastTime >= 0.22) {
+                c.lastBlastTime = sim.time
                 val pre = c.hp
-                sim.hit(c, -nx, -nz, c.x - nx * c.w, c.z - nz * c.w, f * 1050.0, 0.0, f * 1050.0)
+                sim.hit(
+                    c, -nx, -nz, c.x - nx * c.w, c.z - nz * c.w,
+                    f * 1150.0, 0.0, f * 1150.0, ignoreZoneCooldown = true,
+                )
                 if (src != null && src !== c && sim.state == IronYardSimulation.State.PLAYING) {
                     src.score += Math.round((pre - c.hp) * 7.0).toInt()
                     if (c.hp <= 0) {

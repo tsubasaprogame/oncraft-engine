@@ -468,7 +468,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.braking = false; c.reversing = false
             c.sink = 0.0
             c.lastHit = ""; c.lastTime = -10.0; c.spin = 0.0; c.turn = 0.0; c.hp = 100.0
-            c.cool = 0.0; c.evadeX = 0.0; c.evadeZ = 0.0; c.reverse = 0.0; c.stuck = 0.0
+            c.cool = 0.0; c.evadeX = 0.0; c.evadeZ = 0.0; c.lastBlastTime = -10.0; c.reverse = 0.0; c.stuck = 0.0
             c.score = 0; c.kos = 0; c.chain = 0; c.chainTime = -10.0
             c.paid = HashMap()
             c.nos = 55.0; c.boost = false; c.rearm = 0.0; c.loss = 0
@@ -766,7 +766,18 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
     }
 
-    fun hit(c: IronYardCar, nx: Double, nz: Double, px: Double, pz: Double, speed: Double, slide: Double, closing: Double) {
+    @JvmOverloads
+    fun hit(
+        c: IronYardCar,
+        nx: Double,
+        nz: Double,
+        px: Double,
+        pz: Double,
+        speed: Double,
+        slide: Double,
+        closing: Double,
+        ignoreZoneCooldown: Boolean = false,
+    ) {
         val sn = sin(c.yaw)
         val cs = cos(c.yaw)
         val x = IronYardMath.clip((px - c.x) * cs - (pz - c.z) * sn, -c.w, c.w)
@@ -786,8 +797,14 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // melee scrum does not apply 8 hits/sec on one door. Crash lab (MENU) is unchanged.
         val zoneCooldown = if (state == State.PLAYING) (if (graze) .32 else .24) else (if (graze) .19 else .115)
         val grazeMinLoadOk = state != State.PLAYING || !graze || speed >= 45.0
-        if ((speed < 73 && !graze) || !grazeMinLoadOk || time - (c.last[zone] ?: -1.0) < zoneCooldown || c.hp <= 0) return
-        c.last[zone] = time
+        if (ignoreZoneCooldown) {
+            // Explosion overpressure has its own blast-interval gate in props.explode and
+            // must neither be swallowed by bumper cooldown nor block follow-up rams.
+            if (c.hp <= 0 || speed < 30.0) return
+        } else {
+            if ((speed < 73 && !graze) || !grazeMinLoadOk || time - (c.last[zone] ?: -1.0) < zoneCooldown || c.hp <= 0) return
+            c.last[zone] = time
+        }
         // Only heavy nose/tail slams trigger a brief recovery reverse (never on side scrapes
         // or medium hits, where backing away made AI passive and slow). Never re-arm mid-reverse.
         if (c.i != sel && endOn && speed > 560.0 && c.reverse <= 0.0) c.reverse = .35 + rng.next() * .25
@@ -1212,7 +1229,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             steer * (1 - .38 * front) * (1 - .15 * flatF) + IronYardMath.clip(.036 * (FL - FR) + .016 * (BL - BR) + .03 * pull, -.09, .09)
         val speedRatio = IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.4)
         val sideSpeed = c.vx * b - c.vz * s
-        val grip = setup.grip * (1 - .47 * props.slickAt(c.x, c.z)) * (1 - .19 * flatR - .055 * flatF) *
+        val oil = props.slickAt(c.x, c.z)
+        val grip = setup.grip * (1 - .47 * oil) * (1 - .19 * flatR - .055 * flatF) *
             (1 + .19 * wing * speedRatio) * (1 - .46 * rear) * (if (c.broken != null) .74 else 1.0)
         val turnRate = (if (brake) 3.48 else 2.48) * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
         val old = forward
@@ -1252,7 +1270,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // slide on unsteered tires without active cornering grip.
             val latAir = if (c.hop > 2) .3 else 1.0
             val latRate = (if (dead) 1.5 else if (brake) 1.08 else 5.8 * grip) * latAir
-            val maxDecel = if (dead) 380.0 else 980.0
+            // Friction ceiling mu*N also drops on spilled oil so oil slicks genuinely
+            // lengthen sideways slides instead of being masked by the dry-asphalt cap.
+            val maxDecel = if (dead) 380.0 else 980.0 * (1.0 - .55 * oil)
             val expDrop = abs(sideSpeed) * (1.0 - exp(-latRate * h))
             val latDrop = min(expDrop, maxDecel * h * latAir)
             drift = if (sideSpeed >= 0.0) max(0.0, sideSpeed - latDrop) else min(0.0, sideSpeed + latDrop)
