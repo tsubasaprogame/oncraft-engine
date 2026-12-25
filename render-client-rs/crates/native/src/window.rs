@@ -1722,9 +1722,27 @@ impl WindowApp {
         Some(frame)
     }
 
+    fn build_preview_view(&self, width: u32, height: u32) -> ViewDescription {
+        let mut camera = self.camera.view();
+        camera.view_width = width as f32;
+        camera.view_height = height as f32;
+        let mut view = ViewDescription::new(camera, width, height);
+        view.elapsed_seconds = self.started.elapsed().as_secs_f32();
+        if let Some(orbit) = &self.model_orbit {
+            if let Some(frame) = orbit.frame(width, height) {
+                view = view.with_camera_frame(frame);
+            }
+        }
+        if let Some(map2d) = &self.map2d {
+            if let Some(frame) = map2d.camera_frame() {
+                view = view.with_camera_frame(frame);
+            }
+        }
+        view
+    }
+
     fn refresh_rtt_preview(&mut self) {
         if self.preview_last.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { return; }
-        let Some(state) = self.demo.as_ref() else { return; };
         let width = 320u32;
         let height = 180u32;
         if self.preview_renderer.is_none() {
@@ -1734,12 +1752,21 @@ impl WindowApp {
             };
             self.preview_renderer = Some(renderer);
         }
+        let (frame, view) = if let Some(state) = self.demo.as_ref() {
+            let mut camera = crate::render_loop::camera_following_player(state, width as f32, height as f32);
+            if let Some(yaw) = self.options.camera_yaw { camera.yaw = yaw; }
+            let frame = crate::render_loop::frame_for(state, &camera);
+            let mut view = ViewDescription::new(camera, width, height);
+            view.elapsed_seconds = self.started.elapsed().as_secs_f32();
+            (frame, view)
+        } else if self.model_orbit.is_some() || self.map2d.is_some() {
+            // Minimal preview path for model/map modes: reuse current camera view.
+            (oncraft_client_core::PreparedFrame::default(), self.build_preview_view(width, height))
+        } else {
+            return;
+        };
         let Some(renderer) = self.preview_renderer.as_mut() else { return; };
-        let mut camera = crate::render_loop::camera_following_player(state, width as f32, height as f32);
-        if let Some(yaw) = self.options.camera_yaw { camera.yaw = yaw; }
-        let frame = crate::render_loop::frame_for(state, &camera);
-        let mut view = ViewDescription::new(camera, width, height);
-        view.elapsed_seconds = self.started.elapsed().as_secs_f32();
+
         if renderer.render(&frame, &view).is_err() { return; }
         let Ok((w,h,rgba)) = renderer.read_offscreen_rgba() else { return; };
         self.options.ui_images.retain(|i| i.key != "rtt://scene-preview");
