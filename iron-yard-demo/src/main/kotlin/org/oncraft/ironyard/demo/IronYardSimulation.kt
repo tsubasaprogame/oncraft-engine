@@ -1444,11 +1444,17 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // Coulomb rear-brake force proportional to surface tire friction: dry grip=1
             // gives unchanged 1260, low-grip oil/ice genuinely weakens handbrake bite.
             val hbForce = 1260.0 * (.45 + .55 * grip)
+            // Longitudinal traction limit (PLAYING): driven rear tires spin first on oil.
+            // Rear-biased drive weights rear oil 0.72 and front oil 0.28, traction factor
+            // 1 - 0.45*oilDriveLoad (full oil 0.55, rear-only ~0.68, front-only ~0.87).
+            // On dry oilDriveLoad=0 -> factor exactly 1.0 for every tune/setup.
+            val oilDriveLoad = IronYardMath.clip(.72 * oilR + .28 * oilF, 0.0, 1.0)
+            val tractionOilFactor = if (state == State.PLAYING) 1.0 - .45 * oilDriveLoad else 1.0
             var accel = when {
                 stopping -> ac * 1450 * grip
                 handbrake && ac <= 0.0 -> if (abs(forward) > 0.0) -sign(forward) * hbForce else 0.0
-                handbrake -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor - hbForce * .85
-                else -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
+                handbrake -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor - hbForce * .85
+                else -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
             }
             // Rolling resistance: a wreck on its wheels rolls freely instead of
             // braking harder than a live car's engine braking (`0.86` vs old `2.1`).
@@ -1490,7 +1496,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             drift = if (sideSpeed >= 0.0) max(0.0, sideSpeed - latDrop) else min(0.0, sideSpeed + latDrop)
         }
         c.skid = state == State.PLAYING && c.hop < 1 &&
-            (if (c.hp > 0) abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295)
+            (if (c.hp > 0) abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295) ||
+                (ac > .5 && (.72 * oilR + .28 * oilF) > .45)
             else abs(drift) > 95)
         c.braking = state == State.PLAYING && (brake || (ac < 0.0 && forward > 10.0))
         c.reversing = state == State.PLAYING && forward < -10.0
