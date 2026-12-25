@@ -470,7 +470,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.braking = false; c.reversing = false
             c.sink = 0.0
             c.lastHit = ""; c.lastTime = -10.0; c.spin = 0.0; c.turn = 0.0; c.hp = 100.0
-            c.cool = 0.0; c.evadeX = 0.0; c.evadeZ = 0.0; c.lastBlastTime = -10.0; c.reverse = 0.0; c.stuck = 0.0
+            c.cool = 0.0; c.evadeX = 0.0; c.evadeZ = 0.0; c.lastBlastTime = -10.0; c.lastShockTime = -10.0; c.reverse = 0.0; c.stuck = 0.0
             c.score = 0; c.kos = 0; c.chain = 0; c.chainTime = -10.0
             c.paid = HashMap()
             c.nos = 55.0; c.boost = false; c.rearm = 0.0; c.loss = 0
@@ -774,10 +774,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         if (q != null) {
             val loadQ = min(1250.0, .34 * speed + .66 * j / q.m * 1.7)
             hit(q, -nx, -nz, px, pz, loadQ, slide, speed)
-            if (state == State.PLAYING && speed > 170.0) {
-                // After a real impact send AI cars to open interior space (~680 u from the
-                // impact point, clamped well inside the ring) for a clean run-up instead of
-                // re-colliding with the bumper 150 u away every third of a second.
+            if (state == State.PLAYING && speed > 360.0) {
+                // Only real slams (closing > ~26 km/h, not bumper rubs at 12 km/h) send AI
+                // cars to open interior space (~560 u from impact, inside ring) for a
+                // clean run-up instead of perpetual flee-recharge cycles.
                 for ((a, other) in listOf(c to q, q to c)) {
                     if (a.i == sel) continue
                     var vxA = a.x - px
@@ -788,8 +788,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                         vzA = a.z - other.z
                         vl = hypot(vxA, vzA).coerceAtLeast(1.0)
                     }
-                    var tx = px + (vxA / vl) * 680.0
-                    var tz = pz + (vzA / vl) * 680.0
+                    var tx = px + (vxA / vl) * 560.0
+                    var tz = pz + (vzA / vl) * 560.0
                     val tr = hypot(tx, tz)
                     if (tr > 820.0) {
                         tx *= 820.0 / tr
@@ -797,7 +797,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     }
                     a.evadeX = tx
                     a.evadeZ = tz
-                    a.cool = max(a.cool, 1.15)
+                    a.cool = max(a.cool, 1.05)
                 }
             }
             if (preC > 0 && preQ != null && preQ > 0) {
@@ -843,8 +843,15 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // must neither be swallowed by bumper cooldown nor block follow-up rams.
             if (c.hp <= 0 || speed < 30.0) return
         } else {
-            if ((speed < 73 && !graze) || !grazeMinLoadOk || time - (c.last[zone] ?: -1.0) < zoneCooldown || c.hp <= 0) return
+            // PLAYING global shock spacing: zone cooldown alone lets a 4-car pileup hit
+            // 4 different zones on adjacent ticks (40+ HP in 0.03s). A 75ms shock interval
+            // lets hull crumple absorb simultaneous contacts sequentially instead of an
+            // instant multi-zone alpha-strike. Explosions bypass via ignoreZoneCooldown
+            // and MENU crash lab keeps pure per-zone calibration.
+            val globalShockOk = state != State.PLAYING || time - c.lastShockTime >= .075
+            if ((speed < 73 && !graze) || !grazeMinLoadOk || !globalShockOk || time - (c.last[zone] ?: -1.0) < zoneCooldown || c.hp <= 0) return
             c.last[zone] = time
+            if (state == State.PLAYING) c.lastShockTime = time
         }
         // Only heavy nose/tail slams trigger a brief recovery reverse (never on side scrapes
         // or medium hits, where backing away made AI passive and slow). Never re-arm mid-reverse.
@@ -1188,9 +1195,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                         val heading = IronYardMath.wrap(atan2(q.x - c.x, q.z - c.z) - c.yaw)
                         // Prefer targets at ramming run-up distance over hugging a point-blank
                         // hull where cars can only push each other at walking pace.
-                        val closePenalty = if (d < 260.0) 1.75 else 1.0
+                        val closePenalty = if (d < 260.0) 1.35 else 1.0
+                        // Prefer finishing crippled opponents (blood-in-water) instead of
+                        // spreading equal hits across 8 healthy cars and timing out.
+                        val hpFactor = (.72 + .28 * (q.hp / 100.0)) * (if (q.hp < 30.0) .78 else 1.0)
                         val score = d * (.86 + rng.next() * .28) *
-                            (.92 + .35 * abs(heading)) * closePenalty * (if (q.hp < 29) .72 else 1.0)
+                            (.92 + .35 * abs(heading)) * closePenalty * hpFactor
                         if (score < best) {
                             best = score
                             c.target = q
@@ -1303,7 +1313,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val heatDerate = if (state == State.PLAYING) {
             val crushF = c.crush["F"] ?: 0.0
             // Radiator fan keeps strong baseline flow (0.78) at standstill; speed adds ram air.
-            val coolEff = max(.32, (1.0 - .62 * IronYardMath.clip(crushF / 18.0, 0.0, 1.0)) * (1.0 - .3 * c.engine))
+            // Cooling depends on physical radiator crush (nose crumple), NOT also c.engine
+            // mechanical wear (which already derates power via (1 - .37*engine) — no double penalty).
+            val coolEff = max(.30, 1.0 - .72 * IronYardMath.clip(crushF / 16.0, 0.0, 1.0))
             val flow = .78 + .22 * IronYardMath.clip(abs(forward) / 650.0, 0.0, 1.0)
             val load = when {
                 c.boost -> .95

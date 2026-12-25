@@ -154,6 +154,7 @@ class IronYardCar(val i: Int, val sceneCar: SceneCar) {
     var evadeX: Double = 0.0
     var evadeZ: Double = 0.0
     var lastBlastTime: Double = -10.0
+    var lastShockTime: Double = -10.0
     var reverse: Double = 0.0
     var stuck: Double = 0.0
     var front: Double? = null
