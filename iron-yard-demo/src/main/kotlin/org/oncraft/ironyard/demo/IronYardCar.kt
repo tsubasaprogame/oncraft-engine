@@ -125,6 +125,7 @@ class IronYardCar(val i: Int, val sceneCar: SceneCar) {
     var spin: Double = 0.0
     var engine: Double = 0.0
     var heat: Double = 0.35
+    var brakeHeat: Double = 0.0
     var tankIntegrity: Double = 1.0
     var tankFuel: Double = 1.0
     var lastAc: Double = 0.0
