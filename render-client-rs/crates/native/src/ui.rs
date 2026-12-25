@@ -766,6 +766,7 @@ struct BuildMeta {
     toggles: Vec<ToggleHit>,
     scroll_areas: Vec<ScrollHit>,
     top_modal: Option<String>,
+    dropdown_regions: Vec<HitRegion>,
 }
 
 /// Frame plus deterministic interaction metadata for one document screen.
@@ -1872,6 +1873,7 @@ pub fn build_overlay_with_state(
     // topmost-first priority, not paint order. While a modal is visible only
     // the topmost modal is interactive; its backdrop swallows everything else.
     if let Some(modal_id) = &meta.top_modal {
+        frame.regions.extend(meta.dropdown_regions.iter().cloned());
         if let Some(entry) = window_regions.iter().find(|entry| &entry.id == modal_id) {
             frame.regions.extend(entry.regions.iter().cloned());
         }
@@ -1880,6 +1882,7 @@ pub fn build_overlay_with_state(
             action: OverlayAction::ModalBackdrop,
         });
     } else {
+        frame.regions.extend(meta.dropdown_regions.iter().cloned());
         for entry in window_regions.iter().rev() {
             frame.regions.extend(entry.regions.iter().cloned());
         }
@@ -2499,7 +2502,9 @@ impl RowLayout<'_> {
                         draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &opt, (orect[2]-orect[0]-12.0).max(1.0), 0.55), orect[0]+6.0, orect[1]+2.0, 0.55, self.theme.ink, self.width_screen, self.height_screen, root);
                         let payload = action.payload.as_ref().map(|p| bind(p, self.data).replace("{index}", &oi.to_string()).replace("{value}", &opt)).or_else(|| Some(opt.clone()));
                         if let Some(vis) = visible {
-                            self.frame.regions.push(HitRegion { rect: vis, action: OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("select:{key}:{oi}:{}", payload.unwrap_or_default())) } });
+                            let region = HitRegion { rect: vis, action: OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("select:{key}:{oi}:{}", payload.unwrap_or_default())) } };
+                            self.frame.regions.push(region.clone());
+                            self.meta.dropdown_regions.push(region);
                         }
                         end_y += LABEL_HEIGHT;
                     }
