@@ -872,8 +872,16 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val wearLoss = if (state == State.PLAYING) wear * wear * .65 else wear * .88
         val shield = if (armor) IronYardMath.mix(.89 - .29 * protection, 1.0, wearLoss)
         else if (!endOn && skirt != null && !skirt.free) 1 - .21 * c.setup.side else 1.0
+        // Crumple-zone bottoming-out (PLAYING): fresh crumple space folds and absorbs
+        // impact energy; once crush approaches its stroke limit (17 center / 21 corner),
+        // the compacted steel stack stiffens and transmits much higher load to the cell.
+        // Quadratic onset keeps early/mid damage near baseline. MENU lab keeps old loss.
+        val crumpleNow = if (endOn || corner) (c.crush[zone] ?: 0.0) else 0.0
+        val crumpleCap = if (corner) 21.0 else 17.0
+        val compaction = IronYardMath.clip(crumpleNow / crumpleCap, 0.0, 1.0)
+        val stiffening = if (state == State.PLAYING) 1.0 + (if (armor) .22 else .38) * compaction * compaction else 1.0
         val loss = force * (if (endOn) (if (F) 11.0 else 13.0) else if (corner) 15.0 else 19.0) *
-            shield * (1 + min(.3, .11 * (d - force)))
+            shield * stiffening * (1 + min(.3, .11 * (d - force)))
         c.hp = max(0.0, c.hp - loss)
         if (state == State.PLAYING) {
             c.rollV = IronYardMath.clip(c.rollV + dx * force * 95.0, -145.0, 145.0)
