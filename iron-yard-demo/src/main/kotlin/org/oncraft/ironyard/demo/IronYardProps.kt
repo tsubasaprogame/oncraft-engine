@@ -475,7 +475,23 @@ class IronYardProps(private val sim: IronYardSimulation) {
             return
         }
         val p = b.ownerProp
-        if (heavy && vn > 140) {
+        if (sim.state == IronYardSimulation.State.PLAYING) {
+            // Structural car response scales with impulse per car mass (j/mc = hull delta-v).
+            // Plastic cones and tiny 2-8 kg bits never dent steel (cosmetic kick only).
+            // Solid drums/appliances/crates do deform panels and load suspension modestly,
+            // with effective load scaled by sqrt(b.m / drumMass) so a full drum hits like a
+            // ~150 kg steel barrel while a light tire stack barely bruises paint. Zone
+            // cooldown inside sim.hit bounds multi-barrel pileups to lab cadence per 0.24s.
+            if (heavy && vn > 140) {
+                // Heavy concrete jersey barriers / dumpsters: closer to fixed-object wall
+                // load (impulse weight 1.25 vs old 0.84), matching real ~45 km/h delta-v.
+                sim.hit(c, nx, nz, px, pz, min(1250.0, .38 * vn + .66 * (j / mc) * 1.25), vt, vn)
+            } else if (!heavy && b.m >= .02 && vn > 175.0) {
+                val relMass = IronYardMath.clip(kotlin.math.sqrt(b.m / .11), .45, 1.0)
+                val load = min(820.0, (.28 * vn + .66 * (j / mc) * 1.05) * relMass)
+                sim.hit(c, nx, nz, px, pz, load, vt, vn)
+            }
+        } else if (heavy && vn > 140) {
             sim.hit(c, nx, nz, px, pz, min(1250.0, 0.34 * vn + 0.66 * j / mc * 0.84), vt, vn)
         }
         if (p != null && b.kind == "prop" && !p.broken) {
