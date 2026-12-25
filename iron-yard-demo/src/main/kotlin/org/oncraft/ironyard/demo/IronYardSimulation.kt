@@ -687,6 +687,139 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
     }
 
+    /** Bounded body-panel vertex, kit-skin and hinge-shift deformation shared by live hits and wreck crushes. */
+    private fun deformBodyPanels(
+        c: IronYardCar, x: Double, z: Double, dx: Double, dz: Double,
+        force: Double, slide: Double, shield: Double, graze: Boolean, endOn: Boolean, corner: Boolean,
+    ) {
+        for (p in c.parts.values) {
+            val mesh = p.mesh
+            if (mesh == null || p.free) continue
+            val v = mesh.v
+            val base = mesh.base
+            val progressive = !dry && (c.i == sel || state == State.MENU) && force > .22 && !graze
+            val src = if (progressive) (p.bend?.shown ?: v).copyOf() else null
+            var dirty = false
+            var j = 0
+            while (j < v.size) {
+                val X = base[j] + p.px
+                val Y = base[j + 1] + p.py
+                val Z = base[j + 2] + p.pz
+                val depth = (X - x) * dx + (Z - z) * dz
+                val tan = (X - x) * dz - (Z - z) * dx
+                val wide = if (graze) 93.0 else if (corner) 50.0 else if (endOn) 89.0 else 66.0
+                val reach = (if (endOn) 64.0 else 46.0) + min(force, 1.5) * 16.0
+                val r = (depth / reach).let { it * it } + (tan / wide).let { it * it } +
+                    ((Y - c.dims[0] * .71) / 55.0).let { it * it }
+                if (r >= 1) { j += 3; continue }
+                val isDoor = p.key.startsWith("door")
+                val support = if (isDoor) IronYardMath.clip((32.0 - Z) / 16.0, 0.0, 1.0) else 1.0
+                val frame = p.key.startsWith("frame")
+                val f = (1 - r) * (1 - r) * force * (if (frame) (if (endOn) .54 else .83) else support)
+                val fold = sin(.145 * depth + .027 * tan + .032 * Y) * IronYardMath.clip(1 - abs(tan) / 70.0, .15, 1.0)
+                val crease = IronYardMath.clip((Y - 15) / 28.0, 0.0, 1.0)
+                val push = 18.6 * shield + fold * 2.2
+                val shear = IronYardMath.clip(slide / 65.0, -7.0, 7.0)
+                val lift = crease * (2.1 + fold * 4.2 + 1.1 * sin(tan * .13))
+                val cap = if (isDoor) 13.0 * support else 22.0
+                v[j] = (base[j] + IronYardMath.clip(v[j] - base[j] - f * (dx * push + dz * shear), -cap, cap)).toFloat()
+                v[j + 2] = (base[j + 2] + IronYardMath.clip(v[j + 2] - base[j + 2] - f * (dz * push - dx * shear), -34.0, 34.0)).toFloat()
+                v[j + 1] = (base[j + 1] + IronYardMath.clip(v[j + 1] - base[j + 1] + f * lift, -8.0, 16.0)).toFloat()
+                dirty = true
+                j += 3
+            }
+            if (dirty) {
+                p.changed = true
+                mesh.dented = true
+                mesh.changed = true
+                p.bend = if (src != null) CarPart.Bend(src, src.copyOf(), time, .066 + .022 * min(1.7, force)) else null
+            }
+        }
+
+        bendKit(c, x, z, dx, dz, force, slide)
+
+        for (key in HINGE_KEYS) {
+            val p = c.parts["mod_$key"] ?: c.parts[key] ?: continue
+            if (p.off || p.free) continue
+            val sidePart = key.startsWith("skirt")
+            val r = hypot((p.px - x) / (if (sidePart) 33.0 else 66.0), (p.pz - z) / (if (sidePart) 81.0 else 52.0))
+            if (r >= 1) continue
+            val q = (1 - r * r) * (1 - r * r) * force * shield * (if (p.skins.isNotEmpty()) .32 else 1.0)
+            val s = p.shift ?: CarPart.Shift().also { p.shift = it }
+            s.x = IronYardMath.clip(s.x - dx * 9 * q, -12.0, 12.0)
+            s.z = IronYardMath.clip(s.z - dz * 12 * q, -19.0, 19.0)
+            s.y = IronYardMath.clip(s.y + q * (if (sidePart) -1.6 else 1.4), -4.0, 7.0)
+            s.twist = IronYardMath.clip(s.twist + q * (x / c.w) * 10, -16.0, 16.0)
+            p.changed = true
+            p.lastPose = doubleArrayOf(p.px + s.x, p.py + s.y, p.pz + s.z)
+        }
+    }
+
+    /**
+     * Post-mortem structural battering of an already dead PLAYING wreck (hp == 0 stays 0).
+     * Compacts nose/tail crush and flank outline, dents body meshes within the same hard
+     * caps as live hits, and sheds hanging parts via deterministic strain thresholds so
+     * battered wrecks become physically shorter/narrower and lighter. Never touches HP,
+     * score, KOs, tank fire or attacker credit.
+     */
+    private fun wreckCrush(
+        c: IronYardCar, nx: Double, nz: Double, px: Double, pz: Double,
+        speed: Double, slide: Double, x: Double, z: Double, dx: Double, dz: Double,
+        zone: String, endOn: Boolean, corner: Boolean, side: String,
+    ) {
+        val normal = IronYardMath.clip((speed - 48.0) / 540.0, 0.0, 2.0)
+        val rub = IronYardMath.clip((abs(slide) - 145.0) / 850.0, 0.0, 1.0)
+        val force = IronYardMath.clip(.67 * normal + .32 * normal * normal + .25 * rub, .08, 1.8) / sqrt(c.m)
+        val graze = abs(slide) > max(190.0, speed * 1.38)
+
+        c.damage[zone] = (c.damage[zone] ?: 0.0) + force * .5
+        val ax = abs(x) / c.w
+        if (endOn || corner) {
+            val end = if (z > 0) "F" else "B"
+            val comp = force * if (endOn) 2.8 else 1.6
+            for ((label, offset) in listOf("L" to 1.0, "R" to -1.0)) {
+                val weight = IronYardMath.clip(1 - abs(x / c.w - offset) * .59, .03, 1.0)
+                val key = end + label
+                c.crush[key] = min(21.0, (c.crush[key] ?: 0.0) + comp * weight)
+            }
+            c.crush[end] = min(17.0, (c.crush[end] ?: 0.0) + comp * (1 - .74 * ax))
+        }
+
+        deformBodyPanels(c, x, z, dx, dz, force * .85, slide, 1.0, graze, endOn, corner)
+
+        val strainKey = "wreck_$zone"
+        val acc = (c.strain[strainKey] ?: 0.0) + force * (if (graze) .55 else 1.0)
+        c.strain[strainKey] = acc
+        fun ejectPair(k: String) {
+            val sg = if (dx >= 0.0) 1.0 else -1.0
+            eject(c, k, force * .8, sg)
+            eject(c, "mod_$k", force * .8, sg)
+        }
+        val end = if (z > 0) "F" else "B"
+        if (endOn) {
+            if (acc > 2.0) ejectPair(if (end == "F") "ram" else "tail")
+            if (acc > 2.4 && end == "B") ejectPair("spoiler")
+            if (acc > 3.0) ejectPair(if (end == "F") "hood" else "deck")
+        }
+        if (!endOn || corner) {
+            if (acc > 2.3) ejectPair("skirt$side")
+            if (acc > 3.0) ejectPair("door$side")
+        }
+
+        if (force > .35) {
+            c.spark = IronYardCar.Spark(px, pz, time, force * .8, nx, nz, slide, graze)
+            if (!dry) {
+                soundEvents += org.oncraft.render.api.RenderIronYardSound(
+                    kind = "hit",
+                    x = px,
+                    y = c.dims[0] * 0.6,
+                    z = pz,
+                    strength = (force * .7).coerceIn(0.15, 1.2),
+                )
+            }
+        }
+    }
+
     // --------------------------------------------------------- live vehicle mass
 
     private fun partDetached(c: IronYardCar, key: String): Boolean {
@@ -941,9 +1074,24 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // 4 different zones on adjacent ticks (40+ HP in 0.03s). A 75ms shock interval
             // lets hull crumple absorb simultaneous contacts sequentially instead of an
             // instant multi-zone alpha-strike. Explosions bypass via ignoreZoneCooldown
-            // and MENU crash lab keeps pure per-zone calibration.
+            // and MENU crash lab keeps pure per-zone calibration. Dead PLAYING wrecks use
+            // a longer 0.45s structural battering cadence and never lose HP (already 0).
             val globalShockOk = state != State.PLAYING || time - c.lastShockTime >= .12
-            if ((speed < 73 && !graze) || !grazeMinLoadOk || !globalShockOk || time - (c.last[zone] ?: -1.0) < zoneCooldown || c.hp <= 0) return
+            val deadPlay = state == State.PLAYING && c.hp <= 0.0
+            val cd = if (deadPlay) .45 else zoneCooldown
+            if ((speed < 73 && !graze) || !grazeMinLoadOk || !globalShockOk ||
+                time - (c.last[zone] ?: -1.0) < cd || (c.hp <= 0.0 && !deadPlay)) return
+            if (deadPlay) {
+                // Post-mortem bodywork deformation only on genuine hard impacts (not
+                // gentle plowing or rubbing): dents panels, compacts hull outline, sheds
+                // heavy-hanging parts via deterministic strain thresholds. No HP/score/KO.
+                if (speed >= 150.0 && closing >= 100.0 && (!graze || speed >= 190.0)) {
+                    c.last[zone] = time
+                    c.lastShockTime = time
+                    wreckCrush(c, nx, nz, px, pz, speed, slide, x, z, dx, dz, zone, endOn, corner, side)
+                }
+                return
+            }
             c.last[zone] = time
             if (state == State.PLAYING) c.lastShockTime = time
         }
@@ -1090,68 +1238,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             }
         }
 
-        // Body panel deformation
-        for (p in c.parts.values) {
-            val mesh = p.mesh
-            if (mesh == null || p.free) continue
-            val v = mesh.v
-            val base = mesh.base
-            val progressive = !dry && (c.i == sel || state == State.MENU) && force > .22 && !graze
-            val src = if (progressive) (p.bend?.shown ?: v).copyOf() else null
-            var dirty = false
-            var j = 0
-            while (j < v.size) {
-                val X = base[j] + p.px
-                val Y = base[j + 1] + p.py
-                val Z = base[j + 2] + p.pz
-                val depth = (X - x) * dx + (Z - z) * dz
-                val tan = (X - x) * dz - (Z - z) * dx
-                val wide = if (graze) 93.0 else if (corner) 50.0 else if (endOn) 89.0 else 66.0
-                val reach = (if (endOn) 64.0 else 46.0) + min(force, 1.5) * 16.0
-                val r = (depth / reach).let { it * it } + (tan / wide).let { it * it } +
-                    ((Y - c.dims[0] * .71) / 55.0).let { it * it }
-                if (r >= 1) { j += 3; continue }
-                val isDoor = p.key.startsWith("door")
-                val support = if (isDoor) IronYardMath.clip((32.0 - Z) / 16.0, 0.0, 1.0) else 1.0
-                val frame = p.key.startsWith("frame")
-                val f = (1 - r) * (1 - r) * force * (if (frame) (if (endOn) .54 else .83) else support)
-                val fold = sin(.145 * depth + .027 * tan + .032 * Y) * IronYardMath.clip(1 - abs(tan) / 70.0, .15, 1.0)
-                val crease = IronYardMath.clip((Y - 15) / 28.0, 0.0, 1.0)
-                val push = 18.6 * shield + fold * 2.2
-                val shear = IronYardMath.clip(slide / 65.0, -7.0, 7.0)
-                val lift = crease * (2.1 + fold * 4.2 + 1.1 * sin(tan * .13))
-                val cap = if (isDoor) 13.0 * support else 22.0
-                v[j] = (base[j] + IronYardMath.clip(v[j] - base[j] - f * (dx * push + dz * shear), -cap, cap)).toFloat()
-                v[j + 2] = (base[j + 2] + IronYardMath.clip(v[j + 2] - base[j + 2] - f * (dz * push - dx * shear), -34.0, 34.0)).toFloat()
-                v[j + 1] = (base[j + 1] + IronYardMath.clip(v[j + 1] - base[j + 1] + f * lift, -8.0, 16.0)).toFloat()
-                dirty = true
-                j += 3
-            }
-            if (dirty) {
-                p.changed = true
-                mesh.dented = true
-                mesh.changed = true
-                p.bend = if (src != null) CarPart.Bend(src, src.copyOf(), time, .066 + .022 * min(1.7, force)) else null
-            }
-        }
-
-        bendKit(c, x, z, dx, dz, force, slide)
-
-        for (key in HINGE_KEYS) {
-            val p = c.parts["mod_$key"] ?: c.parts[key] ?: continue
-            if (p.off || p.free) continue
-            val sidePart = key.startsWith("skirt")
-            val r = hypot((p.px - x) / (if (sidePart) 33.0 else 66.0), (p.pz - z) / (if (sidePart) 81.0 else 52.0))
-            if (r >= 1) continue
-            val q = (1 - r * r) * (1 - r * r) * force * shield * (if (p.skins.isNotEmpty()) .32 else 1.0)
-            val s = p.shift ?: CarPart.Shift().also { p.shift = it }
-            s.x = IronYardMath.clip(s.x - dx * 9 * q, -12.0, 12.0)
-            s.z = IronYardMath.clip(s.z - dz * 12 * q, -19.0, 19.0)
-            s.y = IronYardMath.clip(s.y + q * (if (sidePart) -1.6 else 1.4), -4.0, 7.0)
-            s.twist = IronYardMath.clip(s.twist + q * (x / c.w) * 10, -16.0, 16.0)
-            p.changed = true
-            p.lastPose = doubleArrayOf(p.px + s.x, p.py + s.y, p.pz + s.z)
-        }
+        deformBodyPanels(c, x, z, dx, dz, force, slide, shield, graze, endOn, corner)
 
         fun drop(k: String) {
             val sideSign = if (x >= 0) 1.0 else -1.0
