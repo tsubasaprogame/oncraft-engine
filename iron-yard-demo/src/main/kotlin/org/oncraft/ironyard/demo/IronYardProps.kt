@@ -131,6 +131,8 @@ class IronYardProps(private val sim: IronYardSimulation) {
         var spinX = 0.0
         var lock = 0.0
         var rad = 9.0
+        /** Loose-part mass in car-mass units (wheel with steel rim heavier than a sheet door). */
+        var mass = if (tire) 0.05 else if (panel) 0.035 else 0.024
         var age = 0.0
         var rest = 0
         // render pose
