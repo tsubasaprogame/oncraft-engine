@@ -463,6 +463,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.last = HashMap()
             c.strain = HashMap()
             c.engine = 0.0
+            c.heat = 0.35
             c.susp = hashMapOf("FL" to 0.0, "FR" to 0.0, "BL" to 0.0, "BR" to 0.0)
             c.pitch = 0.0; c.pitchV = 0.0; c.rollV = 0.0; c.roll = 0.0
             c.hop = 0.0; c.up = 0.0; c.steering = 0.0; c.prevT = null; c.load = 0.0; c.skid = false
@@ -1286,9 +1287,30 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val BR = c.susp["BR"] ?: 0.0
         val front = min(1.0, (FL + FR) / 3.1)
         val rear = min(1.0, (BL + BR) / 3.3)
+        // Engine thermal model (PLAYING only, Newton's law of cooling): radiator efficiency
+        // drops with front crush and engine wear; cooling fan keeps 0.78 baseline airflow
+        // and road speed adds ram air; heat has 3.5s thermal inertia. Fresh cars stabilize
+        // around heat 0.50-0.75 (no derate). Above heat 0.85 output derates linearly up to
+        // 35% at heat 1.30; easing off throttle cools engine back below threshold (~2.5-4s).
+        val heatDerate = if (state == State.PLAYING) {
+            val crushF = c.crush["F"] ?: 0.0
+            // Radiator fan keeps strong baseline flow (0.78) at standstill; speed adds ram air.
+            val coolEff = max(.32, (1.0 - .62 * IronYardMath.clip(crushF / 18.0, 0.0, 1.0)) * (1.0 - .3 * c.engine))
+            val flow = .78 + .22 * IronYardMath.clip(abs(forward) / 650.0, 0.0, 1.0)
+            val load = when {
+                c.boost -> .95
+                ac > .1 -> .62
+                ac < -.1 -> .45
+                else -> .14
+            }
+            val heatEq = .15 + load / (1.75 * coolEff * flow)
+            c.heat = IronYardMath.clip(c.heat + (heatEq - c.heat) * (h / 3.5), .15, 1.5)
+            IronYardMath.clip((c.heat - .85) / .45, 0.0, 1.0) * .35
+        } else 0.0
+        val heatFactor = 1.0 - heatDerate
         val speed = c.power * (1 - .085 * (flatF + flatR)) * (1 - motorLoss) *
             (if (c.boost) setup.boost else 1.0) * (.92 + .08 * c.hp / 100.0) * (1 - .37 * c.engine) *
-            (1 - .09 * (front + rear)) * (if (c.broken != null) .69 else 1.0)
+            heatFactor * (1 - .09 * (front + rear)) * (if (c.broken != null) .69 else 1.0)
         // A wreck (`hp <= 0`) cannot steer: bent-suspension steering pull must not
         // curve its path. Living cars keep steering input and damage-induced pull.
         // Suspension pull is noticeable (bent rim tugs the car to one side) but capped so a
@@ -1330,8 +1352,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             var accel = when {
                 stopping -> ac * 1450 * grip
                 handbrake && ac <= 0.0 -> if (abs(forward) > 0.0) -sign(forward) * hbForce else 0.0
-                handbrake -> ac * rev * rate * setup.thrust * massRatio - hbForce * .85
-                else -> ac * rev * rate * setup.thrust * massRatio * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
+                handbrake -> ac * rev * rate * setup.thrust * massRatio * heatFactor - hbForce * .85
+                else -> ac * rev * rate * setup.thrust * massRatio * heatFactor * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
             }
             // Rolling resistance: a wreck on its wheels rolls freely instead of
             // braking harder than a live car's engine braking (`0.86` vs old `2.1`).

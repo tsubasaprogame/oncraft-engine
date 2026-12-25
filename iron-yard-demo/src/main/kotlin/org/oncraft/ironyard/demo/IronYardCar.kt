@@ -124,6 +124,7 @@ class IronYardCar(val i: Int, val sceneCar: SceneCar) {
     var up: Double = 0.0
     var spin: Double = 0.0
     var engine: Double = 0.0
+    var heat: Double = 0.35
     var broken: String? = null
     var crush: MutableMap<String, Double> = HashMap()
     var tires: MutableMap<String, Double> = HashMap()
