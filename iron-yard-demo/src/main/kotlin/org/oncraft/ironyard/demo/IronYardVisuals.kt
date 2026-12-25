@@ -31,10 +31,15 @@ object IronYardVisuals {
             out += RenderIronYardObject(
                 index = c.sceneCar.rootObjectIndex,
                 position = RenderVector3(c.X, c.hop - c.sink, c.Z),
+                // Client local_from_vectors builds Ry(rotation.y) * Rx(rotation.x) * Rz(rotation.z)
+                // (glam EulerRot::YXZ static frame). Therefore rotation must be
+                // (pitch, headingYaw, roll) directly: heading yaw `c.A` is never folded
+                // through asin into [-90, 90] and pitch never divides by cos(c.A) near zero
+                // (the old atan2(sp, cos(c.A)*cp) formula stood cars on end near heading +-90 deg).
                 rotation = RenderVector3(
-                    atan2(sp, ca * cp),
-                    asin(IronYardMath.clip(sa * cp, -1.0, 1.0)),
-                    atan2(-sa * sp, ca) + c.roll / IronYardMath.DEG,
+                    c.pitch / IronYardMath.DEG,
+                    c.A,
+                    c.roll / IronYardMath.DEG,
                 ),
                 scale = RenderVector3(1.0, 1.0, 1.0),
                 visible = true,
