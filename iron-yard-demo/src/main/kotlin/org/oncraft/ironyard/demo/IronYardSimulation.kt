@@ -1297,7 +1297,11 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val assist = if (braced) c.steering * sign(ac) * .92 * (1 - abs(forward) / 120.0) else 0.0
         c.x += h * c.vx
         c.z += h * c.vz
-        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0))
+        // Grip scales cornering bite symmetrically around stock grip=1.0 (factor 1.0 at stock):
+        // softer setups turn in lazier, stiffer sport setups bite harder, oil reduces steering
+        // authority too. MENU crash lab steering factor stays 1.0.
+        val turnGripFactor = if (state == State.PLAYING) 0.75 + 0.25 * IronYardMath.clip(grip, 0.45, 1.35) else 1.0
+        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor)
         // Tire-scrub yaw damping in active play: four tires resist spinning the chassis
         // in place, so impact `turn` unwinds briskly instead of pirouetting for 2-3s at
         // 10 km/h. Rear suspension damage weakens this damping (loose tail stays looser).
