@@ -1362,12 +1362,25 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // authority too. MENU crash lab steering factor stays 1.0.
         val turnGripFactor = if (state == State.PLAYING) 0.75 + 0.25 * IronYardMath.clip(grip, 0.45, 1.35) else 1.0
         c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor)
-        // Tire-scrub yaw damping in active play: four tires resist spinning the chassis
-        // in place, so impact `turn` unwinds briskly instead of pirouetting for 2-3s at
-        // 10 km/h. Rear suspension damage weakens this damping (loose tail stays looser).
-        val turnDamp = if (state == State.PLAYING) (5.4 + 1.6 * grip - rear * 1.2).coerceAtLeast(3.4)
-            else (2.2 + grip * .48 - rear * 1.1)
-        c.turn *= exp(-turnDamp * h)
+        // Tire-scrub yaw resistance in PLAYING: physical tire scrub against spinning the
+        // chassis is a bounded Coulomb friction moment (nearly constant angular decel),
+        // not pure viscous drag. Old viscous-only damping (~7/s) killed impact spin in
+        // ~0.1s so a 65 km/h rear-quarter T-bone barely rotated the car 45 deg. With
+        // viscK~1.2 and coulombA~3.4, light rubs unwind in ~0.17s (<3 deg), while a hard
+        // T-bone (`turn` ~4.5 rad/s) spins the hull ~85-90 deg and stops cleanly within
+        // ~0.8s. Oil (lower grip) and rear suspension wear (rear) reduce scrub torque;
+        // airborne wheels barely touch asphalt. MENU keeps lab damping unchanged.
+        if (state == State.PLAYING) {
+            val scrubAir = if (c.hop > 2) .2 else 1.0
+            val viscK = (1.2 + .35 * (grip - 1.0)).coerceAtLeast(.7) * (if (c.hop > 2) .5 else 1.0)
+            val coulombA = (3.4 * (.7 + .3 * IronYardMath.clip(grip, .4, 1.4)) - rear * 1.1).coerceAtLeast(1.4) * scrubAir
+            val w1 = c.turn * exp(-viscK * h)
+            val drop = coulombA * h
+            c.turn = if (abs(w1) <= drop) 0.0 else w1 - sign(w1) * drop
+        } else {
+            val turnDamp = 2.2 + grip * .48 - rear * 1.1
+            c.turn *= exp(-turnDamp * h)
+        }
         val spring = setup.spring
         val broken = c.broken
         val playChassis = state == State.PLAYING
