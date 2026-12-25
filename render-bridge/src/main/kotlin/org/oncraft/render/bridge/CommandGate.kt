@@ -18,6 +18,7 @@ class CommandGate(
     private val completedRetention: Int = 1024,
     private val pendingRetention: Int = 1024,
     private val hyperjumpBoundary: HyperjumpBoundary? = null,
+    private val uiActionBoundary: UiActionBoundary? = null,
 ) {
     private val lock = Any()
     private val pending = LinkedHashMap<String, RenderCommand>()
@@ -90,6 +91,8 @@ class CommandGate(
 
                     command.kind in INTERACTION_COMMANDS -> drainInteraction(command, session)
 
+                    command.kind == RenderCommandKind.UI_ACTION -> drainUiAction(command)
+
                     else -> {
                         val result: Result<*> = when (command.kind) {
                             RenderCommandKind.START_TURN -> session.startTurn()
@@ -149,6 +152,11 @@ class CommandGate(
     private suspend fun drainInteraction(command: RenderCommand, session: FlightSession): CommandAck {
         val handler = interactionBoundary ?: return rejection(command.commandId, "INTERACTION_UNAVAILABLE")
         return resultAck(command.commandId, handler.dispatch(command, session.gameTime.tick))
+    }
+
+    private suspend fun drainUiAction(command: RenderCommand): CommandAck {
+        val handler = uiActionBoundary ?: return rejection(command.commandId, "UNSUPPORTED_COMMAND")
+        return resultAck(command.commandId, handler.dispatch(command))
     }
 
     private suspend fun drainLocation(command: RenderCommand, session: FlightSession): CommandAck {
@@ -211,7 +219,8 @@ class CommandGate(
             command.kind in SESSION_COMMANDS && command.sessionId.isNullOrBlank() -> "INVALID_SESSION_ID"
             command.kind in CHOICE_COMMANDS && command.choiceId.isNullOrBlank() -> "INVALID_CHOICE_ID"
             command.kind == RenderCommandKind.SET_VEHICLE_INPUT -> "UNSUPPORTED_COMMAND"
-            command.kind == RenderCommandKind.UI_ACTION -> "UNSUPPORTED_COMMAND"
+            command.kind == RenderCommandKind.UI_ACTION && uiActionBoundary == null -> "UNSUPPORTED_COMMAND"
+            command.kind == RenderCommandKind.UI_ACTION && command.uiActionId.isNullOrBlank() -> "INVALID_UI_ACTION_ID"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
                 command.kind == RenderCommandKind.CLEAR_WEAPON_TARGET) &&
                 (command.slotIndex ?: -1) < 0 -> "INVALID_SLOT_INDEX"
