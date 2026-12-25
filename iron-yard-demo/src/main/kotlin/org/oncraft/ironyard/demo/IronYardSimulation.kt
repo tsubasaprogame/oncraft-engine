@@ -1306,13 +1306,22 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         var ac = 0.0
         var steer = 0.0
         var brake = false
+        var leftFoot = false
         c.cool -= h
         c.reverse -= h
         c.seek -= h
 
         if (state == State.PLAYING && c.hp > 0) {
             if (c.i == sel) {
-                ac = (if (held("KeyW", "ArrowUp")) 1.0 else 0.0) - (if (held("KeyS", "ArrowDown")) 1.0 else 0.0)
+                val wPed = held("KeyW", "ArrowUp")
+                val sPed = held("KeyS", "ArrowDown")
+                // Left-foot braking (PLAYING): holding W + S together on a forward-moving
+                // car applies firm partial service brake while keeping a small throttle
+                // trickle (instead of pedals cancelling to pure coast). Below 15 u/s it
+                // becomes stationary hold-brake rather than reverse-drive, so releasing W
+                // (S alone) is still what engages reverse gear cleanly.
+                leftFoot = wPed && sPed && forward > 15.0 && c.hop <= 2.0
+                ac = if (leftFoot) .25 else (if (wPed) 1.0 else 0.0) - (if (sPed) 1.0 else 0.0)
                 steer = (if (held("KeyA", "ArrowLeft")) 1.0 else 0.0) - (if (held("KeyD", "ArrowRight")) 1.0 else 0.0)
                 brake = keys.contains("Space")
             } else {
@@ -1430,6 +1439,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val brakeGripDemand = if (state == State.PLAYING && c.hp > 0.0 && c.hop <= 2.0) {
             when {
                 ac * forward < 0.0 && abs(forward) > 8.0 -> IronYardMath.clip(-ac, 0.0, 1.0)
+                leftFoot && forward > 15.0 -> .55
                 brake && forward > 20.0 -> 1.0
                 else -> 0.0
             }
@@ -1624,6 +1634,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             val tractionOilFactor = if (state == State.PLAYING) 1.0 - .45 * oilDriveLoad else 1.0
             var accel = when {
                 stopping -> ac * 1450 * grip * (1.0 - brakeFade)
+                leftFoot -> -1450.0 * .85 * grip * (1.0 - brakeFade) +
+                    ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor * rearTractionFactor * .5
                 handbrake && ac <= 0.0 -> if (abs(forward) > 0.0) -sign(forward) * hbForce else 0.0
                 handbrake -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor * rearTractionFactor - hbForce * .85
                 else -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor * rearTractionFactor * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
@@ -1631,7 +1643,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // Rolling resistance: a wreck on its wheels rolls freely instead of
             // braking harder than a live car's engine braking (`0.86` vs old `2.1`).
             if (ac == 0.0 && !handbrake) accel = -forward * (if (!dead) .86 else .22)
-            else if (!stopping && !handbrake) accel -= forward * 1.25 * setup.thrust
+            else if (!stopping && !handbrake && !leftFoot) accel -= forward * 1.25 * setup.thrust
             var nextForward = forward + accel * h * air
             if (ac == 0.0 && !handbrake) {
                 // Coulomb rolling/standing floor brings slow vehicles to an exact stop
@@ -1644,7 +1656,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 val drop = min(abs(nextForward), coulomb)
                 nextForward = if (nextForward >= 0.0) nextForward - drop else nextForward + drop
             }
-            if ((stopping || (handbrake && ac <= 0.0)) && forward != 0.0 &&
+            if ((stopping || leftFoot || (handbrake && ac <= 0.0)) && forward != 0.0 &&
                 (nextForward > 0.0) != (forward > 0.0)
             ) nextForward = 0.0
             forward = nextForward
@@ -1680,7 +1692,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             (if (c.hp > 0) abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295) ||
                 (ac > .5 && (.72 * oilR + .28 * oilF) > .45) || (ac > .5 && rearWearLoad > .62)
             else abs(drift) > 95)
-        c.braking = state == State.PLAYING && (brake || (ac < 0.0 && forward > 10.0))
+        c.braking = state == State.PLAYING && (brake || leftFoot || (ac < 0.0 && forward > 10.0))
         c.reversing = state == State.PLAYING && forward < -10.0
         c.load = IronYardMath.mix(c.load, IronYardMath.clip((forward - old) / h / 1200.0, -1.0, 1.0), min(1.0, 14 * h))
         c.lastAc = if (state == State.PLAYING) ac else 0.0
