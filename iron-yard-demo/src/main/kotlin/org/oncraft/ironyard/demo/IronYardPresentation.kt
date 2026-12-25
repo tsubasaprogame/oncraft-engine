@@ -377,8 +377,11 @@ class IronYardPresentation(
         val susp = p.susp.values.sum()
         val heatTag = if (sim.state == IronYardSimulation.State.PLAYING && p.heat > .85) " · ПЕРЕГРЕВ" else ""
         val fireTag = if (sim.state == IronYardSimulation.State.PLAYING && p.tankIntegrity < .35 && p.tankFuel > 0.0) " · ПОЖАР В БАКЕ" else ""
+        val spoilerPart = p.parts["mod_spoiler"] ?: p.parts["spoiler"]
+        val wingLost = spoilerPart == null || spoilerPart.free || spoilerPart.off
+        val wingTag = if (sim.state == IronYardSimulation.State.PLAYING && p.setup.wing >= .2 && wingLost) " · БЕЗ АНТИКРЫЛА" else ""
         val damage = (if (sim.time - p.lastTime < 2) p.lastHit + " / " else "") +
-            "Двиг " + Math.round(100 - 37 * p.engine) + "%" + heatTag + fireTag + " · Подв " +
+            "Двиг " + Math.round(100 - 37 * p.engine) + "%" + heatTag + fireTag + wingTag + " · Подв " +
             Math.round(100 - 10 * susp) + "% · Потери " + p.loss
 
         // Signal is only meaningful while a race or crash-test run is actually
