@@ -1593,20 +1593,29 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // W against handbrake lets engine fight locked rear wheels (drift launch).
             // Coulomb rear-brake force proportional to surface tire friction: dry grip=1
             // gives unchanged 1260, low-grip oil/ice genuinely weakens handbrake bite.
-            // Brake disc heat and fade (PLAYING): dissipation power rises linearly with
-            // braking speed (P ~ F*v) and decays by air convection faster when rolling.
-            // One full-speed stop warms discs to ~0.2 (< 0.35 fade onset), so first-stop
-            // braking time/distance and S+Space equality stay exact baseline; only
-            // repeated back-to-back hard stops push heat above 0.35 into real fade (up to
-            // 45% loss of Coulomb brake force at max heat). MENU neither heats nor fades.
+            // Brake rotor thermal mass and fade (PLAYING): discs have real thermal inertia
+            // (~7s core time constant), so heat is NOT shed during the 1-2s acceleration
+            // between braking zones. Dissipation flux scales with speed (P ~ F*v); slow
+            // convective cooling keeps a single cold stop below fade onset 0.35 (baseline
+            // unchanged), while repeated braking stabs (and especially throttle+handbrake
+            // drag, which keeps feeding engine power into locked drums) push rotor heat past
+            // 0.35 into genuine service-brake fade. MENU neither heats nor fades.
             if (state == State.PLAYING) {
-                val brakeHeatIn = .95 * brakeGripDemand * IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.4)
-                val brakeCoolRate = .24 + .38 * IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.3)
+                // Throttle fighting handbrake (W + Space drag / brake boosting) feeds engine
+                // power continuously into rear drums even after speed stabilizes (heat not
+                // bounded by one-shot kinetic energy 1/2 m v^2), so it fades much faster
+                // than a normal single S stop. Ordinary S heat flux is unchanged (1.08).
+                val dragMul = if (brake && ac > 0.0) 2.2 else 1.0
+                val brakeHeatIn = 1.08 * dragMul * brakeGripDemand * IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.4)
+                val brakeCoolRate = .14 + .06 * IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.3)
                 c.brakeHeat = IronYardMath.clip(c.brakeHeat + (brakeHeatIn - c.brakeHeat * brakeCoolRate) * h, 0.0, 1.2)
             }
             val brakeFade = if (state == State.PLAYING)
                 IronYardMath.clip((c.brakeHeat - .35) / .65, 0.0, 1.0) * .45 else 0.0
-            val hbForce = 1260.0 * (.45 + .55 * grip) * (1.0 - brakeFade)
+            // Mechanical handbrake drums keep full baseline bite (no longitudinal fade on
+            // handbrake): heat from handbrake+throttle drag warms rotors, and that heat
+            // reduces the hydraulic service brake S force (brakeFade), never handbrake bite.
+            val hbForce = 1260.0 * (.45 + .55 * grip)
             // Longitudinal traction limit (PLAYING): driven rear tires spin first on oil.
             // Rear-biased drive weights rear oil 0.72 and front oil 0.28, traction factor
             // 1 - 0.45*oilDriveLoad (full oil 0.55, rear-only ~0.68, front-only ~0.87).
