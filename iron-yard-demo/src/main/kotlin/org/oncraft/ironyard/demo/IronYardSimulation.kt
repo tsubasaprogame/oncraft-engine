@@ -1697,12 +1697,20 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val corneringSag = if (playChassis)
             (c.steering * speedRatio * (3.4 - 1.75 * spring) * .35 + latG * (4.4 - 1.8 * spring) * cgRoll)
         else c.steering * speedRatio * (3.4 - 1.75 * spring)
-        val sag = IronYardMath.clip(-pull * 1.45, -2.5, 2.5) +
+        // Damaged struts lose spring height: residual static sag of body toward collapsed
+        // corners even when parked (PLAYING). Positive roll = lean right (left struts down
+        // give negative roll), positive pitch = nose down (front struts down give positive
+        // pitch). MENU crash lab reference posture unchanged.
+        val strutRollSag = if (playChassis)
+            IronYardMath.clip(((FR + BR) - (FL + BL)) * 1.65, -5.5, 5.5) else 0.0
+        val strutPitchSag = if (playChassis)
+            IronYardMath.clip(((FL + FR) - (BL + BR)) * 1.15, -4.2, 4.2) else 0.0
+        val sag = IronYardMath.clip(-pull * 1.45, -2.5, 2.5) + strutRollSag +
             (if (broken != null) (if (broken[1] == 'L') -1.6 else 1.6) else 0.0) + corneringSag
         val lean = .85 * (flatF - flatR) +
             (if (broken != null) (if (broken[0] == 'F') .8 else -.8) else 0.0) -
             c.load * (if (playChassis) (3.5 - 1.4 * spring) else (2.3 - 1.05 * spring)) -
-            (if (playChassis) 1.05 * wingDownforce else 0.0)
+            (if (playChassis) 1.05 * wingDownforce else 0.0) + strutPitchSag
         // Body roll/pitch springs: moderate underdamped suspension feel in PLAYING so hits and
         // weight transfer visibly rock the chassis; MENU crash-lab spring model unchanged.
         val rollK = if (playChassis) (50.0 + 42.0 * spring) else (78.0 + 64.0 * spring)

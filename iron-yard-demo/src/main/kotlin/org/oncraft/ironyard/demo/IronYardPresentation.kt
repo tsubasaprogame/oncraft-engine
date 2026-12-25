@@ -147,7 +147,8 @@ class IronYardPresentation(
             c.Z = IronYardMath.mix(c.Z, c.z, k)
             c.A += k * IronYardMath.wrap(c.yaw - c.A)
             val totalTires = TIRE_KEYS.sumOf { c.tires[it] ?: 1.0 }
-            c.sink = min(4.2, c.r * .048 * (4 - totalTires))
+            val strutSink = if (sim.state == IronYardSimulation.State.PLAYING) min(2.4, c.susp.values.sum() * .18) else 0.0
+            c.sink = min(4.2, c.r * .048 * (4 - totalTires)) + strutSink
             for (p in c.parts.values) {
                 val bend = p.bend ?: continue
                 val t = IronYardMath.clip((sim.time - bend.start) / bend.duration, 0.0, 1.0)
