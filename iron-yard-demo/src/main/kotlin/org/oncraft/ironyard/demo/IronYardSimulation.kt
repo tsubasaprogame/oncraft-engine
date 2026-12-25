@@ -919,7 +919,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             }
         }
         if (state == State.PLAYING) {
-            c.rollV = IronYardMath.clip(c.rollV + dx * force * 95.0, -145.0, 145.0)
+            c.rollV = IronYardMath.clip(c.rollV + dx * force * 95.0 * IronYardCar.cgTrackFactor(c), -145.0, 145.0)
             c.pitchV = IronYardMath.clip(c.pitchV - dz * force * 62.0, -95.0, 95.0)
             if (force > .55) c.up = max(c.up, force * (if (corner) 92.0 else 64.0))
         } else {
@@ -1202,6 +1202,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
     // ------------------------------------------------------------------ driving
 
     fun drive(c: IronYardCar, h: Double) {
+        val yawAtStart = c.yaw
         val s = sin(c.yaw)
         val b = cos(c.yaw)
         var forward = c.vx * s + c.vz * b
@@ -1547,9 +1548,16 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val spring = setup.spring
         val broken = c.broken
         val playChassis = state == State.PLAYING
+        // Lateral G from actual cornering (centripetal accel ~ forward * actualYawRate)
+        // rather than steering angle alone (on oil/slide steering can be big with low turn rate).
+        val actualYawRate = (c.yaw - yawAtStart) / max(1e-5, h)
+        val latG = IronYardMath.clip(forward * actualYawRate / 1400.0, -2.5, 2.5)
+        val cgRoll = IronYardCar.cgTrackFactor(c)
+        val corneringSag = if (playChassis)
+            (c.steering * speedRatio * (3.4 - 1.75 * spring) * .35 + latG * (4.4 - 1.8 * spring) * cgRoll)
+        else c.steering * speedRatio * (3.4 - 1.75 * spring)
         val sag = IronYardMath.clip(-pull * 1.45, -2.5, 2.5) +
-            (if (broken != null) (if (broken[1] == 'L') -1.6 else 1.6) else 0.0) +
-            c.steering * speedRatio * (3.4 - 1.75 * spring)
+            (if (broken != null) (if (broken[1] == 'L') -1.6 else 1.6) else 0.0) + corneringSag
         val lean = .85 * (flatF - flatR) +
             (if (broken != null) (if (broken[0] == 'F') .8 else -.8) else 0.0) -
             c.load * (if (playChassis) (3.5 - 1.4 * spring) else (2.3 - 1.05 * spring))

@@ -246,6 +246,12 @@ class IronYardCar(val i: Int, val sceneCar: SceneCar) {
         fun deformableKey(key: String): Boolean =
             Regex("^(hood|deck|roof|fender|quarter|door|valance|frame)").containsMatchIn(key)
 
+        /** CG height / track width roll propensity normalized to reference stock type 7 (~1.0). */
+        fun cgTrackFactor(c: IronYardCar): Double {
+            val hCg = c.r * .55 + c.dims[1] * .45
+            return IronYardMath.clip((hCg / kotlin.math.max(30.0, c.w)) / (40.5 / 47.0), .8, 1.35)
+        }
+
         /** Direct port of `spec(c)`. */
         fun spec(c: IronYardCar) {
             val valOf: (Int, Double) -> Double = { idx, fallback -> if (c.cfg[idx] < 0) fallback else c.cfg[idx] / 9.0 }
