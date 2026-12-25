@@ -889,7 +889,14 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // obstacle (`closing` = true normal velocity). A shallow 5 deg wall graze at high
         // tangential speed should hurt less than a steep 35 deg scrape, not equal it.
         val rubPressure = if (state == State.PLAYING && graze) IronYardMath.clip(closing / 150.0, .2, 1.0) else 1.0
-        val force = IronYardMath.clip(.67 * normal + .32 * normal * normal + .27 * rub * rubPressure, .052, 2.05) / sqrt(c.m)
+        // Nitro over-speed slam factor (PLAYING car impacts): loadC and normal saturate
+        // around ~1128 loadC, flattening head-on damage from ~1400 u/s to 2800 u/s. Scale
+        // force continuously for real normal closing above 1150 u/s (~83 km/h) so nitro
+        // collisions above that threshold stay proportionally dangerous. Explosions use
+        // their own overpressure model and are untouched.
+        val overShock = if (state == State.PLAYING && !ignoreZoneCooldown)
+            IronYardMath.clip((closing - 1150.0) / 1600.0, 0.0, 1.5) else 0.0
+        val force = IronYardMath.clip(.67 * normal + .32 * normal * normal + .27 * rub * rubPressure, .052, 2.05) / sqrt(c.m) * (1.0 + .55 * overShock)
         if (c.i != sel && state == State.PLAYING && force > .45) c.seek = min(c.seek, .18)
         val d = (c.damage[zone] ?: 0.0) + force
         c.damage[zone] = d
