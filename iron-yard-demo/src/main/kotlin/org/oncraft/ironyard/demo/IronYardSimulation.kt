@@ -468,7 +468,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.braking = false; c.reversing = false
             c.sink = 0.0
             c.lastHit = ""; c.lastTime = -10.0; c.spin = 0.0; c.turn = 0.0; c.hp = 100.0
-            c.cool = 0.0; c.reverse = 0.0; c.stuck = 0.0
+            c.cool = 0.0; c.evadeX = 0.0; c.evadeZ = 0.0; c.reverse = 0.0; c.stuck = 0.0
             c.score = 0; c.kos = 0; c.chain = 0; c.chainTime = -10.0
             c.paid = HashMap()
             c.nos = 55.0; c.boost = false; c.rearm = 0.0; c.loss = 0
@@ -733,6 +733,32 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         if (q != null) {
             val loadQ = min(1250.0, .34 * speed + .66 * j / q.m * 1.7)
             hit(q, -nx, -nz, px, pz, loadQ, slide, speed)
+            if (state == State.PLAYING && speed > 170.0) {
+                // After a real impact send AI cars to open interior space (~680 u from the
+                // impact point, clamped well inside the ring) for a clean run-up instead of
+                // re-colliding with the bumper 150 u away every third of a second.
+                for ((a, other) in listOf(c to q, q to c)) {
+                    if (a.i == sel) continue
+                    var vxA = a.x - px
+                    var vzA = a.z - pz
+                    var vl = hypot(vxA, vzA)
+                    if (vl < 1.0) {
+                        vxA = a.x - other.x
+                        vzA = a.z - other.z
+                        vl = hypot(vxA, vzA).coerceAtLeast(1.0)
+                    }
+                    var tx = px + (vxA / vl) * 680.0
+                    var tz = pz + (vzA / vl) * 680.0
+                    val tr = hypot(tx, tz)
+                    if (tr > 820.0) {
+                        tx *= 820.0 / tr
+                        tz *= 820.0 / tr
+                    }
+                    a.evadeX = tx
+                    a.evadeZ = tz
+                    a.cool = max(a.cool, 1.15)
+                }
+            }
             if (preC > 0 && preQ != null && preQ > 0) {
                 award(c, q, preQ - q.hp, speed, attack / sum, q.hp <= 0)
                 award(q, c, preC - c.hp, speed, counter / sum, c.hp <= 0)
@@ -755,12 +781,20 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val corner = if (endOn) ax > .47 else az > .38
         val zone = if (corner) end + side else if (endOn) end else side
         val graze = abs(slide) > max(190.0, speed * 1.38)
-        if ((speed < 73 && !graze) || time - (c.last[zone] ?: -1.0) < (if (graze) .19 else .115) || c.hp <= 0) return
+        // In active derby rounds consecutive hits on the same zone need a real rebound
+        // window (and grazing needs some normal load, not zero-pressure rubbing) so a
+        // melee scrum does not apply 8 hits/sec on one door. Crash lab (MENU) is unchanged.
+        val zoneCooldown = if (state == State.PLAYING) (if (graze) .32 else .24) else (if (graze) .19 else .115)
+        val grazeMinLoadOk = state != State.PLAYING || !graze || speed >= 45.0
+        if ((speed < 73 && !graze) || !grazeMinLoadOk || time - (c.last[zone] ?: -1.0) < zoneCooldown || c.hp <= 0) return
         c.last[zone] = time
-        if (c.i != sel && speed > 315) c.reverse = .6 + rng.next() * .55
+        // Only heavy nose/tail slams trigger a brief recovery reverse (never on side scrapes
+        // or medium hits, where backing away made AI passive and slow). Never re-arm mid-reverse.
+        if (c.i != sel && endOn && speed > 560.0 && c.reverse <= 0.0) c.reverse = .35 + rng.next() * .25
         val normal = IronYardMath.clip((speed - 48) / 540.0, 0.0, 2.0)
         val rub = IronYardMath.clip((abs(slide) - 145) / 850.0, 0.0, 1.0)
         val force = IronYardMath.clip(.67 * normal + .32 * normal * normal + .27 * rub, .052, 2.05) / sqrt(c.m)
+        if (c.i != sel && state == State.PLAYING && force > .45) c.seek = min(c.seek, .18)
         val d = (c.damage[zone] ?: 0.0) + force
         c.damage[zone] = d
         val F = end == "F"
@@ -802,7 +836,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val wheel = end + side
         val nearWheel = hypot(abs(x) - c.w, abs(z) - axle(c))
         val wheelLoad = force * IronYardMath.clip(1 - nearWheel / (c.r * 3.35), 0.0, 1.0) *
-            (1.04 + .34 * c.setup.spring) * (if (skirt != null && !skirt.free && !endOn) 1 - .16 * c.setup.side else 1.0)
+            (1.04 + .34 * c.setup.spring) * (if (skirt != null && !skirt.free && !endOn) 1 - .16 * c.setup.side else 1.0) *
+            (if (state == State.PLAYING) .9 else 1.0)
         c.susp[wheel] = min(2.5, (c.susp[wheel] ?: 0.0) + wheelLoad)
         if (wheelLoad > .24) {
             val tireStress = wheelLoad * (1.08 - .26 * c.setup.tire)
@@ -1012,7 +1047,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 drop("rails")
             }
         }
-        if ((c.susp[wheel] ?: 0.0) > 1.73 + .36 * c.setup.tire && c.broken == null) {
+        val detachThreshold = (if (state == State.PLAYING) 1.95 else 1.73) + .36 * c.setup.tire
+        if ((c.susp[wheel] ?: 0.0) > detachThreshold && c.broken == null) {
             drop("wheel$wheel")
             c.broken = wheel
             c.susp[wheel] = 2.5
@@ -1054,9 +1090,13 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     val possible = cars.filter { it !== c && it.hp > 0 }
                     var best = Double.POSITIVE_INFINITY
                     for (q in possible) {
+                        val d = hypot(c.x - q.x, c.z - q.z)
                         val heading = IronYardMath.wrap(atan2(q.x - c.x, q.z - c.z) - c.yaw)
-                        val score = hypot(c.x - q.x, c.z - q.z) * (.86 + rng.next() * .28) *
-                            (.92 + .35 * abs(heading)) * (if (q.hp < 29) .72 else 1.0)
+                        // Prefer targets at ramming run-up distance over hugging a point-blank
+                        // hull where cars can only push each other at walking pace.
+                        val closePenalty = if (d < 260.0) 1.75 else 1.0
+                        val score = d * (.86 + rng.next() * .28) *
+                            (.92 + .35 * abs(heading)) * closePenalty * (if (q.hp < 29) .72 else 1.0)
                         if (score < best) {
                             best = score
                             c.target = q
@@ -1076,14 +1116,50 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     )
                     steer = IronYardMath.clip(delta * 2.5, -1.0, 1.0)
                     ac = if (abs(delta) > 1.3) .48 else .9
-                    c.stuck = if (abs(forward) < 110) c.stuck + h else 0.0
-                    if ((c.stuck > .48 && c.reverse <= 0) ||
-                        (hypot(c.x, c.z) > 975 && c.x * s + c.z * b > 0 && c.reverse < -.7)
+                    if (c.cool > 0.0 && c.reverse <= 0.0) {
+                        // Committed run-out to the open-space evade point chosen in contact().
+                        val evDelta = IronYardMath.wrap(atan2(c.evadeX - c.x, c.evadeZ - c.z) - c.yaw)
+                        val evDist = hypot(c.evadeX - c.x, c.evadeZ - c.z)
+                        steer = IronYardMath.clip(evDelta * 2.2, -1.0, 1.0)
+                        ac = if (abs(evDelta) > 1.45) .7 else 1.0
+                        if (evDist < 170.0) c.cool = min(c.cool, 0.1)
+                    } else if (c.reverse <= 0.0) {
+                        // Local obstacle avoidance: steer around non-target hulls sitting in the
+                        // charge lane instead of shoving into them nose-first at walking speed.
+                        val sbYaw = sin(c.yaw)
+                        val cbYaw = cos(c.yaw)
+                        var avoid = 0.0
+                        for (q in cars) {
+                            if (q === c || !q.active || q === c.target) continue
+                            val dx = q.x - c.x
+                            val dz = q.z - c.z
+                            if (dx * dx + dz * dz > 300.0 * 300.0) continue
+                            val lx = dx * cbYaw - dz * sbYaw
+                            val lz = dx * sbYaw + dz * cbYaw
+                            if (lz < -10.0 || lz > 260.0) continue
+                            val halfW = c.w + q.w + 22.0
+                            if (abs(lx) >= halfW) continue
+                            val longFactor = IronYardMath.clip(1.0 - lz / 260.0, 0.0, 1.0)
+                            val latFactor = IronYardMath.clip(1.0 - abs(lx) / halfW, 0.0, 1.0)
+                            val dir = if (lx > 8.0) -1.0 else if (lx < -8.0) 1.0 else (if (c.i % 2 == 0) 1.0 else -1.0)
+                            avoid += dir * longFactor * latFactor * 2.1
+                        }
+                        if (abs(avoid) > .05) {
+                            steer = IronYardMath.clip(steer + avoid, -1.0, 1.0)
+                            ac = maxOf(ac, .82)
+                        }
+                    }
+                    // Stuck timer measures failed FORWARD progress only (never during reverse).
+                    c.stuck = if (c.reverse <= 0.0 && ac > 0.0 && abs(forward) < 120) c.stuck + h else 0.0
+                    if (c.reverse <= 0.0 && (
+                        c.stuck > .55 ||
+                            (hypot(c.x, c.z) > 975 && c.x * s + c.z * b > 0 && c.reverse < -.6)
+                        )
                     ) {
-                        c.reverse = 1.24
+                        c.reverse = 1.05
                         c.stuck = 0.0
                     }
-                    if (c.reverse > 0) {
+                    if (c.reverse > 0.0) {
                         ac = -1.0
                         steer = -steer
                     }
@@ -1130,8 +1206,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             (1 - .09 * (front + rear)) * (if (c.broken != null) .69 else 1.0)
         // A wreck (`hp <= 0`) cannot steer: bent-suspension steering pull must not
         // curve its path. Living cars keep steering input and damage-induced pull.
+        // Suspension pull is noticeable (bent rim tugs the car to one side) but capped so a
+        // single damaged wheel cannot lock the car into 25%-steer circles against a wall.
         steer = if (state == State.MENU || c.hp <= 0) 0.0 else
-            steer * (1 - .38 * front) * (1 - .15 * flatF) + IronYardMath.clip(.086 * (FL - FR) + .035 * (BL - BR) + .068 * pull, -.25, .25)
+            steer * (1 - .38 * front) * (1 - .15 * flatF) + IronYardMath.clip(.036 * (FL - FR) + .016 * (BL - BR) + .03 * pull, -.09, .09)
         val speedRatio = IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.4)
         val sideSpeed = c.vx * b - c.vz * s
         val grip = setup.grip * (1 - .47 * props.slickAt(c.x, c.z)) * (1 - .19 * flatR - .055 * flatF) *
@@ -1193,7 +1271,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         c.x += h * c.vx
         c.z += h * c.vz
         c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0))
-        c.turn *= exp(-(2.2 + grip * .48 - rear * 1.1) * h)
+        // Tire-scrub yaw damping in active play: four tires resist spinning the chassis
+        // in place, so impact `turn` unwinds briskly instead of pirouetting for 2-3s at
+        // 10 km/h. Rear suspension damage weakens this damping (loose tail stays looser).
+        val turnDamp = if (state == State.PLAYING) (5.4 + 1.6 * grip - rear * 1.2).coerceAtLeast(3.4)
+            else (2.2 + grip * .48 - rear * 1.1)
+        c.turn *= exp(-turnDamp * h)
         val spring = setup.spring
         val broken = c.broken
         val sag = IronYardMath.clip(-pull * 1.45, -2.5, 2.5) +

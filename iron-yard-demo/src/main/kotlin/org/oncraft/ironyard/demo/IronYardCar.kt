@@ -149,6 +149,8 @@ class IronYardCar(val i: Int, val sceneCar: SceneCar) {
     var target: IronYardCar? = null
     var seek: Double = 0.0
     var cool: Double = 0.0
+    var evadeX: Double = 0.0
+    var evadeZ: Double = 0.0
     var reverse: Double = 0.0
     var stuck: Double = 0.0
     var front: Double? = null
