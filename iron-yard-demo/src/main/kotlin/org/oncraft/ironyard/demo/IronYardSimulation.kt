@@ -1300,7 +1300,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val oil = props.slickAt(c.x, c.z)
         val grip = setup.grip * (1 - .47 * oil) * (1 - .19 * flatR - .055 * flatF) *
             (1 + .19 * wing * speedRatio) * (1 - .46 * rear) * (if (c.broken != null) .74 else 1.0)
-        val turnRate = (if (brake) 3.48 else 2.48) * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
+        // Trail-braking load transfer (PLAYING): holding S while turning loads the front
+        // tires, adding front-end bite during the rolling brake phase (forward > 120) so
+        // the nose turns into the apex instead of plowing straight. Straight-line S brake
+        // and W cornering formulas are unchanged.
+        val trailFactor = if (state == State.PLAYING && !brake && ac < 0.0 && forward > 120.0 && abs(steer) > .05) 1.32 else 1.0
+        val turnRate = (if (brake) 3.48 else 2.48) * trailFactor * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
         val old = forward
         c.steering = IronYardMath.mix(c.steering, steer, min(1.0, h * (12 - 3 * speedRatio)))
         val drift: Double
@@ -1310,37 +1315,52 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         } else {
             val dead = c.hp <= 0
             val stopping = ac * forward < 0 && abs(forward) > 8
+            val handbrake = brake && !dead && c.hop <= 2
             val air = if (c.hop > 2) .25 else 1.0
             val rev = if (ac < 0) min(445.0, speed * .57) else speed
             val rate = if (c.boost) 1.97 else 1.25
             // Engine power accelerates remaining hull mass; Coulomb tire braking
             // (`stopping`) cancels mass out (mu*m*g / m) and therefore does not scale.
             val massRatio = if (state == State.PLAYING) IronYardMath.clip(c.fullMass / max(.5, c.m), 1.0, 1.18) else 1.0
-            var accel = if (stopping) ac * 1450 * grip else
-                ac * rev * rate * setup.thrust * massRatio * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
+            // Handbrake locks rear axle only: bounded Coulomb friction force (1260 at grip 1,
+            // weaker than 4-wheel S=1450), linear decel with clean stop instead of exponential
+            // tail. S+Space shares the tire friction circle (never exceeds S alone). Holding
+            // W against handbrake lets engine fight locked rear wheels (drift launch).
+            val hbForce = 1260.0 * (.7 + .3 * grip)
+            var accel = when {
+                stopping -> ac * 1450 * grip
+                handbrake && ac <= 0.0 -> if (abs(forward) > 0.0) -sign(forward) * hbForce else 0.0
+                handbrake -> ac * rev * rate * setup.thrust * massRatio - hbForce * .85
+                else -> ac * rev * rate * setup.thrust * massRatio * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
+            }
             // Rolling resistance: a wreck on its wheels rolls freely instead of
             // braking harder than a live car's engine braking (`0.86` vs old `2.1`).
-            if (ac == 0.0) accel = -forward * (if (!dead) .86 else .22)
-            else if (!stopping) accel -= forward * 1.25 * setup.thrust
+            if (ac == 0.0 && !handbrake) accel = -forward * (if (!dead) .86 else .22)
+            else if (!stopping && !handbrake) accel -= forward * 1.25 * setup.thrust
             var nextForward = forward + accel * h * air
-            if (ac == 0.0) {
+            if (ac == 0.0 && !handbrake) {
                 // Coulomb rolling/standing floor brings slow vehicles to an exact stop
                 // without exponential tail creep.
                 val coulomb = (if (!dead) 24.0 else 95.0) * h * air
                 val drop = min(abs(nextForward), coulomb)
                 nextForward = if (nextForward >= 0.0) nextForward - drop else nextForward + drop
             }
+            if ((stopping || (handbrake && ac <= 0.0)) && forward != 0.0 &&
+                (nextForward > 0.0) != (forward > 0.0)
+            ) nextForward = 0.0
             forward = nextForward
             if (abs(forward) < 1.2 && ac == 0.0) forward = 0.0
             forward = IronYardMath.clip(forward, min(-445.0, old + 640 * h), max(speed, old - 640 * h))
-            if (brake) forward *= exp(-2.1 * h)
+            if (brake && state != State.PLAYING) forward *= exp(-2.1 * h)
 
             // Lateral friction: exponential tire grip for ordinary slip, capped at a
             // Coulomb sliding-deceleration ceiling so violent side impacts skid
             // across the arena instead of losing ~95% lateral speed in 0.5s. Wrecks
-            // slide on unsteered tires without active cornering grip.
+            // slide on unsteered tires without active cornering grip. Handbrake loosens
+            // rear lateral bite (still much higher than 1.08 so hull rotates instead of
+            // skating sideways like on ice).
             val latAir = if (c.hop > 2) .3 else 1.0
-            val latRate = (if (dead) 1.5 else if (brake) 1.08 else 5.8 * grip) * latAir
+            val latRate = (if (dead) 1.5 else if (brake) (if (state == State.PLAYING) 2.3 * grip else 1.08) else 5.8 * grip) * latAir
             // Friction ceiling mu*N also drops on spilled oil so oil slicks genuinely
             // lengthen sideways slides instead of being masked by the dry-asphalt cap.
             val maxDecel = if (dead) 380.0 else 980.0 * (1.0 - .55 * oil)
