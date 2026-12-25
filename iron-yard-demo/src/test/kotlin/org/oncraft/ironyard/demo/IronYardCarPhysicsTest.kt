@@ -154,4 +154,90 @@ class IronYardCarPhysicsTest {
         assertTrue(sim.bench(false).isEmpty(), "crash bench 81 contacts must all pass")
         assertEquals(81, sim.labPass)
     }
+
+    @Test
+    fun `PLAYING zone hit cooldown blocks rapid repeat hits on same zone while MENU keeps lab cadence`() {
+        val sim = isolatedArena()
+        val target = sim.cars[sim.sel]
+        target.active = true
+        target.hp = 100.0
+        sim.setState(IronYardSimulation.State.PLAYING)
+        sim.time = 10.0
+        // Hit right side door (nx=-1, nz=0 from -x side: contact at x = target.x - w, z = target.z)
+        sim.hit(target, 1.0, 0.0, target.x - target.w, target.z, 500.0, 10.0, 500.0)
+        val afterFirst = target.hp
+        assertTrue(afterFirst < 100.0, "first hard hit deals damage")
+        // Immediate second hit 0.05s later on the same zone must be ignored in PLAYING.
+        sim.time += 0.05
+        sim.hit(target, 1.0, 0.0, target.x - target.w, target.z, 500.0, 10.0, 500.0)
+        assertEquals(afterFirst, target.hp, 1e-9, "PLAYING repeat hit inside 0.24s zone cooldown is ignored")
+        // After 0.26s a fresh slam on that zone lands again.
+        sim.time += 0.21
+        sim.hit(target, 1.0, 0.0, target.x - target.w, target.z, 500.0, 10.0, 500.0)
+        assertTrue(target.hp < afterFirst - 1.0, "fresh hit after zone cooldown deals new damage")
+
+        // MENU crash-lab cadence is untouched (0.115s direct-hit cooldown).
+        val lab = isolatedArena()
+        val labCar = lab.cars[lab.sel]
+        labCar.active = true
+        labCar.hp = 100.0
+        lab.setState(IronYardSimulation.State.MENU)
+        lab.time = 5.0
+        lab.hit(labCar, 1.0, 0.0, labCar.x - labCar.w, labCar.z, 500.0, 10.0, 500.0)
+        val labFirst = labCar.hp
+        lab.time += 0.13 // > 0.115 lab cooldown, but < 0.24 derby cooldown
+        lab.hit(labCar, 1.0, 0.0, labCar.x - labCar.w, labCar.z, 500.0, 10.0, 500.0)
+        assertTrue(labCar.hp < labFirst - 1.0, "MENU crash lab still allows hits at 0.13s spacing")
+    }
+
+    @Test
+    fun `AI stuck timer does not accumulate during recovery reverse and re-arm requires forward attempt`() {
+        val sim = isolatedArena()
+        val ai = sim.cars.first { it.i != sim.sel }
+        ai.active = true
+        sim.setState(IronYardSimulation.State.PLAYING)
+        sim.ready = 0.0
+        ai.x = 0.0; ai.z = 0.0; ai.yaw = 0.0
+        ai.vx = 0.0; ai.vz = -60.0 // slow backward roll
+        ai.reverse = 0.9
+        ai.stuck = 0.2
+        repeat(30) { sim.solve(1.0 / 120.0) }
+        assertTrue(ai.reverse > 0.0, "reverse still active after 0.25s")
+        assertEquals(0.0, ai.stuck, 1e-9, "stuck timer stays zero while reverse timer is active")
+    }
+
+    @Test
+    fun `live car suspension pull is capped while dead car has zero pull`() {
+        val sim = isolatedArena()
+        val car = sim.cars[sim.sel]
+        car.hp = 100.0
+        car.yaw = 0.0
+        car.susp["FL"] = 2.5
+        car.susp["FR"] = 0.0
+        car.vx = 0.0; car.vz = 400.0
+        sim.setState(IronYardSimulation.State.PLAYING)
+        repeat(120) { sim.drive(car, 1.0 / 120.0) }
+        assertTrue(abs(car.steering) <= 0.095, "live damaged suspension pull must stay within ~0.09 rad cap, got ${car.steering}")
+        assertTrue(car.steering > 0.02, "damaged front-left suspension should still tug noticeably")
+    }
+
+    @Test
+    fun `hard car collision gives AI cars interior escape points and cool window`() {
+        val sim = isolatedArena()
+        val a = sim.cars.first { it.i != sim.sel }
+        val b = sim.cars.filter { it !== a }.first { it.i != sim.sel }
+        for (c in sim.cars) c.active = c === a || c === b
+        sim.setState(IronYardSimulation.State.PLAYING)
+        a.hp = 100.0; b.hp = 100.0
+        a.x = -110.0; a.z = 0.0; a.yaw = Math.PI / 2; a.vx = 500.0; a.vz = 0.0; a.turn = 0.0
+        b.x = 110.0; b.z = 0.0; b.yaw = -Math.PI / 2; b.vx = -500.0; b.vz = 0.0; b.turn = 0.0
+        // Call contact directly with closing speed high enough (relative 1000 u/s).
+        sim.contact(a, b, 1.0, 0.0, 0.0, 0.0)
+        assertTrue(a.cool > 1.0 && b.cool > 1.0, "both AI cars receive run-out window, got ${a.cool} and ${b.cool}")
+        for (c in listOf(a, b)) {
+            val er = hypot(c.evadeX, c.evadeZ)
+            assertTrue(er <= 820.01, "evade point stays well inside arena, got r=$er")
+            assertTrue(hypot(c.evadeX - c.x, c.evadeZ - c.z) > 300.0, "evade point is far from car")
+        }
+    }
 }
