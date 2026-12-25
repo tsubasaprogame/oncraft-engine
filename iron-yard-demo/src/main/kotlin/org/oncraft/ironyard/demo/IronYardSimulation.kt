@@ -1420,7 +1420,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // the nose turns into the apex instead of plowing straight. Straight-line S brake
         // and W cornering formulas are unchanged.
         val trailFactor = if (state == State.PLAYING && !brake && ac < 0.0 && forward > 120.0 && abs(steer) > .05) 1.32 else 1.0
-        val turnRate = (if (brake) 3.48 else 2.48) * trailFactor * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
+        // Bicycle-model wheelbase geometry (PLAYING): yaw rate from a given steering angle
+        // scales as v/L_wheelbase, so long-wheelbase hearses/trucks arc wider while short
+        // hot-hatches pivot tighter. MENU crash-lab steering rate calibration unchanged.
+        val wheelbase = c.parts["wheelFL"]?.let { abs(it.pz) * 2.0 } ?: (c.l * 1.2)
+        val wbFactor = if (state == State.PLAYING) IronYardMath.clip(138.0 / max(60.0, wheelbase), .84, 1.22) else 1.0
+        val turnRate = (if (brake) 3.48 else 2.48) * trailFactor * wbFactor * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
         val old = forward
         c.steering = IronYardMath.mix(c.steering, steer, min(1.0, h * (12 - 3 * speedRatio)))
         val drift: Double
