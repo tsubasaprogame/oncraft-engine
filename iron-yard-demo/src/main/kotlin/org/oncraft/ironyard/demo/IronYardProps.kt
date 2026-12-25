@@ -686,6 +686,21 @@ class IronYardProps(private val sim: IronYardSimulation) {
         slicks += Slick(k, x, z, sim.time, 52.0 + rng.next() * 24.0)
     }
 
+    /** Smooth oil film coverage (0..1) without hard edge step so local grip/yaw forces never chatter. */
+    fun slickSmoothAt(x: Double, z: Double): Double {
+        var best = 0.0
+        for (o in slicks) {
+            val rad = o.r * min(1.0, (sim.time - o.t0) / 1.6)
+            if (rad <= 4.0) continue
+            val d = hypot(x - o.x, z - o.z)
+            if (d >= rad) continue
+            val t = if (d <= rad * .62) 0.0 else (d - rad * .62) / (rad * .38)
+            val cov = 1.0 - t * t * (3.0 - 2.0 * t)
+            if (cov > best) best = cov
+        }
+        return best
+    }
+
     fun slickAt(x: Double, z: Double): Double {
         for (o in slicks) {
             val r = o.r * min(1.0, (sim.time - o.t0) / 1.6)
@@ -729,6 +744,20 @@ class IronYardProps(private val sim: IronYardSimulation) {
             if (!a.awake) continue
             for (b in live.toList()) {
                 if (a !== b) bodyHit(a, b)
+            }
+        }
+        // Ring containment after car pushes: integrate() clamps before carHit(), which can
+        // shove a heavy prop past the arena ring for one frame. Keep centers inside lim and
+        // cancel outward normal velocity so pinned props press against barrier, not outside it.
+        for (b in live) {
+            val lim = 1136.0 - b.r
+            val r = hypot(b.C[0], b.C[2])
+            if (r > lim) {
+                val nx = b.C[0] / r; val nz = b.C[2] / r
+                b.C[0] = nx * lim; b.C[2] = nz * lim
+                val vn = b.V[0] * nx + b.V[2] * nz
+                if (vn > 0.0) { b.V[0] -= vn * nx; b.V[2] -= vn * nz }
+                b.dirty = true
             }
         }
     }
