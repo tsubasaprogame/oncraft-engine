@@ -100,4 +100,42 @@ class IronYardLeftFootBrakePhysicsTest {
         assertEquals(cc.vz, lf.vz, 1e-9, "MENU W+S stays identical to zero-ac coast")
         assertTrue(!lf.braking, "MENU never lights PLAYING brake flag from left foot")
     }
+
+    private class Corner(val meanYawRate: Double, val endSpeed: Double, val peakPitch: Double)
+
+    private fun corner(keys: List<String>, vz0: Double = 900.0): Corner {
+        val (sim, c) = rig(vz0)
+        for (k in keys) sim.keyDown(k, false)
+        var sumRate = 0.0; var cnt = 0; var prevYaw = c.yaw; var peakPitch = 0.0
+        for (i in 0 until 54) {
+            sim.drive(c, 1.0 / 120.0)
+            c.x = 0.0; c.z = 0.0
+            val dy = c.yaw - prevYaw; prevYaw = c.yaw
+            if (i >= 12) { sumRate += abs(dy) * 120.0; cnt++ }
+            peakPitch = maxOf(peakPitch, c.pitch)
+        }
+        return Corner(sumRate / maxOf(1, cnt), kotlin.math.hypot(c.vx, c.vz), peakPitch)
+    }
+
+    @Test
+    fun `left foot turn-in bites sharper than full throttle cornering and scrubs speed`() {
+        val wTurn = corner(listOf("KeyW", "KeyA"))
+        val coastTurn = corner(listOf("KeyA"))
+        val lfTurn = corner(listOf("KeyW", "KeyS", "KeyA"))
+        assertTrue(lfTurn.meanYawRate > wTurn.meanYawRate + .15,
+            "left-foot front load transfer turns sharper than W throttle cornering (${lfTurn.meanYawRate} vs ${wTurn.meanYawRate})")
+        assertTrue(lfTurn.meanYawRate > coastTurn.meanYawRate + .15,
+            "left-foot turn-in beats passive coasting cornering (${lfTurn.meanYawRate} vs ${coastTurn.meanYawRate})")
+        assertTrue(lfTurn.endSpeed < wTurn.endSpeed - 60.0, "left-foot cornering scrubs forward speed relative to W (${lfTurn.endSpeed} vs ${wTurn.endSpeed})")
+    }
+
+    @Test
+    fun `straight left foot braking has no artificial yaw and front load transfer pitches nose down`() {
+        val straightYaw = corner(listOf("KeyW", "KeyS"))
+        assertEquals(0.0, straightYaw.meanYawRate, 1e-12, "straight W+S without steering produces zero yaw rate")
+
+        val coast = corner(listOf(), vz0 = 650.0)
+        val lf = corner(listOf("KeyW", "KeyS"), vz0 = 650.0)
+        assertTrue(lf.peakPitch > coast.peakPitch + .5, "left-foot brake load transfer dives nose forward more than coast (${lf.peakPitch} vs ${coast.peakPitch})")
+    }
 }

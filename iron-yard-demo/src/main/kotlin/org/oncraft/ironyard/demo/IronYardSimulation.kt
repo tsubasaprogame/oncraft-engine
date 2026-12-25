@@ -1569,6 +1569,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // the nose turns into the apex instead of plowing straight. Straight-line S brake
         // and W cornering formulas are unchanged.
         val trailFactor = if (state == State.PLAYING && !brake && ac < 0.0 && forward > 120.0 && abs(steer) > .05) 1.32 else 1.0
+        // Left-foot braking front load transfer (PLAYING): partial brake with throttle still
+        // pressed loads front outside tire for turn-in bite (rally/derby pivot technique)
+        // without full lift-off. Active only with steering and forward speed > 80.
+        val leftFootTurnFactor = if (leftFoot && abs(steer) > .05 && forward > 80.0) 1.20 else 1.0
         // Bicycle-model wheelbase geometry (PLAYING): yaw rate from a given steering angle
         // scales as v/L_wheelbase, so long-wheelbase hearses/trucks arc wider while short
         // hot-hatches pivot tighter. MENU crash-lab steering rate calibration unchanged.
@@ -1580,7 +1584,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // level scales all setups equally so suspension tuning comparisons are preserved.
         val throttleLoad = if (state == State.PLAYING && c.hp > 0 && c.hop <= 2) IronYardMath.clip(ac, 0.0, 1.0) else 0.0
         val frictionCircleTurn = 1.0 - .12 * throttleLoad
-        val turnRate = (if (brake) 3.48 else 2.48) * trailFactor * wbFactor * frictionCircleTurn * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
+        val turnRate = (if (brake) 3.48 else 2.48) * trailFactor * leftFootTurnFactor * wbFactor * frictionCircleTurn * (1 - .22 * speedRatio) * (1 - .13 * (c.m - 1)) * (1 - .21 * front)
         val old = forward
         c.steering = IronYardMath.mix(c.steering, steer, min(1.0, h * (12 - 3 * speedRatio)))
         val drift: Double
