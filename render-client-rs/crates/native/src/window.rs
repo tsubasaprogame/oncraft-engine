@@ -2001,9 +2001,143 @@ impl WindowApp {
         Ok(())
     }
 
+    fn handle_focused_text_input(&mut self, event: &winit::event::KeyEvent) -> bool {
+        let Some(key) = self.ui_interaction.focused_input().map(str::to_owned) else {
+            return false;
+        };
+        let action_id = self.ui_interaction.focused_input_action().unwrap_or("ui-text-input").to_owned();
+        match &event.logical_key {
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
+                self.ui_interaction.set_focused_input(None, None);
+                return true;
+            }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter) => {
+                let value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
+                self.ui_interaction.set_focused_input(None, None);
+                self.forward_ui_action_to_host(&action_id, Some(&value));
+                return true;
+            }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) => {
+                let mut value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
+                value.pop();
+                self.ui_interaction.set_text_input(&key, value);
+                return true;
+            }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => {
+                let mut value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
+                value.push(' ');
+                self.ui_interaction.set_text_input(&key, value);
+                return true;
+            }
+            _ => {}
+        }
+        if let Some(text) = event.text.as_ref().map(|s| s.as_str()) {
+            if !text.is_empty() && !text.chars().any(|c| c.is_control()) {
+                let mut value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
+                value.push_str(text);
+                self.ui_interaction.set_text_input(&key, value);
+                return true;
+            }
+        }
+        // Swallow keys while input is focused to avoid triggering gameplay.
+        true
+    }
+
+    fn parse_slider_payload(payload: &str) -> Option<(f32, f32, f32, f32, f32, f32, String)> {
+        let rest = payload.strip_prefix("__slider__|")?;
+        let mut p = rest.splitn(7, '|');
+        let min = p.next()?.parse().ok()?;
+        let max = p.next()?.parse().ok()?;
+        let step = p.next()?.parse().ok()?;
+        let x0 = p.next()?.parse().ok()?;
+        let x1 = p.next()?.parse().ok()?;
+        let value = p.next()?.parse().ok()?;
+        let template = p.next().unwrap_or_default().to_string();
+        Some((min, max, step, x0, x1, value, template))
+    }
+
+    fn slider_value_from_cursor(min: f32, max: f32, step: f32, x0: f32, x1: f32, cursor_x: f32) -> f32 {
+        let ratio = ((cursor_x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0);
+        let mut v = min + ratio * (max - min);
+        if step > 0.0 { v = (((v - min) / step).round() * step + min).clamp(min, max); }
+        v.clamp(min, max)
+    }
+
+    fn forward_ui_action_to_host(&mut self, id: &str, payload: Option<&str>) {
+        println!("ui-action: id={id} payload={}", payload.unwrap_or("-"));
+        if self.client.is_some() {
+            let result = self
+                .client
+                .as_mut()
+                .map(|client| client.send_ui_action(id, payload));
+            match result {
+                Some(Ok(_)) => {}
+                Some(Err(SendError::Io(error))) => {
+                    self.last_error = Some(format!("send failed: {error}"));
+                    if let Some(client) = self.client.take() {
+                        client.shutdown();
+                    }
+                }
+                Some(Err(error)) => eprintln!("ui-action send rejected: {error}"),
+                None => {}
+            }
+        }
+    }
+
     /// Shared dispatcher for UI-document actions. A mouse click and the local
     /// control endpoint both land here, so the two paths cannot drift.
     fn apply_document_ui_action(&mut self, id: &str, payload: Option<&str>) {
+        // Built-in widget interactions (focus/toggle/select/slider) are local UI state.
+        if let Some(p) = payload {
+            if let Some((min, max, step, x0, x1, _value, template)) = Self::parse_slider_payload(p) {
+                let (hx, _) = self.hud_cursor();
+                let v = Self::slider_value_from_cursor(min, max, step, x0, x1, hx);
+                let value = format!("{}", v);
+                let out = if template.is_empty() { value.clone() } else { template.replace("{value}", &value) };
+                self.ui_interaction
+                    .set_active_slider(Some(crate::ui::ActiveSlider {
+                        action_id: id.to_string(),
+                        min,
+                        max,
+                        step,
+                        track_x0: x0,
+                        track_x1: x1,
+                        last_value: Some(value.clone()),
+                        template,
+                    }));
+                self.forward_ui_action_to_host(id, Some(&out));
+                return;
+            }
+            if let Some(key) = p.strip_prefix("focus:") {
+                let current = self
+                    .ui_interaction
+                    .text_input(key)
+                    .unwrap_or("")
+                    .to_string();
+                self.ui_interaction.set_text_input(key, current);
+                self.ui_interaction
+                    .set_focused_input(Some(key.to_string()), Some(id.to_string()));
+                return;
+            }
+            // Any non-focus UI action blurs the active text input.
+            self.ui_interaction.set_focused_input(None, None);
+            self.ui_interaction.set_active_slider(None);
+            if let Some(key) = p.strip_prefix("toggle:") {
+                self.ui_interaction.toggle_dropdown(key);
+                return;
+            }
+            if let Some(rest) = p.strip_prefix("select:") {
+                // format: {key}:{index}:{value}
+                let mut parts = rest.splitn(3, ':');
+                let key = parts.next().unwrap_or_default();
+                let _index = parts.next().unwrap_or_default();
+                let value = parts.next().unwrap_or_default();
+                self.ui_interaction.close_dropdown(key);
+                // Forward selection as the widget's action with the selected value.
+                self.forward_ui_action_to_host(id, Some(value));
+                return;
+            }
+        }
         match id {
             "close-selection" => self.clear_selection(),
             "nudge" => {
@@ -2064,24 +2198,7 @@ impl WindowApp {
             }
             "ui-panel" => {}
             other => {
-                println!("ui-action: id={other} payload={}", payload.unwrap_or("-"));
-                if self.client.is_some() {
-                    let result = self
-                        .client
-                        .as_mut()
-                        .map(|client| client.send_ui_action(other, payload));
-                    match result {
-                        Some(Ok(_)) => {}
-                        Some(Err(SendError::Io(error))) => {
-                            self.last_error = Some(format!("send failed: {error}"));
-                            if let Some(client) = self.client.take() {
-                                client.shutdown();
-                            }
-                        }
-                        Some(Err(error)) => eprintln!("ui-action send rejected: {error}"),
-                        None => {}
-                    }
-                }
+                self.forward_ui_action_to_host(other, payload);
             }
         }
     }
@@ -2129,6 +2246,13 @@ impl WindowApp {
         let result = overlay.click(&mut self.ui_interaction, cursor);
         if !ui_click_consumed(&result) {
             return false;
+        }
+        let keeps_focus = matches!(
+            &result,
+            UiClickResult::Action(OverlayAction::UiAction { payload: Some(p), .. }) if p.starts_with("focus:")
+        );
+        if !keeps_focus {
+            self.ui_interaction.set_focused_input(None, None);
         }
         match result {
             UiClickResult::Action(OverlayAction::UiAction { id, payload }) => {
@@ -4829,6 +4953,17 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     self.cursor = (position.x as f32, position.y as f32);
                     self.last_cursor_x = Some(self.cursor.0);
                     self.last_cursor_y = Some(self.cursor.1);
+                    if let Some(mut slider) = self.ui_interaction.active_slider().cloned() {
+                        let (hx, _) = self.hud_cursor();
+                        let v = Self::slider_value_from_cursor(slider.min, slider.max, slider.step, slider.track_x0, slider.track_x1, hx);
+                        let value = format!("{}", v);
+                        if slider.last_value.as_deref() != Some(value.as_str()) {
+                            slider.last_value = Some(value.clone());
+                            let out = if slider.template.is_empty() { value.clone() } else { slider.template.replace("{value}", &value) };
+                            self.ui_interaction.set_active_slider(Some(slider.clone()));
+                            self.forward_ui_action_to_host(&slider.action_id, Some(&out));
+                        }
+                    }
                     if let Some(last_lx) = self.iron_yard_drag_x {
                         let lx = self.hud_cursor().0;
                         let dx = lx - last_lx;
@@ -4859,6 +4994,21 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.cursor = (x, y);
                 let dx = self.last_cursor_x.map(|last| x - last);
                 let dy = self.last_cursor_y.map(|last| y - last);
+                if let Some(mut slider) = self.ui_interaction.active_slider().cloned() {
+                    let (hx, _) = self.hud_cursor();
+                    let v = Self::slider_value_from_cursor(slider.min, slider.max, slider.step, slider.track_x0, slider.track_x1, hx);
+                    let value = format!("{}", v);
+                    if slider.last_value.as_deref() != Some(value.as_str()) {
+                        slider.last_value = Some(value.clone());
+                        let out = if slider.template.is_empty() { value.clone() } else { slider.template.replace("{value}", &value) };
+                        self.ui_interaction.set_active_slider(Some(slider.clone()));
+                        self.forward_ui_action_to_host(&slider.action_id, Some(&out));
+                    }
+                    self.last_cursor_x = Some(x);
+                    self.last_cursor_y = Some(y);
+                    self.request_redraw();
+                    return;
+                }
                 if self.gizmo_drag.is_some() {
                     self.update_gizmo_drag();
                 }
@@ -4949,6 +5099,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                             self.handle_iron_yard_mouse_press();
                         } else {
                             self.iron_yard_drag_x = None;
+                            self.ui_interaction.set_active_slider(None);
                         }
                     }
                     return;
@@ -5030,6 +5181,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                         }
                     }
                     MouseButton::Left if state == ElementState::Released => {
+                        if self.ui_interaction.active_slider().is_some() {
+                            self.ui_interaction.set_active_slider(None);
+                        }
                         if let Some(drag) = self.gizmo_drag.take() {
                             if let Some(origin) = self
                                 .options
@@ -5057,6 +5211,11 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     return;
                 }
                 let pressed = event.state == ElementState::Pressed;
+                if pressed && self.handle_focused_text_input(&event) {
+                    self.sync_menu_context();
+                    self.request_redraw();
+                    return;
+                }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if self.options.fps {
                         self.handle_fps_key(code, pressed);

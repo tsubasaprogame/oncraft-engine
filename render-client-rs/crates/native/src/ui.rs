@@ -300,6 +300,64 @@ pub enum UiWidget {
         empty: Option<String>,
         #[serde(default)]
         max_rows: Option<usize>,
+        /// Optional action emitted when a row is clicked. Payload defaults to the
+        /// row index; `{index}` and `{value}` are substituted in a custom payload.
+        #[serde(default)]
+        action: Option<UiAction>,
+    },
+    Checkbox {
+        label: String,
+        action: UiAction,
+        #[serde(default)]
+        checked: bool,
+        /// Optional data key: "true"/"1"/"yes" means checked.
+        #[serde(default)]
+        value_key: Option<String>,
+        #[serde(default)]
+        tooltip: Option<String>,
+    },
+    Slider {
+        label: String,
+        action: UiAction,
+        #[serde(default = "default_slider_min")]
+        min: f32,
+        #[serde(default = "default_slider_max")]
+        max: f32,
+        #[serde(default)]
+        value: f32,
+        #[serde(default = "default_slider_step")]
+        step: f32,
+        /// Optional data key overriding `value`.
+        #[serde(default)]
+        value_key: Option<String>,
+        #[serde(default)]
+        tooltip: Option<String>,
+    },
+    TextInput {
+        label: String,
+        action: UiAction,
+        #[serde(default)]
+        value: String,
+        #[serde(default)]
+        placeholder: Option<String>,
+        /// Optional data key overriding `value`.
+        #[serde(default)]
+        value_key: Option<String>,
+        #[serde(default)]
+        tooltip: Option<String>,
+    },
+    Dropdown {
+        label: String,
+        action: UiAction,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default)]
+        selected: String,
+        /// Optional data key overriding `selected`.
+        #[serde(default)]
+        value_key: Option<String>,
+        #[serde(default)]
+        tooltip: Option<String>,
     },
     Separator,
     Spacer {
@@ -529,6 +587,23 @@ pub struct UiInteractionState {
     collapsed: BTreeSet<String>,
     closed_windows: BTreeSet<String>,
     focused_window: Option<String>,
+    open_dropdowns: BTreeSet<String>,
+    text_inputs: BTreeMap<String, String>,
+    focused_input: Option<String>,
+    focused_input_action: Option<String>,
+    active_slider: Option<ActiveSlider>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveSlider {
+    pub action_id: String,
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+    pub track_x0: f32,
+    pub track_x1: f32,
+    pub last_value: Option<String>,
+    pub template: String,
 }
 
 impl UiInteractionState {
@@ -582,6 +657,49 @@ impl UiInteractionState {
         if !self.collapsed.remove(key) {
             self.collapsed.insert(key.to_string());
         }
+    }
+
+    pub fn is_dropdown_open(&self, key: &str) -> bool {
+        self.open_dropdowns.contains(key)
+    }
+
+    pub fn toggle_dropdown(&mut self, key: &str) {
+        if !self.open_dropdowns.remove(key) {
+            self.open_dropdowns.insert(key.to_string());
+        }
+    }
+
+    pub fn close_dropdown(&mut self, key: &str) {
+        self.open_dropdowns.remove(key);
+    }
+
+    pub fn set_text_input(&mut self, key: &str, value: String) {
+        self.text_inputs.insert(key.to_string(), value);
+    }
+
+    pub fn text_input(&self, key: &str) -> Option<&str> {
+        self.text_inputs.get(key).map(String::as_str)
+    }
+
+    pub fn focused_input(&self) -> Option<&str> {
+        self.focused_input.as_deref()
+    }
+
+    pub fn focused_input_action(&self) -> Option<&str> {
+        self.focused_input_action.as_deref()
+    }
+
+    pub fn set_focused_input(&mut self, key: Option<String>, action_id: Option<String>) {
+        self.focused_input = key;
+        self.focused_input_action = action_id;
+    }
+
+    pub fn active_slider(&self) -> Option<&ActiveSlider> {
+        self.active_slider.as_ref()
+    }
+
+    pub fn set_active_slider(&mut self, slider: Option<ActiveSlider>) {
+        self.active_slider = slider;
     }
 }
 
@@ -1080,7 +1198,7 @@ fn validate_widget(
                 validate_text("button tooltip", tooltip)?;
             }
         }
-        UiWidget::List { items, empty, .. } => {
+        UiWidget::List { items, empty, action, .. } => {
             if items.len() > MAX_ROWS {
                 return Err(UiDocumentError::Invalid(format!(
                     "list has {} items, max {MAX_ROWS}",
@@ -1093,6 +1211,43 @@ fn validate_widget(
             if let Some(empty) = empty {
                 validate_text("list empty text", empty)?;
             }
+            if let Some(action) = action {
+                validate_action(action)?;
+            }
+        }
+        UiWidget::Checkbox { label, action, value_key, tooltip, .. } => {
+            validate_text("checkbox label", label)?;
+            validate_action(action)?;
+            if let Some(key) = value_key { validate_text("checkbox valueKey", key)?; }
+            if let Some(tooltip) = tooltip { validate_text("checkbox tooltip", tooltip)?; }
+        }
+        UiWidget::Slider { label, action, min, max, value, step, value_key, tooltip } => {
+            validate_text("slider label", label)?;
+            validate_action(action)?;
+            for (name, v) in [("min", *min), ("max", *max), ("value", *value), ("step", *step)] {
+                if !v.is_finite() { return Err(UiDocumentError::Invalid(format!("slider {name} must be finite"))); }
+            }
+            if *max < *min { return Err(UiDocumentError::Invalid("slider max must be >= min".to_string())); }
+            if *step < 0.0 { return Err(UiDocumentError::Invalid("slider step must be >= 0".to_string())); }
+            if let Some(key) = value_key { validate_text("slider valueKey", key)?; }
+            if let Some(tooltip) = tooltip { validate_text("slider tooltip", tooltip)?; }
+        }
+        UiWidget::TextInput { label, action, value, placeholder, value_key, tooltip } => {
+            validate_text("text-input label", label)?;
+            validate_action(action)?;
+            validate_text("text-input value", value)?;
+            if let Some(p) = placeholder { validate_text("text-input placeholder", p)?; }
+            if let Some(key) = value_key { validate_text("text-input valueKey", key)?; }
+            if let Some(tooltip) = tooltip { validate_text("text-input tooltip", tooltip)?; }
+        }
+        UiWidget::Dropdown { label, action, options, selected, value_key, tooltip } => {
+            validate_text("dropdown label", label)?;
+            validate_action(action)?;
+            if options.len() > MAX_ROWS { return Err(UiDocumentError::Invalid(format!("dropdown has {} options, max {MAX_ROWS}", options.len()))); }
+            for opt in options { validate_text("dropdown option", opt)?; }
+            validate_text("dropdown selected", selected)?;
+            if let Some(key) = value_key { validate_text("dropdown valueKey", key)?; }
+            if let Some(tooltip) = tooltip { validate_text("dropdown tooltip", tooltip)?; }
         }
         UiWidget::Separator => {}
         UiWidget::Spacer { height } => {
@@ -1255,6 +1410,18 @@ fn default_image_height() -> f32 {
     64.0
 }
 
+fn default_slider_min() -> f32 {
+    0.0
+}
+
+fn default_slider_max() -> f32 {
+    1.0
+}
+
+fn default_slider_step() -> f32 {
+    0.0
+}
+
 /// Machine-readable description of one document screen, with `{{key}}` values resolved.
 ///
 /// The overlay frame itself is pixels and hit regions. This snapshot is the semantic view an
@@ -1396,9 +1563,42 @@ fn widget_snapshot(widget: &UiWidget, data: &UiData, depth: usize) -> Option<UiW
             action: Some(action_snapshot(action)),
             ..UiWidgetSnapshot::default()
         },
-        UiWidget::List { items, .. } => UiWidgetSnapshot {
+        UiWidget::List { items, action, .. } => UiWidgetSnapshot {
             kind: "list",
             items: items.iter().map(|item| bind(item, data)).collect(),
+            action: action.as_ref().map(action_snapshot),
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::Checkbox { label, action, checked, value_key, .. } => UiWidgetSnapshot {
+            kind: "checkbox",
+            text: Some(bind(label, data)),
+            action: Some(action_snapshot(action)),
+            style: Some(if value_key.as_ref().and_then(|k| data.get(k)).map(|v| matches!(v,"true"|"1"|"yes"|"on")).unwrap_or(*checked) { "checked" } else { "unchecked" }),
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::Slider { label, action, min, max, value, value_key, .. } => UiWidgetSnapshot {
+            kind: "slider",
+            text: Some(bind(label, data)),
+            action: Some(action_snapshot(action)),
+            items: vec![format!("{}", min), format!("{}", value_key.as_ref().and_then(|k| data.get(k)).and_then(|s| s.parse::<f32>().ok()).unwrap_or(*value)), format!("{}", max)],
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::TextInput { label, action, value, placeholder, value_key, .. } => UiWidgetSnapshot {
+            kind: "text-input",
+            text: Some(bind(label, data)),
+            action: Some(action_snapshot(action)),
+            items: vec![value_key.as_ref().and_then(|k| data.get(k)).map(str::to_owned).unwrap_or_else(|| bind(value, data)), placeholder.as_ref().map(|p| bind(p, data)).unwrap_or_default()],
+            ..UiWidgetSnapshot::default()
+        },
+        UiWidget::Dropdown { label, action, options, selected, value_key, .. } => UiWidgetSnapshot {
+            kind: "dropdown",
+            text: Some(bind(label, data)),
+            action: Some(action_snapshot(action)),
+            items: {
+                let mut v = vec![value_key.as_ref().and_then(|k| data.get(k)).map(str::to_owned).unwrap_or_else(|| bind(selected, data))];
+                v.extend(options.iter().map(|o| bind(o, data)));
+                v
+            },
             ..UiWidgetSnapshot::default()
         },
         UiWidget::Separator => UiWidgetSnapshot {
@@ -1772,6 +1972,14 @@ fn row_height(
             let rows = items.len().min(max_rows.unwrap_or(MAX_ROWS)).max(1);
             rows as f32 * LABEL_HEIGHT + ROW_GAP
         }
+        UiWidget::Checkbox { .. } => BUTTON_HEIGHT + ROW_GAP,
+        UiWidget::Slider { .. } => BUTTON_HEIGHT + ROW_GAP,
+        UiWidget::TextInput { .. } => BUTTON_HEIGHT + ROW_GAP,
+        UiWidget::Dropdown { options, .. } => {
+            // closed height; open options are rendered as overlay rows during layout
+            let _ = options;
+            BUTTON_HEIGHT + ROW_GAP
+        }
         UiWidget::Separator => SEPARATOR_HEIGHT,
         UiWidget::Spacer { height } => *height,
         UiWidget::Image { height, .. } => height + ROW_GAP,
@@ -2026,17 +2234,24 @@ impl RowLayout<'_> {
                 items,
                 empty,
                 max_rows,
+                action,
             } => {
                 let mut row_y = y;
                 let max = max_rows.unwrap_or(MAX_ROWS).min(MAX_ROWS);
                 let mut shown = 0usize;
-                for item in items {
+                for (item_index, item) in items.iter().enumerate() {
                     let item = bind(item, self.data);
                     if item.trim().is_empty() {
                         continue;
                     }
                     if shown >= max {
                         break;
+                    }
+                    let rect = [x, row_y, x + width, row_y + LABEL_HEIGHT];
+                    let visible = intersect_rect(rect, self.clip);
+                    let hovered = visible.is_some_and(|v| self.cursor.is_some_and(|c| contains(v, c)));
+                    if action.is_some() && hovered {
+                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, rect, self.clip, self.theme.raised);
                     }
                     draw_text_at_clipped(
                         self.frame,
@@ -2045,11 +2260,18 @@ impl RowLayout<'_> {
                         x,
                         row_y,
                         0.6,
-                        self.theme.ink,
+                        if action.is_some() && hovered { self.theme.accent } else { self.theme.ink },
                         self.width_screen,
                         self.height_screen,
                         self.clip,
                     );
+                    if let Some(action) = action {
+                        let payload = action.payload.as_ref().map(|p| bind(p, self.data)
+                            .replace("{index}", &item_index.to_string())
+                            .replace("{value}", &item));
+                        let payload = payload.or_else(|| Some(item_index.to_string()));
+                        self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload });
+                    }
                     row_y += LABEL_HEIGHT;
                     shown += 1;
                 }
@@ -2180,6 +2402,107 @@ impl RowLayout<'_> {
                     self.tooltip(tooltip, rect);
                 }
                 y + height + ROW_GAP
+            }
+            UiWidget::Checkbox { label, action, checked, value_key, tooltip } => {
+                let label = bind(label, self.data);
+                let checked = value_key.as_ref().and_then(|k| self.data.get(k)).map(|v| matches!(v, "true"|"1"|"yes"|"on")).unwrap_or(*checked);
+                let rect = [x, y, x + width, y + BUTTON_HEIGHT];
+                let check_box = [x, y + 4.0, x + 18.0, y + 22.0];
+                push_rect_clipped(self.frame, self.width_screen, self.height_screen, check_box, self.clip, if checked { self.theme.accent } else { self.theme.raised });
+                draw_text_at_clipped(self.frame, self.atlas, if checked { "x" } else { " " }, x + 4.0, y + 4.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &label, width - 28.0, 0.6), x + 26.0, y + 6.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                let next = if checked { "false" } else { "true" };
+                let payload = action.payload.as_ref().map(|p| bind(p, self.data).replace("{value}", next).replace("{checked}", next)).or_else(|| Some(next.to_string()));
+                self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload });
+                if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
+                y + BUTTON_HEIGHT + ROW_GAP
+            }
+            UiWidget::Slider { label, action, min, max, value, step, value_key, tooltip } => {
+                let label = bind(label, self.data);
+                let mut v = value_key.as_ref().and_then(|k| self.data.get(k)).and_then(|s| s.parse::<f32>().ok()).unwrap_or(*value);
+                let minv = *min; let maxv = (*max).max(minv + f32::EPSILON);
+                v = v.clamp(minv, maxv);
+                if *step > 0.0 { v = ( ((v - minv) / *step).round() * *step + minv ).clamp(minv, maxv); }
+                let rect = [x, y, x + width, y + BUTTON_HEIGHT];
+                let label_w = (width * 0.45).min(180.0);
+                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &label, label_w - 8.0, 0.6), x, y + 6.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                let track = [x + label_w, y + 12.0, x + width - 44.0, y + 18.0];
+                push_rect_clipped(self.frame, self.width_screen, self.height_screen, track, self.clip, self.theme.raised);
+                let t = ((v - minv) / (maxv - minv)).clamp(0.0, 1.0);
+                let thumb_x = track[0] + t * (track[2] - track[0] - 8.0).max(0.0);
+                let thumb = [thumb_x, y + 8.0, thumb_x + 8.0, y + 22.0];
+                push_rect_clipped(self.frame, self.width_screen, self.height_screen, thumb, self.clip, self.theme.accent);
+                let value_text = format!("{:.2}", v).trim_end_matches('0').trim_end_matches('.').to_string();
+                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &value_text, 40.0, 0.55), x + width - 40.0, y + 6.0, 0.55, self.theme.muted, self.width_screen, self.height_screen, self.clip);
+                // Payload carries track metadata so the window can support drag.
+                let clicked_v = self.cursor.and_then(|(cx, cy)| {
+                    let visible = intersect_rect(rect, self.clip)?;
+                    if !contains(visible, (cx, cy)) { return None; }
+                    let ratio = ((cx - track[0]) / (track[2] - track[0]).max(1.0)).clamp(0.0, 1.0);
+                    let mut nv = minv + ratio * (maxv - minv);
+                    if *step > 0.0 { nv = (((nv - minv) / *step).round() * *step + minv).clamp(minv, maxv); }
+                    Some(nv)
+                }).unwrap_or(v);
+                let value_str = format!("{}", clicked_v);
+                let template = action.payload.as_ref().map(|p| bind(p, self.data)).unwrap_or_default();
+                let payload = format!("__slider__|{}|{}|{}|{}|{}|{}|{}", minv, maxv, *step, track[0], track[2], value_str, template);
+                self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload: Some(payload) });
+                if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
+                y + BUTTON_HEIGHT + ROW_GAP
+            }
+            UiWidget::TextInput { label, action, value, placeholder, value_key, tooltip } => {
+                let label = bind(label, self.data);
+                let key = child_path(&self.path, index);
+                let value = self.state.text_input(&key).map(str::to_owned)
+                    .or_else(|| value_key.as_ref().and_then(|k| self.data.get(k)).map(str::to_owned))
+                    .unwrap_or_else(|| bind(value, self.data));
+                let rect = [x, y, x + width, y + BUTTON_HEIGHT];
+                let label_w = (width * 0.35).min(140.0);
+                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &label, label_w - 8.0, 0.6), x, y + 6.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                let box_rect = [x + label_w, y + 2.0, x + width, y + BUTTON_HEIGHT - 2.0];
+                let focused = self.state.focused_input() == Some(key.as_str());
+                push_rect_clipped(self.frame, self.width_screen, self.height_screen, box_rect, self.clip, self.theme.raised);
+                let shown = if value.is_empty() { placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default() } else { value.clone() };
+                let color = if value.is_empty() { self.theme.muted } else { self.theme.ink };
+                let suffix = if focused { "|" } else { "" };
+                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &format!("{shown}{suffix}"), (box_rect[2]-box_rect[0]-12.0).max(1.0), 0.55), box_rect[0]+6.0, y+6.0, 0.55, color, self.width_screen, self.height_screen, self.clip);
+                // Click focuses input; actual text is owned by UiInteractionState and edited by window.
+                self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("focus:{key}")) });
+                if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
+                y + BUTTON_HEIGHT + ROW_GAP
+            }
+            UiWidget::Dropdown { label, action, options, selected, value_key, tooltip } => {
+                let label = bind(label, self.data);
+                let key = child_path(&self.path, index);
+                let selected = value_key.as_ref().and_then(|k| self.data.get(k)).map(str::to_owned).unwrap_or_else(|| bind(selected, self.data));
+                let rect = [x, y, x + width, y + BUTTON_HEIGHT];
+                let label_w = (width * 0.35).min(140.0);
+                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &label, label_w - 8.0, 0.6), x, y + 6.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                let box_rect = [x + label_w, y + 2.0, x + width, y + BUTTON_HEIGHT - 2.0];
+                push_rect_clipped(self.frame, self.width_screen, self.height_screen, box_rect, self.clip, self.theme.raised);
+                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &format!("{selected} ▾"), (box_rect[2]-box_rect[0]-12.0).max(1.0), 0.55), box_rect[0]+6.0, y+6.0, 0.55, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                // Click toggles dropdown.
+                self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("toggle:{key}")) });
+                let mut end_y = y + BUTTON_HEIGHT + ROW_GAP;
+                if self.state.is_dropdown_open(&key) {
+                    let root = [0.0, 0.0, self.width_screen, self.height_screen];
+                    for (oi, opt) in options.iter().enumerate() {
+                        let opt = bind(opt, self.data);
+                        let orect = [x + label_w, end_y - ROW_GAP, x + width, end_y - ROW_GAP + LABEL_HEIGHT];
+                        let visible = intersect_rect(orect, root);
+                        let hovered = visible.is_some_and(|v| self.cursor.is_some_and(|c| contains(v, c)));
+                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, orect, root, if hovered { self.theme.accent } else { self.theme.panel });
+                        draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &opt, (orect[2]-orect[0]-12.0).max(1.0), 0.55), orect[0]+6.0, orect[1]+2.0, 0.55, self.theme.ink, self.width_screen, self.height_screen, root);
+                        let payload = action.payload.as_ref().map(|p| bind(p, self.data).replace("{index}", &oi.to_string()).replace("{value}", &opt)).or_else(|| Some(opt.clone()));
+                        if let Some(vis) = visible {
+                            self.frame.regions.push(HitRegion { rect: vis, action: OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("select:{key}:{oi}:{}", payload.unwrap_or_default())) } });
+                        }
+                        end_y += LABEL_HEIGHT;
+                    }
+                    end_y += ROW_GAP;
+                }
+                if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
+                end_y
             }
             UiWidget::Panel {
                 title,
@@ -3201,6 +3524,62 @@ mod tests {
                 && rect[3] <= bounds[3] + 0.01,
             "{context}: rect {rect:?} must stay inside {bounds:?}"
         );
+    }
+
+    #[test]
+    fn interactive_widgets_parse_render_and_emit_actions() {
+        let document: UiDocument = serde_json::from_str(r#"{
+          "format":"oncraft.ui-document","version":3,
+          "screens":[{"id":"main","windows":[{
+            "id":"w","title":"Controls","anchor":"top-left","width":360,
+            "rows":[
+              {"type":"list","items":["Alpha","Beta"],"action":{"id":"pick"}},
+              {"type":"checkbox","label":"Flag","action":{"id":"flag"},"checked":false},
+              {"type":"slider","label":"Volume","action":{"id":"vol"},"min":0,"max":10,"value":5,"step":1},
+              {"type":"text-input","label":"Name","action":{"id":"name"},"value":"abc","placeholder":"type"},
+              {"type":"dropdown","label":"Mode","action":{"id":"mode"},"options":["A","B","C"],"selected":"A"}
+            ]
+          }]}]
+        }"#).expect("document");
+        document.validate().expect("valid");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions { screen: "main", data: &data, cursor: None, marker: None };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay");
+
+        // clickable list rows emit index payload by default
+        let list_row = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="pick" && payload.as_deref()==Some("1"))).expect("list row 1");
+        assert!(list_row.rect[3] > list_row.rect[1]);
+
+        // checkbox emits toggled value
+        let cb = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="flag" && payload.as_deref()==Some("true"))).expect("checkbox");
+        assert!(cb.rect[2] > cb.rect[0]);
+
+        // slider emits metadata payload (window translates to value and supports drag)
+        let sl = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="vol" && payload.as_deref().is_some_and(|p| p.starts_with("__slider__|")))).expect("slider");
+        assert!(sl.rect[2] > sl.rect[0]);
+
+        // text input click focuses locally
+        let input = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="name" && payload.as_deref().is_some_and(|p| p.starts_with("focus:")))).cloned().expect("text input");
+        let click = overlay.click(&mut state, ((input.rect[0]+input.rect[2])*0.5, (input.rect[1]+input.rect[3])*0.5));
+        assert!(matches!(&click, UiClickResult::Action(OverlayAction::UiAction { id, .. }) if id == "name"));
+        // apply focus as window would
+        if let UiClickResult::Action(OverlayAction::UiAction { id, payload }) = click {
+            if let Some(key) = payload.as_deref().and_then(|p| p.strip_prefix("focus:")) {
+                let current = state.text_input(key).unwrap_or("").to_owned();
+                state.set_text_input(key, current);
+                state.set_focused_input(Some(key.to_owned()), Some(id));
+            }
+        }
+        assert!(state.focused_input().is_some());
+
+        // dropdown toggles open then exposes options
+        let dd = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref().is_some_and(|p| p.starts_with("toggle:")))).cloned().expect("dropdown");
+        let dd_key = match &dd.action { OverlayAction::UiAction { payload: Some(p), .. } => p.strip_prefix("toggle:").unwrap().to_owned(), _ => panic!("payload") };
+        state.toggle_dropdown(&dd_key);
+        let overlay2 = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay2");
+        assert!(overlay2.frame().regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref()==Some(&format!("select:{dd_key}:1:B")))));
     }
 
     #[test]
