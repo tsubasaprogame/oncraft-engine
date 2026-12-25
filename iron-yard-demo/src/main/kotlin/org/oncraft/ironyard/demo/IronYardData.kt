@@ -12,6 +12,15 @@ object IronYardData {
         "Седан", "Baja · 4x4", "Дрэг · V8", "Ралли",
     )
 
+    /** Drivetrain layout by car type: hot-hatch FWD, Baja 4x4 and Rally AWD, others RWD. */
+    enum class DriveLayout { RWD, FWD, AWD }
+
+    fun driveLayoutFor(carIdx: Int): DriveLayout = when (carIdx) {
+        4 -> DriveLayout.FWD
+        6, 8 -> DriveLayout.AWD
+        else -> DriveLayout.RWD
+    }
+
     /** [w, l, r, m, power] per car. */
     val params = listOf(
         doubleArrayOf(47.0, 119.0, 18.0, 1.15, 820.0),

@@ -1534,19 +1534,27 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 else -> 0.0
             }
         } else 0.0
-        // Rear tire drive traction load (PLAYING): 0 at healthy rear pair 1.0, 1 at
-        // destroyed rear pair 0.12. Differential blends weaker wheel with pair mean:
-        // an open/LSD axle is torque-limited by the wheel with least grip (one punctured
-        // rear tire spins while the healthy twin is still inflated). Used for drive
-        // traction limit and burnout skid flag; MENU factor is 0.
+        // Drive-axle tire traction load (PLAYING) by drivetrain layout: LSD-style blend of
+        // min and mean tire grip on the DRIVEN axle pair (rear for RWD, front for FWD, both
+        // averaged for AWD with gentler 0.34 loss coefficient). RWD values and expressions
+        // are unchanged bit-for-bit. Used for drive traction limit and burnout skid flag.
+        val driveLayout = IronYardData.driveLayoutFor(c.i)
         val blRear = c.tires["BL"] ?: 1.0
         val brRear = c.tires["BR"] ?: 1.0
-        val avgRearTire = .5 * (blRear + brRear)
-        val effRearTire = .6 * min(blRear, brRear) + .4 * avgRearTire
-        val rearWearLoad = if (state == State.PLAYING)
-            IronYardMath.clip((1.0 - effRearTire) / .88, 0.0, 1.0) else 0.0
+        val flTire = c.tires["FL"] ?: 1.0
+        val frTire = c.tires["FR"] ?: 1.0
+        val effRearTire = .6 * min(blRear, brRear) + .4 * (.5 * (blRear + brRear))
+        val effFrontTire = .6 * min(flTire, frTire) + .4 * (.5 * (flTire + frTire))
+        val effDriveTire = when (driveLayout) {
+            IronYardData.DriveLayout.RWD -> effRearTire
+            IronYardData.DriveLayout.FWD -> effFrontTire
+            IronYardData.DriveLayout.AWD -> .5 * (effRearTire + effFrontTire)
+        }
+        val driveWearLoad = if (state == State.PLAYING)
+            IronYardMath.clip((1.0 - effDriveTire) / .88, 0.0, 1.0) else 0.0
+        val driveWearCoeff = if (driveLayout == IronYardData.DriveLayout.AWD) .34 else .44
         val rearTractionFactor = if (state == State.PLAYING)
-            (1.0 - .44 * min(1.0, rearWearLoad * (if (c.boost) 1.3 else 1.0))).coerceAtLeast(.35) else 1.0
+            (1.0 - driveWearCoeff * min(1.0, driveWearLoad * (if (c.boost) 1.3 else 1.0))).coerceAtLeast(.35) else 1.0
         val pull = (c.tires["FR"] ?: 1.0) + (c.tires["BR"] ?: 1.0) - (c.tires["FL"] ?: 1.0) - (c.tires["BL"] ?: 1.0)
         val setup = c.setup
         // PLAYING airborne flag: wheels clearly off asphalt (hop > 2). Without tire contact
@@ -1655,6 +1663,16 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
         val oilCenterSmooth = if (state == State.PLAYING) props.slickSmoothAt(c.x, c.z) else oil
         val oilGripAvg = if (state == State.PLAYING) .4 * oilF + .4 * oilR + .2 * oilCenterSmooth else oil
+        // Driven-axle oil load by drivetrain layout: RWD weights rear oil 0.72, FWD weights
+        // front oil 0.72 (front-driven wheels spin on front slick!), AWD shares both 0.5 and
+        // suffers a gentler 0.36 traction loss (four tires dig through oil). RWD unchanged.
+        val oilDriveLoad = when (driveLayout) {
+            IronYardData.DriveLayout.RWD -> IronYardMath.clip(.72 * oilR + .28 * oilF, 0.0, 1.0)
+            IronYardData.DriveLayout.FWD -> IronYardMath.clip(.72 * oilF + .28 * oilR, 0.0, 1.0)
+            IronYardData.DriveLayout.AWD -> IronYardMath.clip(.5 * (oilR + oilF), 0.0, 1.0)
+        }
+        val tractionOilFactor = if (state == State.PLAYING)
+            1.0 - (if (driveLayout == IronYardData.DriveLayout.AWD) .36 else .45) * oilDriveLoad else 1.0
         val grip = setup.grip * (1 - .47 * oilGripAvg) * (1 - .19 * flatR - .055 * flatF) *
             (1 + .19 * wing * speedRatio) * (1 - .46 * rear) * (if (c.broken != null) .74 else 1.0)
         // Trail-braking load transfer (PLAYING): holding S while turning loads the front
@@ -1723,12 +1741,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // handbrake): heat from handbrake+throttle drag warms rotors, and that heat
             // reduces the hydraulic service brake S force (brakeFade), never handbrake bite.
             val hbForce = 1260.0 * (.45 + .55 * grip)
-            // Longitudinal traction limit (PLAYING): driven rear tires spin first on oil.
-            // Rear-biased drive weights rear oil 0.72 and front oil 0.28, traction factor
-            // 1 - 0.45*oilDriveLoad (full oil 0.55, rear-only ~0.68, front-only ~0.87).
-            // On dry oilDriveLoad=0 -> factor exactly 1.0 for every tune/setup.
-            val oilDriveLoad = IronYardMath.clip(.72 * oilR + .28 * oilF, 0.0, 1.0)
-            val tractionOilFactor = if (state == State.PLAYING) 1.0 - .45 * oilDriveLoad else 1.0
+            // Longitudinal traction limit (PLAYING): driven wheels spin first on oil via
+            // layout-specific oilDriveLoad and tractionOilFactor computed above.
             var accel = when {
                 stopping -> ac * 1450 * grip * (1.0 - brakeFade)
                 leftFoot -> -1450.0 * .85 * grip * (1.0 - brakeFade) +
@@ -1796,7 +1810,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
         c.skid = state == State.PLAYING && c.hop < 1 &&
             (if (c.hp > 0) abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295) ||
-                (ac > .5 && (.72 * oilR + .28 * oilF) > .45) || (ac > .5 && rearWearLoad > .62)
+                (ac > .5 && oilDriveLoad > .45) || (ac > .5 && driveWearLoad > .62)
             else abs(drift) > 95)
         c.braking = state == State.PLAYING && (brake || leftFoot || (ac < 0.0 && forward > 10.0))
         c.reversing = state == State.PLAYING && forward < -10.0
@@ -1822,8 +1836,15 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // Asymmetric rear drive traction (PLAYING): when one rear tire is much flatter /
         // more worn than the other, its weaker tractive push tugs the tail under throttle
         // toward the weaker side (same sign convention as oilYawPull). Zero at equal tires.
+        val rearDiffTire = (1.0 - (c.tires["BL"] ?: 1.0)) - (1.0 - (c.tires["BR"] ?: 1.0))
+        val frontDiffTire = (1.0 - (c.tires["FL"] ?: 1.0)) - (1.0 - (c.tires["FR"] ?: 1.0))
+        val tractionDiff = when (driveLayout) {
+            IronYardData.DriveLayout.RWD -> rearDiffTire
+            IronYardData.DriveLayout.FWD -> frontDiffTire
+            IronYardData.DriveLayout.AWD -> .5 * (rearDiffTire + frontDiffTire)
+        }
         val driveTractionPull = if (state == State.PLAYING && c.hp > 0 && ac > 0.0 && c.hop <= 2.0 && !brake)
-            ((1.0 - (c.tires["BL"] ?: 1.0)) - (1.0 - (c.tires["BR"] ?: 1.0))) *
+            tractionDiff *
                 .85 * IronYardMath.clip(forward / 350.0, -1.0, 1.0) * IronYardMath.clip(ac, 0.0, 1.0) *
                 (if (c.boost) 1.3 else 1.0) else 0.0
         // Braking grip imbalance pull (PLAYING): under braking the wheel side with higher
