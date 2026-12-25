@@ -850,7 +850,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // lets hull crumple absorb simultaneous contacts sequentially instead of an
             // instant multi-zone alpha-strike. Explosions bypass via ignoreZoneCooldown
             // and MENU crash lab keeps pure per-zone calibration.
-            val globalShockOk = state != State.PLAYING || time - c.lastShockTime >= .075
+            val globalShockOk = state != State.PLAYING || time - c.lastShockTime >= .12
             if ((speed < 73 && !graze) || !grazeMinLoadOk || !globalShockOk || time - (c.last[zone] ?: -1.0) < zoneCooldown || c.hp <= 0) return
             c.last[zone] = time
             if (state == State.PLAYING) c.lastShockTime = time
@@ -900,7 +900,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             val rearGuard = c.parts["mod_tail"] ?: c.parts["tail"]
             val rearProtected = rearGuard != null && !rearGuard.free && !rearGuard.off
             val tankShield = if (rearProtected) (.85 - .30 * c.setup.B) else 1.0
-            val tankWear = force * (if (endOn) .12 else .07) * tankShield * (.85 + .5 * compaction)
+            // Quadratic in force: scraping a tank is mostly cosmetic, while hard concentrated
+            // rear blows tear tank shell/straps; heavy compaction of crumple multiplies punch-through.
+            val tankWear = force * force * (if (endOn) .20 else .14) * tankShield * (.85 + .5 * compaction)
             val beforeTank = c.tankIntegrity
             c.tankIntegrity = max(0.0, beforeTank - tankWear)
             if (beforeTank >= .35 && c.tankIntegrity < .35) {
@@ -939,7 +941,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         if (F && az > .4) c.engine = min(1.0, c.engine + force * (if (endOn) .255 else .095) * shield)
 
         if (endOn || az > .54) {
-            val comp = force * shield * (if (endOn) 9.0 else 3.8)
+            // PLAYING: crumple stroke lasts ~4-5 solid rams instead of bottoming out in 2,
+            // so nose crush distributes progressively and radiators of moderately dented
+            // noses are not all pushed to instant max-crush overheating. MENU lab unchanged.
+            val comp = force * shield * if (state == State.PLAYING) (if (endOn) 4.6 else 2.4) else (if (endOn) 9.0 else 3.8)
             for ((label, offset) in listOf("L" to 1.0, "R" to -1.0)) {
                 val weight = IronYardMath.clip(1 - abs(x / c.w - offset) * .59, .03, 1.0)
                 val key = end + label
@@ -1342,7 +1347,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // Radiator fan keeps strong baseline flow (0.78) at standstill; speed adds ram air.
             // Cooling depends on physical radiator crush (nose crumple), NOT also c.engine
             // mechanical wear (which already derates power via (1 - .37*engine) — no double penalty).
-            val coolEff = max(.30, 1.0 - .72 * IronYardMath.clip(crushF / 16.0, 0.0, 1.0))
+            val coolEff = max(.30, 1.0 - .66 * IronYardMath.clip(crushF / 16.0, 0.0, 1.0))
             val flow = .78 + .22 * IronYardMath.clip(abs(forward) / 650.0, 0.0, 1.0)
             val load = when {
                 c.boost -> .95

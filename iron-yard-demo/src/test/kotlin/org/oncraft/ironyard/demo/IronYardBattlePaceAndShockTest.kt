@@ -27,17 +27,17 @@ class IronYardBattlePaceAndShockTest {
         val afterFirst = c.hp
         assertTrue(afterFirst < 100.0)
 
-        // Three distinct zones struck within 0.04s: global 75ms shock gate absorbs into one event.
+        // Three distinct zones struck within 0.04s: global 120ms shock gate absorbs into one event.
         sim.time = 10.01
         sim.hit(c, 0.0, 1.0, 0.0, c.z + c.l * .85, 500.0, 10.0, 500.0)
         sim.time = 10.03
         sim.hit(c, 0.0, -1.0, 0.0, c.z - c.l * .85, 500.0, 10.0, 500.0)
         assertEquals(afterFirst, c.hp, 1e-9, "hits on fresh zones inside 75ms shock window are deferred, not stacked")
 
-        // After 0.085s from first shock, a fresh-zone hit lands normally (not blocked by 0.24s zone cooldown).
-        sim.time = 10.085
+        // After 0.13s from first shock, a fresh-zone hit lands normally (not blocked by 0.24s zone cooldown).
+        sim.time = 10.13
         sim.hit(c, 0.0, 1.0, 0.0, c.z + c.l * .85, 500.0, 10.0, 500.0)
-        assertTrue(c.hp < afterFirst - 3.0, "follow-up impact after 75ms shock window deals damage")
+        assertTrue(c.hp < afterFirst - 3.0, "follow-up impact after 120ms shock window deals damage")
     }
 
     @Test

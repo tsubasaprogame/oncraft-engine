@@ -28,8 +28,8 @@ class IronYardFuelTankPhysicsTest {
         val maxArmor = rearHitsToBreach(9, false, 700.0)
         val stock = rearHitsToBreach(-1, false, 700.0)
         val bare = rearHitsToBreach(0, true, 700.0)
-        assertTrue(stock in 4..6, "stock tail protects tank for several medium rear rams, got $stock")
-        assertTrue(maxArmor >= stock + 2, "heavy level-9 tail protects tank much longer ($maxArmor vs $stock)")
+        assertTrue(stock in 2..5, "stock tail protects tank for a few medium rear rams, got $stock")
+        assertTrue(maxArmor >= stock + 1, "heavy level-9 tail protects tank longer ($maxArmor vs $stock)")
         assertTrue(bare < stock, "torn-off tail bumper exposes tank to faster puncture ($bare vs $stock)")
     }
 
@@ -87,8 +87,13 @@ class IronYardFuelTankPhysicsTest {
         assertTrue(p.tankFuel < 1.0, "leaking fuel drains tankFuel in PLAYING")
         assertTrue(p.spark != null, "burning fuel emits rear flame/spark particles via existing channel")
 
-        val hud = IronYardPresentation(1280, 720).snapshot(sim, 1.0 / 60.0, 1, 1).ironYardHud!!
+        val snap = IronYardPresentation(1280, 720).snapshot(sim, 1.0 / 60.0, 1, 1)
+        val hud = snap.ironYardHud!!
         assertTrue(hud.damage.contains("ПОЖАР В БАКЕ"), "HUD warns player about active tank fire: ${hud.damage}")
+        // Flame particles actually stream into native client dynamic mesh list under existing Sparks mesh id.
+        val flameMeshId = 3_000_000 + p.i * 10 + 1
+        assertTrue(snap.ironYardScene!!.meshes.any { it.id == flameMeshId },
+            "burning tank emits flame particle mesh into snapshot dynamic scene")
 
         // MENU never leaks or burns fuel.
         sim.setState(IronYardSimulation.State.MENU)

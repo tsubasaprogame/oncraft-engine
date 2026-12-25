@@ -125,6 +125,25 @@ class IronYardCrumplePhysicsTest {
     }
 
     @Test
+    fun `PLAYING nose crumple stroke accumulates progressively slower than MENU lab`() {
+        fun crushAfterTwoHits(state: IronYardSimulation.State): Double {
+            val sim = freshSim(state)
+            val c = sim.cars[0]
+            for (k in 0..1) {
+                c.x = 0.0; c.z = 0.0; c.yaw = 0.0
+                sim.hit(c, 0.0, 1.0, 0.0, c.l * .85, 650.0, 0.0, 650.0)
+                sim.time += .5
+            }
+            return c.crush["F"] ?: 0.0
+        }
+        val menuCrush = crushAfterTwoHits(IronYardSimulation.State.MENU)
+        val playCrush = crushAfterTwoHits(IronYardSimulation.State.PLAYING)
+        assertTrue(menuCrush > 5.0 && playCrush > 1.5, "both accumulate real crush: menu=$menuCrush play=$playCrush")
+        val ratio = playCrush / menuCrush
+        assertTrue(ratio in .42..0.62, "PLAYING crumple rate (~4.6/9 of MENU) keeps stroke progressive over 4-5 hits: ratio=$ratio")
+    }
+
+    @Test
     fun `MENU crash lab ignores crush bottoming factor`() {
         val l0 = singleFrontLoss(IronYardSimulation.State.MENU, 0.0, false)
         val l17 = singleFrontLoss(IronYardSimulation.State.MENU, 17.0, false)
