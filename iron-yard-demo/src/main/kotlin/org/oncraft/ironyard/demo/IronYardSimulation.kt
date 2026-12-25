@@ -1362,8 +1362,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             var nextForward = forward + accel * h * air
             if (ac == 0.0 && !handbrake) {
                 // Coulomb rolling/standing floor brings slow vehicles to an exact stop
-                // without exponential tail creep.
-                val coulomb = (if (!dead) 24.0 else 95.0) * h * air
+                // without exponential tail creep. Flat tire sidewalls scrubbing asphalt
+                // add real rolling resistance (~105 u/s^2 per flat tire), and a torn-off
+                // wheel drags a steel rim on concrete (+140 u/s^2). Fresh tires add zero.
+                val flatSum = flatF + flatR
+                val flatDrag = if (state == State.PLAYING) 105.0 * flatSum + (if (c.broken != null) 140.0 else 0.0) else 0.0
+                val coulomb = ((if (!dead) 24.0 else 95.0) + flatDrag) * h * air
                 val drop = min(abs(nextForward), coulomb)
                 nextForward = if (nextForward >= 0.0) nextForward - drop else nextForward + drop
             }
