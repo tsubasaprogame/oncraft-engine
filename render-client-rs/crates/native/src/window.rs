@@ -4988,6 +4988,47 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.alt = modifiers.state().alt_key();
                 self.ctrl = modifiers.state().control_key();
             }
+            WindowEvent::Touch(touch) => {
+                let pos = (touch.location.x as f32, touch.location.y as f32);
+                let dx = self.last_cursor_x.map(|l| pos.0 - l);
+                let dy = self.last_cursor_y.map(|l| pos.1 - l);
+                self.cursor = pos;
+                match touch.phase {
+                    winit::event::TouchPhase::Started => {
+                        if self.map2d.is_some() && !self.ui_pointer_state().consumes_press {
+                            self.map2d_dragging = true;
+                        }
+                        self.last_cursor_x = Some(pos.0);
+                        self.last_cursor_y = Some(pos.1);
+                        self.request_redraw();
+                    }
+                    winit::event::TouchPhase::Moved => {
+                        if self.map2d_dragging {
+                            if let (Some(dx), Some(dy)) = (dx, dy) {
+                                if let Some(map2d) = &mut self.map2d {
+                                    map2d.pan_by_screen(dx, dy);
+                                }
+                            }
+                        }
+                        self.last_cursor_x = Some(pos.0);
+                        self.last_cursor_y = Some(pos.1);
+                        self.request_redraw();
+                    }
+                    winit::event::TouchPhase::Ended => {
+                        if self.map2d_dragging {
+                            self.map2d_dragging = false;
+                        } else {
+                            let _ = self.handle_ui_click();
+                        }
+                        self.last_cursor_x = Some(pos.0);
+                        self.last_cursor_y = Some(pos.1);
+                        self.request_redraw();
+                    }
+                    winit::event::TouchPhase::Cancelled => {
+                        self.map2d_dragging = false;
+                    }
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 if self.options.iron_yard {
                     self.cursor = (position.x as f32, position.y as f32);
@@ -5268,6 +5309,18 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 // Context menu/ship/market changes can toggle the menu context
                 // immediately, without waiting for the next drawn frame.
                 self.sync_menu_context();
+            }
+            WindowEvent::Ime(ime) => {
+                if let Some(key) = self.ui_interaction.focused_input().map(str::to_owned) {
+                    if let winit::event::Ime::Commit(text) = ime {
+                        if !text.is_empty() {
+                            let mut value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
+                            value.push_str(&text);
+                            self.ui_interaction.set_text_input(&key, value);
+                            self.request_redraw();
+                        }
+                    }
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.repeat {
