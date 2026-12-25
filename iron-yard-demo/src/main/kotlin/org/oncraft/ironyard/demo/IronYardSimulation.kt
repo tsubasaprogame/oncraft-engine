@@ -826,9 +826,15 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val loss = force * (if (endOn) (if (F) 11.0 else 13.0) else if (corner) 15.0 else 19.0) *
             shield * (1 + min(.3, .11 * (d - force)))
         c.hp = max(0.0, c.hp - loss)
-        c.rollV = IronYardMath.clip(c.rollV + dx * force * 54, -105.0, 105.0)
-        c.pitchV = IronYardMath.clip(c.pitchV - dz * force * 34, -67.0, 67.0)
-        if (force > .78) c.up = max(c.up, force * (if (corner) 56.0 else 36.0))
+        if (state == State.PLAYING) {
+            c.rollV = IronYardMath.clip(c.rollV + dx * force * 95.0, -145.0, 145.0)
+            c.pitchV = IronYardMath.clip(c.pitchV - dz * force * 62.0, -95.0, 95.0)
+            if (force > .55) c.up = max(c.up, force * (if (corner) 92.0 else 64.0))
+        } else {
+            c.rollV = IronYardMath.clip(c.rollV + dx * force * 54, -105.0, 105.0)
+            c.pitchV = IronYardMath.clip(c.pitchV - dz * force * 34, -67.0, 67.0)
+            if (force > .78) c.up = max(c.up, force * (if (corner) 56.0 else 36.0))
+        }
         c.lastHit = (if (graze) "Скользящий · " else "") + IronYardData.damageName[zone] + "  -" + kotlin.math.ceil(loss).toInt()
         c.lastTime = time
         if (c.i == sel && closing > peak) {
@@ -1299,21 +1305,58 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         c.turn *= exp(-turnDamp * h)
         val spring = setup.spring
         val broken = c.broken
+        val playChassis = state == State.PLAYING
         val sag = IronYardMath.clip(-pull * 1.45, -2.5, 2.5) +
             (if (broken != null) (if (broken[1] == 'L') -1.6 else 1.6) else 0.0) +
             c.steering * speedRatio * (3.4 - 1.75 * spring)
         val lean = .85 * (flatF - flatR) +
             (if (broken != null) (if (broken[0] == 'F') .8 else -.8) else 0.0) -
-            c.load * (2.3 - 1.05 * spring)
-        c.rollV += h * (-(78 + 64 * spring) * (c.roll - sag) - (8 + 6 * spring) * c.rollV)
-        c.pitchV += h * (-(64 + 48 * spring) * (c.pitch - lean) - (7 + 4 * spring) * c.pitchV)
-        c.roll = IronYardMath.clip(c.roll + h * c.rollV, -6.0, 6.0)
-        c.pitch = IronYardMath.clip(c.pitch + h * c.pitchV, -4.0, 4.0)
+            c.load * (if (playChassis) (3.5 - 1.4 * spring) else (2.3 - 1.05 * spring))
+        // Body roll/pitch springs: moderate underdamped suspension feel in PLAYING so hits and
+        // weight transfer visibly rock the chassis; MENU crash-lab spring model unchanged.
+        val rollK = if (playChassis) (50.0 + 42.0 * spring) else (78.0 + 64.0 * spring)
+        val rollC = if (playChassis) (6.0 + 4.2 * spring) else (8.0 + 6.0 * spring)
+        val pitchK = if (playChassis) (44.0 + 34.0 * spring) else (64.0 + 48.0 * spring)
+        val pitchC = if (playChassis) (5.8 + 3.8 * spring) else (7.0 + 4.0 * spring)
+        c.rollV += h * (-rollK * (c.roll - sag) - rollC * c.rollV)
+        c.pitchV += h * (-pitchK * (c.pitch - lean) - pitchC * c.pitchV)
+        c.roll = IronYardMath.clip(c.roll + h * c.rollV, if (playChassis) -13.0 else -6.0, if (playChassis) 13.0 else 6.0)
+        c.pitch = IronYardMath.clip(c.pitch + h * c.pitchV, if (playChassis) -9.0 else -4.0, if (playChassis) 9.0 else 4.0)
         c.up -= 670 * h
         c.hop += c.up * h
         if (c.hop < 0) {
             c.hop = 0.0
-            c.up = if (c.up < -35) -c.up * .23 else 0.0
+            if (playChassis) {
+                // Touchdown: shock absorbers dissipate most vertical energy (rebound .14, not
+                // pogo-stick .23), and residual landing load compresses springs and stresses
+                // tires with distribution weighted by nose-down pitch and body roll attitude.
+                val impactV = max(0.0, -c.up)
+                c.up = if (impactV < 45.0) 0.0 else impactV * .14
+                if (impactV > 185.0) {
+                    val baseLoad = (impactV - 185.0) * .0014
+                    val nose = IronYardMath.clip(c.pitch / 8.0, -.45, .45)
+                    val tilt = IronYardMath.clip(c.roll / 10.0, -.4, .4)
+                    val fShare = 1.0 + nose
+                    val rShare = 1.0 - nose
+                    val lShare = 1.0 - tilt
+                    val rLShare = 1.0 + tilt
+                    c.susp["FL"] = min(2.5, (c.susp["FL"] ?: 0.0) + baseLoad * fShare * lShare)
+                    c.susp["FR"] = min(2.5, (c.susp["FR"] ?: 0.0) + baseLoad * fShare * rLShare)
+                    c.susp["BL"] = min(2.5, (c.susp["BL"] ?: 0.0) + baseLoad * rShare * lShare)
+                    c.susp["BR"] = min(2.5, (c.susp["BR"] ?: 0.0) + baseLoad * rShare * rLShare)
+                    if (impactV > 330.0) {
+                        val wear = (impactV - 330.0) * .00025 * (1.0 - .35 * setup.tire)
+                        for (k in TIRE_KEYS) {
+                            val tVal = c.tires[k] ?: 1.0
+                            if (tVal > 0.0) c.tires[k] = max(.0, tVal - wear)
+                        }
+                    }
+                    c.pitchV = IronYardMath.clip(c.pitchV - impactV * .05, -95.0, 95.0)
+                    c.rollV = IronYardMath.clip(c.rollV - c.roll * impactV * .12, -145.0, 145.0)
+                }
+            } else {
+                c.up = if (c.up < -35) -c.up * .23 else 0.0
+            }
         }
         c.spin += forward / c.r * h
         for (p in c.parts.values) {
