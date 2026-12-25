@@ -41,15 +41,28 @@ object GodotSceneDocumentMapper {
                     "godot.path" to partial,
                     "godot.type" to (node?.type ?: "Node"),
                 )
+                val components = linkedMapOf<String, org.oncraft.scene.model.SceneComponent>()
                 val light = scene.lights.firstOrNull { it.path == partial }
                 if (light != null) {
                     meta["godot.light.type"] = light.type
                     light.energy?.let { meta["godot.light.energy"] = it.toString() }
+                    val props = linkedMapOf<String, org.oncraft.scene.model.ScenePropertyValue>(
+                        "type" to org.oncraft.scene.model.ScenePropertyValue.string(light.type),
+                    )
+                    light.energy?.let { props["energy"] = org.oncraft.scene.model.ScenePropertyValue.float(it) }
+                    light.range?.let { props["range"] = org.oncraft.scene.model.ScenePropertyValue.float(it) }
+                    components["light"] = org.oncraft.scene.model.SceneComponent(properties = props)
                 }
                 val camera = scene.cameras.firstOrNull { it.path == partial }
                 if (camera != null) {
                     meta["godot.camera"] = "true"
                     camera.fov?.let { meta["godot.camera.fov"] = it.toString() }
+                    val props = linkedMapOf<String, org.oncraft.scene.model.ScenePropertyValue>()
+                    camera.projection?.let { props["projection"] = org.oncraft.scene.model.ScenePropertyValue.string(it) }
+                    camera.fov?.let { props["fov"] = org.oncraft.scene.model.ScenePropertyValue.float(it) }
+                    camera.near?.let { props["near"] = org.oncraft.scene.model.ScenePropertyValue.float(it) }
+                    camera.far?.let { props["far"] = org.oncraft.scene.model.ScenePropertyValue.float(it) }
+                    components["camera"] = org.oncraft.scene.model.SceneComponent(properties = props)
                 }
                 val script = scene.scripts.firstOrNull { it.node == partial }
                 if (script != null) meta["godot.script"] = script.path
@@ -58,12 +71,18 @@ object GodotSceneDocumentMapper {
                     meta["godot.collision.shape"] = collision.shape
                     meta["godot.collision.disabled"] = collision.disabled.toString()
                 }
+                val assets = linkedMapOf<String, org.oncraft.core.asset.AssetRef>()
+                if (index == 0 && !scene.glb.isNullOrBlank()) {
+                    assets["model"] = org.oncraft.core.asset.AssetRef("model", scene.glb)
+                }
                 entities += SceneEntity(
                     id = created,
                     name = segment,
                     parentId = if (index == 0) null else currentParent,
                     order = index,
                     metadata = meta,
+                    components = components,
+                    assets = assets,
                 )
                 currentParent = created
                 currentId = created
