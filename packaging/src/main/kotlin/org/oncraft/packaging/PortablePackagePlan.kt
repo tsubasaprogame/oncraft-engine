@@ -9,9 +9,8 @@ import java.util.Comparator
 data class PackagePlan(val rootName: String, val entries: List<ArchiveEntry>)
 
 /**
- * Translates build outputs into archive entries. This is the only place that knows where the
- * race-demo distribution, the bundled runtime and the native executable live, which keeps
- * [PackagingCli] small and lets tests exercise layout rules with synthetic inputs.
+ * Translates build outputs into archive entries. The default spec preserves the existing
+ * race-demo package; callers can pass a custom [PortablePackageSpec] for other demos/games.
  */
 object PortablePackagePlan {
     private val OS_JUNK = setOf(".DS_Store", "Thumbs.db", "desktop.ini")
@@ -22,16 +21,32 @@ object PortablePackagePlan {
         nativeExe: Path,
         preset: Path,
         runtimeImage: Path,
+    ): PackagePlan = create(
+        spec = PortablePackageSpec(),
+        version = version,
+        appInstall = raceDemoInstall,
+        nativeExe = nativeExe,
+        preset = preset,
+        runtimeImage = runtimeImage,
+    )
+
+    fun create(
+        spec: PortablePackageSpec,
+        version: String,
+        appInstall: Path,
+        nativeExe: Path,
+        preset: Path,
+        runtimeImage: Path,
     ): PackagePlan {
-        require(Files.isDirectory(raceDemoInstall)) {
-            "race-demo install directory is missing: $raceDemoInstall (run :race-demo:installDist)"
+        require(Files.isDirectory(appInstall)) {
+            "app install directory is missing: $appInstall (run the app installDist task)"
         }
-        val appEntries = appDistributionEntries(raceDemoInstall)
-        require(appEntries.any { it.path == "${PortableLayout.APP_DIR}/bin/race-demo.bat" }) {
-            "race-demo install directory has no bin/race-demo.bat: $raceDemoInstall"
+        val appEntries = appDistributionEntries(appInstall)
+        require(appEntries.any { it.path == "${PortableLayout.APP_DIR}/${spec.appBatRelativePath}" }) {
+            "app install directory has no ${spec.appBatRelativePath}: $appInstall"
         }
         require(appEntries.any { it.path.startsWith("${PortableLayout.APP_DIR}/lib/") && it.path.endsWith(".jar") }) {
-            "race-demo install directory has no lib/*.jar: $raceDemoInstall"
+            "app install directory has no lib/*.jar: $appInstall"
         }
         require(Files.isRegularFile(nativeExe)) {
             "oncraft-native.exe is missing: $nativeExe (run :packaging:cargoBuildNative)"
@@ -49,10 +64,10 @@ object PortablePackagePlan {
         }
 
         val generated = listOf(
-            ArchiveEntry(PortableLayout.README, ByteContent(PortableReadme.render(version).toByteArray(StandardCharsets.UTF_8))),
-            ArchiveEntry(PortableLayout.LAUNCHER, ByteContent(PortableLauncher.playForzaBat().toByteArray(StandardCharsets.UTF_8))),
-            ArchiveEntry(PortableLayout.LAUNCHER_SCRIPT, ByteContent(PortableLauncher.startScript().toByteArray(StandardCharsets.UTF_8))),
-            ArchiveEntry(PortableLayout.PRESET, FileContent(preset)),
+            ArchiveEntry(PortableLayout.README, ByteContent(spec.readme(version).toByteArray(StandardCharsets.UTF_8))),
+            ArchiveEntry(spec.launcherBat, ByteContent(spec.launcherBatContent().toByteArray(StandardCharsets.UTF_8))),
+            ArchiveEntry(spec.launcherScript, ByteContent(spec.launcherScriptContent().toByteArray(StandardCharsets.UTF_8))),
+            ArchiveEntry(spec.presetArchivePath, FileContent(preset)),
             ArchiveEntry(PortableLayout.NATIVE_EXE, FileContent(nativeExe)),
             ArchiveEntry(
                 PortableLayout.RUNTIME_NOTICE_SUMMARY,
@@ -60,7 +75,7 @@ object PortablePackagePlan {
             ),
         )
         return PackagePlan(
-            rootName = PortableLayout.rootName(version),
+            rootName = spec.rootName(version),
             entries = (appEntries + runtimeEntries + generated).sortedBy { it.path },
         )
     }
