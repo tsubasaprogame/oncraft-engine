@@ -85,10 +85,10 @@ class IronYardBrakeFadePhysicsTest {
         assertEquals(sAlone.time, sBoth.time, 1e-9, "S+Space time identical to S under fade")
         assertEquals(sAlone.dist, sBoth.dist, .05, "S+Space distance matches S under fade (sub-tick stop cutoff tolerance)")
 
-        // Cool at standstill: exponential convection reduces heat and fade recovers.
+        // Cool at standstill: massive rotor cools with ~7s thermal time constant (longer than pads).
         a.vx = 0.0; a.vz = 0.0
-        repeat(12 * 120) { simA.drive(a, 1.0 / 120.0) }
-        assertTrue(a.brakeHeat < .08, "12s parked cooling brings brake heat near zero (${a.brakeHeat})")
+        repeat(22 * 120) { simA.drive(a, 1.0 / 120.0) }
+        assertTrue(a.brakeHeat < .08, "22s parked cooling brings rotor heat near zero (${a.brakeHeat})")
         a.vz = 900.0
         val sRecovered = measureStop(simA, a)
         val (simF, fresh) = solo()
@@ -139,5 +139,37 @@ class IronYardBrakeFadePhysicsTest {
         sim.setState(IronYardSimulation.State.MENU)
         val menuHud = pres.snapshot(sim, 1.0 / 60.0, 1, 3).ironYardHud!!
         assertTrue(!menuHud.damage.contains("ТОРМОЗА ПЕРЕГРЕТЫ"), "MENU never shows PLAYING brake tag")
+    }
+
+    @Test
+    fun `throttle fighting handbrake heats discs much faster than ordinary service S cycles`() {
+        fun runCycles(handbrakeDrag: Boolean): Pair<Double, Int> {
+            val (sim, c) = solo()
+            var peak = 0.0
+            var hotTicks = 0
+            repeat(6) {
+                // Speed build-up run before each braking event.
+                sim.keyUp("Space"); sim.keyUp("KeyS"); sim.keyDown("KeyW", false)
+                repeat(120) { sim.drive(c, 1.0 / 120.0); c.x = 0.0; c.z = 0.0 }
+                if (handbrakeDrag) {
+                    sim.keyDown("Space", false) // keep KeyW down: engine fights handbrake
+                    repeat(84) { sim.drive(c, 1.0 / 120.0); c.x = 0.0; c.z = 0.0 }
+                    sim.keyUp("Space")
+                } else {
+                    sim.keyUp("KeyW"); sim.keyDown("KeyS", false)
+                    repeat(84) { sim.drive(c, 1.0 / 120.0); c.x = 0.0; c.z = 0.0 }
+                    sim.keyUp("KeyS")
+                }
+                peak = maxOf(peak, c.brakeHeat)
+                repeat(36) { sim.drive(c, 1.0 / 120.0); c.x = 0.0; c.z = 0.0 }
+            }
+            // Count ticks above fade onset over another 2s pass after peak heat state.
+            repeat(240) { sim.drive(c, 1.0 / 120.0); if (c.brakeHeat > .35) hotTicks++ }
+            return peak to hotTicks
+        }
+        val (peakDrag, hotDrag) = runCycles(true)
+        val (peakS, _) = runCycles(false)
+        assertTrue(peakDrag > .55, "repeated W+Space drag pushes rotor heat past 0.55 ($peakDrag)")
+        assertTrue(peakDrag > peakS + .25, "handbrake+throttle heats much faster than service S ($peakDrag vs $peakS)")
     }
 }
