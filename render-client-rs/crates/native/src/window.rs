@@ -5055,7 +5055,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 match self.input_router.right_move((x, y)) {
                     RightMove::BeginDrag | RightMove::Dragging => {
                         if let (Some(dx), Some(dy)) = (dx, dy) {
-                            if let Some(orbit) = self.model_orbit.as_mut() {
+                            if let Some(map2d) = &mut self.map2d {
+                                map2d.pan_by_screen(dx, dy);
+                            } else if let Some(orbit) = self.model_orbit.as_mut() {
                                 orbit.rotate(dx, dy);
                             } else {
                                 self.camera.rotate(dx * 0.01);
