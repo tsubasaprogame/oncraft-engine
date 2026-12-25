@@ -1424,6 +1424,13 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
         val flatF = 2.0 - (c.tires["FL"] ?: 1.0) - (c.tires["FR"] ?: 1.0)
         val flatR = 2.0 - (c.tires["BL"] ?: 1.0) - (c.tires["BR"] ?: 1.0)
+        // Rear tire drive traction load (PLAYING): 0 at healthy avg rear pressure 1.0,
+        // 1 at destroyed avg 0.12. Used for drive-force limit and burnout skid flag.
+        val avgRearTire = .5 * ((c.tires["BL"] ?: 1.0) + (c.tires["BR"] ?: 1.0))
+        val rearWearLoad = if (state == State.PLAYING)
+            IronYardMath.clip((1.0 - avgRearTire) / .88, 0.0, 1.0) else 0.0
+        val rearTractionFactor = if (state == State.PLAYING)
+            (1.0 - .44 * min(1.0, rearWearLoad * (if (c.boost) 1.3 else 1.0))).coerceAtLeast(.35) else 1.0
         val pull = (c.tires["FR"] ?: 1.0) + (c.tires["BR"] ?: 1.0) - (c.tires["FL"] ?: 1.0) - (c.tires["BL"] ?: 1.0)
         val setup = c.setup
         val spoilerPart = c.parts["mod_spoiler"] ?: c.parts["spoiler"]
@@ -1580,8 +1587,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             var accel = when {
                 stopping -> ac * 1450 * grip
                 handbrake && ac <= 0.0 -> if (abs(forward) > 0.0) -sign(forward) * hbForce else 0.0
-                handbrake -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor - hbForce * .85
-                else -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
+                handbrake -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor * rearTractionFactor - hbForce * .85
+                else -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * tractionOilFactor * rearTractionFactor * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
             }
             // Rolling resistance: a wreck on its wheels rolls freely instead of
             // braking harder than a live car's engine braking (`0.86` vs old `2.1`).
@@ -1629,7 +1636,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
         c.skid = state == State.PLAYING && c.hop < 1 &&
             (if (c.hp > 0) abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295) ||
-                (ac > .5 && (.72 * oilR + .28 * oilF) > .45)
+                (ac > .5 && (.72 * oilR + .28 * oilF) > .45) || (ac > .5 && rearWearLoad > .62)
             else abs(drift) > 95)
         c.braking = state == State.PLAYING && (brake || (ac < 0.0 && forward > 10.0))
         c.reversing = state == State.PLAYING && forward < -10.0
@@ -1652,7 +1659,14 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             IronYardMath.clip(1.0 + .45 * (oilR - oilF), .65, 1.4) else 1.0
         val oilYawPull = if (state == State.PLAYING)
             (oilSideL - oilSideR) * 1.5 * IronYardMath.clip(forward / 350.0, -1.0, 1.0) else 0.0
-        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor * axleOilSteerFactor + oilYawPull)
+        // Asymmetric rear drive traction (PLAYING): when one rear tire is much flatter /
+        // more worn than the other, its weaker tractive push tugs the tail under throttle
+        // toward the weaker side (same sign convention as oilYawPull). Zero at equal tires.
+        val driveTractionPull = if (state == State.PLAYING && c.hp > 0 && ac > 0.0 && c.hop <= 2.0 && !brake)
+            ((1.0 - (c.tires["BL"] ?: 1.0)) - (1.0 - (c.tires["BR"] ?: 1.0))) *
+                .85 * IronYardMath.clip(forward / 350.0, -1.0, 1.0) * IronYardMath.clip(ac, 0.0, 1.0) *
+                (if (c.boost) 1.3 else 1.0) else 0.0
+        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor * axleOilSteerFactor + oilYawPull + driveTractionPull)
         // Tire-scrub yaw resistance in PLAYING: physical tire scrub against spinning the
         // chassis is a bounded Coulomb friction moment (nearly constant angular decel),
         // not pure viscous drag. Old viscous-only damping (~7/s) killed impact spin in
