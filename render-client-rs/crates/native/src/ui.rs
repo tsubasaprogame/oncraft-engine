@@ -4392,4 +4392,34 @@ mod tests {
             .iter()
             .any(|line| line == "Backpack - hero"));
     }
+
+    #[test]
+    fn dropdown_options_hidden_until_open_and_slider_template_is_preserved() {
+        let document: UiDocument = serde_json::from_str(r#"{
+          "format":"oncraft.ui-document","version":3,
+          "screens":[{"id":"main","windows":[{
+            "id":"w","title":"Controls","anchor":"top-left","width":360,
+            "rows":[
+              {"type":"slider","label":"Volume","action":{"id":"vol","payload":"set:{value}"},"min":0,"max":10,"value":2,"step":1},
+              {"type":"dropdown","label":"Mode","action":{"id":"mode"},"options":["A","B"],"selected":"A"}
+            ]
+          }]}]
+        }"#).expect("document");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions { screen: "main", data: &data, cursor: None, marker: None };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay");
+        let slider = overlay.frame().regions.iter().find_map(|r| match &r.action {
+            OverlayAction::UiAction { id, payload } if id=="vol" => payload.clone(),
+            _ => None,
+        }).expect("slider payload");
+        assert!(slider.starts_with("__slider__|0|10|1|"));
+        assert!(slider.ends_with("|set:{value}"));
+
+        assert!(!overlay.frame().regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref().is_some_and(|p| p.starts_with("select:")))));
+        state.toggle_dropdown("w/1");
+        let overlay2 = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay2");
+        assert!(overlay2.frame().regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref()==Some("select:w/1:1:B"))));
+    }
 }
