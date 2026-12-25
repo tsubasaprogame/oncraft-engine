@@ -3011,4 +3011,46 @@ mod tests {
             .iter()
             .any(|i| i.model_id == dyn_model_id(3_000_070)));
     }
+
+    #[test]
+    fn car_root_rotation_tuple_points_local_plus_z_along_physics_heading() {
+        // Kotlin host sends root rotation as (pitch, c.A, roll): local_from_vectors feeds
+        // Quat::from_euler(EulerRot::YXZ, rot.y, rot.x, rot.z) -> local forward (0,0,1) must
+        // point along physics heading (sin(c.A), cos(c.A)) for every yaw, including > 90 deg.
+        for yaw in [0.0_f64, 1.1, 1.57, 2.4, std::f64::consts::PI, 4.5, -2.2] {
+            for pitch in [0.0_f64, 0.05, -0.05] {
+                let m = local_from_vectors(
+                    &RenderVector3 {
+                        x: 0.0,
+                        y: 0.0,
+                        z: 0.0,
+                    },
+                    &RenderVector3 {
+                        x: pitch,
+                        y: yaw,
+                        z: 0.03,
+                    },
+                    &RenderVector3 {
+                        x: 1.0,
+                        y: 1.0,
+                        z: 1.0,
+                    },
+                )
+                .expect("valid car root local matrix");
+                let fwd = m.transform_vector3(Vec3::Z);
+                // Horizontal direction normalized must equal (sin yaw, cos yaw).
+                let len = (fwd.x * fwd.x + fwd.z * fwd.z).sqrt();
+                assert!(len > 0.9, "forward horizontal length nonzero for yaw={yaw}");
+                assert!(
+                    ((fwd.x / len) as f64 - yaw.sin()).abs() < 1e-5
+                        && ((fwd.z / len) as f64 - yaw.cos()).abs() < 1e-5,
+                    "yaw={yaw} forward=({},{}) expected ({},{})",
+                    fwd.x,
+                    fwd.z,
+                    yaw.sin(),
+                    yaw.cos()
+                );
+            }
+        }
+    }
 }

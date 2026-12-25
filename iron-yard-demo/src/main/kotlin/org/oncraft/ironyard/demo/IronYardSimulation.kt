@@ -195,8 +195,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
     fun axle(c: IronYardCar): Double = c.parts["wheelFL"]?.pz ?: (c.l + 8.0)
 
     fun ranked(live: Boolean = true): List<IronYardCar> = cars.sortedWith { a, b ->
+        // d = points(b) - points(a): when b has more points, b must come BEFORE a (return +1).
         val d = (totals[b.i] - totals[a.i]) + if (live) (b.score - a.score).toDouble() else 0.0
-        if (d > 0) -1 else if (d < 0) 1 else {
+        if (d > 0) 1 else if (d < 0) -1 else {
             val h = b.hp - a.hp
             if (h > 0) 1 else if (h < 0) -1 else a.i - b.i
         }
