@@ -1685,6 +1685,16 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val s = sin(c.yaw)
         val b = cos(c.yaw)
         val v = ArrayList<DoubleArray>(8)
+        // PLAYING side-profile narrowing: battered flank (accumulated side zone damage)
+        // and ejected door recess physical side hull inward on that side only. Shift is
+        // moderate (<= ~5.5u of ~47u half-width) and uniform along each flank's points so
+        // chamfered 8-gon stays convex for SAT. MENU keeps fixed outer hull calibration.
+        val doorL = c.parts["doorL"]
+        val doorR = c.parts["doorR"]
+        val insetL = if (state == State.PLAYING)
+            IronYardMath.clip(((c.damage["L"] ?: 0.0) - .5) * 1.1, 0.0, 3.2) + (if (doorL?.free == true) 2.2 else 0.0) else 0.0
+        val insetR = if (state == State.PLAYING)
+            IronYardMath.clip(((c.damage["R"] ?: 0.0) - .5) * 1.1, 0.0, 3.2) + (if (doorR?.free == true) 2.2 else 0.0) else 0.0
         for (end in listOf("F", "B")) {
             val dir = if (end == "F") 1.0 else -1.0
             val key = if (dir > 0) "ram" else "tail"
@@ -1695,7 +1705,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 val k = end + (if (sign > 0) "L" else "R")
                 val fold = c.crush[k] ?: 0.0
                 val depth = min(nose - 2.0, c.l + ext - 2.0 - fold)
-                val w = c.w + 2.0 - (if (c.broken == k) 3.0 else 0.0)
+                val sideIn = if (sign > 0) insetL else insetR
+                val w = c.w + 2.0 - (if (c.broken == k) 3.0 else 0.0) - sideIn
                 val corner = doubleArrayOf(sign * w, dir * (depth - 9.0 - fold * .38))
                 val face = doubleArrayOf(sign * (w - 8.0 - fold * .22), dir * depth)
                 val pts = if (sign == dir) listOf(corner, face) else listOf(face, corner)
