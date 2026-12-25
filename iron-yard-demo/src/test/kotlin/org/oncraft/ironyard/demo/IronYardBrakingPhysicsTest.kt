@@ -63,10 +63,32 @@ class IronYardBrakingPhysicsTest {
     }
 
     @Test
-    fun `oil slick reduces handbrake friction bite`() {
+    fun `oil slick reduces handbrake friction bite and full wheel-coverage oil weakens it more`() {
         val (tDry, _, _) = stopRun(listOf("Space"))
-        val (tOil, _, _) = stopRun(listOf("Space"), oil = true)
-        assertTrue(tOil > tDry + 0.1, "oil reduces handbrake Coulomb force so stopping takes longer ($tOil vs $tDry)")
+        val (tOilCenterPuddle, _, _) = stopRun(listOf("Space"), oil = true)
+        assertTrue(tOilCenterPuddle > tDry + 0.04,
+            "oil puddle under middle chassis partially weakens rear handbrake bite ($tOilCenterPuddle vs $tDry)")
+
+        // Wide slick covering both axles and all lateral sample points: strong handbrake slip.
+        val sim = IronYardSimulation(7L)
+        sim.reset(false, false); sim.setState(IronYardSimulation.State.PLAYING); sim.ready = 0.0
+        val c = sim.cars[sim.sel]
+        for (q in sim.cars) q.active = q === c
+        c.x = 0.0; c.z = 0.0; c.yaw = 0.0; c.vx = 0.0; c.vz = 900.0; c.hp = 100.0
+        sim.props.slicks += IronYardProps.Slick(88, 0.0, 0.0, sim.time - 10.0, 130.0)
+        sim.keyDown("Space", false)
+        var nFull = 0
+        for (i in 1..1200) {
+            sim.drive(c, 1.0 / 120.0)
+            c.x = 0.0; c.z = 0.0
+            nFull = i
+            if (kotlin.math.hypot(c.vx, c.vz) < 5.0) break
+        }
+        sim.keyUp("Space")
+        val tFullOil = nFull / 120.0
+        assertTrue(tFullOil > tOilCenterPuddle + 0.05,
+            "wide oil slick under wheels weakens handbrake more than partial center puddle ($tFullOil vs $tOilCenterPuddle)")
+        assertTrue(tFullOil > tDry + 0.2)
     }
 
     @Test

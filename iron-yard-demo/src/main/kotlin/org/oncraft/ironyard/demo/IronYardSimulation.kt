@@ -1391,7 +1391,29 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val speedRatio = IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.4)
         val sideSpeed = c.vx * b - c.vz * s
         val oil = props.slickAt(c.x, c.z)
-        val grip = setup.grip * (1 - .47 * oil) * (1 - .19 * flatR - .055 * flatF) *
+        // Distributed oil sampling (PLAYING): front/rear axle and left/right side points
+        // instead of a single center probe. Full-slick coverage gives oilF=oilR=oil=1 and
+        // symmetric oilL=oilR so uniform-slick contracts stay byte-identical.
+        val oilF: Double
+        val oilR: Double
+        val oilSideL: Double
+        val oilSideR: Double
+        if (state == State.PLAYING) {
+            val fx = c.l * .28
+            val oxF = c.w * .55
+            val oxSide = c.w * .62
+            fun sample(lx: Double, lz: Double): Double =
+                props.slickSmoothAt(c.x + b * lx + s * lz, c.z - s * lx + b * lz)
+            oilF = .5 * (sample(oxF, fx) + sample(-oxF, fx))
+            oilR = .5 * (sample(oxF, -fx) + sample(-oxF, -fx))
+            oilSideL = sample(oxSide, 0.0)
+            oilSideR = sample(-oxSide, 0.0)
+        } else {
+            oilF = oil; oilR = oil; oilSideL = oil; oilSideR = oil
+        }
+        val oilCenterSmooth = if (state == State.PLAYING) props.slickSmoothAt(c.x, c.z) else oil
+        val oilGripAvg = if (state == State.PLAYING) .4 * oilF + .4 * oilR + .2 * oilCenterSmooth else oil
+        val grip = setup.grip * (1 - .47 * oilGripAvg) * (1 - .19 * flatR - .055 * flatF) *
             (1 + .19 * wing * speedRatio) * (1 - .46 * rear) * (if (c.broken != null) .74 else 1.0)
         // Trail-braking load transfer (PLAYING): holding S while turning loads the front
         // tires, adding front-end bite during the rolling brake phase (forward > 120) so
@@ -1419,7 +1441,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // weaker than 4-wheel S=1450), linear decel with clean stop instead of exponential
             // tail. S+Space shares the tire friction circle (never exceeds S alone). Holding
             // W against handbrake lets engine fight locked rear wheels (drift launch).
-            val hbForce = 1260.0 * (.7 + .3 * grip)
+            // Coulomb rear-brake force proportional to surface tire friction: dry grip=1
+            // gives unchanged 1260, low-grip oil/ice genuinely weakens handbrake bite.
+            val hbForce = 1260.0 * (.45 + .55 * grip)
             var accel = when {
                 stopping -> ac * 1450 * grip
                 handbrake && ac <= 0.0 -> if (abs(forward) > 0.0) -sign(forward) * hbForce else 0.0
@@ -1482,7 +1506,13 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // softer setups turn in lazier, stiffer sport setups bite harder, oil reduces steering
         // authority too. MENU crash lab steering factor stays 1.0.
         val turnGripFactor = if (state == State.PLAYING) 0.75 + 0.25 * IronYardMath.clip(grip, 0.45, 1.35) else 1.0
-        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor)
+        // Front oil plows straight (understeer), rear oil swings tail out (oversteer);
+        // oil on one side pulls chassis toward the low-grip side while moving.
+        val axleOilSteerFactor = if (state == State.PLAYING)
+            IronYardMath.clip(1.0 + .45 * (oilR - oilF), .65, 1.4) else 1.0
+        val oilYawPull = if (state == State.PLAYING)
+            (oilSideL - oilSideR) * 1.5 * IronYardMath.clip(forward / 350.0, -1.0, 1.0) else 0.0
+        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor * axleOilSteerFactor + oilYawPull)
         // Tire-scrub yaw resistance in PLAYING: physical tire scrub against spinning the
         // chassis is a bounded Coulomb friction moment (nearly constant angular decel),
         // not pure viscous drag. Old viscous-only damping (~7/s) killed impact spin in
