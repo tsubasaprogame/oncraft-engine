@@ -1043,6 +1043,29 @@ impl Map2dCamera {
             self.view_height = height;
         }
     }
+
+    /// Build a top-down orthographic camera frame for this map view.
+    pub fn camera_frame(&self) -> Option<CameraFrame> {
+        if !self.is_valid() {
+            return None;
+        }
+        let center = world_from_map(self.center_x, self.center_y);
+        let eye = center + Vec3::Y * 1000.0;
+        let half_h = (self.view_height * 0.5 / self.pixels_per_unit) * MAP_TO_WORLD;
+        if !half_h.is_finite() || half_h <= 0.0 {
+            return None;
+        }
+        CameraFrame::from_look_at_orthographic(
+            eye,
+            center,
+            half_h,
+            0.1,
+            5000.0,
+            self.view_width,
+            self.view_height,
+        )
+        .ok()
+    }
 }
 
 #[cfg(test)]
