@@ -1426,7 +1426,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val flatR = 2.0 - (c.tires["BL"] ?: 1.0) - (c.tires["BR"] ?: 1.0)
         val pull = (c.tires["FR"] ?: 1.0) + (c.tires["BR"] ?: 1.0) - (c.tires["FL"] ?: 1.0) - (c.tires["BL"] ?: 1.0)
         val setup = c.setup
-        val wing = if ((c.parts["mod_spoiler"] ?: c.parts["spoiler"])?.free == true) 0.0 else setup.wing
+        val spoilerPart = c.parts["mod_spoiler"] ?: c.parts["spoiler"]
+        val wing = if (spoilerPart == null || spoilerPart.free || spoilerPart.off) 0.0 else setup.wing
         // Torn intake/blower part weakens engine drive even at stock hood level (was 0
         // penalty when setup.motor == 0) and leaks/weakens nitro injection pressure:
         // boost top-end bonus keeps only 55% of its excess, and nitro runs hotter above.
@@ -1500,6 +1501,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         steer = if (state == State.MENU || c.hp <= 0) 0.0 else
             steer * (1 - .38 * front) * (1 - .15 * flatF) + IronYardMath.clip(.036 * (FL - FR) + .016 * (BL - BR) + .03 * pull, -.09, .09)
         val speedRatio = IronYardMath.clip(abs(forward) / 900.0, 0.0, 1.4)
+        // Rear-wing downforce (PLAYING): aerodynamic normal load scales with v^2 and exists
+        // only while the wing is mounted (not free/off). It presses the rear tires into
+        // asphalt (lateral grip and mu*N ceiling) and adds weathervane yaw damping at speed.
+        val wingDownforce = if (state == State.PLAYING) wing * speedRatio * speedRatio else 0.0
         val sideSpeed = c.vx * b - c.vz * s
         val oil = props.slickAt(c.x, c.z)
         // Distributed oil sampling (PLAYING): front/rear axle and left/right side points
@@ -1610,10 +1615,14 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // skating sideways like on ice).
             val latAir = if (c.hop > 2) .3 else 1.0
             val frictionCircleLat = if (state == State.PLAYING) (1.0 - .09 * throttleLoad) else 1.0
-            val latRate = (if (dead) 1.5 else if (brake) (if (state == State.PLAYING) 2.3 * grip else 1.08) else (5.8 * grip) * frictionCircleLat) * latAir
+            val latRate = (if (dead) 1.5 else if (brake) (if (state == State.PLAYING) 2.3 * grip else 1.08) else (5.8 * grip) * frictionCircleLat) * latAir *
+                (if (state == State.PLAYING && !dead && (abs(steer) < .05 || brake)) 1.0 + .28 * wingDownforce else 1.0)
             // Friction ceiling mu*N also drops on spilled oil so oil slicks genuinely
             // lengthen sideways slides instead of being masked by the dry-asphalt cap.
-            val maxDecel = if (dead) 380.0 else 980.0 * (1.0 - .55 * oil)
+            // Rear wing downforce adds normal load during an unsteered slide / handbrake
+            // drift (tail recovery), without inflating front-tire bite in steered corners.
+            val unsteeredSlide = state == State.PLAYING && !dead && (abs(steer) < .05 || brake)
+            val maxDecel = if (dead) 380.0 else (980.0 + if (unsteeredSlide) 600.0 * wingDownforce else 0.0) * (1.0 - .55 * oil)
             val expDrop = abs(sideSpeed) * (1.0 - exp(-latRate * h))
             val latDrop = min(expDrop, maxDecel * h * latAir)
             drift = if (sideSpeed >= 0.0) max(0.0, sideSpeed - latDrop) else min(0.0, sideSpeed + latDrop)
@@ -1654,7 +1663,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         // airborne wheels barely touch asphalt. MENU keeps lab damping unchanged.
         if (state == State.PLAYING) {
             val scrubAir = if (c.hop > 2) .2 else 1.0
-            val viscK = (1.2 + .35 * (grip - 1.0)).coerceAtLeast(.7) * (if (c.hop > 2) .5 else 1.0)
+            val viscK = (1.2 + .35 * (grip - 1.0) + 1.05 * wingDownforce).coerceAtLeast(.7) * (if (c.hop > 2) .5 else 1.0)
             val coulombA = (3.4 * (.7 + .3 * IronYardMath.clip(grip, .4, 1.4)) - rear * 1.1).coerceAtLeast(1.4) * scrubAir
             val w1 = c.turn * exp(-viscK * h)
             val drop = coulombA * h
@@ -1678,7 +1687,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             (if (broken != null) (if (broken[1] == 'L') -1.6 else 1.6) else 0.0) + corneringSag
         val lean = .85 * (flatF - flatR) +
             (if (broken != null) (if (broken[0] == 'F') .8 else -.8) else 0.0) -
-            c.load * (if (playChassis) (3.5 - 1.4 * spring) else (2.3 - 1.05 * spring))
+            c.load * (if (playChassis) (3.5 - 1.4 * spring) else (2.3 - 1.05 * spring)) -
+            (if (playChassis) 1.05 * wingDownforce else 0.0)
         // Body roll/pitch springs: moderate underdamped suspension feel in PLAYING so hits and
         // weight transfer visibly rock the chassis; MENU crash-lab spring model unchanged.
         val rollK = if (playChassis) (50.0 + 42.0 * spring) else (78.0 + 64.0 * spring)
