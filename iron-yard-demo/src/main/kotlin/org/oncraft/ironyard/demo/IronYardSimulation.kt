@@ -1496,11 +1496,15 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             }
         }
 
-        for (f in props.loose) {
+        // Snapshot iteration: an impact here can damage parts and eject NEW Loose pieces into
+        // props.loose (eject()), which would throw ConcurrentModificationException on live list.
+        for (f in props.loose.toList()) {
             f.age += h
             f.lock -= h
-            if (f.age > .17 && f.lock <= 0 && f.y < 58) {
+            if (f.lock <= 0.0 && f.y < 62.0) {
                 for (v in active) {
+                    // Only the donor car ignores its freshly ejected part briefly; other cars
+                    // collide with ejected debris from its very first ticks.
                     if (v === f.car && f.age < .68) continue
                     val dx = f.x - v.x
                     val dz = f.z - v.z
@@ -1508,24 +1512,64 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     val b = cos(v.yaw)
                     val x = dx * b - dz * s
                     val z = dx * s + dz * b
-                    if (abs(x) > v.w + f.rad || abs(z) > v.l + f.rad) continue
-                    val nose = abs(z) - v.l > abs(x) - v.w
-                    val nx = if (nose) s * sign(z) else b * sign(x)
-                    val nz = if (nose) b * sign(z) else -s * sign(x)
-                    val speed = (v.vx - f.vx) * nx + (v.vz - f.vz) * nz
-                    if (speed < 85.0) continue
-                    val kick = min(650.0, speed * .86)
-                    f.vx += nx * kick
-                    f.vz += nz * kick
-                    f.vy = min(235.0, 48 + kick * .32)
+                    val halfX = v.w + f.rad
+                    val halfZ = v.l + f.rad
+                    if (abs(x) > halfX || abs(z) > halfZ) continue
+
+                    // Minimum-penetration normal so the part exits through the nearest face.
+                    val penX = halfX - abs(x)
+                    val penZ = halfZ - abs(z)
+                    val sideFace = penX <= penZ
+                    val pen = if (sideFace) penX else penZ
+                    val signLocal = if (sideFace) (if (x >= 0.0) 1.0 else -1.0) else (if (z >= 0.0) 1.0 else -1.0)
+                    val nx = if (sideFace) b * signLocal else s * signLocal
+                    val nz = if (sideFace) -s * signLocal else b * signLocal
+
+                    // Positional projection outside the hull before any impulse.
+                    f.x += nx * (pen + .4)
+                    f.z += nz * (pen + .4)
+
+                    // Contact point on car box (closest local point to part) and car point velocity.
+                    val qxLocal = IronYardMath.clip(x, -v.w, v.w)
+                    val qzLocal = IronYardMath.clip(z, -v.l, v.l)
+                    val cx = v.x + qxLocal * b + qzLocal * s
+                    val cz = v.z + qzLocal * b - qxLocal * s
+                    val rx = cx - v.x
+                    val rz = cz - v.z
+                    val vcx = v.vx + v.turn * rz
+                    val vcz = v.vz - v.turn * rx
+                    val relN = (vcx - f.vx) * nx + (vcz - f.vz) * nz
+                    if (relN <= 0.0) {
+                        f.lock = max(f.lock, .04)
+                        continue
+                    }
+
+                    // Exact two-body impulse with car rotational inertia (linear momentum conserved).
+                    val ml = f.mass
+                    val mc = v.m
+                    val inertiaInv = 3.0 / (mc * (v.w * v.w + v.l * v.l))
+                    val lever = rz * nx - rx * nz
+                    val restitution = if (f.tire) .42 else .32
+                    val j = relN * (1.0 + restitution) / (1.0 / mc + 1.0 / ml + inertiaInv * lever * lever)
+                    f.vx += nx * j / ml
+                    f.vz += nz * j / ml
+                    v.vx -= nx * j / mc
+                    v.vz -= nz * j / mc
+                    v.turn = IronYardMath.clip(v.turn - inertiaInv * lever * j, -4.7, 4.7)
+
+                    f.vy = max(f.vy, min(210.0, 32.0 + (j / ml) * .12))
                     f.rest = 0
-                    f.lock = .38
-                    f.spin = (if (x > 0) 1.0 else -1.0) * 4
-                    if (f.tire) {
-                        v.turn += IronYardMath.clip(x * kick * .000035, -.55, .55)
-                        v.up = max(v.up, min(48.0, kick * .08))
-                    } else {
-                        v.spark = IronYardCar.Spark(f.x, f.z, time, .45)
+                    f.lock = .14
+                    f.spin = (if (x > 0) 1.0 else -1.0) * 5.0
+                    val carKick = j / mc
+                    if (carKick > 12.0) {
+                        v.spark = IronYardCar.Spark(cx, cz, time, IronYardMath.clip(carKick / 90.0, .12, .5))
+                    }
+                    // Damage scales with impulse actually imparted to the chassis (light shrapnel
+                    // stays cosmetic; fast heavy tires/doors dent panels via hit()'s own gates).
+                    val load = min(420.0, carKick * 3.4)
+                    if (load >= 73.0 && v.hp > 0) {
+                        hit(v, -nx, -nz, cx, cz, load, 0.0, carKick)
                     }
                     break
                 }
