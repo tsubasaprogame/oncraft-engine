@@ -1895,6 +1895,22 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     if (carKick > 12.0) {
                         v.spark = IronYardCar.Spark(cx, cz, time, IronYardMath.clip(carKick / 90.0, .12, .5))
                     }
+                    // Driving over ground-level debris bumps the chassis and nearest strut.
+                    // Tall loose tires jolt harder than flat panels; response scales with
+                    // vehicle ground speed, never pushes horizontal velocities (two-body
+                    // impulse above already conserved linear momentum). PLAYING only.
+                    if (state == State.PLAYING && f.y < 38.0) {
+                        val groundSpeed = hypot(v.vx, v.vz)
+                        if (groundSpeed > 120.0) {
+                            val obstacleScale = if (f.tire) 1.0 else if (f.panel) .42 else .62
+                            val bump = IronYardMath.clip(groundSpeed / 850.0, 0.0, 1.3) * obstacleScale
+                            val wheelKey = (if (z >= 0.0) "F" else "B") + (if (x >= 0.0) "L" else "R")
+                            v.susp[wheelKey] = min(2.5, (v.susp[wheelKey] ?: 0.0) + .16 * bump)
+                            v.up = max(v.up, 86.0 * bump)
+                            v.pitchV = IronYardMath.clip(v.pitchV + (if (z >= 0.0) -1.0 else 1.0) * 26.0 * bump, -95.0, 95.0)
+                            v.rollV = IronYardMath.clip(v.rollV + (if (x >= 0.0) -1.0 else 1.0) * 30.0 * bump, -145.0, 145.0)
+                        }
+                    }
                     // Damage scales with impulse actually imparted to the chassis (light shrapnel
                     // stays cosmetic; fast heavy tires/doors dent panels via hit()'s own gates).
                     val load = min(420.0, carKick * 3.4)
