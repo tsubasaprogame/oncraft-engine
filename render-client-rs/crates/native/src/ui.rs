@@ -470,11 +470,21 @@ impl UiAssets {
         }
         let mut images = Vec::with_capacity(sources.len());
         for source in sources {
+            if source.starts_with("rtt://") {
+                continue; // provided at runtime by the host/renderer
+            }
             let path = base.join(source);
             let image = load_png(source, &path)?;
             images.push(image);
         }
         Ok(Self { images })
+    }
+
+    /// Insert or replace a runtime-provided RGBA image (e.g. RTT preview).
+    pub fn insert_rgba(&mut self, key: impl Into<String>, width: u32, height: u32, rgba: Vec<u8>) {
+        let key = key.into();
+        self.images.retain(|img| img.key != key);
+        self.images.push(OverlayImage { key, width, height, rgba });
     }
 }
 
