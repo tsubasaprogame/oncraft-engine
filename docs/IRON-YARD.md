@@ -1107,3 +1107,15 @@ cd render-client-rs
 TMP="$PWD/target/test-tmp" TEMP="$PWD/target/test-tmp" cargo test -p oncraft-native --lib iron_yard
 cargo clippy -p oncraft-native --all-targets --no-deps -- -D warnings
 ```
+
+## Portable packaging
+
+Generic portable ZIP packaging is available through `:packaging` (bundled JRE runtime + `oncraft-native.exe` + app install). For Iron Yard:
+
+```bash
+./gradlew :packaging:distIronYardZip
+```
+
+Output: `packaging/build/distributions/oncraft-iron-yard-demo-<version>-windows-x64.zip`.
+
+The generated launcher uses the generic portable script (`scripts/Start-OnCraftPortable.ps1`) with Iron Yard main class and client args (`--iron-yard`).
