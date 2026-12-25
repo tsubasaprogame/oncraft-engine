@@ -2088,6 +2088,7 @@ impl WindowApp {
     /// control endpoint both land here, so the two paths cannot drift.
     fn apply_document_ui_action(&mut self, id: &str, payload: Option<&str>) {
         // Built-in widget interactions (focus/toggle/select/slider) are local UI state.
+        let is_focus = payload.is_some_and(|p| p.starts_with("focus:"));
         if let Some(p) = payload {
             if let Some((min, max, step, x0, x1, _value, template)) = Self::parse_slider_payload(p) {
                 let (hx, _) = self.hud_cursor();
@@ -2138,6 +2139,11 @@ impl WindowApp {
                 self.forward_ui_action_to_host(id, Some(value));
                 return;
             }
+        }
+        if !is_focus {
+            self.ui_interaction.set_focused_input(None, None);
+            self.ui_interaction.set_active_slider(None);
+            self.ui_interaction.close_all_dropdowns();
         }
         match id {
             "close-selection" => self.clear_selection(),
