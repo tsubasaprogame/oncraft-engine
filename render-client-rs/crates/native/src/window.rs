@@ -4618,6 +4618,12 @@ impl ApplicationHandler<ControlWake> for WindowApp {
         self.drain_control_requests();
     }
 
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        // Mobile/lifecycle: stop active drags and input on suspend.
+        self.map2d_dragging = false;
+        self.middle_dragging = false;
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
