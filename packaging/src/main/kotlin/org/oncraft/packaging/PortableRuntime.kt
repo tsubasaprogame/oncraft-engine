@@ -83,27 +83,29 @@ object PortableRuntime {
     }
 
     /**
-     * Computes the jdeps command for the installed race-demo distribution. Only the main
-     * `race-demo-*.jar` is passed as the analysis root; every jar in `lib/` is on the
-     * classpath so transitive uses are included without tripping over broken `module-info`
-     * descriptors (for example snaploader's missing optional OSHI module).
+     * Computes the jdeps command for an installed Gradle application distribution. Only the
+     * main app jar (`<install-dir-name>-*.jar`, e.g. `race-demo-*.jar`) is passed as the
+     * analysis root; every jar in `lib/` is on the classpath so transitive uses are included
+     * without tripping over broken optional `module-info` descriptors.
      */
     fun jdepsCommand(
         jdkHome: Path,
         raceDemoInstall: Path,
         osName: String = System.getProperty("os.name"),
     ): List<String> {
-        val lib = raceDemoInstall.resolve("lib")
-        require(Files.isDirectory(lib)) { "race-demo lib directory is missing: $lib" }
+        val installDir = raceDemoInstall
+        val appName = installDir.fileName?.toString()?.takeIf { it.isNotBlank() } ?: "app"
+        val lib = installDir.resolve("lib")
+        require(Files.isDirectory(lib)) { "app lib directory is missing: $lib" }
         val jars = Files.list(lib).use { stream ->
             stream
                 .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }
                 .sorted(Comparator.comparing { it.fileName.toString() })
                 .toList()
         }
-        require(jars.isNotEmpty()) { "race-demo lib directory has no jars: $lib" }
-        val mainJar = jars.firstOrNull { it.fileName.toString().startsWith("race-demo-") }
-            ?: throw IllegalArgumentException("race-demo main jar is missing from $lib")
+        require(jars.isNotEmpty()) { "app lib directory has no jars: $lib" }
+        val mainJar = jars.firstOrNull { it.fileName.toString().startsWith("$appName-") }
+            ?: throw IllegalArgumentException("main jar starting with '$appName-' is missing from $lib")
         val jdeps = toolPath(jdkHome, "jdeps", osName)
         return listOf(
             jdeps.toString(),

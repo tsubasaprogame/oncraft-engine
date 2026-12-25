@@ -38,6 +38,36 @@ object PortableLauncher {
         """.trimIndent(),
     )
 
+    /** Generic batch wrapper for any portable OnCraft app package. */
+    fun appBat(
+        label: String,
+        launcherScript: String = "scripts/Start-OnCraftPortable.ps1",
+        presetRelativePath: String? = null,
+        mainClass: String,
+        appLabel: String,
+        clientArgs: String,
+        smokeClientArgs: String,
+        smokeSystemId: String,
+    ): String {
+        val presetArg = presetRelativePath?.let { """ -Preset "%~dp0$it"""" } ?: ""
+        val args = """-MainClass "$mainClass" -AppLabel "$appLabel" -ClientArgs "$clientArgs" -SmokeClientArgs "$smokeClientArgs" -SmokeSystemId "$smokeSystemId"$presetArg %*"""
+        return windowsLines(
+            """
+            @echo off
+            rem $label
+            rem Run from the extracted package. Uses bundled runtime\bin\java.exe;
+            rem falls back to JDK 17+ (JAVA_HOME or PATH) only if runtime\ is absent.
+            setlocal EnableExtensions
+            powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0$launcherScript" $args
+            set "exit_code=%ERRORLEVEL%"
+            set "PAUSE_ON_ERROR=1"
+            echo %* | findstr /I /C:"-smoketest" >nul && set "PAUSE_ON_ERROR="
+            if not "%exit_code%"=="0" if defined PAUSE_ON_ERROR pause
+            exit /b %exit_code%
+            """.trimIndent(),
+        )
+    }
+
     /** The packaged launcher script, stored as a resource so PowerShell syntax stays readable. */
     fun startScript(): String = windowsLines(loadScriptResource())
 

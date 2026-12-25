@@ -9,7 +9,12 @@ param(
     [string]$Adapter = '',
     [switch]$NoAudio,
     [switch]$NoVsync,
-    [switch]$ResolveJavaOnly
+    [switch]$ResolveJavaOnly,
+    [string]$MainClass = 'org.oncraft.race.demo.RaceDemoMainKt',
+    [string]$AppLabel = 'race demo',
+    [string]$ClientArgs = '',
+    [string]$SmokeClientArgs = '',
+    [string]$SmokeSystemId = 'race-demo'
 )
 
 Set-StrictMode -Version Latest
@@ -19,9 +24,12 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $nativeExe = Join-Path $root 'oncraft-native.exe'
 $appLib = Join-Path $root 'app\lib\*'
-$mainClass = 'org.oncraft.race.demo.RaceDemoMainKt'
+$mainClass = $MainClass
 if ([string]::IsNullOrWhiteSpace($Preset)) {
-    $Preset = Join-Path $root 'config\forza-superbee.preset.json'
+    $defaultPreset = Join-Path $root 'config\forza-superbee.preset.json'
+    if (Test-Path $defaultPreset -PathType Leaf) {
+        $Preset = $defaultPreset
+    }
 }
 
 $demo = $null
@@ -204,7 +212,7 @@ function Wait-DemoReady {
         if ($Process.HasExited) {
             Show-LogTail (Join-Path $LogDirectory 'demo.err.log')
             Show-LogTail (Join-Path $LogDirectory 'demo.out.log')
-            throw "race-demo exited with code $($Process.ExitCode) before opening port $Port."
+            throw "$AppLabel exited with code $($Process.ExitCode) before opening port $Port."
         }
         if (Test-TcpPort -Port $Port) {
             return (Get-PortListenerPid -Port $Port)
@@ -214,7 +222,7 @@ function Wait-DemoReady {
 
     Show-LogTail (Join-Path $LogDirectory 'demo.err.log')
     Show-LogTail (Join-Path $LogDirectory 'demo.out.log')
-    throw "race-demo did not open port $Port within 60 seconds."
+    throw "$AppLabel did not open port $Port within 60 seconds."
 }
 
 if ($ResolveJavaOnly) {
@@ -233,22 +241,26 @@ try {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $logDir = Join-Path $root ".run\logs\$stamp-$PID"
     $null = New-Item -ItemType Directory -Path $logDir -Force
-    Write-Host "OnCraft race demo logs: $logDir"
+    Write-Host "OnCraft $AppLabel logs: $logDir"
 
     if (-not (Test-Path $nativeExe -PathType Leaf)) {
         throw "Native client is missing: $nativeExe"
     }
-    if (-not (Test-Path $Preset -PathType Leaf)) {
+    if (-not [string]::IsNullOrWhiteSpace($Preset) -and -not (Test-Path $Preset -PathType Leaf)) {
         throw "Vehicle preset is missing: $Preset"
     }
     if ((Test-TcpPort -Port $Port) -or ((Get-PortListenerPid -Port $Port) -ne 0)) {
-        Write-Host "Port $Port is already occupied. Close the running demo/client or pass -Port <n>."
+        Write-Host "Port $Port is already occupied. Close the running app/client or pass -Port <n>."
         exit 2
     }
 
     $javaExe = Resolve-JavaExecutable
 
-    $jvmArgumentLine = '-Doncraft.render.port=' + $Port + ' -Doncraft.race.preset="' + $Preset + '" -cp "' + $appLib + '" ' + $mainClass
+    $jvmArgumentLine = '-Doncraft.render.port=' + $Port
+    if (-not [string]::IsNullOrWhiteSpace($Preset)) {
+        $jvmArgumentLine += ' -Doncraft.race.preset="' + $Preset + '"'
+    }
+    $jvmArgumentLine += ' -cp "' + $appLib + '" ' + $mainClass
     $demo = Start-Process `
         -FilePath $javaExe `
         -ArgumentList $jvmArgumentLine `
@@ -261,12 +273,28 @@ try {
 
     Write-Host "Waiting for 127.0.0.1:$Port (up to 60 s)..."
     $demoPortPid = Wait-DemoReady -Process $demo -Port $Port -LogDirectory $logDir
-    Write-Host "Race demo is listening on 127.0.0.1:$Port (pid $demoPortPid)."
+    Write-Host "$AppLabel is listening on 127.0.0.1:$Port (pid $demoPortPid)."
+
+    if ([string]::IsNullOrWhiteSpace($SmokeClientArgs)) {
+        $SmokeClientArgs = '--race --connect-seconds 4 --presentation --port ' + $Port
+    }
+    if ([string]::IsNullOrWhiteSpace($ClientArgs)) {
+        $ClientArgs = '--race --window --width 1600 --height 900 --protocol auto --backend ' + $Backend + ' --port ' + $Port
+        if (-not [string]::IsNullOrWhiteSpace($Adapter)) {
+            $ClientArgs += ' --adapter ' + $Adapter
+        }
+        if ($NoVsync) {
+            $ClientArgs += ' --no-vsync'
+        }
+        if ($NoAudio) {
+            $ClientArgs += ' --no-audio'
+        }
+    }
 
     if ($SmokeTest) {
         $smokeOut = Join-Path $logDir 'smoke.out.log'
         $smokeErr = Join-Path $logDir 'smoke.err.log'
-        $smokeArgs = '--race --connect-seconds 4 --presentation --port ' + $Port
+        $smokeArgs = $SmokeClientArgs
         Write-Host "Smoke test: $nativeExe $smokeArgs"
         $smoke = Start-Process `
             -FilePath $nativeExe `
@@ -297,26 +325,22 @@ try {
         if ($smoke.ExitCode -ne 0) {
             throw "SMOKE FAIL: native client exited with code $($smoke.ExitCode). See $smokeOut and $smokeErr"
         }
-        if ($smokeText -notmatch '(?m)^(state|final):.*\bsystem=race-demo\b') {
-            throw "SMOKE FAIL: no race snapshot for system=race-demo was received. See $smokeOut"
+        if ($smokeText -notmatch "(?m)^(state|final):.*\bsystem=$([regex]::Escape($SmokeSystemId))\b") {
+            throw "SMOKE FAIL: no $SmokeSystemId snapshot for system=$SmokeSystemId was received. See $smokeOut"
         }
-        if ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
-            throw "SMOKE FAIL: the race snapshot has no entities. See $smokeOut"
+        if ($SmokeSystemId -eq 'iron-yard') {
+            if ($smokeText -notmatch '(?m)^\s*iron-yard: hud=[a-z]+ objects=[1-9]\d* meshes=\d+') {
+                throw "SMOKE FAIL: no Iron Yard hud/object payload was received. See $smokeOut"
+            }
         }
-        Write-Host "SMOKE PASS: race snapshot for system=race-demo with entities received. Logs: $logDir"
+        elseif ($smokeText -notmatch '(?m)^(state|final):.*\bentities=[1-9]\d*') {
+            throw "SMOKE FAIL: the $SmokeSystemId snapshot has no entities. See $smokeOut"
+        }
+        Write-Host "SMOKE PASS: $SmokeSystemId snapshot received. Logs: $logDir"
         $result = 0
     }
     else {
-        $clientArgs = '--race --window --width 1600 --height 900 --protocol auto --backend ' + $Backend + ' --port ' + $Port
-        if (-not [string]::IsNullOrWhiteSpace($Adapter)) {
-            $clientArgs += ' --adapter ' + $Adapter
-        }
-        if ($NoVsync) {
-            $clientArgs += ' --no-vsync'
-        }
-        if ($NoAudio) {
-            $clientArgs += ' --no-audio'
-        }
+        $clientArgs = $ClientArgs
         Write-Host "Starting the native window: $nativeExe $clientArgs"
         $client = Start-Process `
             -FilePath $nativeExe `
@@ -327,7 +351,7 @@ try {
             -RedirectStandardError (Join-Path $logDir 'client.err.log') `
             -PassThru
         $null = $client.Handle
-        Write-Host 'Native client started. Close the game window to stop the demo.'
+        Write-Host 'Native client started. Close the game window to stop the app.'
 
         $demoDied = $false
         while (-not $client.WaitForExit(500)) {
@@ -340,7 +364,7 @@ try {
         }
 
         if ($demoDied) {
-            throw "race-demo exited with code $($demo.ExitCode) while the native client was running."
+            throw "$AppLabel exited with code $($demo.ExitCode) while the native client was running."
         }
         if ($client.ExitCode -ne 0) {
             Show-LogTail (Join-Path $logDir 'client.err.log')

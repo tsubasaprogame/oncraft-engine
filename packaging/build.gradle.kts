@@ -135,3 +135,103 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
 }
+
+
+val ironYardInstall = project(":iron-yard-demo").layout.buildDirectory.dir("install/iron-yard-demo")
+val ironYardArchiveFileName = "oncraft-iron-yard-demo-${project.version}-windows-x64.zip"
+
+val writeIronYardPortableFiles = tasks.register("writeIronYardPortableFiles") {
+    group = "distribution"
+    description = "Writes launcher and README for the portable Iron Yard package."
+    val outDir = layout.buildDirectory.dir("portable/iron-yard")
+    outputs.dir(outDir)
+    doLast {
+        val dir = outDir.get().asFile
+        dir.mkdirs()
+        val bat = """
+            @echo off
+            rem OnCraft IRON YARD portable demo.
+            rem Uses bundled runtime\bin\java.exe; falls back to JDK 17+ if runtime\ is absent.
+            setlocal EnableExtensions
+            powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Start-OnCraftPortable.ps1" -MainClass "org.oncraft.ironyard.demo.IronYardDemoMainKt" -AppLabel "IRON YARD demo" -ClientArgs "--window --width 1280 --height 700 --protocol auto --backend auto --port 4747 --iron-yard --no-audio --no-vsync" -SmokeClientArgs "--connect-seconds 4 --presentation --port 4747 --iron-yard" -SmokeSystemId "iron-yard" %*
+            set "exit_code=%ERRORLEVEL%"
+            set "PAUSE_ON_ERROR=1"
+            echo %* | findstr /I /C:"-smoketest" >nul && set "PAUSE_ON_ERROR="
+            if not "%exit_code%"=="0" if defined PAUSE_ON_ERROR pause
+            exit /b %exit_code%
+        """.trimIndent().replace("\n", "\r\n")
+        File(dir, "play-iron-yard-portable.bat").writeText(bat, Charsets.UTF_8)
+        File(dir, "README.txt").writeText(
+            """
+            OnCraft IRON YARD portable demo
+            ===============================
+
+            Portable Windows x86-64 package, version ${project.version}.
+
+            Start
+            -----
+            Double-click play-iron-yard-portable.bat
+
+            Smoke test:
+                play-iron-yard-portable.bat -SmokeTest
+            """.trimIndent().replace("\n", "\r\n"),
+            Charsets.UTF_8,
+        )
+        val preset = layout.buildDirectory.file("portable/iron-yard/preset.json").get().asFile
+        if (!preset.exists()) preset.writeText("{}\n")
+    }
+}
+
+val buildIronYardRuntimeImage = tasks.register<JavaExec>("buildIronYardRuntimeImage") {
+    group = "distribution"
+    description = "Builds the minimal jlink Java runtime image for the Iron Yard portable zip."
+    dependsOn(":iron-yard-demo:installDist", tasks.named("classes"))
+
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("org.oncraft.packaging.RuntimeImageCliKt")
+    workingDir = rootDir
+
+    val runtimeDir = layout.buildDirectory.dir("runtime-image-iron-yard").get().asFile
+    inputs.files(ironYardInstall)
+    inputs.property("jdkJavaVersion", System.getProperty("java.version") ?: "")
+    inputs.property("jdkJavaHome", System.getProperty("java.home") ?: "")
+    inputs.property("envJavaHome", System.getenv("JAVA_HOME") ?: "")
+    outputs.dir(runtimeDir)
+
+    args(
+        "--app-install", ironYardInstall.get().asFile.absolutePath,
+        "--output", runtimeDir.absolutePath,
+    )
+}
+
+val distIronYardZip = tasks.register<JavaExec>("distIronYardZip") {
+    group = "distribution"
+    description = "Builds the deterministic portable Windows x86-64 Iron Yard demo zip."
+    dependsOn(":iron-yard-demo:installDist", cargoBuildNative, buildIronYardRuntimeImage, writeIronYardPortableFiles, tasks.named("classes"))
+
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("org.oncraft.packaging.PackagingCliKt")
+    workingDir = rootDir
+
+    val outputFile = layout.buildDirectory.file("distributions/$ironYardArchiveFileName").get().asFile
+    val runtimeDir = layout.buildDirectory.dir("runtime-image-iron-yard").get().asFile
+    val filesDir = layout.buildDirectory.dir("portable/iron-yard").get().asFile
+    inputs.files(ironYardInstall, nativeExe, runtimeDir, filesDir)
+    outputs.file(outputFile)
+
+    args(
+        "--output", outputFile.absolutePath,
+        "--app-install", ironYardInstall.get().asFile.absolutePath,
+        "--native-exe", nativeExe.absolutePath,
+        "--preset", layout.buildDirectory.file("portable/iron-yard/preset.json").get().asFile.absolutePath,
+        "--runtime-image", runtimeDir.absolutePath,
+        "--version", project.version.toString(),
+        "--root-prefix", "oncraft-iron-yard-demo",
+        "--launcher-bat", "play-iron-yard-portable.bat",
+        "--launcher-script", "scripts/Start-OnCraftPortable.ps1",
+        "--preset-archive-path", "config/preset.json",
+        "--app-bat", "bin/iron-yard-demo.bat",
+        "--readme-file", File(filesDir, "README.txt").absolutePath,
+        "--launcher-bat-file", File(filesDir, "play-iron-yard-portable.bat").absolutePath,
+    )
+}

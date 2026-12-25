@@ -6,14 +6,14 @@ import kotlin.system.exitProcess
 
 private val USAGE = listOf(
     "Usage: RuntimeImageCli",
-    "  --race-demo-install <dir>",
+    "  --app-install <dir>   (or legacy --race-demo-install)",
     "  --output <dir>",
 ).joinToString("\n")
 
 /**
- * Command-line entry point used by `:packaging:buildRuntimeImage`.
+ * Command-line entry point used by packaging runtime tasks.
  *
- * Resolves the build JDK, computes the minimal module set from the installed race-demo jars
+ * Resolves the build JDK, computes the minimal module set from the installed app jars
  * with `jdeps` and creates the stripped jlink image that becomes `runtime/` in the archive.
  */
 fun main(args: Array<String>) {
@@ -26,14 +26,15 @@ fun main(args: Array<String>) {
     }
 
     try {
-        val raceDemoInstall = Path.of(requireOption(options, "race-demo-install"))
+        val appInstall = Path.of(options["app-install"] ?: options["race-demo-install"]
+            ?: throw IllegalArgumentException("Missing required argument: --app-install"))
         val output = Path.of(requireOption(options, "output"))
         val jdkHome = PortableRuntime.resolveJdkHome(
             envJavaHome = System.getenv("JAVA_HOME"),
             javaHomeProperty = System.getProperty("java.home"),
         )
         PortableRuntime.requireJdeps(jdkHome)
-        val modules = PortableRuntime.computeModules(jdkHome, raceDemoInstall)
+        val modules = PortableRuntime.computeModules(jdkHome, appInstall)
         println("packaging runtime: JDK $jdkHome, modules=${modules.joinToString(",")}")
         val built = PortableRuntime.buildImage(jdkHome, modules, output)
         val files = Files.walk(output).use { stream ->

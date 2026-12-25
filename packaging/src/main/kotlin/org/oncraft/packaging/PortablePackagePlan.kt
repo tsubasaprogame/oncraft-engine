@@ -35,7 +35,7 @@ object PortablePackagePlan {
         version: String,
         appInstall: Path,
         nativeExe: Path,
-        preset: Path,
+        preset: Path?,
         runtimeImage: Path,
     ): PackagePlan {
         require(Files.isDirectory(appInstall)) {
@@ -51,7 +51,9 @@ object PortablePackagePlan {
         require(Files.isRegularFile(nativeExe)) {
             "oncraft-native.exe is missing: $nativeExe (run :packaging:cargoBuildNative)"
         }
-        require(Files.isRegularFile(preset)) { "Vehicle preset is missing: $preset" }
+        if (preset != null) {
+            require(Files.isRegularFile(preset)) { "Preset is missing: $preset" }
+        }
         require(Files.isDirectory(runtimeImage)) {
             "bundled Java runtime image is missing: $runtimeImage (run :packaging:buildRuntimeImage)"
         }
@@ -63,17 +65,19 @@ object PortablePackagePlan {
             "runtime image has no legal/java.base/LICENSE: $runtimeImage"
         }
 
-        val generated = listOf(
-            ArchiveEntry(PortableLayout.README, ByteContent(spec.readme(version).toByteArray(StandardCharsets.UTF_8))),
-            ArchiveEntry(spec.launcherBat, ByteContent(spec.launcherBatContent().toByteArray(StandardCharsets.UTF_8))),
-            ArchiveEntry(spec.launcherScript, ByteContent(spec.launcherScriptContent().toByteArray(StandardCharsets.UTF_8))),
-            ArchiveEntry(spec.presetArchivePath, FileContent(preset)),
-            ArchiveEntry(PortableLayout.NATIVE_EXE, FileContent(nativeExe)),
-            ArchiveEntry(
-                PortableLayout.RUNTIME_NOTICE_SUMMARY,
-                ByteContent(PortableRuntimeNotice.render().toByteArray(StandardCharsets.UTF_8)),
-            ),
-        )
+        val generated = buildList {
+            add(ArchiveEntry(PortableLayout.README, ByteContent(spec.readme(version).toByteArray(StandardCharsets.UTF_8))))
+            add(ArchiveEntry(spec.launcherBat, ByteContent(spec.launcherBatContent().toByteArray(StandardCharsets.UTF_8))))
+            add(ArchiveEntry(spec.launcherScript, ByteContent(spec.launcherScriptContent().toByteArray(StandardCharsets.UTF_8))))
+            if (preset != null) add(ArchiveEntry(spec.presetArchivePath, FileContent(preset)))
+            add(ArchiveEntry(PortableLayout.NATIVE_EXE, FileContent(nativeExe)))
+            add(
+                ArchiveEntry(
+                    PortableLayout.RUNTIME_NOTICE_SUMMARY,
+                    ByteContent(PortableRuntimeNotice.render().toByteArray(StandardCharsets.UTF_8)),
+                ),
+            )
+        }
         return PackagePlan(
             rootName = spec.rootName(version),
             entries = (appEntries + runtimeEntries + generated).sortedBy { it.path },
