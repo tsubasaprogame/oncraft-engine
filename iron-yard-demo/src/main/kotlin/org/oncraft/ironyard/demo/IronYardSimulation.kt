@@ -466,6 +466,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.heat = 0.35
             c.tankIntegrity = 1.0
             c.tankFuel = 1.0
+            c.lastAc = 0.0
             c.susp = hashMapOf("FL" to 0.0, "FR" to 0.0, "BL" to 0.0, "BR" to 0.0)
             c.pitch = 0.0; c.pitchV = 0.0; c.rollV = 0.0; c.roll = 0.0
             c.hop = 0.0; c.up = 0.0; c.steering = 0.0; c.prevT = null; c.load = 0.0; c.skid = false
@@ -735,7 +736,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         props.loose += f
     }
 
-    fun contact(c: IronYardCar, q: IronYardCar?, nx0: Double, nz0: Double, px: Double, pz: Double) {
+    fun contact(c: IronYardCar, q: IronYardCar?, nx0: Double, nz0: Double, px: Double, pz: Double, penetration: Double = 0.0) {
         // Defensive unit normal: restitution formula assumes |n| = 1. Callers (SAT overlap,
         // wall ring) already supply unit normals; normalizing protects any future caller.
         val nLen = hypot(nx0, nz0)
@@ -801,6 +802,21 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         if (q != null) {
             val loadQ = min(1250.0, .34 * speed + .66 * j / q.m * 1.7)
             hit(q, -nx, -nz, px, pz, loadQ, slide, speed)
+            // Sustained pin/squeeze pressure (PLAYING): below impact speed threshold cars
+            // pressed hard by active engine throttle exert real crush force. Route modest
+            // load through hit() so zone cooldown (0.24s), bumper shield and mount wear
+            // naturally bound pressure damage (~3-5 HP/s under full press, not zero and
+            // not a melt). Direct contact() calls default penetration=0 and stay pure.
+            if (state == State.PLAYING && penetration >= .15 && speed < 73.0) {
+                val pushC = max(0.0, c.lastAc * (sin(c.yaw) * nx + cos(c.yaw) * nz))
+                val pushQ = max(0.0, -q.lastAc * (sin(q.yaw) * nx + cos(q.yaw) * nz))
+                val totalPush = pushC + pushQ
+                if (totalPush > .25) {
+                    val pinLoad = 82.0 + 28.0 * min(2.0, totalPush)
+                    if (pushC >= .2) hit(q, -nx, -nz, px, pz, pinLoad, 0.0, pinLoad)
+                    if (pushQ >= .2) hit(c, nx, nz, px, pz, pinLoad, 0.0, pinLoad)
+                }
+            }
             if (state == State.PLAYING && speed > 360.0) {
                 // Only real slams (closing > ~26 km/h, not bumper rubs at 12 km/h) send AI
                 // cars to open interior space (~560 u from impact, inside ring) for a
@@ -1545,6 +1561,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         c.braking = state == State.PLAYING && (brake || (ac < 0.0 && forward > 10.0))
         c.reversing = state == State.PLAYING && forward < -10.0
         c.load = IronYardMath.mix(c.load, IronYardMath.clip((forward - old) / h / 1200.0, -1.0, 1.0), min(1.0, 14 * h))
+        c.lastAc = if (state == State.PLAYING) ac else 0.0
         c.vx = forward * s + drift * b
         c.vz = forward * b - drift * s
         val braced = state == State.PLAYING && ac != 0.0 && abs(forward) < 120 && hypot(c.x, c.z) > 978 &&
@@ -1800,7 +1817,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 c.z -= collision.nz * collision.best * k
                 q.x += collision.nx * collision.best * (1 - k)
                 q.z += collision.nz * collision.best * (1 - k)
-                contact(c, q, collision.nx, collision.nz, collision.px, collision.pz)
+                contact(c, q, collision.nx, collision.nz, collision.px, collision.pz, collision.best)
             }
         }
 
