@@ -850,7 +850,11 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         if (c.i != sel && endOn && speed > 560.0 && c.reverse <= 0.0) c.reverse = .35 + rng.next() * .25
         val normal = IronYardMath.clip((speed - 48) / 540.0, 0.0, 2.0)
         val rub = IronYardMath.clip((abs(slide) - 145) / 850.0, 0.0, 1.0)
-        val force = IronYardMath.clip(.67 * normal + .32 * normal * normal + .27 * rub, .052, 2.05) / sqrt(c.m)
+        // PLAYING: paint-scraping rub damage also needs real normal pressure against the
+        // obstacle (`closing` = true normal velocity). A shallow 5 deg wall graze at high
+        // tangential speed should hurt less than a steep 35 deg scrape, not equal it.
+        val rubPressure = if (state == State.PLAYING && graze) IronYardMath.clip(closing / 150.0, .2, 1.0) else 1.0
+        val force = IronYardMath.clip(.67 * normal + .32 * normal * normal + .27 * rub * rubPressure, .052, 2.05) / sqrt(c.m)
         if (c.i != sel && state == State.PLAYING && force > .45) c.seek = min(c.seek, .18)
         val d = (c.damage[zone] ?: 0.0) + force
         c.damage[zone] = d
@@ -1570,10 +1574,15 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             val c = active[a]
             val wc = arenaWallContact(c)
             if (wc != null) {
+                // Normal velocity into the barrier at contact point before impulse:
+                // chord geometry on a circular ring makes even a shallow boosted graze
+                // reach ~245 u/s locally, while a real perpendicular slam is ~650+ u/s.
+                // Threshold 360 keeps nitro on scrapes and cuts it on genuine wall slams.
+                val wallNormalV = c.vx * wc[0] + c.vz * wc[1]
                 c.x -= wc[0] * wc[4]
                 c.z -= wc[1] * wc[4]
                 contact(c, null, wc[0], wc[1], wc[2], wc[3])
-                if (state == State.PLAYING && c.boost) {
+                if (state == State.PLAYING && c.boost && wallNormalV > 360.0) {
                     c.boost = false
                     c.rearm = .52
                 }
