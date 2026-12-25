@@ -464,6 +464,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.strain = HashMap()
             c.engine = 0.0
             c.heat = 0.35
+            c.tankIntegrity = 1.0
+            c.tankFuel = 1.0
             c.susp = hashMapOf("FL" to 0.0, "FR" to 0.0, "BL" to 0.0, "BR" to 0.0)
             c.pitch = 0.0; c.pitchV = 0.0; c.rollV = 0.0; c.roll = 0.0
             c.hop = 0.0; c.up = 0.0; c.steering = 0.0; c.prevT = null; c.load = 0.0; c.skid = false
@@ -890,6 +892,30 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val loss = force * (if (endOn) (if (F) 11.0 else 13.0) else if (corner) 15.0 else 19.0) *
             shield * stiffening * (1 + min(.3, .11 * (d - force)))
         c.hp = max(0.0, c.hp - loss)
+        // Fuel tank vulnerability (PLAYING rear zones B/BL/BR): tank sits behind rear axle.
+        // Intact rear bumper armor absorbs part of the blow; a bare and bottomed-out rear
+        // crushes tank straps/shell quickly. Tank is breached below 0.35 integrity.
+        var tankBreachNow = false
+        if (state == State.PLAYING && zone.startsWith("B")) {
+            val rearGuard = c.parts["mod_tail"] ?: c.parts["tail"]
+            val rearProtected = rearGuard != null && !rearGuard.free && !rearGuard.off
+            val tankShield = if (rearProtected) (.85 - .30 * c.setup.B) else 1.0
+            val tankWear = force * (if (endOn) .12 else .07) * tankShield * (.85 + .5 * compaction)
+            val beforeTank = c.tankIntegrity
+            c.tankIntegrity = max(0.0, beforeTank - tankWear)
+            if (beforeTank >= .35 && c.tankIntegrity < .35) {
+                tankBreachNow = true
+                if (!dry) {
+                    soundEvents += org.oncraft.render.api.RenderIronYardSound(
+                        kind = "break",
+                        x = c.x - sn * c.l * .8,
+                        y = c.dims[0] * .4,
+                        z = c.z - cs * c.l * .8,
+                        strength = 1.0,
+                    )
+                }
+            }
+        }
         if (state == State.PLAYING) {
             c.rollV = IronYardMath.clip(c.rollV + dx * force * 95.0, -145.0, 145.0)
             c.pitchV = IronYardMath.clip(c.pitchV - dz * force * 62.0, -95.0, 95.0)
@@ -901,6 +927,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
         c.lastHit = (if (graze) "Скользящий · " else "") + IronYardData.damageName[zone] + "  -" + kotlin.math.ceil(loss).toInt()
         c.lastTime = time
+        if (tankBreachNow) c.lastHit = "Пробит топливный бак!"
         if (c.i == sel && closing > peak) {
             peak = closing
             lastZone = zone
@@ -1328,9 +1355,28 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             IronYardMath.clip((c.heat - .85) / .45, 0.0, 1.0) * .35
         } else 0.0
         val heatFactor = 1.0 - heatDerate
+        // Fuel tank leak fire (PLAYING): a breached tank leaks and burns finite fuel
+        // (~0.065/s -> ~15.4s from full tank, 4 HP/s fire damage) then burns out and stops.
+        // Remaining fuel pressure also trims engine feed slightly as tank empties. Fresh
+        // tanks (tankFuel == 1, integrity 1) have zero effect on speed, power or HP.
+        val tankBreached = c.tankIntegrity < .35
+        val fuelLeakActive = state == State.PLAYING && c.hp > 0 && tankBreached && c.tankFuel > 0.0
+        val fuelFactor = when {
+            fuelLeakActive -> {
+                c.tankFuel = max(0.0, c.tankFuel - .065 * h)
+                c.hp = max(0.0, c.hp - 4.0 * h)
+                if (!dry && time - (c.spark?.t ?: -10.0) > .22) {
+                    val rx = -s; val rz = -b
+                    c.spark = IronYardCar.Spark(c.x + rx * c.l * .78, c.z + rz * c.l * .78, time, .7, rx, rz, 0.0, false, true)
+                }
+                1.0 - .15 * (1.0 - c.tankFuel)
+            }
+            state == State.PLAYING && tankBreached && c.tankFuel <= 0.0 -> .85
+            else -> 1.0
+        }
         val speed = c.power * (1 - .085 * (flatF + flatR)) * (1 - motorLoss) *
             (if (c.boost) setup.boost else 1.0) * (.92 + .08 * c.hp / 100.0) * (1 - .37 * c.engine) *
-            heatFactor * (1 - .09 * (front + rear)) * (if (c.broken != null) .69 else 1.0)
+            heatFactor * fuelFactor * (1 - .09 * (front + rear)) * (if (c.broken != null) .69 else 1.0)
         // A wreck (`hp <= 0`) cannot steer: bent-suspension steering pull must not
         // curve its path. Living cars keep steering input and damage-induced pull.
         // Suspension pull is noticeable (bent rim tugs the car to one side) but capped so a
@@ -1372,8 +1418,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             var accel = when {
                 stopping -> ac * 1450 * grip
                 handbrake && ac <= 0.0 -> if (abs(forward) > 0.0) -sign(forward) * hbForce else 0.0
-                handbrake -> ac * rev * rate * setup.thrust * massRatio * heatFactor - hbForce * .85
-                else -> ac * rev * rate * setup.thrust * massRatio * heatFactor * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
+                handbrake -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor - hbForce * .85
+                else -> ac * rev * rate * setup.thrust * massRatio * heatFactor * fuelFactor * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
             }
             // Rolling resistance: a wreck on its wheels rolls freely instead of
             // braking harder than a live car's engine braking (`0.86` vs old `2.1`).
