@@ -5,16 +5,35 @@ import org.oncraft.scene.model.SceneEntity
 import org.oncraft.scene.model.SceneFormat
 import org.oncraft.scene.model.SceneIds
 import org.oncraft.scene.model.SceneMetadata
+import org.oncraft.scene.model.SceneTransform
+import org.oncraft.scene.model.SceneVector3
 
 /**
  * Minimal mapper from a Godot scene export manifest to an OnCraft SceneDocument.
  *
- * This is intentionally conservative: the Godot export manifest currently carries
- * node paths/types and light/camera/script metadata, but not full transforms.
- * The mapper preserves the source hierarchy and metadata so the scene can be
- * reviewed/extended in editor tooling; it does not claim lossless gameplay import.
+ * This is intentionally conservative: the Godot export manifest carries node
+ * paths/types and light/camera/script metadata plus local transforms for Node3D
+ * nodes. The mapper preserves the source hierarchy, metadata and transforms so
+ * the scene can be reviewed/extended in editor tooling; it does not claim
+ * lossless gameplay import.
  */
 object GodotSceneDocumentMapper {
+    private fun vector(values: List<Double>, fallback: SceneVector3): SceneVector3 =
+        if (values.size == 3 && values.all { it.isFinite() }) {
+            SceneVector3(values[0], values[1], values[2])
+        } else {
+            fallback
+        }
+
+    private fun transformOf(node: SceneExportNode?): SceneTransform {
+        val transform = node?.transform ?: return SceneTransform.IDENTITY
+        return SceneTransform(
+            position = vector(transform.position, SceneVector3.ZERO),
+            rotation = vector(transform.rotation, SceneVector3.ZERO),
+            scale = vector(transform.scale, SceneVector3.ONE),
+        )
+    }
+
     fun map(scene: SceneExportScene, projectName: String = "godot-import"): SceneDocument {
         val rootName = scene.path.substringAfterLast('/').substringBeforeLast('.').ifBlank { "scene" }
         val docId = SceneIds.slug(rootName)
@@ -80,6 +99,7 @@ object GodotSceneDocumentMapper {
                     name = segment,
                     parentId = if (index == 0) null else currentParent,
                     order = index,
+                    transform = transformOf(node),
                     metadata = meta,
                     components = components,
                     assets = assets,

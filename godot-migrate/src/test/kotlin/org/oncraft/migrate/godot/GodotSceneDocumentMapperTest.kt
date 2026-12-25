@@ -13,7 +13,16 @@ class GodotSceneDocumentMapperTest {
             glb = "Main.glb",
             nodes = listOf(
                 SceneExportNode(path = "/Root", name = "Root", type = "Node3D"),
-                SceneExportNode(path = "/Root/Sun", name = "Sun", type = "DirectionalLight3D"),
+                SceneExportNode(
+                    path = "/Root/Sun",
+                    name = "Sun",
+                    type = "DirectionalLight3D",
+                    transform = SceneExportTransform(
+                        position = listOf(1.0, 2.5, -3.0),
+                        rotation = listOf(0.0, 90.0, 45.0),
+                        scale = listOf(1.0, 1.0, 1.0),
+                    ),
+                ),
             ),
             lights = listOf(SceneExportLight(path = "/Root/Sun", type = "DirectionalLight3D", energy = 1.5)),
             cameras = emptyList(),
@@ -33,6 +42,12 @@ class GodotSceneDocumentMapperTest {
         assertEquals("res://scripts/main.gd", root.metadata["godot.script"])
         assertEquals("BoxShape3D", root.metadata["godot.collision.shape"])
         assertEquals("1.5", sun.metadata["godot.light.energy"])
+        assertEquals(1.0, sun.transform.position.x)
+        assertEquals(2.5, sun.transform.position.y)
+        assertEquals(-3.0, sun.transform.position.z)
+        assertEquals(90.0, sun.transform.rotation.y)
+        assertEquals(1.0, sun.transform.scale.z)
+        assertEquals(org.oncraft.scene.model.SceneTransform.IDENTITY, root.transform)
         assertTrue(doc.metadata.tags.contains("godot"))
     }
 }

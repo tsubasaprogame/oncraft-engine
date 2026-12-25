@@ -143,11 +143,20 @@ func _export_scene(entry: Dictionary, output_directory: String) -> Dictionary:
 
 func _collect_node(node: Node, path: String, body_path: String, body_type: String, result: Dictionary) -> void:
 	var node_type := node.get_class()
-	result["nodes"].append({
+	var info := {
 		"path": path,
 		"name": str(node.name),
 		"type": node_type,
-	})
+	}
+	if node is Node3D:
+		# Local transform relative to the parent, rotation in degrees so the
+		# OnCraft SceneTransform document can consume it without unit surprises.
+		info["transform"] = {
+			"position": _vec3_array(node.position),
+			"rotation": _vec3_array_degrees(node.rotation),
+			"scale": _vec3_array(node.scale),
+		}
+	result["nodes"].append(info)
 
 	var current_body_path := body_path
 	var current_body_type := body_type
@@ -236,6 +245,9 @@ func _camera_info(node: Camera3D, path: String, node_type: String) -> Dictionary
 
 func _vec3_array(value: Vector3) -> Array:
 	return [value.x, value.y, value.z]
+
+func _vec3_array_degrees(value: Vector3) -> Array:
+	return [rad_to_deg(value.x), rad_to_deg(value.y), rad_to_deg(value.z)]
 
 func _collision_shape_hint(node: CollisionShape3D, path: String, body_path: String, body_type: String) -> Dictionary:
 	var hint := {

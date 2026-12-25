@@ -1,6 +1,7 @@
 package org.oncraft.migrate.godot
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
 import com.fasterxml.jackson.core.util.DefaultIndenter
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter
@@ -49,11 +50,21 @@ data class SceneExportWarning(
     val message: String,
 )
 
-@JsonPropertyOrder("path", "name", "type")
+/** Local transform of an exported Node3D; arrays are [x, y, z] and rotation is in degrees. */
+@JsonPropertyOrder("position", "rotation", "scale")
+data class SceneExportTransform(
+    val position: List<Double> = emptyList(),
+    val rotation: List<Double> = emptyList(),
+    val scale: List<Double> = emptyList(),
+)
+
+@JsonPropertyOrder("path", "name", "type", "transform")
+@JsonInclude(JsonInclude.Include.NON_NULL)
 data class SceneExportNode(
     val path: String,
     val name: String,
     val type: String,
+    val transform: SceneExportTransform? = null,
 )
 
 @JsonPropertyOrder(
