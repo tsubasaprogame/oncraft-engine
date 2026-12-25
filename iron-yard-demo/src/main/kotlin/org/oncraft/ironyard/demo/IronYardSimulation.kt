@@ -1363,7 +1363,11 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val pull = (c.tires["FR"] ?: 1.0) + (c.tires["BR"] ?: 1.0) - (c.tires["FL"] ?: 1.0) - (c.tires["BL"] ?: 1.0)
         val setup = c.setup
         val wing = if ((c.parts["mod_spoiler"] ?: c.parts["spoiler"])?.free == true) 0.0 else setup.wing
-        val motorLoss = if ((c.parts["mod_boost"] ?: c.parts["boost"])?.free == true) setup.motor * .085 else 0.0
+        // Torn intake/blower part weakens engine drive even at stock hood level (was 0
+        // penalty when setup.motor == 0) and leaks/weakens nitro injection pressure:
+        // boost top-end bonus keeps only 55% of its excess, and nitro runs hotter above.
+        val blowerDamaged = (c.parts["mod_boost"] ?: c.parts["boost"])?.free == true
+        val motorLoss = if (blowerDamaged) (.05 + setup.motor * .085) else 0.0
         val FL = c.susp["FL"] ?: 0.0
         val FR = c.susp["FR"] ?: 0.0
         val BL = c.susp["BL"] ?: 0.0
@@ -1382,8 +1386,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // mechanical wear (which already derates power via (1 - .37*engine) — no double penalty).
             val coolEff = max(.30, 1.0 - .66 * IronYardMath.clip(crushF / 16.0, 0.0, 1.0))
             val flow = .78 + .22 * IronYardMath.clip(abs(forward) / 650.0, 0.0, 1.0)
+            val blowerTornForHeat = (c.parts["mod_boost"] ?: c.parts["boost"])?.free == true
             val load = when {
-                c.boost -> .95
+                c.boost -> if (blowerTornForHeat) 1.25 else .95
                 ac > .1 -> .62
                 ac < -.1 -> .45
                 else -> .14
@@ -1413,7 +1418,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             else -> 1.0
         }
         val speed = c.power * (1 - .085 * (flatF + flatR)) * (1 - motorLoss) *
-            (if (c.boost) setup.boost else 1.0) * (.92 + .08 * c.hp / 100.0) * (1 - .37 * c.engine) *
+            (if (c.boost) (if (blowerDamaged) 1.0 + (setup.boost - 1.0) * .55 else setup.boost) else 1.0) * (.92 + .08 * c.hp / 100.0) * (1 - .37 * c.engine) *
             heatFactor * fuelFactor * (1 - .09 * (front + rear)) * (if (c.broken != null) .69 else 1.0)
         // A wreck (`hp <= 0`) cannot steer: bent-suspension steering pull must not
         // curve its path. Living cars keep steering input and damage-induced pull.
