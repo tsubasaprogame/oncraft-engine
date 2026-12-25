@@ -465,6 +465,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.engine = 0.0
             c.heat = 0.35
             c.brakeHeat = 0.0
+            c.landRecover = -1.0
+            c.landShock = 0.0
             c.tankIntegrity = 1.0
             c.tankFuel = 1.0
             c.lastAc = 0.0
@@ -1310,6 +1312,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         c.cool -= h
         c.reverse -= h
         c.seek -= h
+        if (c.landRecover > 0.0) c.landRecover = max(0.0, c.landRecover - h)
 
         if (state == State.PLAYING && c.hp > 0) {
             if (c.i == sel) {
@@ -1685,8 +1688,13 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // during hard braking than on dry coasting. Healthy rear (flatR=0) -> 1.0 exact.
             val rearBrakeSlipFactor = if (state == State.PLAYING && !dead)
                 1.0 - min(.24, flatR * .10) * brakeGripDemand else 1.0
+            // Damper saturation recovery after hard landing (PLAYING): for 0.4s after a
+            // heavy touchdown shocks are near bottom-out, softening lateral bite by up to
+            // 30% with linear recovery to full grip as landRecover counts down to zero.
+            val landShockFactor = if (state == State.PLAYING && c.landRecover > 0.0)
+                1.0 - .30 * c.landShock * (c.landRecover / .40) else 1.0
             val latRate = (if (dead) 1.5 else if (brake) (if (state == State.PLAYING) 2.3 * grip else 1.08) else (5.8 * grip) * frictionCircleLat) * latAir *
-                (if (state == State.PLAYING && !dead && (abs(steer) < .05 || brake)) 1.0 + .28 * wingDownforce else 1.0) * rearBrakeSlipFactor
+                (if (state == State.PLAYING && !dead && (abs(steer) < .05 || brake)) 1.0 + .28 * wingDownforce else 1.0) * rearBrakeSlipFactor * landShockFactor
             // Friction ceiling mu*N also drops on spilled oil so oil slicks genuinely
             // lengthen sideways slides instead of being masked by the dry-asphalt cap.
             // Rear wing downforce adds normal load during an unsteered slide / handbrake
@@ -1806,6 +1814,17 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 // tires with distribution weighted by nose-down pitch and body roll attitude.
                 val impactV = max(0.0, -c.up)
                 c.up = if (impactV < 45.0) 0.0 else impactV * .14
+                // Hard touchdown (PLAYING, impactV > 140 u/s): tires scrub asphalt on the
+                // impact load spike (2-7% horizontal speed loss scaling with vertical
+                // speed) and shocks enter a 0.4s saturation recovery window. Gentle drops
+                // below 140 touch down with zero horizontal scrub. MENU lab unchanged.
+                if (impactV > 140.0) {
+                    c.landShock = IronYardMath.clip((impactV - 140.0) / 200.0, 0.0, 1.0)
+                    c.landRecover = .40
+                    val scrub = .02 + .05 * c.landShock
+                    c.vx *= (1.0 - scrub)
+                    c.vz *= (1.0 - scrub)
+                }
                 if (impactV > 185.0) {
                     val baseLoad = (impactV - 185.0) * .0014
                     val nose = IronYardMath.clip(c.pitch / 8.0, -.45, .45)
