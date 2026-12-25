@@ -1480,6 +1480,8 @@ struct WindowApp {
     /// Средняя кнопка держит панораму камеры model-scene.
     middle_dragging: bool,
     map2d_dragging: bool,
+    preview_renderer: Option<WgpuRenderer>,
+    preview_last: Option<Instant>,
     last_cursor_x: Option<f32>,
     last_cursor_y: Option<f32>,
     /// Shift превращает покупку 1 в покупку 5; подсказка есть в HUD.
@@ -1718,6 +1720,32 @@ impl WindowApp {
             frame.solid = solid;
         }
         Some(frame)
+    }
+
+    fn refresh_rtt_preview(&mut self) {
+        if self.preview_last.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { return; }
+        let Some(state) = self.demo.as_ref() else { return; };
+        let width = 320u32;
+        let height = 180u32;
+        if self.preview_renderer.is_none() {
+            let renderer = match WgpuRenderer::new_headless(RendererOptions { requested_backend: self.options.renderer.requested_backend, force_fallback_adapter: self.options.renderer.force_fallback_adapter, model_dir: self.options.renderer.model_dir.clone(), sky_dir: self.options.renderer.sky_dir.clone(), ..RendererOptions::default() }, width, height) {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            self.preview_renderer = Some(renderer);
+        }
+        let Some(renderer) = self.preview_renderer.as_mut() else { return; };
+        let mut camera = crate::render_loop::camera_following_player(state, width as f32, height as f32);
+        if let Some(yaw) = self.options.camera_yaw { camera.yaw = yaw; }
+        let frame = crate::render_loop::frame_for(state, &camera);
+        let mut view = ViewDescription::new(camera, width, height);
+        view.elapsed_seconds = self.started.elapsed().as_secs_f32();
+        if renderer.render(&frame, &view).is_err() { return; }
+        let Ok((w,h,rgba)) = renderer.read_offscreen_rgba() else { return; };
+        self.options.ui_images.retain(|i| i.key != "rtt://scene-preview");
+        self.options.ui_images.push(OverlayImage { key: "rtt://scene-preview".to_string(), width: w, height: h, rgba });
+        if let Some(main) = self.renderer.as_mut() { let _ = main.set_ui_images(&self.options.ui_images); }
+        self.preview_last = Some(Instant::now());
     }
 
     fn ui_overlay_for(&self, view: &ViewDescription) -> Option<UiOverlay> {
@@ -2536,6 +2564,8 @@ impl WindowApp {
             ui_scale: 1.0,
             middle_dragging: false,
             map2d_dragging: false,
+            preview_renderer: None,
+            preview_last: None,
             last_cursor_x: None,
             last_cursor_y: None,
             demo: options.demo.clone(),
@@ -4069,6 +4099,7 @@ impl WindowApp {
     }
 
     fn draw(&mut self, event_loop: &ActiveEventLoop) {
+        self.refresh_rtt_preview();
         // Всё, что нужно кадру, собирается до заимствования рендерера:
         // так подготовка состояния и GPU-вызовы не смешиваются в одном borrow.
         let state = self.live_state();
