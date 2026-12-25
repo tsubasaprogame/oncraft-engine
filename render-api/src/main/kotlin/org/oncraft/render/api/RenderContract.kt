@@ -56,6 +56,13 @@ enum class RenderCommandKind {
      * (optionally `kind:arg`) and [ironYardValue] an optional numeric argument.
      */
     SET_IRON_YARD_INPUT,
+
+    /**
+     * Generic UI-document action forwarded from the native overlay.
+     * Additive: [uiActionId] is the action id, [uiActionPayload] an optional
+     * string payload. Hosts that do not handle it may reject as unsupported.
+     */
+    UI_ACTION,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -1041,6 +1048,13 @@ data class RenderCommand(
     val ironYardKeys: List<String>? = null,
     val ironYardAction: String? = null,
     val ironYardValue: Double? = null,
+    /**
+     * Generic UI-document action, additive payload for [RenderCommandKind.UI_ACTION].
+     * `uiActionId` is the stable action id from the document; `uiActionPayload`
+     * is an optional string payload (e.g. selection/key/value).
+     */
+    val uiActionId: String? = null,
+    val uiActionPayload: String? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

@@ -74,6 +74,7 @@ pub enum RenderCommandKind {
     SetFpsInput,
     SetRpgInput,
     SetIronYardInput,
+    UiAction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1546,6 +1547,11 @@ pub struct RenderCommand {
     pub iron_yard_action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iron_yard_value: Option<f64>,
+    /// Generic UI-document action, additive payload for `UI_ACTION`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_action_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_action_payload: Option<String>,
     #[serde(default = "command_type")]
     pub r#type: RenderMessageType,
 }
@@ -1583,6 +1589,8 @@ impl RenderCommand {
             iron_yard_keys: None,
             iron_yard_action: None,
             iron_yard_value: None,
+            ui_action_id: None,
+            ui_action_payload: None,
             r#type: RenderMessageType::Command,
         }
     }

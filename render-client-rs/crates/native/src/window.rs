@@ -2063,7 +2063,26 @@ impl WindowApp {
                 self.focus_selected_draw();
             }
             "ui-panel" => {}
-            other => println!("ui-action: id={other} payload={}", payload.unwrap_or("-")),
+            other => {
+                println!("ui-action: id={other} payload={}", payload.unwrap_or("-"));
+                if self.client.is_some() {
+                    let result = self
+                        .client
+                        .as_mut()
+                        .map(|client| client.send_ui_action(other, payload));
+                    match result {
+                        Some(Ok(_)) => {}
+                        Some(Err(SendError::Io(error))) => {
+                            self.last_error = Some(format!("send failed: {error}"));
+                            if let Some(client) = self.client.take() {
+                                client.shutdown();
+                            }
+                        }
+                        Some(Err(error)) => eprintln!("ui-action send rejected: {error}"),
+                        None => {}
+                    }
+                }
+            }
         }
     }
 

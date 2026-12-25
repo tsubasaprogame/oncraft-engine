@@ -211,6 +211,7 @@ class CommandGate(
             command.kind in SESSION_COMMANDS && command.sessionId.isNullOrBlank() -> "INVALID_SESSION_ID"
             command.kind in CHOICE_COMMANDS && command.choiceId.isNullOrBlank() -> "INVALID_CHOICE_ID"
             command.kind == RenderCommandKind.SET_VEHICLE_INPUT -> "UNSUPPORTED_COMMAND"
+            command.kind == RenderCommandKind.UI_ACTION -> "UNSUPPORTED_COMMAND"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
                 command.kind == RenderCommandKind.CLEAR_WEAPON_TARGET) &&
                 (command.slotIndex ?: -1) < 0 -> "INVALID_SLOT_INDEX"

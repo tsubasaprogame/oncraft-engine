@@ -431,6 +431,27 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `ui action command round trips as additive payload`() {
+        val command = RenderCommand(
+            commandId = "ui-1",
+            kind = RenderCommandKind.UI_ACTION,
+            uiActionId = "open-inventory",
+            uiActionPayload = "slot:3",
+        )
+        val encoded = RenderJson.encode(command)
+        assertTrue(encoded.contains("\"kind\":\"UI_ACTION\""))
+        assertTrue(encoded.contains("\"uiActionId\":\"open-inventory\""))
+        assertTrue(encoded.contains("\"uiActionPayload\":\"slot:3\""))
+        assertEquals(command, RenderJson.decodeCommand(encoded))
+
+        val legacy = RenderJson.decodeCommand(
+            """{"schemaVersion":1,"commandId":"c","kind":"UI_ACTION","type":"COMMAND"}""",
+        )
+        assertEquals(null, legacy.uiActionId)
+        assertEquals(null, legacy.uiActionPayload)
+    }
+
+    @Test
     fun `iron yard scene is an additive json-only snapshot payload`() {
         val scene = RenderIronYardScene(
             objects = listOf(

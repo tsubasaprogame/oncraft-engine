@@ -42,8 +42,8 @@ use oncraft_protocol::{
 
 use crate::cli::ProtocolMode;
 use crate::input::{
-    fps_input_command, iron_yard_input_command, rpg_input_command, vehicle_input_command, FpsInput,
-    IronYardAction, RaceInput, RpgInput,
+    fps_input_command, iron_yard_input_command, rpg_input_command, ui_action_command,
+    vehicle_input_command, FpsInput, IronYardAction, RaceInput, RpgInput,
 };
 
 /// Размер порции чтения. Лимит сообщения (8 MiB) проверяет декодер;
@@ -416,6 +416,20 @@ impl BridgeClient {
         let command = lock(&self.shared.runtime)
             .issue_with(now_ms(), |command_id| {
                 iron_yard_input_command(command_id, keys, action)
+            })
+            .map_err(queue_error)?;
+        self.write_command(&command)
+    }
+
+    /// Forward a generic UI-document action to the connected host.
+    pub fn send_ui_action(
+        &mut self,
+        action_id: &str,
+        payload: Option<&str>,
+    ) -> Result<String, SendError> {
+        let command = lock(&self.shared.runtime)
+            .issue_with(now_ms(), |command_id| {
+                ui_action_command(command_id, action_id, payload.map(str::to_owned))
             })
             .map_err(queue_error)?;
         self.write_command(&command)

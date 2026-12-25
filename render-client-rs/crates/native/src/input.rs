@@ -454,6 +454,18 @@ pub fn iron_yard_input_command(
     command
 }
 
+/// Build a generic `UI_ACTION` command forwarded from a UI-document button.
+pub fn ui_action_command(
+    command_id: impl Into<String>,
+    action_id: impl Into<String>,
+    payload: Option<String>,
+) -> RenderCommand {
+    let mut command = RenderCommand::new(command_id, RenderCommandKind::UiAction);
+    command.ui_action_id = Some(action_id.into());
+    command.ui_action_payload = payload;
+    command
+}
+
 /// Локальное состояние интерфейса, которое не приходит от ядра.
 ///
 /// Здесь только выбор игрока: какие орудия он «взял», какой корабль выбрал,
@@ -1963,6 +1975,16 @@ mod tests {
         assert!(line.contains(r#""ironYardAction":"pick""#), "{line}");
         assert!(line.contains(r#""ironYardValue":3.0"#), "{line}");
         assert!(!line.contains("ironYardKeys"), "{line}");
+    }
+
+    #[test]
+    fn ui_action_command_serializes_id_and_payload() {
+        let command = ui_action_command("ui-1", "open-inventory", Some("slot:3".to_owned()));
+        assert_eq!(oncraft_protocol::RenderCommandKind::UiAction, command.kind);
+        let line = oncraft_protocol::encode_command_line(&command).unwrap();
+        assert!(line.contains(r#""kind":"UI_ACTION""#), "{line}");
+        assert!(line.contains(r#""uiActionId":"open-inventory""#), "{line}");
+        assert!(line.contains(r#""uiActionPayload":"slot:3""#), "{line}");
     }
 
     #[test]
