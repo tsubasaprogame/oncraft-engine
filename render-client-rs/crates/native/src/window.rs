@@ -1479,6 +1479,7 @@ struct WindowApp {
     cursor: (f32, f32),
     /// Средняя кнопка держит панораму камеры model-scene.
     middle_dragging: bool,
+    map2d_dragging: bool,
     last_cursor_x: Option<f32>,
     last_cursor_y: Option<f32>,
     /// Shift превращает покупку 1 в покупку 5; подсказка есть в HUD.
@@ -2534,6 +2535,7 @@ impl WindowApp {
             size: [options.width.max(1), options.height.max(1)],
             ui_scale: 1.0,
             middle_dragging: false,
+            map2d_dragging: false,
             last_cursor_x: None,
             last_cursor_y: None,
             demo: options.demo.clone(),
@@ -5066,7 +5068,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     }
                     RightMove::Idle | RightMove::Pending => {}
                 }
-                if self.middle_dragging {
+                if self.middle_dragging || self.map2d_dragging {
                     if let (Some(dx), Some(dy)) = (dx, dy) {
                         if let Some(map2d) = &mut self.map2d {
                             map2d.pan_by_screen(dx, dy);
@@ -5212,6 +5214,11 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                                 .as_ref()
                                 .is_some_and(|view| self.gizmo_hover_axis(view).is_some());
                         let scene_pick_hit = select_pressed && self.scene_pick_consumes();
+                        if self.map2d.is_some() && !ui.consumes_press {
+                            self.map2d_dragging = true;
+                            self.last_cursor_x = Some(self.cursor.0);
+                            self.last_cursor_y = Some(self.cursor.1);
+                        } else {
                         match route_primary_press(PrimaryHit {
                             ui_consumes_press: ui.consumes_press,
                             gizmo_hit,
@@ -5233,11 +5240,13 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                             }
                             InputLayer::Camera => {}
                         }
+                        }
                     }
                     MouseButton::Left if state == ElementState::Released => {
                         if self.ui_interaction.active_slider().is_some() {
                             self.ui_interaction.set_active_slider(None);
                         }
+                        self.map2d_dragging = false;
                         if let Some(drag) = self.gizmo_drag.take() {
                             if let Some(origin) = self
                                 .options
