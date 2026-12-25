@@ -235,3 +235,32 @@ val distIronYardZip = tasks.register<JavaExec>("distIronYardZip") {
         "--launcher-bat-file", File(filesDir, "play-iron-yard-portable.bat").absolutePath,
     )
 }
+
+
+val jpackageIronYard = tasks.register("jpackageIronYardAppImage") {
+    group = "distribution"
+    description = "Builds a jpackage app-image for Iron Yard (requires JDK with jpackage)."
+    dependsOn(":iron-yard-demo:installDist")
+    val inputDir = ironYardInstall.map { it.dir("lib") }
+    val outDir = layout.buildDirectory.dir("jpackage/iron-yard")
+    inputs.dir(inputDir)
+    outputs.dir(outDir)
+    doLast {
+        val jpackage = File(System.getProperty("java.home"), "bin/jpackage.exe")
+        require(jpackage.isFile) { "jpackage not found: $jpackage (use a full JDK 17+)" }
+        val dest = outDir.get().asFile
+        dest.mkdirs()
+        project.exec {
+            commandLine(
+                jpackage.absolutePath,
+                "--type", "app-image",
+                "--name", "OnCraftIronYard",
+                "--input", inputDir.get().asFile.absolutePath,
+                "--main-jar", "iron-yard-demo-${project.version}.jar",
+                "--main-class", "org.oncraft.ironyard.demo.IronYardDemoMainKt",
+                "--dest", dest.absolutePath,
+                "--app-version", project.version.toString().replace("-SNAPSHOT", ".0"),
+            )
+        }
+    }
+}
