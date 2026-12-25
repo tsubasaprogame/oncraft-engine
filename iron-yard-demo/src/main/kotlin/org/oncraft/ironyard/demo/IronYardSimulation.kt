@@ -735,7 +735,13 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         props.loose += f
     }
 
-    fun contact(c: IronYardCar, q: IronYardCar?, nx: Double, nz: Double, px: Double, pz: Double) {
+    fun contact(c: IronYardCar, q: IronYardCar?, nx0: Double, nz0: Double, px: Double, pz: Double) {
+        // Defensive unit normal: restitution formula assumes |n| = 1. Callers (SAT overlap,
+        // wall ring) already supply unit normals; normalizing protects any future caller.
+        val nLen = hypot(nx0, nz0)
+        if (nLen < 1e-6) return
+        val nx = nx0 / nLen
+        val nz = nz0 / nLen
         val tx = nz
         val tz = -nx
         val rx = px - c.x
@@ -760,16 +766,35 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val counter = if (q != null) max(0.0, -q.vx * nx - q.vz * nz) else 0.0
         val sum = max(1.0, attack + counter)
         val j = speed * (1.08 + .24 * exp(-speed / 360.0)) / (inv + I * A * A + J * B * B)
-        val ft = IronYardMath.clip(slide / (inv + I * C * C + J * D * D), -.38 * j, .38 * j)
-        val fx = nx * j + tx * ft
-        val fz = nz * j + tz * ft
+        // Sequential impulse (normal then friction), Box2D-style: normal impulse on an
+        // angled lever also shifts tangential slip. Measuring slip AFTER applying normal
+        // impulse and clamping friction magnitude to cancel (never overshoot) that slip
+        // guarantees friction never reverses/accelerates tangential motion or creates KE.
+        c.vx -= nx * j / c.m
+        c.vz -= nz * j / c.m
+        c.turn = IronYardMath.clip(c.turn - I * j * A, -4.7, 4.7)
+        if (q != null) {
+            q.vx += nx * j / q.m
+            q.vz += nz * j / q.m
+            q.turn = IronYardMath.clip(q.turn + J * j * B, -4.7, 4.7)
+        }
+        val rx2 = px - c.x; val rz2 = pz - c.z
+        val ux2 = if (q != null) px - q.x else 0.0
+        val uz2 = if (q != null) pz - q.z else 0.0
+        val vxPost = c.vx + c.turn * rz2 - (if (q != null) q.vx + q.turn * uz2 else 0.0)
+        val vzPost = c.vz - c.turn * rx2 - (if (q != null) q.vz - q.turn * ux2 else 0.0)
+        val slidePost = vxPost * tx + vzPost * tz
+        val ftCap = min(.38 * j, abs(slidePost) / (inv + I * C * C + J * D * D))
+        val ft = sign(slidePost) * max(0.0, ftCap)
+        val fx = tx * ft
+        val fz = tz * ft
         c.vx -= fx / c.m
         c.vz -= fz / c.m
-        c.turn = IronYardMath.clip(c.turn - I * (j * A + ft * C), -4.7, 4.7)
+        c.turn = IronYardMath.clip(c.turn - I * ft * C, -4.7, 4.7)
         if (q != null) {
             q.vx += fx / q.m
             q.vz += fz / q.m
-            q.turn = IronYardMath.clip(q.turn + J * (j * B + ft * D), -4.7, 4.7)
+            q.turn = IronYardMath.clip(q.turn + J * ft * D, -4.7, 4.7)
         }
         val loadC = min(1250.0, .34 * speed + .66 * j / c.m * (if (q != null) 1.7 else .84))
         hit(c, nx, nz, px, pz, loadC, slide, speed)
