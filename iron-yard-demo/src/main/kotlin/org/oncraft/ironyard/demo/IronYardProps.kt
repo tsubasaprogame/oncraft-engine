@@ -641,6 +641,7 @@ class IronYardProps(private val sim: IronYardSimulation) {
                     f * 1150.0, 0.0, f * 1150.0, ignoreZoneCooldown = true,
                 )
                 if (src != null && src !== c && sim.state == IronYardSimulation.State.PLAYING) {
+                    if (c.hp < pre) { c.lastAttackerIdx = src.i; c.lastAttackTime = sim.time }
                     src.score += Math.round((pre - c.hp) * 7.0).toInt()
                     if (c.hp <= 0) {
                         src.score += 350

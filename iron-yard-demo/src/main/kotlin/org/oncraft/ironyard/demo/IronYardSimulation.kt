@@ -467,6 +467,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             c.tankIntegrity = 1.0
             c.tankFuel = 1.0
             c.lastAc = 0.0
+            c.lastAttackerIdx = -1
+            c.lastAttackTime = -100.0
+            c.pinScoreTime = -10.0
             c.susp = hashMapOf("FL" to 0.0, "FR" to 0.0, "BL" to 0.0, "BR" to 0.0)
             c.pitch = 0.0; c.pitchV = 0.0; c.rollV = 0.0; c.roll = 0.0
             c.hop = 0.0; c.up = 0.0; c.steering = 0.0; c.prevT = null; c.load = 0.0; c.skid = false
@@ -607,6 +610,33 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             sub = fmt(b) + (if (a.chain > 1) "  /  СЕРИЯ x${a.chain}" else "") +
                 (if (charge != 0.0) "  /  N2O +${charge.toInt()}" else "")
             until = time + 1.35
+        }
+    }
+
+    private fun creditPinScore(a: IronYardCar, b: IronYardCar, loss: Double) {
+        a.pinScoreTime = time
+        val down = b.hp <= 0.0
+        val pts = Math.round(loss * 3.5).toInt() + (if (down) 350 else 0)
+        a.score += pts
+        if (down) {
+            a.kos++
+            a.nos = min(100.0, a.nos + 8.0)
+        }
+        if (a.i == sel) {
+            toast = (if (down) "ВЫБИВАНИЕ" else "ДАВЛЕНИЕ") + "  +$pts"
+            sub = fmt(b) + "  /  ПРИЖАТИЕ"
+            until = time + 1.2
+        }
+    }
+
+    private fun creditBurnKo(a: IronYardCar, b: IronYardCar) {
+        a.kos++
+        a.score += 350
+        a.nos = min(100.0, a.nos + 10.0)
+        if (a.i == sel) {
+            toast = "ВЫБИВАНИЕ  +350"
+            sub = fmt(b) + "  /  ГОРЕНИЕ БАКА"
+            until = time + 1.4
         }
     }
 
@@ -813,8 +843,24 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 val totalPush = pushC + pushQ
                 if (totalPush > .25) {
                     val pinLoad = 82.0 + 28.0 * min(2.0, totalPush)
-                    if (pushC >= .2) hit(q, -nx, -nz, px, pz, pinLoad, 0.0, pinLoad)
-                    if (pushQ >= .2) hit(c, nx, nz, px, pz, pinLoad, 0.0, pinLoad)
+                    if (pushC >= .2) {
+                        val hpBeforePin = q.hp
+                        hit(q, -nx, -nz, px, pz, pinLoad, 0.0, pinLoad)
+                        val lossPin = hpBeforePin - q.hp
+                        if (lossPin > 0.0) {
+                            q.lastAttackerIdx = c.i; q.lastAttackTime = time
+                            if (time - c.pinScoreTime >= .5 || q.hp <= 0.0) creditPinScore(c, q, lossPin)
+                        }
+                    }
+                    if (pushQ >= .2) {
+                        val hpBeforePin = c.hp
+                        hit(c, nx, nz, px, pz, pinLoad, 0.0, pinLoad)
+                        val lossPin = hpBeforePin - c.hp
+                        if (lossPin > 0.0) {
+                            c.lastAttackerIdx = q.i; c.lastAttackTime = time
+                            if (time - q.pinScoreTime >= .5 || c.hp <= 0.0) creditPinScore(q, c, lossPin)
+                        }
+                    }
                 }
             }
             if (state == State.PLAYING && speed > 360.0) {
@@ -847,6 +893,8 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 award(c, q, preQ - q.hp, speed, attack / sum, q.hp <= 0)
                 award(q, c, preC - c.hp, speed, counter / sum, c.hp <= 0)
             }
+            if (preQ != null && q.hp < preQ) { q.lastAttackerIdx = c.i; q.lastAttackTime = time }
+            if (c.hp < preC) { c.lastAttackerIdx = q.i; c.lastAttackTime = time }
         }
     }
 
@@ -1423,7 +1471,16 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val fuelFactor = when {
             fuelLeakActive -> {
                 c.tankFuel = max(0.0, c.tankFuel - .065 * h)
+                val hpBeforeBurn = c.hp
                 c.hp = max(0.0, c.hp - 4.0 * h)
+                // Delayed fuel-fire knockout: credit the attacker who hit/ruptured this car
+                // within last 20s of simulated time (once per life via HP>0 -> HP<=0 transition).
+                if (hpBeforeBurn > 0.0 && c.hp <= 0.0 && c.lastAttackerIdx >= 0 &&
+                    c.lastAttackerIdx < cars.size && cars[c.lastAttackerIdx] !== c &&
+                    time - c.lastAttackTime in 0.0..20.0
+                ) {
+                    creditBurnKo(cars[c.lastAttackerIdx], c)
+                }
                 if (!dry && time - (c.spark?.t ?: -10.0) > .22) {
                     val rx = -s; val rz = -b
                     c.spark = IronYardCar.Spark(c.x + rx * c.l * .78, c.z + rz * c.l * .78, time, .7, rx, rz, 0.0, false, true)
