@@ -821,8 +821,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val armor = endOn && guard != null && !guard.free && !guard.off
         val wear = IronYardMath.clip(guard?.mount?.let { if (side == "L") it[0] else it[1] } ?: 0.0, 0.0, 1.0)
         val protection = if (F) c.setup.F else c.setup.B
-        val skirt = c.parts["mod_skirt$side"]
-        val shield = if (armor) IronYardMath.mix(.89 - .29 * protection, 1.0, wear * .88)
+        val skirt = c.parts["mod_skirt$side"] ?: c.parts["skirt$side"]?.takeIf { !it.off }
+        // PLAYING: mount fatigue degrades bumper shielding quadratically (slightly bent
+        // brackets still hold a working bumper; a dangling bumper keeps only part of it),
+        // whereas MENU crash lab keeps its original linear wear calibration.
+        val wearLoss = if (state == State.PLAYING) wear * wear * .65 else wear * .88
+        val shield = if (armor) IronYardMath.mix(.89 - .29 * protection, 1.0, wearLoss)
         else if (!endOn && skirt != null && !skirt.free) 1 - .21 * c.setup.side else 1.0
         val loss = force * (if (endOn) (if (F) 11.0 else 13.0) else if (corner) 15.0 else 19.0) *
             shield * (1 + min(.3, .11 * (d - force)))
@@ -984,7 +988,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             if (p.free || p.off) return false
             val t = p.mount ?: doubleArrayOf(0.0, 0.0).also { p.mount = it }
             val level = if (key == "ram") c.setup.F else c.setup.B
-            val strength = .73 + .64 * level
+            // PLAYING bumpers are structural derby armor: reinforced brackets must survive
+            // several solid rams, scaling from ~3 rams at level 0 to ~6-7 at level 9
+            // (heavy ~70+ km/h slams still tear them off in 2-4 hits).
+            val strength = if (state == State.PLAYING) 2.0 + 2.6 * level else .73 + .64 * level
             val offset = IronYardMath.clip(x / c.w, -1.0, 1.0)
             val load = value * force / strength
             val near = if (offset >= 0) 0 else 1
@@ -993,7 +1000,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             t[far] += load * (.72 - .57 * abs(offset))
             val first = max(t[0], t[1])
             val second = min(t[0], t[1])
-            if (second >= 1 || first > 2.15 || (first > 1.12 && second > .77)) {
+            val failed = if (state == State.PLAYING) {
+                second >= 1.0 || first >= 1.85 || (first >= 1.25 && second >= .85)
+            } else {
+                second >= 1 || first > 2.15 || (first > 1.12 && second > .77)
+            }
+            if (failed) {
                 drop(key)
                 return true
             }
@@ -1064,7 +1076,13 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         if (!endOn || ax > .72) {
             val center = IronYardMath.clip(1.25 - az * 1.35, .04, 1.0)
             if (d * center > .58) shatter("port$side")
-            stress("skirt$side", center + .23, .65 + .52 * c.setup.side)
+            if (state == State.PLAYING) {
+                // Side skirts spread side-load by `shield`; armored sills must survive
+                // multiple side impacts instead of tearing off on the very first T-bone.
+                stress("skirt$side", center * shield * (.72 - .26 * c.setup.side), .95 + .85 * c.setup.side)
+            } else {
+                stress("skirt$side", center + .23, .65 + .52 * c.setup.side)
+            }
             if (stress("door$side", center * shield, 1.66, 29.0)) shatter("port$side")
             if (d > 1.55) {
                 drop("bar")
