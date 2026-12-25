@@ -1459,6 +1459,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             (1.0 - .44 * min(1.0, rearWearLoad * (if (c.boost) 1.3 else 1.0))).coerceAtLeast(.35) else 1.0
         val pull = (c.tires["FR"] ?: 1.0) + (c.tires["BR"] ?: 1.0) - (c.tires["FL"] ?: 1.0) - (c.tires["BL"] ?: 1.0)
         val setup = c.setup
+        // PLAYING airborne flag: wheels clearly off asphalt (hop > 2). Without tire contact
+        // patch there is no tire thrust, braking force, lateral grip or steering bite.
+        val airborne = state == State.PLAYING && c.hop > 2.0
         val spoilerPart = c.parts["mod_spoiler"] ?: c.parts["spoiler"]
         val wing = if (spoilerPart == null || spoilerPart.free || spoilerPart.off) 0.0 else setup.wing
         // Torn intake/blower part weakens engine drive even at stock hood level (was 0
@@ -1647,9 +1650,11 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // Rolling resistance: a wreck on its wheels rolls freely instead of
             // braking harder than a live car's engine braking (`0.86` vs old `2.1`).
             if (ac == 0.0 && !handbrake) accel = -forward * (if (!dead) .86 else .22)
-            else if (!stopping && !handbrake && !leftFoot) accel -= forward * 1.25 * setup.thrust
-            var nextForward = forward + accel * h * air
-            if (ac == 0.0 && !handbrake) {
+            else if (!stopping && !handbrake && !leftFoot && !airborne) accel -= forward * 1.25 * setup.thrust
+            // Ballistic flight (PLAYING airborne): horizontal velocity is conserved in
+            // world frame (no engine push through air, no wheel brake or rolling drag).
+            var nextForward = if (airborne) forward else forward + accel * h * air
+            if (ac == 0.0 && !handbrake && !airborne) {
                 // Coulomb rolling/standing floor brings slow vehicles to an exact stop
                 // without exponential tail creep. Flat tire sidewalls scrubbing asphalt
                 // add real rolling resistance (~105 u/s^2 per flat tire), and a torn-off
@@ -1660,12 +1665,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 val drop = min(abs(nextForward), coulomb)
                 nextForward = if (nextForward >= 0.0) nextForward - drop else nextForward + drop
             }
-            if ((stopping || leftFoot || (handbrake && ac <= 0.0)) && forward != 0.0 &&
+            if (!airborne && (stopping || leftFoot || (handbrake && ac <= 0.0)) && forward != 0.0 &&
                 (nextForward > 0.0) != (forward > 0.0)
             ) nextForward = 0.0
             forward = nextForward
-            if (abs(forward) < 1.2 && ac == 0.0) forward = 0.0
-            forward = IronYardMath.clip(forward, min(-445.0, old + 640 * h), max(speed, old - 640 * h))
+            if (abs(forward) < 1.2 && ac == 0.0 && !airborne) forward = 0.0
+            if (!airborne) forward = IronYardMath.clip(forward, min(-445.0, old + 640 * h), max(speed, old - 640 * h))
             if (brake && state != State.PLAYING) forward *= exp(-2.1 * h)
 
             // Lateral friction: exponential tire grip for ordinary slip, capped at a
@@ -1690,7 +1695,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             val maxDecel = if (dead) 380.0 else (980.0 + if (unsteeredSlide) 600.0 * wingDownforce else 0.0) * (1.0 - .55 * oil)
             val expDrop = abs(sideSpeed) * (1.0 - exp(-latRate * h))
             val latDrop = min(expDrop, maxDecel * h * latAir)
-            drift = if (sideSpeed >= 0.0) max(0.0, sideSpeed - latDrop) else min(0.0, sideSpeed + latDrop)
+            // Airborne lateral slip is untouched by ground tires: recomposing (forward,
+            // sideSpeed) into old basis (s, b) preserves exact world (vx, vz) vector.
+            drift = if (airborne) sideSpeed else if (sideSpeed >= 0.0) max(0.0, sideSpeed - latDrop) else min(0.0, sideSpeed + latDrop)
         }
         c.skid = state == State.PLAYING && c.hop < 1 &&
             (if (c.hp > 0) abs(drift) > 118 || (brake && abs(forward) > 95) || (ac * old < 0 && abs(old) > 295) ||
@@ -1702,7 +1709,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         c.lastAc = if (state == State.PLAYING) ac else 0.0
         c.vx = forward * s + drift * b
         c.vz = forward * b - drift * s
-        val braced = state == State.PLAYING && ac != 0.0 && abs(forward) < 120 && hypot(c.x, c.z) > 978 &&
+        val braced = state == State.PLAYING && !airborne && ac != 0.0 && abs(forward) < 120 && hypot(c.x, c.z) > 978 &&
             (c.x * s + c.z * b) * ac > 620
         val assist = if (braced) c.steering * sign(ac) * .92 * (1 - abs(forward) / 120.0) else 0.0
         c.x += h * c.vx
@@ -1731,7 +1738,10 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         val brakePullYaw = if (brakeGripDemand > 0.0)
             (.7 * ((c.tires["FL"] ?: 1.0) - (c.tires["FR"] ?: 1.0)) + .3 * ((c.tires["BL"] ?: 1.0) - (c.tires["BR"] ?: 1.0))) *
                 1.05 * brakeGripDemand * IronYardMath.clip(forward / 380.0, -1.0, 1.0) else 0.0
-        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor * axleOilSteerFactor + oilYawPull + driveTractionPull + brakePullYaw)
+        // PLAYING airborne steering has zero tire authority (heading keeps ballistic
+        // direction plus residual impact spin c.turn only); MENU keeps .28 factor.
+        val steerAirFactor = if (state == State.PLAYING) (if (c.hop > 2.0) 0.0 else 1.0) else (if (c.hop > 2.0) .28 else 1.0)
+        c.yaw += h * (assist + c.turn + (c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * turnGripFactor * axleOilSteerFactor + oilYawPull) * steerAirFactor + driveTractionPull + brakePullYaw)
         // Tire-scrub yaw resistance in PLAYING: physical tire scrub against spinning the
         // chassis is a bounded Coulomb friction moment (nearly constant angular decel),
         // not pure viscous drag. Old viscous-only damping (~7/s) killed impact spin in
@@ -1822,7 +1832,9 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 c.up = if (c.up < -35) -c.up * .23 else 0.0
             }
         }
-        c.spin += forward / c.r * h
+        // Unloaded rear wheels spin up under throttle in mid-air (visual wheel rotation);
+        // ground speed term unchanged on asphalt.
+        c.spin += (forward / c.r + (if (airborne && c.hp > 0) ac * 60.0 else 0.0)) * h
         for (p in c.parts.values) {
             val a = p.hinge ?: continue
             if (p.free) continue
