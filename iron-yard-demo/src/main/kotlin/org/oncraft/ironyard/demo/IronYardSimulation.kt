@@ -1433,11 +1433,17 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                 else -> 0.0
             }
         } else 0.0
-        // Rear tire drive traction load (PLAYING): 0 at healthy avg rear pressure 1.0,
-        // 1 at destroyed avg 0.12. Used for drive-force limit and burnout skid flag.
-        val avgRearTire = .5 * ((c.tires["BL"] ?: 1.0) + (c.tires["BR"] ?: 1.0))
+        // Rear tire drive traction load (PLAYING): 0 at healthy rear pair 1.0, 1 at
+        // destroyed rear pair 0.12. Differential blends weaker wheel with pair mean:
+        // an open/LSD axle is torque-limited by the wheel with least grip (one punctured
+        // rear tire spins while the healthy twin is still inflated). Used for drive
+        // traction limit and burnout skid flag; MENU factor is 0.
+        val blRear = c.tires["BL"] ?: 1.0
+        val brRear = c.tires["BR"] ?: 1.0
+        val avgRearTire = .5 * (blRear + brRear)
+        val effRearTire = .6 * min(blRear, brRear) + .4 * avgRearTire
         val rearWearLoad = if (state == State.PLAYING)
-            IronYardMath.clip((1.0 - avgRearTire) / .88, 0.0, 1.0) else 0.0
+            IronYardMath.clip((1.0 - effRearTire) / .88, 0.0, 1.0) else 0.0
         val rearTractionFactor = if (state == State.PLAYING)
             (1.0 - .44 * min(1.0, rearWearLoad * (if (c.boost) 1.3 else 1.0))).coerceAtLeast(.35) else 1.0
         val pull = (c.tires["FR"] ?: 1.0) + (c.tires["BR"] ?: 1.0) - (c.tires["FL"] ?: 1.0) - (c.tires["BL"] ?: 1.0)

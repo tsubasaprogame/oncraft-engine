@@ -121,4 +121,16 @@ class IronYardRearTractionPhysicsTest {
         repeat(120) { sim.drive(c, 1.0 / 120.0) }
         assertTrue(!c.skid, "MENU drive never sets PLAYING skid flag even with flat rear tires and W held")
     }
+
+    @Test
+    fun `single punctured rear tire limits whole axle like LSD and spins under throttle`() {
+        // Differential torque limit: one rear tire at 0.12 (other healthy 1.0) must hurt
+        // launch and spin, even though the arithmetic mean pair pressure is still 0.56.
+        val healthy = run(emptyMap(), seconds = 2.0)
+        val oneFlat = run(mapOf("BL" to .12, "BR" to 1.0), seconds = 2.0)
+        val bothFlat = run(mapOf("BL" to .12, "BR" to .12), seconds = 2.0)
+        assertTrue(oneFlat.t25 > healthy.t25 + .08, "one punctured rear tire slows launch despite healthy opposite twin (one=$oneFlat.t25 healthy=${healthy.t25})")
+        assertTrue(oneFlat.t25 < bothFlat.t25, "one good rear tire still beats two flat rear tires (${oneFlat.t25} vs ${bothFlat.t25})")
+        assertTrue(oneFlat.skidTicks > 20, "punctured single rear tire spins and lays burnout skid (${oneFlat.skidTicks} ticks)")
+    }
 }
