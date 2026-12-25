@@ -89,6 +89,7 @@ class IronYardCar(val i: Int, val sceneCar: SceneCar) {
     var l: Double = baseL
     var r: Double = baseR
     var m: Double = baseMass
+    var fullMass: Double = baseMass
     var power: Double = basePower
     var setup: IronYardSetup = IronYardSetup(
         0.32, 0.32, 0.0, if (i == 0 || i == 1) 0.0 else 0.0, 0.0,
@@ -254,6 +255,7 @@ class IronYardCar(val i: Int, val sceneCar: SceneCar) {
             val nitro = valOf(17, 0.5)
             val tire = valOf(18, 0.5)
             c.m = c.baseMass + 0.05 * (tire - 0.5) + 0.052 * (F + B - 0.64) + 0.037 * side + 0.014 * motor
+            c.fullMass = c.m
             c.power = c.basePower * (1.0 + motor * 0.092 + (gear - 0.5) * 0.2 - 0.032 * wing)
             c.setup = IronYardSetup(
                 F = F, B = B, side = side, wing = wing, motor = motor, spring = spring,

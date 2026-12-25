@@ -523,6 +523,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
                     p.bend = null
                 }
             }
+            refreshLiveMass(c)
         }
         cx = player.x - 490 * sin(player.yaw)
         cz = player.z - 490 * cos(player.yaw)
@@ -649,10 +650,48 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
     }
 
+    // --------------------------------------------------------- live vehicle mass
+
+    private fun partDetached(c: IronYardCar, key: String): Boolean {
+        val mod = c.parts["mod_$key"]
+        return if (mod != null) mod.free else c.parts[key]?.free == true
+    }
+
+    /** Mass shed by currently ejected parts (in normalized units, 1.0 ~ 1500 kg reference). */
+    private fun detachedMassUnits(c: IronYardCar): Double {
+        var s = 0.0
+        if (partDetached(c, "ram")) s += .026 + .030 * c.setup.F
+        if (partDetached(c, "tail")) s += .020 + .026 * c.setup.B
+        if (partDetached(c, "skirtL")) s += .006 + .007 * c.setup.side
+        if (partDetached(c, "skirtR")) s += .006 + .007 * c.setup.side
+        for (pos in listOf("FL", "FR", "BL", "BR")) if (partDetached(c, "wheel$pos")) s += .022
+        if (partDetached(c, "doorL")) s += .012
+        if (partDetached(c, "doorR")) s += .012
+        if (partDetached(c, "hood")) s += .015
+        if (partDetached(c, "deck")) s += .012
+        for (f in listOf("fenderL", "fenderR")) if (partDetached(c, f)) s += .006
+        for (q in listOf("quarterL", "quarterR")) if (partDetached(c, q)) s += .007
+        if (partDetached(c, "spoiler")) s += .005 + .004 * c.setup.wing
+        if (partDetached(c, "boost")) s += .004
+        if (partDetached(c, "bar")) s += .006
+        if (partDetached(c, "exhaust")) s += .004
+        return s
+    }
+
+    /** PLAYING tracks shed armor/panel mass on the hull; MENU keeps assembled spec mass. */
+    fun refreshLiveMass(c: IronYardCar) {
+        c.m = if (state == State.PLAYING) {
+            (c.fullMass - detachedMassUnits(c)).coerceAtLeast(c.fullMass * .75)
+        } else {
+            c.fullMass
+        }
+    }
+
     fun eject(c: IronYardCar, k: String, force: Double, side: Double) {
         val p = c.parts[k] ?: return
         if (p.free || p.off) return
         p.free = true
+        if (state == State.PLAYING) refreshLiveMass(c)
         if (!dry) {
             val sYaw = sin(c.yaw)
             val bYaw = cos(c.yaw)
@@ -1270,8 +1309,11 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             val air = if (c.hop > 2) .25 else 1.0
             val rev = if (ac < 0) min(445.0, speed * .57) else speed
             val rate = if (c.boost) 1.97 else 1.25
+            // Engine power accelerates remaining hull mass; Coulomb tire braking
+            // (`stopping`) cancels mass out (mu*m*g / m) and therefore does not scale.
+            val massRatio = if (state == State.PLAYING) IronYardMath.clip(c.fullMass / max(.5, c.m), 1.0, 1.18) else 1.0
             var accel = if (stopping) ac * 1450 * grip else
-                ac * rev * rate * setup.thrust * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
+                ac * rev * rate * setup.thrust * massRatio * (1 - .13 * min(1.0, abs(sideSpeed) / 290.0))
             // Rolling resistance: a wreck on its wheels rolls freely instead of
             // braking harder than a live car's engine braking (`0.86` vs old `2.1`).
             if (ac == 0.0) accel = -forward * (if (!dead) .86 else .22)
@@ -1506,6 +1548,7 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         time += h
         val active = cars.filter { it.active }
         for (c in active) {
+            if (state == State.PLAYING) refreshLiveMass(c)
             drive(c, h)
             c.hull = outline(c)
         }
