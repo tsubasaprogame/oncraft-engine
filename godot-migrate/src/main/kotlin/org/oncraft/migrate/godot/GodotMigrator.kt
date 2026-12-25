@@ -223,14 +223,32 @@ object GodotMigrator {
                 outputDirectory = displayDirectory,
             )
         }
-        return GodotSceneExporter.export(
+        val outcome = GodotSceneExporter.export(
             projectDirectory = projectDirectory,
             scenePaths = inventory.scenes.map { it.path },
             executable = executable,
             outputDirectory = exportDirectory,
             displayOutputDirectory = displayDirectory,
             runner = options.processRunner,
-        ).report
+        )
+        writeSceneDocuments(exportDirectory, outcome.manifest, projectDirectory.fileName?.toString() ?: "godot-project")
+        return outcome.report
+    }
+
+    private fun writeSceneDocuments(exportDirectory: Path, manifest: GodotSceneExportManifest?, projectName: String) {
+        val scenes = manifest?.scenes ?: return
+        val outDir = exportDirectory.resolve("scene-documents")
+        Files.createDirectories(outDir)
+        for (scene in scenes) {
+            if (scene.status != SceneExportStatus.SUCCEEDED && scene.status != SceneExportStatus.PARTIAL) continue
+            val doc = GodotSceneDocumentMapper.map(scene, projectName)
+            val name = scene.path.substringAfterLast('/').substringBeforeLast('.').ifBlank { doc.id }
+            val file = outDir.resolve("$name.scene.json")
+            val mapper = com.fasterxml.jackson.databind.ObjectMapper()
+                .registerModule(com.fasterxml.jackson.module.kotlin.KotlinModule.Builder().build())
+                .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            Files.writeString(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(doc) + "\n", Charsets.UTF_8)
+        }
     }
 
     /**

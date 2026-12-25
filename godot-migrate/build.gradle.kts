@@ -21,6 +21,7 @@ tasks.named<JavaExec>("run") {
 dependencies {
     implementation(project(":core"))
     implementation(project(":input-actions"))
+    implementation(project(":scene-model"))
     implementation(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
 }
