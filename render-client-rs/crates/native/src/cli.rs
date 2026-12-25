@@ -497,6 +497,7 @@ Window (winit + wgpu):
   --sky <MODE>             sky pass: atmosphere or space; default space, atmosphere for
                            --race (needs --window)
   --no-fxaa                disable the default FXAA edge antialiasing (needs --window)
+  --map2d                  top-down orthographic map camera (wheel zoom, middle/right-drag pan)
   --net-input              network input: same keys, sent as SET_VEHICLE_INPUT to the bridge
   --fps                    first-person input: WASD, mouse look, Space jump, LMB fire, R reset
   --rpg                    RPG input: WASD, mouse look, Space jump, Shift sprint, LMB sword,
@@ -1158,6 +1159,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.no_hud, "--no-hud"),
             (parsed.sky.is_some(), "--sky"),
             (parsed.no_fxaa, "--no-fxaa"),
+            (parsed.map2d, "--map2d"),
             (parsed.particle_presets.is_some(), "--particle-presets"),
             (parsed.input_map.is_some(), "--input-map"),
             (parsed.net_input, "--net-input"),
@@ -1804,6 +1806,7 @@ mod tests {
             vec!["--sky", "atmosphere"],
             vec!["--demo", "--no-hud"],
             vec!["--no-fxaa"],
+            vec!["--map2d"],
         ] {
             assert!(
                 matches!(parse_args(&items), Err(CliError::Conflict(_))),
