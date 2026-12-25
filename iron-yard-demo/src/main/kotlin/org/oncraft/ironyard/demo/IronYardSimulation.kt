@@ -1424,6 +1424,15 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
         }
         val flatF = 2.0 - (c.tires["FL"] ?: 1.0) - (c.tires["FR"] ?: 1.0)
         val flatR = 2.0 - (c.tires["BL"] ?: 1.0) - (c.tires["BR"] ?: 1.0)
+        // Braking grip demand (PLAYING, wheels on ground): service brake while slowing
+        // forward motion (or handbrake while rolling forward) consumes tire grip budget.
+        val brakeGripDemand = if (state == State.PLAYING && c.hp > 0.0 && c.hop <= 2.0) {
+            when {
+                ac * forward < 0.0 && abs(forward) > 8.0 -> IronYardMath.clip(-ac, 0.0, 1.0)
+                brake && forward > 20.0 -> 1.0
+                else -> 0.0
+            }
+        } else 0.0
         // Rear tire drive traction load (PLAYING): 0 at healthy avg rear pressure 1.0,
         // 1 at destroyed avg 0.12. Used for drive-force limit and burnout skid flag.
         val avgRearTire = .5 * ((c.tires["BL"] ?: 1.0) + (c.tires["BR"] ?: 1.0))
@@ -1622,8 +1631,12 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             // skating sideways like on ice).
             val latAir = if (c.hop > 2) .3 else 1.0
             val frictionCircleLat = if (state == State.PLAYING) (1.0 - .09 * throttleLoad) else 1.0
+            // Braking unloads rear axle: flattened rear tires lose lateral grip faster
+            // during hard braking than on dry coasting. Healthy rear (flatR=0) -> 1.0 exact.
+            val rearBrakeSlipFactor = if (state == State.PLAYING && !dead)
+                1.0 - min(.24, flatR * .10) * brakeGripDemand else 1.0
             val latRate = (if (dead) 1.5 else if (brake) (if (state == State.PLAYING) 2.3 * grip else 1.08) else (5.8 * grip) * frictionCircleLat) * latAir *
-                (if (state == State.PLAYING && !dead && (abs(steer) < .05 || brake)) 1.0 + .28 * wingDownforce else 1.0)
+                (if (state == State.PLAYING && !dead && (abs(steer) < .05 || brake)) 1.0 + .28 * wingDownforce else 1.0) * rearBrakeSlipFactor
             // Friction ceiling mu*N also drops on spilled oil so oil slicks genuinely
             // lengthen sideways slides instead of being masked by the dry-asphalt cap.
             // Rear wing downforce adds normal load during an unsteered slide / handbrake
@@ -1666,7 +1679,14 @@ class IronYardSimulation(seed: Long = 0x1A2B3C4D5E6F7788L) {
             ((1.0 - (c.tires["BL"] ?: 1.0)) - (1.0 - (c.tires["BR"] ?: 1.0))) *
                 .85 * IronYardMath.clip(forward / 350.0, -1.0, 1.0) * IronYardMath.clip(ac, 0.0, 1.0) *
                 (if (c.boost) 1.3 else 1.0) else 0.0
-        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor * axleOilSteerFactor + oilYawPull + driveTractionPull)
+        // Braking grip imbalance pull (PLAYING): under braking the wheel side with higher
+        // tire grip (higher pressure/carcass) decelerates harder and pulls the nose toward
+        // itself (opposite to drive traction tug). Front axle carries ~70% brake bias,
+        // rear ~30%. Uniform tires give exactly 0 -> straight S yaw stays exact 0.
+        val brakePullYaw = if (brakeGripDemand > 0.0)
+            (.7 * ((c.tires["FL"] ?: 1.0) - (c.tires["FR"] ?: 1.0)) + .3 * ((c.tires["BL"] ?: 1.0) - (c.tires["BR"] ?: 1.0))) *
+                1.05 * brakeGripDemand * IronYardMath.clip(forward / 380.0, -1.0, 1.0) else 0.0
+        c.yaw += h * (assist + c.turn + c.steering * turnRate * IronYardMath.clip(forward / 190.0, -1.0, 1.0) * (if (c.hop > 2) .28 else 1.0) * turnGripFactor * axleOilSteerFactor + oilYawPull + driveTractionPull + brakePullYaw)
         // Tire-scrub yaw resistance in PLAYING: physical tire scrub against spinning the
         // chassis is a bounded Coulomb friction moment (nearly constant angular decel),
         // not pure viscous drag. Old viscous-only damping (~7/s) killed impact spin in
