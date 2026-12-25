@@ -254,6 +254,8 @@ pub struct Args {
     pub sky: Option<SkyMode>,
     /// Disable the default FXAA edge antialiasing in window frames.
     pub no_fxaa: bool,
+    /// Top-down orthographic map camera (pan/zoom) for live window mode.
+    pub map2d: bool,
     /// Network demo input: the same vehicle keys, sent as `SET_VEHICLE_INPUT` while rendering
     /// any entity/camera snapshot. Does not assume race-only snapshot fields.
     pub net_input: bool,
@@ -384,6 +386,7 @@ impl Default for Args {
             no_hud: false,
             sky: None,
             no_fxaa: false,
+            map2d: false,
             net_input: false,
             fps: false,
             rpg: false,
@@ -593,6 +596,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             "--race" => parsed.race = true,
             "--no-hud" => parsed.no_hud = true,
             "--no-fxaa" => parsed.no_fxaa = true,
+            "--map2d" => parsed.map2d = true,
             "--sky" => {
                 let value = take_value(&mut iter, &flag)?;
                 parsed.sky = Some(

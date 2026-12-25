@@ -174,6 +174,8 @@ pub struct WindowOptions {
     /// IRON YARD input layout: held keys plus contextual UI actions over
     /// `SET_IRON_YARD_INPUT`; shows the IRON YARD HUD only.
     pub iron_yard: bool,
+    /// Top-down orthographic map camera (pan/zoom).
+    pub map2d: bool,
     /// Начальные параметры камеры для сравнимых с эталоном кадров.
     pub camera_yaw: Option<f32>,
     pub camera_distance: Option<f32>,
@@ -220,6 +222,7 @@ impl Default for WindowOptions {
             fps: false,
             rpg: false,
             iron_yard: false,
+            map2d: false,
             camera_yaw: None,
             camera_distance: None,
             hidden: false,
@@ -623,6 +626,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         fps: args.fps,
         rpg: args.rpg,
         iron_yard: args.iron_yard,
+        map2d: args.map2d,
         camera_yaw: args.camera_yaw,
         camera_distance: args.camera_distance,
         hidden: args.hidden,
@@ -1402,6 +1406,7 @@ struct WindowApp {
     /// Статическая сцена для `--demo`; заменяет мост, но не его состояние.
     demo: Option<SnapshotState>,
     camera: OrbitCamera,
+    map2d: Option<oncraft_client_core::Map2dCamera>,
     input: InputState,
     /// Imported clip playback for `--model-scene`; `None` for snapshot mode.
     model_playback: Option<AnimationPlayback>,
@@ -2427,6 +2432,17 @@ impl WindowApp {
         if let Some(distance) = options.camera_distance {
             camera.set_zoom(oncraft_client_core::BASE_CAMERA_DISTANCE / distance);
         }
+        let map2d = if options.map2d {
+            Some(oncraft_client_core::Map2dCamera {
+                center_x: camera.focus_x,
+                center_y: camera.focus_y,
+                pixels_per_unit: 1.0,
+                view_width: options.width as f32,
+                view_height: options.height as f32,
+            })
+        } else {
+            None
+        };
         let model_orbit = options.model_scene.as_ref().map(|loaded| {
             let orbit = ModelSceneCamera::fit(
                 loaded.bounds,
@@ -2530,6 +2546,7 @@ impl WindowApp {
             session: NativeSession::new(),
             client: None,
             camera,
+            map2d,
             model_playback,
             model_playbacks,
             model_state_machine,
@@ -4162,6 +4179,11 @@ impl WindowApp {
                 view = view.with_camera_frame(frame);
             }
         }
+        if let Some(map2d) = &self.map2d {
+            if let Some(frame) = map2d.camera_frame() {
+                view = view.with_camera_frame(frame);
+            }
+        }
         self.last_view = Some(view);
         // Foreground overlays (document modal, context menu, ship/market
         // screen) own the `menu` input context; recompute right after the view
@@ -4793,6 +4815,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
 
         self.size = [width, height];
         self.camera.resize(width as f32, height as f32);
+        if let Some(map2d) = &mut self.map2d { map2d.resize(width as f32, height as f32); }
         self.adapter = Some(adapter.clone());
         if let Some(iy) = self.iron_yard_world.as_ref() {
             let assets = iy.model_assets();
@@ -4942,6 +4965,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 let height = size.height.max(1);
                 self.size = [width, height];
                 self.camera.resize(width as f32, height as f32);
+        if let Some(map2d) = &mut self.map2d { map2d.resize(width as f32, height as f32); }
                 if let Some(renderer) = self.renderer.as_mut() {
                     if let Err(error) = renderer.resize(width, height) {
                         eprintln!("resize failed: {error}");
@@ -5042,7 +5066,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 }
                 if self.middle_dragging {
                     if let (Some(dx), Some(dy)) = (dx, dy) {
-                        if let Some(orbit) = self.model_orbit.as_mut() {
+                        if let Some(map2d) = &mut self.map2d {
+                            map2d.pan_by_screen(dx, dy);
+                        } else if let Some(orbit) = self.model_orbit.as_mut() {
                             orbit.pan(dx, dy, self.size[0], self.size[1]);
                         }
                     }
@@ -5051,6 +5077,18 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.last_cursor_y = Some(y);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.map2d.is_some() {
+                    let factor = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => if y > 0.0 { 1.1 } else { 0.9 },
+                        MouseScrollDelta::PixelDelta(p) => if p.y > 0.0 { 1.1 } else { 0.9 },
+                    };
+                    let (cx, cy) = self.hud_cursor();
+                    if let Some(map2d) = &mut self.map2d {
+                        let _ = map2d.zoom_at(cx, cy, factor);
+                    }
+                    self.request_redraw();
+                    return;
+                }
                 if self.options.iron_yard {
                     let step: f64 = match delta {
                         MouseScrollDelta::LineDelta(_, y) => f64::from(y.signum()),
@@ -6418,3 +6456,4 @@ mod tests {
         assert_eq!(digit.value, Some(2.0));
     }
 }
+
