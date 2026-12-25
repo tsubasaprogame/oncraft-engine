@@ -2136,11 +2136,23 @@ pub fn build_iron_yard_hud(
             palette::MUTED,
         );
     } else {
-        ui.text_right(
-            Role::Small,
-            &hud.heat_label,
+        // Crash-test / lab keeps heat_label (contract-tested) but on a dark legible panel
+        // instead of faint gray text directly over the bright sky.
+        let heat_w = 124.0_f32.min(width - 2.0 * margin);
+        let heat_panel = [
+            width - margin - heat_w,
+            margin,
             width - margin,
-            margin + 6.0,
+            margin + 26.0,
+        ];
+        ui.panel(heat_panel, palette::PANEL);
+        let fit = ui.fit(Role::Small, &hud.heat_label, heat_w - 18.0);
+        ui.text_middle(
+            Role::Small,
+            &fit,
+            heat_panel[0] + 9.0,
+            heat_panel[1],
+            heat_panel[3],
             palette::MUTED,
         );
     }

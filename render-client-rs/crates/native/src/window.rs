@@ -1456,6 +1456,8 @@ struct WindowApp {
     iron_yard_keys: IronYardKeyState,
     iron_yard_world: Option<IronYardRuntime>,
     iron_yard_drag_x: Option<f32>,
+    /// Last logged (state, mode, heatLabel) signature for IRON YARD HUD state logging.
+    last_iy_hud_sig: Option<(String, String, String)>,
     audio: NativeAudioEngine,
     audio_scene: AudioScene,
     /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
@@ -2411,6 +2413,7 @@ impl WindowApp {
             iron_yard_keys: IronYardKeyState::default(),
             iron_yard_world,
             iron_yard_drag_x: None,
+            last_iy_hud_sig: None,
             audio,
             audio_scene: AudioScene::new(),
             hud_atlas,
@@ -4036,6 +4039,25 @@ impl WindowApp {
         // stays live so race actions and overlays keep working. In `--race`
         // only the race HUD (`raceHud` in the snapshot) may draw: an older
         // snapshot without it must never fall back to the spacecraft cockpit.
+        if self.options.iron_yard {
+            if let Some(hud) = state
+                .as_ref()
+                .and_then(|s| s.snapshot.iron_yard_hud.as_ref())
+            {
+                let sig = (hud.state.clone(), hud.mode.clone(), hud.heat_label.clone());
+                if self.last_iy_hud_sig.as_ref() != Some(&sig) {
+                    println!(
+                        "iron-yard hud-state: state={} mode={} label=\"{}\" message=\"{}\" tick={}",
+                        hud.state,
+                        hud.mode,
+                        hud.heat_label,
+                        hud.message,
+                        state.as_ref().map_or(0, |s| s.snapshot.tick),
+                    );
+                    self.last_iy_hud_sig = Some(sig);
+                }
+            }
+        }
         let render_presentation = if self.options.hud {
             presentation.as_ref().filter(|model| {
                 if self.options.race {
