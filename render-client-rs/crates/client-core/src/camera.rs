@@ -1690,4 +1690,22 @@ mod tests {
         assert_eq!(1280.0, camera.view_width);
         assert_eq!(720.0, camera.view_height);
     }
+
+    #[test]
+    fn map2d_camera_frame_builds_top_down_orthographic_view() {
+        let camera = Map2dCamera {
+            center_x: 100.0,
+            center_y: 50.0,
+            pixels_per_unit: 2.0,
+            view_width: 800.0,
+            view_height: 600.0,
+        };
+        let frame = camera.camera_frame().expect("frame");
+        let expected_eye = world_from_map(100.0, 50.0) + Vec3::Y * 1000.0;
+        assert!((frame.eye.x - expected_eye.x).abs() < 1e-4);
+        assert!((frame.eye.y - expected_eye.y).abs() < 1e-4);
+        assert!((frame.eye.z - expected_eye.z).abs() < 1e-4);
+        assert!((frame.view_width - 800.0).abs() < 1e-4);
+        assert!((frame.view_height - 600.0).abs() < 1e-4);
+    }
 }
