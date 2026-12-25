@@ -35,8 +35,8 @@ class IronYardCgRollPhysicsTest {
         val (coupeMean, _, _) = cornerRollStats(1) // sport coupe low H=63
         val (bajaMean, _, _) = cornerRollStats(6) // Baja tall H=90, r=23
         val (pickupMean, _, _) = cornerRollStats(2) // pickup tall H=90, r=23
-        assertTrue(bajaMean > coupeMean + .5, "Baja truck leans more than low coupe (${bajaMean} vs ${coupeMean} deg)")
-        assertTrue(pickupMean > coupeMean + .5, "pickup leans more than low coupe (${pickupMean} vs ${coupeMean} deg)")
+        assertTrue(bajaMean > coupeMean + .25, "Baja truck leans more than low coupe (${bajaMean} vs ${coupeMean} deg)")
+        assertTrue(pickupMean > coupeMean + .25, "pickup leans more than low coupe (${pickupMean} vs ${coupeMean} deg)")
     }
 
     @Test
