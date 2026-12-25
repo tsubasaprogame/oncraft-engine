@@ -51,12 +51,13 @@ fun main(args: Array<String>) {
             launcherBatContent = { options["launcher-bat-file"]?.let { Path.of(it).toFile().readText() } ?: PortableLauncher.playForzaBat() },
             launcherScriptContent = { options["launcher-script-file"]?.let { Path.of(it).toFile().readText() } ?: PortableLauncher.startScript() },
         )
+        val preset = options["preset"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val plan = PortablePackagePlan.create(
             spec = spec,
             version = version,
             appInstall = Path.of(appInstall),
             nativeExe = Path.of(requireOption(options, "native-exe")),
-            preset = Path.of(requireOption(options, "preset")),
+            preset = preset,
             runtimeImage = Path.of(requireOption(options, "runtime-image")),
         )
         val result = PortableArchive.build(plan.rootName, plan.entries, output)
