@@ -2126,6 +2126,7 @@ impl WindowApp {
                 self.ui_interaction.toggle_dropdown(key);
                 return;
             }
+            self.ui_interaction.close_all_dropdowns();
             if let Some(rest) = p.strip_prefix("select:") {
                 // format: {key}:{index}:{value}
                 let mut parts = rest.splitn(3, ':');
@@ -2251,8 +2252,15 @@ impl WindowApp {
             &result,
             UiClickResult::Action(OverlayAction::UiAction { payload: Some(p), .. }) if p.starts_with("focus:")
         );
+        let keeps_dropdown = matches!(
+            &result,
+            UiClickResult::Action(OverlayAction::UiAction { payload: Some(p), .. }) if p.starts_with("toggle:") || p.starts_with("select:")
+        );
         if !keeps_focus {
             self.ui_interaction.set_focused_input(None, None);
+        }
+        if !keeps_dropdown {
+            self.ui_interaction.close_all_dropdowns();
         }
         match result {
             UiClickResult::Action(OverlayAction::UiAction { id, payload }) => {

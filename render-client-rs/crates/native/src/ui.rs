@@ -673,6 +673,10 @@ impl UiInteractionState {
         self.open_dropdowns.remove(key);
     }
 
+    pub fn close_all_dropdowns(&mut self) {
+        self.open_dropdowns.clear();
+    }
+
     pub fn set_text_input(&mut self, key: &str, value: String) {
         self.text_inputs.insert(key.to_string(), value);
     }
