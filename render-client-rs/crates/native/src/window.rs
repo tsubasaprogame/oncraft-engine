@@ -2134,6 +2134,25 @@ impl WindowApp {
         Ok(())
     }
 
+    /// Commit the active text input to the host (if any) and blur it.
+    ///
+    /// Used when focus moves to another input or a non-focus UI action, so the
+    /// value edited in a text field is not lost when the user clicks away.
+    fn commit_focused_text_input(&mut self) {
+        let Some(key) = self.ui_interaction.focused_input().map(str::to_owned) else {
+            self.ui_interaction.set_focused_input(None, None);
+            return;
+        };
+        let action_id = self
+            .ui_interaction
+            .focused_input_action()
+            .unwrap_or("ui-text-input")
+            .to_owned();
+        let value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
+        self.ui_interaction.set_focused_input(None, None);
+        self.forward_ui_action_to_host(&action_id, Some(&value));
+    }
+
     fn handle_focused_text_input(&mut self, event: &winit::event::KeyEvent) -> bool {
         let Some(key) = self.ui_interaction.focused_input().map(str::to_owned) else {
             return false;
@@ -2295,6 +2314,13 @@ impl WindowApp {
                     .text_input(key)
                     .unwrap_or("")
                     .to_string();
+                if self
+                    .ui_interaction
+                    .focused_input()
+                    .is_some_and(|previous| previous != key)
+                {
+                    self.commit_focused_text_input();
+                }
                 self.ui_interaction.set_text_input(key, current.clone());
                 self.ui_interaction
                     .set_focused_input(Some(key.to_string()), Some(id.to_string()));
@@ -2317,8 +2343,8 @@ impl WindowApp {
                 self.ui_interaction.text_input_clear_preedit(key);
                 return;
             }
-            // Any non-focus UI action blurs the active text input.
-            self.ui_interaction.set_focused_input(None, None);
+            // Any non-focus UI action blurs and commits the active text input.
+            self.commit_focused_text_input();
             self.ui_interaction.set_active_slider(None);
             if let Some(key) = p.strip_prefix("toggle:") {
                 self.ui_interaction.toggle_dropdown(key);
@@ -2338,7 +2364,7 @@ impl WindowApp {
             }
         }
         if !is_focus {
-            self.ui_interaction.set_focused_input(None, None);
+            self.commit_focused_text_input();
             self.ui_interaction.set_active_slider(None);
             self.ui_interaction.close_all_dropdowns();
         }
@@ -2460,7 +2486,7 @@ impl WindowApp {
             UiClickResult::Action(OverlayAction::UiAction { payload: Some(p), .. }) if p.starts_with("toggle:") || p.starts_with("select:")
         );
         if !keeps_focus {
-            self.ui_interaction.set_focused_input(None, None);
+            self.commit_focused_text_input();
         }
         if !keeps_dropdown {
             self.ui_interaction.close_all_dropdowns();

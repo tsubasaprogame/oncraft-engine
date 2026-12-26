@@ -209,8 +209,10 @@ on top.
 A `textInput` row keeps its local value keyed by the row path. Clicking the field
 emits `focus:<key>|<textX0>|<maxTextWidth>` locally (not forwarded to the host):
 the window focuses the input, seeds its value and maps the cursor X to the nearest
-character boundary inside the visible window. Editing is in-memory until the host
-reads it or the document closes; the stored `value`/`value_key` is only the seed.
+character boundary inside the visible window. The stored `value`/`value_key` is
+only the seed; the edited value is committed to the host as the widget's `action`
+payload when `Enter` is pressed or when focus leaves the input (clicking another
+widget or another text input). `Esc` cancels without emitting an action.
 
 Supported keys while focused: printable text and IME `Commit`, `Backspace`,
 `Delete`, `ArrowLeft`/`ArrowRight`, `Home`/`End` (with `Shift` to extend the
@@ -308,7 +310,8 @@ sets the Ctrl+S target for built-in or external editor documents.
 - Focus is pointer-driven: clicking raises a window and `Esc` closes the
   topmost one. There is no keyboard focus traversal (Tab/Shift+Tab), per-window
   close button, `visibleWhen` condition or multiple focus scopes yet. Text inputs
-  edit locally; there is no host round-trip for the edited value yet.
+  commit their value on `Enter` or focus loss; there is no per-keystroke host
+  update.
 - Modal windows block input and expose a full-viewport `ModalBackdrop` region,
   but do not add a dimming/blur pass or animation.
 - UI image textures have no mip chain; a large PNG shown in a much smaller
