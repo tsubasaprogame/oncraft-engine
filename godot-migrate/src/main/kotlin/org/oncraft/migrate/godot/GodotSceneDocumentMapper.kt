@@ -59,6 +59,26 @@ object GodotSceneDocumentMapper {
         return meta
     }
 
+    private fun diagnosticsMetadata(scene: SceneExportScene): Map<String, String> {
+        val meta = linkedMapOf<String, String>()
+        meta["godot.warningCount"] = scene.warnings.size.toString()
+        if (scene.warnings.isNotEmpty()) {
+            meta["godot.warnings"] = scene.warnings.joinToString(",") { it.code }
+        }
+        meta["godot.unsupportedNodeCount"] = scene.unsupportedNodes.size.toString()
+        if (scene.unsupportedNodes.isNotEmpty()) {
+            meta["godot.unsupportedNodes"] = scene.unsupportedNodes.joinToString(",") { "${it.type}@${it.path}" }
+        }
+        meta["godot.unsupportedResourceCount"] = scene.unsupportedResources.size.toString()
+        if (scene.unsupportedResources.isNotEmpty()) {
+            meta["godot.unsupportedResources"] = scene.unsupportedResources.joinToString(",") { resource ->
+                val location = resource.path?.takeIf { it.isNotBlank() } ?: resource.id
+                "${resource.type}@$location"
+            }
+        }
+        return meta
+    }
+
     fun map(scene: SceneExportScene, projectName: String = "godot-import"): SceneDocument {
         val rootName = scene.path.substringAfterLast('/').substringBeforeLast('.').ifBlank { "scene" }
         val docId = SceneIds.slug(rootName)
@@ -161,10 +181,20 @@ object GodotSceneDocumentMapper {
         }
         // Ensure root exists even when manifest has no nodes.
         if (entities.isEmpty()) {
+            val meta = linkedMapOf(
+                "godot.scene" to scene.path,
+                "godot.status" to scene.status,
+            )
+            scene.gltf?.let { meta.putAll(gltfMetadata(it)) }
+            val assets = linkedMapOf<String, AssetRef>()
+            if (!scene.glb.isNullOrBlank()) {
+                assets["model"] = AssetRef("model", scene.glb)
+            }
             entities += SceneEntity(
                 id = docId,
                 name = rootName,
-                metadata = mapOf("godot.scene" to scene.path, "godot.status" to scene.status),
+                metadata = meta,
+                assets = assets,
             )
         }
 
@@ -180,7 +210,7 @@ object GodotSceneDocumentMapper {
                     "godot.scenePath" to scene.path,
                     "godot.status" to scene.status,
                     "godot.glb" to (scene.glb ?: ""),
-                ),
+                ).also { it.putAll(diagnosticsMetadata(scene)) },
             ),
             entities = entities,
         ).canonical()

@@ -74,4 +74,59 @@ class GodotSceneDocumentMapperTest {
         assertEquals("KHR_materials_unlit", root.metadata["godot.gltf.extensionsUsed"])
         assertTrue(doc.metadata.tags.contains("godot"))
     }
+
+    @Test
+    fun `maps diagnostics and keeps empty manifest root with model asset`() {
+        val scene = SceneExportScene(
+            path = "scenes/Empty.tscn",
+            status = "failed",
+            glb = "Empty.glb",
+            unsupportedNodes = listOf(
+                SceneExportUnsupportedNode(
+                    path = "/Root/Custom",
+                    type = "CustomNode",
+                    reason = "unsupported type",
+                ),
+            ),
+            unsupportedResources = listOf(
+                SceneExportUnsupportedResource(
+                    id = "res1",
+                    type = "ShaderMaterial",
+                    path = "res://materials/hull.tres",
+                    external = true,
+                    reason = "shader not mapped",
+                ),
+                SceneExportUnsupportedResource(
+                    id = "embedded:2",
+                    type = "Animation",
+                    external = false,
+                    reason = "clips not mapped",
+                ),
+            ),
+            warnings = listOf(
+                SceneExportWarning(code = "unsupported_node", file = "scenes/Empty.tscn", message = "skipped"),
+                SceneExportWarning(code = "export_failed", message = "no glb"),
+            ),
+            gltf = SceneExportGltfSummary(assetVersion = "2.0", nodeCount = 1, meshCount = 1),
+        )
+
+        val doc = GodotSceneDocumentMapper.map(scene, "demo")
+
+        assertEquals("empty", doc.id)
+        assertEquals(1, doc.entities.size)
+        val root = doc.entities.single()
+        assertEquals("Empty.glb", root.assets["model"]?.standard)
+        assertEquals("2.0", root.metadata["godot.gltf.assetVersion"])
+        assertEquals("1", root.metadata["godot.gltf.nodeCount"])
+        assertEquals("2", doc.metadata.custom["godot.warningCount"])
+        assertEquals("unsupported_node,export_failed", doc.metadata.custom["godot.warnings"])
+        assertEquals("1", doc.metadata.custom["godot.unsupportedNodeCount"])
+        assertEquals("CustomNode@/Root/Custom", doc.metadata.custom["godot.unsupportedNodes"])
+        assertEquals("2", doc.metadata.custom["godot.unsupportedResourceCount"])
+        assertEquals(
+            "ShaderMaterial@res://materials/hull.tres,Animation@embedded:2",
+            doc.metadata.custom["godot.unsupportedResources"],
+        )
+        assertEquals("Empty.glb", doc.metadata.custom["godot.glb"])
+    }
 }
