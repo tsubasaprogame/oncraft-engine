@@ -204,6 +204,14 @@ border; aspect ratio is not preserved yet. The overlay uses a linear clamp
 sampler and multiplies the texture by the vertex colour; the caption is drawn
 on top.
 
+A document may reference the built-in render-to-texture key `rtt://scene-preview`
+as an image `source`. The native client does not load it from disk; instead it
+renders the active model scene, named models, attachments and animated skinned
+frames into a 320×180 offscreen frame (at most every 500 ms) and injects it as
+an RGBA8 image under that key. This lets a panel show a live 3D preview of the
+current camera/view while the main viewport draws the same scene. Other
+`rtt://` keys are skipped at load time and stay empty until injected.
+
 ### Text inputs
 
 A `textInput` row keeps its local value keyed by the row path. Clicking the field
