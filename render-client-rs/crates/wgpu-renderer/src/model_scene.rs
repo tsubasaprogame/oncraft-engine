@@ -1073,6 +1073,9 @@ struct GpuModelDraw {
     /// Authored-world-space AABB for frustum culling; `None` stays visible.
     world_bounds: Option<MeshBounds>,
     blend: bool,
+    /// Index into `ModelSceneRenderer::custom_pipelines` when material uses a
+    /// validated custom WGSL shader.
+    custom_pipeline: Option<u32>,
 }
 
 pub(crate) struct FallbackTexture {
@@ -1119,8 +1122,17 @@ struct DynamicModelDraw {
     blend: bool,
 }
 
+struct CustomPipelines {
+    opaque: wgpu::RenderPipeline,
+    hdr: wgpu::RenderPipeline,
+    blend: wgpu::RenderPipeline,
+    blend_hdr: wgpu::RenderPipeline,
+}
+
 /// GPU state for one static imported scene plus a dynamic model registry.
 pub(crate) struct ModelSceneRenderer {
+    color_format: wgpu::TextureFormat,
+    hdr_color_format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
     blend_pipeline: wgpu::RenderPipeline,
@@ -1133,6 +1145,9 @@ pub(crate) struct ModelSceneRenderer {
     shadow_uniforms: [wgpu::Buffer; CASCADE_COUNT],
     shadow_cascade_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
     texture_bgl: wgpu::BindGroupLayout,
+    custom_material_bgl: wgpu::BindGroupLayout,
+    custom_pipeline_layout: wgpu::PipelineLayout,
+    custom_pipelines: Vec<CustomPipelines>,
     fallback: FallbackTexture,
     meshes: Vec<GpuModelMesh>,
     textures: Vec<GpuModelTexture>,
@@ -1253,6 +1268,17 @@ impl ModelSceneRenderer {
             bind_group_layouts: &[Some(&frame_bgl), Some(&texture_bgl)],
             immediate_size: 0,
         });
+        let custom_material_bgl =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-model-custom-material-bgl"),
+                entries: &model_texture_bgl_entries_with_params(),
+            });
+        let custom_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-model-custom-layout"),
+                bind_group_layouts: &[Some(&frame_bgl), Some(&custom_material_bgl)],
+                immediate_size: 0,
+            });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("oncraft-model-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/model_scene.wgsl").into()),
@@ -1336,6 +1362,8 @@ impl ModelSceneRenderer {
         let instances = create_instance_buffer(device, 1);
         let dynamic_instances = create_instance_buffer(device, 1);
         Self {
+            color_format,
+            hdr_color_format,
             pipeline,
             hdr_pipeline,
             blend_pipeline,
@@ -1346,6 +1374,9 @@ impl ModelSceneRenderer {
             shadow_uniforms,
             shadow_cascade_bind_groups,
             texture_bgl,
+            custom_material_bgl,
+            custom_pipeline_layout,
+            custom_pipelines: Vec::new(),
             fallback,
             meshes: Vec::new(),
             textures: Vec::new(),
@@ -1425,6 +1456,7 @@ impl ModelSceneRenderer {
         self.meshes.clear();
         self.textures.clear();
         self.material_bind_groups.clear();
+        self.custom_pipelines.clear();
         self.draws.clear();
         self.blend_order.clear();
         self.instance_data.clear();
@@ -1827,19 +1859,42 @@ impl ModelSceneRenderer {
         for texture in &scene.textures {
             textures.push(self.upload_texture(device, queue, texture)?);
         }
-        let material_bind_groups: Vec<wgpu::BindGroup> = scene
-            .materials
-            .iter()
-            .map(|material| {
-                create_material_bind_group(
+        let mut material_bind_groups: Vec<wgpu::BindGroup> =
+            Vec::with_capacity(scene.materials.len());
+        let mut material_custom_pipeline: Vec<Option<u32>> =
+            Vec::with_capacity(scene.materials.len());
+        self.custom_pipelines.clear();
+        for material in &scene.materials {
+            if let Some(spec) = material.custom_shader.as_ref() {
+                material_bind_groups.push(create_custom_material_bind_group(
+                    device,
+                    queue,
+                    &self.custom_material_bgl,
+                    material,
+                    &textures,
+                    &self.fallback,
+                    &spec.parameters,
+                ));
+                let idx = self.custom_pipelines.len() as u32;
+                self.custom_pipelines.push(create_custom_model_pipelines(
+                    device,
+                    &self.custom_pipeline_layout,
+                    spec,
+                    self.color_format,
+                    self.hdr_color_format,
+                ));
+                material_custom_pipeline.push(Some(idx));
+            } else {
+                material_bind_groups.push(create_material_bind_group(
                     device,
                     &self.texture_bgl,
                     material,
                     &textures,
                     &self.fallback,
-                )
-            })
-            .collect();
+                ));
+                material_custom_pipeline.push(None);
+            }
+        }
         self.textures = textures;
         self.material_bind_groups = material_bind_groups;
 
@@ -1864,6 +1919,15 @@ impl ModelSceneRenderer {
                 (min[2] + max[2]) * 0.5,
             );
             let local_bounds = MeshBounds::from_arrays(min, max);
+            let custom_pipeline = material_custom_pipeline
+                .get(draw.material)
+                .copied()
+                .flatten();
+            let blend = if let Some(spec) = material.custom_shader.as_ref() {
+                matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha)
+            } else {
+                material.alpha_mode == ModelAlphaMode::Blend
+            };
             draws.push(GpuModelDraw {
                 mesh: u32::try_from(draw.mesh)
                     .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
@@ -1873,7 +1937,8 @@ impl ModelSceneRenderer {
                 center: draw.model.transform_point3(local_center),
                 local_bounds,
                 world_bounds: local_bounds.and_then(|bounds| bounds.transform(draw.model)),
-                blend: material.alpha_mode == ModelAlphaMode::Blend,
+                blend,
+                custom_pipeline,
             });
         }
         self.instances = create_instance_buffer(device, scene.draws.len());
@@ -2038,7 +2103,10 @@ impl ModelSceneRenderer {
         if !self.draws.is_empty() {
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for draw in &self.draws {
+                // Custom-shader materials use a different group-1 layout; skip
+                // until a custom shadow variant is wired.
                 if !draw.blend
+                    && draw.custom_pipeline.is_none()
                     && self.visible_in_cascade(draw.world_bounds, self.scene_translation, cascade)
                 {
                     self.encode_static_draw(pass, draw);
@@ -2087,16 +2155,54 @@ impl ModelSceneRenderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(if hdr {
-            &self.hdr_pipeline
-        } else {
-            &self.pipeline
-        });
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
+
+        let mut current_pipeline: Option<*const wgpu::RenderPipeline> = None;
+        let mut set_pipeline = |pass: &mut wgpu::RenderPass<'_>, p: &wgpu::RenderPipeline| {
+            let ptr = p as *const wgpu::RenderPipeline;
+            if current_pipeline != Some(ptr) {
+                pass.set_pipeline(p);
+                current_pipeline = Some(ptr);
+            }
+        };
+        let opaque_pipeline_for = |draw: &GpuModelDraw| -> &wgpu::RenderPipeline {
+            if let Some(i) = draw
+                .custom_pipeline
+                .and_then(|i| self.custom_pipelines.get(i as usize))
+            {
+                if hdr {
+                    &i.hdr
+                } else {
+                    &i.opaque
+                }
+            } else if hdr {
+                &self.hdr_pipeline
+            } else {
+                &self.pipeline
+            }
+        };
+        let blend_pipeline_for = |draw: &GpuModelDraw| -> &wgpu::RenderPipeline {
+            if let Some(i) = draw
+                .custom_pipeline
+                .and_then(|i| self.custom_pipelines.get(i as usize))
+            {
+                if hdr {
+                    &i.blend_hdr
+                } else {
+                    &i.blend
+                }
+            } else if hdr {
+                &self.hdr_blend_pipeline
+            } else {
+                &self.blend_pipeline
+            }
+        };
+
         if !self.draws.is_empty() {
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for (index, draw) in self.draws.iter().enumerate() {
                 if !draw.blend && self.static_visible.get(index).copied().unwrap_or(true) {
+                    set_pipeline(&mut pass, opaque_pipeline_for(draw));
                     self.encode_static_draw(&mut pass, draw);
                 }
             }
@@ -2105,29 +2211,40 @@ impl ModelSceneRenderer {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for (index, draw) in self.dynamic_draws.iter().enumerate() {
                 if !draw.blend && self.dynamic_visible.get(index).copied().unwrap_or(true) {
+                    // Dynamic draws currently use built-in materials only.
+                    set_pipeline(
+                        &mut pass,
+                        if hdr {
+                            &self.hdr_pipeline
+                        } else {
+                            &self.pipeline
+                        },
+                    );
                     self.encode_dynamic_draw(&mut pass, draw);
                 }
             }
         }
-        let blend_pipeline = if hdr {
-            &self.hdr_blend_pipeline
-        } else {
-            &self.blend_pipeline
-        };
         if !self.blend_order.is_empty() {
-            pass.set_pipeline(blend_pipeline);
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for index in &self.blend_order {
                 if let Some(draw) = self.draws.get(*index as usize) {
+                    set_pipeline(&mut pass, blend_pipeline_for(draw));
                     self.encode_static_draw(&mut pass, draw);
                 }
             }
         }
         if !self.dynamic_blend_order.is_empty() {
-            pass.set_pipeline(blend_pipeline);
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for index in &self.dynamic_blend_order {
                 if let Some(draw) = self.dynamic_draws.get(*index as usize) {
+                    set_pipeline(
+                        &mut pass,
+                        if hdr {
+                            &self.hdr_blend_pipeline
+                        } else {
+                            &self.blend_pipeline
+                        },
+                    );
                     self.encode_dynamic_draw(&mut pass, draw);
                 }
             }
@@ -2604,6 +2721,78 @@ pub(crate) fn create_solid_texture(
     );
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
+}
+
+fn create_custom_model_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    spec: &crate::shader_material::CustomShaderSpec,
+    color_format: wgpu::TextureFormat,
+    hdr_color_format: wgpu::TextureFormat,
+) -> CustomPipelines {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-model-custom-shader"),
+        source: wgpu::ShaderSource::Wgsl(spec.wgsl.clone().into()),
+    });
+    let cull_mode = match spec.cull {
+        crate::shader_material::CustomShaderCull::Back => Some(wgpu::Face::Back),
+        crate::shader_material::CustomShaderCull::Front => Some(wgpu::Face::Front),
+        crate::shader_material::CustomShaderCull::None => None,
+    };
+    let alpha_blend = matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha);
+    let mk = |fmt: wgpu::TextureFormat, label: &str, blend: bool| -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(model_vertex_layout()), Some(model_instance_layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(!blend),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: fmt,
+                    blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    CustomPipelines {
+        opaque: mk(color_format, "oncraft-model-custom-pipeline", false),
+        hdr: mk(hdr_color_format, "oncraft-model-custom-hdr-pipeline", false),
+        blend: mk(
+            color_format,
+            "oncraft-model-custom-blend-pipeline",
+            alpha_blend,
+        ),
+        blend_hdr: mk(
+            hdr_color_format,
+            "oncraft-model-custom-hdr-blend-pipeline",
+            alpha_blend,
+        ),
+    }
 }
 
 fn create_model_pipeline(

@@ -1,13 +1,20 @@
 # Кастомные шейдер-материалы (`oncraft.shader-material` v1)
 
-Статус: **формат и CPU-валидация реализованы** (`native/src/shader_materials.rs`,
-`wgpu-renderer/src/shader_material.rs`). Native CLI принимает
+Статус: **формат, CPU-валидация и первый runtime-срез реализованы**
+(`native/src/shader_materials.rs`, `wgpu-renderer/src/shader_material.rs`,
+`wgpu-renderer/src/model_scene.rs`). Native CLI принимает
 `--shader-material <FILE>`: документ загружается и валидируется на старте,
 в stdout печатается reflection (`usesFrame/usesShadow/materialBindings/...`).
 `ModelMaterial` несёт опциональный `custom_shader: Arc<CustomShaderSpec>`
-(валидированный WGSL + параметры + blend/cull + reflection); поле проходит
-через загрузку/overrides, но GPU-пайплайн выбора кастомного шейдера ещё не
-подключён. Привязка к `ModelSceneRenderer`/`SkinnedRenderer` — следующий срез.
+(валидированный WGSL + параметры + blend/cull + reflection). Для статических
+draw `--model-scene` рендерер создаёт отдельный material bind group (group1
+`b0..=9` + `b10` params uniform) и custom `RenderPipeline` из WGSL спека;
+encode выбирает custom pipeline по draw.
+
+Ещё не подключено: назначение shader-material через overrides/CLI на конкретный
+материал, dynamic registered model instances, skinned path, shadow-вариант для
+custom shader (такие draw пока пропускаются в shadow pass), golden/NOOP тест
+custom-пайплайна.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,
