@@ -81,6 +81,10 @@ class GodotSceneDocumentMapperTest {
             path = "scenes/Empty.tscn",
             status = "failed",
             glb = "Empty.glb",
+            error = "godot exited with code 1",
+            rootType = "Node3D",
+            nodeCount = 3,
+            nodeTypes = listOf(SceneTypeCount("Node3D", 2), SceneTypeCount("CustomNode", 1)),
             unsupportedNodes = listOf(
                 SceneExportUnsupportedNode(
                     path = "/Root/Custom",
@@ -128,5 +132,9 @@ class GodotSceneDocumentMapperTest {
             doc.metadata.custom["godot.unsupportedResources"],
         )
         assertEquals("Empty.glb", doc.metadata.custom["godot.glb"])
+        assertEquals("Node3D", doc.metadata.custom["godot.rootType"])
+        assertEquals("3", doc.metadata.custom["godot.nodeCount"])
+        assertEquals("Node3D:2,CustomNode:1", doc.metadata.custom["godot.nodeTypes"])
+        assertEquals("godot exited with code 1", doc.metadata.custom["godot.error"])
     }
 }

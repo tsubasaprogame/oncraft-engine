@@ -253,10 +253,12 @@ without a transform (or non-Node3D nodes) omit the field (`transform` is absent,
   `SceneExportNode.transform` becomes `SceneTransform` (position/rotation degrees/scale), light/camera
   hints become `SceneComponent` entries (`light`/`camera`), collision hints become a `collision`
   component, and the root exported `.glb` is attached as `assets["model"]`. glTF summary counts and
-  resource lists are copied to root metadata (`godot.gltf.*`); scene diagnostics (`warnings`,
-  `unsupportedNodes`, `unsupportedResources`) are recorded on document metadata (`godot.warningCount`,
-  `godot.warnings`, `godot.unsupportedNodeCount`, `godot.unsupportedNodes`,
-  `godot.unsupportedResourceCount`, `godot.unsupportedResources`). A manifest with no nodes still
+  resource lists are copied to root metadata (`godot.gltf.*`); scene summary and diagnostics
+  (`rootType`, `nodeCount`, `nodeTypes`, `error`, `warnings`, `unsupportedNodes`,
+  `unsupportedResources`) are recorded on document metadata (`godot.rootType`, `godot.nodeCount`,
+  `godot.nodeTypes`, `godot.error`, `godot.warningCount`, `godot.warnings`,
+  `godot.unsupportedNodeCount`, `godot.unsupportedNodes`, `godot.unsupportedResourceCount`,
+  `godot.unsupportedResources`). A manifest with no nodes still
   keeps a root entity carrying the model asset and glTF metadata. This is not a lossless
   gameplay import and does not produce `ScenePrefab`, ECS prefabs, OCPK or render entities.
 

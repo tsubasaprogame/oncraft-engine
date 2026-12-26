@@ -61,6 +61,12 @@ object GodotSceneDocumentMapper {
 
     private fun diagnosticsMetadata(scene: SceneExportScene): Map<String, String> {
         val meta = linkedMapOf<String, String>()
+        scene.rootType?.takeIf { it.isNotBlank() }?.let { meta["godot.rootType"] = it }
+        meta["godot.nodeCount"] = scene.nodeCount.toString()
+        if (scene.nodeTypes.isNotEmpty()) {
+            meta["godot.nodeTypes"] = scene.nodeTypes.joinToString(",") { "${it.type}:${it.count}" }
+        }
+        scene.error?.takeIf { it.isNotBlank() }?.let { meta["godot.error"] = it }
         meta["godot.warningCount"] = scene.warnings.size.toString()
         if (scene.warnings.isNotEmpty()) {
             meta["godot.warnings"] = scene.warnings.joinToString(",") { it.code }
