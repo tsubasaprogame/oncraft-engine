@@ -2149,24 +2149,46 @@ impl WindowApp {
                 return true;
             }
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) => {
-                let mut value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
-                value.pop();
-                self.ui_interaction.set_text_input(&key, value);
+                self.ui_interaction.text_input_backspace(&key);
+                return true;
+            }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete) => {
+                self.ui_interaction.text_input_delete(&key);
+                return true;
+            }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft) => {
+                self.ui_interaction.text_input_move_cursor(&key, -1, self.shift);
+                return true;
+            }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowRight) => {
+                self.ui_interaction.text_input_move_cursor(&key, 1, self.shift);
+                return true;
+            }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Home) => {
+                self.ui_interaction.text_input_home(&key, self.shift);
+                return true;
+            }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::End) => {
+                self.ui_interaction.text_input_end(&key, self.shift);
                 return true;
             }
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => {
-                let mut value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
-                value.push(' ');
-                self.ui_interaction.set_text_input(&key, value);
+                self.ui_interaction.text_input_insert(&key, " ");
                 return true;
             }
             _ => {}
         }
+        if self.ctrl {
+            if let winit::keyboard::Key::Character(character) = &event.logical_key {
+                if character.eq_ignore_ascii_case("a") {
+                    self.ui_interaction.text_input_select_all(&key);
+                    return true;
+                }
+            }
+        }
         if let Some(text) = event.text.as_ref().map(|s| s.as_str()) {
             if !text.is_empty() && !text.chars().any(|c| c.is_control()) {
-                let mut value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
-                value.push_str(text);
-                self.ui_interaction.set_text_input(&key, value);
+                self.ui_interaction.text_input_insert(&key, text);
                 return true;
             }
         }
@@ -5448,9 +5470,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 if let Some(key) = self.ui_interaction.focused_input().map(str::to_owned) {
                     if let winit::event::Ime::Commit(text) = ime {
                         if !text.is_empty() {
-                            let mut value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
-                            value.push_str(&text);
-                            self.ui_interaction.set_text_input(&key, value);
+                            self.ui_interaction.text_input_insert(&key, &text);
                             self.request_redraw();
                         }
                     }
