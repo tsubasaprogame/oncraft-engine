@@ -2420,6 +2420,32 @@ impl RowLayout<'_> {
                 for (index, row) in window.rows.iter().enumerate() {
                     cursor_y = self.widget(row, index, cursor_y, rows_x, rows_width, 0);
                 }
+                if window.scrollable {
+                    let viewport_top = y + TITLE_HEIGHT + ROW_GAP;
+                    let viewport_height = (body_raw[3] - viewport_top).max(0.0);
+                    let max_scroll = (content_height - viewport_height).max(0.0);
+                    if max_scroll > 0.0 {
+                        let track_top = rect[1].max(viewport_top);
+                        let track = [rect[2] - 4.0, track_top, rect[2] - 1.0, rect[3]];
+                        if let Some(thumb) =
+                            scrollbar_thumb_rect(track, content_height, viewport_height, offset)
+                        {
+                            push_rect_clipped(
+                                self.frame,
+                                self.width_screen,
+                                self.height_screen,
+                                thumb,
+                                rect,
+                                [
+                                    self.theme.accent[0],
+                                    self.theme.accent[1],
+                                    self.theme.accent[2],
+                                    0.45,
+                                ],
+                            );
+                        }
+                    }
+                }
             }
         }
         // The window background consumes clicks that miss an interactive row.
@@ -3045,6 +3071,37 @@ impl RowLayout<'_> {
                                 depth + 1,
                             );
                         }
+                        if *scrollable && max_scroll > 0.0 {
+                            if let Some(viewport) = viewport {
+                                let viewport_height = (rect[3] - 1.0 - inner_y).max(0.0);
+                                let track = [
+                                    viewport[2] - 4.0,
+                                    viewport[1],
+                                    viewport[2] - 1.0,
+                                    viewport[3],
+                                ];
+                                if let Some(thumb) = scrollbar_thumb_rect(
+                                    track,
+                                    inner,
+                                    viewport_height,
+                                    offset,
+                                ) {
+                                    push_rect_clipped(
+                                        self.frame,
+                                        self.width_screen,
+                                        self.height_screen,
+                                        thumb,
+                                        viewport,
+                                        [
+                                            self.theme.accent[0],
+                                            self.theme.accent[1],
+                                            self.theme.accent[2],
+                                            0.45,
+                                        ],
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
                 y + panel_height + ROW_GAP
@@ -3156,6 +3213,51 @@ pub fn text_input_display_with_preedit(value: &str, cursor: usize, preedit: &str
     display.push_str(&value[insert_at..]);
     let display_cursor = cursor + char_count(preedit);
     (display, display_cursor)
+}
+
+/// Computes the thumb rectangle for a vertical scrollbar track.
+///
+/// Returns `None` when the content fits the viewport, the track is invalid/too
+/// small, or any input is non-finite. The thumb stays inside `track`, has a
+/// minimum height of 16 px (clamped to the track), and its vertical position is
+/// proportional to `offset / (content_height - viewport_height)` clamped to
+/// `0..=1`.
+fn scrollbar_thumb_rect(
+    track: [f32; 4],
+    content_height: f32,
+    viewport_height: f32,
+    offset: f32,
+) -> Option<[f32; 4]> {
+    if !content_height.is_finite() || !viewport_height.is_finite() || !offset.is_finite() {
+        return None;
+    }
+    if content_height <= viewport_height + 0.5 || viewport_height <= 0.0 {
+        return None;
+    }
+    let [x0, y0, x1, y1] = track;
+    if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+        return None;
+    }
+    let track_w = (x1 - x0).max(0.0);
+    let track_h = (y1 - y0).max(0.0);
+    if track_w < 1.0 || track_h < 1.0 {
+        return None;
+    }
+    let max_scroll = (content_height - viewport_height).max(0.0);
+    if max_scroll <= 0.0 {
+        return None;
+    }
+    let thumb_h = ((viewport_height / content_height) * track_h)
+        .clamp(16.0, track_h)
+        .min(track_h);
+    let travel = (track_h - thumb_h).max(0.0);
+    let t = (offset / max_scroll).clamp(0.0, 1.0);
+    let thumb_y0 = y0 + travel * t;
+    let thumb_y1 = thumb_y0 + thumb_h;
+    let thumb_w = track_w.min(3.0);
+    let thumb_x1 = x1;
+    let thumb_x0 = thumb_x1 - thumb_w;
+    Some([thumb_x0, thumb_y0, thumb_x1, thumb_y1])
 }
 
 /// Visible char window for a focused text input: keeps `cursor` inside
@@ -4137,6 +4239,103 @@ mod tests {
         for region in &overlay.frame().regions {
             assert_rect_inside(region.rect, [0.0, 0.0, 120.0, 60.0], "tiny viewport region");
         }
+    }
+
+    #[test]
+    fn scrollbar_thumb_rect_none_when_content_fits() {
+        let track = [100.0, 10.0, 104.0, 110.0];
+        assert_eq!(super::scrollbar_thumb_rect(track, 100.0, 100.0, 0.0), None);
+        assert_eq!(super::scrollbar_thumb_rect(track, 50.0, 100.0, 0.0), None);
+        assert_eq!(
+            super::scrollbar_thumb_rect(track, 100.5, 100.0, 0.0),
+            None
+        );
+    }
+
+    #[test]
+    fn scrollbar_thumb_rect_top_and_bottom_positions() {
+        let track = [100.0, 0.0, 104.0, 200.0];
+        let top = super::scrollbar_thumb_rect(track, 400.0, 100.0, 0.0).expect("thumb");
+        assert!((top[0] - 101.0).abs() < 0.01, "thumb should be 3px wide at right edge");
+        assert!((top[2] - 104.0).abs() < 0.01);
+        assert!((top[1] - 0.0).abs() < 0.01);
+        assert!((top[3] - 200.0) <= 0.01);
+        let thumb_h = top[3] - top[1];
+        assert!(thumb_h >= 16.0);
+        assert!(top[1] >= track[1] - 0.01 && top[3] <= track[3] + 0.01);
+
+        let max_offset = 300.0;
+        let bottom = super::scrollbar_thumb_rect(track, 400.0, 100.0, max_offset).expect("thumb");
+        assert!((bottom[3] - 200.0).abs() < 0.01);
+        assert!(bottom[1] >= 0.0);
+        let bottom_h = bottom[3] - bottom[1];
+        assert!((bottom_h - thumb_h).abs() < 0.01);
+    }
+
+    #[test]
+    fn scrollbar_thumb_rect_mid_offset_is_proportional_and_min_height() {
+        let track = [10.0, 20.0, 14.0, 220.0]; // height 200
+        let content = 1000.0;
+        let viewport = 200.0;
+        let max_offset = content - viewport; // 800
+        let thumb =
+            super::scrollbar_thumb_rect(track, content, viewport, max_offset * 0.5).expect("thumb");
+        let thumb_h = thumb[3] - thumb[1];
+        let expected_h = (viewport / content * 200.0).clamp(16.0, 200.0);
+        assert!((thumb_h - expected_h).abs() < 0.1);
+        let travel = 200.0 - thumb_h;
+        let expected_y = 20.0 + travel * 0.5;
+        assert!((thumb[1] - expected_y).abs() < 0.1);
+        assert!((thumb[2] - 14.0).abs() < 0.01);
+        assert!((thumb[0] - 11.0).abs() < 0.01);
+
+        // Very large content forces min thumb height.
+        let tiny = super::scrollbar_thumb_rect([0.0, 0.0, 4.0, 100.0], 10000.0, 100.0, 0.0)
+            .expect("thumb");
+        let tiny_h = tiny[3] - tiny[1];
+        assert!((tiny_h - 16.0).abs() < 0.01);
+        assert!(tiny[1] >= -0.01 && tiny[3] <= 100.01);
+
+        // Narrow track uses track width.
+        let narrow = super::scrollbar_thumb_rect([0.0, 0.0, 2.0, 100.0], 200.0, 100.0, 0.0)
+            .expect("thumb");
+        assert!((narrow[0] - 0.0).abs() < 0.01);
+        assert!((narrow[2] - 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn scrollbar_thumb_rect_clamps_offset_and_handles_bad_input() {
+        let track = [0.0, 0.0, 4.0, 100.0];
+        let top = super::scrollbar_thumb_rect(track, 200.0, 100.0, -50.0).expect("thumb");
+        let at_top = super::scrollbar_thumb_rect(track, 200.0, 100.0, 0.0).expect("thumb");
+        assert!((top[1] - at_top[1]).abs() < 0.01);
+
+        let bottom = super::scrollbar_thumb_rect(track, 200.0, 100.0, 999.0).expect("thumb");
+        let at_bottom = super::scrollbar_thumb_rect(track, 200.0, 100.0, 100.0).expect("thumb");
+        assert!((bottom[1] - at_bottom[1]).abs() < 0.01);
+        assert!((bottom[3] - 100.0).abs() < 0.01);
+
+        assert_eq!(
+            super::scrollbar_thumb_rect(track, f32::NAN, 100.0, 0.0),
+            None
+        );
+        assert_eq!(
+            super::scrollbar_thumb_rect(track, 200.0, f32::NAN, 0.0),
+            None
+        );
+        assert_eq!(
+            super::scrollbar_thumb_rect(track, 200.0, 100.0, f32::NAN),
+            None
+        );
+        assert_eq!(super::scrollbar_thumb_rect(track, 200.0, 0.0, 0.0), None);
+        assert_eq!(
+            super::scrollbar_thumb_rect(track, f32::INFINITY, 100.0, 0.0),
+            None
+        );
+        assert_eq!(
+            super::scrollbar_thumb_rect([f32::NAN, 0.0, 4.0, 100.0], 200.0, 100.0, 0.0),
+            None
+        );
     }
 
     #[test]
