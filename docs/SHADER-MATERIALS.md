@@ -26,8 +26,9 @@ pipeline + texture_bgl-compatible bind group (base color/alpha). Отдельн�
 shadow-проход, сгенерированный из `vs_main` custom shader, пока не подключён.
 
 Ещё не подключено: per-material выбор через CLI (только через overrides),
-skinned path для custom shader, host-generated shadow из custom `vs_main`,
-больше golden кейсов.
+skinned runtime path (есть ABI/validator `abi: skinned` и поле
+`SkinnedPbrMaterial.custom_shader`, но skinning renderer не строит custom
+pipeline), host-generated shadow из custom `vs_main`, больше golden кейсов.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,
