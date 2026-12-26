@@ -170,10 +170,14 @@ Interaction rules:
 |---|---|---|
 | `label` | `text`, `style`, `tooltip` | Wrapped text; styles `normal`, `title`, `muted`, `accent`, `warning` |
 | `button` | `text`, `action`, `tooltip` | Hover highlight and a clickable `ui-action` region |
-| `list` | `items`, `empty`, `maxRows` | Bulleted rows; empty items are skipped; `empty` is shown when nothing remains |
+| `list` | `items`, `empty`, `maxRows`, `action` | Bulleted rows; empty items are skipped; `empty` is shown when nothing remains; clickable rows emit the action with `{index}`/`{value}` substituted (or the row index) |
 | `separator` | — | One-pixel divider |
 | `spacer` | `height` | Fixed vertical gap, `0..=512` |
 | `image` | `source`, `caption`, `height`, `action`, `tooltip` | PNG loaded relative to the document, drawn inside a clickable region |
+| `checkbox` | `label`, `action`, `checked`, `value_key`, `tooltip` | Toggle box; emits the action with `true`/`false` payload |
+| `slider` | `label`, `action`, `min`, `max`, `value`, `step`, `value_key`, `tooltip` | Draggable track; emits metadata payload (`__slider__|…`) that the window resolves to a value and template |
+| `dropdown` | `label`, `action`, `options`, `selected`, `value_key`, `tooltip` | Closed select with a local toggle region and list rows for the open menu |
+| `textInput` | `label`, `action`, `value`, `placeholder`, `value_key`, `tooltip` | Click focuses and places the caret at the clicked character; see [Text inputs](#text-inputs) |
 | `panel` | `title`, `rows`, `height`, `maxHeight`, `scrollable`, `collapsible` | Nested panel with its own row stack (see below) |
 
 Rows are laid out top-to-bottom. A `panel` can contain the same widgets,
@@ -199,6 +203,24 @@ startup. The texture is stretched to the widget rectangle, minus the 1 px
 border; aspect ratio is not preserved yet. The overlay uses a linear clamp
 sampler and multiplies the texture by the vertex colour; the caption is drawn
 on top.
+
+### Text inputs
+
+A `textInput` row keeps its local value keyed by the row path. Clicking the field
+emits `focus:<key>|<textX0>|<maxTextWidth>` locally (not forwarded to the host):
+the window focuses the input, seeds its value and maps the cursor X to the nearest
+character boundary inside the visible window. Editing is in-memory until the host
+reads it or the document closes; the stored `value`/`value_key` is only the seed.
+
+Supported keys while focused: printable text and IME `Commit`, `Backspace`,
+`Delete`, `ArrowLeft`/`ArrowRight`, `Home`/`End` (with `Shift` to extend the
+selection), `Space`, `Ctrl+A` (select all), `Ctrl+C`/`Ctrl+X`/`Ctrl+V` (in-app
+clipboard), and IME preedit composition (shown in the accent colour with an
+underline at the caret; the stored value is not modified until `Commit`).
+All positions are Unicode scalar indices, the visible window scrolls
+horizontally to keep the caret inside the field, and the selection background
+plus a caret bar are drawn only while focused. Clicking elsewhere blurs the
+input and clears the composition.
 
 ## 3. Data bindings
 
@@ -284,8 +306,9 @@ sets the Ctrl+S target for built-in or external editor documents.
   yet. `maxHeight`, viewport clamping, wheel scrolling and collapse cover the
   responsive containers currently supported.
 - Focus is pointer-driven: clicking raises a window and `Esc` closes the
-  topmost one. There is no keyboard focus traversal, text input, per-window
-  close button, `visibleWhen` condition or multiple focus scopes yet.
+  topmost one. There is no keyboard focus traversal (Tab/Shift+Tab), per-window
+  close button, `visibleWhen` condition or multiple focus scopes yet. Text inputs
+  edit locally; there is no host round-trip for the edited value yet.
 - Modal windows block input and expose a full-viewport `ModalBackdrop` region,
   but do not add a dimming/blur pass or animation.
 - UI image textures have no mip chain; a large PNG shown in a much smaller
