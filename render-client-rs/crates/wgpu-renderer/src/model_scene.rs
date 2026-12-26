@@ -1099,6 +1099,7 @@ struct RegisteredModelDraw {
     center: Vec3,
     /// Mesh-local AABB used to build per-group dynamic culling bounds.
     local_bounds: Option<MeshBounds>,
+    custom_pipeline: Option<u32>,
 }
 
 /// One named model uploaded once and reused by every dynamic instance.
@@ -1120,6 +1121,7 @@ struct DynamicModelDraw {
     /// Union of the transformed draw bounds for this instance group.
     bounds: Option<MeshBounds>,
     blend: bool,
+    custom_pipeline: Option<u32>,
 }
 
 struct CustomPipelines {
@@ -1578,7 +1580,7 @@ impl ModelSceneRenderer {
     }
 
     fn build_registered_model(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &ModelScene,
@@ -1617,19 +1619,41 @@ impl ModelSceneRenderer {
         for texture in &scene.textures {
             textures.push(self.upload_texture(device, queue, texture)?);
         }
-        let material_bind_groups: Vec<wgpu::BindGroup> = scene
-            .materials
-            .iter()
-            .map(|material| {
-                create_material_bind_group(
+        let mut material_bind_groups: Vec<wgpu::BindGroup> =
+            Vec::with_capacity(scene.materials.len());
+        let mut material_custom_pipeline: Vec<Option<u32>> =
+            Vec::with_capacity(scene.materials.len());
+        for material in &scene.materials {
+            if let Some(spec) = material.custom_shader.as_ref() {
+                material_bind_groups.push(create_custom_material_bind_group(
+                    device,
+                    queue,
+                    &self.custom_material_bgl,
+                    material,
+                    &textures,
+                    &self.fallback,
+                    &spec.parameters,
+                ));
+                let idx = self.custom_pipelines.len() as u32;
+                self.custom_pipelines.push(create_custom_model_pipelines(
+                    device,
+                    &self.custom_pipeline_layout,
+                    spec,
+                    self.color_format,
+                    self.hdr_color_format,
+                ));
+                material_custom_pipeline.push(Some(idx));
+            } else {
+                material_bind_groups.push(create_material_bind_group(
                     device,
                     &self.texture_bgl,
                     material,
                     &textures,
                     &self.fallback,
-                )
-            })
-            .collect();
+                ));
+                material_custom_pipeline.push(None);
+            }
+        }
         let mut meshes = Vec::with_capacity(scene.meshes.len());
         for mesh in &scene.meshes {
             meshes.push(upload_mesh(device, queue, mesh)?);
@@ -1638,6 +1662,10 @@ impl ModelSceneRenderer {
         for draw in &scene.draws {
             let material = scene.materials[draw.material].clone();
             let (min, max) = scene.meshes[draw.mesh].bounds();
+            let custom_pipeline = material_custom_pipeline
+                .get(draw.material)
+                .copied()
+                .flatten();
             draws.push(RegisteredModelDraw {
                 mesh: u32::try_from(draw.mesh)
                     .map_err(|_| ModelSceneError::ArithmeticOverflow("mesh index"))?,
@@ -1652,6 +1680,7 @@ impl ModelSceneRenderer {
                     (min[2] + max[2]) * 0.5,
                 ),
                 local_bounds: MeshBounds::from_arrays(min, max),
+                custom_pipeline,
             });
         }
         Ok((
@@ -1763,6 +1792,11 @@ impl ModelSceneRenderer {
                 }
                 stats.draw_calls += 1;
                 stats.instance_draws = stats.instance_draws.saturating_add(end - start);
+                let blend = if let Some(spec) = draw.material.custom_shader.as_ref() {
+                    matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha)
+                } else {
+                    draw.material.alpha_mode == ModelAlphaMode::Blend
+                };
                 draws.push(DynamicModelDraw {
                     model_id: model_id.to_string(),
                     mesh: draw.mesh,
@@ -1771,7 +1805,8 @@ impl ModelSceneRenderer {
                     instance_end: end,
                     center: center_sum / center_count.max(1) as f32,
                     bounds: if group_unbounded { None } else { group_bounds },
-                    blend: draw.material.alpha_mode == ModelAlphaMode::Blend,
+                    blend,
+                    custom_pipeline: draw.custom_pipeline,
                 });
             }
         }
@@ -2116,7 +2151,10 @@ impl ModelSceneRenderer {
         if !self.dynamic_draws.is_empty() {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for draw in &self.dynamic_draws {
-                if !draw.blend && self.visible_in_cascade(draw.bounds, Vec3::ZERO, cascade) {
+                if !draw.blend
+                    && draw.custom_pipeline.is_none()
+                    && self.visible_in_cascade(draw.bounds, Vec3::ZERO, cascade)
+                {
                     self.encode_dynamic_draw(pass, draw);
                 }
             }
