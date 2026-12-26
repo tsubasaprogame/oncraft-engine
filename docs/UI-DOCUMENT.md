@@ -212,9 +212,10 @@ the window focuses the input, seeds its value and maps the cursor X to the neare
 character boundary inside the visible window. The stored `value`/`value_key` is
 only the seed; the edited value is committed to the host as the widget's `action`
 payload when `Enter` is pressed or when focus leaves the input (clicking another
-widget or another text input). `Esc` cancels without emitting an action.
-
-Supported keys while focused: printable text and IME `Commit`, `Backspace`,
+widget, another text input, or `Tab`/`Shift+Tab`). `Esc` cancels without emitting
+an action. While focused, `Tab`/`Shift+Tab` commits the current field and moves
+focus to the next/previous text input in overlay order (wrapping). Supported keys: `Enter` commits, `Esc` cancels,
+printable text and IME `Commit`, `Backspace`,
 `Delete`, `ArrowLeft`/`ArrowRight`, `Home`/`End` (with `Shift` to extend the
 selection), `Space`, `Ctrl+A` (select all), `Ctrl+C`/`Ctrl+X`/`Ctrl+V` (in-app
 clipboard), and IME preedit composition (shown in the accent colour with an
@@ -307,11 +308,11 @@ sets the Ctrl+S target for built-in or external editor documents.
   horizontal scrolling, scrollbar thumb/drag, scroll-into-view or drag-and-drop
   yet. `maxHeight`, viewport clamping, wheel scrolling and collapse cover the
   responsive containers currently supported.
-- Focus is pointer-driven: clicking raises a window and `Esc` closes the
-  topmost one. There is no keyboard focus traversal (Tab/Shift+Tab), per-window
-  close button, `visibleWhen` condition or multiple focus scopes yet. Text inputs
-  commit their value on `Enter` or focus loss; there is no per-keystroke host
-  update.
+- Focus is pointer- or Tab-driven: clicking raises a window, `Tab`/`Shift+Tab`
+  cycle focused text inputs and `Esc` closes the topmost one. There is no general
+  keyboard focus traversal for non-input widgets, per-window close button,
+  `visibleWhen` condition or multiple focus scopes yet. Text inputs commit their
+  value on `Enter` or focus loss; there is no per-keystroke host update.
 - Modal windows block input and expose a full-viewport `ModalBackdrop` region,
   but do not add a dimming/blur pass or animation.
 - UI image textures have no mip chain; a large PNG shown in a much smaller

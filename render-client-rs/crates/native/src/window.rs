@@ -2197,6 +2197,53 @@ impl WindowApp {
                 self.ui_interaction.text_input_insert(&key, " ");
                 return true;
             }
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab) => {
+                let mut focusable: Vec<(String, String)> = Vec::new();
+                if let Some(overlay) = self.ui_overlay_mut() {
+                    for region in &overlay.frame().regions {
+                        if let OverlayAction::UiAction {
+                            id,
+                            payload: Some(payload),
+                        } = &region.action
+                        {
+                            if let Some(rest) = payload.strip_prefix("focus:") {
+                                if let Some(next_key) = rest.split('|').next() {
+                                    if !next_key.is_empty() {
+                                        focusable.push((next_key.to_owned(), id.clone()));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if focusable.is_empty() {
+                    return true;
+                }
+                let current_index = focusable.iter().position(|(candidate, _)| candidate == &key);
+                let target_index = match current_index {
+                    Some(index) if focusable.len() == 1 => index,
+                    Some(index) if self.shift => (index + focusable.len() - 1) % focusable.len(),
+                    Some(index) => (index + 1) % focusable.len(),
+                    None if self.shift => focusable.len() - 1,
+                    None => 0,
+                };
+                let (next_key, next_action_id) = &focusable[target_index];
+                if next_key != &key {
+                    let next_key = next_key.clone();
+                    let next_action_id = next_action_id.clone();
+                    self.commit_focused_text_input();
+                    let value = self
+                        .ui_interaction
+                        .text_input(&next_key)
+                        .unwrap_or("")
+                        .to_owned();
+                    self.ui_interaction.set_text_input(&next_key, value);
+                    self.ui_interaction
+                        .set_focused_input(Some(next_key.clone()), Some(next_action_id));
+                    self.ui_interaction.text_input_clear_preedit(&next_key);
+                }
+                return true;
+            }
             _ => {}
         }
         if self.ctrl {
