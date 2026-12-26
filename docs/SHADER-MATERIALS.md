@@ -21,9 +21,11 @@ file) и опционально `shaderParameters` (до 4 `vec4`, переоп�
 валидирует документ и применяет его ко всем материалам загруженной сцены/именованных
 моделей/attachments (static+dynamic model draw path).
 
-Shadow: static и dynamic custom draws отбрасывают тень через встроенный shadow
-pipeline + texture_bgl-compatible bind group (base color/alpha). Отдельный
-shadow-проход, сгенерированный из `vs_main` custom shader, пока не подключён.
+Shadow: для opaque custom shader без shadow-bindings (`uses_shadow == false`)
+создаётся depth-only pipeline из `vs_main` (frame_bgl b0-only + custom material
+bind group); в shadow pass выбирается этот pipeline и b0-only frame uniform.
+Иначе используется встроенный shadow pipeline + texture_bgl bind group
+(fallback).
 
 Ещё не подключено: per-material выбор через CLI (только через overrides),
 skinned custom path покрыт только main forward pass (opaque/blend) при

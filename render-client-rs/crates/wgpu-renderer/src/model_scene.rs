@@ -1151,12 +1151,14 @@ pub(crate) struct ModelSceneRenderer {
     shadow_cascade_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
     /// Full-frame-layout shadow uniforms for custom-shader depth pipelines.
     shadow_frame_uniforms: [wgpu::Buffer; CASCADE_COUNT],
+    shadow_cascade_frame_b0_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
     shadow_cascade_frame_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
     texture_bgl: wgpu::BindGroupLayout,
     custom_material_bgl: wgpu::BindGroupLayout,
     custom_pipeline_layout: wgpu::PipelineLayout,
     shadow_pipeline_layout: wgpu::PipelineLayout,
     custom_shadow_pipeline_layout: wgpu::PipelineLayout,
+    custom_shadow_frame_bgl: wgpu::BindGroupLayout,
     custom_pipelines: Vec<CustomPipelines>,
     fallback: FallbackTexture,
     meshes: Vec<GpuModelMesh>,
@@ -1292,10 +1294,20 @@ impl ModelSceneRenderer {
                 bind_group_layouts: &[Some(&frame_bgl), Some(&custom_material_bgl)],
                 immediate_size: 0,
             });
+        let custom_shadow_frame_bgl =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-model-custom-shadow-frame-bgl"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<ModelFrameUniform>() as u64) },
+                    count: None,
+                }],
+            });
         let custom_shadow_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("oncraft-model-custom-shadow-layout"),
-                bind_group_layouts: &[Some(&frame_bgl), Some(&custom_material_bgl)],
+                bind_group_layouts: &[Some(&custom_shadow_frame_bgl), Some(&custom_material_bgl)],
                 immediate_size: 0,
             });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1344,6 +1356,14 @@ impl ModelSceneRenderer {
                 mapped_at_creation: false,
             })
         });
+        let shadow_cascade_frame_b0_bind_groups: [wgpu::BindGroup; CASCADE_COUNT] =
+            std::array::from_fn(|cascade| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("oncraft-model-custom-shadow-b0-bg"),
+                    layout: &custom_shadow_frame_bgl,
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: shadow_frame_uniforms[cascade].as_entire_binding() }],
+                })
+            });
         let shadow_cascade_frame_bind_groups: [wgpu::BindGroup; CASCADE_COUNT] =
             std::array::from_fn(|cascade| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1423,12 +1443,14 @@ impl ModelSceneRenderer {
             shadow_uniforms,
             shadow_cascade_bind_groups,
             shadow_frame_uniforms,
+            shadow_cascade_frame_b0_bind_groups,
             shadow_cascade_frame_bind_groups,
             texture_bgl,
             custom_material_bgl,
             custom_pipeline_layout,
             shadow_pipeline_layout,
             custom_shadow_pipeline_layout,
+            custom_shadow_frame_bgl,
             custom_pipelines: Vec::new(),
             fallback,
             meshes: Vec::new(),
