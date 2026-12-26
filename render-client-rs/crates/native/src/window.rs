@@ -1746,10 +1746,25 @@ impl WindowApp {
         let width = 320u32;
         let height = 180u32;
         if self.preview_renderer.is_none() {
-            let renderer = match WgpuRenderer::new_headless(RendererOptions { requested_backend: self.options.renderer.requested_backend, force_fallback_adapter: self.options.renderer.force_fallback_adapter, model_dir: self.options.renderer.model_dir.clone(), sky_dir: self.options.renderer.sky_dir.clone(), ..RendererOptions::default() }, width, height) {
+            let mut renderer = match WgpuRenderer::new_headless(RendererOptions { requested_backend: self.options.renderer.requested_backend, force_fallback_adapter: self.options.renderer.force_fallback_adapter, model_dir: self.options.renderer.model_dir.clone(), sky_dir: self.options.renderer.sky_dir.clone(), ..RendererOptions::default() }, width, height) {
                 Ok(r) => r,
                 Err(_) => return,
             };
+            // Preview uses its own renderer, so imported assets must be uploaded
+            // there too; otherwise the offscreen frame has no model geometry.
+            if let Some(loaded) = &self.options.model_scene {
+                let scene = loaded.playback_scene();
+                let _ = renderer.set_model_scene(Some(&scene));
+            }
+            for named in &self.options.models {
+                let scene = named.loaded.playback_scene();
+                if !scene.draws.is_empty() {
+                    let _ = renderer.register_model_asset(&named.id, &scene);
+                }
+            }
+            for attachment in &self.options.attachments {
+                let _ = renderer.register_model_asset(&attachment.model.id, &attachment.model.loaded.scene);
+            }
             self.preview_renderer = Some(renderer);
         }
         let (frame, view) = if let Some(state) = self.demo.as_ref() {
