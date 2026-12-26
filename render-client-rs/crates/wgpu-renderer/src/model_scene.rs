@@ -125,7 +125,7 @@ impl ModelAlphaMode {
 }
 
 /// One CPU material. `base_color` is linear RGBA, as glTF stores it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModelMaterial {
     pub base_color: [f32; 4],
     pub metallic: f32,
@@ -152,9 +152,14 @@ pub struct ModelMaterial {
     /// Render back faces and flip their shading normal.
     pub double_sided: bool,
     /// Two-sided foliage shading: render both faces with the same geometric
-    /// normal (no back-face flip) and wrapped diffuse (`abs(N·L)`), so both
+    /// normal (no back-face flip) and wrapped diffuse (`abs(N*L)`), so both
     /// sides of a billboard respond identically to light.
     pub foliage: bool,
+    /// Optional validated custom WGSL shader. When set, the renderer uses a
+    /// dedicated pipeline (same vertex/instance ABI) instead of built-in PBR.
+    /// Runtime pipeline hookup is a follow-up; the field is carried through
+    /// scene loading/material overrides for deterministic selection.
+    pub custom_shader: Option<std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
 }
 
 impl Default for ModelMaterial {
@@ -175,6 +180,7 @@ impl Default for ModelMaterial {
             alpha_mode: ModelAlphaMode::Opaque,
             double_sided: false,
             foliage: false,
+            custom_shader: None,
         }
     }
 }
@@ -1598,7 +1604,7 @@ impl ModelSceneRenderer {
         }
         let mut draws = Vec::with_capacity(scene.draws.len());
         for draw in &scene.draws {
-            let material = scene.materials[draw.material];
+            let material = scene.materials[draw.material].clone();
             let (min, max) = scene.meshes[draw.mesh].bounds();
             draws.push(RegisteredModelDraw {
                 mesh: u32::try_from(draw.mesh)

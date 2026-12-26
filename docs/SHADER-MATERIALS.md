@@ -4,8 +4,10 @@
 `wgpu-renderer/src/shader_material.rs`). Native CLI принимает
 `--shader-material <FILE>`: документ загружается и валидируется на старте,
 в stdout печатается reflection (`usesFrame/usesShadow/materialBindings/...`).
-Привязка к GPU-пайплайну (`ModelSceneRenderer`/`SkinnedRenderer`) и выбор
-материала для draw — следующие срезы.
+`ModelMaterial` несёт опциональный `custom_shader: Arc<CustomShaderSpec>`
+(валидированный WGSL + параметры + blend/cull + reflection); поле проходит
+через загрузку/overrides, но GPU-пайплайн выбора кастомного шейдера ещё не
+подключён. Привязка к `ModelSceneRenderer`/`SkinnedRenderer` — следующий срез.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,

@@ -466,7 +466,7 @@ impl MaterialOverrides {
                 )));
             }
             for draw_index in draws {
-                let base = loaded.scene.materials[loaded.scene.draws[draw_index].material];
+                let base = loaded.scene.materials[loaded.scene.draws[draw_index].material].clone();
                 let mut material = base;
                 entry.patch.apply(&mut material);
                 let material_index = loaded.scene.materials.len();
@@ -700,7 +700,7 @@ mod tests {
             }"#,
         );
         overrides.apply(&mut loaded).expect("applies");
-        let material = loaded.scene.materials[0];
+        let material = loaded.scene.materials[0].clone();
         assert_eq!(0.25, material.normal_scale);
         assert_eq!(1.0, material.occlusion_strength);
         assert!(material.double_sided);
@@ -734,7 +734,7 @@ mod tests {
         assert_eq!(1, report.objects);
         assert_eq!(1, report.draw_materials);
         assert_eq!(3, loaded.scene.materials.len());
-        let material = loaded.scene.materials[loaded.scene.draws[1].material];
+        let material = loaded.scene.materials[loaded.scene.draws[1].material].clone();
         assert_eq!(ModelAlphaMode::Mask, material.alpha_mode);
         assert_eq!(0.3, material.alpha_cutoff);
         // The source material and the unrelated draw are untouched.

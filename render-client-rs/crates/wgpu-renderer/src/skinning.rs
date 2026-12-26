@@ -518,6 +518,7 @@ fn packed_draw_material(draw: &SkinnedDraw) -> (PackedModelMaterial, ModelAlphaM
         alpha_mode,
         double_sided: pbr.is_some_and(|pbr| pbr.double_sided),
         foliage: pbr.is_some_and(|pbr| pbr.foliage),
+        custom_shader: None,
     };
     (
         pack_model_material_lanes(&material, [1.0; 4], [0.0; 3]),

@@ -1545,6 +1545,7 @@ fn convert_material(
         alpha_mode,
         double_sided: material.double_sided,
         foliage: material.foliage,
+        custom_shader: None,
     })
 }
 

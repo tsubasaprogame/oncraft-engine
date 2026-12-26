@@ -92,6 +92,60 @@ pub struct ShaderMaterialReflection {
     pub material_bindings: Vec<u32>,
 }
 
+/// Face culling for a custom model shader pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CustomShaderCull {
+    #[default]
+    Back,
+    Front,
+    None,
+}
+
+/// Blend mode for a custom model shader pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CustomShaderBlend {
+    #[default]
+    Opaque,
+    Alpha,
+}
+
+/// Validated custom WGSL material ready to be compiled into a model pipeline.
+///
+/// Stored on [`crate::ModelMaterial`] behind an `Arc` so identical materials can
+/// share one spec without cloning source text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CustomShaderSpec {
+    pub name: String,
+    pub wgsl: String,
+    pub parameters: [[f32; 4]; MAX_PARAMETERS],
+    pub blend: CustomShaderBlend,
+    pub cull: CustomShaderCull,
+    pub reflection: ShaderMaterialReflection,
+}
+
+impl CustomShaderSpec {
+    /// Validate WGSL and build a runtime spec.
+    pub fn new(
+        name: impl Into<String>,
+        wgsl: impl Into<String>,
+        parameters: [[f32; 4]; MAX_PARAMETERS],
+        blend: CustomShaderBlend,
+        cull: CustomShaderCull,
+    ) -> Result<Self, ShaderMaterialValidationError> {
+        let name = name.into();
+        let wgsl = wgsl.into();
+        let reflection = validate_shader_source(&wgsl)?;
+        Ok(Self {
+            name,
+            wgsl,
+            parameters,
+            blend,
+            cull,
+            reflection,
+        })
+    }
+}
+
 /// Parse and validate one custom material WGSL module against the shared ABI.
 pub fn validate_shader_source(
     source: &str,
