@@ -1130,6 +1130,8 @@ struct CustomPipelines {
     hdr: wgpu::RenderPipeline,
     blend: wgpu::RenderPipeline,
     blend_hdr: wgpu::RenderPipeline,
+    /// Depth-only shadow pipeline generated from custom shader vs_main.
+    shadow: Option<wgpu::RenderPipeline>,
 }
 
 /// GPU state for one static imported scene plus a dynamic model registry.
@@ -1147,9 +1149,14 @@ pub(crate) struct ModelSceneRenderer {
     /// Per-cascade light matrix + scene translation for `shadow_pipeline`.
     shadow_uniforms: [wgpu::Buffer; CASCADE_COUNT],
     shadow_cascade_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
+    /// Full-frame-layout shadow uniforms for custom-shader depth pipelines.
+    shadow_frame_uniforms: [wgpu::Buffer; CASCADE_COUNT],
+    shadow_cascade_frame_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
     texture_bgl: wgpu::BindGroupLayout,
     custom_material_bgl: wgpu::BindGroupLayout,
     custom_pipeline_layout: wgpu::PipelineLayout,
+    shadow_pipeline_layout: wgpu::PipelineLayout,
+    custom_shadow_pipeline_layout: wgpu::PipelineLayout,
     custom_pipelines: Vec<CustomPipelines>,
     fallback: FallbackTexture,
     meshes: Vec<GpuModelMesh>,
@@ -1285,6 +1292,12 @@ impl ModelSceneRenderer {
                 bind_group_layouts: &[Some(&frame_bgl), Some(&custom_material_bgl)],
                 immediate_size: 0,
             });
+        let custom_shadow_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-model-custom-shadow-layout"),
+                bind_group_layouts: &[Some(&frame_bgl), Some(&custom_material_bgl)],
+                immediate_size: 0,
+            });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("oncraft-model-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/model_scene.wgsl").into()),
@@ -1323,15 +1336,45 @@ impl ModelSceneRenderer {
                     }],
                 })
             });
+        let shadow_frame_uniforms: [wgpu::Buffer; CASCADE_COUNT] = std::array::from_fn(|_| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("oncraft-model-custom-shadow-frame-uniform"),
+                size: std::mem::size_of::<ModelFrameUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let shadow_cascade_frame_bind_groups: [wgpu::BindGroup; CASCADE_COUNT] =
+            std::array::from_fn(|cascade| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("oncraft-model-custom-shadow-cascade-bg"),
+                    layout: &frame_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: shadow_frame_uniforms[cascade].as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(shadow.view()),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(shadow.sampler()),
+                        },
+                    ],
+                })
+            });
         // The caster reuses the full material bind group layout: it only reads
         // the base texture/sampler at bindings 0/1 and gets alpha cutoff,
         // sidedness and foliage from the instance lanes.
-        let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("oncraft-model-shadow-layout"),
-            bind_group_layouts: &[Some(&shadow_frame_bgl), Some(&texture_bgl)],
-            immediate_size: 0,
-        });
-        let shadow_pipeline = create_model_shadow_pipeline(device, &shadow_layout);
+        let shadow_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-model-shadow-layout"),
+                bind_group_layouts: &[Some(&shadow_frame_bgl), Some(&texture_bgl)],
+                immediate_size: 0,
+            });
+        let shadow_pipeline = create_model_shadow_pipeline(device, &shadow_pipeline_layout);
         let pipeline = create_model_pipeline(
             device,
             &shader,
@@ -1379,9 +1422,13 @@ impl ModelSceneRenderer {
             frame_bind_group,
             shadow_uniforms,
             shadow_cascade_bind_groups,
+            shadow_frame_uniforms,
+            shadow_cascade_frame_bind_groups,
             texture_bgl,
             custom_material_bgl,
             custom_pipeline_layout,
+            shadow_pipeline_layout,
+            custom_shadow_pipeline_layout,
             custom_pipelines: Vec::new(),
             fallback,
             meshes: Vec::new(),
@@ -1653,6 +1700,7 @@ impl ModelSceneRenderer {
                 self.custom_pipelines.push(create_custom_model_pipelines(
                     device,
                     &self.custom_pipeline_layout,
+                    &self.custom_shadow_pipeline_layout,
                     spec,
                     self.color_format,
                     self.hdr_color_format,
@@ -1948,6 +1996,7 @@ impl ModelSceneRenderer {
                 self.custom_pipelines.push(create_custom_model_pipelines(
                     device,
                     &self.custom_pipeline_layout,
+                    &self.custom_shadow_pipeline_layout,
                     spec,
                     self.color_format,
                     self.hdr_color_format,
@@ -2092,12 +2141,32 @@ impl ModelSceneRenderer {
                 scene_translation.z,
                 0.0,
             ];
-            for (buffer, matrix) in self.shadow_uniforms.iter().zip(csm.light_view_proj.iter()) {
+            for (index, matrix) in csm.light_view_proj.iter().enumerate() {
                 let shadow_uniform = ModelShadowUniform {
                     view_proj: matrix.to_cols_array_2d(),
                     scene_translation: translation,
                 };
-                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&shadow_uniform));
+                queue.write_buffer(
+                    &self.shadow_uniforms[index],
+                    0,
+                    bytemuck::bytes_of(&shadow_uniform),
+                );
+                let full = ModelFrameUniform {
+                    view_proj: matrix.to_cols_array_2d(),
+                    camera_position: [0.0; 4],
+                    light_direction: [0.0, 1.0, 0.0, 0.0],
+                    light_color: [0.0; 4],
+                    ambient: [0.0; 4],
+                    scene_translation: translation,
+                    light_view_proj: [Mat4::IDENTITY.to_cols_array_2d(); CASCADE_COUNT],
+                    cascade_splits: [0.0; 4],
+                    shadow_params: [0.0; 4],
+                };
+                queue.write_buffer(
+                    &self.shadow_frame_uniforms[index],
+                    0,
+                    bytemuck::bytes_of(&full),
+                );
             }
         }
         self.shadow_active = csm.is_some_and(|csm| csm.cascade_count > 0);
@@ -2147,7 +2216,9 @@ impl ModelSceneRenderer {
             let static_casters = self
                 .draws
                 .iter()
-                .filter(|draw| !draw.blend && bounds_visible(draw.world_bounds, scene_translation, frustum))
+                .filter(|draw| {
+                    !draw.blend && bounds_visible(draw.world_bounds, scene_translation, frustum)
+                })
                 .count();
             let dynamic_casters = self
                 .dynamic_draws
@@ -2171,23 +2242,47 @@ impl ModelSceneRenderer {
         if !self.shadow_active || !self.has_shadow_casters() {
             return;
         }
-        let Some(bind_group) = self.shadow_cascade_bind_groups.get(cascade) else {
+        let Some(default_shadow_g0) = self.shadow_cascade_bind_groups.get(cascade) else {
             return;
         };
-        pass.set_pipeline(&self.shadow_pipeline);
-        pass.set_bind_group(0, bind_group, &[]);
+        let custom_shadow_g0 = &self.shadow_cascade_frame_bind_groups[cascade];
+        let mut current_shadow: Option<*const wgpu::RenderPipeline> = None;
+        let mut current_shadow_group0: Option<*const wgpu::BindGroup> = None;
+        let mut set_shadow =
+            |pass: &mut wgpu::RenderPass<'_>, p: &wgpu::RenderPipeline, g0: &wgpu::BindGroup| {
+                let pptr = p as *const wgpu::RenderPipeline;
+                let gptr = g0 as *const wgpu::BindGroup;
+                if current_shadow != Some(pptr) {
+                    pass.set_pipeline(p);
+                    current_shadow = Some(pptr);
+                }
+                if current_shadow_group0 != Some(gptr) {
+                    pass.set_bind_group(0, g0, &[]);
+                    current_shadow_group0 = Some(gptr);
+                }
+            };
         if !self.draws.is_empty() {
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for draw in &self.draws {
                 if !draw.blend
                     && self.visible_in_cascade(draw.world_bounds, self.scene_translation, cascade)
                 {
+                    let custom_shadow = draw
+                        .custom_pipeline
+                        .and_then(|i| self.custom_pipelines.get(i as usize))
+                        .and_then(|p| p.shadow.as_ref());
+                    let (pipeline, g0) = custom_shadow
+                        .map(|sp| (sp, custom_shadow_g0))
+                        .unwrap_or((&self.shadow_pipeline, default_shadow_g0));
+                    set_shadow(pass, pipeline, g0);
                     let mesh = &self.meshes[draw.mesh as usize];
-                    let Some(bind_group) = self
-                        .material_shadow_bind_groups
-                        .get(draw.bind_group as usize)
-                        .or_else(|| self.material_bind_groups.get(draw.bind_group as usize))
-                    else {
+                    let Some(bind_group) = (if custom_shadow.is_some() {
+                        self.material_bind_groups.get(draw.bind_group as usize)
+                    } else {
+                        self.material_shadow_bind_groups
+                            .get(draw.bind_group as usize)
+                            .or_else(|| self.material_bind_groups.get(draw.bind_group as usize))
+                    }) else {
                         continue;
                     };
                     pass.set_bind_group(1, bind_group, &[]);
@@ -2206,15 +2301,41 @@ impl ModelSceneRenderer {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for draw in &self.dynamic_draws {
                 if !draw.blend && self.visible_in_cascade(draw.bounds, Vec3::ZERO, cascade) {
-                    let Some(asset) = self.registered.get(&draw.model_id) else { continue; };
-                    let Some(mesh) = asset.meshes.get(draw.mesh as usize) else { continue; };
-                    let Some(bind_group) = asset.material_shadow_bind_groups.get(draw.bind_group as usize)
-                        .or_else(|| asset.material_bind_groups.get(draw.bind_group as usize)) else { continue; };
-                    if draw.instance_end > self.dynamic_instance_count { continue; }
+                    let custom_shadow = draw
+                        .custom_pipeline
+                        .and_then(|i| self.custom_pipelines.get(i as usize))
+                        .and_then(|p| p.shadow.as_ref());
+                    let (pipeline, g0) = custom_shadow
+                        .map(|sp| (sp, custom_shadow_g0))
+                        .unwrap_or((&self.shadow_pipeline, default_shadow_g0));
+                    set_shadow(pass, pipeline, g0);
+                    let Some(asset) = self.registered.get(&draw.model_id) else {
+                        continue;
+                    };
+                    let Some(mesh) = asset.meshes.get(draw.mesh as usize) else {
+                        continue;
+                    };
+                    let Some(bind_group) = (if custom_shadow.is_some() {
+                        asset.material_bind_groups.get(draw.bind_group as usize)
+                    } else {
+                        asset
+                            .material_shadow_bind_groups
+                            .get(draw.bind_group as usize)
+                            .or_else(|| asset.material_bind_groups.get(draw.bind_group as usize))
+                    }) else {
+                        continue;
+                    };
+                    if draw.instance_end > self.dynamic_instance_count {
+                        continue;
+                    }
                     pass.set_bind_group(1, bind_group, &[]);
                     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                     pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, draw.instance_start..draw.instance_end);
+                    pass.draw_indexed(
+                        0..mesh.index_count,
+                        0,
+                        draw.instance_start..draw.instance_end,
+                    );
                 }
             }
         }
@@ -2836,6 +2957,7 @@ pub(crate) fn create_solid_texture(
 fn create_custom_model_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
+    shadow_layout: &wgpu::PipelineLayout,
     spec: &crate::shader_material::CustomShaderSpec,
     color_format: wgpu::TextureFormat,
     hdr_color_format: wgpu::TextureFormat,
@@ -2889,6 +3011,9 @@ fn create_custom_model_pipelines(
             cache: None,
         })
     };
+    // Host-generated vs_main shadow pipeline is deferred: the custom shader's
+    // group0 may declare shadow-map bindings that conflict with depth-write pass.
+    let shadow = None;
     CustomPipelines {
         opaque: mk(color_format, "oncraft-model-custom-pipeline", false),
         hdr: mk(hdr_color_format, "oncraft-model-custom-hdr-pipeline", false),
@@ -2902,6 +3027,7 @@ fn create_custom_model_pipelines(
             "oncraft-model-custom-hdr-blend-pipeline",
             alpha_blend,
         ),
+        shadow,
     }
 }
 
