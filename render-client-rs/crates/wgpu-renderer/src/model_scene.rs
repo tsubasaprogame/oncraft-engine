@@ -2356,6 +2356,125 @@ pub(crate) fn model_texture_bgl_entries() -> [wgpu::BindGroupLayoutEntry; 10] {
     ]
 }
 
+fn model_texture_bgl_entries_with_params() -> [wgpu::BindGroupLayoutEntry; 11] {
+    let texture = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let sampler = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
+    [
+        texture(0),
+        sampler(1),
+        texture(2),
+        sampler(3),
+        texture(4),
+        sampler(5),
+        texture(6),
+        sampler(7),
+        texture(8),
+        sampler(9),
+        wgpu::BindGroupLayoutEntry {
+            binding: 10,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(
+                    (std::mem::size_of::<[f32; 4]>() * crate::shader_material::MAX_PARAMETERS)
+                        as u64,
+                ),
+            },
+            count: None,
+        },
+    ]
+}
+
+fn material_texture_entries<'a>(
+    material: &ModelMaterial,
+    textures: &'a [GpuModelTexture],
+    fallback: &'a FallbackTexture,
+) -> [wgpu::BindGroupEntry<'a>; 10] {
+    let slot = |index: Option<usize>| index.and_then(|index| textures.get(index));
+    let base = slot(material.base_color_texture);
+    let normal = slot(material.normal_texture);
+    let metallic_roughness = slot(material.metallic_roughness_texture);
+    let occlusion = slot(material.occlusion_texture);
+    let emissive = slot(material.emissive_texture);
+    [
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(
+                base.map_or(&fallback.white_srgb_view, |t| &t.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::Sampler(
+                base.map_or(&fallback.sampler, |t| &t.sampler),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::TextureView(
+                normal.map_or(&fallback.normal_view, |t| &t.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::Sampler(
+                normal.map_or(&fallback.sampler, |t| &t.sampler),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 4,
+            resource: wgpu::BindingResource::TextureView(
+                metallic_roughness.map_or(&fallback.white_linear_view, |t| &t.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 5,
+            resource: wgpu::BindingResource::Sampler(
+                metallic_roughness.map_or(&fallback.sampler, |t| &t.sampler),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 6,
+            resource: wgpu::BindingResource::TextureView(
+                occlusion.map_or(&fallback.white_linear_view, |t| &t.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 7,
+            resource: wgpu::BindingResource::Sampler(
+                occlusion.map_or(&fallback.sampler, |t| &t.sampler),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 8,
+            resource: wgpu::BindingResource::TextureView(
+                emissive.map_or(&fallback.white_srgb_view, |t| &t.view),
+            ),
+        },
+        wgpu::BindGroupEntry {
+            binding: 9,
+            resource: wgpu::BindingResource::Sampler(
+                emissive.map_or(&fallback.sampler, |t| &t.sampler),
+            ),
+        },
+    ]
+}
+
 pub(crate) fn create_material_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -2363,76 +2482,38 @@ pub(crate) fn create_material_bind_group(
     textures: &[GpuModelTexture],
     fallback: &FallbackTexture,
 ) -> wgpu::BindGroup {
-    let slot = |index: Option<usize>| index.and_then(|index| textures.get(index));
-    let base = slot(material.base_color_texture);
-    let normal = slot(material.normal_texture);
-    let metallic_roughness = slot(material.metallic_roughness_texture);
-    let occlusion = slot(material.occlusion_texture);
-    let emissive = slot(material.emissive_texture);
-    let entries = [
-        wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(
-                base.map_or(&fallback.white_srgb_view, |texture| &texture.view),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 1,
-            resource: wgpu::BindingResource::Sampler(
-                base.map_or(&fallback.sampler, |texture| &texture.sampler),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 2,
-            resource: wgpu::BindingResource::TextureView(
-                normal.map_or(&fallback.normal_view, |texture| &texture.view),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 3,
-            resource: wgpu::BindingResource::Sampler(
-                normal.map_or(&fallback.sampler, |texture| &texture.sampler),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 4,
-            resource: wgpu::BindingResource::TextureView(
-                metallic_roughness.map_or(&fallback.white_linear_view, |texture| &texture.view),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 5,
-            resource: wgpu::BindingResource::Sampler(
-                metallic_roughness.map_or(&fallback.sampler, |texture| &texture.sampler),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 6,
-            resource: wgpu::BindingResource::TextureView(
-                occlusion.map_or(&fallback.white_linear_view, |texture| &texture.view),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 7,
-            resource: wgpu::BindingResource::Sampler(
-                occlusion.map_or(&fallback.sampler, |texture| &texture.sampler),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 8,
-            resource: wgpu::BindingResource::TextureView(
-                emissive.map_or(&fallback.white_srgb_view, |texture| &texture.view),
-            ),
-        },
-        wgpu::BindGroupEntry {
-            binding: 9,
-            resource: wgpu::BindingResource::Sampler(
-                emissive.map_or(&fallback.sampler, |texture| &texture.sampler),
-            ),
-        },
-    ];
+    let entries = material_texture_entries(material, textures, fallback);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("oncraft-model-material-bg"),
+        layout,
+        entries: &entries,
+    })
+}
+
+pub(crate) fn create_custom_material_bind_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    material: &ModelMaterial,
+    textures: &[GpuModelTexture],
+    fallback: &FallbackTexture,
+    params: &[[f32; 4]; crate::shader_material::MAX_PARAMETERS],
+) -> wgpu::BindGroup {
+    let params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-model-custom-params"),
+        size: (std::mem::size_of::<[f32; 4]>() * crate::shader_material::MAX_PARAMETERS) as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&params_buffer, 0, bytemuck::cast_slice(params));
+    let texture_entries = material_texture_entries(material, textures, fallback);
+    let mut entries: Vec<wgpu::BindGroupEntry<'_>> = texture_entries.to_vec();
+    entries.push(wgpu::BindGroupEntry {
+        binding: 10,
+        resource: params_buffer.as_entire_binding(),
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-model-custom-material-bg"),
         layout,
         entries: &entries,
     })
