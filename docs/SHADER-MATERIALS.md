@@ -18,8 +18,8 @@ file) и опционально `shaderParameters` (до 4 `vec4`, переоп�
 сохраняется в `ModelMaterial.custom_shader`.
 
 Ещё не подключено: назначение через CLI-флаг напрямую, skinned path,
-shadow-вариант для custom shader (такие draw пока пропускаются в shadow pass),
-больше NOOP/golden кейсов (blend/cull/params на dynamic draws).
+shadow-вариант для custom shader (такие draw пока пропускаются в shadow pass,
+и не считаются shadow casters), больше NOOP/golden кейсов (blend/cull/params).
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,

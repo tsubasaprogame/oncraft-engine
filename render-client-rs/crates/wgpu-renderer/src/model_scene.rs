@@ -1521,10 +1521,15 @@ impl ModelSceneRenderer {
     }
 
     /// `true` when at least one opaque or masked static/dynamic draw can cast
-    /// into the shared CSM. Blend draws stay out of the depth pass.
+    /// into the shared CSM. Blend draws and custom-shader draws stay out.
     pub(crate) fn has_shadow_casters(&self) -> bool {
-        self.draws.iter().any(|draw| !draw.blend)
-            || self.dynamic_draws.iter().any(|draw| !draw.blend)
+        self.draws
+            .iter()
+            .any(|draw| !draw.blend && draw.custom_pipeline.is_none())
+            || self
+                .dynamic_draws
+                .iter()
+                .any(|draw| !draw.blend && draw.custom_pipeline.is_none())
     }
 
     /// Drop every registered model and all dynamic instance state, leaving the
@@ -2105,13 +2110,19 @@ impl ModelSceneRenderer {
                 .draws
                 .iter()
                 .filter(|draw| {
-                    !draw.blend && bounds_visible(draw.world_bounds, scene_translation, frustum)
+                    !draw.blend
+                        && draw.custom_pipeline.is_none()
+                        && bounds_visible(draw.world_bounds, scene_translation, frustum)
                 })
                 .count();
             let dynamic_casters = self
                 .dynamic_draws
                 .iter()
-                .filter(|draw| !draw.blend && bounds_visible(draw.bounds, Vec3::ZERO, frustum))
+                .filter(|draw| {
+                    !draw.blend
+                        && draw.custom_pipeline.is_none()
+                        && bounds_visible(draw.bounds, Vec3::ZERO, frustum)
+                })
                 .count();
             (static_casters + dynamic_casters) as u32
         });
@@ -2249,15 +2260,21 @@ impl ModelSceneRenderer {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for (index, draw) in self.dynamic_draws.iter().enumerate() {
                 if !draw.blend && self.dynamic_visible.get(index).copied().unwrap_or(true) {
-                    // Dynamic draws currently use built-in materials only.
-                    set_pipeline(
-                        &mut pass,
+                    let pipeline = if let Some(i) = draw
+                        .custom_pipeline
+                        .and_then(|i| self.custom_pipelines.get(i as usize))
+                    {
                         if hdr {
-                            &self.hdr_pipeline
+                            &i.hdr
                         } else {
-                            &self.pipeline
-                        },
-                    );
+                            &i.opaque
+                        }
+                    } else if hdr {
+                        &self.hdr_pipeline
+                    } else {
+                        &self.pipeline
+                    };
+                    set_pipeline(&mut pass, pipeline);
                     self.encode_dynamic_draw(&mut pass, draw);
                 }
             }
@@ -2275,14 +2292,21 @@ impl ModelSceneRenderer {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for index in &self.dynamic_blend_order {
                 if let Some(draw) = self.dynamic_draws.get(*index as usize) {
-                    set_pipeline(
-                        &mut pass,
+                    let pipeline = if let Some(i) = draw
+                        .custom_pipeline
+                        .and_then(|i| self.custom_pipelines.get(i as usize))
+                    {
                         if hdr {
-                            &self.hdr_blend_pipeline
+                            &i.blend_hdr
                         } else {
-                            &self.blend_pipeline
-                        },
-                    );
+                            &i.blend
+                        }
+                    } else if hdr {
+                        &self.hdr_blend_pipeline
+                    } else {
+                        &self.blend_pipeline
+                    };
+                    set_pipeline(&mut pass, pipeline);
                     self.encode_dynamic_draw(&mut pass, draw);
                 }
             }

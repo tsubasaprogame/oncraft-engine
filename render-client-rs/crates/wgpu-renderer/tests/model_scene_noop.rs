@@ -652,3 +652,91 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>
         .set_model_scene(None)
         .expect("scene clear after custom shader still works");
 }
+
+#[test]
+fn noop_dynamic_model_custom_shader_renders_and_skips_shadow_casters() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
+        .expect("noop renderer");
+    let wgsl = r#"
+struct Frame {
+    view_proj: mat4x4<f32>,
+    camera_position: vec4<f32>,
+    light_direction: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient: vec4<f32>,
+    scene_translation: vec4<f32>,
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    shadow_params: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(4) model_0: vec4<f32>,
+    @location(5) model_1: vec4<f32>,
+    @location(6) model_2: vec4<f32>,
+    @location(7) model_3: vec4<f32>,
+    @location(8) normal_0: vec4<f32>,
+    @location(9) normal_1: vec4<f32>,
+    @location(10) normal_2: vec4<f32>,
+    @location(11) base_color: vec4<f32>,
+    @location(12) emissive_flags: vec4<f32>,
+    @location(13) params: vec4<f32>,
+    @location(14) texture_flags: vec4<f32>,
+    @location(15) material_params_in: vec4<f32>,
+};
+struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32> };
+@vertex fn vs_main(input: VsIn) -> VsOut {
+    let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3);
+    let world = model * vec4<f32>(input.position, 1.0);
+    var out: VsOut;
+    out.clip = frame.view_proj * world;
+    out.color = input.base_color * material_params[0];
+    return out;
+}
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
+"#;
+    let spec = CustomShaderSpec::new(
+        "tint-dyn",
+        wgsl,
+        [[0.2, 0.8, 1.0, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Opaque,
+        CustomShaderCull::Back,
+    )
+    .expect("valid custom shader spec");
+    let scene = ModelScene {
+        meshes: vec![triangle_mesh()],
+        materials: vec![ModelMaterial {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            custom_shader: Some(std::sync::Arc::new(spec)),
+            ..ModelMaterial::default()
+        }],
+        textures: Vec::new(),
+        draws: vec![ModelDraw {
+            mesh: 0,
+            material: 0,
+            model: Mat4::IDENTITY,
+        }],
+    };
+    renderer
+        .register_model_asset("custom-world", &scene)
+        .expect("custom model uploads on NOOP");
+
+    let near = ModelInstanceFrame::with_instances(vec![ModelInstanceDraw::new(
+        "custom-world",
+        "custom-world",
+        Mat4::from_translation(Vec3::new(-2.0, -2.5, -5.0)),
+    )]);
+    renderer.set_model_instances(Some(&near));
+    renderer
+        .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
+        .expect("custom dynamic model renders on NOOP");
+    assert_eq!(1, renderer.model_scene_visible_draw_count());
+    // Custom-shader draws are skipped in the shadow pass for now.
+    for cascade in 0..4 {
+        assert_eq!(0, renderer.model_scene_shadow_caster_count(cascade));
+    }
+}
