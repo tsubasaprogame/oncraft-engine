@@ -39,6 +39,32 @@ fn run() -> i32 {
 }
 
 fn run_with(args: Args) -> i32 {
+    if let Some(path) = &args.shader_material {
+        match oncraft_native::load_shader_material(path) {
+            Ok(doc) => match doc.validate() {
+                Ok(reflection) => println!(
+                    "shader-material: name={} blend={} cull={} params={} usesFrame={} usesShadow={} usesMaterialParams={} materialBindings={:?} path={}",
+                    doc.name,
+                    doc.blend.as_str(),
+                    doc.cull.as_str(),
+                    doc.parameters.len(),
+                    reflection.uses_frame,
+                    reflection.uses_shadow,
+                    reflection.uses_material_params,
+                    reflection.material_bindings,
+                    path.display()
+                ),
+                Err(error) => {
+                    eprintln!("{error}");
+                    return 2;
+                }
+            },
+            Err(error) => {
+                eprintln!("{error}");
+                return 2;
+            }
+        }
+    }
     if let Some(path) = &args.screenshot {
         return match oncraft_native::screenshot::render(&args, path) {
             Ok(()) => 0,

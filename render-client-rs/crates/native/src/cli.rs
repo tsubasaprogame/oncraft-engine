@@ -283,6 +283,10 @@ pub struct Args {
     pub model_scene: Option<PathBuf>,
     /// Optional v1 material override JSON applied to `model_scene`.
     pub material_overrides: Option<PathBuf>,
+    /// Optional `oncraft.shader-material` v1 document; loaded and validated at
+    /// startup (CPU WGSL parse + ABI checks) and reported. Rendering hookup is
+    /// a follow-up slice.
+    pub shader_material: Option<PathBuf>,
     /// Where the play-in-editor saves its scene-edit document. Defaults to
     /// `<base>.scene-edit.json` next to the scene.
     pub export_scene: Option<PathBuf>,
@@ -398,6 +402,7 @@ impl Default for Args {
             screenshot: None,
             model_scene: None,
             material_overrides: None,
+            shader_material: None,
             export_scene: None,
             bake_scene: None,
             ignore_scene_hash: false,
@@ -482,6 +487,7 @@ Window (winit + wgpu):
                            --model-scene; repeatable
   --material-overrides <FILE>  v1 JSON material/alpha overrides for --model-scene
                            and named --model assets (entries may set modelId)
+  --shader-material <FILE> v1 custom WGSL material document; validated at startup
   --export-scene <FILE>    save target for the play-in-editor (window + model-scene)
   --bake-scene <FILE>      write a standalone baked scene (.json or .ocpk) and exit
   --ignore-scene-hash      load an edit even when its base asset hash changed
@@ -622,6 +628,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--material-overrides" => {
                 parsed.material_overrides = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--shader-material" => {
+                parsed.shader_material = Some(PathBuf::from(take_value(&mut iter, &flag)?));
             }
             "--export-scene" => {
                 parsed.export_scene = Some(PathBuf::from(take_value(&mut iter, &flag)?));
@@ -2372,6 +2381,16 @@ mod tests {
             Err(CliError::Conflict(_))
         ));
         assert!(USAGE.contains("--model <ID>=<FILE>"));
+    }
+
+    #[test]
+    fn shader_material_flag_parses_and_usage_mentions_it() {
+        assert!(USAGE.contains("--shader-material"));
+        let args = run_args(&["--shader-material", "materials/glow.shader.json"]);
+        assert_eq!(
+            Some(PathBuf::from("materials/glow.shader.json")),
+            args.shader_material
+        );
     }
 
     #[test]

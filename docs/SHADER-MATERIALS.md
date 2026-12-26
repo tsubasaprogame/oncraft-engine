@@ -1,9 +1,11 @@
 # Кастомные шейдер-материалы (`oncraft.shader-material` v1)
 
 Статус: **формат и CPU-валидация реализованы** (`native/src/shader_materials.rs`,
-`wgpu-renderer/src/shader_material.rs`). Привязка к GPU-пайплайну
-(`ModelSceneRenderer`/`SkinnedRenderer`) и CLI-флаг `--shader-material` —
-следующие срезы.
+`wgpu-renderer/src/shader_material.rs`). Native CLI принимает
+`--shader-material <FILE>`: документ загружается и валидируется на старте,
+в stdout печатается reflection (`usesFrame/usesShadow/materialBindings/...`).
+Привязка к GPU-пайплайну (`ModelSceneRenderer`/`SkinnedRenderer`) и выбор
+материала для draw — следующие срезы.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,
@@ -87,10 +89,20 @@ storage-буферы, workgroup-память и дополнительные г�
 Валидация детерминирована, не требует времени/случайности/GPU и подходит для
 CI и headless-экспорта.
 
+## CLI
+
+```bash
+oncraft-native --shader-material path/to/material.shader.json
+```
+
+Печатает одну строку `shader-material: ...` с reflection и путём. Ошибка
+валидации/IO завершает запуск с кодом 2.
+
 ## Ограничения
 
-- Пока нет GPU-пути: формат проверяется и парсится, но рендер-пайплайн для
-  кастомного материала и CLI-флаг ещё не подключены.
+- Пока нет GPU-пути: формат проверяется и парсится, CLI только валидирует
+  документ; рендер-пайплайн для кастомного материала и выбор материала для
+  draw ещё не подключены.
 - Нет `#include`, импорта других модулей и `naga_oil`; модуль один и
   самодостаточный.
 - Нет собственного vertex/instance layout и собственных uniform-блоков: только
