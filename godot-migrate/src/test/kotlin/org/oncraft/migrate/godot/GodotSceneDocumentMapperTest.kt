@@ -148,4 +148,179 @@ class GodotSceneDocumentMapperTest {
         assertEquals("Node3D:2,CustomNode:1", doc.metadata.custom["godot.nodeTypes"])
         assertEquals("godot exited with code 1", doc.metadata.custom["godot.error"])
     }
+
+    @Test
+    fun `maps gltf material and image details into root entity metadata`() {
+        val gltf = SceneExportGltfSummary(
+            assetVersion = "2.0",
+            nodeCount = 1,
+            meshCount = 1,
+            materialCount = 2,
+            imageCount = 2,
+            materials = listOf(
+                SceneExportGltfMaterial(
+                    name = "Glass",
+                    alphaMode = "BLEND",
+                    doubleSided = true,
+                    hasBaseColorFactor = true,
+                    hasBaseColorTexture = true,
+                    hasMetallicRoughnessTexture = true,
+                    hasNormalTexture = true,
+                    hasEmissiveTexture = true,
+                    extensions = listOf("KHR_materials_unlit", "KHR_materials_ior"),
+                ),
+                SceneExportGltfMaterial(),
+            ),
+            images = listOf(
+                SceneExportGltfImage(
+                    name = "albedo",
+                    mimeType = "image/png",
+                    embedded = true,
+                    bytes = 1024,
+                ),
+                SceneExportGltfImage(
+                    name = "normal",
+                    embedded = false,
+                    uri = "textures/normal.png",
+                ),
+            ),
+        )
+        val scene = SceneExportScene(
+            path = "scenes/Mats.tscn",
+            status = SceneExportStatus.SUCCEEDED,
+            nodes = listOf(SceneExportNode(path = "/Root", name = "Root", type = "Node3D")),
+            gltf = gltf,
+        )
+
+        val doc = GodotSceneDocumentMapper.map(scene, "demo")
+        val root = doc.entities.first { it.name == "Root" }
+        val meta = root.metadata
+
+        // existing aggregate keys preserved
+        assertEquals("2", meta["godot.gltf.materialCount"])
+        assertEquals("2", meta["godot.gltf.imageCount"])
+        assertEquals("Glass", meta["godot.gltf.materials"])
+        assertEquals("albedo,normal", meta["godot.gltf.images"])
+
+        // material 0: full
+        assertEquals("Glass", meta["godot.gltf.material.0.name"])
+        assertEquals("BLEND", meta["godot.gltf.material.0.alphaMode"])
+        assertEquals("true", meta["godot.gltf.material.0.doubleSided"])
+        assertEquals("true", meta["godot.gltf.material.0.baseColorFactor"])
+        assertEquals("true", meta["godot.gltf.material.0.baseColorTexture"])
+        assertEquals("true", meta["godot.gltf.material.0.metallicRoughnessTexture"])
+        assertEquals("true", meta["godot.gltf.material.0.normalTexture"])
+        assertEquals("true", meta["godot.gltf.material.0.emissiveTexture"])
+        assertEquals("KHR_materials_unlit,KHR_materials_ior", meta["godot.gltf.material.0.extensions"])
+
+        // material 1: defaults omit optional keys
+        assertTrue("godot.gltf.material.1.name" !in meta)
+        assertTrue("godot.gltf.material.1.alphaMode" !in meta)
+        assertEquals("false", meta["godot.gltf.material.1.doubleSided"])
+        assertTrue("godot.gltf.material.1.baseColorFactor" !in meta)
+        assertTrue("godot.gltf.material.1.baseColorTexture" !in meta)
+        assertTrue("godot.gltf.material.1.metallicRoughnessTexture" !in meta)
+        assertTrue("godot.gltf.material.1.normalTexture" !in meta)
+        assertTrue("godot.gltf.material.1.emissiveTexture" !in meta)
+        assertTrue("godot.gltf.material.1.extensions" !in meta)
+
+        // image 0: embedded with mimeType+bytes
+        assertEquals("albedo", meta["godot.gltf.image.0.name"])
+        assertEquals("image/png", meta["godot.gltf.image.0.mimeType"])
+        assertEquals("true", meta["godot.gltf.image.0.embedded"])
+        assertTrue("godot.gltf.image.0.uri" !in meta)
+        assertEquals("1024", meta["godot.gltf.image.0.bytes"])
+
+        // image 1: uri reference
+        assertEquals("normal", meta["godot.gltf.image.1.name"])
+        assertTrue("godot.gltf.image.1.mimeType" !in meta)
+        assertEquals("false", meta["godot.gltf.image.1.embedded"])
+        assertEquals("textures/normal.png", meta["godot.gltf.image.1.uri"])
+        assertTrue("godot.gltf.image.1.bytes" !in meta)
+    }
+
+    @Test
+    fun `maps gltf material and image details into empty manifest root entity metadata`() {
+        val gltf = SceneExportGltfSummary(
+            assetVersion = "2.0",
+            nodeCount = 1,
+            meshCount = 1,
+            materialCount = 2,
+            imageCount = 2,
+            materials = listOf(
+                SceneExportGltfMaterial(
+                    name = "Glass",
+                    alphaMode = "BLEND",
+                    doubleSided = true,
+                    hasBaseColorFactor = true,
+                    hasBaseColorTexture = true,
+                    hasMetallicRoughnessTexture = true,
+                    hasNormalTexture = true,
+                    hasEmissiveTexture = true,
+                    extensions = listOf("KHR_materials_unlit", "KHR_materials_ior"),
+                ),
+                SceneExportGltfMaterial(),
+            ),
+            images = listOf(
+                SceneExportGltfImage(
+                    name = "albedo",
+                    mimeType = "image/png",
+                    embedded = true,
+                    bytes = 1024,
+                ),
+                SceneExportGltfImage(
+                    name = "normal",
+                    embedded = false,
+                    uri = "textures/normal.png",
+                ),
+            ),
+        )
+        val scene = SceneExportScene(
+            path = "scenes/EmptyMats.tscn",
+            status = SceneExportStatus.SUCCEEDED,
+            nodes = emptyList(),
+            gltf = gltf,
+        )
+
+        val doc = GodotSceneDocumentMapper.map(scene, "demo")
+        val root = doc.entities.single()
+        val meta = root.metadata
+
+        assertEquals("2", meta["godot.gltf.materialCount"])
+        assertEquals("2", meta["godot.gltf.imageCount"])
+        assertEquals("Glass", meta["godot.gltf.materials"])
+        assertEquals("albedo,normal", meta["godot.gltf.images"])
+
+        assertEquals("Glass", meta["godot.gltf.material.0.name"])
+        assertEquals("BLEND", meta["godot.gltf.material.0.alphaMode"])
+        assertEquals("true", meta["godot.gltf.material.0.doubleSided"])
+        assertEquals("true", meta["godot.gltf.material.0.baseColorFactor"])
+        assertEquals("true", meta["godot.gltf.material.0.baseColorTexture"])
+        assertEquals("true", meta["godot.gltf.material.0.metallicRoughnessTexture"])
+        assertEquals("true", meta["godot.gltf.material.0.normalTexture"])
+        assertEquals("true", meta["godot.gltf.material.0.emissiveTexture"])
+        assertEquals("KHR_materials_unlit,KHR_materials_ior", meta["godot.gltf.material.0.extensions"])
+
+        assertTrue("godot.gltf.material.1.name" !in meta)
+        assertTrue("godot.gltf.material.1.alphaMode" !in meta)
+        assertEquals("false", meta["godot.gltf.material.1.doubleSided"])
+        assertTrue("godot.gltf.material.1.baseColorFactor" !in meta)
+        assertTrue("godot.gltf.material.1.baseColorTexture" !in meta)
+        assertTrue("godot.gltf.material.1.metallicRoughnessTexture" !in meta)
+        assertTrue("godot.gltf.material.1.normalTexture" !in meta)
+        assertTrue("godot.gltf.material.1.emissiveTexture" !in meta)
+        assertTrue("godot.gltf.material.1.extensions" !in meta)
+
+        assertEquals("albedo", meta["godot.gltf.image.0.name"])
+        assertEquals("image/png", meta["godot.gltf.image.0.mimeType"])
+        assertEquals("true", meta["godot.gltf.image.0.embedded"])
+        assertTrue("godot.gltf.image.0.uri" !in meta)
+        assertEquals("1024", meta["godot.gltf.image.0.bytes"])
+
+        assertEquals("normal", meta["godot.gltf.image.1.name"])
+        assertTrue("godot.gltf.image.1.mimeType" !in meta)
+        assertEquals("false", meta["godot.gltf.image.1.embedded"])
+        assertEquals("textures/normal.png", meta["godot.gltf.image.1.uri"])
+        assertTrue("godot.gltf.image.1.bytes" !in meta)
+    }
 }

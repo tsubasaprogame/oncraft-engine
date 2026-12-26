@@ -263,6 +263,12 @@ without a transform (or non-Node3D nodes) omit the field (`transform` is absent,
   keeps a root entity carrying the model asset and glTF metadata. This is not a lossless
   gameplay import and does not produce `ScenePrefab`, ECS prefabs, OCPK or render entities.
 
+  For each glTF material/image the mapper also emits per-index detail keys in deterministic order:
+  `godot.gltf.material.<i>.name/alphaMode/doubleSided/baseColorFactor/baseColorTexture/metallicRoughnessTexture/normalTexture/emissiveTexture/extensions`
+  and `godot.gltf.image.<i>.name/mimeType/embedded/uri/bytes`. Name, alpha mode, URI, MIME type, byte
+  size and extensions are omitted when absent; texture/factor boolean flags are omitted when false;
+  `doubleSided` and `embedded` are always written as `true`/`false`.
+
 ### `godotExport` report block
 
 The report adds `godotExport` (additive to `oncraft.godot-migration-report` v1, always present):

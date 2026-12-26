@@ -49,8 +49,26 @@ object GodotSceneDocumentMapper {
         meta["godot.gltf.lightCount"] = summary.lightCount.toString()
         val materials = summary.materials.mapNotNull { it.name?.takeIf(String::isNotBlank) }
         if (materials.isNotEmpty()) meta["godot.gltf.materials"] = materials.joinToString(",")
+        summary.materials.forEachIndexed { i, material ->
+            material.name?.takeIf { it.isNotBlank() }?.let { meta["godot.gltf.material.$i.name"] = it }
+            material.alphaMode?.takeIf { it.isNotBlank() }?.let { meta["godot.gltf.material.$i.alphaMode"] = it }
+            meta["godot.gltf.material.$i.doubleSided"] = material.doubleSided.toString()
+            if (material.hasBaseColorFactor) meta["godot.gltf.material.$i.baseColorFactor"] = "true"
+            if (material.hasBaseColorTexture) meta["godot.gltf.material.$i.baseColorTexture"] = "true"
+            if (material.hasMetallicRoughnessTexture) meta["godot.gltf.material.$i.metallicRoughnessTexture"] = "true"
+            if (material.hasNormalTexture) meta["godot.gltf.material.$i.normalTexture"] = "true"
+            if (material.hasEmissiveTexture) meta["godot.gltf.material.$i.emissiveTexture"] = "true"
+            if (material.extensions.isNotEmpty()) meta["godot.gltf.material.$i.extensions"] = material.extensions.joinToString(",")
+        }
         val images = summary.images.mapNotNull { it.name?.takeIf(String::isNotBlank) }
         if (images.isNotEmpty()) meta["godot.gltf.images"] = images.joinToString(",")
+        summary.images.forEachIndexed { i, image ->
+            image.name?.takeIf { it.isNotBlank() }?.let { meta["godot.gltf.image.$i.name"] = it }
+            image.mimeType?.takeIf { it.isNotBlank() }?.let { meta["godot.gltf.image.$i.mimeType"] = it }
+            meta["godot.gltf.image.$i.embedded"] = image.embedded.toString()
+            image.uri?.takeIf { it.isNotBlank() }?.let { meta["godot.gltf.image.$i.uri"] = it }
+            image.bytes?.let { meta["godot.gltf.image.$i.bytes"] = it.toString() }
+        }
         val lights = summary.lights.mapNotNull { it.name?.takeIf(String::isNotBlank) }
         if (lights.isNotEmpty()) meta["godot.gltf.lights"] = lights.joinToString(",")
         if (summary.extensionsUsed.isNotEmpty()) {
