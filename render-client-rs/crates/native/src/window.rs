@@ -432,6 +432,64 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             report.draw_materials
         );
     }
+    if let Some(path) = args.shader_material.as_ref() {
+        let doc = crate::shader_materials::load_shader_material(path)
+            .map_err(|error| WindowError::ModelScene(error.to_string()))?;
+        let blend = match doc.blend {
+            crate::shader_materials::ShaderMaterialBlend::Opaque => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Opaque
+            }
+            crate::shader_materials::ShaderMaterialBlend::Alpha => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Alpha
+            }
+        };
+        let cull = match doc.cull {
+            crate::shader_materials::ShaderMaterialCull::Back => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::Back
+            }
+            crate::shader_materials::ShaderMaterialCull::Front => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::Front
+            }
+            crate::shader_materials::ShaderMaterialCull::None => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::None
+            }
+        };
+        let spec = std::sync::Arc::new(
+            oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new(
+                doc.name.clone(),
+                doc.wgsl.clone(),
+                doc.parameters_uniform(),
+                blend,
+                cull,
+            )
+            .map_err(|error| WindowError::ModelScene(error.to_string()))?,
+        );
+        let mut applied = 0usize;
+        if let Some(scene) = model_scene.as_mut() {
+            for material in &mut scene.scene.materials {
+                material.custom_shader = Some(spec.clone());
+                applied += 1;
+            }
+        }
+        for model in &mut models {
+            for material in &mut model.loaded.scene.materials {
+                material.custom_shader = Some(spec.clone());
+                applied += 1;
+            }
+        }
+        for attachment in &mut attachments {
+            for material in &mut attachment.model.loaded.scene.materials {
+                material.custom_shader = Some(spec.clone());
+                applied += 1;
+            }
+        }
+        println!(
+            "shader-material-applied: name={} materials={} path={}",
+            doc.name,
+            applied,
+            path.display()
+        );
+    }
     let particle_presets = match &args.particle_presets {
         Some(path) => {
             let presets = crate::particle_presets::load_particle_presets(path)
@@ -1744,11 +1802,26 @@ impl WindowApp {
     }
 
     fn refresh_rtt_preview(&mut self) {
-        if self.preview_last.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { return; }
+        if self
+            .preview_last
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+        {
+            return;
+        }
         let width = 320u32;
         let height = 180u32;
         if self.preview_renderer.is_none() {
-            let mut renderer = match WgpuRenderer::new_headless(RendererOptions { requested_backend: self.options.renderer.requested_backend, force_fallback_adapter: self.options.renderer.force_fallback_adapter, model_dir: self.options.renderer.model_dir.clone(), sky_dir: self.options.renderer.sky_dir.clone(), ..RendererOptions::default() }, width, height) {
+            let mut renderer = match WgpuRenderer::new_headless(
+                RendererOptions {
+                    requested_backend: self.options.renderer.requested_backend,
+                    force_fallback_adapter: self.options.renderer.force_fallback_adapter,
+                    model_dir: self.options.renderer.model_dir.clone(),
+                    sky_dir: self.options.renderer.sky_dir.clone(),
+                    ..RendererOptions::default()
+                },
+                width,
+                height,
+            ) {
                 Ok(r) => r,
                 Err(_) => return,
             };
@@ -1765,13 +1838,17 @@ impl WindowApp {
                 }
             }
             for attachment in &self.options.attachments {
-                let _ = renderer.register_model_asset(&attachment.model.id, &attachment.model.loaded.scene);
+                let _ = renderer
+                    .register_model_asset(&attachment.model.id, &attachment.model.loaded.scene);
             }
             self.preview_renderer = Some(renderer);
         }
         let (frame, view, skinned, model_instances) = if let Some(state) = self.demo.as_ref() {
-            let mut camera = crate::render_loop::camera_following_player(state, width as f32, height as f32);
-            if let Some(yaw) = self.options.camera_yaw { camera.yaw = yaw; }
+            let mut camera =
+                crate::render_loop::camera_following_player(state, width as f32, height as f32);
+            if let Some(yaw) = self.options.camera_yaw {
+                camera.yaw = yaw;
+            }
             let frame = crate::render_loop::frame_for(state, &camera);
             let mut view = ViewDescription::new(camera, width, height);
             view.elapsed_seconds = self.started.elapsed().as_secs_f32();
@@ -1781,11 +1858,19 @@ impl WindowApp {
             let (skinned, model_instances) = if self.model_orbit.is_some() {
                 let scene_to_view = imported_scene_model_matrix(&view);
                 let imported_skinned = match (
-                    self.options.model_scene.as_ref().and_then(|loaded| loaded.animation.as_ref()),
+                    self.options
+                        .model_scene
+                        .as_ref()
+                        .and_then(|loaded| loaded.animation.as_ref()),
                     self.model_playback.as_ref(),
                 ) {
                     (Some(animation), Some(playback)) => match self.model_state_machine.as_ref() {
-                        Some(machine) => Some(playback.frame_with_sample(animation, machine.sample(), false, scene_to_view)),
+                        Some(machine) => Some(playback.frame_with_sample(
+                            animation,
+                            machine.sample(),
+                            false,
+                            scene_to_view,
+                        )),
                         None => Some(playback.frame_with_model(animation, scene_to_view)),
                     },
                     _ => None,
@@ -1797,13 +1882,23 @@ impl WindowApp {
                     None,
                 );
                 let attachment_instances = match (
-                    self.options.model_scene.as_ref().and_then(|loaded| loaded.animation.as_ref()),
+                    self.options
+                        .model_scene
+                        .as_ref()
+                        .and_then(|loaded| loaded.animation.as_ref()),
                     self.model_playback.as_ref(),
                 ) {
                     (Some(animation), Some(playback)) if !self.options.attachments.is_empty() => {
                         match self.model_state_machine.as_ref() {
-                            Some(machine) => attachment_frame_with_sample(animation, machine.sample(), false, &self.options.attachments),
-                            None => attachment_frame(animation, playback, &self.options.attachments),
+                            Some(machine) => attachment_frame_with_sample(
+                                animation,
+                                machine.sample(),
+                                false,
+                                &self.options.attachments,
+                            ),
+                            None => {
+                                attachment_frame(animation, playback, &self.options.attachments)
+                            }
                         }
                     }
                     _ => None,
@@ -1817,11 +1912,18 @@ impl WindowApp {
             } else {
                 (None, None)
             };
-            (oncraft_client_core::PreparedFrame::default(), view, skinned, model_instances)
+            (
+                oncraft_client_core::PreparedFrame::default(),
+                view,
+                skinned,
+                model_instances,
+            )
         } else {
             return;
         };
-        let Some(renderer) = self.preview_renderer.as_mut() else { return; };
+        let Some(renderer) = self.preview_renderer.as_mut() else {
+            return;
+        };
 
         if let Some(instances) = model_instances.as_ref() {
             renderer.set_model_instances(Some(instances));
@@ -1839,11 +1941,24 @@ impl WindowApp {
         } else {
             renderer.render(&frame, &view)
         };
-        if result.is_err() { return; }
-        let Ok((w,h,rgba)) = renderer.read_offscreen_rgba() else { return; };
-        self.options.ui_images.retain(|i| i.key != "rtt://scene-preview");
-        self.options.ui_images.push(OverlayImage { key: "rtt://scene-preview".to_string(), width: w, height: h, rgba });
-        if let Some(main) = self.renderer.as_mut() { let _ = main.set_ui_images(&self.options.ui_images); }
+        if result.is_err() {
+            return;
+        }
+        let Ok((w, h, rgba)) = renderer.read_offscreen_rgba() else {
+            return;
+        };
+        self.options
+            .ui_images
+            .retain(|i| i.key != "rtt://scene-preview");
+        self.options.ui_images.push(OverlayImage {
+            key: "rtt://scene-preview".to_string(),
+            width: w,
+            height: h,
+            rgba,
+        });
+        if let Some(main) = self.renderer.as_mut() {
+            let _ = main.set_ui_images(&self.options.ui_images);
+        }
         self.preview_last = Some(Instant::now());
     }
 
@@ -2148,7 +2263,11 @@ impl WindowApp {
             .focused_input_action()
             .unwrap_or("ui-text-input")
             .to_owned();
-        let value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
+        let value = self
+            .ui_interaction
+            .text_input(&key)
+            .unwrap_or("")
+            .to_owned();
         self.ui_interaction.set_focused_input(None, None);
         self.forward_ui_action_to_host(&action_id, Some(&value));
     }
@@ -2157,14 +2276,22 @@ impl WindowApp {
         let Some(key) = self.ui_interaction.focused_input().map(str::to_owned) else {
             return false;
         };
-        let action_id = self.ui_interaction.focused_input_action().unwrap_or("ui-text-input").to_owned();
+        let action_id = self
+            .ui_interaction
+            .focused_input_action()
+            .unwrap_or("ui-text-input")
+            .to_owned();
         match &event.logical_key {
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
                 self.ui_interaction.set_focused_input(None, None);
                 return true;
             }
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter) => {
-                let value = self.ui_interaction.text_input(&key).unwrap_or("").to_owned();
+                let value = self
+                    .ui_interaction
+                    .text_input(&key)
+                    .unwrap_or("")
+                    .to_owned();
                 self.ui_interaction.set_focused_input(None, None);
                 self.forward_ui_action_to_host(&action_id, Some(&value));
                 return true;
@@ -2178,11 +2305,13 @@ impl WindowApp {
                 return true;
             }
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft) => {
-                self.ui_interaction.text_input_move_cursor(&key, -1, self.shift);
+                self.ui_interaction
+                    .text_input_move_cursor(&key, -1, self.shift);
                 return true;
             }
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowRight) => {
-                self.ui_interaction.text_input_move_cursor(&key, 1, self.shift);
+                self.ui_interaction
+                    .text_input_move_cursor(&key, 1, self.shift);
                 return true;
             }
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Home) => {
@@ -2219,7 +2348,9 @@ impl WindowApp {
                 if focusable.is_empty() {
                     return true;
                 }
-                let current_index = focusable.iter().position(|(candidate, _)| candidate == &key);
+                let current_index = focusable
+                    .iter()
+                    .position(|(candidate, _)| candidate == &key);
                 let target_index = match current_index {
                     Some(index) if focusable.len() == 1 => index,
                     Some(index) if self.shift => (index + focusable.len() - 1) % focusable.len(),
@@ -2296,10 +2427,19 @@ impl WindowApp {
         Some((min, max, step, x0, x1, value, template))
     }
 
-    fn slider_value_from_cursor(min: f32, max: f32, step: f32, x0: f32, x1: f32, cursor_x: f32) -> f32 {
+    fn slider_value_from_cursor(
+        min: f32,
+        max: f32,
+        step: f32,
+        x0: f32,
+        x1: f32,
+        cursor_x: f32,
+    ) -> f32 {
         let ratio = ((cursor_x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0);
         let mut v = min + ratio * (max - min);
-        if step > 0.0 { v = (((v - min) / step).round() * step + min).clamp(min, max); }
+        if step > 0.0 {
+            v = (((v - min) / step).round() * step + min).clamp(min, max);
+        }
         v.clamp(min, max)
     }
 
@@ -2330,11 +2470,16 @@ impl WindowApp {
         // Built-in widget interactions (focus/toggle/select/slider) are local UI state.
         let is_focus = payload.is_some_and(|p| p.starts_with("focus:"));
         if let Some(p) = payload {
-            if let Some((min, max, step, x0, x1, _value, template)) = Self::parse_slider_payload(p) {
+            if let Some((min, max, step, x0, x1, _value, template)) = Self::parse_slider_payload(p)
+            {
                 let (hx, _) = self.hud_cursor();
                 let v = Self::slider_value_from_cursor(min, max, step, x0, x1, hx);
                 let value = format!("{}", v);
-                let out = if template.is_empty() { value.clone() } else { template.replace("{value}", &value) };
+                let out = if template.is_empty() {
+                    value.clone()
+                } else {
+                    template.replace("{value}", &value)
+                };
                 self.ui_interaction
                     .set_active_slider(Some(crate::ui::ActiveSlider {
                         action_id: id.to_string(),
@@ -2377,12 +2522,7 @@ impl WindowApp {
                     let relative_x = self.hud_cursor().0 - text_x0;
                     let caret = self.ui_interaction.text_input_caret(key).cursor;
                     let index = text_input_click_index(
-                        atlas,
-                        &current,
-                        caret,
-                        max_text_w,
-                        0.55,
-                        relative_x,
+                        atlas, &current, caret, max_text_w, 0.55, relative_x,
                     );
                     self.ui_interaction.text_input_set_caret(key, index, false);
                 }
@@ -5093,7 +5233,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
 
         self.size = [width, height];
         self.camera.resize(width as f32, height as f32);
-        if let Some(map2d) = &mut self.map2d { map2d.resize(width as f32, height as f32); }
+        if let Some(map2d) = &mut self.map2d {
+            map2d.resize(width as f32, height as f32);
+        }
         self.adapter = Some(adapter.clone());
         if let Some(iy) = self.iron_yard_world.as_ref() {
             let assets = iy.model_assets();
@@ -5243,7 +5385,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 let height = size.height.max(1);
                 self.size = [width, height];
                 self.camera.resize(width as f32, height as f32);
-        if let Some(map2d) = &mut self.map2d { map2d.resize(width as f32, height as f32); }
+                if let Some(map2d) = &mut self.map2d {
+                    map2d.resize(width as f32, height as f32);
+                }
                 if let Some(renderer) = self.renderer.as_mut() {
                     if let Err(error) = renderer.resize(width, height) {
                         eprintln!("resize failed: {error}");
@@ -5312,11 +5456,22 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     self.last_cursor_y = Some(self.cursor.1);
                     if let Some(mut slider) = self.ui_interaction.active_slider().cloned() {
                         let (hx, _) = self.hud_cursor();
-                        let v = Self::slider_value_from_cursor(slider.min, slider.max, slider.step, slider.track_x0, slider.track_x1, hx);
+                        let v = Self::slider_value_from_cursor(
+                            slider.min,
+                            slider.max,
+                            slider.step,
+                            slider.track_x0,
+                            slider.track_x1,
+                            hx,
+                        );
                         let value = format!("{}", v);
                         if slider.last_value.as_deref() != Some(value.as_str()) {
                             slider.last_value = Some(value.clone());
-                            let out = if slider.template.is_empty() { value.clone() } else { slider.template.replace("{value}", &value) };
+                            let out = if slider.template.is_empty() {
+                                value.clone()
+                            } else {
+                                slider.template.replace("{value}", &value)
+                            };
                             self.ui_interaction.set_active_slider(Some(slider.clone()));
                             self.forward_ui_action_to_host(&slider.action_id, Some(&out));
                         }
@@ -5361,11 +5516,22 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 }
                 if let Some(mut slider) = self.ui_interaction.active_slider().cloned() {
                     let (hx, _) = self.hud_cursor();
-                    let v = Self::slider_value_from_cursor(slider.min, slider.max, slider.step, slider.track_x0, slider.track_x1, hx);
+                    let v = Self::slider_value_from_cursor(
+                        slider.min,
+                        slider.max,
+                        slider.step,
+                        slider.track_x0,
+                        slider.track_x1,
+                        hx,
+                    );
                     let value = format!("{}", v);
                     if slider.last_value.as_deref() != Some(value.as_str()) {
                         slider.last_value = Some(value.clone());
-                        let out = if slider.template.is_empty() { value.clone() } else { slider.template.replace("{value}", &value) };
+                        let out = if slider.template.is_empty() {
+                            value.clone()
+                        } else {
+                            slider.template.replace("{value}", &value)
+                        };
                         self.ui_interaction.set_active_slider(Some(slider.clone()));
                         self.forward_ui_action_to_host(&slider.action_id, Some(&out));
                     }
@@ -5408,8 +5574,20 @@ impl ApplicationHandler<ControlWake> for WindowApp {
             WindowEvent::MouseWheel { delta, .. } => {
                 if self.map2d.is_some() {
                     let factor = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => if y > 0.0 { 1.1 } else { 0.9 },
-                        MouseScrollDelta::PixelDelta(p) => if p.y > 0.0 { 1.1 } else { 0.9 },
+                        MouseScrollDelta::LineDelta(_, y) => {
+                            if y > 0.0 {
+                                1.1
+                            } else {
+                                0.9
+                            }
+                        }
+                        MouseScrollDelta::PixelDelta(p) => {
+                            if p.y > 0.0 {
+                                1.1
+                            } else {
+                                0.9
+                            }
+                        }
                     };
                     let (cx, cy) = self.hud_cursor();
                     if let Some(map2d) = &mut self.map2d {
@@ -5545,27 +5723,27 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                             self.last_cursor_x = Some(self.cursor.0);
                             self.last_cursor_y = Some(self.cursor.1);
                         } else {
-                        match route_primary_press(PrimaryHit {
-                            ui_consumes_press: ui.consumes_press,
-                            gizmo_hit,
-                            scene_pick_hit,
-                        }) {
-                            InputLayer::Ui => {
-                                let _ = self.handle_ui_click();
-                            }
-                            InputLayer::Gizmo => {
-                                let _ = self.handle_gizmo_press();
-                            }
-                            InputLayer::ScenePick => {
-                                let _ = self.handle_scene_pick();
-                            }
-                            InputLayer::Hud => {
-                                if select_pressed {
-                                    self.handle_click(PointerButton::Left);
+                            match route_primary_press(PrimaryHit {
+                                ui_consumes_press: ui.consumes_press,
+                                gizmo_hit,
+                                scene_pick_hit,
+                            }) {
+                                InputLayer::Ui => {
+                                    let _ = self.handle_ui_click();
                                 }
+                                InputLayer::Gizmo => {
+                                    let _ = self.handle_gizmo_press();
+                                }
+                                InputLayer::ScenePick => {
+                                    let _ = self.handle_scene_pick();
+                                }
+                                InputLayer::Hud => {
+                                    if select_pressed {
+                                        self.handle_click(PointerButton::Left);
+                                    }
+                                }
+                                InputLayer::Camera => {}
                             }
-                            InputLayer::Camera => {}
-                        }
                         }
                     }
                     MouseButton::Left if state == ElementState::Released => {
@@ -6822,4 +7000,3 @@ mod tests {
         assert_eq!(digit.value, Some(2.0));
     }
 }
-

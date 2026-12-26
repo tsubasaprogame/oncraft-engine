@@ -55,8 +55,8 @@ Status is about **usable capability**, not about a module existing with a simila
 | `Environment`, sky, fog | partial | cosmetic | Rust renderer sky/atmosphere profiles; `SceneReflectionRegistry` has `terrain`/`water`/`vegetation`/`lighting`/`sky` descriptors | Fixed profiles |
 | CSM / shadows | 1:1-ish | n/a | Cascaded shadow maps in the Rust client | Stable |
 | `DirectionalLight3D` / punctual lights | partial | cosmetic | Fixed sun/space lighting; `KHR_lights_punctual` is imported into `ImportedScene` but not consumed live | No authored lights yet |
-| `StandardMaterial3D` PBR | partial | pain | `RenderEntity` has base colour, metallic, roughness, emissive; imported model scenes support glTF alpha modes, material overrides and a `KHR_materials_transmission` alpha approximation | Base PBR entities are opaque; no custom shaders, refraction or full texture set |
-| `ShaderMaterial` / `VisualShader` / `ShaderGraph` | missing | pain | None. Effect work happens in the Rust renderer behind the contract | Not scheduled |
+| `StandardMaterial3D` PBR | partial | pain | `RenderEntity` has base colour, metallic, roughness, emissive; imported model scenes support glTF alpha modes, material overrides and a `KHR_materials_transmission` alpha approximation | Base PBR entities are opaque; no refraction or full texture set |
+| `ShaderMaterial` / `VisualShader` / `ShaderGraph` | partial | pain | `oncraft.shader-material` v1 (WGSL, validated by naga) can be assigned to imported model materials via material overrides; static/dynamic model-scene draws render it (custom shadow path still limited) | Godot ShaderMaterial/VisualShader import/conversion not implemented; skinned custom path pending |
 | `Sprite2D` | missing | n/a (2D leftovers) | Compose `Canvas` + `SpriteSheet` in `ui-desktop`, or map to flat `RenderEntity` boxes | Sprite baking is backlog only (`TD-BACKLOG-SPRITE-BAKING.md`, private); no renderer channel |
 | `TileMap` / `TileMapLayer` | missing | n/a | Generate boxes procedurally, or draw in Compose | Not scheduled |
 | `AnimatedSprite2D` | missing | n/a | `SpriteSheet.frameAt(tick)` in Compose; frame index must derive from tick, not wall clock | Not scheduled |
@@ -200,7 +200,7 @@ exporter.
 If **any** of these is true for your game, the port is a rewrite of that subsystem, not a
 migration. Decide before you start:
 
-- [ ] Gameplay depends on custom shaders or VisualShader graphs.
+- [ ] Gameplay depends on Godot ShaderMaterial/VisualShader graphs (custom WGSL materials exist, but Godot shader import/conversion does not).
 - [ ] Gameplay depends on 3D navmesh pathfinding with dynamic obstacles.
 - [ ] Gameplay depends on imported skinned character meshes with morph targets.
 - [ ] Gameplay depends on first-person or orthographic cameras.

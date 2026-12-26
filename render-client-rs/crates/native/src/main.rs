@@ -98,6 +98,7 @@ fn run_with(args: Args) -> i32 {
         return run_model_scene_headless(
             path,
             args.material_overrides.as_deref(),
+            args.shader_material.as_deref(),
             scene_clip,
             scene_state_machine,
             &args.attachments,
@@ -331,6 +332,7 @@ fn run_bake_scene(
 fn run_model_scene_headless(
     path: &std::path::Path,
     overrides_path: Option<&std::path::Path>,
+    shader_material_path: Option<&std::path::Path>,
     clip: Option<&str>,
     state_machine: Option<&std::path::Path>,
     attachments: &[oncraft_native::BoneAttachmentSpec],
@@ -349,6 +351,55 @@ fn run_model_scene_headless(
     };
     for warning in &loaded.warnings {
         eprintln!("warning: {warning}");
+    }
+    if let Some(shader_path) = shader_material_path {
+        let doc = match oncraft_native::load_shader_material(shader_path) {
+            Ok(doc) => doc,
+            Err(error) => {
+                eprintln!("{error}");
+                return 2;
+            }
+        };
+        let blend = match doc.blend {
+            oncraft_native::ShaderMaterialBlend::Opaque => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Opaque
+            }
+            oncraft_native::ShaderMaterialBlend::Alpha => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Alpha
+            }
+        };
+        let cull = match doc.cull {
+            oncraft_native::ShaderMaterialCull::Back => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::Back
+            }
+            oncraft_native::ShaderMaterialCull::Front => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::Front
+            }
+            oncraft_native::ShaderMaterialCull::None => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::None
+            }
+        };
+        let spec = match oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new(
+            doc.name.clone(),
+            doc.wgsl.clone(),
+            doc.parameters_uniform(),
+            blend,
+            cull,
+        ) {
+            Ok(spec) => std::sync::Arc::new(spec),
+            Err(error) => {
+                eprintln!("shader-material: {error}");
+                return 2;
+            }
+        };
+        for material in &mut loaded.scene.materials {
+            material.custom_shader = Some(spec.clone());
+        }
+        println!(
+            "shader-material-applied: name={} materials={}",
+            doc.name,
+            loaded.scene.materials.len()
+        );
     }
     let mut attachments =
         match oncraft_native::load_bone_attachments(attachments, loaded.animation.as_ref()) {

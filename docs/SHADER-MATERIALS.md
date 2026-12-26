@@ -17,9 +17,13 @@ file) и опционально `shaderParameters` (до 4 `vec4`, переоп�
 документа). При применении overrides шейдер загружается/валидируется и
 сохраняется в `ModelMaterial.custom_shader`.
 
-Ещё не подключено: назначение через CLI-флаг напрямую, skinned path,
-shadow-вариант для custom shader (такие draw пока пропускаются в shadow pass,
-и не считаются shadow casters), больше NOOP/golden кейсов (blend/cull/params).
+Прямой CLI bind: `--shader-material <FILE>` при наличии `--model-scene/--model`
+валидирует документ и применяет его ко всем материалам загруженной сцены/именованных
+моделей/attachments (static+dynamic model draw path).
+
+Ещё не подключено: per-material выбор через CLI (только через overrides),
+skinned path, shadow-вариант для custom shader (такие draw пока пропускаются в
+shadow pass и не считаются shadow casters), больше golden кейсов.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,
