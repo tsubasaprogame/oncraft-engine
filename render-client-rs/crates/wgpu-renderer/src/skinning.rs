@@ -1241,6 +1241,65 @@ enum SkinningDepthMode {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn create_custom_skinning_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    spec: &crate::shader_material::CustomShaderSpec,
+    color_format: wgpu::TextureFormat,
+    hdr_color_format: wgpu::TextureFormat,
+) -> CustomSkinningPipelines {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-skinning-custom-shader"),
+        source: wgpu::ShaderSource::Wgsl(spec.wgsl.clone().into()),
+    });
+    let alpha_blend = matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha);
+    let mk = |fmt: wgpu::TextureFormat, label: &str, blend: bool| -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(skinned_vertex_layout()), Some(skinned_instance_layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(!blend),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: fmt,
+                    blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    CustomSkinningPipelines {
+        opaque: mk(color_format, "oncraft-skinning-custom-pipeline", false),
+        hdr: mk(hdr_color_format, "oncraft-skinning-custom-hdr-pipeline", false),
+        blend: mk(color_format, "oncraft-skinning-custom-blend-pipeline", alpha_blend),
+        blend_hdr: mk(hdr_color_format, "oncraft-skinning-custom-hdr-blend-pipeline", alpha_blend),
+    }
+}
+
 fn create_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -1456,6 +1515,14 @@ struct PreparedDraw {
     blend: bool,
     /// World-space sorting center used for far-to-near blend ordering.
     world_center: Vec3,
+    custom_pipeline: Option<u32>,
+}
+
+struct CustomSkinningPipelines {
+    opaque: wgpu::RenderPipeline,
+    hdr: wgpu::RenderPipeline,
+    blend: wgpu::RenderPipeline,
+    blend_hdr: wgpu::RenderPipeline,
 }
 
 /// Standalone skinned forward renderer.
@@ -1517,6 +1584,8 @@ pub struct SkinningRenderer {
     shadow_caster_pipeline: Option<wgpu::RenderPipeline>,
     /// Far-to-near blend draw indices into `prepared`.
     blend_order: Vec<u32>,
+    custom_pipelines: Vec<CustomSkinningPipelines>,
+    pipeline_layout: wgpu::PipelineLayout,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     meshes: Vec<GpuSkinnedMesh>,
@@ -1752,6 +1821,8 @@ impl SkinningRenderer {
             shadow_hdr_equal_pipeline: None,
             shadow_caster_pipeline: None,
             blend_order: Vec::new(),
+            custom_pipelines: Vec::new(),
+            pipeline_layout: pipeline_layout.clone(),
             instance_buffer,
             instance_capacity,
             meshes: Vec::new(),
@@ -1848,6 +1919,7 @@ impl SkinningRenderer {
         frame.validate()?;
         self.meshes.clear();
         self.prepared.clear();
+        self.custom_pipelines.clear();
         self.blend_order.clear();
         self.draw_count = 0;
         self.palette_joint_count = 0;
@@ -1969,6 +2041,28 @@ impl SkinningRenderer {
                 material_uniform,
             );
             let world_center = draw.model.transform_point3(skinned_mesh_center(mesh));
+            let custom_pipeline = if let Some(spec) = draw.pbr.as_ref().and_then(|p| p.custom_shader.as_ref()) {
+                if matches!(spec.abi, crate::shader_material::ShaderMaterialAbi::Skinned) {
+                    let idx = self.custom_pipelines.len() as u32;
+                    self.custom_pipelines.push(create_custom_skinning_pipelines(
+                        device,
+                        &self.pipeline_layout,
+                        spec,
+                        self.color_format,
+                        self.hdr_color_format,
+                    ));
+                    Some(idx)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let blend = if let Some(spec) = draw.pbr.as_ref().and_then(|p| p.custom_shader.as_ref()) {
+                matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha)
+            } else {
+                alpha_mode == ModelAlphaMode::Blend
+            };
             prepared.push(PreparedDraw {
                 mesh_index,
                 instance_index,
@@ -1976,8 +2070,9 @@ impl SkinningRenderer {
                 material_bind_group,
                 material_offset: start as u32,
                 velocity_instance: None,
-                blend: alpha_mode == ModelAlphaMode::Blend,
+                blend,
                 world_center,
+                custom_pipeline,
             });
         }
         texture_cache.retain(|key, _| used_textures.contains(key));
@@ -2145,18 +2240,36 @@ impl SkinningRenderer {
                 });
                 (opaque, blend, &self.frame_bind_group)
             };
-        pass.set_pipeline(opaque_pipeline);
         pass.set_bind_group(0, frame_group, &[]);
+        let mut current_pipeline: Option<*const wgpu::RenderPipeline> = None;
+        let mut set_pipeline = |pass: &mut wgpu::RenderPass<'_>, p: &wgpu::RenderPipeline| {
+            let ptr = p as *const wgpu::RenderPipeline;
+            if current_pipeline != Some(ptr) {
+                pass.set_pipeline(p);
+                current_pipeline = Some(ptr);
+            }
+        };
         for draw in self.prepared.iter().filter(|draw| !draw.blend) {
+            let p = if let Some(i) = draw.custom_pipeline.and_then(|i| self.custom_pipelines.get(i as usize)) {
+                if hdr { &i.hdr } else { &i.opaque }
+            } else {
+                opaque_pipeline
+            };
+            set_pipeline(&mut pass, p);
             self.encode_draw(&mut pass, draw);
         }
-        if let Some(blend_pipeline) = blend_pipeline {
-            if !self.blend_order.is_empty() {
-                pass.set_pipeline(blend_pipeline);
-                for index in &self.blend_order {
-                    if let Some(draw) = self.prepared.get(*index as usize) {
-                        self.encode_draw(&mut pass, draw);
-                    }
+        if !self.blend_order.is_empty() {
+            for index in &self.blend_order {
+                if let Some(draw) = self.prepared.get(*index as usize) {
+                    let p = if let Some(i) = draw.custom_pipeline.and_then(|i| self.custom_pipelines.get(i as usize)) {
+                        if hdr { &i.blend_hdr } else { &i.blend }
+                    } else if let Some(blend_pipeline) = blend_pipeline {
+                        blend_pipeline
+                    } else {
+                        opaque_pipeline
+                    };
+                    set_pipeline(&mut pass, p);
+                    self.encode_draw(&mut pass, draw);
                 }
             }
         }
