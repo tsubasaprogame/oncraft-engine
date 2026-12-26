@@ -28,6 +28,18 @@ class GodotSceneDocumentMapperTest {
             cameras = emptyList(),
             scripts = listOf(SceneExportScript(node = "/Root", path = "res://scripts/main.gd", type = "GDScript")),
             collisionHints = listOf(SceneExportCollision(node = "/Root", shape = "BoxShape3D", supported = false)),
+            gltf = SceneExportGltfSummary(
+                assetVersion = "2.0",
+                nodeCount = 4,
+                meshCount = 2,
+                materialCount = 1,
+                imageCount = 1,
+                lightCount = 1,
+                materials = listOf(SceneExportGltfMaterial(name = "Hull")),
+                images = listOf(SceneExportGltfImage(name = "HullNormal")),
+                lights = listOf(SceneExportGltfLight(name = "SunLight")),
+                extensionsUsed = listOf("KHR_materials_unlit"),
+            ),
         )
 
         val doc = GodotSceneDocumentMapper.map(scene, "demo")
@@ -53,6 +65,13 @@ class GodotSceneDocumentMapperTest {
         assertEquals(90.0, sun.transform.rotation.y)
         assertEquals(1.0, sun.transform.scale.z)
         assertEquals(org.oncraft.scene.model.SceneTransform.IDENTITY, root.transform)
+        assertEquals("2.0", root.metadata["godot.gltf.assetVersion"])
+        assertEquals("4", root.metadata["godot.gltf.nodeCount"])
+        assertEquals("1", root.metadata["godot.gltf.materialCount"])
+        assertEquals("Hull", root.metadata["godot.gltf.materials"])
+        assertEquals("HullNormal", root.metadata["godot.gltf.images"])
+        assertEquals("SunLight", root.metadata["godot.gltf.lights"])
+        assertEquals("KHR_materials_unlit", root.metadata["godot.gltf.extensionsUsed"])
         assertTrue(doc.metadata.tags.contains("godot"))
     }
 }

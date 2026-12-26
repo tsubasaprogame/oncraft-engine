@@ -37,6 +37,28 @@ object GodotSceneDocumentMapper {
         )
     }
 
+    private fun gltfMetadata(summary: SceneExportGltfSummary): Map<String, String> {
+        val meta = linkedMapOf<String, String>()
+        summary.assetVersion?.takeIf { it.isNotBlank() }?.let { meta["godot.gltf.assetVersion"] = it }
+        meta["godot.gltf.nodeCount"] = summary.nodeCount.toString()
+        meta["godot.gltf.meshCount"] = summary.meshCount.toString()
+        meta["godot.gltf.cameraCount"] = summary.cameraCount.toString()
+        meta["godot.gltf.materialCount"] = summary.materialCount.toString()
+        meta["godot.gltf.textureCount"] = summary.textureCount.toString()
+        meta["godot.gltf.imageCount"] = summary.imageCount.toString()
+        meta["godot.gltf.lightCount"] = summary.lightCount.toString()
+        val materials = summary.materials.mapNotNull { it.name?.takeIf(String::isNotBlank) }
+        if (materials.isNotEmpty()) meta["godot.gltf.materials"] = materials.joinToString(",")
+        val images = summary.images.mapNotNull { it.name?.takeIf(String::isNotBlank) }
+        if (images.isNotEmpty()) meta["godot.gltf.images"] = images.joinToString(",")
+        val lights = summary.lights.mapNotNull { it.name?.takeIf(String::isNotBlank) }
+        if (lights.isNotEmpty()) meta["godot.gltf.lights"] = lights.joinToString(",")
+        if (summary.extensionsUsed.isNotEmpty()) {
+            meta["godot.gltf.extensionsUsed"] = summary.extensionsUsed.joinToString(",")
+        }
+        return meta
+    }
+
     fun map(scene: SceneExportScene, projectName: String = "godot-import"): SceneDocument {
         val rootName = scene.path.substringAfterLast('/').substringBeforeLast('.').ifBlank { "scene" }
         val docId = SceneIds.slug(rootName)
@@ -114,6 +136,9 @@ object GodotSceneDocumentMapper {
                 val assets = linkedMapOf<String, AssetRef>()
                 if (index == 0 && !scene.glb.isNullOrBlank()) {
                     assets["model"] = AssetRef("model", scene.glb)
+                }
+                if (index == 0) {
+                    scene.gltf?.let { meta.putAll(gltfMetadata(it)) }
                 }
                 entities += SceneEntity(
                     id = created,
