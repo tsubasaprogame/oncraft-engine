@@ -584,6 +584,56 @@ pub struct UiFrameOptions<'a> {
     pub marker: Option<[f32; 4]>,
 }
 
+/// Caret/selection state for one text input, expressed as Unicode scalar indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextInputCaret {
+    pub cursor: usize,
+    pub anchor: usize,
+}
+
+fn char_count(text: &str) -> usize {
+    text.chars().count()
+}
+
+fn byte_index_for_char(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(byte, _)| byte)
+        .unwrap_or_else(|| text.len())
+}
+
+fn slice_chars(text: &str, start: usize, end: usize) -> String {
+    let start_byte = byte_index_for_char(text, start);
+    let end_byte = byte_index_for_char(text, end);
+    text[start_byte..end_byte].to_string()
+}
+
+fn remove_char_range(text: &str, start: usize, end: usize) -> String {
+    let start_byte = byte_index_for_char(text, start);
+    let end_byte = byte_index_for_char(text, end);
+    let mut out = String::with_capacity(text.len().saturating_sub(end_byte - start_byte));
+    out.push_str(&text[..start_byte]);
+    out.push_str(&text[end_byte..]);
+    out
+}
+
+fn clamp_caret(caret: TextInputCaret, len: usize) -> TextInputCaret {
+    TextInputCaret {
+        cursor: caret.cursor.min(len),
+        anchor: caret.anchor.min(len),
+    }
+}
+
+fn normalized_selection(caret: TextInputCaret) -> Option<(usize, usize)> {
+    if caret.cursor == caret.anchor {
+        None
+    } else {
+        let start = caret.cursor.min(caret.anchor);
+        let end = caret.cursor.max(caret.anchor);
+        Some((start, end))
+    }
+}
+
 /// Mutable interaction state for one document screen.
 ///
 /// The document itself stays immutable. Scroll offsets, collapsed panels,
@@ -599,6 +649,7 @@ pub struct UiInteractionState {
     focused_window: Option<String>,
     open_dropdowns: BTreeSet<String>,
     text_inputs: BTreeMap<String, String>,
+    text_carets: BTreeMap<String, TextInputCaret>,
     focused_input: Option<String>,
     focused_input_action: Option<String>,
     active_slider: Option<ActiveSlider>,
@@ -688,11 +739,216 @@ impl UiInteractionState {
     }
 
     pub fn set_text_input(&mut self, key: &str, value: String) {
+        let len = char_count(&value);
+        let caret = self
+            .text_carets
+            .get(key)
+            .copied()
+            .map(|caret| clamp_caret(caret, len))
+            .unwrap_or(TextInputCaret {
+                cursor: len,
+                anchor: len,
+            });
         self.text_inputs.insert(key.to_string(), value);
+        self.text_carets.insert(key.to_string(), caret);
     }
 
     pub fn text_input(&self, key: &str) -> Option<&str> {
         self.text_inputs.get(key).map(String::as_str)
+    }
+
+    pub fn text_input_caret(&self, key: &str) -> TextInputCaret {
+        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        self.text_carets
+            .get(key)
+            .copied()
+            .map(|caret| clamp_caret(caret, len))
+            .unwrap_or(TextInputCaret {
+                cursor: len,
+                anchor: len,
+            })
+    }
+
+    pub fn text_input_select_all(&mut self, key: &str) {
+        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        self.text_carets.insert(
+            key.to_string(),
+            TextInputCaret {
+                cursor: len,
+                anchor: 0,
+            },
+        );
+    }
+
+    pub fn text_input_set_caret(&mut self, key: &str, cursor: usize, extend_selection: bool) {
+        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        let cursor = cursor.min(len);
+        let current = self.text_input_caret(key);
+        let anchor = if extend_selection { current.anchor } else { cursor };
+        self.text_carets
+            .insert(key.to_string(), TextInputCaret { cursor, anchor });
+    }
+
+    pub fn text_input_move_cursor(&mut self, key: &str, delta: i32, extend_selection: bool) {
+        let current = self.text_input_caret(key);
+        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        let cursor = if delta.is_negative() {
+            current.cursor.saturating_sub(delta.unsigned_abs() as usize)
+        } else {
+            current.cursor.saturating_add(delta as usize).min(len)
+        };
+        let anchor = if extend_selection {
+            current.anchor
+        } else {
+            cursor
+        };
+        self.text_carets
+            .insert(key.to_string(), TextInputCaret { cursor, anchor });
+    }
+
+    pub fn text_input_home(&mut self, key: &str, extend_selection: bool) {
+        self.text_input_set_caret(key, 0, extend_selection);
+    }
+
+    pub fn text_input_end(&mut self, key: &str, extend_selection: bool) {
+        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        self.text_input_set_caret(key, len, extend_selection);
+    }
+
+    pub fn text_input_insert(&mut self, key: &str, text: &str) {
+        let (value, caret) = {
+            let len = self.text_inputs.get(key).map_or(0, |v| char_count(v));
+            let caret = self
+                .text_carets
+                .get(key)
+                .copied()
+                .map(|caret| clamp_caret(caret, len))
+                .unwrap_or(TextInputCaret {
+                    cursor: len,
+                    anchor: len,
+                });
+            let value = self
+                .text_inputs
+                .entry(key.to_string())
+                .or_insert_with(String::new);
+            (value, caret)
+        };
+        let (start, end) = normalized_selection(caret).unwrap_or((caret.cursor, caret.cursor));
+        let mut updated = remove_char_range(value, start, end);
+        let insert_at = byte_index_for_char(&updated, start);
+        updated.insert_str(insert_at, text);
+        let new_cursor = start + char_count(text);
+        *value = updated;
+        self.text_carets.insert(
+            key.to_string(),
+            TextInputCaret {
+                cursor: new_cursor,
+                anchor: new_cursor,
+            },
+        );
+    }
+
+    pub fn text_input_backspace(&mut self, key: &str) {
+        let len = self.text_inputs.get(key).map_or(0, |v| char_count(v));
+        let caret = self
+            .text_carets
+            .get(key)
+            .copied()
+            .map(|caret| clamp_caret(caret, len))
+            .unwrap_or(TextInputCaret {
+                cursor: len,
+                anchor: len,
+            });
+        let Some(value) = self.text_inputs.get_mut(key) else {
+            self.text_carets
+                .insert(key.to_string(), TextInputCaret { cursor: 0, anchor: 0 });
+            return;
+        };
+        let (start, end, new_cursor) = if let Some((start, end)) = normalized_selection(caret) {
+            (start, end, start)
+        } else if caret.cursor == 0 {
+            return;
+        } else {
+            (caret.cursor - 1, caret.cursor, caret.cursor - 1)
+        };
+        *value = remove_char_range(value, start, end);
+        self.text_carets.insert(
+            key.to_string(),
+            TextInputCaret {
+                cursor: new_cursor,
+                anchor: new_cursor,
+            },
+        );
+    }
+
+    pub fn text_input_delete(&mut self, key: &str) {
+        let len = self.text_inputs.get(key).map_or(0, |v| char_count(v));
+        let caret = self
+            .text_carets
+            .get(key)
+            .copied()
+            .map(|caret| clamp_caret(caret, len))
+            .unwrap_or(TextInputCaret {
+                cursor: len,
+                anchor: len,
+            });
+        let Some(value) = self.text_inputs.get_mut(key) else {
+            self.text_carets
+                .insert(key.to_string(), TextInputCaret { cursor: 0, anchor: 0 });
+            return;
+        };
+        let (start, end, new_cursor) = if let Some((start, end)) = normalized_selection(caret) {
+            (start, end, start)
+        } else if caret.cursor >= len {
+            return;
+        } else {
+            (caret.cursor, caret.cursor + 1, caret.cursor)
+        };
+        *value = remove_char_range(value, start, end);
+        self.text_carets.insert(
+            key.to_string(),
+            TextInputCaret {
+                cursor: new_cursor,
+                anchor: new_cursor,
+            },
+        );
+    }
+
+    pub fn text_input_selection(&self, key: &str) -> Option<String> {
+        let value = self.text_inputs.get(key)?;
+        let caret = self.text_input_caret(key);
+        let (start, end) = normalized_selection(caret)?;
+        let selected = slice_chars(value, start, end);
+        if selected.is_empty() {
+            None
+        } else {
+            Some(selected)
+        }
+    }
+
+    pub fn text_input_copy(&self, key: &str) -> Option<String> {
+        self.text_input_selection(key)
+    }
+
+    pub fn text_input_cut(&mut self, key: &str) -> Option<String> {
+        let selected = self.text_input_selection(key)?;
+        let caret = self.text_input_caret(key);
+        let (start, end) = normalized_selection(caret)?;
+        let value = self.text_inputs.get_mut(key)?;
+        *value = remove_char_range(value, start, end);
+        self.text_carets.insert(
+            key.to_string(),
+            TextInputCaret {
+                cursor: start,
+                anchor: start,
+            },
+        );
+        let _ = end;
+        Some(selected)
+    }
+
+    pub fn text_input_paste(&mut self, key: &str, text: &str) {
+        self.text_input_insert(key, text);
     }
 
     pub fn focused_input(&self) -> Option<&str> {
@@ -4436,5 +4692,118 @@ mod tests {
         state.toggle_dropdown("w/1");
         let overlay2 = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay2");
         assert!(overlay2.frame().regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref()==Some("select:w/1:1:B"))));
+    }
+
+    #[test]
+    fn text_input_caret_defaults_to_end_and_clamps_after_set() {
+        let mut state = UiInteractionState::new();
+        state.set_text_input("k", "привет".to_string());
+        assert_eq!(state.text_input("k"), Some("привет"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 6, anchor: 6 });
+
+        state.text_input_set_caret("k", 2, false);
+        state.set_text_input("k", "hi".to_string());
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+
+        state.set_text_input("k", "a".to_string());
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 1, anchor: 1 });
+
+        state.reset();
+        assert_eq!(state.text_input_caret("missing"), TextInputCaret { cursor: 0, anchor: 0 });
+    }
+
+    #[test]
+    fn text_input_insert_replaces_selection_and_supports_unicode() {
+        let mut state = UiInteractionState::new();
+        state.set_text_input("k", "a😀b".to_string());
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 3, anchor: 3 });
+
+        state.text_input_set_caret("k", 1, false);
+        state.text_input_insert("k", "Ж");
+        assert_eq!(state.text_input("k"), Some("aЖ😀b"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+
+        state.text_input_set_caret("k", 1, false);
+        state.text_input_set_caret("k", 3, true);
+        assert_eq!(state.text_input_selection("k").as_deref(), Some("Ж😀"));
+        state.text_input_insert("k", "!");
+        assert_eq!(state.text_input("k"), Some("a!b"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+    }
+
+    #[test]
+    fn text_input_backspace_delete_home_end_and_movement() {
+        let mut state = UiInteractionState::new();
+        state.set_text_input("k", "abcd".to_string());
+
+        state.text_input_backspace("k");
+        assert_eq!(state.text_input("k"), Some("abc"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 3, anchor: 3 });
+
+        state.text_input_home("k", false);
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+        state.text_input_delete("k");
+        assert_eq!(state.text_input("k"), Some("bc"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+
+        state.text_input_end("k", false);
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        state.text_input_move_cursor("k", -1, false);
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 1, anchor: 1 });
+        state.text_input_move_cursor("k", 10, false);
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        state.text_input_move_cursor("k", -10, false);
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+    }
+
+    #[test]
+    fn text_input_selection_movement_copy_cut_paste() {
+        let mut state = UiInteractionState::new();
+        state.set_text_input("k", "hello".to_string());
+        state.text_input_home("k", false);
+        state.text_input_move_cursor("k", 2, true);
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 0 });
+        assert_eq!(state.text_input_selection("k").as_deref(), Some("he"));
+        assert_eq!(state.text_input_copy("k").as_deref(), Some("he"));
+
+        state.text_input_end("k", true);
+        assert_eq!(state.text_input_selection("k").as_deref(), Some("hello"));
+        state.text_input_home("k", false);
+        state.text_input_move_cursor("k", 5, true);
+        let cut = state.text_input_cut("k");
+        assert_eq!(cut.as_deref(), Some("hello"));
+        assert_eq!(state.text_input("k"), Some(""));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+
+        state.text_input_paste("k", "yo");
+        assert_eq!(state.text_input("k"), Some("yo"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        state.text_input_select_all("k");
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 0 });
+        state.text_input_paste("k", "Z");
+        assert_eq!(state.text_input("k"), Some("Z"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 1, anchor: 1 });
+    }
+
+    #[test]
+    fn text_input_backspace_and_delete_with_selection_and_empty() {
+        let mut state = UiInteractionState::new();
+        state.text_input_backspace("missing");
+        assert_eq!(state.text_input_caret("missing"), TextInputCaret { cursor: 0, anchor: 0 });
+        state.text_input_delete("missing2");
+        assert_eq!(state.text_input_caret("missing2"), TextInputCaret { cursor: 0, anchor: 0 });
+
+        state.set_text_input("k", "абвг".to_string());
+        state.text_input_set_caret("k", 1, false);
+        state.text_input_set_caret("k", 3, true);
+        state.text_input_backspace("k");
+        assert_eq!(state.text_input("k"), Some("аг"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 1, anchor: 1 });
+
+        state.text_input_set_caret("k", 0, false);
+        state.text_input_set_caret("k", 1, true);
+        state.text_input_delete("k");
+        assert_eq!(state.text_input("k"), Some("г"));
+        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
     }
 }
