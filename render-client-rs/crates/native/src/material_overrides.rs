@@ -278,8 +278,16 @@ impl MaterialPatch {
                     oncraft_wgpu_renderer::shader_material::CustomShaderCull::None
                 }
             };
-            let spec = oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new(
-                doc.name, doc.wgsl, parameters, blend, cull,
+            let abi = match doc.abi {
+                crate::shader_materials::ShaderMaterialAbi::Model => {
+                    oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::ModelScene
+                }
+                crate::shader_materials::ShaderMaterialAbi::Skinned => {
+                    oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned
+                }
+            };
+            let spec = oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new_with_abi(
+                doc.name, doc.wgsl, parameters, blend, cull, abi,
             )
             .map_err(|e| {
                 MaterialOverrideError::Invalid(format!(

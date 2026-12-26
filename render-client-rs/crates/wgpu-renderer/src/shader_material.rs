@@ -78,6 +78,16 @@ impl std::fmt::Display for ShaderMaterialValidationError {
 
 impl std::error::Error for ShaderMaterialValidationError {}
 
+/// Which render path a custom shader targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShaderMaterialAbi {
+    /// Imported model-scene / model-instance path (`model_scene.wgsl` ABI).
+    #[default]
+    ModelScene,
+    /// GPU-skinned path (`skinning.wgsl` ABI).
+    Skinned,
+}
+
 /// What a validated shader declared, so the host can pick the matching
 /// bind-group layout and parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -121,10 +131,11 @@ pub struct CustomShaderSpec {
     pub blend: CustomShaderBlend,
     pub cull: CustomShaderCull,
     pub reflection: ShaderMaterialReflection,
+    pub abi: ShaderMaterialAbi,
 }
 
 impl CustomShaderSpec {
-    /// Validate WGSL and build a runtime spec.
+    /// Validate WGSL and build a runtime spec for the model-scene ABI.
     pub fn new(
         name: impl Into<String>,
         wgsl: impl Into<String>,
@@ -132,9 +143,28 @@ impl CustomShaderSpec {
         blend: CustomShaderBlend,
         cull: CustomShaderCull,
     ) -> Result<Self, ShaderMaterialValidationError> {
+        Self::new_with_abi(
+            name,
+            wgsl,
+            parameters,
+            blend,
+            cull,
+            ShaderMaterialAbi::ModelScene,
+        )
+    }
+
+    /// Validate WGSL and build a runtime spec for the selected ABI.
+    pub fn new_with_abi(
+        name: impl Into<String>,
+        wgsl: impl Into<String>,
+        parameters: [[f32; 4]; MAX_PARAMETERS],
+        blend: CustomShaderBlend,
+        cull: CustomShaderCull,
+        abi: ShaderMaterialAbi,
+    ) -> Result<Self, ShaderMaterialValidationError> {
         let name = name.into();
         let wgsl = wgsl.into();
-        let reflection = validate_shader_source(&wgsl)?;
+        let reflection = validate_shader_source_for_abi(&wgsl, abi)?;
         Ok(Self {
             name,
             wgsl,
@@ -142,6 +172,7 @@ impl CustomShaderSpec {
             blend,
             cull,
             reflection,
+            abi,
         })
     }
 }
@@ -149,6 +180,14 @@ impl CustomShaderSpec {
 /// Parse and validate one custom material WGSL module against the shared ABI.
 pub fn validate_shader_source(
     source: &str,
+) -> Result<ShaderMaterialReflection, ShaderMaterialValidationError> {
+    validate_shader_source_for_abi(source, ShaderMaterialAbi::ModelScene)
+}
+
+/// Parse and validate one custom material WGSL module against the selected ABI.
+pub fn validate_shader_source_for_abi(
+    source: &str,
+    abi: ShaderMaterialAbi,
 ) -> Result<ShaderMaterialReflection, ShaderMaterialValidationError> {
     if source.trim().is_empty() {
         return Err(ShaderMaterialValidationError::Parse(
@@ -193,9 +232,11 @@ pub fn validate_shader_source(
             continue;
         };
         let (group, binding_slot) = (binding.group, binding.binding);
-        let allowed = match group {
-            GROUP_FRAME => binding_slot <= FRAME_MAX_BINDING,
-            GROUP_MATERIAL => binding_slot <= MATERIAL_PARAMS_BINDING,
+        let allowed = match (abi, group) {
+            (ShaderMaterialAbi::ModelScene, GROUP_FRAME) => binding_slot <= FRAME_MAX_BINDING,
+            // Skinned: frame b0, palette storage b1, shadow depth b2, shadow sampler b3.
+            (ShaderMaterialAbi::Skinned, GROUP_FRAME) => binding_slot <= 3,
+            (_, GROUP_MATERIAL) => binding_slot <= MATERIAL_PARAMS_BINDING,
             _ => false,
         };
         if !allowed {
@@ -212,6 +253,14 @@ pub fn validate_shader_source(
         }
         match (group, binding_slot) {
             (GROUP_FRAME, 0) => reflection.uses_frame = true,
+            (GROUP_FRAME, 1) if abi == ShaderMaterialAbi::ModelScene => {
+                reflection.uses_shadow = true
+            }
+            (GROUP_FRAME, 2) if abi == ShaderMaterialAbi::ModelScene => {
+                reflection.uses_shadow = true
+            }
+            (GROUP_FRAME, 1) if abi == ShaderMaterialAbi::Skinned => {} // palette
+            (GROUP_FRAME, 2) | (GROUP_FRAME, 3) => reflection.uses_shadow = true,
             (GROUP_FRAME, _) => reflection.uses_shadow = true,
             (GROUP_MATERIAL, MATERIAL_PARAMS_BINDING) => reflection.uses_material_params = true,
             (GROUP_MATERIAL, slot) => reflection.material_bindings.push(slot),

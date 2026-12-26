@@ -22,9 +22,7 @@
 
 use std::path::Path;
 
-use oncraft_wgpu_renderer::shader_material::{
-    validate_shader_source, ShaderMaterialReflection, MAX_PARAMETERS,
-};
+use oncraft_wgpu_renderer::shader_material::{ShaderMaterialReflection, MAX_PARAMETERS};
 use serde::Deserialize;
 
 pub const FORMAT: &str = "oncraft.shader-material";
@@ -52,6 +50,15 @@ impl std::fmt::Display for ShaderMaterialError {
 }
 
 impl std::error::Error for ShaderMaterialError {}
+
+/// Shader ABI target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShaderMaterialAbi {
+    #[default]
+    Model,
+    Skinned,
+}
 
 /// Blend mode requested for the material pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -105,6 +112,8 @@ pub struct ShaderMaterialDocument {
     pub blend: ShaderMaterialBlend,
     #[serde(default)]
     pub cull: ShaderMaterialCull,
+    #[serde(default)]
+    pub abi: ShaderMaterialAbi,
 }
 
 /// Read and validate a shader material file.
@@ -169,7 +178,15 @@ impl ShaderMaterialDocument {
                 )));
             }
         }
-        validate_shader_source(&self.wgsl)
+        let abi = match self.abi {
+            ShaderMaterialAbi::Model => {
+                oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::ModelScene
+            }
+            ShaderMaterialAbi::Skinned => {
+                oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned
+            }
+        };
+        oncraft_wgpu_renderer::shader_material::validate_shader_source_for_abi(&self.wgsl, abi)
             .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))
     }
 
