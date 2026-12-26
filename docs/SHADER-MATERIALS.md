@@ -21,9 +21,13 @@ file) и опционально `shaderParameters` (до 4 `vec4`, переоп�
 валидирует документ и применяет его ко всем материалам загруженной сцены/именованных
 моделей/attachments (static+dynamic model draw path).
 
+Shadow: static и dynamic custom draws отбрасывают тень через встроенный shadow
+pipeline + texture_bgl-compatible bind group (base color/alpha). Отдельный
+shadow-проход, сгенерированный из `vs_main` custom shader, пока не подключён.
+
 Ещё не подключено: per-material выбор через CLI (только через overrides),
-skinned path, shadow-вариант для custom shader (такие draw пока пропускаются в
-shadow pass и не считаются shadow casters), больше golden кейсов.
+skinned path для custom shader, host-generated shadow из custom `vs_main`,
+больше golden кейсов.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,

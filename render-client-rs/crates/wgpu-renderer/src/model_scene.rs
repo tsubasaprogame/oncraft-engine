@@ -1107,6 +1107,7 @@ struct RegisteredModel {
     meshes: Vec<GpuModelMesh>,
     _textures: Vec<GpuModelTexture>,
     material_bind_groups: Vec<wgpu::BindGroup>,
+    material_shadow_bind_groups: Vec<wgpu::BindGroup>,
     draws: Vec<RegisteredModelDraw>,
 }
 
@@ -1154,6 +1155,9 @@ pub(crate) struct ModelSceneRenderer {
     meshes: Vec<GpuModelMesh>,
     textures: Vec<GpuModelTexture>,
     material_bind_groups: Vec<wgpu::BindGroup>,
+    /// Bind groups compatible with the shadow pipeline (texture_bgl layout).
+    /// For non-custom materials this is a clone of the main bind group.
+    material_shadow_bind_groups: Vec<wgpu::BindGroup>,
     draws: Vec<GpuModelDraw>,
     /// Static blend draws ordered far-to-near for the current camera.
     blend_order: Vec<u32>,
@@ -1383,6 +1387,7 @@ impl ModelSceneRenderer {
             meshes: Vec::new(),
             textures: Vec::new(),
             material_bind_groups: Vec::new(),
+            material_shadow_bind_groups: Vec::new(),
             draws: Vec::new(),
             blend_order: Vec::new(),
             instances,
@@ -1458,6 +1463,7 @@ impl ModelSceneRenderer {
         self.meshes.clear();
         self.textures.clear();
         self.material_bind_groups.clear();
+        self.material_shadow_bind_groups.clear();
         self.custom_pipelines.clear();
         self.draws.clear();
         self.blend_order.clear();
@@ -1521,15 +1527,10 @@ impl ModelSceneRenderer {
     }
 
     /// `true` when at least one opaque or masked static/dynamic draw can cast
-    /// into the shared CSM. Blend draws and custom-shader draws stay out.
+    /// into the shared CSM. Blend draws stay out.
     pub(crate) fn has_shadow_casters(&self) -> bool {
-        self.draws
-            .iter()
-            .any(|draw| !draw.blend && draw.custom_pipeline.is_none())
-            || self
-                .dynamic_draws
-                .iter()
-                .any(|draw| !draw.blend && draw.custom_pipeline.is_none())
+        self.draws.iter().any(|draw| !draw.blend)
+            || self.dynamic_draws.iter().any(|draw| !draw.blend)
     }
 
     /// Drop every registered model and all dynamic instance state, leaving the
@@ -1626,6 +1627,8 @@ impl ModelSceneRenderer {
         }
         let mut material_bind_groups: Vec<wgpu::BindGroup> =
             Vec::with_capacity(scene.materials.len());
+        let mut material_shadow_bind_groups: Vec<wgpu::BindGroup> =
+            Vec::with_capacity(scene.materials.len());
         let mut material_custom_pipeline: Vec<Option<u32>> =
             Vec::with_capacity(scene.materials.len());
         for material in &scene.materials {
@@ -1639,6 +1642,13 @@ impl ModelSceneRenderer {
                     &self.fallback,
                     &spec.parameters,
                 ));
+                material_shadow_bind_groups.push(create_material_bind_group(
+                    device,
+                    &self.texture_bgl,
+                    material,
+                    &textures,
+                    &self.fallback,
+                ));
                 let idx = self.custom_pipelines.len() as u32;
                 self.custom_pipelines.push(create_custom_model_pipelines(
                     device,
@@ -1649,13 +1659,21 @@ impl ModelSceneRenderer {
                 ));
                 material_custom_pipeline.push(Some(idx));
             } else {
-                material_bind_groups.push(create_material_bind_group(
+                let bg = create_material_bind_group(
+                    device,
+                    &self.texture_bgl,
+                    material,
+                    &textures,
+                    &self.fallback,
+                );
+                material_shadow_bind_groups.push(create_material_bind_group(
                     device,
                     &self.texture_bgl,
                     material,
                     &textures,
                     &self.fallback,
                 ));
+                material_bind_groups.push(bg);
                 material_custom_pipeline.push(None);
             }
         }
@@ -1693,6 +1711,7 @@ impl ModelSceneRenderer {
                 meshes,
                 _textures: textures,
                 material_bind_groups,
+                material_shadow_bind_groups,
                 draws,
             }),
             stats,
@@ -1901,6 +1920,8 @@ impl ModelSceneRenderer {
         }
         let mut material_bind_groups: Vec<wgpu::BindGroup> =
             Vec::with_capacity(scene.materials.len());
+        let mut material_shadow_bind_groups: Vec<wgpu::BindGroup> =
+            Vec::with_capacity(scene.materials.len());
         let mut material_custom_pipeline: Vec<Option<u32>> =
             Vec::with_capacity(scene.materials.len());
         self.custom_pipelines.clear();
@@ -1915,6 +1936,14 @@ impl ModelSceneRenderer {
                     &self.fallback,
                     &spec.parameters,
                 ));
+                // Shadow pass uses the built-in shadow pipeline (texture_bgl layout).
+                material_shadow_bind_groups.push(create_material_bind_group(
+                    device,
+                    &self.texture_bgl,
+                    material,
+                    &textures,
+                    &self.fallback,
+                ));
                 let idx = self.custom_pipelines.len() as u32;
                 self.custom_pipelines.push(create_custom_model_pipelines(
                     device,
@@ -1925,18 +1954,27 @@ impl ModelSceneRenderer {
                 ));
                 material_custom_pipeline.push(Some(idx));
             } else {
-                material_bind_groups.push(create_material_bind_group(
+                let bg = create_material_bind_group(
+                    device,
+                    &self.texture_bgl,
+                    material,
+                    &textures,
+                    &self.fallback,
+                );
+                material_shadow_bind_groups.push(create_material_bind_group(
                     device,
                     &self.texture_bgl,
                     material,
                     &textures,
                     &self.fallback,
                 ));
+                material_bind_groups.push(bg);
                 material_custom_pipeline.push(None);
             }
         }
         self.textures = textures;
         self.material_bind_groups = material_bind_groups;
+        self.material_shadow_bind_groups = material_shadow_bind_groups;
 
         for mesh in &scene.meshes {
             self.meshes.push(upload_mesh(device, queue, mesh)?);
@@ -2109,20 +2147,12 @@ impl ModelSceneRenderer {
             let static_casters = self
                 .draws
                 .iter()
-                .filter(|draw| {
-                    !draw.blend
-                        && draw.custom_pipeline.is_none()
-                        && bounds_visible(draw.world_bounds, scene_translation, frustum)
-                })
+                .filter(|draw| !draw.blend && bounds_visible(draw.world_bounds, scene_translation, frustum))
                 .count();
             let dynamic_casters = self
                 .dynamic_draws
                 .iter()
-                .filter(|draw| {
-                    !draw.blend
-                        && draw.custom_pipeline.is_none()
-                        && bounds_visible(draw.bounds, Vec3::ZERO, frustum)
-                })
+                .filter(|draw| !draw.blend && bounds_visible(draw.bounds, Vec3::ZERO, frustum))
                 .count();
             (static_casters + dynamic_casters) as u32
         });
@@ -2149,24 +2179,42 @@ impl ModelSceneRenderer {
         if !self.draws.is_empty() {
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for draw in &self.draws {
-                // Custom-shader materials use a different group-1 layout; skip
-                // until a custom shadow variant is wired.
                 if !draw.blend
-                    && draw.custom_pipeline.is_none()
                     && self.visible_in_cascade(draw.world_bounds, self.scene_translation, cascade)
                 {
-                    self.encode_static_draw(pass, draw);
+                    let mesh = &self.meshes[draw.mesh as usize];
+                    let Some(bind_group) = self
+                        .material_shadow_bind_groups
+                        .get(draw.bind_group as usize)
+                        .or_else(|| self.material_bind_groups.get(draw.bind_group as usize))
+                    else {
+                        continue;
+                    };
+                    pass.set_bind_group(1, bind_group, &[]);
+                    let instance_start = draw.instance;
+                    let instance_end = instance_start + 1;
+                    if instance_end > self.instance_count {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.index_count, 0, instance_start..instance_end);
                 }
             }
         }
         if !self.dynamic_draws.is_empty() {
             pass.set_vertex_buffer(1, self.dynamic_instances.slice(..));
             for draw in &self.dynamic_draws {
-                if !draw.blend
-                    && draw.custom_pipeline.is_none()
-                    && self.visible_in_cascade(draw.bounds, Vec3::ZERO, cascade)
-                {
-                    self.encode_dynamic_draw(pass, draw);
+                if !draw.blend && self.visible_in_cascade(draw.bounds, Vec3::ZERO, cascade) {
+                    let Some(asset) = self.registered.get(&draw.model_id) else { continue; };
+                    let Some(mesh) = asset.meshes.get(draw.mesh as usize) else { continue; };
+                    let Some(bind_group) = asset.material_shadow_bind_groups.get(draw.bind_group as usize)
+                        .or_else(|| asset.material_bind_groups.get(draw.bind_group as usize)) else { continue; };
+                    if draw.instance_end > self.dynamic_instance_count { continue; }
+                    pass.set_bind_group(1, bind_group, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.index_count, 0, draw.instance_start..draw.instance_end);
                 }
             }
         }

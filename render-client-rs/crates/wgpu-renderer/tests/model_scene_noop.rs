@@ -654,7 +654,7 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>
 }
 
 #[test]
-fn noop_dynamic_model_custom_shader_renders_and_skips_shadow_casters() {
+fn noop_dynamic_model_custom_shader_renders_and_casts_shadows() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
         .expect("noop renderer");
     let wgsl = r#"
@@ -735,9 +735,9 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>
         .render_with_presentation(&PreparedFrame::default(), &custom_view(320, 200), None)
         .expect("custom dynamic model renders on NOOP");
     assert_eq!(1, renderer.model_scene_visible_draw_count());
-    // Custom-shader draws are skipped in the shadow pass for now.
+    // Custom draws cast shadows via the built-in shadow pipeline + texture_bgl bind group.
     for cascade in 0..4 {
-        assert_eq!(0, renderer.model_scene_shadow_caster_count(cascade));
+        assert_eq!(1, renderer.model_scene_shadow_caster_count(cascade));
     }
 }
 
