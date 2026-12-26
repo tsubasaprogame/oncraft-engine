@@ -650,6 +650,7 @@ pub struct UiInteractionState {
     open_dropdowns: BTreeSet<String>,
     text_inputs: BTreeMap<String, String>,
     text_carets: BTreeMap<String, TextInputCaret>,
+    text_preedits: BTreeMap<String, String>,
     focused_input: Option<String>,
     focused_input_action: Option<String>,
     active_slider: Option<ActiveSlider>,
@@ -951,6 +952,29 @@ impl UiInteractionState {
         self.text_input_insert(key, text);
     }
 
+    /// Store an IME preedit (composition) string for a text input key.
+    /// An empty string removes the preedit. The stored value is not mutated.
+    pub fn text_input_set_preedit(&mut self, key: &str, text: &str) {
+        if text.is_empty() {
+            self.text_preedits.remove(key);
+        } else {
+            self.text_preedits.insert(key.to_string(), text.to_string());
+        }
+    }
+
+    /// Non-empty IME preedit for a text input key, if present.
+    pub fn text_input_preedit(&self, key: &str) -> Option<&str> {
+        self.text_preedits
+            .get(key)
+            .map(String::as_str)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Remove IME preedit for a text input key.
+    pub fn text_input_clear_preedit(&mut self, key: &str) {
+        self.text_preedits.remove(key);
+    }
+
     pub fn focused_input(&self) -> Option<&str> {
         self.focused_input.as_deref()
     }
@@ -960,6 +984,16 @@ impl UiInteractionState {
     }
 
     pub fn set_focused_input(&mut self, key: Option<String>, action_id: Option<String>) {
+        let focus_changed = self.focused_input != key;
+        if focus_changed {
+            if let Some(previous) = self.focused_input.as_deref() {
+                self.text_preedits.remove(previous);
+            }
+        }
+        if key.is_none() {
+            // Passing None clears all preedits (including stale ones).
+            self.text_preedits.clear();
+        }
         self.focused_input = key;
         self.focused_input_action = action_id;
     }
@@ -2741,35 +2775,98 @@ impl RowLayout<'_> {
                 let text_scale = 0.55;
                 if focused {
                     let caret = self.state.text_input_caret(&key);
-                    let (start, end) = text_input_visible_window(self.atlas, &value, caret.cursor, max_text_w, text_scale);
-                    if value.is_empty() {
-                        let placeholder = placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default();
-                        if !placeholder.is_empty() {
-                            draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &placeholder, max_text_w, text_scale), text_x0, text_y, text_scale, self.theme.muted, self.width_screen, self.height_screen, self.clip);
+                    let preedit = self.state.text_input_preedit(&key).map(str::to_owned);
+                    if let Some(preedit) = preedit {
+                        // IME composition: render a display-only string (value + preedit at caret).
+                        // Stored value is not mutated; selection background is skipped while composing.
+                        let (display, display_cursor) =
+                            text_input_display_with_preedit(&value, caret.cursor, &preedit);
+                        let (start, end) = text_input_visible_window(
+                            self.atlas,
+                            &display,
+                            display_cursor,
+                            max_text_w,
+                            text_scale,
+                        );
+                        let preedit_start = caret.cursor.min(char_count(&value));
+                        let preedit_end = preedit_start + char_count(&preedit);
+                        let visible_start_x = text_x0;
+                        // Draw value-before segment.
+                        let before_a = start.max(0).min(preedit_start);
+                        let before_b = end.min(preedit_start);
+                        if before_b > before_a {
+                            let x0 = visible_start_x
+                                + self.atlas.measure(&slice_chars(&display, start, before_a)) * text_scale;
+                            let seg = slice_chars(&display, before_a, before_b);
+                            draw_text_at_clipped(self.frame, self.atlas, &seg, x0, text_y, text_scale, self.theme.ink, self.width_screen, self.height_screen, self.clip);
                         }
-                    } else {
-                        let visible = slice_chars(&value, start, end);
-                        let selection = normalized_selection(caret);
-                        if let Some((sel_start, sel_end)) = selection {
-                            let sel_start = sel_start.clamp(start, end);
-                            let sel_end = sel_end.clamp(start, end);
-                            if sel_start < sel_end {
-                                let left = text_x0 + self.atlas.measure(&slice_chars(&value, start, sel_start)) * text_scale;
-                                let right = text_x0 + self.atlas.measure(&slice_chars(&value, start, sel_end)) * text_scale;
-                                let mut sel_color = self.theme.accent;
-                                sel_color[3] = (sel_color[3] * 0.35).clamp(0.15, 0.45);
-                                let sel_rect = [left.max(box_rect[0] + 2.0), y + 4.0, right.min(box_rect[2] - 2.0), y + BUTTON_HEIGHT - 4.0];
-                                if sel_rect[2] > sel_rect[0] {
-                                    push_rect_clipped(self.frame, self.width_screen, self.height_screen, sel_rect, box_rect, sel_color);
-                                }
+                        // Draw preedit segment (accent).
+                        let pre_a = start.max(preedit_start);
+                        let pre_b = end.min(preedit_end);
+                        if pre_b > pre_a {
+                            let x0 = visible_start_x
+                                + self.atlas.measure(&slice_chars(&display, start, pre_a)) * text_scale;
+                            let seg = slice_chars(&display, pre_a, pre_b);
+                            draw_text_at_clipped(self.frame, self.atlas, &seg, x0, text_y, text_scale, self.theme.accent, self.width_screen, self.height_screen, self.clip);
+                            // Thin underline under visible preedit span.
+                            let x1 = visible_start_x
+                                + self.atlas.measure(&slice_chars(&display, start, pre_b)) * text_scale;
+                            let underline = [
+                                x0.max(box_rect[0] + 2.0),
+                                (y + BUTTON_HEIGHT - 5.0).max(y + 4.0),
+                                x1.min(box_rect[2] - 2.0),
+                                (y + BUTTON_HEIGHT - 4.0).max(y + 5.0),
+                            ];
+                            if underline[2] > underline[0] {
+                                push_rect_clipped(self.frame, self.width_screen, self.height_screen, underline, box_rect, self.theme.accent);
                             }
                         }
-                        draw_text_at_clipped(self.frame, self.atlas, &visible, text_x0, text_y, text_scale, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                        // Draw value-after segment.
+                        let after_a = start.max(preedit_end);
+                        let after_b = end.max(after_a);
+                        if after_b > after_a {
+                            let x0 = visible_start_x
+                                + self.atlas.measure(&slice_chars(&display, start, after_a)) * text_scale;
+                            let seg = slice_chars(&display, after_a, after_b);
+                            draw_text_at_clipped(self.frame, self.atlas, &seg, x0, text_y, text_scale, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                        }
+                        let caret_x = text_x0
+                            + self.atlas.measure(&slice_chars(&display, start, display_cursor.min(end).max(start)))
+                                * text_scale;
+                        let caret_x = caret_x.clamp(box_rect[0] + 2.0, box_rect[2] - 3.0);
+                        let caret_rect = [caret_x, y + 4.0, caret_x + 1.5, y + BUTTON_HEIGHT - 4.0];
+                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, caret_rect, box_rect, self.theme.ink);
+                    } else {
+                        let (start, end) = text_input_visible_window(self.atlas, &value, caret.cursor, max_text_w, text_scale);
+                        if value.is_empty() {
+                            let placeholder = placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default();
+                            if !placeholder.is_empty() {
+                                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &placeholder, max_text_w, text_scale), text_x0, text_y, text_scale, self.theme.muted, self.width_screen, self.height_screen, self.clip);
+                            }
+                        } else {
+                            let visible = slice_chars(&value, start, end);
+                            let selection = normalized_selection(caret);
+                            if let Some((sel_start, sel_end)) = selection {
+                                let sel_start = sel_start.clamp(start, end);
+                                let sel_end = sel_end.clamp(start, end);
+                                if sel_start < sel_end {
+                                    let left = text_x0 + self.atlas.measure(&slice_chars(&value, start, sel_start)) * text_scale;
+                                    let right = text_x0 + self.atlas.measure(&slice_chars(&value, start, sel_end)) * text_scale;
+                                    let mut sel_color = self.theme.accent;
+                                    sel_color[3] = (sel_color[3] * 0.35).clamp(0.15, 0.45);
+                                    let sel_rect = [left.max(box_rect[0] + 2.0), y + 4.0, right.min(box_rect[2] - 2.0), y + BUTTON_HEIGHT - 4.0];
+                                    if sel_rect[2] > sel_rect[0] {
+                                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, sel_rect, box_rect, sel_color);
+                                    }
+                                }
+                            }
+                            draw_text_at_clipped(self.frame, self.atlas, &visible, text_x0, text_y, text_scale, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                        }
+                        let caret_x = text_x0 + self.atlas.measure(&slice_chars(&value, start, caret.cursor.min(end).max(start))) * text_scale;
+                        let caret_x = caret_x.clamp(box_rect[0] + 2.0, box_rect[2] - 3.0);
+                        let caret_rect = [caret_x, y + 4.0, caret_x + 1.5, y + BUTTON_HEIGHT - 4.0];
+                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, caret_rect, box_rect, self.theme.ink);
                     }
-                    let caret_x = text_x0 + self.atlas.measure(&slice_chars(&value, start, caret.cursor.min(end).max(start))) * text_scale;
-                    let caret_x = caret_x.clamp(box_rect[0] + 2.0, box_rect[2] - 3.0);
-                    let caret_rect = [caret_x, y + 4.0, caret_x + 1.5, y + BUTTON_HEIGHT - 4.0];
-                    push_rect_clipped(self.frame, self.width_screen, self.height_screen, caret_rect, box_rect, self.theme.ink);
                 } else {
                     let shown = if value.is_empty() { placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default() } else { value.clone() };
                     let color = if value.is_empty() { self.theme.muted } else { self.theme.ink };
@@ -3042,6 +3139,23 @@ fn bind(text: &str, data: &UiData) -> String {
     }
     output.push_str(rest);
     output
+}
+
+/// Compose display text for a focused input with an IME preedit.
+///
+/// Inserts `preedit` at `cursor` (char index, clamped to `value`) without
+/// mutating the stored value. Returns the display string and the display caret
+/// cursor (char index) placed after the preedit. Char-safe (Unicode scalars).
+pub fn text_input_display_with_preedit(value: &str, cursor: usize, preedit: &str) -> (String, usize) {
+    let total = char_count(value);
+    let cursor = cursor.min(total);
+    let insert_at = byte_index_for_char(value, cursor);
+    let mut display = String::with_capacity(value.len() + preedit.len());
+    display.push_str(&value[..insert_at]);
+    display.push_str(preedit);
+    display.push_str(&value[insert_at..]);
+    let display_cursor = cursor + char_count(preedit);
+    (display, display_cursor)
 }
 
 /// Visible char window for a focused text input: keeps `cursor` inside
@@ -5125,5 +5239,101 @@ mod tests {
             super::text_input_click_index(&atlas, "", 5, 200.0, 0.55, 42.0),
             0
         );
+    }
+
+    #[test]
+    fn text_input_preedit_set_get_clear_and_empty_removes() {
+        let mut state = UiInteractionState::new();
+        assert_eq!(state.text_input_preedit("k"), None);
+
+        state.text_input_set_preedit("k", "пр");
+        assert_eq!(state.text_input_preedit("k"), Some("пр"));
+
+        state.text_input_set_preedit("k", "");
+        assert_eq!(state.text_input_preedit("k"), None);
+
+        state.text_input_set_preedit("k", "😀");
+        assert_eq!(state.text_input_preedit("k"), Some("😀"));
+        state.text_input_clear_preedit("k");
+        assert_eq!(state.text_input_preedit("k"), None);
+
+        // Clearing missing key is a no-op.
+        state.text_input_clear_preedit("missing");
+        assert_eq!(state.text_input_preedit("missing"), None);
+    }
+
+    #[test]
+    fn text_input_preedit_cleared_on_focus_change_blur_and_reset() {
+        let mut state = UiInteractionState::new();
+        state.set_focused_input(Some("a".to_owned()), Some("act".to_owned()));
+        state.text_input_set_preedit("a", " composing ");
+        assert_eq!(state.text_input_preedit("a"), Some(" composing "));
+
+        // Same key focus keeps preedit.
+        state.set_focused_input(Some("a".to_owned()), Some("act".to_owned()));
+        assert_eq!(state.text_input_preedit("a"), Some(" composing "));
+
+        // Focus change clears previous key preedit.
+        state.set_focused_input(Some("b".to_owned()), Some("act".to_owned()));
+        assert_eq!(state.text_input_preedit("a"), None);
+        assert_eq!(state.text_input_preedit("b"), None);
+
+        // Blur clears all preedits.
+        state.text_input_set_preedit("a", "x");
+        state.text_input_set_preedit("b", "y");
+        state.set_focused_input(None, None);
+        assert_eq!(state.text_input_preedit("a"), None);
+        assert_eq!(state.text_input_preedit("b"), None);
+        assert_eq!(state.focused_input(), None);
+
+        // Reset/default clears preedits.
+        state.set_focused_input(Some("a".to_owned()), Some("act".to_owned()));
+        state.text_input_set_preedit("a", "z");
+        state.reset();
+        assert_eq!(state.text_input_preedit("a"), None);
+        assert_eq!(state.focused_input(), None);
+
+        let fresh = UiInteractionState::default();
+        assert_eq!(fresh.text_input_preedit("any"), None);
+    }
+
+    #[test]
+    fn text_input_display_with_preedit_composes_without_mutating_value() {
+        // Middle insertion (ASCII value, Cyrillic preedit).
+        let value = "hello".to_string();
+        let (display, cursor) = super::text_input_display_with_preedit(&value, 2, "пр");
+        assert_eq!(display, "heпрllo");
+        assert_eq!(cursor, 4); // 2 + 2 chars
+        assert_eq!(value, "hello");
+
+        // End insertion.
+        let value = "hi".to_string();
+        let (display, cursor) = super::text_input_display_with_preedit(&value, 2, "!");
+        assert_eq!(display, "hi!");
+        assert_eq!(cursor, 3);
+        assert_eq!(value, "hi");
+
+        // Unicode (Cyrillic value + emoji preedit) at char boundary.
+        let value = "Прив🙂т".to_string(); // chars: П р и в 🙂 т
+        let total = char_count(&value);
+        assert_eq!(total, 6);
+        let (display, cursor) = super::text_input_display_with_preedit(&value, 4, "ё😀");
+        assert_eq!(display, "Привё😀🙂т");
+        assert_eq!(cursor, 6); // 4 + 2 preedit chars
+        // Stored value unchanged.
+        assert_eq!(value, "Прив🙂т");
+        assert_eq!(char_count(&display), total + 2);
+
+        // Cursor clamped past end is safe.
+        let value = "ab".to_string();
+        let (display, cursor) = super::text_input_display_with_preedit(&value, 99, "X");
+        assert_eq!(display, "abX");
+        assert_eq!(cursor, 3);
+
+        // Empty preedit behaves as no-op composition.
+        let value = "тест".to_string();
+        let (display, cursor) = super::text_input_display_with_preedit(&value, 2, "");
+        assert_eq!(display, "тест");
+        assert_eq!(cursor, 2);
     }
 }

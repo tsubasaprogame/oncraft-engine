@@ -2313,6 +2313,8 @@ impl WindowApp {
                     );
                     self.ui_interaction.text_input_set_caret(key, index, false);
                 }
+                // Clicking/focusing input relocates caret and cancels active IME composition.
+                self.ui_interaction.text_input_clear_preedit(key);
                 return;
             }
             // Any non-focus UI action blurs the active text input.
@@ -5511,11 +5513,27 @@ impl ApplicationHandler<ControlWake> for WindowApp {
             }
             WindowEvent::Ime(ime) => {
                 if let Some(key) = self.ui_interaction.focused_input().map(str::to_owned) {
-                    if let winit::event::Ime::Commit(text) = ime {
-                        if !text.is_empty() {
-                            self.ui_interaction.text_input_insert(&key, &text);
+                    match ime {
+                        winit::event::Ime::Preedit(text, _cursor) => {
+                            if text.is_empty() {
+                                self.ui_interaction.text_input_clear_preedit(&key);
+                            } else {
+                                self.ui_interaction.text_input_set_preedit(&key, &text);
+                            }
                             self.request_redraw();
                         }
+                        winit::event::Ime::Commit(text) => {
+                            self.ui_interaction.text_input_clear_preedit(&key);
+                            if !text.is_empty() {
+                                self.ui_interaction.text_input_insert(&key, &text);
+                            }
+                            self.request_redraw();
+                        }
+                        winit::event::Ime::Disabled => {
+                            self.ui_interaction.text_input_clear_preedit(&key);
+                            self.request_redraw();
+                        }
+                        _ => {}
                     }
                 }
             }
