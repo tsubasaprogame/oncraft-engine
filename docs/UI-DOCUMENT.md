@@ -313,10 +313,11 @@ sets the Ctrl+S target for built-in or external editor documents.
 ## 6. Limits
 
 - Vertical row layout only; no flex/grid engine (Taffy is not used), no
-  horizontal scrolling, scrollbar drag, scroll-into-view or drag-and-drop yet.
-  Scrollable windows/panels draw a passive vertical scrollbar thumb when content
-  overflows. `maxHeight`, viewport clamping, wheel scrolling and collapse cover
-  the responsive containers currently supported.
+  horizontal scrolling, scroll-into-view or drag-and-drop yet. Scrollable
+  windows/panels draw a vertical scrollbar thumb when content overflows; drag it
+  with the left button or click the track to jump. `maxHeight`, viewport
+  clamping, wheel scrolling and collapse cover the responsive containers
+  currently supported.
 - Focus is pointer- or Tab-driven: clicking raises a window, `Tab`/`Shift+Tab`
   cycle focused text inputs and `Esc` closes the topmost one. There is no general
   keyboard focus traversal for non-input widgets, per-window close button,

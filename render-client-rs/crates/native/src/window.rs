@@ -2393,6 +2393,7 @@ impl WindowApp {
             // Any non-focus UI action blurs and commits the active text input.
             self.commit_focused_text_input();
             self.ui_interaction.set_active_slider(None);
+            self.ui_interaction.set_active_scroll(None);
             if let Some(key) = p.strip_prefix("toggle:") {
                 self.ui_interaction.toggle_dropdown(key);
                 return;
@@ -2413,6 +2414,7 @@ impl WindowApp {
         if !is_focus {
             self.commit_focused_text_input();
             self.ui_interaction.set_active_slider(None);
+            self.ui_interaction.set_active_scroll(None);
             self.ui_interaction.close_all_dropdowns();
         }
         match id {
@@ -5349,6 +5351,14 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                 self.cursor = (x, y);
                 let dx = self.last_cursor_x.map(|last| x - last);
                 let dy = self.last_cursor_y.map(|last| y - last);
+                if self.ui_interaction.active_scroll().is_some() {
+                    if self.ui_interaction.drag_active_scroll(self.hud_cursor().1) {
+                        self.last_cursor_x = Some(x);
+                        self.last_cursor_y = Some(y);
+                        self.request_redraw();
+                        return;
+                    }
+                }
                 if let Some(mut slider) = self.ui_interaction.active_slider().cloned() {
                     let (hx, _) = self.hud_cursor();
                     let v = Self::slider_value_from_cursor(slider.min, slider.max, slider.step, slider.track_x0, slider.track_x1, hx);
@@ -5471,6 +5481,7 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                         } else {
                             self.iron_yard_drag_x = None;
                             self.ui_interaction.set_active_slider(None);
+                            self.ui_interaction.set_active_scroll(None);
                         }
                     }
                     return;
@@ -5560,6 +5571,9 @@ impl ApplicationHandler<ControlWake> for WindowApp {
                     MouseButton::Left if state == ElementState::Released => {
                         if self.ui_interaction.active_slider().is_some() {
                             self.ui_interaction.set_active_slider(None);
+                        }
+                        if self.ui_interaction.active_scroll().is_some() {
+                            self.ui_interaction.set_active_scroll(None);
                         }
                         self.map2d_dragging = false;
                         if let Some(drag) = self.gizmo_drag.take() {

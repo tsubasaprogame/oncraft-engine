@@ -654,6 +654,7 @@ pub struct UiInteractionState {
     focused_input: Option<String>,
     focused_input_action: Option<String>,
     active_slider: Option<ActiveSlider>,
+    active_scroll: Option<ActiveScroll>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -666,6 +667,17 @@ pub struct ActiveSlider {
     pub track_x1: f32,
     pub last_value: Option<String>,
     pub template: String,
+}
+
+/// Active left-button drag of a scrollbar thumb.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveScroll {
+    pub key: String,
+    pub track: [f32; 4],
+    pub content_height: f32,
+    pub viewport_height: f32,
+    /// Cursor-to-thumb-top offset captured at press time (logical px).
+    pub grab_dy: f32,
 }
 
 impl UiInteractionState {
@@ -1005,6 +1017,42 @@ impl UiInteractionState {
     pub fn set_active_slider(&mut self, slider: Option<ActiveSlider>) {
         self.active_slider = slider;
     }
+
+    pub fn active_scroll(&self) -> Option<&ActiveScroll> {
+        self.active_scroll.as_ref()
+    }
+
+    pub fn set_active_scroll(&mut self, scroll: Option<ActiveScroll>) {
+        self.active_scroll = scroll;
+    }
+
+    /// Updates the active scrollbar drag (if any) from a cursor Y position.
+    /// Returns `true` when a drag was active and the scroll offset was updated.
+    pub fn drag_active_scroll(&mut self, cursor_y: f32) -> bool {
+        let Some(active) = self.active_scroll.clone() else {
+            return false;
+        };
+        let offset = self.scroll_offset(&active.key);
+        let Some(thumb) = scrollbar_thumb_rect(
+            active.track,
+            active.content_height,
+            active.viewport_height,
+            offset,
+        ) else {
+            return true;
+        };
+        let thumb_height = (thumb[3] - thumb[1]).max(0.0);
+        let next = scroll_offset_for_drag(
+            active.track,
+            active.content_height,
+            active.viewport_height,
+            thumb_height,
+            active.grab_dy,
+            cursor_y,
+        );
+        self.set_scroll_offset(&active.key, next);
+        true
+    }
 }
 
 /// Outcome of a pointer press routed through the document interaction layer.
@@ -1056,6 +1104,10 @@ struct ScrollHit {
     key: String,
     rect: [f32; 4],
     max_scroll: f32,
+    /// Exact track rect used by the rendered thumb (right-edge gutter).
+    track: [f32; 4],
+    content_height: f32,
+    viewport_height: f32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1187,6 +1239,57 @@ impl UiOverlay {
     ) -> UiClickResult {
         state.begin_screen(&self.screen);
         state.focused_window = Some(window_id.to_string());
+        if let Some(area) = self
+            .meta
+            .scroll_areas
+            .iter()
+            .rev()
+            .find(|area| {
+                area.window_id == window_id
+                    && area.max_scroll > 0.0
+                    && cursor.0 >= area.track[0] - 2.0
+                    && cursor.0 <= area.track[2] + 2.0
+                    && cursor.1 >= area.track[1]
+                    && cursor.1 <= area.track[3]
+            })
+        {
+            let offset = state.scroll_offset(&area.key);
+            if let Some(thumb) = scrollbar_thumb_rect(
+                area.track,
+                area.content_height,
+                area.viewport_height,
+                offset,
+            ) {
+                let thumb_h = (thumb[3] - thumb[1]).max(0.0);
+                let on_thumb = cursor.0 >= area.track[0] - 2.0
+                    && cursor.0 <= area.track[2] + 2.0
+                    && cursor.1 >= thumb[1]
+                    && cursor.1 <= thumb[3];
+                let grab_dy = if on_thumb {
+                    cursor.1 - thumb[1]
+                } else {
+                    let grab_dy = thumb_h * 0.5;
+                    let next = scroll_offset_for_drag(
+                        area.track,
+                        area.content_height,
+                        area.viewport_height,
+                        thumb_h,
+                        grab_dy,
+                        cursor.1,
+                    );
+                    state.set_scroll_offset(&area.key, next);
+                    grab_dy
+                };
+                state.set_active_scroll(Some(ActiveScroll {
+                    key: area.key.clone(),
+                    track: area.track,
+                    content_height: area.content_height,
+                    viewport_height: area.viewport_height,
+                    grab_dy,
+                }));
+                return UiClickResult::Consumed;
+            }
+        }
         if let Some(toggle) = self
             .meta
             .toggles
@@ -2399,11 +2502,16 @@ impl RowLayout<'_> {
                 let offset = self.state.scroll_offset(&window.id).clamp(0.0, max_scroll);
                 self.state.set_scroll_offset(&window.id, offset);
                 if let Some(rect) = intersect_rect(body_raw, root_clip) {
+                    let track_top = rect[1].max(viewport_top);
+                    let track = [rect[2] - 4.0, track_top, rect[2] - 1.0, rect[3]];
                     self.meta.scroll_areas.push(ScrollHit {
                         window_id: window.id.clone(),
                         key: window.id.clone(),
                         rect,
                         max_scroll,
+                        track,
+                        content_height,
+                        viewport_height,
                     });
                 }
             }
@@ -3022,8 +3130,8 @@ impl RowLayout<'_> {
                             ],
                             self.clip,
                         );
+                        let viewport_height = (rect[3] - 1.0 - inner_y).max(0.0);
                         let max_scroll = if *scrollable {
-                            let viewport_height = (rect[3] - 1.0 - inner_y).max(0.0);
                             (inner - viewport_height).max(0.0)
                         } else {
                             0.0
@@ -3032,11 +3140,20 @@ impl RowLayout<'_> {
                             let offset = self.state.scroll_offset(&path).clamp(0.0, max_scroll);
                             self.state.set_scroll_offset(&path, offset);
                             if let Some(viewport) = viewport {
+                                let track = [
+                                    viewport[2] - 4.0,
+                                    viewport[1],
+                                    viewport[2] - 1.0,
+                                    viewport[3],
+                                ];
                                 self.meta.scroll_areas.push(ScrollHit {
                                     window_id: self.window_id.clone(),
                                     key: path.clone(),
                                     rect: viewport,
                                     max_scroll,
+                                    track,
+                                    content_height: inner,
+                                    viewport_height,
                                 });
                             }
                             offset
@@ -3222,7 +3339,7 @@ pub fn text_input_display_with_preedit(value: &str, cursor: usize, preedit: &str
 /// minimum height of 16 px (clamped to the track), and its vertical position is
 /// proportional to `offset / (content_height - viewport_height)` clamped to
 /// `0..=1`.
-fn scrollbar_thumb_rect(
+pub fn scrollbar_thumb_rect(
     track: [f32; 4],
     content_height: f32,
     viewport_height: f32,
@@ -3258,6 +3375,45 @@ fn scrollbar_thumb_rect(
     let thumb_x1 = x1;
     let thumb_x0 = thumb_x1 - thumb_w;
     Some([thumb_x0, thumb_y0, thumb_x1, thumb_y1])
+}
+
+/// Maps a vertical drag cursor position to a scroll offset for a scrollbar track.
+///
+/// `grab_dy` is the cursor-to-thumb-top offset captured at press time. The
+/// result is clamped to `[0, content_height - viewport_height]`. Non-finite or
+/// degenerate inputs return `0.0`.
+pub fn scroll_offset_for_drag(
+    track: [f32; 4],
+    content_height: f32,
+    viewport_height: f32,
+    thumb_height: f32,
+    grab_dy: f32,
+    cursor_y: f32,
+) -> f32 {
+    if !track[0].is_finite()
+        || !track[1].is_finite()
+        || !track[2].is_finite()
+        || !track[3].is_finite()
+        || !content_height.is_finite()
+        || !viewport_height.is_finite()
+        || !thumb_height.is_finite()
+        || !grab_dy.is_finite()
+        || !cursor_y.is_finite()
+    {
+        return 0.0;
+    }
+    let max_scroll = (content_height - viewport_height).max(0.0);
+    if max_scroll <= 0.0 {
+        return 0.0;
+    }
+    let track_height = (track[3] - track[1]).max(0.0);
+    let denom = (track_height - thumb_height).max(0.0);
+    if denom <= 1e-6 {
+        return 0.0;
+    }
+    let top_in_track = (cursor_y - grab_dy - track[1]).clamp(0.0, denom);
+    let ratio = top_in_track / denom;
+    (ratio * max_scroll).clamp(0.0, max_scroll)
 }
 
 /// Visible char window for a focused text input: keeps `cursor` inside
@@ -4336,6 +4492,142 @@ mod tests {
             super::scrollbar_thumb_rect([f32::NAN, 0.0, 4.0, 100.0], 200.0, 100.0, 0.0),
             None
         );
+    }
+
+    #[test]
+    fn scroll_offset_for_drag_maps_positions_and_clamps() {
+        let track = [0.0, 0.0, 4.0, 100.0];
+        let content = 200.0;
+        let viewport = 100.0;
+        let thumb_h = 50.0;
+        let grab_dy = 10.0;
+        // Cursor so thumb top is at track top.
+        let top = super::scroll_offset_for_drag(track, content, viewport, thumb_h, grab_dy, 10.0);
+        assert!((top - 0.0).abs() < 0.01);
+        // Mid position.
+        let mid = super::scroll_offset_for_drag(track, content, viewport, thumb_h, grab_dy, 35.0);
+        assert!((mid - 50.0).abs() < 0.1);
+        // Bottom clamp.
+        let bottom =
+            super::scroll_offset_for_drag(track, content, viewport, thumb_h, grab_dy, 1000.0);
+        assert!((bottom - 100.0).abs() < 0.01);
+        // Above track clamps to top.
+        let above =
+            super::scroll_offset_for_drag(track, content, viewport, thumb_h, grab_dy, -100.0);
+        assert!((above - 0.0).abs() < 0.01);
+        // Content fits / invalid.
+        assert_eq!(
+            super::scroll_offset_for_drag(track, 100.0, 100.0, thumb_h, grab_dy, 50.0),
+            0.0
+        );
+        assert_eq!(
+            super::scroll_offset_for_drag(track, 200.0, 100.0, thumb_h, f32::NAN, 50.0),
+            0.0
+        );
+        assert_eq!(
+            super::scroll_offset_for_drag(track, f32::INFINITY, 100.0, thumb_h, grab_dy, 50.0),
+            0.0
+        );
+    }
+
+    #[test]
+    fn scrollable_window_scrollbar_thumb_click_and_track_jump() {
+        let document = row_button_document("");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay");
+        // Window body is [25,54,323,143], scrollbar track is at right edge.
+        // Click on thumb at top.
+        let click = overlay.click(&mut state, (320.0, 62.0));
+        assert_eq!(UiClickResult::Consumed, click);
+        let active = state.active_scroll().expect("active scroll");
+        assert_eq!("w", active.key);
+        assert!((active.track[2] - 322.0).abs() < 0.1);
+
+        // Drag down updates scroll offset.
+        assert!(state.drag_active_scroll(100.0));
+        let dragged = state.scroll_offset("w");
+        assert!(dragged > 0.0);
+
+        // Release drag via clearing active scroll (window.rs does this on mouse release).
+        state.set_active_scroll(None);
+
+        // Click track below thumb jumps offset and arms active scroll.
+        let before = state.scroll_offset("w");
+        let jump_click = overlay.click(&mut state, (320.0, 130.0));
+        assert_eq!(UiClickResult::Consumed, jump_click);
+        assert!(state.active_scroll().is_some());
+        assert!(state.scroll_offset("w") > before);
+    }
+
+    #[test]
+    fn scrollable_panel_scrollbar_thumb_click_sets_active_scroll() {
+        let rows = (0..20)
+            .map(|index| format!(r#"{{"type":"label","text":"line {index}"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let document: UiDocument = serde_json::from_str(&format!(
+            r#"{{
+              "format":"oncraft.ui-document","version":3,
+              "screens":[{{"id":"main","windows":[{{
+                "id":"w","title":"W","anchor":"top-left","width":300,
+                "maxHeight":260,"scrollable":false,"rows":[
+                  {{"type":"panel","title":"P","maxHeight":100,"scrollable":true,"rows":[{rows}]}}
+                ]
+              }}]}}]
+            }}"#
+        ))
+        .expect("document");
+        let atlas = atlas();
+        let data = UiData::new();
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(&document, &options, [800, 600], &atlas, &mut state)
+            .expect("overlay");
+
+        // Scan near the right edge of the panel for the scrollbar track.
+        let mut activated = false;
+        for y in 90..180 {
+            let y = y as f32;
+            let result = overlay.click(&mut state, (306.0, y));
+            if matches!(result, UiClickResult::Consumed) && state.active_scroll().is_some() {
+                activated = true;
+                break;
+            }
+            state.set_active_scroll(None);
+        }
+        assert!(
+            activated,
+            "expected click on panel scrollbar track to activate scroll drag"
+        );
+        let active_key = state
+            .active_scroll()
+            .expect("active scroll")
+            .key
+            .clone();
+        assert!(
+            active_key.contains("/0"),
+            "panel path should include row index"
+        );
+
+        // Dragging updates offset, then release clears active scroll.
+        assert!(state.drag_active_scroll(150.0));
+        assert!(state.scroll_offset(&active_key) > 0.0);
+        state.set_active_scroll(None);
+        assert!(state.active_scroll().is_none());
     }
 
     #[test]
