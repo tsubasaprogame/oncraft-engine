@@ -27,7 +27,7 @@
 //! they stay deterministic and have no per-frame cost.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use oncraft_render_import::schema::AlphaMode;
 use oncraft_wgpu_renderer::ModelAlphaMode;
@@ -92,6 +92,15 @@ pub struct MaterialPatch {
     /// wrapped diffuse lighting.
     #[serde(default)]
     pub foliage: Option<bool>,
+    /// Path to an `oncraft.shader-material` v1 JSON document. Resolved relative
+    /// to the overrides file directory, then CWD. When set, the validated shader
+    /// replaces built-in PBR for the material (static model-scene path).
+    #[serde(default)]
+    pub shader_material: Option<String>,
+    /// Optional parameter rows (up to 4 `vec4<f32>`) passed to the custom
+    /// shader. When omitted, the shader document's own parameters are used.
+    #[serde(default)]
+    pub shader_parameters: Option<Vec<[f32; 4]>>,
 }
 
 impl MaterialPatch {
@@ -106,6 +115,11 @@ impl MaterialPatch {
             && self.occlusion_strength.is_none()
             && self.double_sided.is_none()
             && self.foliage.is_none()
+            && self
+                .shader_material
+                .as_deref()
+                .is_none_or(|value| value.trim().is_empty())
+            && self.shader_parameters.is_none()
     }
 
     fn validate(&self, context: &str) -> Result<(), MaterialOverrideError> {
@@ -143,10 +157,35 @@ impl MaterialPatch {
                 }
             }
         }
+        if let Some(params) = &self.shader_parameters {
+            if params.len() > 4 {
+                return Err(MaterialOverrideError::Invalid(format!(
+                    "{context}: shaderParameters supports at most 4 rows"
+                )));
+            }
+            for (index, row) in params.iter().enumerate() {
+                if !row.iter().all(|value| value.is_finite()) {
+                    return Err(MaterialOverrideError::Invalid(format!(
+                        "{context}: shaderParameters[{index}] must be finite"
+                    )));
+                }
+            }
+        }
+        if let Some(path) = &self.shader_material {
+            if path.trim().is_empty() {
+                return Err(MaterialOverrideError::Invalid(format!(
+                    "{context}: shaderMaterial must not be empty"
+                )));
+            }
+        }
         Ok(())
     }
 
-    fn apply(&self, material: &mut oncraft_wgpu_renderer::ModelMaterial) {
+    fn apply(
+        &self,
+        material: &mut oncraft_wgpu_renderer::ModelMaterial,
+        base_dir: Option<&Path>,
+    ) -> Result<(), MaterialOverrideError> {
         if let Some(base) = self.base_color {
             material.base_color = [
                 base[0].clamp(0.0, 1.0),
@@ -197,6 +236,60 @@ impl MaterialPatch {
         if let Some(foliage) = self.foliage {
             material.foliage = foliage;
         }
+        if let Some(shader_path) = &self.shader_material {
+            let path = PathBuf::from(shader_path);
+            let resolved = if path.is_absolute() {
+                path
+            } else if let Some(base) = base_dir {
+                base.join(&path)
+            } else {
+                path
+            };
+            let doc = crate::shader_materials::load_shader_material(&resolved).map_err(|e| {
+                MaterialOverrideError::Invalid(format!(
+                    "shaderMaterial {}: {e}",
+                    resolved.display()
+                ))
+            })?;
+            let mut parameters = doc.parameters_uniform();
+            if let Some(overrides) = &self.shader_parameters {
+                for (i, row) in overrides.iter().enumerate() {
+                    if i < parameters.len() {
+                        parameters[i] = *row;
+                    }
+                }
+            }
+            let blend = match doc.blend {
+                crate::shader_materials::ShaderMaterialBlend::Opaque => {
+                    oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Opaque
+                }
+                crate::shader_materials::ShaderMaterialBlend::Alpha => {
+                    oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Alpha
+                }
+            };
+            let cull = match doc.cull {
+                crate::shader_materials::ShaderMaterialCull::Back => {
+                    oncraft_wgpu_renderer::shader_material::CustomShaderCull::Back
+                }
+                crate::shader_materials::ShaderMaterialCull::Front => {
+                    oncraft_wgpu_renderer::shader_material::CustomShaderCull::Front
+                }
+                crate::shader_materials::ShaderMaterialCull::None => {
+                    oncraft_wgpu_renderer::shader_material::CustomShaderCull::None
+                }
+            };
+            let spec = oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new(
+                doc.name, doc.wgsl, parameters, blend, cull,
+            )
+            .map_err(|e| {
+                MaterialOverrideError::Invalid(format!(
+                    "shaderMaterial {}: {e}",
+                    resolved.display()
+                ))
+            })?;
+            material.custom_shader = Some(std::sync::Arc::new(spec));
+        }
+        Ok(())
     }
 }
 
@@ -238,6 +331,8 @@ pub struct MaterialOverrides {
     pub materials: Vec<MaterialOverride>,
     #[serde(default)]
     pub objects: Vec<ObjectOverride>,
+    #[serde(skip)]
+    base_dir: Option<PathBuf>,
 }
 
 /// What one application changed.
@@ -258,9 +353,10 @@ impl MaterialOverrides {
     pub fn load(path: &Path) -> Result<Self, MaterialOverrideError> {
         let bytes = std::fs::read(path)
             .map_err(|error| MaterialOverrideError::Io(format!("{}: {error}", path.display())))?;
-        let document: Self = serde_json::from_slice(&bytes)
+        let mut document: Self = serde_json::from_slice(&bytes)
             .map_err(|error| MaterialOverrideError::Json(format!("{}: {error}", path.display())))?;
         document.validate()?;
+        document.base_dir = path.parent().map(Path::to_path_buf);
         Ok(document)
     }
 
@@ -442,7 +538,9 @@ impl MaterialOverrides {
             .filter(|entry| entry.model_id.as_deref() == target)
         {
             let index = self.resolve_material(loaded, entry)?;
-            entry.patch.apply(&mut loaded.scene.materials[index]);
+            entry
+                .patch
+                .apply(&mut loaded.scene.materials[index], self.base_dir.as_deref())?;
             report.materials += 1;
         }
         for entry in self
@@ -468,7 +566,7 @@ impl MaterialOverrides {
             for draw_index in draws {
                 let base = loaded.scene.materials[loaded.scene.draws[draw_index].material].clone();
                 let mut material = base;
-                entry.patch.apply(&mut material);
+                entry.patch.apply(&mut material, self.base_dir.as_deref())?;
                 let material_index = loaded.scene.materials.len();
                 loaded.scene.materials.push(material);
                 loaded.material_names.push(Some(entry.name.clone()));
@@ -789,6 +887,7 @@ mod tests {
                 },
             }],
             objects: Vec::new(),
+            base_dir: None,
         };
         assert!(overrides
             .apply(&mut loaded)
@@ -805,6 +904,7 @@ mod tests {
                 patch: MaterialPatch::default(),
             }],
             objects: Vec::new(),
+            base_dir: None,
         };
         assert!(overrides
             .apply(&mut loaded)

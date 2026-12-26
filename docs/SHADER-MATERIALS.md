@@ -11,10 +11,15 @@ draw `--model-scene` рендерер создаёт отдельный material
 `b0..=9` + `b10` params uniform) и custom `RenderPipeline` из WGSL спека;
 encode выбирает custom pipeline по draw.
 
-Ещё не подключено: назначение shader-material через overrides/CLI на конкретный
-материал, dynamic registered model instances, skinned path, shadow-вариант для
-custom shader (такие draw пока пропускаются в shadow pass), golden/NOOP тест
-custom-пайплайна.
+Назначение через `oncraft.model-material-overrides` v1: в `patch` можно указать
+`shaderMaterial` (путь к `oncraft.shader-material` JSON, relative to overrides
+file) и опционально `shaderParameters` (до 4 `vec4`, переопределяют параметры
+документа). При применении overrides шейдер загружается/валидируется и
+сохраняется в `ModelMaterial.custom_shader`.
+
+Ещё не подключено: назначение через CLI-флаг напрямую, dynamic registered model
+instances, skinned path, shadow-вариант для custom shader (такие draw пока
+пропускаются в shadow pass), golden/NOOP тест custom-пайплайна.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,
