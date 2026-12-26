@@ -1767,22 +1767,77 @@ impl WindowApp {
             }
             self.preview_renderer = Some(renderer);
         }
-        let (frame, view) = if let Some(state) = self.demo.as_ref() {
+        let (frame, view, skinned, model_instances) = if let Some(state) = self.demo.as_ref() {
             let mut camera = crate::render_loop::camera_following_player(state, width as f32, height as f32);
             if let Some(yaw) = self.options.camera_yaw { camera.yaw = yaw; }
             let frame = crate::render_loop::frame_for(state, &camera);
             let mut view = ViewDescription::new(camera, width, height);
             view.elapsed_seconds = self.started.elapsed().as_secs_f32();
-            (frame, view)
+            (frame, view, None, None)
         } else if self.model_orbit.is_some() || self.map2d.is_some() {
-            // Minimal preview path for model/map modes: reuse current camera view.
-            (oncraft_client_core::PreparedFrame::default(), self.build_preview_view(width, height))
+            let view = self.build_preview_view(width, height);
+            let (skinned, model_instances) = if self.model_orbit.is_some() {
+                let scene_to_view = imported_scene_model_matrix(&view);
+                let imported_skinned = match (
+                    self.options.model_scene.as_ref().and_then(|loaded| loaded.animation.as_ref()),
+                    self.model_playback.as_ref(),
+                ) {
+                    (Some(animation), Some(playback)) => match self.model_state_machine.as_ref() {
+                        Some(machine) => Some(playback.frame_with_sample(animation, machine.sample(), false, scene_to_view)),
+                        None => Some(playback.frame_with_model(animation, scene_to_view)),
+                    },
+                    _ => None,
+                };
+                let named_skinned = animated_snapshot_instances_frame_with_state_machines(
+                    &self.options.models,
+                    &self.model_playbacks,
+                    &self.model_state_machines,
+                    None,
+                );
+                let attachment_instances = match (
+                    self.options.model_scene.as_ref().and_then(|loaded| loaded.animation.as_ref()),
+                    self.model_playback.as_ref(),
+                ) {
+                    (Some(animation), Some(playback)) if !self.options.attachments.is_empty() => {
+                        match self.model_state_machine.as_ref() {
+                            Some(machine) => attachment_frame_with_sample(animation, machine.sample(), false, &self.options.attachments),
+                            None => attachment_frame(animation, playback, &self.options.attachments),
+                        }
+                    }
+                    _ => None,
+                };
+                let skinned = merge_skinned_frames([None, named_skinned, imported_skinned]);
+                let instances = without_skinned_instances(
+                    merge_model_instance_frames(None, attachment_instances),
+                    &self.options.models,
+                );
+                (skinned, instances)
+            } else {
+                (None, None)
+            };
+            (oncraft_client_core::PreparedFrame::default(), view, skinned, model_instances)
         } else {
             return;
         };
         let Some(renderer) = self.preview_renderer.as_mut() else { return; };
 
-        if renderer.render(&frame, &view).is_err() { return; }
+        if let Some(instances) = model_instances.as_ref() {
+            renderer.set_model_instances(Some(instances));
+        }
+        let result = if skinned.is_some() {
+            renderer.render_with_presentation_and_pbr_and_skinned_particles_options(
+                &frame,
+                &view,
+                None,
+                None,
+                skinned.as_ref(),
+                None,
+                self.options.frame_options,
+            )
+        } else {
+            renderer.render(&frame, &view)
+        };
+        if result.is_err() { return; }
         let Ok((w,h,rgba)) = renderer.read_offscreen_rgba() else { return; };
         self.options.ui_images.retain(|i| i.key != "rtt://scene-preview");
         self.options.ui_images.push(OverlayImage { key: "rtt://scene-preview".to_string(), width: w, height: h, rgba });
