@@ -1438,6 +1438,8 @@ struct WindowApp {
     /// Per-screen document interaction state: scroll offsets, collapsed
     /// containers, closed windows and focused window.
     ui_interaction: UiInteractionState,
+    /// In-app clipboard for UI text inputs (Ctrl+C/X/V).
+    ui_clipboard: String,
     /// Versioned action/binding map plus its resolver and file location.
     input_map: InputMapStore,
     /// Priority router for pointer/wheel/keyboard, right-button gesture and
@@ -2184,6 +2186,25 @@ impl WindowApp {
                     self.ui_interaction.text_input_select_all(&key);
                     return true;
                 }
+                if character.eq_ignore_ascii_case("c") {
+                    if let Some(text) = self.ui_interaction.text_input_copy(&key) {
+                        self.ui_clipboard = text;
+                    }
+                    return true;
+                }
+                if character.eq_ignore_ascii_case("x") {
+                    if let Some(text) = self.ui_interaction.text_input_cut(&key) {
+                        self.ui_clipboard = text;
+                    }
+                    return true;
+                }
+                if character.eq_ignore_ascii_case("v") {
+                    if !self.ui_clipboard.is_empty() {
+                        let text = self.ui_clipboard.clone();
+                        self.ui_interaction.text_input_paste(&key, &text);
+                    }
+                    return true;
+                }
             }
         }
         if let Some(text) = event.text.as_ref().map(|s| s.as_str()) {
@@ -2713,6 +2734,7 @@ impl WindowApp {
             ui_screen,
             ui_external,
             ui_interaction: UiInteractionState::new(),
+            ui_clipboard: String::new(),
             input: {
                 let mut input = InputState::default();
                 // Диагностика и захваты: открыть экран корабля при старте.
