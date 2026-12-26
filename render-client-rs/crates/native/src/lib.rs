@@ -30,6 +30,7 @@ pub mod pick;
 pub mod render_loop;
 pub mod scene_edit;
 pub mod screenshot;
+pub mod shader_materials;
 pub mod state_machine;
 pub mod ui;
 pub mod ui_control;
@@ -71,6 +72,10 @@ pub use render_loop::{
     camera_following_player, frame_for, model_instance_frame_for, model_instance_world_model,
     particle_frame_for, pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities,
     visual_ships, ParticleAttachmentContext,
+};
+pub use shader_materials::{
+    load_shader_material, parse_shader_material, ShaderMaterialBlend, ShaderMaterialCull,
+    ShaderMaterialDocument, ShaderMaterialError,
 };
 pub use state_machine::{AnimationState, ParameterSet, StateMachine, StateMachineDocument};
 pub use ui::{

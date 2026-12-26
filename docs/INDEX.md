@@ -60,6 +60,7 @@ private tooling are not part of this export.
 - [Scene preview](SCENE_PREVIEW.md) - headless SceneDocument preview and persistent session protocol v1 (PNG) / v2 (raw RGBA8, camera-only delta, revision cancel).
 - [glTF import](GLTF-IMPORT.md) - deterministic glTF/GLB, textures, skins and meshopt LOD.
 - [Model scene runtime](MODEL-SCENE-RUNTIME.md) - imported glTF/GLB/OCPK scenes, GPU-skinned clips with 0.18 s crossfade, per-instance animation and bone attachments, state machines, five-slot PBR textures and material overrides (including named `--model` targets), the play-in-editor, `oncraft.scene-edit` v2 and standalone baking.
+- [Shader materials](SHADER-MATERIALS.md) - `oncraft.shader-material` v1: user WGSL material over a shared imported-scene ABI (group0 frame/CSM, group1 textures/parameters), CPU validation through naga and limits.
 - [Particles](RENDER-PARTICLES.md) - opt-in GPU billboards, data-driven `particleEmitters`, presets, deterministic stateless spawning, LOD/budget and attachments.
 - [RPG demo](RPG.md) - `play-rpg.bat`, original RPG slice, `SET_RPG_INPUT` and `rpgHud`.
 - [IRON YARD](IRON-YARD.md) - Derby Six demolition derby demo, `SET_IRON_YARD_INPUT`/`ironYardHud`/`ironYardScene` and `IYS1` scene rendering.

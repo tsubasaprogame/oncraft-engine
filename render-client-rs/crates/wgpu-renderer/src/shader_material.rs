@@ -1,0 +1,311 @@
+//! Runtime validation for user-supplied `oncraft.shader-material` WGSL.
+//!
+//! The document format itself is parsed by the native client
+//! (`native/src/shader_materials.rs`); this module owns the GPU-facing
+//! contract: entry points, vertex/instance ABI slots and the bind-group
+//! layout a custom material shader is allowed to reference.
+//!
+//! A custom shader reuses the imported-model ABI:
+//!
+//! * `@group(0) @binding(0)` — frame uniform (`ModelFrameUniform` in
+//!   `model_scene.rs`), `@binding(1)` — CSM depth array, `@binding(2)` —
+//!   comparison sampler;
+//! * `@group(1) @binding(0..=9)` — five texture/sampler pairs in the
+//!   `model_scene.wgsl` order (base colour, normal, metallic-roughness,
+//!   occlusion, emissive);
+//! * `@group(1) @binding(10)` — `array<vec4<f32>, 4>` material parameters;
+//! * one vertex entry point `vs_main` and one fragment entry point
+//!   `fs_main`; every other entry point and every storage/workgroup
+//!   resource is rejected so the host pipeline layout stays predictable.
+//!
+//! Validation is pure CPU work (naga parse + IR validation), so a broken
+//! document is rejected before any GPU object is created.
+
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+use naga::{AddressSpace, ShaderStage};
+
+/// Required vertex entry point name.
+pub const ENTRY_VERTEX: &str = "vs_main";
+/// Required fragment entry point name.
+pub const ENTRY_FRAGMENT: &str = "fs_main";
+/// Number of `vec4<f32>` parameter slots exposed to a custom material.
+pub const MAX_PARAMETERS: usize = 4;
+/// Bind group holding the shared frame uniform, shadow map and sampler.
+pub const GROUP_FRAME: u32 = 0;
+/// Bind group holding material textures and parameter slots.
+pub const GROUP_MATERIAL: u32 = 1;
+/// Highest allowed binding in [`GROUP_FRAME`] (frame, depth array, sampler).
+pub const FRAME_MAX_BINDING: u32 = 2;
+/// Highest binding in [`GROUP_MATERIAL`] (0..=9 texture/sampler pairs).
+pub const MATERIAL_TEXTURE_MAX_BINDING: u32 = 9;
+/// Binding of the `array<vec4<f32>, 4>` material parameter uniform.
+pub const MATERIAL_PARAMS_BINDING: u32 = 10;
+
+/// Reason a custom shader source was rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShaderMaterialValidationError {
+    Parse(String),
+    Validation(String),
+    MissingEntryPoint(&'static str),
+    UnexpectedEntryPoint { name: String, stage: String },
+    UnsupportedBinding { group: u32, binding: u32 },
+    NonReadOnlyResource { group: u32, binding: u32 },
+}
+
+impl std::fmt::Display for ShaderMaterialValidationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Parse(detail) => write!(formatter, "shader WGSL parse error: {detail}"),
+            Self::Validation(detail) => write!(formatter, "shader WGSL validation error: {detail}"),
+            Self::MissingEntryPoint(name) => {
+                write!(formatter, "shader is missing required entry point `{name}`")
+            }
+            Self::UnexpectedEntryPoint { name, stage } => write!(
+                formatter,
+                "shader entry point `{name}` ({stage}) is not allowed; only `{ENTRY_VERTEX}` and `{ENTRY_FRAGMENT}` are supported"
+            ),
+            Self::UnsupportedBinding { group, binding } => write!(
+                formatter,
+                "shader binding @group({group}) @binding({binding}) is outside the material ABI"
+            ),
+            Self::NonReadOnlyResource { group, binding } => write!(
+                formatter,
+                "shader binding @group({group}) @binding({binding}) must be a uniform or texture/sampler, not storage or workgroup memory"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ShaderMaterialValidationError {}
+
+/// What a validated shader declared, so the host can pick the matching
+/// bind-group layout and parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ShaderMaterialReflection {
+    /// Uses `@group(0) @binding(0)` (frame uniform).
+    pub uses_frame: bool,
+    /// Uses `@group(0) @binding(1)` or `@binding(2)` (shadow map/sampler).
+    pub uses_shadow: bool,
+    /// Uses `@group(1) @binding(10)` (material parameters).
+    pub uses_material_params: bool,
+    /// Material texture/sampler bindings in `0..=9` that were declared.
+    pub material_bindings: Vec<u32>,
+}
+
+/// Parse and validate one custom material WGSL module against the shared ABI.
+pub fn validate_shader_source(
+    source: &str,
+) -> Result<ShaderMaterialReflection, ShaderMaterialValidationError> {
+    if source.trim().is_empty() {
+        return Err(ShaderMaterialValidationError::Parse(
+            "shader source is empty".to_string(),
+        ));
+    }
+    let module = naga::front::wgsl::parse_str(source)
+        .map_err(|error| ShaderMaterialValidationError::Parse(error.to_string()))?;
+    let mut validator = Validator::new(ValidationFlags::all(), Capabilities::all());
+    validator
+        .validate(&module)
+        .map_err(|error| ShaderMaterialValidationError::Validation(error.to_string()))?;
+
+    let mut has_vertex = false;
+    let mut has_fragment = false;
+    for entry in &module.entry_points {
+        match (entry.name.as_str(), entry.stage) {
+            (ENTRY_VERTEX, ShaderStage::Vertex) => has_vertex = true,
+            (ENTRY_FRAGMENT, ShaderStage::Fragment) => has_fragment = true,
+            (name, stage) => {
+                return Err(ShaderMaterialValidationError::UnexpectedEntryPoint {
+                    name: name.to_string(),
+                    stage: format!("{stage:?}"),
+                });
+            }
+        }
+    }
+    if !has_vertex {
+        return Err(ShaderMaterialValidationError::MissingEntryPoint(
+            ENTRY_VERTEX,
+        ));
+    }
+    if !has_fragment {
+        return Err(ShaderMaterialValidationError::MissingEntryPoint(
+            ENTRY_FRAGMENT,
+        ));
+    }
+
+    let mut reflection = ShaderMaterialReflection::default();
+    for (_, variable) in module.global_variables.iter() {
+        let Some(binding) = &variable.binding else {
+            continue;
+        };
+        let (group, binding_slot) = (binding.group, binding.binding);
+        let allowed = match group {
+            GROUP_FRAME => binding_slot <= FRAME_MAX_BINDING,
+            GROUP_MATERIAL => binding_slot <= MATERIAL_PARAMS_BINDING,
+            _ => false,
+        };
+        if !allowed {
+            return Err(ShaderMaterialValidationError::UnsupportedBinding {
+                group,
+                binding: binding_slot,
+            });
+        }
+        if !matches!(variable.space, AddressSpace::Uniform | AddressSpace::Handle) {
+            return Err(ShaderMaterialValidationError::NonReadOnlyResource {
+                group,
+                binding: binding_slot,
+            });
+        }
+        match (group, binding_slot) {
+            (GROUP_FRAME, 0) => reflection.uses_frame = true,
+            (GROUP_FRAME, _) => reflection.uses_shadow = true,
+            (GROUP_MATERIAL, MATERIAL_PARAMS_BINDING) => reflection.uses_material_params = true,
+            (GROUP_MATERIAL, slot) => reflection.material_bindings.push(slot),
+            _ => {}
+        }
+    }
+    reflection.material_bindings.sort_unstable();
+    reflection.material_bindings.dedup();
+    debug_assert!(reflection
+        .material_bindings
+        .iter()
+        .all(|slot| *slot <= MATERIAL_TEXTURE_MAX_BINDING));
+    Ok(reflection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID: &str = r#"
+struct Frame {
+    view_proj: mat4x4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(0) var base_texture: texture_2d<f32>;
+@group(1) @binding(1) var base_sampler: sampler;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(input: VsIn) -> @builtin(position) vec4<f32> {
+    return frame.view_proj * vec4<f32>(input.position, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    let sample = textureSample(base_texture, base_sampler, vec2<f32>(0.5, 0.5));
+    return sample * material_params[0];
+}
+"#;
+
+    #[test]
+    fn accepts_shader_on_shared_abi_and_reflects_bindings() {
+        let reflection = validate_shader_source(VALID).expect("valid shader");
+        assert!(reflection.uses_frame);
+        assert!(!reflection.uses_shadow);
+        assert!(reflection.uses_material_params);
+        assert_eq!(reflection.material_bindings, vec![0, 1]);
+    }
+
+    #[test]
+    fn accepts_shadow_bindings_in_group_zero() {
+        let source = format!(
+            "{VALID}\n@group(0) @binding(1) var shadow_map: texture_depth_2d_array;\n@group(0) @binding(2) var shadow_sampler: sampler_comparison;\n"
+        );
+        let reflection = validate_shader_source(&source).expect("shadow bindings allowed");
+        assert!(reflection.uses_shadow);
+    }
+
+    #[test]
+    fn rejects_empty_and_syntactically_broken_source() {
+        assert!(matches!(
+            validate_shader_source("   "),
+            Err(ShaderMaterialValidationError::Parse(_))
+        ));
+        assert!(matches!(
+            validate_shader_source("@vertex fn vs_main( -> {"),
+            Err(ShaderMaterialValidationError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_missing_entry_points_and_extra_entries() {
+        let vertex_only = r#"
+            @vertex fn vs_main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }
+        "#;
+        assert_eq!(
+            validate_shader_source(vertex_only),
+            Err(ShaderMaterialValidationError::MissingEntryPoint(
+                ENTRY_FRAGMENT
+            ))
+        );
+        let fragment_only = r#"
+            @fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }
+        "#;
+        assert_eq!(
+            validate_shader_source(fragment_only),
+            Err(ShaderMaterialValidationError::MissingEntryPoint(
+                ENTRY_VERTEX
+            ))
+        );
+        let extra_compute = format!("{VALID}\n@compute @workgroup_size(1) fn extra() {{}}\n");
+        assert!(matches!(
+            validate_shader_source(&extra_compute),
+            Err(ShaderMaterialValidationError::UnexpectedEntryPoint { name, .. }) if name == "extra"
+        ));
+        let extra_fs = format!(
+            "{VALID}\n@fragment fn fs_shadow() -> @location(0) vec4<f32> {{ return vec4<f32>(1.0); }}\n"
+        );
+        assert!(matches!(
+            validate_shader_source(&extra_fs),
+            Err(ShaderMaterialValidationError::UnexpectedEntryPoint { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_bindings_outside_the_material_abi() {
+        let group_three = VALID.replace(
+            "@group(1) @binding(0) var base_texture",
+            "@group(3) @binding(0) var base_texture",
+        );
+        assert_eq!(
+            validate_shader_source(&group_three),
+            Err(ShaderMaterialValidationError::UnsupportedBinding {
+                group: 3,
+                binding: 0
+            })
+        );
+        // Bind an out-of-range slot through the only permitted entry points.
+        let source = VALID.replace(
+            "@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;",
+            "@group(1) @binding(11) var<uniform> material_params: array<vec4<f32>, 4>;",
+        );
+        assert_eq!(
+            validate_shader_source(&source),
+            Err(ShaderMaterialValidationError::UnsupportedBinding {
+                group: 1,
+                binding: 11
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_storage_resources_in_abi_slots() {
+        let storage = VALID.replace(
+            "@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;",
+            "@group(1) @binding(10) var<storage, read_write> material_params: array<vec4<f32>, 4>;",
+        );
+        assert_eq!(
+            validate_shader_source(&storage),
+            Err(ShaderMaterialValidationError::NonReadOnlyResource {
+                group: 1,
+                binding: 10
+            })
+        );
+    }
+}

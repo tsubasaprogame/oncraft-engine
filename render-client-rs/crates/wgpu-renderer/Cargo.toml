@@ -16,11 +16,13 @@ pollster = { workspace = true }
 fontdue = { workspace = true }
 png = { workspace = true }
 flate2 = { workspace = true }
+# Runtime WGSL parsing/validation for user-supplied `oncraft.shader-material`
+# sources. Pinned to the naga version wgpu 30 already locks, so the lockfile
+# gains no new crate.
+naga = "=30.0.2"
 
 [dev-dependencies]
 # NOOP is a CPU-only wgpu backend: it validates API usage and WGSL without
 # creating a D3D12 device. Host GPU acceptance stays in the sandbox.
 wgpu = { workspace = true, features = ["noop"] }
-# Same version as wgpu; validates WGSL before any backend device exists.
-naga = "=30.0.2"
 oncraft-asset = { path = "../oncraft-asset" }

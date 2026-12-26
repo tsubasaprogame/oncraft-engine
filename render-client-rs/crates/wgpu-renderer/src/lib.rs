@@ -33,6 +33,7 @@ pub mod render_graph;
 pub mod renderer;
 pub mod scene;
 pub mod shadow;
+pub mod shader_material;
 pub mod skinning;
 pub mod sky;
 pub mod sprite_batch;

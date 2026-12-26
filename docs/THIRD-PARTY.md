@@ -60,7 +60,7 @@ Versions are the locked versions from `Cargo.lock`.
 | ktx2 | 0.5.0 | Apache-2.0 | KTX2 header/index/DFD writing in `oncraft-gltf-import` | Pure Rust, no unsafe |
 | basis-universal / basis-universal-sys | 0.3.1 | MIT OR Apache-2.0 | Cook-time UASTC encode + BC7 transcode | Vendored Binomial codec; Apache-2.0/BSD/Zlib components retained |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | Error derives in render-import | glTF still uses 1.0.69 transitively |
-| naga | 30.0.2 | MIT OR Apache-2.0 | WGSL validation in tests | Dev-dependency only |
+| naga | 30.0.2 | MIT OR Apache-2.0 | Runtime WGSL validation for `oncraft.shader-material` (and tests) | Runtime dependency |
 | proptest | 1.12.0 | MIT OR Apache-2.0 | OCPK property tests | Dev-dependency only |
 | minimp3-sys | 0.6.0 | MIT | Raw minimp3 0.6.x C bindings for default MP3 decode | `audio-codecs-native`; avoids the vulnerable `minimp3` wrapper/`slice-ring-buffer` |
 | claxon | 0.4.3 | Apache-2.0 | Default FLAC decode in the audio JNI cdylib | `audio-codecs-native`, permissive path |

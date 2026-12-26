@@ -1,0 +1,314 @@
+//! Versioned custom WGSL material document (`oncraft.shader-material` v1).
+//!
+//! A custom material replaces the built-in PBR shading of a model draw with
+//! user-authored WGSL while reusing the shared imported-model ABI: frame and
+//! shadow bindings in group 0, material textures and a `vec4<f32>` parameter
+//! array in group 1. The WGSL is parsed and validated on the CPU through
+//! `oncraft_wgpu_renderer::shader_material` before any GPU object is created.
+//!
+//! ```json
+//! {
+//!   "format": "oncraft.shader-material",
+//!   "version": 1,
+//!   "name": "unlit-rim",
+//!   "wgsl": "@group(0) @binding(0) var<uniform> frame: Frame; ...",
+//!   "parameters": [[1.0, 0.2, 0.1, 1.0]],
+//!   "blend": "opaque",
+//!   "cull": "back"
+//! }
+//! ```
+//!
+//! Parameters are padded with zero rows to four `vec4<f32>` slots.
+
+use std::path::Path;
+
+use oncraft_wgpu_renderer::shader_material::{
+    validate_shader_source, ShaderMaterialReflection, MAX_PARAMETERS,
+};
+use serde::Deserialize;
+
+pub const FORMAT: &str = "oncraft.shader-material";
+pub const VERSION: u32 = 1;
+const MAX_NAME_LENGTH: usize = 128;
+
+/// Error while reading or validating a custom shader material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShaderMaterialError {
+    Io(String),
+    Json(String),
+    Unsupported(String),
+    Invalid(String),
+}
+
+impl std::fmt::Display for ShaderMaterialError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(detail) => write!(formatter, "shader material I/O: {detail}"),
+            Self::Json(detail) => write!(formatter, "shader material JSON: {detail}"),
+            Self::Unsupported(detail) => write!(formatter, "unsupported shader material: {detail}"),
+            Self::Invalid(detail) => write!(formatter, "invalid shader material: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for ShaderMaterialError {}
+
+/// Blend mode requested for the material pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShaderMaterialBlend {
+    #[default]
+    Opaque,
+    Alpha,
+}
+
+impl ShaderMaterialBlend {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Opaque => "opaque",
+            Self::Alpha => "alpha",
+        }
+    }
+}
+
+/// Face culling requested for the material pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShaderMaterialCull {
+    #[default]
+    Back,
+    Front,
+    None,
+}
+
+impl ShaderMaterialCull {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Back => "back",
+            Self::Front => "front",
+            Self::None => "none",
+        }
+    }
+}
+
+/// Parsed v1 `oncraft.shader-material` document.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShaderMaterialDocument {
+    pub format: String,
+    pub version: u32,
+    pub name: String,
+    pub wgsl: String,
+    #[serde(default)]
+    pub parameters: Vec<[f32; 4]>,
+    #[serde(default)]
+    pub blend: ShaderMaterialBlend,
+    #[serde(default)]
+    pub cull: ShaderMaterialCull,
+}
+
+/// Read and validate a shader material file.
+pub fn load_shader_material(path: &Path) -> Result<ShaderMaterialDocument, ShaderMaterialError> {
+    ShaderMaterialDocument::load(path)
+}
+
+/// Parse a shader material document from JSON and validate it.
+pub fn parse_shader_material(json: &str) -> Result<ShaderMaterialDocument, ShaderMaterialError> {
+    let document: ShaderMaterialDocument =
+        serde_json::from_str(json).map_err(|error| ShaderMaterialError::Json(error.to_string()))?;
+    document.validate()?;
+    Ok(document)
+}
+
+impl ShaderMaterialDocument {
+    pub fn load(path: &Path) -> Result<Self, ShaderMaterialError> {
+        let bytes = std::fs::read(path)
+            .map_err(|error| ShaderMaterialError::Io(format!("{}: {error}", path.display())))?;
+        let document: Self = serde_json::from_slice(&bytes)
+            .map_err(|error| ShaderMaterialError::Json(format!("{}: {error}", path.display())))?;
+        document.validate()?;
+        Ok(document)
+    }
+
+    /// Validate document fields and run WGSL parse/IR validation.
+    pub fn validate(&self) -> Result<ShaderMaterialReflection, ShaderMaterialError> {
+        if self.format != FORMAT {
+            return Err(ShaderMaterialError::Unsupported(format!(
+                "format '{}', expected '{FORMAT}'",
+                self.format
+            )));
+        }
+        if self.version != VERSION {
+            return Err(ShaderMaterialError::Unsupported(format!(
+                "schema version {}, expected {VERSION}",
+                self.version
+            )));
+        }
+        if self.name.trim().is_empty() {
+            return Err(ShaderMaterialError::Invalid(
+                "name must not be empty".to_string(),
+            ));
+        }
+        if self.name.len() > MAX_NAME_LENGTH
+            || self.name.chars().any(|character| character.is_control())
+        {
+            return Err(ShaderMaterialError::Invalid(format!(
+                "name must be at most {MAX_NAME_LENGTH} printable characters"
+            )));
+        }
+        if self.parameters.len() > MAX_PARAMETERS {
+            return Err(ShaderMaterialError::Invalid(format!(
+                "at most {MAX_PARAMETERS} parameters are supported, got {}",
+                self.parameters.len()
+            )));
+        }
+        for (index, row) in self.parameters.iter().enumerate() {
+            if !row.iter().all(|value| value.is_finite()) {
+                return Err(ShaderMaterialError::Invalid(format!(
+                    "parameters[{index}] must contain only finite numbers"
+                )));
+            }
+        }
+        validate_shader_source(&self.wgsl)
+            .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))
+    }
+
+    /// Parameter rows padded to the fixed four-slot uniform.
+    pub fn parameters_uniform(&self) -> [[f32; 4]; MAX_PARAMETERS] {
+        let mut rows = [[0.0; 4]; MAX_PARAMETERS];
+        for (target, source) in rows.iter_mut().zip(self.parameters.iter()) {
+            *target = *source;
+        }
+        rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WGSL: &str = r#"
+struct Frame {
+    view_proj: mat4x4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(0) var base_texture: texture_2d<f32>;
+@group(1) @binding(1) var base_sampler: sampler;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+};
+
+@vertex
+fn vs_main(input: VsIn) -> @builtin(position) vec4<f32> {
+    return frame.view_proj * vec4<f32>(input.position, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return textureSample(base_texture, base_sampler, vec2<f32>(0.0)) * material_params[0];
+}
+"#;
+
+    fn document_json(extra: &str) -> String {
+        let wgsl = serde_json::to_string(WGSL).expect("escape wgsl");
+        format!(
+            r#"{{"format":"oncraft.shader-material","version":1,"name":"unlit-rim","wgsl":{wgsl}{extra}}}"#
+        )
+    }
+
+    #[test]
+    fn parses_and_validates_document_with_defaults() {
+        let document = parse_shader_material(&document_json("")).expect("valid document");
+        assert_eq!(document.name, "unlit-rim");
+        assert_eq!(document.blend, ShaderMaterialBlend::Opaque);
+        assert_eq!(document.cull, ShaderMaterialCull::Back);
+        assert!(document.parameters.is_empty());
+        assert_eq!(document.parameters_uniform(), [[0.0; 4]; MAX_PARAMETERS]);
+        let reflection = document.validate().expect("validates again");
+        assert!(reflection.uses_frame);
+        assert!(reflection.uses_material_params);
+        assert_eq!(reflection.material_bindings, vec![0, 1]);
+    }
+
+    #[test]
+    fn parses_blend_cull_and_pads_parameters() {
+        let document = parse_shader_material(&document_json(
+            r#","parameters":[[0.5,0.25,0.125,1.0]],"blend":"alpha","cull":"none""#,
+        ))
+        .expect("valid document");
+        assert_eq!(document.blend, ShaderMaterialBlend::Alpha);
+        assert_eq!(document.cull, ShaderMaterialCull::None);
+        let rows = document.parameters_uniform();
+        assert_eq!(rows[0], [0.5, 0.25, 0.125, 1.0]);
+        assert_eq!(rows[1], [0.0; 4]);
+        assert_eq!(rows[3], [0.0; 4]);
+    }
+
+    #[test]
+    fn rejects_format_version_and_unknown_fields() {
+        let wrong_format = document_json("").replace(FORMAT, "oncraft.material");
+        assert!(matches!(
+            parse_shader_material(&wrong_format),
+            Err(ShaderMaterialError::Unsupported(_))
+        ));
+        let wrong_version = document_json("").replace(r#""version":1"#, r#""version":2"#);
+        assert!(matches!(
+            parse_shader_material(&wrong_version),
+            Err(ShaderMaterialError::Unsupported(_))
+        ));
+        let unknown = document_json(r#","extra":true"#);
+        assert!(matches!(
+            parse_shader_material(&unknown),
+            Err(ShaderMaterialError::Json(_))
+        ));
+        let bad_cull = document_json(r#","cull":"sideways""#);
+        assert!(matches!(
+            parse_shader_material(&bad_cull),
+            Err(ShaderMaterialError::Json(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_bad_name_and_parameter_rows() {
+        let empty_name = document_json("").replace(r#""name":"unlit-rim""#, r#""name":"  ""#);
+        assert!(matches!(
+            parse_shader_material(&empty_name),
+            Err(ShaderMaterialError::Invalid(_))
+        ));
+        let long_name = document_json("").replace(
+            r#""name":"unlit-rim""#,
+            &format!(r#""name":"{}""#, "a".repeat(MAX_NAME_LENGTH + 1)),
+        );
+        assert!(matches!(
+            parse_shader_material(&long_name),
+            Err(ShaderMaterialError::Invalid(_))
+        ));
+        let too_many =
+            document_json(r#","parameters":[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]]"#);
+        assert!(matches!(
+            parse_shader_material(&too_many),
+            Err(ShaderMaterialError::Invalid(_))
+        ));
+        // Out-of-range numeric literal fails JSON parsing or the finite check.
+        let huge = document_json(r#","parameters":[[1.0,1.0,1.0,1.0]]"#)
+            .replace("[1.0,1.0,1.0,1.0]", "[1.0,1e400,1.0,1.0]");
+        assert!(parse_shader_material(&huge).is_err());
+    }
+
+    #[test]
+    fn surfaces_wgsl_validation_errors() {
+        let broken = document_json("").replace("fn vs_main", "fn vs_renamed");
+        let error = parse_shader_material(&broken).expect_err("missing vs_main");
+        assert!(matches!(error, ShaderMaterialError::Invalid(_)));
+        assert!(error.to_string().contains("vs_main"), "{error}");
+        let wrong_binding = document_json("").replace(
+            "@group(1) @binding(10) var<uniform> material_params",
+            "@group(1) @binding(10) var<storage, read_write> material_params",
+        );
+        let error = parse_shader_material(&wrong_binding).expect_err("storage rejected");
+        assert!(matches!(error, ShaderMaterialError::Invalid(_)));
+        assert!(error.to_string().contains("uniform"), "{error}");
+    }
+}
