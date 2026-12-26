@@ -86,9 +86,9 @@ use crate::render_loop::{
 use crate::scene_edit;
 use crate::state_machine::StateMachine;
 use crate::ui::{
-    build_overlay_with_state as build_ui_overlay_with_state, UiAssets, UiClickResult, UiData,
-    UiDocument, UiFrameOptions, UiInteractionState, UiOverlay, UiPointerState,
-    SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
+    build_overlay_with_state as build_ui_overlay_with_state, text_input_click_index, UiAssets,
+    UiClickResult, UiData, UiDocument, UiFrameOptions, UiInteractionState, UiOverlay,
+    UiPointerState, SELECTION_EDIT_SCREEN, SELECTION_SCREEN,
 };
 use crate::ui_control::{
     resolve_action, ActionExpectation, ActionSource, ClientState, ControlAction, ControlError,
@@ -2283,15 +2283,36 @@ impl WindowApp {
                 self.forward_ui_action_to_host(id, Some(&out));
                 return;
             }
-            if let Some(key) = p.strip_prefix("focus:") {
+            if let Some(rest) = p.strip_prefix("focus:") {
+                // Payload may carry text geometry: `focus:{key}|{text_x0}|{max_text_w}`.
+                // Key is the first `|`-separated part (keys don't contain `|`).
+                let mut parts = rest.splitn(3, '|');
+                let key = parts.next().unwrap_or_default();
+                let text_x0 = parts.next().and_then(|v| v.parse::<f32>().ok());
+                let max_text_w = parts.next().and_then(|v| v.parse::<f32>().ok());
                 let current = self
                     .ui_interaction
                     .text_input(key)
                     .unwrap_or("")
                     .to_string();
-                self.ui_interaction.set_text_input(key, current);
+                self.ui_interaction.set_text_input(key, current.clone());
                 self.ui_interaction
                     .set_focused_input(Some(key.to_string()), Some(id.to_string()));
+                if let (Some(text_x0), Some(max_text_w), Some(atlas)) =
+                    (text_x0, max_text_w, self.hud_atlas.as_ref())
+                {
+                    let relative_x = self.hud_cursor().0 - text_x0;
+                    let caret = self.ui_interaction.text_input_caret(key).cursor;
+                    let index = text_input_click_index(
+                        atlas,
+                        &current,
+                        caret,
+                        max_text_w,
+                        0.55,
+                        relative_x,
+                    );
+                    self.ui_interaction.text_input_set_caret(key, index, false);
+                }
                 return;
             }
             // Any non-focus UI action blurs the active text input.

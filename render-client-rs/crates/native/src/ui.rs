@@ -2776,7 +2776,11 @@ impl RowLayout<'_> {
                     draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &shown, max_text_w, text_scale), text_x0, text_y, text_scale, color, self.width_screen, self.height_screen, self.clip);
                 }
                 // Click focuses input; actual text is owned by UiInteractionState and edited by window.
-                self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("focus:{key}")) });
+                // Payload carries text geometry so window can place caret at click position.
+                self.push_region(rect, OverlayAction::UiAction {
+                    id: action.id.clone(),
+                    payload: Some(format!("focus:{key}|{text_x0}|{max_text_w}")),
+                });
                 if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
                 y + BUTTON_HEIGHT + ROW_GAP
             }
@@ -3072,6 +3076,49 @@ fn text_input_visible_window(
         }
     }
     (start, end)
+}
+
+/// Map a click position inside a focused text input to the nearest char boundary.
+///
+/// Uses the same visible window as rendering (`text_input_visible_window`) and
+/// returns a char index within `[start, end]`. `relative_x` is in logical pixels
+/// from the text start (`text_x0`) and is clamped to the visible text width.
+/// Ties (exact midpoint) round to the later boundary for deterministic behavior.
+pub fn text_input_click_index(
+    atlas: &GlyphAtlas,
+    text: &str,
+    current_cursor: usize,
+    max_width: f32,
+    scale: f32,
+    relative_x: f32,
+) -> usize {
+    let total = char_count(text);
+    if total == 0 {
+        return 0;
+    }
+    let (start, end) = text_input_visible_window(atlas, text, current_cursor, max_width, scale);
+    if start >= end {
+        return start.min(total);
+    }
+    let visible_width = atlas.measure(&slice_chars(text, start, end)) * scale;
+    let target = if relative_x.is_finite() {
+        relative_x.clamp(0.0, visible_width.max(0.0))
+    } else {
+        0.0
+    };
+
+    let mut best_index = start;
+    let mut best_dist = (target - 0.0).abs();
+    for index in (start + 1)..=end {
+        let x = atlas.measure(&slice_chars(text, start, index)) * scale;
+        let dist = (target - x).abs();
+        // Prefer later boundary on exact tie for deterministic midpoint rounding.
+        if dist < best_dist || (dist == best_dist && index > best_index) {
+            best_dist = dist;
+            best_index = index;
+        }
+    }
+    best_index
 }
 
 fn fit_text(atlas: &GlyphAtlas, text: &str, max_width: f32, scale: f32) -> String {
@@ -3911,13 +3958,15 @@ mod tests {
         assert!(matches!(&click, UiClickResult::Action(OverlayAction::UiAction { id, .. }) if id == "name"));
         // apply focus as window would
         if let UiClickResult::Action(OverlayAction::UiAction { id, payload }) = click {
-            if let Some(key) = payload.as_deref().and_then(|p| p.strip_prefix("focus:")) {
+            if let Some(rest) = payload.as_deref().and_then(|p| p.strip_prefix("focus:")) {
+                let key = rest.split('|').next().unwrap_or_default();
                 let current = state.text_input(key).unwrap_or("").to_owned();
                 state.set_text_input(key, current);
                 state.set_focused_input(Some(key.to_owned()), Some(id));
             }
         }
-        assert!(state.focused_input().is_some());
+        let focused = state.focused_input().expect("focused input");
+        assert!(!focused.contains('|'), "focused key must not include geometry: {focused}");
 
         // dropdown toggles open then exposes options
         let dd = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref().is_some_and(|p| p.starts_with("toggle:")))).cloned().expect("dropdown");
@@ -4925,5 +4974,156 @@ mod tests {
             let sel_end = cursor.max(anchor).clamp(start, end);
             assert!(sel_start <= sel_end);
         }
+    }
+
+    #[test]
+    fn text_input_click_index_maps_start_middle_end() {
+        let atlas = atlas();
+        let text = "abcd";
+        let scale = 0.55;
+        let max_width = 500.0;
+        let cursor = char_count(text);
+
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor, max_width, scale, 0.0),
+            0
+        );
+
+        let w_ab = atlas.measure("ab") * scale;
+        let w_abc = atlas.measure("abc") * scale;
+        let mid_ab_abc = (w_ab + w_abc) * 0.5;
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor, max_width, scale, w_ab),
+            2
+        );
+        // Slightly before midpoint between b|c and ab|c boundaries -> closer to 2.
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor, max_width, scale, mid_ab_abc - 0.01),
+            2
+        );
+
+        let full_w = atlas.measure(text) * scale;
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor, max_width, scale, full_w),
+            4
+        );
+        // Past the end clamps to the last boundary.
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor, max_width, scale, full_w + 100.0),
+            4
+        );
+    }
+
+    #[test]
+    fn text_input_click_index_rounds_to_nearest_boundary() {
+        let atlas = atlas();
+        let text = "abcd";
+        let scale = 0.55;
+        let max_width = 500.0;
+        let cursor = 0;
+
+        let w_a = atlas.measure("a") * scale;
+        let w_ab = atlas.measure("ab") * scale;
+        let midpoint = (w_a + w_ab) * 0.5;
+        // Exact midpoint rounds to the later boundary (deterministic).
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor, max_width, scale, midpoint),
+            2
+        );
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor, max_width, scale, midpoint - 0.05),
+            1
+        );
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor, max_width, scale, midpoint + 0.05),
+            2
+        );
+    }
+
+    #[test]
+    fn text_input_click_index_uses_visible_window_for_long_text() {
+        let atlas = atlas();
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let scale = 0.55;
+        let max_width = 60.0;
+
+        // Cursor at end: visible window is suffix; click at 0 maps to window start.
+        let cursor_end = char_count(text);
+        let (start_end, end_end) = super::text_input_visible_window(&atlas, text, cursor_end, max_width, scale);
+        assert_eq!(end_end, cursor_end);
+        assert!(start_end > 0);
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor_end, max_width, scale, 0.0),
+            start_end
+        );
+        let visible_w_end = atlas.measure(&slice_chars(text, start_end, end_end)) * scale;
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor_end, max_width, scale, visible_w_end),
+            end_end
+        );
+
+        // Cursor in middle: click maps inside that window.
+        let cursor_mid = 10usize;
+        let (start_mid, end_mid) = super::text_input_visible_window(&atlas, text, cursor_mid, max_width, scale);
+        assert!(start_mid <= cursor_mid && cursor_mid <= end_mid);
+        let rel = atlas.measure(&slice_chars(text, start_mid, cursor_mid)) * scale;
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor_mid, max_width, scale, rel),
+            cursor_mid
+        );
+        // Negative/NaN-ish outside values clamp to start.
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, cursor_mid, max_width, scale, -10.0),
+            start_mid
+        );
+    }
+
+    #[test]
+    fn text_input_click_index_is_unicode_safe() {
+        let atlas = atlas();
+        let text = "Привет 🙂 мир";
+        let scale = 0.55;
+        let max_width = 500.0;
+        let total = char_count(text);
+
+        // Click near start.
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, 0, max_width, scale, 0.0),
+            0
+        );
+        // Click after first Cyrillic char.
+        let w_first = atlas.measure("П") * scale;
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, 0, max_width, scale, w_first),
+            1
+        );
+        // Click at full width selects end.
+        let full_w = atlas.measure(text) * scale;
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, total, max_width, scale, full_w),
+            total
+        );
+
+        // Emoji is a single char boundary.
+        let prefix = "Привет 🙂";
+        let prefix_chars = char_count(prefix);
+        let w_prefix = atlas.measure(prefix) * scale;
+        assert_eq!(
+            super::text_input_click_index(&atlas, text, total, max_width, scale, w_prefix),
+            prefix_chars
+        );
+    }
+
+    #[test]
+    fn text_input_click_index_empty_text() {
+        let atlas = atlas();
+        assert_eq!(
+            super::text_input_click_index(&atlas, "", 0, 200.0, 0.55, 0.0),
+            0
+        );
+        assert_eq!(
+            super::text_input_click_index(&atlas, "", 5, 200.0, 0.55, 42.0),
+            0
+        );
     }
 }
