@@ -222,6 +222,10 @@ copied into the export directory. Scene paths, nodes, scripts, resources, materi
 entries and warning tables are sorted; the manifest and report contain no timestamps or absolute
 paths, so identical inputs produce identical bytes.
 
+Each manifest `nodes[]` entry carries `path`, `name`, `type` and an additive optional `transform`
+object for Node3D nodes: `position`, `rotation` (Euler degrees, `[x, y, z]`) and `scale`. Nodes
+without a transform (or non-Node3D nodes) omit the field (`transform` is absent, not null).
+
 ### What is and is not converted
 
 - **Exported to glTF**: scene node tree and node types, transforms, meshes, glTF-compatible PBR
@@ -245,8 +249,11 @@ paths, so identical inputs produce identical bytes.
 - **GDScript conversion is out of scope.** The tool never transpiles scripts or generates
   Kotlin/Lua equivalents. Godot loads scenes normally during export (which may instantiate attached
   script resources), but no gameplay loop is run.
-- Mapping exported GLB + manifest into `SceneDocument`, `ScenePrefab` or OCPK is a separate,
-  not-yet-implemented step.
+- `GodotSceneDocumentMapper` provides a conservative manifest-to-`:scene-model` mapping:
+  `SceneExportNode.transform` becomes `SceneTransform` (position/rotation degrees/scale), light/camera
+  hints become `SceneComponent` entries (`light`/`camera`), collision hints become a `collision`
+  component, and the root exported `.glb` is attached as `assets["model"]`. This is not a lossless
+  gameplay import and does not produce `ScenePrefab`, ECS prefabs, OCPK or render entities.
 
 ### `godotExport` report block
 

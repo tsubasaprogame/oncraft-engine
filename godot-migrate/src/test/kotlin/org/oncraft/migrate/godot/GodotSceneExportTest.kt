@@ -783,6 +783,94 @@ class GodotSceneExportTest {
     }
 
     @Test
+    fun `raw manifest parser accepts and round-trips node transform`() {
+        val project = temporary.resolve("project")
+        writeFixtureProject(project)
+        copySceneFixtures(project, "simple.tscn")
+        val executable = fakeGodotExecutable(temporary.resolve("tools"))
+        val transform = linkedMapOf(
+            "position" to listOf(1.5, -2.0, 3.25),
+            "rotation" to listOf(90.0, 0.0, -45.5),
+            "scale" to listOf(2.0, 2.0, 2.0),
+        )
+        val runner = RecordingGodotRunner { request ->
+            val requestJson = readExportRequest(request)
+            val manifest = linkedMapOf(
+                "format" to GodotSceneExportManifest.FORMAT,
+                "version" to GodotSceneExportManifest.VERSION,
+                "godotVersion" to "4.2.stable",
+                "scenes" to listOf(
+                    linkedMapOf(
+                        "path" to "scenes/simple.tscn",
+                        "status" to "exported",
+                        "glb" to "scenes/simple.glb",
+                        "nodes" to listOf(
+                            linkedMapOf(
+                                "path" to ".",
+                                "name" to "Root",
+                                "type" to "Node3D",
+                                "transform" to transform,
+                            ),
+                            linkedMapOf(
+                                "path" to "./Plain",
+                                "name" to "Plain",
+                                "type" to "Node",
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val staging = Path.of(requestJson["outputDirectory"].asText())
+            Files.createDirectories(staging.resolve("scenes"))
+            Files.write(staging.resolve("scenes/simple.glb"), minimalGlb())
+            Files.writeString(
+                Path.of(requestJson["manifestPath"].asText()),
+                exportTestMapper.writeValueAsString(manifest),
+                Charsets.UTF_8,
+            )
+            GodotProcessResult(exitCode = 0, stdout = "", stderr = "")
+        }
+        val exportDirectory = temporary.resolve("out/export")
+        val outcome = GodotSceneExporter.export(
+            projectDirectory = project,
+            scenePaths = listOf("scenes/simple.tscn"),
+            executable = executable,
+            outputDirectory = exportDirectory,
+            displayOutputDirectory = "out/export",
+            runner = runner,
+        )
+
+        assertEquals(SceneExportStatus.SUCCEEDED, outcome.report.status)
+        val manifest = assertNotNull(outcome.manifest)
+        val nodes = manifest.scenes.single().nodes
+        assertEquals(2, nodes.size)
+
+        val root = nodes.single { it.path == "." }
+        val parsedTransform = assertNotNull(root.transform)
+        assertEquals(listOf(1.5, -2.0, 3.25), parsedTransform.position)
+        assertEquals(listOf(90.0, 0.0, -45.5), parsedTransform.rotation)
+        assertEquals(listOf(2.0, 2.0, 2.0), parsedTransform.scale)
+
+        val plain = nodes.single { it.path == "./Plain" }
+        assertNull(plain.transform)
+
+        val rendered = GodotSceneExporter.renderManifestJson(manifest)
+        assertTrue(rendered.contains("\"transform\""), "rendered manifest must contain transform key")
+        assertTrue(rendered.contains("\"position\""), "rendered manifest must contain position")
+        assertTrue(rendered.contains("1.5"))
+        assertTrue(rendered.contains("-45.5"))
+
+        val rootJson = exportTestMapper.readTree(rendered)["scenes"][0]["nodes"][0]
+        assertTrue(rootJson.has("transform"))
+        assertEquals(1.5, rootJson["transform"]["position"][0].asDouble())
+        assertEquals(-45.5, rootJson["transform"]["rotation"][2].asDouble())
+        assertEquals(2.0, rootJson["transform"]["scale"][1].asDouble())
+
+        val plainJson = exportTestMapper.readTree(rendered)["scenes"][0]["nodes"][1]
+        assertFalse(plainJson.has("transform"), "node without transform must not emit transform key")
+    }
+
+    @Test
     fun `godot not found falls back to tscn inventory without running a process`() {
         val project = temporary.resolve("project")
         writeFixtureProject(project)
