@@ -2735,10 +2735,46 @@ impl RowLayout<'_> {
                 let box_rect = [x + label_w, y + 2.0, x + width, y + BUTTON_HEIGHT - 2.0];
                 let focused = self.state.focused_input() == Some(key.as_str());
                 push_rect_clipped(self.frame, self.width_screen, self.height_screen, box_rect, self.clip, self.theme.raised);
-                let shown = if value.is_empty() { placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default() } else { value.clone() };
-                let color = if value.is_empty() { self.theme.muted } else { self.theme.ink };
-                let suffix = if focused { "|" } else { "" };
-                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &format!("{shown}{suffix}"), (box_rect[2]-box_rect[0]-12.0).max(1.0), 0.55), box_rect[0]+6.0, y+6.0, 0.55, color, self.width_screen, self.height_screen, self.clip);
+                let max_text_w = (box_rect[2] - box_rect[0] - 12.0).max(1.0);
+                let text_x0 = box_rect[0] + 6.0;
+                let text_y = y + 6.0;
+                let text_scale = 0.55;
+                if focused {
+                    let caret = self.state.text_input_caret(&key);
+                    let (start, end) = text_input_visible_window(self.atlas, &value, caret.cursor, max_text_w, text_scale);
+                    if value.is_empty() {
+                        let placeholder = placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default();
+                        if !placeholder.is_empty() {
+                            draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &placeholder, max_text_w, text_scale), text_x0, text_y, text_scale, self.theme.muted, self.width_screen, self.height_screen, self.clip);
+                        }
+                    } else {
+                        let visible = slice_chars(&value, start, end);
+                        let selection = normalized_selection(caret);
+                        if let Some((sel_start, sel_end)) = selection {
+                            let sel_start = sel_start.clamp(start, end);
+                            let sel_end = sel_end.clamp(start, end);
+                            if sel_start < sel_end {
+                                let left = text_x0 + self.atlas.measure(&slice_chars(&value, start, sel_start)) * text_scale;
+                                let right = text_x0 + self.atlas.measure(&slice_chars(&value, start, sel_end)) * text_scale;
+                                let mut sel_color = self.theme.accent;
+                                sel_color[3] = (sel_color[3] * 0.35).clamp(0.15, 0.45);
+                                let sel_rect = [left.max(box_rect[0] + 2.0), y + 4.0, right.min(box_rect[2] - 2.0), y + BUTTON_HEIGHT - 4.0];
+                                if sel_rect[2] > sel_rect[0] {
+                                    push_rect_clipped(self.frame, self.width_screen, self.height_screen, sel_rect, box_rect, sel_color);
+                                }
+                            }
+                        }
+                        draw_text_at_clipped(self.frame, self.atlas, &visible, text_x0, text_y, text_scale, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                    }
+                    let caret_x = text_x0 + self.atlas.measure(&slice_chars(&value, start, caret.cursor.min(end).max(start))) * text_scale;
+                    let caret_x = caret_x.clamp(box_rect[0] + 2.0, box_rect[2] - 3.0);
+                    let caret_rect = [caret_x, y + 4.0, caret_x + 1.5, y + BUTTON_HEIGHT - 4.0];
+                    push_rect_clipped(self.frame, self.width_screen, self.height_screen, caret_rect, box_rect, self.theme.ink);
+                } else {
+                    let shown = if value.is_empty() { placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default() } else { value.clone() };
+                    let color = if value.is_empty() { self.theme.muted } else { self.theme.ink };
+                    draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &shown, max_text_w, text_scale), text_x0, text_y, text_scale, color, self.width_screen, self.height_screen, self.clip);
+                }
                 // Click focuses input; actual text is owned by UiInteractionState and edited by window.
                 self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("focus:{key}")) });
                 if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
@@ -3002,6 +3038,40 @@ fn bind(text: &str, data: &UiData) -> String {
     }
     output.push_str(rest);
     output
+}
+
+/// Visible char window for a focused text input: keeps `cursor` inside
+/// `max_width` pixels (at `scale`) and fills remaining space to the right.
+/// Returns `(start, end)` char indices, char-safe.
+fn text_input_visible_window(
+    atlas: &GlyphAtlas,
+    text: &str,
+    cursor: usize,
+    max_width: f32,
+    scale: f32,
+) -> (usize, usize) {
+    let total = char_count(text);
+    let cursor = cursor.min(total);
+    let max_width = max_width.max(0.0);
+    let mut start = cursor;
+    while start > 0 {
+        let candidate = start - 1;
+        if atlas.measure(&slice_chars(text, candidate, cursor)) * scale <= max_width {
+            start = candidate;
+        } else {
+            break;
+        }
+    }
+    let mut end = cursor;
+    while end < total {
+        let candidate = end + 1;
+        if atlas.measure(&slice_chars(text, start, candidate)) * scale <= max_width {
+            end = candidate;
+        } else {
+            break;
+        }
+    }
+    (start, end)
 }
 
 fn fit_text(atlas: &GlyphAtlas, text: &str, max_width: f32, scale: f32) -> String {
@@ -4805,5 +4875,55 @@ mod tests {
         state.text_input_delete("k");
         assert_eq!(state.text_input("k"), Some("г"));
         assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+    }
+
+    #[test]
+    fn text_input_visible_window_keeps_caret_visible_for_long_text() {
+        let atlas = atlas();
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let max_width = 60.0;
+        let scale = 0.55;
+        let total = char_count(text);
+
+        let (start, end) = text_input_visible_window(&atlas, text, total, max_width, scale);
+        assert!(start <= total);
+        assert_eq!(end, total);
+        assert!(atlas.measure(&slice_chars(text, start, total)) * scale <= max_width + 0.1);
+
+        let (start2, end2) = text_input_visible_window(&atlas, text, 0, max_width, scale);
+        assert_eq!(start2, 0);
+        assert!(end2 > 0);
+        assert!(atlas.measure(&slice_chars(text, start2, end2)) * scale <= max_width + 0.1);
+
+        let cursor = 10;
+        let (s3, e3) = text_input_visible_window(&atlas, text, cursor, max_width, scale);
+        assert!(s3 <= cursor && cursor <= e3);
+        let prefix = slice_chars(text, s3, cursor);
+        let visible = slice_chars(text, s3, e3);
+        assert!(atlas.measure(&prefix) * scale <= max_width + 0.1);
+        assert!(atlas.measure(&visible) * scale <= max_width + 0.1);
+    }
+
+    #[test]
+    fn text_input_visible_window_is_unicode_safe() {
+        let atlas = atlas();
+        let text = "Привет мир 🙂🚀 конец";
+        let total = char_count(text);
+        let max_width = 50.0;
+        let scale = 0.55;
+        for cursor in 0..=total {
+            let (start, end) = text_input_visible_window(&atlas, text, cursor, max_width, scale);
+            assert!(start <= cursor, "start {start} > cursor {cursor}");
+            assert!(cursor <= end, "cursor {cursor} > end {end}");
+            assert!(end <= total);
+            let visible = slice_chars(text, start, end);
+            assert_eq!(visible.chars().count(), end - start);
+            let prefix = slice_chars(text, start, cursor);
+            assert!(atlas.measure(&prefix) * scale <= max_width + 0.1);
+            let anchor = total.saturating_sub(cursor);
+            let sel_start = cursor.min(anchor).clamp(start, end);
+            let sel_end = cursor.max(anchor).clamp(start, end);
+            assert!(sel_start <= sel_end);
+        }
     }
 }
