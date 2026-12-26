@@ -145,11 +145,20 @@ object GodotSceneDocumentMapper {
                     components["camera"] = SceneComponent(properties = props)
                 }
                 val script = scene.scripts.firstOrNull { it.node == partial }
-                if (script != null) meta["godot.script"] = script.path
+                if (script != null) {
+                    meta["godot.script"] = script.path
+                    script.type?.takeIf { it.isNotBlank() }?.let { meta["godot.script.type"] = it }
+                }
                 val collision = scene.collisionHints.firstOrNull { it.node == partial }
                 if (collision != null) {
                     meta["godot.collision.shape"] = collision.shape
                     meta["godot.collision.disabled"] = collision.disabled.toString()
+                    collision.note?.takeIf { it.isNotBlank() }?.let { meta["godot.collision.note"] = it }
+                    if (collision.parameters.isNotEmpty()) {
+                        meta["godot.collision.parameters"] = collision.parameters.entries
+                            .sortedBy { it.key }
+                            .joinToString(";") { "${it.key}=${it.value}" }
+                    }
                     val props = linkedMapOf<String, ScenePropertyValue>(
                         "shape" to ScenePropertyValue.string(collision.shape),
                         "supported" to ScenePropertyValue.boolean(collision.supported),

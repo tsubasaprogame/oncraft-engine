@@ -258,7 +258,8 @@ without a transform (or non-Node3D nodes) omit the field (`transform` is absent,
   `unsupportedResources`) are recorded on document metadata (`godot.rootType`, `godot.nodeCount`,
   `godot.nodeTypes`, `godot.error`, `godot.warningCount`, `godot.warnings`,
   `godot.unsupportedNodeCount`, `godot.unsupportedNodes`, `godot.unsupportedResourceCount`,
-  `godot.unsupportedResources`). A manifest with no nodes still
+  `godot.unsupportedResources`; script type and collision note/parameters are kept as
+  `godot.script.type`, `godot.collision.note` and `godot.collision.parameters`). A manifest with no nodes still
   keeps a root entity carrying the model asset and glTF metadata. This is not a lossless
   gameplay import and does not produce `ScenePrefab`, ECS prefabs, OCPK or render entities.
 

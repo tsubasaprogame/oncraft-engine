@@ -27,7 +27,15 @@ class GodotSceneDocumentMapperTest {
             lights = listOf(SceneExportLight(path = "/Root/Sun", type = "DirectionalLight3D", energy = 1.5)),
             cameras = emptyList(),
             scripts = listOf(SceneExportScript(node = "/Root", path = "res://scripts/main.gd", type = "GDScript")),
-            collisionHints = listOf(SceneExportCollision(node = "/Root", shape = "BoxShape3D", supported = false)),
+            collisionHints = listOf(
+                SceneExportCollision(
+                    node = "/Root",
+                    shape = "BoxShape3D",
+                    supported = false,
+                    note = "recreate in Jolt",
+                    parameters = mapOf("size" to "Vec3(1, 2, 3)", "margin" to 0.04),
+                ),
+            ),
             gltf = SceneExportGltfSummary(
                 assetVersion = "2.0",
                 nodeCount = 4,
@@ -52,7 +60,10 @@ class GodotSceneDocumentMapperTest {
         assertEquals(null, root.parentId)
         assertEquals(root.id, sun.parentId)
         assertEquals("res://scripts/main.gd", root.metadata["godot.script"])
+        assertEquals("GDScript", root.metadata["godot.script.type"])
         assertEquals("BoxShape3D", root.metadata["godot.collision.shape"])
+        assertEquals("recreate in Jolt", root.metadata["godot.collision.note"])
+        assertEquals("margin=0.04;size=Vec3(1, 2, 3)", root.metadata["godot.collision.parameters"])
         assertEquals("1.5", sun.metadata["godot.light.energy"])
         assertEquals(1.5, sun.component("light")?.properties?.get("energy")?.value?.asDouble())
         val rootCollision = root.component("collision")
