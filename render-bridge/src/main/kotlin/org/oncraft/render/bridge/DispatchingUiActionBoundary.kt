@@ -26,8 +26,10 @@ class DispatchingUiActionBoundary(
 
     companion object {
         /** Built-in no-op actions safe to accept from any UI document. */
-        fun withDefaults(): DispatchingUiActionBoundary = DispatchingUiActionBoundary(
-            mapOf(
+        fun withDefaults(
+            extraHandlers: Map<String, suspend (RenderCommand) -> Result<*>> = emptyMap(),
+        ): DispatchingUiActionBoundary = DispatchingUiActionBoundary(
+            linkedMapOf<String, suspend (RenderCommand) -> Result<*>>(
                 "ping" to { Result.Success(Unit) },
                 "noop" to { Result.Success(Unit) },
                 "dismiss" to { Result.Success(Unit) },
@@ -44,7 +46,7 @@ class DispatchingUiActionBoundary(
                 "submit" to { Result.Success(Unit) },
                 "help" to { Result.Success(Unit) },
                 "apply" to { Result.Success(Unit) },
-            ),
+            ).also { it.putAll(extraHandlers) },
         )
     }
 }

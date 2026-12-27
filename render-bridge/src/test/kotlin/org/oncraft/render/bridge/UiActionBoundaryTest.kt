@@ -238,4 +238,13 @@ class UiActionBoundaryTest {
         val result = boundary.dispatch(RenderCommand(commandId = "ui-21", kind = RenderCommandKind.UI_ACTION, uiActionId = "apply"))
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts extra handlers`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults(
+            mapOf("custom" to { Result.Success(Unit) }),
+        )
+        val result = boundary.dispatch(RenderCommand(commandId = "ui-22", kind = RenderCommandKind.UI_ACTION, uiActionId = "custom"))
+        assertTrue(result is Result.Success)
+    }
 }
