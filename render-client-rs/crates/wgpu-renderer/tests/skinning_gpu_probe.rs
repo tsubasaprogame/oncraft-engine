@@ -17,7 +17,7 @@ use std::sync::Arc;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Quat, Vec3};
 use oncraft_wgpu_renderer::shader_material::{
-    CustomShaderBlend, CustomShaderCull, CustomShaderSpec, ShaderMaterialAbi,
+    CustomShaderBlend, CustomShaderCull, CustomShaderSpec, CustomShaderVelocity, ShaderMaterialAbi,
 };
 use oncraft_wgpu_renderer::{
     cube_mesh, DirectionalLight, Material, SkinnedDraw, SkinnedFrame, SkinnedMesh,
@@ -504,4 +504,254 @@ fn custom_skinned_shader_prepass_outputs_golden_parameter_color() {
         );
     }
     assert!(pixel[3] >= 250, "custom shader alpha = {}", pixel[3]);
+}
+
+fn decode_f16(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exponent = (bits >> 10) & 0x1f;
+    let mantissa = bits & 0x3ff;
+    match exponent {
+        0 => sign * f32::from(mantissa) * 2.0_f32.powi(-24),
+        31 if mantissa == 0 => sign * f32::INFINITY,
+        31 => f32::NAN,
+        _ => sign * (1.0 + f32::from(mantissa) / 1024.0) * 2.0_f32.powi(i32::from(exponent) - 15),
+    }
+}
+
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
+fn custom_skinned_shader_standard_velocity_writes_motion_vectors() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping custom velocity GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("custom velocity GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let spec = CustomShaderSpec::new_with_abi(
+        "skinned-flat-velocity",
+        CUSTOM_FLAT_CUBE_WGSL,
+        [[0.25, 0.5, 0.75, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Opaque,
+        CustomShaderCull::Back,
+        ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid custom skinned shader")
+    .with_velocity(CustomShaderVelocity::StandardSkinned);
+    let mesh = skinned_cube();
+    let frame_at = |translation: Vec3| {
+        let draw = SkinnedDraw::new(
+            "custom-velocity-bar",
+            SkinnedMeshHandle::new(0),
+            Mat4::from_translation(translation) * Mat4::from_scale(Vec3::splat(1.15)),
+            Material::default(),
+            vec![Mat4::IDENTITY, Mat4::IDENTITY],
+        )
+        .with_pbr(Some(SkinnedPbrMaterial {
+            custom_shader: Some(Arc::new(spec.clone())),
+            ..SkinnedPbrMaterial::default()
+        }));
+        SkinnedFrame::with_content(DirectionalLight::default(), vec![mesh.clone()], vec![draw])
+    };
+    let eye = Vec3::new(2.6, 1.9, 3.6);
+    let view_proj = directx::perspective(
+        45.0f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+    let options = SkinningFrameOptions {
+        depth_prepass: true,
+        motion_vectors: true,
+    };
+    // First frame: the cube sits to the right of the origin. Second frame:
+    // it moved to the origin, so previous UVs are right of current UVs.
+    let previous_frame = frame_at(Vec3::new(0.35, 0.0, 0.0));
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            view_proj,
+            view_proj,
+            eye,
+            &previous_frame,
+            None,
+            options,
+        )
+        .expect("prepare previous custom skinned frame");
+    let frame = frame_at(Vec3::ZERO);
+    renderer
+        .prepare_with_shadow_and_options(
+            &device, &queue, view_proj, view_proj, eye, &frame, None, options,
+        )
+        .expect("prepare current custom skinned frame");
+    assert!(renderer.velocity_prepared());
+    assert_eq!(1, renderer.velocity_draw_count());
+    assert_eq!(1, renderer.motion_history_len());
+
+    let color = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-velocity-golden-color"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let depth = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-velocity-golden-depth"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let velocity = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-velocity-golden-velocity"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+    let velocity_view = velocity.create_view(&wgpu::TextureViewDescriptor::default());
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-velocity-golden-readback"),
+        size: u64::from(WIDTH * HEIGHT * 8),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-velocity-golden-encoder"),
+    });
+    {
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-velocity-golden-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+    }
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-velocity-golden-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &velocity_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        renderer.encode_velocity_into(&mut pass);
+    }
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &velocity,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(WIDTH * 8),
+                rows_per_image: Some(HEIGHT),
+            },
+        },
+        wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll");
+    let bytes = slice.get_mapped_range().expect("mapped readback").to_vec();
+    readback.unmap();
+
+    let mut moving_pixels = 0usize;
+    for chunk in bytes.chunks_exact(8) {
+        let vx = decode_f16(u16::from_le_bytes([chunk[0], chunk[1]]));
+        let vy = decode_f16(u16::from_le_bytes([chunk[2], chunk[3]]));
+        let vz = decode_f16(u16::from_le_bytes([chunk[4], chunk[5]]));
+        if vz > 0.5 && (vx.abs() > 0.005 || vy.abs() > 0.005) {
+            moving_pixels += 1;
+        }
+    }
+    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 8) as usize;
+    let vx = decode_f16(u16::from_le_bytes([bytes[center], bytes[center + 1]]));
+    let vy = decode_f16(u16::from_le_bytes([bytes[center + 2], bytes[center + 3]]));
+    let vz = decode_f16(u16::from_le_bytes([bytes[center + 4], bytes[center + 5]]));
+    println!(
+        "custom skinned velocity center: ({vx:.4}, {vy:.4}, {vz:.4}), moving pixels {moving_pixels}"
+    );
+    assert!(
+        moving_pixels > 500,
+        "opt-in custom skinned velocity must write motion vectors, got {moving_pixels} pixels"
+    );
+    assert!(
+        vz > 0.5,
+        "center pixel must be covered by the velocity pass, got vz={vz}"
+    );
+    assert!(
+        vx > 0.02,
+        "previous model was right of the current model, expected positive x velocity, got {vx}"
+    );
+    assert!(
+        vy.abs() < 0.05,
+        "horizontal move must not create vertical velocity, got {vy}"
+    );
 }
