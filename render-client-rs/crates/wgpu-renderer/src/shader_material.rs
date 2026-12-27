@@ -662,4 +662,25 @@ struct VsOut { @builtin(position) clip: vec4<f32>, };
             })
         );
     }
+
+    #[test]
+    fn blend_mode_transparency_and_state_match_contract() {
+        assert!(!CustomShaderBlend::Opaque.is_transparent());
+        assert!(CustomShaderBlend::Alpha.is_transparent());
+        assert!(CustomShaderBlend::Additive.is_transparent());
+        assert!(CustomShaderBlend::Opaque.blend_state().is_none());
+        assert_eq!(
+            CustomShaderBlend::Alpha.blend_state(),
+            Some(wgpu::BlendState::ALPHA_BLENDING)
+        );
+        let additive = CustomShaderBlend::Additive
+            .blend_state()
+            .expect("additive blend state");
+        assert_eq!(additive.color.src_factor, wgpu::BlendFactor::SrcAlpha);
+        assert_eq!(additive.color.dst_factor, wgpu::BlendFactor::One);
+        assert_eq!(additive.color.operation, wgpu::BlendOperation::Add);
+        assert_eq!(additive.alpha.src_factor, wgpu::BlendFactor::One);
+        assert_eq!(additive.alpha.dst_factor, wgpu::BlendFactor::One);
+        assert_eq!(additive.alpha.operation, wgpu::BlendOperation::Add);
+    }
 }
