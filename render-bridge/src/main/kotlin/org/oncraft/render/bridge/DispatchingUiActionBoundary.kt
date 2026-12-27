@@ -31,6 +31,7 @@ class DispatchingUiActionBoundary(
                 "ping" to { Result.Success(Unit) },
                 "noop" to { Result.Success(Unit) },
                 "dismiss" to { Result.Success(Unit) },
+                "back" to { Result.Success(Unit) },
             ),
         )
     }

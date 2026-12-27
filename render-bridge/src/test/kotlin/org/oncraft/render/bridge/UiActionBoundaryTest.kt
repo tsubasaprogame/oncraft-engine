@@ -130,4 +130,17 @@ class UiActionBoundaryTest {
         )
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts back`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-9",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "back",
+            ),
+        )
+        assertTrue(result is Result.Success)
+    }
 }
