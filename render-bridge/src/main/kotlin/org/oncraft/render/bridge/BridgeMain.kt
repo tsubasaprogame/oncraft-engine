@@ -110,6 +110,12 @@ fun main() = runBlocking {
                         )
                     }
                 },
+                "refuel" to { command ->
+                    interactionBoundary.dispatch(
+                        command.copy(kind = org.oncraft.render.api.RenderCommandKind.REFUEL),
+                        tick = 0L,
+                    )
+                },
             ),
         ),
     )
