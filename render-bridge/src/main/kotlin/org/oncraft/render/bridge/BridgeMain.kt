@@ -66,7 +66,16 @@ fun main() = runBlocking {
         locationTransitions = root.session.locationTransitions,
         interactionBoundary = interactionBoundary,
         hyperjumpBoundary = hyperjumpBoundary,
-        uiActionBoundary = DispatchingUiActionBoundary.withDefaults(),
+        uiActionBoundary = DispatchingUiActionBoundary.withDefaults(
+            mapOf(
+                "start-hub-dialogue" to { command ->
+                    interactionBoundary.dispatch(
+                        command.copy(kind = org.oncraft.render.api.RenderCommandKind.START_HUB_DIALOGUE),
+                        tick = 0L,
+                    )
+                },
+            ),
+        ),
     )
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
