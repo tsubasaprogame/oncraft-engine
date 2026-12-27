@@ -74,6 +74,22 @@ fun main() = runBlocking {
                         tick = 0L,
                     )
                 },
+                "close-dialogue" to { command ->
+                    val sessionId = command.uiActionPayload?.takeIf { it.isNotBlank() }
+                    if (sessionId == null) {
+                        org.oncraft.core.errors.Result.Failure(
+                            org.oncraft.core.errors.OnCraftError.ValidationError("close-dialogue requires sessionId payload"),
+                        )
+                    } else {
+                        interactionBoundary.dispatch(
+                            command.copy(
+                                kind = org.oncraft.render.api.RenderCommandKind.CLOSE_DIALOGUE,
+                                sessionId = sessionId,
+                            ),
+                            tick = 0L,
+                        )
+                    }
+                },
             ),
         ),
     )
