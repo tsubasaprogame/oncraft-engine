@@ -37,10 +37,7 @@ impl JsonLinesDecoder {
         self.buffer.extend_from_slice(bytes);
         let mut messages = Vec::new();
         let mut search_from = old_len;
-        loop {
-            let Some(rel) = self.buffer[search_from..].iter().position(|&b| b == b'\n') else {
-                break;
-            };
+        while let Some(rel) = self.buffer[search_from..].iter().position(|&b| b == b'\n') {
             let newline = search_from + rel;
             let mut line: Vec<u8> = self.buffer.drain(..=newline).collect();
             line.pop(); // '\n' is not part of the line
@@ -59,7 +56,15 @@ impl JsonLinesDecoder {
                     return Err(ProtocolError::InvalidUtf8);
                 }
             };
-            messages.push(decode_server_line(line)?);
+            match decode_server_line(line) {
+                Ok(message) => messages.push(message),
+                Err(error) => {
+                    // Drop buffered bytes after a decode error so the next push
+                    // cannot skip a previously received newline.
+                    self.buffer.clear();
+                    return Err(error);
+                }
+            }
         }
         if self.buffer.len() > MAX_RENDER_MESSAGE_BYTES {
             let bytes = self.buffer.len();
@@ -200,5 +205,19 @@ mod tests {
             }
         }
         panic!("expected over-limit error");
+    }
+
+    #[test]
+    fn decode_error_clears_buffer_and_next_push_starts_clean() {
+        let mut decoder = JsonLinesDecoder::new();
+        let payload = format!("{{not json}}\n{}\n{{\"partial\"", error_line("A"));
+        let error = decoder.push(payload.as_bytes()).unwrap_err();
+        assert!(matches!(error, ProtocolError::MalformedJson(_)));
+        assert_eq!(decoder.pending_bytes(), 0);
+
+        let messages = decoder
+            .push(format!("{}\n", error_line("B")).as_bytes())
+            .unwrap();
+        assert_eq!(messages.len(), 1);
     }
 }
