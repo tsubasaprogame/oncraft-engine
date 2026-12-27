@@ -1184,6 +1184,194 @@ fn custom_skinned_additive_blend_skips_velocity_vectors() {
 
 #[test]
 #[ignore = "requires a real Vulkan adapter"]
+fn custom_skinned_alpha_blend_skips_velocity_vectors() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping custom alpha velocity GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("custom alpha velocity GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let spec = CustomShaderSpec::new_with_abi(
+        "skinned-alpha-velocity",
+        CUSTOM_FLAT_CUBE_WGSL,
+        [[0.25, 0.5, 0.75, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Alpha,
+        CustomShaderCull::Back,
+        ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid alpha custom skinned shader");
+    let mesh = skinned_cube();
+    let frame_at = |translation: Vec3| {
+        let draw = SkinnedDraw::new(
+            "custom-alpha-velocity-bar",
+            SkinnedMeshHandle::new(0),
+            Mat4::from_translation(translation) * Mat4::from_scale(Vec3::splat(1.15)),
+            Material::default(),
+            vec![Mat4::IDENTITY, Mat4::IDENTITY],
+        )
+        .with_pbr(Some(SkinnedPbrMaterial {
+            custom_shader: Some(Arc::new(spec.clone())),
+            ..SkinnedPbrMaterial::default()
+        }));
+        SkinnedFrame::with_content(DirectionalLight::default(), vec![mesh.clone()], vec![draw])
+    };
+    let eye = Vec3::new(2.6, 1.9, 3.6);
+    let view_proj = directx::perspective(
+        45.0f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+    let options = SkinningFrameOptions {
+        depth_prepass: true,
+        motion_vectors: true,
+    };
+    let previous_frame = frame_at(Vec3::new(0.35, 0.0, 0.0));
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            view_proj,
+            view_proj,
+            eye,
+            &previous_frame,
+            None,
+            options,
+        )
+        .expect("prepare previous alpha frame");
+    let current_frame = frame_at(Vec3::ZERO);
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            view_proj,
+            view_proj,
+            eye,
+            &current_frame,
+            None,
+            options,
+        )
+        .expect("prepare current alpha frame");
+    assert!(
+        !renderer.velocity_prepared(),
+        "alpha custom skinned draw must not prepare velocity instances"
+    );
+
+    let velocity = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-alpha-velocity-texture"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let depth = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-alpha-velocity-depth"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let velocity_view = velocity.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-alpha-velocity-encoder"),
+    });
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-alpha-velocity-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &velocity_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        renderer.encode_velocity_into(&mut pass);
+    }
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-alpha-velocity-readback"),
+        size: u64::from(WIDTH * HEIGHT * 8),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &velocity,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(WIDTH * 8),
+                rows_per_image: Some(HEIGHT),
+            },
+        },
+        wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll");
+    let bytes = slice.get_mapped_range().expect("mapped readback").to_vec();
+    readback.unmap();
+    let moving_pixels = bytes
+        .chunks_exact(8)
+        .filter(|chunk| {
+            let vx = decode_f16(u16::from_le_bytes([chunk[0], chunk[1]]));
+            let vy = decode_f16(u16::from_le_bytes([chunk[2], chunk[3]]));
+            let vz = decode_f16(u16::from_le_bytes([chunk[4], chunk[5]]));
+            vz > 0.5 && (vx.abs() > 0.005 || vy.abs() > 0.005)
+        })
+        .count();
+    println!("custom alpha velocity moving pixels: {moving_pixels}");
+    assert_eq!(
+        moving_pixels, 0,
+        "alpha custom skinned draw must not emit velocity"
+    );
+}
+
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
 fn custom_skinned_shader_depth_entry_discards_prepass_fragments() {
     let Some((device, queue, backend)) = open_device() else {
         eprintln!("skipping custom depth-entry GPU probe: no Vulkan adapter available");
