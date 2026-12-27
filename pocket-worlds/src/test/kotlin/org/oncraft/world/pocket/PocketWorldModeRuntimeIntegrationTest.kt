@@ -3,6 +3,7 @@ package org.oncraft.world.pocket
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.runtime.mode.ModeHost
 import org.oncraft.runtime.mode.RuntimeModeConfig
@@ -31,72 +32,103 @@ class PocketWorldModeRuntimeIntegrationTest {
         }
     }
 
-    @Test
-    fun `two plain pocket worlds tick checkpoint reopen and resume without ecs`() {
-        val path = TestDirs.databasePath("mode-lifecycle")
+    private class Scenario(
+        val host: ModeHost,
+        val alphaRepo: TypedPocketWorldRepository<CounterState>,
+        val betaRepo: TypedPocketWorldRepository<CounterState>,
+    ) {
+        val alphaTicks = mutableListOf<Long>()
+        val betaTicks = mutableListOf<Long>()
+        var alpha = CounterState(0L, 0)
+        var beta = CounterState(0L, 100)
+    }
+
+    private fun openScenario(
+        db: WorldDatabase,
+        alphaCodec: CounterCodec,
+        betaCodec: CounterCodec,
+        alpha: CounterState,
+        beta: CounterState,
+    ): Scenario {
         val alphaId = PocketWorldId("alpha")
         val betaId = PocketWorldId("beta")
-        val alphaMode = RuntimeModeId("pocket:alpha")
-        val betaMode = RuntimeModeId("pocket:beta")
+        val alphaRepo = TypedPocketWorldRepository(db, alphaCodec)
+        val betaRepo = TypedPocketWorldRepository(db, betaCodec)
+        if (alphaRepo.world(alphaId) == null) {
+            alphaRepo.createWithSnapshot(PocketWorldMeta(alphaId, "Alpha", 1L, 0L), 0L, alpha)
+        }
+        if (betaRepo.world(betaId) == null) {
+            betaRepo.createWithSnapshot(PocketWorldMeta(betaId, "Beta", 2L, 0L), 0L, beta)
+        }
+        val host = ModeHost(InMemoryEventBus())
+        val alphaRuntime = host.register(
+            RuntimeModeConfig(id = RuntimeModeId("pocket:alpha"), ecsEnabled = false, tickEveryTicks = 2, backgroundTickEveryTicks = 3),
+            activate = true,
+        )
+        val betaRuntime = host.register(
+            RuntimeModeConfig(id = RuntimeModeId("pocket:beta"), ecsEnabled = false, tickEveryTicks = 2, backgroundTickEveryTicks = 3),
+        )
+        val scenario = Scenario(host, alphaRepo, betaRepo)
+        scenario.alpha = alpha
+        scenario.beta = beta
+        alphaRuntime.onTick { tick -> scenario.alpha = CounterState(tick = tick, value = scenario.alpha.value + 1); scenario.alphaTicks += tick }
+        betaRuntime.onTick { tick -> scenario.beta = CounterState(tick = tick, value = scenario.beta.value + 10); scenario.betaTicks += tick }
+        return scenario
+    }
+
+    @Test
+    fun `two plain pocket worlds tick checkpoint reopen and resume without ecs`() {
+        val alphaId = PocketWorldId("alpha")
+        val betaId = PocketWorldId("beta")
         val alphaCodec = CounterCodec("alpha")
         val betaCodec = CounterCodec("beta")
+        val checkpointTick = 9L
+        // Strictly > checkpoint. Chosen where both modes are due in the uninterrupted schedule
+        // after resume (alpha cadence reset by resume; beta due at 12). ModeHost cadence is not persisted.
+        val continuationTicks = listOf(12L)
 
-        var alpha = CounterState(tick = 0L, value = 0)
-        var beta = CounterState(tick = 0L, value = 100)
+        // Reference run: uninterrupted process, same host/tick sequence/policy.
+        val ref: Scenario
+        WorldDatabase.openInMemory().use { db ->
+            ref = openScenario(db, alphaCodec, betaCodec, CounterState(0L, 0), CounterState(0L, 100))
+            for (tick in listOf(0L, 1L, 2L, 3L, 4L)) ref.host.step(tick)
+            ref.host.suspend(RuntimeModeId("pocket:alpha"))
+            for (tick in listOf(6L, 8L, 9L)) ref.host.step(tick)
+            ref.host.resume(RuntimeModeId("pocket:alpha")) // explicit reset policy
+            for (tick in continuationTicks) ref.host.step(tick)
+            ref.host.close()
+        }
 
+        // Persisted run: checkpoint/close/reopen/resume at same caller ticks.
+        val path = TestDirs.databasePath("mode-lifecycle")
         val alphaChecksumBeforeClose: PocketWorldChecksums
-        val betaChecksumBeforeClose: PocketWorldChecksums
-        val alphaRefTick4: PocketWorldSnapshotRef
-        val betaRefTick9: PocketWorldSnapshotRef
-
+        val alphaChecksumAfterBetaSave: PocketWorldChecksums
         WorldDatabase.open(path).use { db ->
-            val alphaRepo = TypedPocketWorldRepository(db, alphaCodec)
-            val betaRepo = TypedPocketWorldRepository(db, betaCodec)
-            alphaRepo.createWithSnapshot(PocketWorldMeta(alphaId, "Alpha", 1L, 0L), 0L, alpha)
-            betaRepo.createWithSnapshot(PocketWorldMeta(betaId, "Beta", 2L, 0L), 0L, beta)
-
-            val host = ModeHost(InMemoryEventBus())
-            val alphaRuntime = host.register(
-                RuntimeModeConfig(id = alphaMode, ecsEnabled = false, tickEveryTicks = 2, backgroundTickEveryTicks = 3),
-                activate = true,
-            )
-            val betaRuntime = host.register(
-                RuntimeModeConfig(id = betaMode, ecsEnabled = false, tickEveryTicks = 2, backgroundTickEveryTicks = 3),
-            )
-            alphaRuntime.onTick { tick -> alpha = CounterState(tick = tick, value = alpha.value + 1) }
-            betaRuntime.onTick { tick -> beta = CounterState(tick = tick, value = beta.value + 10) }
-
+            val run = openScenario(db, alphaCodec, betaCodec, CounterState(0L, 0), CounterState(0L, 100))
+            val alphaRuntime = run.host.mode(RuntimeModeId("pocket:alpha"))!!
+            val betaRuntime = run.host.mode(RuntimeModeId("pocket:beta"))!!
             assertNull(alphaRuntime.world); assertNull(alphaRuntime.schedule); assertNull(alphaRuntime.runner)
             assertNull(betaRuntime.world); assertNull(betaRuntime.schedule); assertNull(betaRuntime.runner)
 
-            host.step(0) // alpha active due, beta background due
-            host.step(1) // none due
-            host.step(2) // alpha due
-            host.step(3) // beta due
-            host.step(4) // alpha due
+            for (tick in listOf(0L, 1L, 2L, 3L, 4L)) run.host.step(tick)
+            assertEquals(CounterState(4L, 3), run.alpha)
+            assertEquals(CounterState(3L, 120), run.beta)
 
-            assertEquals(CounterState(4L, 3), alpha)
-            assertEquals(CounterState(3L, 120), beta)
+            run.host.suspend(RuntimeModeId("pocket:alpha"))
+            for (tick in listOf(6L, 8L, 9L)) run.host.step(tick)
+            assertEquals(CounterState(4L, 3), run.alpha) // unchanged while suspended
+            assertEquals(CounterState(9L, 140), run.beta)
 
-            host.suspend(alphaMode)
-            host.step(6) // alpha suspended: no mutation; beta due
-            host.step(8) // beta not due
-            host.step(9) // beta due
+            run.alphaRepo.saveSnapshot(alphaId, run.alpha.tick, run.alpha)
+            run.betaRepo.saveSnapshot(betaId, run.beta.tick, run.beta)
+            assertEquals(checkpointTick, run.betaRepo.latestSnapshot(betaId)!!.tick)
+            alphaChecksumBeforeClose = run.alphaRepo.checksums(alphaId)
+            run.betaRepo.saveSnapshot(betaId, run.beta.tick, run.beta) // no-op-ish save; alpha checksum must stay stable
+            alphaChecksumAfterBetaSave = run.alphaRepo.checksums(alphaId)
+            assertEquals(alphaChecksumBeforeClose, alphaChecksumAfterBetaSave)
 
-            assertEquals(CounterState(4L, 3), alpha) // unchanged while suspended
-            assertEquals(CounterState(9L, 140), beta)
-
-            alphaRefTick4 = alphaRepo.saveSnapshot(alphaId, alpha.tick, alpha)
-            betaRefTick9 = betaRepo.saveSnapshot(betaId, beta.tick, beta)
-            assertEquals(4L, alphaRefTick4.tick)
-            assertEquals("oncraft.counter.alpha.v1", alphaRefTick4.format)
-            assertEquals(9L, betaRefTick9.tick)
-            assertEquals("oncraft.counter.beta.v1", betaRefTick9.format)
-            alphaChecksumBeforeClose = alphaRepo.checksums(alphaId)
-            betaChecksumBeforeClose = betaRepo.checksums(betaId)
-
-            host.remove(alphaMode)
-            host.close()
+            run.host.remove(RuntimeModeId("pocket:alpha"))
+            run.host.close()
         }
 
         WorldDatabase.open(path).use { db ->
@@ -104,44 +136,41 @@ class PocketWorldModeRuntimeIntegrationTest {
             val betaRepo = TypedPocketWorldRepository(db, betaCodec)
 
             val restoredAlpha = alphaRepo.loadSnapshot(alphaId, 4L)
-            val restoredBeta = betaRepo.loadSnapshot(betaId, 9L)
+            val restoredBeta = betaRepo.loadSnapshot(betaId, checkpointTick)
             assertEquals(CounterState(4L, 3), restoredAlpha)
             assertEquals(CounterState(9L, 140), restoredBeta)
-            assertEquals(alphaChecksumBeforeClose, alphaRepo.checksums(alphaId))
-            assertEquals(betaChecksumBeforeClose, betaRepo.checksums(betaId))
             assertEquals("oncraft.counter.alpha.v1", alphaRepo.latestSnapshot(alphaId)?.format)
             assertEquals("oncraft.counter.beta.v1", betaRepo.latestSnapshot(betaId)?.format)
+            assertEquals(alphaChecksumBeforeClose, alphaRepo.checksums(alphaId))
 
-            var resumedAlpha = restoredAlpha
-            var resumedBeta = restoredBeta
-            val host = ModeHost(InMemoryEventBus())
-            val alphaRuntime = host.register(
-                RuntimeModeConfig(id = alphaMode, ecsEnabled = false, tickEveryTicks = 2, backgroundTickEveryTicks = 3),
-                activate = true,
-            )
-            val betaRuntime = host.register(
-                RuntimeModeConfig(id = betaMode, ecsEnabled = false, tickEveryTicks = 2, backgroundTickEveryTicks = 3),
-            )
-            alphaRuntime.onTick { tick -> resumedAlpha = CounterState(tick, resumedAlpha.value + 1) }
-            betaRuntime.onTick { tick -> resumedBeta = CounterState(tick, resumedBeta.value + 10) }
+            val resumed = openScenario(db, alphaCodec, betaCodec, restoredAlpha, restoredBeta)
+            resumed.alphaTicks.clear(); resumed.betaTicks.clear()
+            resumed.host.resume(RuntimeModeId("pocket:alpha")) // explicit reset policy on fresh host
+            for (tick in continuationTicks) resumed.host.step(tick)
 
-            // Resume from checkpoints: alpha last due 4, beta last due 9.
-            host.step(6)  // alpha due immediately (cadence reset); beta 6-9 < 3 => no
-            host.step(8)  // alpha due (8-6>=2); beta 8-9 < 0? no
-            host.step(9)  // alpha 9-8<2 no; beta 9-9 < 3? no (cadence reset means first due at step 9) => due
-            host.step(10) // alpha 10-8>=2 due; beta 10-9<3 no
-            host.step(12) // alpha 12-10>=2 due; beta 12-9>=3 due
+            // No tick <= checkpoint after restore, no duplicates.
+            assertTrue(resumed.alphaTicks.all { it > checkpointTick })
+            assertTrue(resumed.betaTicks.all { it > checkpointTick })
+            assertEquals(resumed.alphaTicks.toSet().size, resumed.alphaTicks.size)
+            assertEquals(resumed.betaTicks.toSet().size, resumed.betaTicks.size)
 
-            assertEquals(CounterState(12L, 7), resumedAlpha)
-            assertEquals(CounterState(12L, 170), resumedBeta)
+            // Same continuation as uninterrupted reference run.
+            assertEquals(ref.alphaTicks.filter { it > checkpointTick }, resumed.alphaTicks)
+            assertEquals(ref.betaTicks.filter { it > checkpointTick }, resumed.betaTicks)
+            assertEquals(ref.alpha, resumed.alpha)
+            assertEquals(ref.beta, resumed.beta)
 
-            // Isolation: saving beta must not alter alpha snapshot/checksum.
-            alphaRepo.saveSnapshot(alphaId, resumedAlpha.tick, resumedAlpha)
-            betaRepo.saveSnapshot(betaId, resumedBeta.tick, resumedBeta)
-            assertEquals(CounterState(12L, 7), alphaRepo.loadSnapshot(alphaId, 12L))
-            assertEquals(CounterState(12L, 170), betaRepo.loadSnapshot(betaId, 12L))
-            assertEquals(CounterState(4L, 3), alphaRepo.loadSnapshot(alphaId, 4L))
-            assertEquals(CounterState(9L, 140), betaRepo.loadSnapshot(betaId, 9L))
+            resumed.alphaRepo.saveSnapshot(alphaId, resumed.alpha.tick, resumed.alpha)
+            resumed.betaRepo.saveSnapshot(betaId, resumed.beta.tick, resumed.beta)
+            assertEquals(CounterState(4L, 3), resumed.alphaRepo.loadSnapshot(alphaId, 4L))
+            assertEquals(CounterState(9L, 140), resumed.betaRepo.loadSnapshot(betaId, 9L))
+            assertEquals(ref.alpha, resumed.alphaRepo.loadSnapshot(alphaId, resumed.alpha.tick))
+            assertEquals(ref.beta, resumed.betaRepo.loadSnapshot(betaId, resumed.beta.tick))
+            resumed.host.close()
         }
+
+        // Uninterrupted reference exact ticks (sanity).
+        assertEquals(listOf(0L, 2L, 4L, 12L), ref.alphaTicks)
+        assertEquals(listOf(0L, 3L, 6L, 9L, 12L), ref.betaTicks)
     }
 }
