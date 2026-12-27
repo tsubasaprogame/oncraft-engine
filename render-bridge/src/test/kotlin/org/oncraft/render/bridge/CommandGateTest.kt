@@ -164,6 +164,26 @@ class CommandGateTest {
     }
 
     @Test
+    fun `default ui action dismiss is accepted after drain`() {
+        // Arrange
+        val session = session()
+        val gate = CommandGate(uiActionBoundary = DispatchingUiActionBoundary.withDefaults())
+        val cmd = RenderCommand(
+            commandId = "ui-dismiss-1",
+            kind = RenderCommandKind.UI_ACTION,
+            uiActionId = "dismiss",
+        )
+
+        // Act
+        val pending = gate.submit(cmd)
+        val ack = drain(gate, session).single()
+
+        // Assert
+        assertNull(pending)
+        assertTrue(ack.accepted)
+    }
+
+    @Test
     fun `invalid and domain rejected commands do not mutate state`() {
         // Arrange
         val session = session()
