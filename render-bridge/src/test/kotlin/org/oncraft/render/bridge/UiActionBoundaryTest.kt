@@ -156,4 +156,17 @@ class UiActionBoundaryTest {
         )
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts close`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-11",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "close",
+            ),
+        )
+        assertTrue(result is Result.Success)
+    }
 }
