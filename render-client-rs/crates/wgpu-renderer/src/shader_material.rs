@@ -53,11 +53,23 @@ pub enum ShaderMaterialValidationError {
     Parse(String),
     Validation(String),
     MissingEntryPoint(&'static str),
-    UnexpectedEntryPoint { name: String, stage: String },
+    UnexpectedEntryPoint {
+        name: String,
+        stage: String,
+    },
     DepthEntryPointHasOutput,
-    DepthEntryPointUnsupportedBinding { group: u32, binding: u32 },
-    UnsupportedBinding { group: u32, binding: u32 },
-    NonReadOnlyResource { group: u32, binding: u32 },
+    DepthEntryPointUnsupportedBinding {
+        group: u32,
+        binding: u32,
+    },
+    UnsupportedBinding {
+        group: u32,
+        binding: u32,
+    },
+    NonReadOnlyResource {
+        group: u32,
+        binding: u32,
+    },
     /// `velocity: standard` is incompatible with `fs_depth` because the custom
     /// depth prepass writes depth that does not match the built-in velocity
     /// Equal-depth pass on real GPU.
@@ -724,6 +736,26 @@ struct VsOut { @builtin(position) clip: vec4<f32>, };
         let err = spec
             .try_with_velocity(CustomShaderVelocity::StandardSkinned)
             .expect_err("fs_depth + standard velocity must be rejected");
-        assert_eq!(err, ShaderMaterialValidationError::VelocityIncompatibleWithDepthEntry);
+        assert_eq!(
+            err,
+            ShaderMaterialValidationError::VelocityIncompatibleWithDepthEntry
+        );
+    }
+
+    #[test]
+    fn standard_velocity_accepts_opaque_skinned_without_fs_depth() {
+        let spec = CustomShaderSpec::new_with_abi(
+            "skinned-velocity",
+            VALID,
+            [[0.0; 4]; MAX_PARAMETERS],
+            CustomShaderBlend::Opaque,
+            CustomShaderCull::Back,
+            ShaderMaterialAbi::Skinned,
+        )
+        .expect("spec builds")
+        .try_with_velocity(CustomShaderVelocity::StandardSkinned)
+        .expect("standard velocity should be accepted");
+        assert_eq!(spec.velocity, CustomShaderVelocity::StandardSkinned);
+        assert!(!spec.reflection.has_depth_entry);
     }
 }
