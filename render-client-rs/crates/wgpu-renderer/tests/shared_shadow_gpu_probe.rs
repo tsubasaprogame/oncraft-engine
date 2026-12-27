@@ -879,11 +879,29 @@ fn custom_model_scene_shader_shadow_from_vs_main_darkens_terrain() {
             None,
             FrameOptions::default(),
         )
-        .expect("custom model shadow-off frame");
+        .expect("custom model alpha shadow-off frame");
     let without_shadow = renderer
         .read_offscreen_rgba()
-        .expect("shadow-off readback")
+        .expect("alpha shadow-off readback")
         .2;
+    assert_eq!(1, renderer.model_scene_draw_count());
+    assert_eq!(0, renderer.model_scene_shadow_caster_count(0));
+    assert!(renderer.shared_shadow_active());
+
+    renderer
+        .set_model_scene(Some(&custom_shadow_scene(CustomShaderBlend::Additive)))
+        .expect("additive custom model uploads");
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &scene_view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            None,
+            FrameOptions::default(),
+        )
+        .expect("custom model additive shadow-off frame");
     assert_eq!(1, renderer.model_scene_draw_count());
     assert_eq!(0, renderer.model_scene_shadow_caster_count(0));
     assert!(renderer.shared_shadow_active());
