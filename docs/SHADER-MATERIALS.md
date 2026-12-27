@@ -39,10 +39,11 @@ Shadow и skinned:
   instances для custom skinned draw не эмитятся.
 
 Ещё не подключено: per-material выбор через CLI (только через overrides);
-skinned custom velocity. Golden GPU probe для custom skinned shader (цвет из
-`parameters` + prepass/`Equal` color pass) добавлен в `skinning_gpu_probe`
-(`#[ignore]`, требует реальный Vulkan-адаптер); golden для кастомных теней
-model-scene/skinned пока нет.
+skinned custom velocity. Golden GPU пробы (`#[ignore]`, требуют реальный
+Vulkan-адаптер): custom skinned shader (цвет из `parameters` + prepass/`Equal`
+color pass) в `skinning_gpu_probe` и тень от custom skinned shadow caster из
+`vs_main` в `shared_shadow_gpu_probe`; golden для model-scene кастомной тени
+пока нет.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,

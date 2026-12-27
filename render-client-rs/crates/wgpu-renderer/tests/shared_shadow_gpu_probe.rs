@@ -9,14 +9,21 @@
 //! `#[ignore]`: creates a Vulkan device. Run:
 //! `RUST_MIN_STACK=33554432 cargo test -p oncraft-wgpu-renderer --test shared_shadow_gpu_probe -- --ignored --nocapture --test-threads=1`
 
+use std::sync::Arc;
+
 use glam::{Mat4, Quat, Vec3};
 use oncraft_client_core::{
     CameraFrame, CameraView, Heightmap, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
     CAMERA_FOV_Y,
 };
+use oncraft_wgpu_renderer::shader_material::{
+    CustomShaderBlend, CustomShaderCull, CustomShaderSpec, ShaderMaterialAbi,
+};
 use oncraft_wgpu_renderer::{
-    CsmSettings, DirectionalLight, HdrPostSettings, Material, NativeBackend, PbrDraw, PbrFrame,
-    RendererOptions, TerrainFrame, VegetationSettings, WgpuRenderer, SHARED_CASTER_ORDER,
+    bar_mesh, CsmSettings, DirectionalLight, FrameOptions, HdrPostSettings, Material,
+    NativeBackend, PbrDraw, PbrFrame, RendererOptions, SkinnedDraw, SkinnedFrame,
+    SkinnedMeshHandle, SkinnedPbrMaterial, TerrainFrame, VegetationSettings, WgpuRenderer,
+    SHARED_CASTER_ORDER,
 };
 
 const WIDTH: u32 = 640;
@@ -448,4 +455,153 @@ fn shared_csm_caster_culling_drops_outside_casters_without_pixel_changes() {
     let repeated_pixels = renderer.read_offscreen_rgba().expect("repeated readback").2;
     assert_eq!(outside_pixels, repeated_pixels);
     assert_eq!(outside_stats, renderer.shared_shadow_culling_stats());
+}
+
+const CUSTOM_GPU_SHADOW_WGSL: &str = r#"
+struct Frame {
+    view_proj: mat4x4<f32>,
+    camera_position: vec4<f32>,
+    light_direction: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient: vec4<f32>,
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    shadow_params: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(3) joint_indices: vec4<u32>,
+    @location(4) weights: vec4<f32>,
+    @location(5) model_0: vec4<f32>,
+    @location(6) model_1: vec4<f32>,
+    @location(7) model_2: vec4<f32>,
+    @location(8) model_3: vec4<f32>,
+    @location(15) skin: vec4<u32>,
+};
+struct VsOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+@vertex fn vs_main(input: VsIn) -> VsOut {
+    var blended = mat4x4<f32>(
+        vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0),
+    );
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let weight = input.weights[i];
+        if (weight > 0.0) {
+            blended = blended + palette[input.skin.x + input.joint_indices[i]] * weight;
+        }
+    }
+    let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3);
+    var out: VsOut;
+    out.clip_position = frame.view_proj * (model * (blended * vec4<f32>(input.position, 1.0)));
+    out.color = material_params[0];
+    return out;
+}
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    return input.color;
+}
+"#;
+
+#[test]
+#[ignore]
+fn custom_skinned_shader_shadow_from_vs_main_darkens_ground() {
+    let mut renderer = renderer();
+    let prepared = PreparedFrame::default();
+    let terrain = terrain();
+    let frame = camera(
+        Vec3::new(0.0, 24.0, 160.0),
+        Vec3::new(0.0, 20.0, 0.0),
+        2_000.0,
+    );
+    let scene_view = view(frame, 2.0);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(96)
+        .with_light(light())
+        .with_shadows(CsmSettings::default())
+        .without_vegetation();
+    let pbr_frame = pbr(&frame, Vec3::new(0.0, 20.0, -100.0));
+    let spec = CustomShaderSpec::new_with_abi(
+        "gpu-custom-shadow-bar",
+        CUSTOM_GPU_SHADOW_WGSL,
+        [[0.85, 0.3, 0.15, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Opaque,
+        CustomShaderCull::Back,
+        ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid custom skinned shadow shader");
+    let draw = SkinnedDraw::new(
+        "custom-shadow-bar",
+        SkinnedMeshHandle::new(0),
+        Mat4::from_scale_rotation_translation(
+            Vec3::new(16.0, 24.0, 16.0),
+            Quat::IDENTITY,
+            Vec3::new(0.0, 0.0, -40.0),
+        ),
+        Material::default(),
+        vec![Mat4::IDENTITY; 2],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(Arc::new(spec)),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let skinned_on = SkinnedFrame::with_content(light(), vec![bar_mesh()], vec![draw.clone()]);
+    let skinned_off = skinned_on.clone().without_shadows();
+
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &scene_view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&skinned_on),
+            FrameOptions::default(),
+        )
+        .expect("custom skinned shadow-on frame");
+    let with_shadow = renderer
+        .read_offscreen_rgba()
+        .expect("shadow-on readback")
+        .2;
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert_eq!(1, renderer.shared_shadow_skinned_casters());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &scene_view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&skinned_off),
+            FrameOptions::default(),
+        )
+        .expect("custom skinned shadow-off frame");
+    let without_shadow = renderer
+        .read_offscreen_rgba()
+        .expect("shadow-off readback")
+        .2;
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert_eq!(0, renderer.shared_shadow_skinned_casters());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    let changed = changed_pixels(&without_shadow, &with_shadow, 8);
+    let luma_on = average_luma(&with_shadow);
+    let luma_off = average_luma(&without_shadow);
+    println!(
+        "custom skinned shadow changed {changed}/{TOTAL} pixels; luma {luma_off:.3} -> {luma_on:.3}"
+    );
+    assert!(
+        changed > 500,
+        "custom skinned caster must cast a visible shadow, changed {changed}"
+    );
+    assert!(
+        luma_on < luma_off,
+        "custom skinned shadow must darken the frame: {luma_off:.3} -> {luma_on:.3}"
+    );
 }
