@@ -49,6 +49,130 @@ fn skinned_cube() -> SkinnedMesh {
     SkinnedMesh::new(vertices, indices, 2).expect("two-joint cube")
 }
 
+fn render_rgba(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut SkinningRenderer,
+    frame: &SkinnedFrame,
+) -> Vec<u8> {
+    let eye = Vec3::new(2.6, 1.9, 3.6);
+    let view_proj = directx::perspective(
+        45.0f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+    renderer
+        .prepare_with_shadow_and_options(
+            device,
+            queue,
+            view_proj,
+            Mat4::IDENTITY,
+            eye,
+            frame,
+            None,
+            SkinningFrameOptions {
+                depth_prepass: true,
+                motion_vectors: false,
+            },
+        )
+        .expect("prepare frame");
+    let color = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-depth-probe-color"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let depth = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-depth-probe-depth"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-depth-probe-encoder"),
+    });
+    {
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-depth-probe-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+    }
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-depth-probe-readback"),
+        size: u64::from(WIDTH * HEIGHT * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &color,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(WIDTH * 4),
+                rows_per_image: Some(HEIGHT),
+            },
+        },
+        wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll");
+    let image = slice.get_mapped_range().expect("mapped readback").to_vec();
+    readback.unmap();
+    image
+}
+
 #[test]
 #[ignore = "requires a real Vulkan adapter"]
 fn custom_skinned_fs_depth_no_discard_renders_parameter_color() {
@@ -83,7 +207,6 @@ struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: 
     )
     .expect("valid custom skinned fs_depth shader");
     assert!(spec.reflection.has_depth_entry);
-    let mesh = skinned_cube();
     let draw = SkinnedDraw::new(
         "custom-depth-nodiscard",
         SkinnedMeshHandle::new(0),
@@ -95,123 +218,12 @@ struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: 
         custom_shader: Some(Arc::new(spec)),
         ..SkinnedPbrMaterial::default()
     }));
-    let frame = SkinnedFrame::with_content(DirectionalLight::default(), vec![mesh], vec![draw]);
-    let eye = Vec3::new(2.6, 1.9, 3.6);
-    let view_proj = directx::perspective(
-        45.0f32.to_radians(),
-        WIDTH as f32 / HEIGHT as f32,
-        0.1,
-        100.0,
-    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
-    renderer
-        .prepare_with_shadow_and_options(
-            &device,
-            &queue,
-            view_proj,
-            Mat4::IDENTITY,
-            eye,
-            &frame,
-            None,
-            SkinningFrameOptions {
-                depth_prepass: true,
-                motion_vectors: false,
-            },
-        )
-        .expect("prepare fs_depth nodiscard frame");
-
-    let color = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("oncraft-skinning-nodiscard-color"),
-        size: wgpu::Extent3d {
-            width: WIDTH,
-            height: HEIGHT,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let depth = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("oncraft-skinning-nodiscard-depth"),
-        size: wgpu::Extent3d {
-            width: WIDTH,
-            height: HEIGHT,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
-    let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("oncraft-skinning-nodiscard-encoder"),
-    });
-    {
-        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("oncraft-skinning-nodiscard-clear"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &color_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-    }
-    renderer.encode_depth_prepass(&mut encoder, &depth_view);
-    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("oncraft-skinning-nodiscard-readback"),
-        size: u64::from(WIDTH * HEIGHT * 4),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &color,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(WIDTH * 4),
-                rows_per_image: Some(HEIGHT),
-            },
-        },
-        wgpu::Extent3d {
-            width: WIDTH,
-            height: HEIGHT,
-            depth_or_array_layers: 1,
-        },
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_cube()],
+        vec![draw],
     );
-    queue.submit(Some(encoder.finish()));
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |_| {});
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("device poll");
-    let image = slice.get_mapped_range().expect("mapped readback").to_vec();
-    readback.unmap();
+    let image = render_rgba(&device, &queue, &mut renderer, &frame);
     let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
     let pixel = &image[center..center + 4];
     let non_black = image
@@ -234,4 +246,80 @@ struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: 
             pixel[ch]
         );
     }
+}
+
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
+fn custom_skinned_alpha_blend_front_does_not_occlude_back_draw() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping alpha depth-write GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("custom alpha depth-write GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let wgsl = r#"
+struct Frame { view_proj: mat4x4<f32>, camera_position: vec4<f32>, light_direction: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, light_view_proj: array<mat4x4<f32>, 4>, cascade_splits: vec4<f32>, shadow_params: vec4<f32>, };
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct VsIn { @location(0) position: vec3<f32>, @location(3) joint_indices: vec4<u32>, @location(4) weights: vec4<f32>, @location(5) model_0: vec4<f32>, @location(6) model_1: vec4<f32>, @location(7) model_2: vec4<f32>, @location(8) model_3: vec4<f32>, @location(15) skin: vec4<u32>, };
+struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: vec4<f32>, };
+@vertex fn vs_main(input: VsIn) -> VsOut { let joint = input.joint_indices.x; let local = palette[input.skin.x + joint] * vec4<f32>(input.position, 1.0); let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3); var out: VsOut; out.clip_position = frame.view_proj * (model * local); out.color = material_params[0]; return out; }
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
+"#;
+    let make = |name: &str, color: [f32; 4], z: f32| {
+        let spec = Arc::new(
+            CustomShaderSpec::new_with_abi(
+                name,
+                wgsl,
+                [color, [0.0; 4], [0.0; 4], [0.0; 4]],
+                CustomShaderBlend::Alpha,
+                CustomShaderCull::Back,
+                ShaderMaterialAbi::Skinned,
+            )
+            .expect("valid alpha shader"),
+        );
+        SkinnedDraw::new(
+            name,
+            SkinnedMeshHandle::new(0),
+            Mat4::from_scale_rotation_translation(
+                Vec3::splat(1.15),
+                Quat::IDENTITY,
+                Vec3::new(0.0, 0.0, z),
+            ),
+            Material::default(),
+            vec![Mat4::IDENTITY, Mat4::IDENTITY],
+        )
+        .with_pbr(Some(SkinnedPbrMaterial {
+            custom_shader: Some(spec),
+            ..SkinnedPbrMaterial::default()
+        }))
+    };
+    // Front is invisible but closer; back is green. If front wrote depth, back would be occluded.
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_cube()],
+        vec![
+            make("front-invisible", [0.0, 0.0, 0.0, 0.0], 0.0),
+            make("back-green", [0.0, 1.0, 0.0, 0.5], -1.5),
+        ],
+    );
+    let image = render_rgba(&device, &queue, &mut renderer, &frame);
+    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
+    let pixel = &image[center..center + 4];
+    println!("alpha front-no-depth-write center: rgba {:?}", pixel);
+    assert!(
+        pixel[1] > 140,
+        "back green must remain visible, got {:?}",
+        pixel
+    );
+    assert!(
+        pixel[1] > pixel[0] + 50,
+        "green must dominate, got {:?}",
+        pixel
+    );
 }
