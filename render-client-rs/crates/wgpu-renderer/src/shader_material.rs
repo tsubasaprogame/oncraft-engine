@@ -23,8 +23,10 @@
 //! Validation is pure CPU work (naga parse + IR validation), so a broken
 //! document is rejected before any GPU object is created.
 
+use std::collections::HashSet;
+
 use naga::valid::{Capabilities, ValidationFlags, Validator};
-use naga::{AddressSpace, ShaderStage};
+use naga::{AddressSpace, Block, Expression, Function, Handle, Module, ShaderStage, Statement};
 
 /// Required vertex entry point name.
 pub const ENTRY_VERTEX: &str = "vs_main";
@@ -53,6 +55,7 @@ pub enum ShaderMaterialValidationError {
     MissingEntryPoint(&'static str),
     UnexpectedEntryPoint { name: String, stage: String },
     DepthEntryPointHasOutput,
+    DepthEntryPointUnsupportedBinding { group: u32, binding: u32 },
     UnsupportedBinding { group: u32, binding: u32 },
     NonReadOnlyResource { group: u32, binding: u32 },
 }
@@ -72,6 +75,10 @@ impl std::fmt::Display for ShaderMaterialValidationError {
             Self::DepthEntryPointHasOutput => write!(
                 formatter,
                 "shader entry point `{ENTRY_DEPTH}` must not return a value; discard fragments instead of writing color or depth outputs"
+            ),
+            Self::DepthEntryPointUnsupportedBinding { group, binding } => write!(
+                formatter,
+                "shader entry point `{ENTRY_DEPTH}` may not use @group({group}) @binding({binding}); depth-only passes expose only the frame uniform and material resources"
             ),
             Self::UnsupportedBinding { group, binding } => write!(
                 formatter,
@@ -209,6 +216,58 @@ impl CustomShaderSpec {
     }
 }
 
+fn collect_depth_bindings(
+    module: &Module,
+    function: &Function,
+    visited: &mut HashSet<Handle<Function>>,
+    out: &mut Vec<(u32, u32)>,
+) {
+    for (_, expression) in function.expressions.iter() {
+        if let Expression::GlobalVariable(handle) = *expression {
+            if let Some(binding) = &module.global_variables[handle].binding {
+                out.push((binding.group, binding.binding));
+            }
+        }
+    }
+    collect_depth_block(module, &function.body, visited, out);
+}
+
+fn collect_depth_block(
+    module: &Module,
+    block: &Block,
+    visited: &mut HashSet<Handle<Function>>,
+    out: &mut Vec<(u32, u32)>,
+) {
+    for statement in block {
+        match statement {
+            Statement::Block(body) => collect_depth_block(module, body, visited, out),
+            Statement::If { accept, reject, .. } => {
+                collect_depth_block(module, accept, visited, out);
+                collect_depth_block(module, reject, visited, out);
+            }
+            Statement::Switch { cases, .. } => {
+                for case in cases {
+                    collect_depth_block(module, &case.body, visited, out);
+                }
+            }
+            Statement::Loop {
+                body, continuing, ..
+            } => {
+                collect_depth_block(module, body, visited, out);
+                collect_depth_block(module, continuing, visited, out);
+            }
+            Statement::Call {
+                function: callee, ..
+            } => {
+                if visited.insert(*callee) {
+                    collect_depth_bindings(module, &module.functions[*callee], visited, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Parse and validate one custom material WGSL module against the shared ABI.
 pub fn validate_shader_source(
     source: &str,
@@ -243,6 +302,23 @@ pub fn validate_shader_source_for_abi(
             (ENTRY_DEPTH, ShaderStage::Fragment) => {
                 if entry.function.result.is_some() {
                     return Err(ShaderMaterialValidationError::DepthEntryPointHasOutput);
+                }
+                let mut used = Vec::new();
+                let mut visited = HashSet::new();
+                collect_depth_bindings(&module, &entry.function, &mut visited, &mut used);
+                used.sort_unstable();
+                used.dedup();
+                for (group, binding) in used {
+                    let allowed = (group == GROUP_FRAME && binding == 0)
+                        || (group == GROUP_MATERIAL && binding <= MATERIAL_PARAMS_BINDING);
+                    if !allowed {
+                        return Err(
+                            ShaderMaterialValidationError::DepthEntryPointUnsupportedBinding {
+                                group,
+                                binding,
+                            },
+                        );
+                    }
                 }
                 has_depth = true;
             }
@@ -372,6 +448,72 @@ fn fs_main() -> @location(0) vec4<f32> {
         );
         let reflection = validate_shader_source(&source).expect("depth entry allowed");
         assert!(reflection.has_depth_entry);
+    }
+
+    #[test]
+    fn depth_entry_may_use_material_resources_and_calls() {
+        let source = format!(
+            r#"{VALID}
+fn sample_base(uv: vec2<f32>) -> vec4<f32> {{
+    return textureSample(base_texture, base_sampler, uv) * material_params[0];
+}}
+@fragment fn fs_depth(@builtin(position) pos: vec4<f32>) {{
+    if (sample_base(pos.xy).a < 0.5) {{ discard; }}
+}}
+"#
+        );
+        let reflection = validate_shader_source(&source).expect("depth entry material use allowed");
+        assert!(reflection.has_depth_entry);
+    }
+
+    #[test]
+    fn rejects_depth_entry_using_palette_or_shadow_bindings() {
+        let model_shadow = format!(
+            r#"{VALID}
+@group(0) @binding(1) var shadow_map: texture_depth_2d_array;
+@group(0) @binding(2) var shadow_sampler: sampler_comparison;
+fn shadow_cutoff() -> f32 {{
+    return textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(0.5), 0, 0.5);
+}}
+@fragment fn fs_depth() {{
+    if (shadow_cutoff() < 0.0) {{ discard; }}
+}}
+"#
+        );
+        assert_eq!(
+            validate_shader_source(&model_shadow),
+            Err(
+                ShaderMaterialValidationError::DepthEntryPointUnsupportedBinding {
+                    group: 0,
+                    binding: 1
+                }
+            )
+        );
+        let skinned_palette = r#"
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct Frame { view_proj: mat4x4<f32>, };
+struct VsOut { @builtin(position) clip: vec4<f32>, };
+@vertex fn vs_main(@location(0) position: vec3<f32>) -> VsOut {
+    var out: VsOut;
+    out.clip = frame.view_proj * vec4<f32>(position, 1.0);
+    return out;
+}
+@fragment fn fs_main() -> @location(0) vec4<f32> { return material_params[0]; }
+@fragment fn fs_depth() {
+    if (palette[0][0].x < 0.0) { discard; }
+}
+"#;
+        assert_eq!(
+            validate_shader_source_for_abi(skinned_palette, ShaderMaterialAbi::Skinned),
+            Err(
+                ShaderMaterialValidationError::DepthEntryPointUnsupportedBinding {
+                    group: 0,
+                    binding: 1
+                }
+            )
+        );
     }
 
     #[test]

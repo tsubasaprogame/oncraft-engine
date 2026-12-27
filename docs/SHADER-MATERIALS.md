@@ -121,7 +121,11 @@ storage-буферы, workgroup-память и дополнительные г�
 исполняется в host-generated depth-only shadow/prepass pipeline модели и
 skinned-пути. Любая другая точка входа (compute, второй fragment, `fs_depth` с
 выходом или не fragment stage) — ошибка (`UnexpectedEntryPoint` /
-`DepthEntryPointHasOutput`).
+`DepthEntryPointHasOutput`). `fs_depth` (включая вызываемые им функции) может
+ссылаться только на `@group(0) @binding(0)` frame и `@group(1) @binding(0..=10)`
+(material textures/sampler/params); palette `@group(0) @binding(1)` и shadow
+bindings `@group(0) @binding(2+)` в depth-only layout недоступны и отклоняются
+валидатором (`DepthEntryPointUnsupportedBinding`).
 
 ### Skinned ABI (`abi: skinned`)
 
