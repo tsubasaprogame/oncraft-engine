@@ -1244,7 +1244,7 @@ enum SkinningDepthMode {
 fn create_custom_skinning_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    shadow_caster_layout: &wgpu::PipelineLayout,
+    frame_material_layout: &wgpu::PipelineLayout,
     spec: &crate::shader_material::CustomShaderSpec,
     color_format: wgpu::TextureFormat,
     hdr_color_format: wgpu::TextureFormat,
@@ -1260,7 +1260,11 @@ fn create_custom_skinning_pipelines(
         crate::shader_material::CustomShaderCull::None => None,
     };
     let alpha_blend = matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha);
-    let mk = |fmt: wgpu::TextureFormat, label: &str, blend: bool| -> wgpu::RenderPipeline {
+    let mk = |fmt: wgpu::TextureFormat,
+              label: &str,
+              blend: bool,
+              equal_no_write: bool|
+     -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(layout),
@@ -1282,8 +1286,12 @@ fn create_custom_skinning_pipelines(
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(!blend),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_write_enabled: Some(!blend && !equal_no_write),
+                depth_compare: Some(if equal_no_write {
+                    wgpu::CompareFunction::Equal
+                } else {
+                    wgpu::CompareFunction::LessEqual
+                }),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -1309,7 +1317,7 @@ fn create_custom_skinning_pipelines(
         .then(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("oncraft-skinning-custom-shadow-caster-pipeline"),
-                layout: Some(shadow_caster_layout),
+                layout: Some(frame_material_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_main"),
@@ -1343,23 +1351,80 @@ fn create_custom_skinning_pipelines(
                 cache: None,
             })
         });
+    // Host-generated depth-only prepass from the custom `vs_main`, matching
+    // the main culler and vertex path. The color pass then uses the `Equal`
+    // no-write variants so post-prepass depth stays authoritative.
+    let depth_prepass = (!alpha_blend).then(|| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oncraft-skinning-custom-depth-prepass-pipeline"),
+            layout: Some(frame_material_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[
+                    Some(skinned_vertex_layout()),
+                    Some(skinned_instance_layout()),
+                ],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        })
+    });
     CustomSkinningPipelines {
-        opaque: mk(color_format, "oncraft-skinning-custom-pipeline", false),
+        opaque: mk(
+            color_format,
+            "oncraft-skinning-custom-pipeline",
+            false,
+            false,
+        ),
         hdr: mk(
             hdr_color_format,
             "oncraft-skinning-custom-hdr-pipeline",
             false,
+            false,
+        ),
+        equal: mk(
+            color_format,
+            "oncraft-skinning-custom-equal-pipeline",
+            false,
+            true,
+        ),
+        equal_hdr: mk(
+            hdr_color_format,
+            "oncraft-skinning-custom-hdr-equal-pipeline",
+            false,
+            true,
         ),
         blend: mk(
             color_format,
             "oncraft-skinning-custom-blend-pipeline",
             alpha_blend,
+            false,
         ),
         blend_hdr: mk(
             hdr_color_format,
             "oncraft-skinning-custom-hdr-blend-pipeline",
             alpha_blend,
+            false,
         ),
+        depth_prepass,
         shadow_caster,
     }
 }
@@ -1588,8 +1653,15 @@ struct PreparedDraw {
 struct CustomSkinningPipelines {
     opaque: wgpu::RenderPipeline,
     hdr: wgpu::RenderPipeline,
+    /// `Equal`/no-write variants used after the depth prepass already wrote
+    /// geometry depth from the same custom `vs_main`.
+    equal: wgpu::RenderPipeline,
+    equal_hdr: wgpu::RenderPipeline,
     blend: wgpu::RenderPipeline,
     blend_hdr: wgpu::RenderPipeline,
+    /// Host-generated depth-only prepass pipeline from the custom `vs_main`.
+    /// Present for opaque custom shaders.
+    depth_prepass: Option<wgpu::RenderPipeline>,
     /// Host-generated depth-only shadow caster from the custom `vs_main`.
     /// Present only for opaque custom shaders that do not sample the CSM.
     shadow_caster: Option<wgpu::RenderPipeline>,
@@ -2428,7 +2500,13 @@ impl SkinningRenderer {
                 .custom_pipeline
                 .and_then(|i| self.custom_pipelines.get(i as usize))
             {
-                if hdr {
+                if depth_prepass {
+                    if hdr {
+                        &i.equal_hdr
+                    } else {
+                        &i.equal
+                    }
+                } else if hdr {
                     &i.hdr
                 } else {
                     &i.opaque
@@ -2565,10 +2643,23 @@ impl SkinningRenderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        let mut current_pipeline: Option<*const wgpu::RenderPipeline> = None;
         for draw in self.prepared.iter().filter(|draw| !draw.blend) {
-            self.encode_draw(&mut pass, draw, false);
+            let custom = draw
+                .custom_pipeline
+                .and_then(|i| self.custom_pipelines.get(i as usize))
+                .and_then(|p| p.depth_prepass.as_ref());
+            let (draw_pipeline, is_custom) = match custom {
+                Some(custom_pipeline) => (custom_pipeline, true),
+                None => (pipeline, false),
+            };
+            let ptr = draw_pipeline as *const wgpu::RenderPipeline;
+            if current_pipeline != Some(ptr) {
+                pass.set_pipeline(draw_pipeline);
+                current_pipeline = Some(ptr);
+            }
+            self.encode_draw(&mut pass, draw, is_custom);
         }
     }
 

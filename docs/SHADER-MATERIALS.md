@@ -34,12 +34,13 @@ Shadow и skinned:
   `uses_shadow` и не alpha-blend получает host-generated depth-only shadow caster
   из `vs_main` с per-cascade frame uniform (`view_proj = csm.light_view_proj`) и
   bone palette; иначе caster идёт через встроенный skinned shadow pipeline.
-  Velocity instances для custom skinned draw не эмитятся, depth-prepass пока
-  использует встроенный skinned pipeline.
+  Для opaque custom skinned shader создаются host-generated depth-only
+  prepass pipeline из `vs_main` и `Equal`/no-write варианты color pass; velocity
+  instances для custom skinned draw не эмитятся.
 
 Ещё не подключено: per-material выбор через CLI (только через overrides);
-skinned custom depth-prepass и velocity; golden GPU кейсы не добавлялись (нужен
-фиксированный адаптер).
+skinned custom velocity; golden GPU кейсы не добавлялись (нужен фиксированный
+адаптер).
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,
@@ -162,6 +163,6 @@ oncraft-native --shader-material path/to/material.shader.json
 - `blend`/`cull` фиксируются в документе; alpha-mask cutoff и двусторонний
   foliage-режим кастомный шейдер реализует сам через `params`/`materialParams`.
 - Depth-only/shadow-проход генерируется хостом из `vs_main` (отдельная точка
-  входа запрещена); для model-scene и skinned это работает при
-  `!uses_shadow && !alpha_blend`. Skinned depth-prepass и velocity custom draw
-  пока идут встроенными путями (velocity для custom skinned отключён).
+  входа запрещена); для model-scene и skinned shadow caster включается при
+  `!uses_shadow && !alpha_blend`. Skinned depth-prepass тоже генерируется из
+  `vs_main` (без fragment discard); velocity для custom skinned отключён.

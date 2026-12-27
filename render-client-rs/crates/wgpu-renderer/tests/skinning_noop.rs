@@ -1151,7 +1151,7 @@ struct VsOut {
 "#;
 
 #[test]
-fn noop_custom_skinned_shader_renders_with_params_and_skips_velocity() {
+fn noop_custom_skinned_shader_renders_with_params_prepass_and_skips_velocity() {
     let (_instance, device, queue) = noop_device();
     let mut renderer = SkinningRenderer::new(
         &device,
@@ -1193,12 +1193,13 @@ fn noop_custom_skinned_shader_renders_with_params_and_skips_velocity() {
             &frame,
             None,
             SkinningFrameOptions {
-                depth_prepass: false,
+                depth_prepass: true,
                 motion_vectors: true,
             },
         )
         .expect("prepare custom skinned frame");
     assert_eq!(1, renderer.draw_count());
+    assert!(renderer.depth_prepass_active());
     assert!(
         !renderer.velocity_prepared(),
         "custom skinned draws must not emit built-in velocity vectors"
@@ -1230,8 +1231,9 @@ fn noop_custom_skinned_shader_renders_with_params_and_skips_velocity() {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("oncraft-skinning-noop-custom-encoder"),
     });
-    renderer.encode(&mut encoder, &color_view, &depth_view, false, false);
-    renderer.encode(&mut encoder, &hdr_view, &depth_view, true, false);
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
+    renderer.encode(&mut encoder, &hdr_view, &depth_view, true, true);
     queue.submit(Some(encoder.finish()));
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
     drop((color, hdr, depth));
