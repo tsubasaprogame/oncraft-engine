@@ -144,6 +144,26 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action noop is accepted after drain`() {
+        // Arrange
+        val session = session()
+        val gate = CommandGate(uiActionBoundary = DispatchingUiActionBoundary.withDefaults())
+        val noop = RenderCommand(
+            commandId = "ui-noop-1",
+            kind = RenderCommandKind.UI_ACTION,
+            uiActionId = "noop",
+        )
+
+        // Act
+        val pending = gate.submit(noop)
+        val ack = drain(gate, session).single()
+
+        // Assert
+        assertNull(pending)
+        assertTrue(ack.accepted)
+    }
+
+    @Test
     fun `invalid and domain rejected commands do not mutate state`() {
         // Arrange
         val session = session()
