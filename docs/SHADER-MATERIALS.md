@@ -50,10 +50,9 @@ Shadow и skinned:
 GPU пробы (`#[ignore]`, требуют реальный Vulkan-адаптер): custom skinned shader
 (цвет из `parameters` + prepass/`Equal` color pass), `fs_depth` discard в
 prepass и opt-in `velocity: "standard"` (записанные motion vectors при сдвиге
-модели) в `skinning_gpu_probe`; тень от custom skinned shadow caster из `vs_main`,
-тень от custom model-scene draw из `vs_main` и исчезновение этой тени при
-`fs_depth` discard в `shared_shadow_gpu_probe`; других golden-кейсов для
-кастомных теней пока нет.
+модели) в `skinning_gpu_probe`; тень от custom skinned и custom model-scene
+shadow caster из `vs_main` и исчезновение обеих теней при `fs_depth` discard в
+`shared_shadow_gpu_probe`; других golden-кейсов для кастомных теней пока нет.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,
