@@ -116,6 +116,22 @@ fun main() = runBlocking {
                         tick = 0L,
                     )
                 },
+                "accept-activity" to { command ->
+                    val activityId = command.uiActionPayload?.takeIf { it.isNotBlank() }
+                    if (activityId == null) {
+                        org.oncraft.core.errors.Result.Failure(
+                            org.oncraft.core.errors.OnCraftError.ValidationError("accept-activity requires activityId payload"),
+                        )
+                    } else {
+                        interactionBoundary.dispatch(
+                            command.copy(
+                                kind = org.oncraft.render.api.RenderCommandKind.ACCEPT_ACTIVITY,
+                                targetId = activityId,
+                            ),
+                            tick = 0L,
+                        )
+                    }
+                },
             ),
         ),
     )
