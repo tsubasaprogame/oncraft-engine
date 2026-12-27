@@ -595,6 +595,39 @@ fn custom_skinned_shader_shadow_from_vs_main_darkens_ground() {
     assert_eq!(0, renderer.shared_shadow_skinned_casters());
     assert_eq!(1, renderer.shared_shadow_map_allocations());
 
+    let additive_spec = CustomShaderSpec::new_with_abi(
+        "gpu-custom-shadow-bar-additive",
+        CUSTOM_GPU_SHADOW_WGSL,
+        [[0.85, 0.3, 0.15, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Additive,
+        CustomShaderCull::Back,
+        ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid additive custom skinned shadow shader");
+    let additive_draw = draw.clone().with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(Arc::new(additive_spec)),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let additive_frame = SkinnedFrame::with_content(light(), vec![bar_mesh()], vec![additive_draw]);
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &scene_view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&additive_frame),
+            FrameOptions::default(),
+        )
+        .expect("additive custom skinned frame");
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert_eq!(
+        0,
+        renderer.shared_shadow_skinned_casters(),
+        "additive custom skinned draw must not cast shadows"
+    );
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
     let changed = changed_pixels(&without_shadow, &with_shadow, 8);
     let luma_on = average_luma(&with_shadow);
     let luma_off = average_luma(&without_shadow);
