@@ -19,6 +19,8 @@ dependencies {
     implementation(project(":core"))
     implementation(libs.jackson.databind)
 
+    testImplementation(project(":mode-runtime"))
+    testImplementation(project(":event"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
