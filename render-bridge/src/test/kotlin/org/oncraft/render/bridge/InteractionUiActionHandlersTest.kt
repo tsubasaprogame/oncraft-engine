@@ -80,4 +80,18 @@ class InteractionUiActionHandlersTest {
         assertEquals(RenderCommandKind.ACCEPT_ACTIVITY, calls[1].command.kind)
         assertEquals("act-1", calls[1].command.targetId)
     }
+
+    @Test
+    fun `turn in activity requires id and dispatches`() = runBlocking {
+        val calls = mutableListOf<Call>()
+        val handlers = interactionUiActionHandlers { command, tick -> calls += Call(command, tick); Result.Success(Unit) }
+
+        val missing = handlers.getValue("turn-in-activity")(RenderCommand(commandId = "ui-10", kind = RenderCommandKind.UI_ACTION, uiActionId = "turn-in-activity"))
+        val turnIn = handlers.getValue("turn-in-activity")(RenderCommand(commandId = "ui-11", kind = RenderCommandKind.UI_ACTION, uiActionId = "turn-in-activity", uiActionPayload = "act-2"))
+
+        assertTrue(missing is Result.Failure)
+        assertTrue(turnIn is Result.Success)
+        assertEquals(RenderCommandKind.TURN_IN_ACTIVITY, calls.single().command.kind)
+        assertEquals("act-2", calls.single().command.targetId)
+    }
 }

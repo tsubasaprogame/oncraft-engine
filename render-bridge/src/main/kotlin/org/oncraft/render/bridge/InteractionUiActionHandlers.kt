@@ -49,4 +49,12 @@ fun interactionUiActionHandlers(
             dispatch(command.copy(kind = RenderCommandKind.ACCEPT_ACTIVITY, targetId = activityId), 0L)
         }
     },
+    "turn-in-activity" to { command ->
+        val activityId = command.uiActionPayload?.takeIf { it.isNotBlank() }
+        if (activityId == null) {
+            Result.Failure(OnCraftError.ValidationError("turn-in-activity requires activityId payload"))
+        } else {
+            dispatch(command.copy(kind = RenderCommandKind.TURN_IN_ACTIVITY, targetId = activityId), 0L)
+        }
+    },
 )
