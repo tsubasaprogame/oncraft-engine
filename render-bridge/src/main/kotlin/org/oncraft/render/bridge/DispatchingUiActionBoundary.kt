@@ -35,6 +35,8 @@ class DispatchingUiActionBoundary(
                 "confirm" to { Result.Success(Unit) },
                 "close" to { Result.Success(Unit) },
                 "open" to { Result.Success(Unit) },
+                "next" to { Result.Success(Unit) },
+                "prev" to { Result.Success(Unit) },
             ),
         )
     }
