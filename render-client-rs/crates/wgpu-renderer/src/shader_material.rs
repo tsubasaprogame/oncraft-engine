@@ -135,6 +135,38 @@ pub enum CustomShaderBlend {
     #[default]
     Opaque,
     Alpha,
+    /// Additive blending (`SrcAlpha` source, `One` destination); also treated
+    /// as transparent for sorting, depth writes, shadows, prepass and velocity.
+    Additive,
+}
+
+impl CustomShaderBlend {
+    /// Whether the mode blends with the destination and therefore behaves as a
+    /// transparent draw (no depth write, no shadow/prepass caster, no velocity).
+    pub const fn is_transparent(self) -> bool {
+        !matches!(self, Self::Opaque)
+    }
+
+    /// Color-target blend state, or `None` for an opaque draw.
+    pub const fn blend_state(self) -> Option<wgpu::BlendState> {
+        match self {
+            Self::Opaque => None,
+            Self::Alpha => Some(wgpu::BlendState::ALPHA_BLENDING),
+            Self::Additive => Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::SrcAlpha,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                // Alpha is not used by the target; `One + One` keeps it finite.
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            }),
+        }
+    }
 }
 
 /// Optional motion-vector policy for a custom skinned shader.

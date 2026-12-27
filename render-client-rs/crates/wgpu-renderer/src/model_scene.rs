@@ -1871,7 +1871,7 @@ impl ModelSceneRenderer {
                 stats.draw_calls += 1;
                 stats.instance_draws = stats.instance_draws.saturating_add(end - start);
                 let blend = if let Some(spec) = draw.material.custom_shader.as_ref() {
-                    matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha)
+                    spec.blend.is_transparent()
                 } else {
                     draw.material.alpha_mode == ModelAlphaMode::Blend
                 };
@@ -2057,7 +2057,7 @@ impl ModelSceneRenderer {
                 .copied()
                 .flatten();
             let blend = if let Some(spec) = material.custom_shader.as_ref() {
-                matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha)
+                spec.blend.is_transparent()
             } else {
                 material.alpha_mode == ModelAlphaMode::Blend
             };
@@ -2977,8 +2977,12 @@ fn create_custom_model_pipelines(
         crate::shader_material::CustomShaderCull::Front => Some(wgpu::Face::Front),
         crate::shader_material::CustomShaderCull::None => None,
     };
-    let alpha_blend = matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha);
-    let mk = |fmt: wgpu::TextureFormat, label: &str, blend: bool| -> wgpu::RenderPipeline {
+    let transparent = spec.blend.is_transparent();
+    let blend_state = spec.blend.blend_state();
+    let mk = |fmt: wgpu::TextureFormat,
+              label: &str,
+              blend: Option<wgpu::BlendState>|
+     -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(layout),
@@ -2997,7 +3001,7 @@ fn create_custom_model_pipelines(
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(!blend),
+                depth_write_enabled: Some(blend.is_none()),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
@@ -3009,7 +3013,7 @@ fn create_custom_model_pipelines(
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: fmt,
-                    blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -3019,8 +3023,8 @@ fn create_custom_model_pipelines(
     };
     // Host-generated depth-only shadow pipeline from the custom `vs_main`.
     // Only safe when the shader does not sample the CSM (writing shadow map
-    // while binding it for sampling conflicts) and is not alpha-blended.
-    let shadow = (!alpha_blend && !spec.reflection.uses_shadow).then(|| {
+    // while binding it for sampling conflicts) and is not blended.
+    let shadow = (!transparent && !spec.reflection.uses_shadow).then(|| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("oncraft-model-custom-shadow-pipeline"),
             layout: Some(shadow_layout),
@@ -3063,17 +3067,17 @@ fn create_custom_model_pipelines(
         })
     });
     CustomPipelines {
-        opaque: mk(color_format, "oncraft-model-custom-pipeline", false),
-        hdr: mk(hdr_color_format, "oncraft-model-custom-hdr-pipeline", false),
+        opaque: mk(color_format, "oncraft-model-custom-pipeline", None),
+        hdr: mk(hdr_color_format, "oncraft-model-custom-hdr-pipeline", None),
         blend: mk(
             color_format,
             "oncraft-model-custom-blend-pipeline",
-            alpha_blend,
+            blend_state,
         ),
         blend_hdr: mk(
             hdr_color_format,
             "oncraft-model-custom-hdr-blend-pipeline",
-            alpha_blend,
+            blend_state,
         ),
         shadow,
     }

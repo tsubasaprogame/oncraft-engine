@@ -67,6 +67,7 @@ pub enum ShaderMaterialBlend {
     #[default]
     Opaque,
     Alpha,
+    Additive,
 }
 
 impl ShaderMaterialBlend {
@@ -74,6 +75,7 @@ impl ShaderMaterialBlend {
         match self {
             Self::Opaque => "opaque",
             Self::Alpha => "alpha",
+            Self::Additive => "additive",
         }
     }
 }
@@ -214,10 +216,11 @@ impl ShaderMaterialDocument {
                     self.velocity.as_str()
                 )));
             }
-            if self.blend == ShaderMaterialBlend::Alpha {
+            if self.blend != ShaderMaterialBlend::Opaque {
                 return Err(ShaderMaterialError::Invalid(format!(
-                    "velocity '{}' cannot be combined with blend 'alpha'",
-                    self.velocity.as_str()
+                    "velocity '{}' cannot be combined with blend '{}'",
+                    self.velocity.as_str(),
+                    self.blend.as_str()
                 )));
             }
         }
@@ -311,6 +314,21 @@ fn fs_main() -> @location(0) vec4<f32> {
             parse_shader_material(&document_json(r#","abi":"skinned","velocity":"none""#))
                 .expect("explicit none velocity");
         assert_eq!(explicit_none.velocity, ShaderMaterialVelocity::Off);
+    }
+
+    #[test]
+    fn parses_additive_blend_and_rejects_velocity_with_it() {
+        let document = parse_shader_material(&document_json(r#","blend":"additive""#))
+            .expect("valid additive document");
+        assert_eq!(document.blend, ShaderMaterialBlend::Additive);
+        assert_eq!(document.blend.as_str(), "additive");
+
+        let velocity =
+            document_json(r#","abi":"skinned","velocity":"standard","blend":"additive""#);
+        let error =
+            parse_shader_material(&velocity).expect_err("additive cannot opt into velocity");
+        assert!(matches!(error, ShaderMaterialError::Invalid(_)));
+        assert!(error.to_string().contains("blend 'additive'"), "{error}");
     }
 
     #[test]

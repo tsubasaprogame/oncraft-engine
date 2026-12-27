@@ -1259,10 +1259,11 @@ fn create_custom_skinning_pipelines(
         crate::shader_material::CustomShaderCull::Front => Some(wgpu::Face::Front),
         crate::shader_material::CustomShaderCull::None => None,
     };
-    let alpha_blend = matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha);
+    let transparent = spec.blend.is_transparent();
+    let blend_state = spec.blend.blend_state();
     let mk = |fmt: wgpu::TextureFormat,
               label: &str,
-              blend: bool,
+              blend: Option<wgpu::BlendState>,
               equal_no_write: bool|
      -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1286,7 +1287,7 @@ fn create_custom_skinning_pipelines(
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(!blend && !equal_no_write),
+                depth_write_enabled: Some(blend.is_none() && !equal_no_write),
                 depth_compare: Some(if equal_no_write {
                     wgpu::CompareFunction::Equal
                 } else {
@@ -1302,7 +1303,7 @@ fn create_custom_skinning_pipelines(
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: fmt,
-                    blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -1312,8 +1313,8 @@ fn create_custom_skinning_pipelines(
     };
     // Host-generated depth-only shadow caster from the custom `vs_main`.
     // Only safe when the shader does not sample the CSM (writing the shadow
-    // map while binding it for sampling conflicts) and is not alpha-blended.
-    let shadow_caster = (create_shadow_caster && !alpha_blend && !spec.reflection.uses_shadow)
+    // map while binding it for sampling conflicts) and is not blended.
+    let shadow_caster = (create_shadow_caster && !transparent && !spec.reflection.uses_shadow)
         .then(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("oncraft-skinning-custom-shadow-caster-pipeline"),
@@ -1362,7 +1363,7 @@ fn create_custom_skinning_pipelines(
     // Host-generated depth-only prepass from the custom `vs_main`, matching
     // the main culler and vertex path. The color pass then uses the `Equal`
     // no-write variants so post-prepass depth stays authoritative.
-    let depth_prepass = (!alpha_blend).then(|| {
+    let depth_prepass = (!transparent).then(|| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("oncraft-skinning-custom-depth-prepass-pipeline"),
             layout: Some(frame_material_layout),
@@ -1407,37 +1408,37 @@ fn create_custom_skinning_pipelines(
         opaque: mk(
             color_format,
             "oncraft-skinning-custom-pipeline",
-            false,
+            None,
             false,
         ),
         hdr: mk(
             hdr_color_format,
             "oncraft-skinning-custom-hdr-pipeline",
-            false,
+            None,
             false,
         ),
         equal: mk(
             color_format,
             "oncraft-skinning-custom-equal-pipeline",
-            false,
+            None,
             true,
         ),
         equal_hdr: mk(
             hdr_color_format,
             "oncraft-skinning-custom-hdr-equal-pipeline",
-            false,
+            None,
             true,
         ),
         blend: mk(
             color_format,
             "oncraft-skinning-custom-blend-pipeline",
-            alpha_blend,
+            blend_state,
             false,
         ),
         blend_hdr: mk(
             hdr_color_format,
             "oncraft-skinning-custom-hdr-blend-pipeline",
-            alpha_blend,
+            blend_state,
             false,
         ),
         depth_prepass,
@@ -2315,9 +2316,7 @@ impl SkinningRenderer {
                 None
             };
             let blend = if custom_pipeline.is_some() {
-                custom_spec.is_some_and(|spec| {
-                    matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha)
-                })
+                custom_spec.is_some_and(|spec| spec.blend.is_transparent())
             } else {
                 alpha_mode == ModelAlphaMode::Blend
             };

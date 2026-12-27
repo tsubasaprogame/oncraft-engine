@@ -27,11 +27,14 @@ Shadow и skinned:
   custom material bind group); в shadow pass выбирается этот pipeline и b0-only
   frame uniform. Иначе используется встроенный shadow pipeline + texture_bgl bind
   group (fallback).
-- skinned (`abi: skinned`): main forward pass (opaque/blend) поддерживает
+- skinned (`abi: skinned`): main forward pass (opaque/alpha/additive) поддерживает
   `custom_shader`; group1 b10 — non-dynamic `array<vec4<f32>, 4>` из
   `CustomShaderSpec.parameters`, для custom draw создаётся отдельный material
-  bind group. Когда активны shadow-ресурсы, custom skinned shader без
-  `uses_shadow` и не alpha-blend получает host-generated depth-only shadow caster
+  bind group. `blend: "alpha"` использует `ALPHA_BLENDING`, `blend: "additive"` —
+  `SrcAlpha`/`One` с `Add`; оба режима считаются прозрачными: без записи depth,
+  shadow caster, depth prepass и velocity. Когда активны shadow-ресурсы, custom
+  skinned shader без `uses_shadow` и с `blend: "opaque"` получает host-generated
+  depth-only shadow caster
   из `vs_main` с per-cascade frame uniform (`view_proj = csm.light_view_proj`) и
   bone palette; иначе caster идёт через встроенный skinned shadow pipeline.
   Для opaque custom skinned shader создаются host-generated depth-only
@@ -79,7 +82,7 @@ shadow caster из `vs_main` и исчезновение обеих теней �
 | `name` | да | непустое имя, ≤ 128 печатных символов |
 | `wgsl` | да | один WGSL-модуль с точками входа `vs_main` и `fs_main` (и опциональным `fs_depth`) |
 | `parameters` | нет | до 4 строк `[f32; 4]`, только конечные числа; недостающие строки дополняются нулями |
-| `blend` | нет | `opaque` (по умолчанию) или `alpha` |
+| `blend` | нет | `opaque` (по умолчанию), `alpha` или `additive` (`SrcAlpha`/`One`, `Add`) |
 | `cull` | нет | `back` (по умолчанию), `front` или `none` |
 | `abi` | нет | `model` (по умолчанию) или `skinned` |
 | `velocity` | нет | `none` (по умолчанию) или `standard`; `standard` требует `abi: "skinned"` и `blend: "opaque"` |
@@ -185,9 +188,12 @@ oncraft-native --shader-material path/to/material.shader.json
   перечисленный ABI.
 - `blend`/`cull` фиксируются в документе; alpha-mask cutoff и двусторонний
   foliage-режим кастомный шейдер реализует сам через `params`/`materialParams`.
+  Помимо `opaque`/`alpha` доступен `additive`; additive, как и alpha, не пишет
+  depth и не участвует в shadow caster, depth prepass и velocity.
 - Depth-only/shadow-проход генерируется хостом из `vs_main` и опционального
   `fs_depth`; для model-scene и skinned shadow caster включается при
-  `!uses_shadow && !alpha_blend`. Skinned depth-prepass тоже использует `vs_main`
+  `!uses_shadow && blend == Opaque` (alpha/additive прозрачные). Skinned
+  depth-prepass тоже использует `vs_main`
   + `fs_depth`, если он объявлен. `fs_depth` не должен возвращать значение и
   может читать только доступные fragment stage ресурсы: `material_params` и
   текстуры/сэмплеры group1, frame uniform; palette binding доступен только

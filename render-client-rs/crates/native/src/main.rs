@@ -367,6 +367,9 @@ fn run_model_scene_headless(
             oncraft_native::ShaderMaterialBlend::Alpha => {
                 oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Alpha
             }
+            oncraft_native::ShaderMaterialBlend::Additive => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Additive
+            }
         };
         let cull = match doc.cull {
             oncraft_native::ShaderMaterialCull::Back => {

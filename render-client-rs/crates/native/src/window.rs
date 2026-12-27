@@ -442,6 +442,9 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             crate::shader_materials::ShaderMaterialBlend::Alpha => {
                 oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Alpha
             }
+            crate::shader_materials::ShaderMaterialBlend::Additive => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Additive
+            }
         };
         let cull = match doc.cull {
             crate::shader_materials::ShaderMaterialCull::Back => {

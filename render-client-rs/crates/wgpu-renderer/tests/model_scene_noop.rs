@@ -742,7 +742,7 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>
 }
 
 #[test]
-fn noop_model_scene_custom_shader_alpha_blend_renders() {
+fn noop_model_scene_custom_shader_alpha_and_additive_blend_render() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
         .expect("noop renderer");
     let wgsl = r#"
@@ -754,41 +754,53 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>
 @vertex fn vs_main(input: VsIn) -> VsOut { let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3); var out: VsOut; out.clip = frame.view_proj * (model * vec4<f32>(input.position, 1.0)); out.color = material_params[0]; return out; }
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
 "#;
-    let spec = CustomShaderSpec::new(
-        "alpha",
-        wgsl,
-        [[0.2, 0.6, 1.0, 0.4], [0.0; 4], [0.0; 4], [0.0; 4]],
-        CustomShaderBlend::Alpha,
-        CustomShaderCull::None,
-    )
-    .expect("valid alpha custom shader");
-    let scene = ModelScene {
-        meshes: vec![triangle_mesh()],
-        materials: vec![ModelMaterial {
-            base_color: [1.0, 1.0, 1.0, 1.0],
-            custom_shader: Some(std::sync::Arc::new(spec)),
-            ..ModelMaterial::default()
-        }],
-        textures: Vec::new(),
-        draws: vec![
-            ModelDraw {
-                mesh: 0,
-                material: 0,
-                model: Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)),
-            },
-            ModelDraw {
-                mesh: 0,
-                material: 0,
-                model: Mat4::from_translation(Vec3::new(0.2, 0.0, -0.5)),
-            },
-        ],
-    };
-    renderer
-        .set_model_scene(Some(&scene))
-        .expect("alpha custom scene uploads");
-    renderer
-        .render(&PreparedFrame::default(), &custom_view(320, 200))
-        .expect("alpha custom renders");
+    for (name, blend) in [
+        ("alpha", CustomShaderBlend::Alpha),
+        ("additive", CustomShaderBlend::Additive),
+    ] {
+        let spec = CustomShaderSpec::new(
+            name,
+            wgsl,
+            [[0.2, 0.6, 1.0, 0.4], [0.0; 4], [0.0; 4], [0.0; 4]],
+            blend,
+            CustomShaderCull::None,
+        )
+        .expect("valid blended custom shader");
+        let scene = ModelScene {
+            meshes: vec![triangle_mesh()],
+            materials: vec![ModelMaterial {
+                base_color: [1.0, 1.0, 1.0, 1.0],
+                custom_shader: Some(std::sync::Arc::new(spec)),
+                ..ModelMaterial::default()
+            }],
+            textures: Vec::new(),
+            draws: vec![
+                ModelDraw {
+                    mesh: 0,
+                    material: 0,
+                    model: Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)),
+                },
+                ModelDraw {
+                    mesh: 0,
+                    material: 0,
+                    model: Mat4::from_translation(Vec3::new(0.2, 0.0, -0.5)),
+                },
+            ],
+        };
+        renderer
+            .set_model_scene(Some(&scene))
+            .expect("blended custom scene uploads");
+        renderer
+            .render(&PreparedFrame::default(), &custom_view(320, 200))
+            .expect("blended custom renders");
+        for cascade in 0..4 {
+            assert_eq!(
+                0,
+                renderer.model_scene_shadow_caster_count(cascade),
+                "blended custom draw must not cast via the shadow caster pipeline"
+            );
+        }
+    }
 }
 
 #[test]
