@@ -104,6 +104,46 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action ping is accepted after drain and replay is not reexecuted`() {
+        // Arrange
+        val session = session()
+        val gate = CommandGate(uiActionBoundary = DispatchingUiActionBoundary.withDefaults())
+        val ping = RenderCommand(
+            commandId = "ui-ping-1",
+            kind = RenderCommandKind.UI_ACTION,
+            uiActionId = "ping",
+        )
+        val unknown = RenderCommand(
+            commandId = "ui-unknown-1",
+            kind = RenderCommandKind.UI_ACTION,
+            uiActionId = "unknown-action",
+        )
+
+        // Act
+        val pendingPing = gate.submit(ping)
+        val pingAck = drain(gate, session).single()
+        val replayPing = gate.submit(ping)
+        val replayPingDrain = drain(gate, session)
+
+        val pendingUnknown = gate.submit(unknown)
+        val unknownAck = drain(gate, session).single()
+        val replayUnknown = gate.submit(unknown)
+        val replayUnknownDrain = drain(gate, session)
+
+        // Assert
+        assertNull(pendingPing)
+        assertTrue(pingAck.accepted)
+        assertEquals(pingAck, replayPing)
+        assertTrue(replayPingDrain.isEmpty())
+
+        assertNull(pendingUnknown)
+        assertFalse(unknownAck.accepted)
+        assertEquals("DOMAIN_REJECTED", unknownAck.code)
+        assertEquals(unknownAck, replayUnknown)
+        assertTrue(replayUnknownDrain.isEmpty())
+    }
+
+    @Test
     fun `invalid and domain rejected commands do not mutate state`() {
         // Arrange
         val session = session()
