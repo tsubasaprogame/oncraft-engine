@@ -20,6 +20,9 @@ object BuiltInSceneDescriptors {
     const val LIGHTING = "lighting"
     const val SKY = "sky"
     const val PARTICLE_EMITTER = "particle_emitter"
+    const val LIGHT = "light"
+    const val CAMERA = "camera"
+    const val COLLISION = "collision"
 
     val all: List<SceneComponentDescriptor> = listOf(
         transform(),
@@ -29,6 +32,9 @@ object BuiltInSceneDescriptors {
         lighting(),
         sky(),
         particleEmitter(),
+        light(),
+        camera(),
+        collision(),
     )
 
     private fun transform() = SceneComponentDescriptor(
@@ -203,6 +209,53 @@ object BuiltInSceneDescriptors {
                 "tint", vector(1.0, 1.0, 1.0), min = 0.0, group = "Appearance",
                 description = "sRGB colour multiplier (alpha defaults to opaque).",
             ),
+        ),
+    )
+
+    private fun light() = SceneComponentDescriptor(
+        id = LIGHT,
+        displayName = "Light",
+        editorGroup = "Lighting",
+        description = "Imported punctual or directional light metadata (Godot/glTF).",
+        properties = listOf(
+            string("type", "DirectionalLight3D", group = "Light", description = "Source light node type."),
+            vector("color", vector(1.0, 1.0, 1.0), min = 0.0, group = "Light"),
+            float("energy", 1.0, min = 0.0, max = 1_000_000.0, step = 0.01, group = "Light"),
+            float("range", 5.0, min = 0.0, max = 1_000_000.0, step = 0.1, unit = " m", group = "Light"),
+            bool("shadow", false, group = "Shadows"),
+            float("attenuation", 1.0, min = 0.0, max = 1_000_000.0, step = 0.01, group = "Light"),
+            float("angle", 45.0, min = 0.0, max = 180.0, step = 0.1, group = "Spot"),
+            float("angleAttenuation", 1.0, min = 0.0, max = 1_000_000.0, step = 0.01, group = "Spot"),
+            int("skyMode", 0, min = 0.0, max = 2.0, group = "Light"),
+        ),
+    )
+
+    private fun camera() = SceneComponentDescriptor(
+        id = CAMERA,
+        displayName = "Camera",
+        editorGroup = "Scene",
+        description = "Imported camera metadata (Godot/glTF).",
+        properties = listOf(
+            string("projection", "perspective", group = "Camera", description = "perspective or orthogonal."),
+            float("fov", 75.0, min = 0.0, max = 179.0, step = 0.1, group = "Lens", description = "Vertical field of view."),
+            float("near", 0.05, min = 0.0, max = 1_000_000.0, step = 0.01, unit = " m", group = "Lens"),
+            float("far", 4000.0, min = 0.0, max = 1_000_000_000.0, step = 1.0, unit = " m", group = "Lens"),
+            bool("current", false, group = "Camera", description = "Marks the scene's active camera."),
+            float("size", 1.0, min = 0.0, max = 1_000_000.0, step = 0.01, unit = " m", group = "Lens", description = "Orthographic view height."),
+        ),
+    )
+
+    private fun collision() = SceneComponentDescriptor(
+        id = COLLISION,
+        displayName = "Collision",
+        editorGroup = "Physics",
+        description = "Imported collision hint metadata; runtime colliders require Jolt recreation.",
+        properties = listOf(
+            string("shape", "box", group = "Collision"),
+            bool("supported", false, group = "Collision", description = "Whether the engine has a matching runtime collider shape."),
+            string("body", "", group = "Body", description = "Source body node path."),
+            string("bodyType", "", group = "Body", description = "Source body node type."),
+            bool("disabled", false, group = "Collision"),
         ),
     )
 

@@ -21,7 +21,10 @@ class SceneReflectionTest {
     @Test
     fun `built-in descriptors cover all current environment components`() {
         assertEquals(
-            listOf("transform", "terrain", "water", "vegetation", "lighting", "sky", "particle_emitter"),
+            listOf(
+                "transform", "terrain", "water", "vegetation", "lighting", "sky", "particle_emitter",
+                "light", "camera", "collision",
+            ),
             registry.components().map { it.id },
         )
         registry.components().forEach { component ->
@@ -95,6 +98,30 @@ class SceneReflectionTest {
         assertEquals(SceneVector3.ONE, registry.defaultValue("particle_emitter", "tint")?.vector)
         assertEquals(0.0, registry.property("particle_emitter", "ageSeconds")?.min)
         assertTrue(registry.property("particle_emitter", "scale")?.min == 0.0)
+    }
+
+    @Test
+    fun `imported light camera and collision descriptors mirror godot component keys`() {
+        assertEquals(
+            listOf(
+                "type", "color", "energy", "range", "shadow", "attenuation", "angle", "angleAttenuation", "skyMode",
+            ),
+            registry.component(BuiltInSceneDescriptors.LIGHT)!!.properties.map { it.name },
+        )
+        assertEquals(
+            listOf("projection", "fov", "near", "far", "current", "size"),
+            registry.component(BuiltInSceneDescriptors.CAMERA)!!.properties.map { it.name },
+        )
+        assertEquals(
+            listOf("shape", "supported", "body", "bodyType", "disabled"),
+            registry.component(BuiltInSceneDescriptors.COLLISION)!!.properties.map { it.name },
+        )
+        assertEquals("DirectionalLight3D", registry.defaultValue("light", "type")?.text)
+        assertEquals(1.0, registry.defaultValue("light", "energy")?.number)
+        assertEquals("perspective", registry.defaultValue("camera", "projection")?.text)
+        assertEquals(75.0, registry.defaultValue("camera", "fov")?.number)
+        assertEquals("box", registry.defaultValue("collision", "shape")?.text)
+        assertEquals(false, registry.defaultValue("collision", "supported")?.boolean)
     }
 
     @Test
