@@ -310,8 +310,8 @@ fn fs_main() -> @location(0) vec4<f32> {
         assert_eq!(rows[1], [0.0; 4]);
         assert_eq!(rows[3], [0.0; 4]);
 
-        let front = parse_shader_material(&document_json(r#","cull":"front""#))
-            .expect("valid front cull");
+        let front =
+            parse_shader_material(&document_json(r#","cull":"front""#)).expect("valid front cull");
         assert_eq!(front.cull, ShaderMaterialCull::Front);
         assert_eq!(front.cull.as_str(), "front");
     }

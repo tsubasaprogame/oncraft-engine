@@ -484,7 +484,12 @@ impl UiAssets {
     pub fn insert_rgba(&mut self, key: impl Into<String>, width: u32, height: u32, rgba: Vec<u8>) {
         let key = key.into();
         self.images.retain(|img| img.key != key);
-        self.images.push(OverlayImage { key, width, height, rgba });
+        self.images.push(OverlayImage {
+            key,
+            width,
+            height,
+            rgba,
+        });
     }
 }
 
@@ -771,7 +776,10 @@ impl UiInteractionState {
     }
 
     pub fn text_input_caret(&self, key: &str) -> TextInputCaret {
-        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        let len = self
+            .text_inputs
+            .get(key)
+            .map_or(0, |value| char_count(value));
         self.text_carets
             .get(key)
             .copied()
@@ -783,7 +791,10 @@ impl UiInteractionState {
     }
 
     pub fn text_input_select_all(&mut self, key: &str) {
-        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        let len = self
+            .text_inputs
+            .get(key)
+            .map_or(0, |value| char_count(value));
         self.text_carets.insert(
             key.to_string(),
             TextInputCaret {
@@ -794,17 +805,27 @@ impl UiInteractionState {
     }
 
     pub fn text_input_set_caret(&mut self, key: &str, cursor: usize, extend_selection: bool) {
-        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        let len = self
+            .text_inputs
+            .get(key)
+            .map_or(0, |value| char_count(value));
         let cursor = cursor.min(len);
         let current = self.text_input_caret(key);
-        let anchor = if extend_selection { current.anchor } else { cursor };
+        let anchor = if extend_selection {
+            current.anchor
+        } else {
+            cursor
+        };
         self.text_carets
             .insert(key.to_string(), TextInputCaret { cursor, anchor });
     }
 
     pub fn text_input_move_cursor(&mut self, key: &str, delta: i32, extend_selection: bool) {
         let current = self.text_input_caret(key);
-        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        let len = self
+            .text_inputs
+            .get(key)
+            .map_or(0, |value| char_count(value));
         let cursor = if delta.is_negative() {
             current.cursor.saturating_sub(delta.unsigned_abs() as usize)
         } else {
@@ -824,7 +845,10 @@ impl UiInteractionState {
     }
 
     pub fn text_input_end(&mut self, key: &str, extend_selection: bool) {
-        let len = self.text_inputs.get(key).map_or(0, |value| char_count(value));
+        let len = self
+            .text_inputs
+            .get(key)
+            .map_or(0, |value| char_count(value));
         self.text_input_set_caret(key, len, extend_selection);
     }
 
@@ -873,8 +897,13 @@ impl UiInteractionState {
                 anchor: len,
             });
         let Some(value) = self.text_inputs.get_mut(key) else {
-            self.text_carets
-                .insert(key.to_string(), TextInputCaret { cursor: 0, anchor: 0 });
+            self.text_carets.insert(
+                key.to_string(),
+                TextInputCaret {
+                    cursor: 0,
+                    anchor: 0,
+                },
+            );
             return;
         };
         let (start, end, new_cursor) = if let Some((start, end)) = normalized_selection(caret) {
@@ -906,8 +935,13 @@ impl UiInteractionState {
                 anchor: len,
             });
         let Some(value) = self.text_inputs.get_mut(key) else {
-            self.text_carets
-                .insert(key.to_string(), TextInputCaret { cursor: 0, anchor: 0 });
+            self.text_carets.insert(
+                key.to_string(),
+                TextInputCaret {
+                    cursor: 0,
+                    anchor: 0,
+                },
+            );
             return;
         };
         let (start, end, new_cursor) = if let Some((start, end)) = normalized_selection(caret) {
@@ -1239,20 +1273,14 @@ impl UiOverlay {
     ) -> UiClickResult {
         state.begin_screen(&self.screen);
         state.focused_window = Some(window_id.to_string());
-        if let Some(area) = self
-            .meta
-            .scroll_areas
-            .iter()
-            .rev()
-            .find(|area| {
-                area.window_id == window_id
-                    && area.max_scroll > 0.0
-                    && cursor.0 >= area.track[0] - 2.0
-                    && cursor.0 <= area.track[2] + 2.0
-                    && cursor.1 >= area.track[1]
-                    && cursor.1 <= area.track[3]
-            })
-        {
+        if let Some(area) = self.meta.scroll_areas.iter().rev().find(|area| {
+            area.window_id == window_id
+                && area.max_scroll > 0.0
+                && cursor.0 >= area.track[0] - 2.0
+                && cursor.0 <= area.track[2] + 2.0
+                && cursor.1 >= area.track[1]
+                && cursor.1 <= area.track[3]
+        }) {
             let offset = state.scroll_offset(&area.key);
             if let Some(thumb) = scrollbar_thumb_rect(
                 area.track,
@@ -1606,7 +1634,12 @@ fn validate_widget(
                 validate_text("button tooltip", tooltip)?;
             }
         }
-        UiWidget::List { items, empty, action, .. } => {
+        UiWidget::List {
+            items,
+            empty,
+            action,
+            ..
+        } => {
             if items.len() > MAX_ROWS {
                 return Err(UiDocumentError::Invalid(format!(
                     "list has {} items, max {MAX_ROWS}",
@@ -1623,39 +1656,110 @@ fn validate_widget(
                 validate_action(action)?;
             }
         }
-        UiWidget::Checkbox { label, action, value_key, tooltip, .. } => {
+        UiWidget::Checkbox {
+            label,
+            action,
+            value_key,
+            tooltip,
+            ..
+        } => {
             validate_text("checkbox label", label)?;
             validate_action(action)?;
-            if let Some(key) = value_key { validate_text("checkbox valueKey", key)?; }
-            if let Some(tooltip) = tooltip { validate_text("checkbox tooltip", tooltip)?; }
+            if let Some(key) = value_key {
+                validate_text("checkbox valueKey", key)?;
+            }
+            if let Some(tooltip) = tooltip {
+                validate_text("checkbox tooltip", tooltip)?;
+            }
         }
-        UiWidget::Slider { label, action, min, max, value, step, value_key, tooltip } => {
+        UiWidget::Slider {
+            label,
+            action,
+            min,
+            max,
+            value,
+            step,
+            value_key,
+            tooltip,
+        } => {
             validate_text("slider label", label)?;
             validate_action(action)?;
-            for (name, v) in [("min", *min), ("max", *max), ("value", *value), ("step", *step)] {
-                if !v.is_finite() { return Err(UiDocumentError::Invalid(format!("slider {name} must be finite"))); }
+            for (name, v) in [
+                ("min", *min),
+                ("max", *max),
+                ("value", *value),
+                ("step", *step),
+            ] {
+                if !v.is_finite() {
+                    return Err(UiDocumentError::Invalid(format!(
+                        "slider {name} must be finite"
+                    )));
+                }
             }
-            if *max < *min { return Err(UiDocumentError::Invalid("slider max must be >= min".to_string())); }
-            if *step < 0.0 { return Err(UiDocumentError::Invalid("slider step must be >= 0".to_string())); }
-            if let Some(key) = value_key { validate_text("slider valueKey", key)?; }
-            if let Some(tooltip) = tooltip { validate_text("slider tooltip", tooltip)?; }
+            if *max < *min {
+                return Err(UiDocumentError::Invalid(
+                    "slider max must be >= min".to_string(),
+                ));
+            }
+            if *step < 0.0 {
+                return Err(UiDocumentError::Invalid(
+                    "slider step must be >= 0".to_string(),
+                ));
+            }
+            if let Some(key) = value_key {
+                validate_text("slider valueKey", key)?;
+            }
+            if let Some(tooltip) = tooltip {
+                validate_text("slider tooltip", tooltip)?;
+            }
         }
-        UiWidget::TextInput { label, action, value, placeholder, value_key, tooltip } => {
+        UiWidget::TextInput {
+            label,
+            action,
+            value,
+            placeholder,
+            value_key,
+            tooltip,
+        } => {
             validate_text("text-input label", label)?;
             validate_action(action)?;
             validate_text("text-input value", value)?;
-            if let Some(p) = placeholder { validate_text("text-input placeholder", p)?; }
-            if let Some(key) = value_key { validate_text("text-input valueKey", key)?; }
-            if let Some(tooltip) = tooltip { validate_text("text-input tooltip", tooltip)?; }
+            if let Some(p) = placeholder {
+                validate_text("text-input placeholder", p)?;
+            }
+            if let Some(key) = value_key {
+                validate_text("text-input valueKey", key)?;
+            }
+            if let Some(tooltip) = tooltip {
+                validate_text("text-input tooltip", tooltip)?;
+            }
         }
-        UiWidget::Dropdown { label, action, options, selected, value_key, tooltip } => {
+        UiWidget::Dropdown {
+            label,
+            action,
+            options,
+            selected,
+            value_key,
+            tooltip,
+        } => {
             validate_text("dropdown label", label)?;
             validate_action(action)?;
-            if options.len() > MAX_ROWS { return Err(UiDocumentError::Invalid(format!("dropdown has {} options, max {MAX_ROWS}", options.len()))); }
-            for opt in options { validate_text("dropdown option", opt)?; }
+            if options.len() > MAX_ROWS {
+                return Err(UiDocumentError::Invalid(format!(
+                    "dropdown has {} options, max {MAX_ROWS}",
+                    options.len()
+                )));
+            }
+            for opt in options {
+                validate_text("dropdown option", opt)?;
+            }
             validate_text("dropdown selected", selected)?;
-            if let Some(key) = value_key { validate_text("dropdown valueKey", key)?; }
-            if let Some(tooltip) = tooltip { validate_text("dropdown tooltip", tooltip)?; }
+            if let Some(key) = value_key {
+                validate_text("dropdown valueKey", key)?;
+            }
+            if let Some(tooltip) = tooltip {
+                validate_text("dropdown tooltip", tooltip)?;
+            }
         }
         UiWidget::Separator => {}
         UiWidget::Spacer { height } => {
@@ -1977,33 +2081,97 @@ fn widget_snapshot(widget: &UiWidget, data: &UiData, depth: usize) -> Option<UiW
             action: action.as_ref().map(action_snapshot),
             ..UiWidgetSnapshot::default()
         },
-        UiWidget::Checkbox { label, action, checked, value_key, .. } => UiWidgetSnapshot {
+        UiWidget::Checkbox {
+            label,
+            action,
+            checked,
+            value_key,
+            ..
+        } => UiWidgetSnapshot {
             kind: "checkbox",
             text: Some(bind(label, data)),
             action: Some(action_snapshot(action)),
-            style: Some(if value_key.as_ref().and_then(|k| data.get(k)).map(|v| matches!(v,"true"|"1"|"yes"|"on")).unwrap_or(*checked) { "checked" } else { "unchecked" }),
+            style: Some(
+                if value_key
+                    .as_ref()
+                    .and_then(|k| data.get(k))
+                    .map(|v| matches!(v, "true" | "1" | "yes" | "on"))
+                    .unwrap_or(*checked)
+                {
+                    "checked"
+                } else {
+                    "unchecked"
+                },
+            ),
             ..UiWidgetSnapshot::default()
         },
-        UiWidget::Slider { label, action, min, max, value, value_key, .. } => UiWidgetSnapshot {
+        UiWidget::Slider {
+            label,
+            action,
+            min,
+            max,
+            value,
+            value_key,
+            ..
+        } => UiWidgetSnapshot {
             kind: "slider",
             text: Some(bind(label, data)),
             action: Some(action_snapshot(action)),
-            items: vec![format!("{}", min), format!("{}", value_key.as_ref().and_then(|k| data.get(k)).and_then(|s| s.parse::<f32>().ok()).unwrap_or(*value)), format!("{}", max)],
+            items: vec![
+                format!("{}", min),
+                format!(
+                    "{}",
+                    value_key
+                        .as_ref()
+                        .and_then(|k| data.get(k))
+                        .and_then(|s| s.parse::<f32>().ok())
+                        .unwrap_or(*value)
+                ),
+                format!("{}", max),
+            ],
             ..UiWidgetSnapshot::default()
         },
-        UiWidget::TextInput { label, action, value, placeholder, value_key, .. } => UiWidgetSnapshot {
+        UiWidget::TextInput {
+            label,
+            action,
+            value,
+            placeholder,
+            value_key,
+            ..
+        } => UiWidgetSnapshot {
             kind: "text-input",
             text: Some(bind(label, data)),
             action: Some(action_snapshot(action)),
-            items: vec![value_key.as_ref().and_then(|k| data.get(k)).map(str::to_owned).unwrap_or_else(|| bind(value, data)), placeholder.as_ref().map(|p| bind(p, data)).unwrap_or_default()],
+            items: vec![
+                value_key
+                    .as_ref()
+                    .and_then(|k| data.get(k))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| bind(value, data)),
+                placeholder
+                    .as_ref()
+                    .map(|p| bind(p, data))
+                    .unwrap_or_default(),
+            ],
             ..UiWidgetSnapshot::default()
         },
-        UiWidget::Dropdown { label, action, options, selected, value_key, .. } => UiWidgetSnapshot {
+        UiWidget::Dropdown {
+            label,
+            action,
+            options,
+            selected,
+            value_key,
+            ..
+        } => UiWidgetSnapshot {
             kind: "dropdown",
             text: Some(bind(label, data)),
             action: Some(action_snapshot(action)),
             items: {
-                let mut v = vec![value_key.as_ref().and_then(|k| data.get(k)).map(str::to_owned).unwrap_or_else(|| bind(selected, data))];
+                let mut v = vec![value_key
+                    .as_ref()
+                    .and_then(|k| data.get(k))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| bind(selected, data))];
                 v.extend(options.iter().map(|o| bind(o, data)));
                 v
             },
@@ -2690,9 +2858,17 @@ impl RowLayout<'_> {
                     }
                     let rect = [x, row_y, x + width, row_y + LABEL_HEIGHT];
                     let visible = intersect_rect(rect, self.clip);
-                    let hovered = visible.is_some_and(|v| self.cursor.is_some_and(|c| contains(v, c)));
+                    let hovered =
+                        visible.is_some_and(|v| self.cursor.is_some_and(|c| contains(v, c)));
                     if action.is_some() && hovered {
-                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, rect, self.clip, self.theme.raised);
+                        push_rect_clipped(
+                            self.frame,
+                            self.width_screen,
+                            self.height_screen,
+                            rect,
+                            self.clip,
+                            self.theme.raised,
+                        );
                     }
                     draw_text_at_clipped(
                         self.frame,
@@ -2701,17 +2877,29 @@ impl RowLayout<'_> {
                         x,
                         row_y,
                         0.6,
-                        if action.is_some() && hovered { self.theme.accent } else { self.theme.ink },
+                        if action.is_some() && hovered {
+                            self.theme.accent
+                        } else {
+                            self.theme.ink
+                        },
                         self.width_screen,
                         self.height_screen,
                         self.clip,
                     );
                     if let Some(action) = action {
-                        let payload = action.payload.as_ref().map(|p| bind(p, self.data)
-                            .replace("{index}", &item_index.to_string())
-                            .replace("{value}", &item));
+                        let payload = action.payload.as_ref().map(|p| {
+                            bind(p, self.data)
+                                .replace("{index}", &item_index.to_string())
+                                .replace("{value}", &item)
+                        });
                         let payload = payload.or_else(|| Some(item_index.to_string()));
-                        self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload });
+                        self.push_region(
+                            rect,
+                            OverlayAction::UiAction {
+                                id: action.id.clone(),
+                                payload,
+                            },
+                        );
                     }
                     row_y += LABEL_HEIGHT;
                     shown += 1;
@@ -2844,65 +3032,235 @@ impl RowLayout<'_> {
                 }
                 y + height + ROW_GAP
             }
-            UiWidget::Checkbox { label, action, checked, value_key, tooltip } => {
+            UiWidget::Checkbox {
+                label,
+                action,
+                checked,
+                value_key,
+                tooltip,
+            } => {
                 let label = bind(label, self.data);
-                let checked = value_key.as_ref().and_then(|k| self.data.get(k)).map(|v| matches!(v, "true"|"1"|"yes"|"on")).unwrap_or(*checked);
+                let checked = value_key
+                    .as_ref()
+                    .and_then(|k| self.data.get(k))
+                    .map(|v| matches!(v, "true" | "1" | "yes" | "on"))
+                    .unwrap_or(*checked);
                 let rect = [x, y, x + width, y + BUTTON_HEIGHT];
                 let check_box = [x, y + 4.0, x + 18.0, y + 22.0];
-                push_rect_clipped(self.frame, self.width_screen, self.height_screen, check_box, self.clip, if checked { self.theme.accent } else { self.theme.raised });
-                draw_text_at_clipped(self.frame, self.atlas, if checked { "x" } else { " " }, x + 4.0, y + 4.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
-                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &label, width - 28.0, 0.6), x + 26.0, y + 6.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                push_rect_clipped(
+                    self.frame,
+                    self.width_screen,
+                    self.height_screen,
+                    check_box,
+                    self.clip,
+                    if checked {
+                        self.theme.accent
+                    } else {
+                        self.theme.raised
+                    },
+                );
+                draw_text_at_clipped(
+                    self.frame,
+                    self.atlas,
+                    if checked { "x" } else { " " },
+                    x + 4.0,
+                    y + 4.0,
+                    0.6,
+                    self.theme.ink,
+                    self.width_screen,
+                    self.height_screen,
+                    self.clip,
+                );
+                draw_text_at_clipped(
+                    self.frame,
+                    self.atlas,
+                    &fit_text(self.atlas, &label, width - 28.0, 0.6),
+                    x + 26.0,
+                    y + 6.0,
+                    0.6,
+                    self.theme.ink,
+                    self.width_screen,
+                    self.height_screen,
+                    self.clip,
+                );
                 let next = if checked { "false" } else { "true" };
-                let payload = action.payload.as_ref().map(|p| bind(p, self.data).replace("{value}", next).replace("{checked}", next)).or_else(|| Some(next.to_string()));
-                self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload });
-                if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
+                let payload = action
+                    .payload
+                    .as_ref()
+                    .map(|p| {
+                        bind(p, self.data)
+                            .replace("{value}", next)
+                            .replace("{checked}", next)
+                    })
+                    .or_else(|| Some(next.to_string()));
+                self.push_region(
+                    rect,
+                    OverlayAction::UiAction {
+                        id: action.id.clone(),
+                        payload,
+                    },
+                );
+                if let Some(tooltip) = tooltip {
+                    self.tooltip(tooltip, rect);
+                }
                 y + BUTTON_HEIGHT + ROW_GAP
             }
-            UiWidget::Slider { label, action, min, max, value, step, value_key, tooltip } => {
+            UiWidget::Slider {
+                label,
+                action,
+                min,
+                max,
+                value,
+                step,
+                value_key,
+                tooltip,
+            } => {
                 let label = bind(label, self.data);
-                let mut v = value_key.as_ref().and_then(|k| self.data.get(k)).and_then(|s| s.parse::<f32>().ok()).unwrap_or(*value);
-                let minv = *min; let maxv = (*max).max(minv + f32::EPSILON);
+                let mut v = value_key
+                    .as_ref()
+                    .and_then(|k| self.data.get(k))
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(*value);
+                let minv = *min;
+                let maxv = (*max).max(minv + f32::EPSILON);
                 v = v.clamp(minv, maxv);
-                if *step > 0.0 { v = ( ((v - minv) / *step).round() * *step + minv ).clamp(minv, maxv); }
+                if *step > 0.0 {
+                    v = (((v - minv) / *step).round() * *step + minv).clamp(minv, maxv);
+                }
                 let rect = [x, y, x + width, y + BUTTON_HEIGHT];
                 let label_w = (width * 0.45).min(180.0);
-                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &label, label_w - 8.0, 0.6), x, y + 6.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                draw_text_at_clipped(
+                    self.frame,
+                    self.atlas,
+                    &fit_text(self.atlas, &label, label_w - 8.0, 0.6),
+                    x,
+                    y + 6.0,
+                    0.6,
+                    self.theme.ink,
+                    self.width_screen,
+                    self.height_screen,
+                    self.clip,
+                );
                 let track = [x + label_w, y + 12.0, x + width - 44.0, y + 18.0];
-                push_rect_clipped(self.frame, self.width_screen, self.height_screen, track, self.clip, self.theme.raised);
+                push_rect_clipped(
+                    self.frame,
+                    self.width_screen,
+                    self.height_screen,
+                    track,
+                    self.clip,
+                    self.theme.raised,
+                );
                 let t = ((v - minv) / (maxv - minv)).clamp(0.0, 1.0);
                 let thumb_x = track[0] + t * (track[2] - track[0] - 8.0).max(0.0);
                 let thumb = [thumb_x, y + 8.0, thumb_x + 8.0, y + 22.0];
-                push_rect_clipped(self.frame, self.width_screen, self.height_screen, thumb, self.clip, self.theme.accent);
-                let value_text = format!("{:.2}", v).trim_end_matches('0').trim_end_matches('.').to_string();
-                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &value_text, 40.0, 0.55), x + width - 40.0, y + 6.0, 0.55, self.theme.muted, self.width_screen, self.height_screen, self.clip);
+                push_rect_clipped(
+                    self.frame,
+                    self.width_screen,
+                    self.height_screen,
+                    thumb,
+                    self.clip,
+                    self.theme.accent,
+                );
+                let value_text = format!("{:.2}", v)
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_string();
+                draw_text_at_clipped(
+                    self.frame,
+                    self.atlas,
+                    &fit_text(self.atlas, &value_text, 40.0, 0.55),
+                    x + width - 40.0,
+                    y + 6.0,
+                    0.55,
+                    self.theme.muted,
+                    self.width_screen,
+                    self.height_screen,
+                    self.clip,
+                );
                 // Payload carries track metadata so the window can support drag.
-                let clicked_v = self.cursor.and_then(|(cx, cy)| {
-                    let visible = intersect_rect(rect, self.clip)?;
-                    if !contains(visible, (cx, cy)) { return None; }
-                    let ratio = ((cx - track[0]) / (track[2] - track[0]).max(1.0)).clamp(0.0, 1.0);
-                    let mut nv = minv + ratio * (maxv - minv);
-                    if *step > 0.0 { nv = (((nv - minv) / *step).round() * *step + minv).clamp(minv, maxv); }
-                    Some(nv)
-                }).unwrap_or(v);
+                let clicked_v = self
+                    .cursor
+                    .and_then(|(cx, cy)| {
+                        let visible = intersect_rect(rect, self.clip)?;
+                        if !contains(visible, (cx, cy)) {
+                            return None;
+                        }
+                        let ratio =
+                            ((cx - track[0]) / (track[2] - track[0]).max(1.0)).clamp(0.0, 1.0);
+                        let mut nv = minv + ratio * (maxv - minv);
+                        if *step > 0.0 {
+                            nv = (((nv - minv) / *step).round() * *step + minv).clamp(minv, maxv);
+                        }
+                        Some(nv)
+                    })
+                    .unwrap_or(v);
                 let value_str = format!("{}", clicked_v);
-                let template = action.payload.as_ref().map(|p| bind(p, self.data)).unwrap_or_default();
-                let payload = format!("__slider__|{}|{}|{}|{}|{}|{}|{}", minv, maxv, *step, track[0], track[2], value_str, template);
-                self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload: Some(payload) });
-                if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
+                let template = action
+                    .payload
+                    .as_ref()
+                    .map(|p| bind(p, self.data))
+                    .unwrap_or_default();
+                let payload = format!(
+                    "__slider__|{}|{}|{}|{}|{}|{}|{}",
+                    minv, maxv, *step, track[0], track[2], value_str, template
+                );
+                self.push_region(
+                    rect,
+                    OverlayAction::UiAction {
+                        id: action.id.clone(),
+                        payload: Some(payload),
+                    },
+                );
+                if let Some(tooltip) = tooltip {
+                    self.tooltip(tooltip, rect);
+                }
                 y + BUTTON_HEIGHT + ROW_GAP
             }
-            UiWidget::TextInput { label, action, value, placeholder, value_key, tooltip } => {
+            UiWidget::TextInput {
+                label,
+                action,
+                value,
+                placeholder,
+                value_key,
+                tooltip,
+            } => {
                 let label = bind(label, self.data);
                 let key = child_path(&self.path, index);
-                let value = self.state.text_input(&key).map(str::to_owned)
-                    .or_else(|| value_key.as_ref().and_then(|k| self.data.get(k)).map(str::to_owned))
+                let value = self
+                    .state
+                    .text_input(&key)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        value_key
+                            .as_ref()
+                            .and_then(|k| self.data.get(k))
+                            .map(str::to_owned)
+                    })
                     .unwrap_or_else(|| bind(value, self.data));
                 let rect = [x, y, x + width, y + BUTTON_HEIGHT];
                 let label_w = (width * 0.35).min(140.0);
-                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &label, label_w - 8.0, 0.6), x, y + 6.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                draw_text_at_clipped(
+                    self.frame,
+                    self.atlas,
+                    &fit_text(self.atlas, &label, label_w - 8.0, 0.6),
+                    x,
+                    y + 6.0,
+                    0.6,
+                    self.theme.ink,
+                    self.width_screen,
+                    self.height_screen,
+                    self.clip,
+                );
                 let box_rect = [x + label_w, y + 2.0, x + width, y + BUTTON_HEIGHT - 2.0];
                 let focused = self.state.focused_input() == Some(key.as_str());
-                push_rect_clipped(self.frame, self.width_screen, self.height_screen, box_rect, self.clip, self.theme.raised);
+                push_rect_clipped(
+                    self.frame,
+                    self.width_screen,
+                    self.height_screen,
+                    box_rect,
+                    self.clip,
+                    self.theme.raised,
+                );
                 let max_text_w = (box_rect[2] - box_rect[0] - 12.0).max(1.0);
                 let text_x0 = box_rect[0] + 6.0;
                 let text_y = y + 6.0;
@@ -2930,21 +3288,46 @@ impl RowLayout<'_> {
                         let before_b = end.min(preedit_start);
                         if before_b > before_a {
                             let x0 = visible_start_x
-                                + self.atlas.measure(&slice_chars(&display, start, before_a)) * text_scale;
+                                + self.atlas.measure(&slice_chars(&display, start, before_a))
+                                    * text_scale;
                             let seg = slice_chars(&display, before_a, before_b);
-                            draw_text_at_clipped(self.frame, self.atlas, &seg, x0, text_y, text_scale, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                            draw_text_at_clipped(
+                                self.frame,
+                                self.atlas,
+                                &seg,
+                                x0,
+                                text_y,
+                                text_scale,
+                                self.theme.ink,
+                                self.width_screen,
+                                self.height_screen,
+                                self.clip,
+                            );
                         }
                         // Draw preedit segment (accent).
                         let pre_a = start.max(preedit_start);
                         let pre_b = end.min(preedit_end);
                         if pre_b > pre_a {
                             let x0 = visible_start_x
-                                + self.atlas.measure(&slice_chars(&display, start, pre_a)) * text_scale;
+                                + self.atlas.measure(&slice_chars(&display, start, pre_a))
+                                    * text_scale;
                             let seg = slice_chars(&display, pre_a, pre_b);
-                            draw_text_at_clipped(self.frame, self.atlas, &seg, x0, text_y, text_scale, self.theme.accent, self.width_screen, self.height_screen, self.clip);
+                            draw_text_at_clipped(
+                                self.frame,
+                                self.atlas,
+                                &seg,
+                                x0,
+                                text_y,
+                                text_scale,
+                                self.theme.accent,
+                                self.width_screen,
+                                self.height_screen,
+                                self.clip,
+                            );
                             // Thin underline under visible preedit span.
                             let x1 = visible_start_x
-                                + self.atlas.measure(&slice_chars(&display, start, pre_b)) * text_scale;
+                                + self.atlas.measure(&slice_chars(&display, start, pre_b))
+                                    * text_scale;
                             let underline = [
                                 x0.max(box_rect[0] + 2.0),
                                 (y + BUTTON_HEIGHT - 5.0).max(y + 4.0),
@@ -2952,7 +3335,14 @@ impl RowLayout<'_> {
                                 (y + BUTTON_HEIGHT - 4.0).max(y + 5.0),
                             ];
                             if underline[2] > underline[0] {
-                                push_rect_clipped(self.frame, self.width_screen, self.height_screen, underline, box_rect, self.theme.accent);
+                                push_rect_clipped(
+                                    self.frame,
+                                    self.width_screen,
+                                    self.height_screen,
+                                    underline,
+                                    box_rect,
+                                    self.theme.accent,
+                                );
                             }
                         }
                         // Draw value-after segment.
@@ -2960,22 +3350,64 @@ impl RowLayout<'_> {
                         let after_b = end.max(after_a);
                         if after_b > after_a {
                             let x0 = visible_start_x
-                                + self.atlas.measure(&slice_chars(&display, start, after_a)) * text_scale;
+                                + self.atlas.measure(&slice_chars(&display, start, after_a))
+                                    * text_scale;
                             let seg = slice_chars(&display, after_a, after_b);
-                            draw_text_at_clipped(self.frame, self.atlas, &seg, x0, text_y, text_scale, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                            draw_text_at_clipped(
+                                self.frame,
+                                self.atlas,
+                                &seg,
+                                x0,
+                                text_y,
+                                text_scale,
+                                self.theme.ink,
+                                self.width_screen,
+                                self.height_screen,
+                                self.clip,
+                            );
                         }
                         let caret_x = text_x0
-                            + self.atlas.measure(&slice_chars(&display, start, display_cursor.min(end).max(start)))
-                                * text_scale;
+                            + self.atlas.measure(&slice_chars(
+                                &display,
+                                start,
+                                display_cursor.min(end).max(start),
+                            )) * text_scale;
                         let caret_x = caret_x.clamp(box_rect[0] + 2.0, box_rect[2] - 3.0);
                         let caret_rect = [caret_x, y + 4.0, caret_x + 1.5, y + BUTTON_HEIGHT - 4.0];
-                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, caret_rect, box_rect, self.theme.ink);
+                        push_rect_clipped(
+                            self.frame,
+                            self.width_screen,
+                            self.height_screen,
+                            caret_rect,
+                            box_rect,
+                            self.theme.ink,
+                        );
                     } else {
-                        let (start, end) = text_input_visible_window(self.atlas, &value, caret.cursor, max_text_w, text_scale);
+                        let (start, end) = text_input_visible_window(
+                            self.atlas,
+                            &value,
+                            caret.cursor,
+                            max_text_w,
+                            text_scale,
+                        );
                         if value.is_empty() {
-                            let placeholder = placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default();
+                            let placeholder = placeholder
+                                .as_ref()
+                                .map(|p| bind(p, self.data))
+                                .unwrap_or_default();
                             if !placeholder.is_empty() {
-                                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &placeholder, max_text_w, text_scale), text_x0, text_y, text_scale, self.theme.muted, self.width_screen, self.height_screen, self.clip);
+                                draw_text_at_clipped(
+                                    self.frame,
+                                    self.atlas,
+                                    &fit_text(self.atlas, &placeholder, max_text_w, text_scale),
+                                    text_x0,
+                                    text_y,
+                                    text_scale,
+                                    self.theme.muted,
+                                    self.width_screen,
+                                    self.height_screen,
+                                    self.clip,
+                                );
                             }
                         } else {
                             let visible = slice_chars(&value, start, end);
@@ -2984,62 +3416,231 @@ impl RowLayout<'_> {
                                 let sel_start = sel_start.clamp(start, end);
                                 let sel_end = sel_end.clamp(start, end);
                                 if sel_start < sel_end {
-                                    let left = text_x0 + self.atlas.measure(&slice_chars(&value, start, sel_start)) * text_scale;
-                                    let right = text_x0 + self.atlas.measure(&slice_chars(&value, start, sel_end)) * text_scale;
+                                    let left = text_x0
+                                        + self
+                                            .atlas
+                                            .measure(&slice_chars(&value, start, sel_start))
+                                            * text_scale;
+                                    let right = text_x0
+                                        + self.atlas.measure(&slice_chars(&value, start, sel_end))
+                                            * text_scale;
                                     let mut sel_color = self.theme.accent;
                                     sel_color[3] = (sel_color[3] * 0.35).clamp(0.15, 0.45);
-                                    let sel_rect = [left.max(box_rect[0] + 2.0), y + 4.0, right.min(box_rect[2] - 2.0), y + BUTTON_HEIGHT - 4.0];
+                                    let sel_rect = [
+                                        left.max(box_rect[0] + 2.0),
+                                        y + 4.0,
+                                        right.min(box_rect[2] - 2.0),
+                                        y + BUTTON_HEIGHT - 4.0,
+                                    ];
                                     if sel_rect[2] > sel_rect[0] {
-                                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, sel_rect, box_rect, sel_color);
+                                        push_rect_clipped(
+                                            self.frame,
+                                            self.width_screen,
+                                            self.height_screen,
+                                            sel_rect,
+                                            box_rect,
+                                            sel_color,
+                                        );
                                     }
                                 }
                             }
-                            draw_text_at_clipped(self.frame, self.atlas, &visible, text_x0, text_y, text_scale, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                            draw_text_at_clipped(
+                                self.frame,
+                                self.atlas,
+                                &visible,
+                                text_x0,
+                                text_y,
+                                text_scale,
+                                self.theme.ink,
+                                self.width_screen,
+                                self.height_screen,
+                                self.clip,
+                            );
                         }
-                        let caret_x = text_x0 + self.atlas.measure(&slice_chars(&value, start, caret.cursor.min(end).max(start))) * text_scale;
+                        let caret_x = text_x0
+                            + self.atlas.measure(&slice_chars(
+                                &value,
+                                start,
+                                caret.cursor.min(end).max(start),
+                            )) * text_scale;
                         let caret_x = caret_x.clamp(box_rect[0] + 2.0, box_rect[2] - 3.0);
                         let caret_rect = [caret_x, y + 4.0, caret_x + 1.5, y + BUTTON_HEIGHT - 4.0];
-                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, caret_rect, box_rect, self.theme.ink);
+                        push_rect_clipped(
+                            self.frame,
+                            self.width_screen,
+                            self.height_screen,
+                            caret_rect,
+                            box_rect,
+                            self.theme.ink,
+                        );
                     }
                 } else {
-                    let shown = if value.is_empty() { placeholder.as_ref().map(|p| bind(p, self.data)).unwrap_or_default() } else { value.clone() };
-                    let color = if value.is_empty() { self.theme.muted } else { self.theme.ink };
-                    draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &shown, max_text_w, text_scale), text_x0, text_y, text_scale, color, self.width_screen, self.height_screen, self.clip);
+                    let shown = if value.is_empty() {
+                        placeholder
+                            .as_ref()
+                            .map(|p| bind(p, self.data))
+                            .unwrap_or_default()
+                    } else {
+                        value.clone()
+                    };
+                    let color = if value.is_empty() {
+                        self.theme.muted
+                    } else {
+                        self.theme.ink
+                    };
+                    draw_text_at_clipped(
+                        self.frame,
+                        self.atlas,
+                        &fit_text(self.atlas, &shown, max_text_w, text_scale),
+                        text_x0,
+                        text_y,
+                        text_scale,
+                        color,
+                        self.width_screen,
+                        self.height_screen,
+                        self.clip,
+                    );
                 }
                 // Click focuses input; actual text is owned by UiInteractionState and edited by window.
                 // Payload carries text geometry so window can place caret at click position.
-                self.push_region(rect, OverlayAction::UiAction {
-                    id: action.id.clone(),
-                    payload: Some(format!("focus:{key}|{text_x0}|{max_text_w}")),
-                });
-                if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
+                self.push_region(
+                    rect,
+                    OverlayAction::UiAction {
+                        id: action.id.clone(),
+                        payload: Some(format!("focus:{key}|{text_x0}|{max_text_w}")),
+                    },
+                );
+                if let Some(tooltip) = tooltip {
+                    self.tooltip(tooltip, rect);
+                }
                 y + BUTTON_HEIGHT + ROW_GAP
             }
-            UiWidget::Dropdown { label, action, options, selected, value_key, tooltip } => {
+            UiWidget::Dropdown {
+                label,
+                action,
+                options,
+                selected,
+                value_key,
+                tooltip,
+            } => {
                 let label = bind(label, self.data);
                 let key = child_path(&self.path, index);
-                let selected = value_key.as_ref().and_then(|k| self.data.get(k)).map(str::to_owned).unwrap_or_else(|| bind(selected, self.data));
+                let selected = value_key
+                    .as_ref()
+                    .and_then(|k| self.data.get(k))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| bind(selected, self.data));
                 let rect = [x, y, x + width, y + BUTTON_HEIGHT];
                 let label_w = (width * 0.35).min(140.0);
-                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &label, label_w - 8.0, 0.6), x, y + 6.0, 0.6, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                draw_text_at_clipped(
+                    self.frame,
+                    self.atlas,
+                    &fit_text(self.atlas, &label, label_w - 8.0, 0.6),
+                    x,
+                    y + 6.0,
+                    0.6,
+                    self.theme.ink,
+                    self.width_screen,
+                    self.height_screen,
+                    self.clip,
+                );
                 let box_rect = [x + label_w, y + 2.0, x + width, y + BUTTON_HEIGHT - 2.0];
-                push_rect_clipped(self.frame, self.width_screen, self.height_screen, box_rect, self.clip, self.theme.raised);
-                draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &format!("{selected} ▾"), (box_rect[2]-box_rect[0]-12.0).max(1.0), 0.55), box_rect[0]+6.0, y+6.0, 0.55, self.theme.ink, self.width_screen, self.height_screen, self.clip);
+                push_rect_clipped(
+                    self.frame,
+                    self.width_screen,
+                    self.height_screen,
+                    box_rect,
+                    self.clip,
+                    self.theme.raised,
+                );
+                draw_text_at_clipped(
+                    self.frame,
+                    self.atlas,
+                    &fit_text(
+                        self.atlas,
+                        &format!("{selected} ▾"),
+                        (box_rect[2] - box_rect[0] - 12.0).max(1.0),
+                        0.55,
+                    ),
+                    box_rect[0] + 6.0,
+                    y + 6.0,
+                    0.55,
+                    self.theme.ink,
+                    self.width_screen,
+                    self.height_screen,
+                    self.clip,
+                );
                 // Click toggles dropdown.
-                self.push_region(rect, OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("toggle:{key}")) });
+                self.push_region(
+                    rect,
+                    OverlayAction::UiAction {
+                        id: action.id.clone(),
+                        payload: Some(format!("toggle:{key}")),
+                    },
+                );
                 let mut end_y = y + BUTTON_HEIGHT + ROW_GAP;
                 if self.state.is_dropdown_open(&key) {
                     let root = [0.0, 0.0, self.width_screen, self.height_screen];
                     for (oi, opt) in options.iter().enumerate() {
                         let opt = bind(opt, self.data);
-                        let orect = [x + label_w, end_y - ROW_GAP, x + width, end_y - ROW_GAP + LABEL_HEIGHT];
+                        let orect = [
+                            x + label_w,
+                            end_y - ROW_GAP,
+                            x + width,
+                            end_y - ROW_GAP + LABEL_HEIGHT,
+                        ];
                         let visible = intersect_rect(orect, root);
-                        let hovered = visible.is_some_and(|v| self.cursor.is_some_and(|c| contains(v, c)));
-                        push_rect_clipped(self.frame, self.width_screen, self.height_screen, orect, root, if hovered { self.theme.accent } else { self.theme.panel });
-                        draw_text_at_clipped(self.frame, self.atlas, &fit_text(self.atlas, &opt, (orect[2]-orect[0]-12.0).max(1.0), 0.55), orect[0]+6.0, orect[1]+2.0, 0.55, self.theme.ink, self.width_screen, self.height_screen, root);
-                        let payload = action.payload.as_ref().map(|p| bind(p, self.data).replace("{index}", &oi.to_string()).replace("{value}", &opt)).or_else(|| Some(opt.clone()));
+                        let hovered =
+                            visible.is_some_and(|v| self.cursor.is_some_and(|c| contains(v, c)));
+                        push_rect_clipped(
+                            self.frame,
+                            self.width_screen,
+                            self.height_screen,
+                            orect,
+                            root,
+                            if hovered {
+                                self.theme.accent
+                            } else {
+                                self.theme.panel
+                            },
+                        );
+                        draw_text_at_clipped(
+                            self.frame,
+                            self.atlas,
+                            &fit_text(
+                                self.atlas,
+                                &opt,
+                                (orect[2] - orect[0] - 12.0).max(1.0),
+                                0.55,
+                            ),
+                            orect[0] + 6.0,
+                            orect[1] + 2.0,
+                            0.55,
+                            self.theme.ink,
+                            self.width_screen,
+                            self.height_screen,
+                            root,
+                        );
+                        let payload = action
+                            .payload
+                            .as_ref()
+                            .map(|p| {
+                                bind(p, self.data)
+                                    .replace("{index}", &oi.to_string())
+                                    .replace("{value}", &opt)
+                            })
+                            .or_else(|| Some(opt.clone()));
                         if let Some(vis) = visible {
-                            let region = HitRegion { rect: vis, action: OverlayAction::UiAction { id: action.id.clone(), payload: Some(format!("select:{key}:{oi}:{}", payload.unwrap_or_default())) } };
+                            let region = HitRegion {
+                                rect: vis,
+                                action: OverlayAction::UiAction {
+                                    id: action.id.clone(),
+                                    payload: Some(format!(
+                                        "select:{key}:{oi}:{}",
+                                        payload.unwrap_or_default()
+                                    )),
+                                },
+                            };
                             self.frame.regions.push(region.clone());
                             self.meta.dropdown_regions.push(region);
                         }
@@ -3047,7 +3648,9 @@ impl RowLayout<'_> {
                     }
                     end_y += ROW_GAP;
                 }
-                if let Some(tooltip) = tooltip { self.tooltip(tooltip, rect); }
+                if let Some(tooltip) = tooltip {
+                    self.tooltip(tooltip, rect);
+                }
                 end_y
             }
             UiWidget::Panel {
@@ -3197,12 +3800,9 @@ impl RowLayout<'_> {
                                     viewport[2] - 1.0,
                                     viewport[3],
                                 ];
-                                if let Some(thumb) = scrollbar_thumb_rect(
-                                    track,
-                                    inner,
-                                    viewport_height,
-                                    offset,
-                                ) {
+                                if let Some(thumb) =
+                                    scrollbar_thumb_rect(track, inner, viewport_height, offset)
+                                {
                                     push_rect_clipped(
                                         self.frame,
                                         self.width_screen,
@@ -3320,7 +3920,11 @@ fn bind(text: &str, data: &UiData) -> String {
 /// Inserts `preedit` at `cursor` (char index, clamped to `value`) without
 /// mutating the stored value. Returns the display string and the display caret
 /// cursor (char index) placed after the preedit. Char-safe (Unicode scalars).
-pub fn text_input_display_with_preedit(value: &str, cursor: usize, preedit: &str) -> (String, usize) {
+pub fn text_input_display_with_preedit(
+    value: &str,
+    cursor: usize,
+    preedit: &str,
+) -> (String, usize) {
     let total = char_count(value);
     let cursor = cursor.min(total);
     let insert_at = byte_index_for_char(value, cursor);
@@ -4308,9 +4912,15 @@ mod tests {
         document.validate().expect("valid");
         let atlas = atlas();
         let data = UiData::new();
-        let options = UiFrameOptions { screen: "main", data: &data, cursor: None, marker: None };
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
         let mut state = UiInteractionState::new();
-        let overlay = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay");
+        let overlay = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state)
+            .expect("overlay");
 
         // clickable list rows emit index payload by default
         let list_row = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="pick" && payload.as_deref()==Some("1"))).expect("list row 1");
@@ -4326,8 +4936,16 @@ mod tests {
 
         // text input click focuses locally
         let input = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="name" && payload.as_deref().is_some_and(|p| p.starts_with("focus:")))).cloned().expect("text input");
-        let click = overlay.click(&mut state, ((input.rect[0]+input.rect[2])*0.5, (input.rect[1]+input.rect[3])*0.5));
-        assert!(matches!(&click, UiClickResult::Action(OverlayAction::UiAction { id, .. }) if id == "name"));
+        let click = overlay.click(
+            &mut state,
+            (
+                (input.rect[0] + input.rect[2]) * 0.5,
+                (input.rect[1] + input.rect[3]) * 0.5,
+            ),
+        );
+        assert!(
+            matches!(&click, UiClickResult::Action(OverlayAction::UiAction { id, .. }) if id == "name")
+        );
         // apply focus as window would
         if let UiClickResult::Action(OverlayAction::UiAction { id, payload }) = click {
             if let Some(rest) = payload.as_deref().and_then(|p| p.strip_prefix("focus:")) {
@@ -4338,13 +4956,23 @@ mod tests {
             }
         }
         let focused = state.focused_input().expect("focused input");
-        assert!(!focused.contains('|'), "focused key must not include geometry: {focused}");
+        assert!(
+            !focused.contains('|'),
+            "focused key must not include geometry: {focused}"
+        );
 
         // dropdown toggles open then exposes options
         let dd = overlay.frame().regions.iter().find(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref().is_some_and(|p| p.starts_with("toggle:")))).cloned().expect("dropdown");
-        let dd_key = match &dd.action { OverlayAction::UiAction { payload: Some(p), .. } => p.strip_prefix("toggle:").unwrap().to_owned(), _ => panic!("payload") };
+        let dd_key = match &dd.action {
+            OverlayAction::UiAction {
+                payload: Some(p), ..
+            } => p.strip_prefix("toggle:").unwrap().to_owned(),
+            _ => panic!("payload"),
+        };
         state.toggle_dropdown(&dd_key);
-        let overlay2 = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay2");
+        let overlay2 =
+            build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state)
+                .expect("overlay2");
         assert!(overlay2.frame().regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref()==Some(&format!("select:{dd_key}:1:B")))));
     }
 
@@ -4402,17 +5030,17 @@ mod tests {
         let track = [100.0, 10.0, 104.0, 110.0];
         assert_eq!(super::scrollbar_thumb_rect(track, 100.0, 100.0, 0.0), None);
         assert_eq!(super::scrollbar_thumb_rect(track, 50.0, 100.0, 0.0), None);
-        assert_eq!(
-            super::scrollbar_thumb_rect(track, 100.5, 100.0, 0.0),
-            None
-        );
+        assert_eq!(super::scrollbar_thumb_rect(track, 100.5, 100.0, 0.0), None);
     }
 
     #[test]
     fn scrollbar_thumb_rect_top_and_bottom_positions() {
         let track = [100.0, 0.0, 104.0, 200.0];
         let top = super::scrollbar_thumb_rect(track, 400.0, 100.0, 0.0).expect("thumb");
-        assert!((top[0] - 101.0).abs() < 0.01, "thumb should be 3px wide at right edge");
+        assert!(
+            (top[0] - 101.0).abs() < 0.01,
+            "thumb should be 3px wide at right edge"
+        );
         assert!((top[2] - 104.0).abs() < 0.01);
         assert!((top[1] - 0.0).abs() < 0.01);
         assert!((top[3] - 200.0) <= 0.01);
@@ -4453,8 +5081,8 @@ mod tests {
         assert!(tiny[1] >= -0.01 && tiny[3] <= 100.01);
 
         // Narrow track uses track width.
-        let narrow = super::scrollbar_thumb_rect([0.0, 0.0, 2.0, 100.0], 200.0, 100.0, 0.0)
-            .expect("thumb");
+        let narrow =
+            super::scrollbar_thumb_rect([0.0, 0.0, 2.0, 100.0], 200.0, 100.0, 0.0).expect("thumb");
         assert!((narrow[0] - 0.0).abs() < 0.01);
         assert!((narrow[2] - 2.0).abs() < 0.01);
     }
@@ -4613,11 +5241,7 @@ mod tests {
             activated,
             "expected click on panel scrollbar track to activate scroll drag"
         );
-        let active_key = state
-            .active_scroll()
-            .expect("active scroll")
-            .key
-            .clone();
+        let active_key = state.active_scroll().expect("active scroll").key.clone();
         assert!(
             active_key.contains("/0"),
             "panel path should include row index"
@@ -5402,19 +6026,32 @@ mod tests {
         }"#).expect("document");
         let atlas = atlas();
         let data = UiData::new();
-        let options = UiFrameOptions { screen: "main", data: &data, cursor: None, marker: None };
+        let options = UiFrameOptions {
+            screen: "main",
+            data: &data,
+            cursor: None,
+            marker: None,
+        };
         let mut state = UiInteractionState::new();
-        let overlay = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay");
-        let slider = overlay.frame().regions.iter().find_map(|r| match &r.action {
-            OverlayAction::UiAction { id, payload } if id=="vol" => payload.clone(),
-            _ => None,
-        }).expect("slider payload");
+        let overlay = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state)
+            .expect("overlay");
+        let slider = overlay
+            .frame()
+            .regions
+            .iter()
+            .find_map(|r| match &r.action {
+                OverlayAction::UiAction { id, payload } if id == "vol" => payload.clone(),
+                _ => None,
+            })
+            .expect("slider payload");
         assert!(slider.starts_with("__slider__|0|10|1|"));
         assert!(slider.ends_with("|set:{value}"));
 
         assert!(!overlay.frame().regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref().is_some_and(|p| p.starts_with("select:")))));
         state.toggle_dropdown("w/1");
-        let overlay2 = build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state).expect("overlay2");
+        let overlay2 =
+            build_overlay_with_state(&document, &options, [900, 700], &atlas, &mut state)
+                .expect("overlay2");
         assert!(overlay2.frame().regions.iter().any(|r| matches!(&r.action, OverlayAction::UiAction { id, payload } if id=="mode" && payload.as_deref()==Some("select:w/1:1:B"))));
     }
 
@@ -5423,36 +6060,78 @@ mod tests {
         let mut state = UiInteractionState::new();
         state.set_text_input("k", "привет".to_string());
         assert_eq!(state.text_input("k"), Some("привет"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 6, anchor: 6 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 6,
+                anchor: 6
+            }
+        );
 
         state.text_input_set_caret("k", 2, false);
         state.set_text_input("k", "hi".to_string());
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 2,
+                anchor: 2
+            }
+        );
 
         state.set_text_input("k", "a".to_string());
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 1, anchor: 1 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 1,
+                anchor: 1
+            }
+        );
 
         state.reset();
-        assert_eq!(state.text_input_caret("missing"), TextInputCaret { cursor: 0, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("missing"),
+            TextInputCaret {
+                cursor: 0,
+                anchor: 0
+            }
+        );
     }
 
     #[test]
     fn text_input_insert_replaces_selection_and_supports_unicode() {
         let mut state = UiInteractionState::new();
         state.set_text_input("k", "a😀b".to_string());
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 3, anchor: 3 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 3,
+                anchor: 3
+            }
+        );
 
         state.text_input_set_caret("k", 1, false);
         state.text_input_insert("k", "Ж");
         assert_eq!(state.text_input("k"), Some("aЖ😀b"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 2,
+                anchor: 2
+            }
+        );
 
         state.text_input_set_caret("k", 1, false);
         state.text_input_set_caret("k", 3, true);
         assert_eq!(state.text_input_selection("k").as_deref(), Some("Ж😀"));
         state.text_input_insert("k", "!");
         assert_eq!(state.text_input("k"), Some("a!b"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 2,
+                anchor: 2
+            }
+        );
     }
 
     #[test]
@@ -5462,22 +6141,64 @@ mod tests {
 
         state.text_input_backspace("k");
         assert_eq!(state.text_input("k"), Some("abc"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 3, anchor: 3 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 3,
+                anchor: 3
+            }
+        );
 
         state.text_input_home("k", false);
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 0,
+                anchor: 0
+            }
+        );
         state.text_input_delete("k");
         assert_eq!(state.text_input("k"), Some("bc"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 0,
+                anchor: 0
+            }
+        );
 
         state.text_input_end("k", false);
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 2,
+                anchor: 2
+            }
+        );
         state.text_input_move_cursor("k", -1, false);
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 1, anchor: 1 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 1,
+                anchor: 1
+            }
+        );
         state.text_input_move_cursor("k", 10, false);
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 2,
+                anchor: 2
+            }
+        );
         state.text_input_move_cursor("k", -10, false);
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 0,
+                anchor: 0
+            }
+        );
     }
 
     #[test]
@@ -5486,7 +6207,13 @@ mod tests {
         state.set_text_input("k", "hello".to_string());
         state.text_input_home("k", false);
         state.text_input_move_cursor("k", 2, true);
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 2,
+                anchor: 0
+            }
+        );
         assert_eq!(state.text_input_selection("k").as_deref(), Some("he"));
         assert_eq!(state.text_input_copy("k").as_deref(), Some("he"));
 
@@ -5497,38 +6224,86 @@ mod tests {
         let cut = state.text_input_cut("k");
         assert_eq!(cut.as_deref(), Some("hello"));
         assert_eq!(state.text_input("k"), Some(""));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 0,
+                anchor: 0
+            }
+        );
 
         state.text_input_paste("k", "yo");
         assert_eq!(state.text_input("k"), Some("yo"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 2 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 2,
+                anchor: 2
+            }
+        );
         state.text_input_select_all("k");
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 2, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 2,
+                anchor: 0
+            }
+        );
         state.text_input_paste("k", "Z");
         assert_eq!(state.text_input("k"), Some("Z"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 1, anchor: 1 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 1,
+                anchor: 1
+            }
+        );
     }
 
     #[test]
     fn text_input_backspace_and_delete_with_selection_and_empty() {
         let mut state = UiInteractionState::new();
         state.text_input_backspace("missing");
-        assert_eq!(state.text_input_caret("missing"), TextInputCaret { cursor: 0, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("missing"),
+            TextInputCaret {
+                cursor: 0,
+                anchor: 0
+            }
+        );
         state.text_input_delete("missing2");
-        assert_eq!(state.text_input_caret("missing2"), TextInputCaret { cursor: 0, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("missing2"),
+            TextInputCaret {
+                cursor: 0,
+                anchor: 0
+            }
+        );
 
         state.set_text_input("k", "абвг".to_string());
         state.text_input_set_caret("k", 1, false);
         state.text_input_set_caret("k", 3, true);
         state.text_input_backspace("k");
         assert_eq!(state.text_input("k"), Some("аг"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 1, anchor: 1 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 1,
+                anchor: 1
+            }
+        );
 
         state.text_input_set_caret("k", 0, false);
         state.text_input_set_caret("k", 1, true);
         state.text_input_delete("k");
         assert_eq!(state.text_input("k"), Some("г"));
-        assert_eq!(state.text_input_caret("k"), TextInputCaret { cursor: 0, anchor: 0 });
+        assert_eq!(
+            state.text_input_caret("k"),
+            TextInputCaret {
+                cursor: 0,
+                anchor: 0
+            }
+        );
     }
 
     #[test]
@@ -5603,7 +6378,14 @@ mod tests {
         );
         // Slightly before midpoint between b|c and ab|c boundaries -> closer to 2.
         assert_eq!(
-            super::text_input_click_index(&atlas, text, cursor, max_width, scale, mid_ab_abc - 0.01),
+            super::text_input_click_index(
+                &atlas,
+                text,
+                cursor,
+                max_width,
+                scale,
+                mid_ab_abc - 0.01
+            ),
             2
         );
 
@@ -5654,7 +6436,8 @@ mod tests {
 
         // Cursor at end: visible window is suffix; click at 0 maps to window start.
         let cursor_end = char_count(text);
-        let (start_end, end_end) = super::text_input_visible_window(&atlas, text, cursor_end, max_width, scale);
+        let (start_end, end_end) =
+            super::text_input_visible_window(&atlas, text, cursor_end, max_width, scale);
         assert_eq!(end_end, cursor_end);
         assert!(start_end > 0);
         assert_eq!(
@@ -5663,13 +6446,21 @@ mod tests {
         );
         let visible_w_end = atlas.measure(&slice_chars(text, start_end, end_end)) * scale;
         assert_eq!(
-            super::text_input_click_index(&atlas, text, cursor_end, max_width, scale, visible_w_end),
+            super::text_input_click_index(
+                &atlas,
+                text,
+                cursor_end,
+                max_width,
+                scale,
+                visible_w_end
+            ),
             end_end
         );
 
         // Cursor in middle: click maps inside that window.
         let cursor_mid = 10usize;
-        let (start_mid, end_mid) = super::text_input_visible_window(&atlas, text, cursor_mid, max_width, scale);
+        let (start_mid, end_mid) =
+            super::text_input_visible_window(&atlas, text, cursor_mid, max_width, scale);
         assert!(start_mid <= cursor_mid && cursor_mid <= end_mid);
         let rel = atlas.measure(&slice_chars(text, start_mid, cursor_mid)) * scale;
         assert_eq!(
@@ -5811,7 +6602,7 @@ mod tests {
         let (display, cursor) = super::text_input_display_with_preedit(&value, 4, "ё😀");
         assert_eq!(display, "Привё😀🙂т");
         assert_eq!(cursor, 6); // 4 + 2 preedit chars
-        // Stored value unchanged.
+                               // Stored value unchanged.
         assert_eq!(value, "Прив🙂т");
         assert_eq!(char_count(&display), total + 2);
 
