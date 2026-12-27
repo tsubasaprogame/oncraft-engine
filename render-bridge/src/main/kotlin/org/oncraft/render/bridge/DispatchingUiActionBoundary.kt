@@ -40,6 +40,7 @@ class DispatchingUiActionBoundary(
                 "refresh" to { Result.Success(Unit) },
                 "select" to { Result.Success(Unit) },
                 "cancel" to { Result.Success(Unit) },
+                "toggle" to { Result.Success(Unit) },
             ),
         )
     }

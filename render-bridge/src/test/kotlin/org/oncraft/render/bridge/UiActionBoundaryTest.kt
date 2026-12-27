@@ -210,4 +210,11 @@ class UiActionBoundaryTest {
         val result = boundary.dispatch(RenderCommand(commandId = "ui-17", kind = RenderCommandKind.UI_ACTION, uiActionId = "cancel"))
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts toggle`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(RenderCommand(commandId = "ui-18", kind = RenderCommandKind.UI_ACTION, uiActionId = "toggle"))
+        assertTrue(result is Result.Success)
+    }
 }
