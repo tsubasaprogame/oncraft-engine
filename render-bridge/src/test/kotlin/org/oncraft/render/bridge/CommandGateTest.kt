@@ -224,6 +224,26 @@ class CommandGateTest {
     }
 
     @Test
+    fun `default ui action back is accepted after drain`() {
+        // Arrange
+        val session = session()
+        val gate = CommandGate(uiActionBoundary = DispatchingUiActionBoundary.withDefaults())
+        val cmd = RenderCommand(
+            commandId = "ui-back-1",
+            kind = RenderCommandKind.UI_ACTION,
+            uiActionId = "back",
+        )
+
+        // Act
+        val pending = gate.submit(cmd)
+        val ack = drain(gate, session).single()
+
+        // Assert
+        assertNull(pending)
+        assertTrue(ack.accepted)
+    }
+
+    @Test
     fun `default ui action refresh is accepted after drain`() {
         // Arrange
         val session = session()
