@@ -65,6 +65,7 @@ fun main() = runBlocking {
         locationTransitions = root.session.locationTransitions,
         interactionBoundary = interactionBoundary,
         hyperjumpBoundary = hyperjumpBoundary,
+        uiActionBoundary = DispatchingUiActionBoundary(),
     )
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,

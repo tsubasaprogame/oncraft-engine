@@ -1,0 +1,26 @@
+package org.oncraft.render.bridge
+
+import org.oncraft.core.errors.OnCraftError
+import org.oncraft.core.errors.Result
+import org.oncraft.render.api.RenderCommand
+
+/**
+ * Dispatches UI-document actions by [RenderCommand.uiActionId].
+ *
+ * Unknown ids return a stable protocol error so hosts can wire an allowlist
+ * without falling back to the "no boundary" unsupported-command path.
+ */
+class DispatchingUiActionBoundary(
+    handlers: Map<String, suspend (RenderCommand) -> Result<*>> = emptyMap(),
+) : UiActionBoundary {
+    private val handlers = handlers.toMap()
+
+    override suspend fun dispatch(command: RenderCommand): Result<*> {
+        val actionId = command.uiActionId?.trim().orEmpty()
+        val handler = handlers[actionId]
+            ?: return Result.Failure(
+                OnCraftError.ValidationError("Unknown UI action: $actionId"),
+            )
+        return handler(command)
+    }
+}

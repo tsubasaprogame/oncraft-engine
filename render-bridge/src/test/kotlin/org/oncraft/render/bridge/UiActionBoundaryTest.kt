@@ -4,7 +4,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
@@ -51,5 +53,42 @@ class UiActionBoundaryTest {
         )
         assertFalse(ack!!.accepted)
         assertEquals("INVALID_UI_ACTION_ID", ack.code)
+    }
+
+    @Test
+    fun `dispatching boundary rejects unknown ui action`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary()
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-4",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "unknown-action",
+            ),
+        )
+        assertTrue(result is Result.Failure)
+        val error = (result as Result.Failure).error
+        assertTrue(error is OnCraftError.ValidationError)
+        assertEquals("Unknown UI action: unknown-action", error.message)
+    }
+
+    @Test
+    fun `dispatching boundary routes known ui action`() = runBlocking {
+        val seen = mutableListOf<String>()
+        val boundary = DispatchingUiActionBoundary(
+            mapOf("open-inventory" to { command ->
+                seen += command.uiActionId.orEmpty()
+                Result.Success(Unit)
+            }),
+        )
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-5",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "open-inventory",
+                uiActionPayload = "slot:3",
+            ),
+        )
+        assertTrue(result is Result.Success)
+        assertEquals(listOf("open-inventory"), seen)
     }
 }
