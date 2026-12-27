@@ -54,7 +54,7 @@ GPU пробы (`#[ignore]`, требуют реальный Vulkan-адапте
 (цвет из `parameters` + prepass/`Equal` color pass), alpha-blend golden, alpha back-to-front ordering (custom/custom и custom/standard), additive accumulation двух
 custom skinned draw, отсутствие velocity у alpha/additive custom skinned, `fs_depth` discard в prepass и opt-in `velocity: "standard"`
 (записанные motion vectors при сдвиге модели) в `skinning_gpu_probe`; тень от custom skinned и custom model-scene
-shadow caster из `vs_main`, отсутствие caster у alpha/additive model-scene и additive skinned draw, opaque custom model-scene color, additive accumulation и alpha back-to-front ordering model-scene draw (custom/custom и custom/standard) и исчезновение обеих теней при `fs_depth` discard в
+shadow caster из `vs_main`, отсутствие caster у alpha/additive model-scene и additive skinned draw, opaque custom model-scene color (including fs_depth no-discard), additive accumulation и alpha back-to-front ordering model-scene draw (custom/custom и custom/standard) и исчезновение обеих теней при `fs_depth` discard в
 `shared_shadow_gpu_probe`; других golden-кейсов для кастомных теней пока нет.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
