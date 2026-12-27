@@ -57,4 +57,18 @@ fun interactionUiActionHandlers(
             dispatch(command.copy(kind = RenderCommandKind.TURN_IN_ACTIVITY, targetId = activityId), 0L)
         }
     },
+    "choose-activity" to { command ->
+        val payload = command.uiActionPayload.orEmpty()
+        val parts = payload.split('|', limit = 2)
+        val activityId = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
+        val choiceId = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
+        if (activityId == null || choiceId == null) {
+            Result.Failure(OnCraftError.ValidationError("choose-activity requires 'activityId|choiceId' payload"))
+        } else {
+            dispatch(
+                command.copy(kind = RenderCommandKind.CHOOSE_ACTIVITY, targetId = activityId, choiceId = choiceId),
+                0L,
+            )
+        }
+    },
 )

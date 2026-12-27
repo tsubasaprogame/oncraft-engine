@@ -94,4 +94,19 @@ class InteractionUiActionHandlersTest {
         assertEquals(RenderCommandKind.TURN_IN_ACTIVITY, calls.single().command.kind)
         assertEquals("act-2", calls.single().command.targetId)
     }
+
+    @Test
+    fun `choose activity requires activity and choice ids`() = runBlocking {
+        val calls = mutableListOf<Call>()
+        val handlers = interactionUiActionHandlers { command, tick -> calls += Call(command, tick); Result.Success(Unit) }
+
+        val missing = handlers.getValue("choose-activity")(RenderCommand(commandId = "ui-12", kind = RenderCommandKind.UI_ACTION, uiActionId = "choose-activity", uiActionPayload = "act-2"))
+        val chosen = handlers.getValue("choose-activity")(RenderCommand(commandId = "ui-13", kind = RenderCommandKind.UI_ACTION, uiActionId = "choose-activity", uiActionPayload = "act-2|choice-a"))
+
+        assertTrue(missing is Result.Failure)
+        assertTrue(chosen is Result.Success)
+        assertEquals(RenderCommandKind.CHOOSE_ACTIVITY, calls.single().command.kind)
+        assertEquals("act-2", calls.single().command.targetId)
+        assertEquals("choice-a", calls.single().command.choiceId)
+    }
 }
