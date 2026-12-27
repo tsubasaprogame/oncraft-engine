@@ -1234,3 +1234,92 @@ fn custom_skinned_shader_depth_entry_discards_prepass_fragments() {
         "fs_depth discard must leave prepass depth empty so Equal color pass writes nothing"
     );
 }
+
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
+fn custom_and_standard_alpha_blend_sort_together() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping mixed alpha ordering GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("mixed alpha ordering GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let custom_front = {
+        let spec = Arc::new(
+            CustomShaderSpec::new_with_abi(
+                "front-green-custom",
+                CUSTOM_FLAT_CUBE_WGSL,
+                [[0.0, 1.0, 0.0, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
+                CustomShaderBlend::Alpha,
+                CustomShaderCull::Back,
+                ShaderMaterialAbi::Skinned,
+            )
+            .expect("valid alpha custom shader"),
+        );
+        SkinnedDraw::new(
+            "front-green-custom",
+            SkinnedMeshHandle::new(0),
+            Mat4::from_scale_rotation_translation(
+                Vec3::splat(1.15),
+                Quat::IDENTITY,
+                Vec3::new(0.0, 0.0, 0.0),
+            ),
+            Material::default(),
+            vec![Mat4::IDENTITY, Mat4::IDENTITY],
+        )
+        .with_pbr(Some(SkinnedPbrMaterial {
+            custom_shader: Some(spec),
+            ..SkinnedPbrMaterial::default()
+        }))
+    };
+    let standard_back = SkinnedDraw::new(
+        "back-red-standard",
+        SkinnedMeshHandle::new(0),
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(1.15),
+            Quat::IDENTITY,
+            Vec3::new(0.0, 0.0, -1.5),
+        ),
+        Material::new([1.0, 0.0, 0.0, 0.5], 0.0, 1.0, [1.0, 0.0, 0.0]),
+        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        alpha_mode: oncraft_wgpu_renderer::model_scene::ModelAlphaMode::Blend,
+        ..SkinnedPbrMaterial::default()
+    }));
+
+    // Submit front custom first to prove sorting, not submission order, decides compositing.
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_cube()],
+        vec![custom_front, standard_back],
+    );
+    let eye = Vec3::new(2.6, 1.9, 3.6);
+    let view_proj = directx::perspective(
+        45.0f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+    let image = render_custom_golden(&device, &queue, &mut renderer, &frame, view_proj, eye);
+    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
+    let pixel = &image[center..center + 4];
+    println!("mixed alpha ordering center: rgba {:?}", pixel);
+    // Correct back-to-front order makes the front green layer dominate.
+    // Wrong order (front submitted first, not sorted) would make red dominate.
+    assert!(
+        pixel[1] > pixel[0] + 30,
+        "front green custom draw must dominate back red standard draw, got {:?}",
+        pixel
+    );
+    assert!(
+        pixel[0] > 15,
+        "back red contribution must be present, got {:?}",
+        pixel
+    );
+    assert!(pixel[2] < 40, "blue must stay near zero, got {:?}", pixel);
+}
