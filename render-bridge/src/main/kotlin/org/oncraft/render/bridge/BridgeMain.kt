@@ -67,72 +67,7 @@ fun main() = runBlocking {
         interactionBoundary = interactionBoundary,
         hyperjumpBoundary = hyperjumpBoundary,
         uiActionBoundary = DispatchingUiActionBoundary.withDefaults(
-            mapOf(
-                "start-hub-dialogue" to { command ->
-                    interactionBoundary.dispatch(
-                        command.copy(kind = org.oncraft.render.api.RenderCommandKind.START_HUB_DIALOGUE),
-                        tick = 0L,
-                    )
-                },
-                "close-dialogue" to { command ->
-                    val sessionId = command.uiActionPayload?.takeIf { it.isNotBlank() }
-                    if (sessionId == null) {
-                        org.oncraft.core.errors.Result.Failure(
-                            org.oncraft.core.errors.OnCraftError.ValidationError("close-dialogue requires sessionId payload"),
-                        )
-                    } else {
-                        interactionBoundary.dispatch(
-                            command.copy(
-                                kind = org.oncraft.render.api.RenderCommandKind.CLOSE_DIALOGUE,
-                                sessionId = sessionId,
-                            ),
-                            tick = 0L,
-                        )
-                    }
-                },
-                "choose-dialogue" to { command ->
-                    val payload = command.uiActionPayload.orEmpty()
-                    val parts = payload.split('|', limit = 2)
-                    val sessionId = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
-                    val choiceId = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
-                    if (sessionId == null || choiceId == null) {
-                        org.oncraft.core.errors.Result.Failure(
-                            org.oncraft.core.errors.OnCraftError.ValidationError("choose-dialogue requires 'sessionId|choiceId' payload"),
-                        )
-                    } else {
-                        interactionBoundary.dispatch(
-                            command.copy(
-                                kind = org.oncraft.render.api.RenderCommandKind.CHOOSE_DIALOGUE,
-                                sessionId = sessionId,
-                                choiceId = choiceId,
-                            ),
-                            tick = 0L,
-                        )
-                    }
-                },
-                "refuel" to { command ->
-                    interactionBoundary.dispatch(
-                        command.copy(kind = org.oncraft.render.api.RenderCommandKind.REFUEL),
-                        tick = 0L,
-                    )
-                },
-                "accept-activity" to { command ->
-                    val activityId = command.uiActionPayload?.takeIf { it.isNotBlank() }
-                    if (activityId == null) {
-                        org.oncraft.core.errors.Result.Failure(
-                            org.oncraft.core.errors.OnCraftError.ValidationError("accept-activity requires activityId payload"),
-                        )
-                    } else {
-                        interactionBoundary.dispatch(
-                            command.copy(
-                                kind = org.oncraft.render.api.RenderCommandKind.ACCEPT_ACTIVITY,
-                                targetId = activityId,
-                            ),
-                            tick = 0L,
-                        )
-                    }
-                },
-            ),
+            interactionUiActionHandlers(interactionBoundary::dispatch),
         ),
     )
     val server = RenderTcpServer(
