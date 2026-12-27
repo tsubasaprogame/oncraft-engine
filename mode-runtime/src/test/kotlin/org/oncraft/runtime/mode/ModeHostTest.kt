@@ -323,6 +323,72 @@ class ModeHostTest {
     }
 
     @Test
+    fun `non-ecs mode runs caller-owned tick action by cadence and stops on close`() {
+        val host = ModeHost(InMemoryEventBus())
+        val aId = RuntimeModeId("A")
+        val bId = RuntimeModeId("B")
+        val aTicks = mutableListOf<Long>()
+        val bTicks = mutableListOf<Long>()
+        var aState = 0
+        var bState = 100
+
+        val a = host.register(
+            RuntimeModeConfig(id = aId, ecsEnabled = false, tickEveryTicks = 2, backgroundTickEveryTicks = 3),
+            activate = true,
+        )
+        val b = host.register(
+            RuntimeModeConfig(id = bId, ecsEnabled = false, tickEveryTicks = 2, backgroundTickEveryTicks = 3),
+        )
+        a.onTick { tick -> aTicks += tick; aState += 1 }
+        b.onTick { tick -> bTicks += tick; bState += 10 }
+
+        assertNull(a.world); assertNull(a.schedule); assertNull(a.runner)
+        assertNull(b.world); assertNull(b.schedule); assertNull(b.runner)
+
+        host.step(0) // a active due, b background due
+        host.step(1) // none due
+        host.step(2) // a active due
+        host.step(3) // b background due
+        host.step(4) // a active due
+
+        assertEquals(listOf(0L, 2L, 4L), aTicks)
+        assertEquals(listOf(0L, 3L), bTicks)
+        assertEquals(3, aState)
+        assertEquals(120, bState)
+
+        host.suspend(aId)
+        val beforeSuspendState = aState
+        host.step(6) // suspended: must not tick
+        host.step(8)
+        assertEquals(listOf(0L, 2L, 4L), aTicks)
+        assertEquals(beforeSuspendState, aState)
+
+        host.resume(aId) // active slot free => active, cadence reset
+        host.step(9) // due immediately
+        assertEquals(listOf(0L, 2L, 4L, 9L), aTicks)
+        assertEquals(beforeSuspendState + 1, aState)
+
+        val sub = a.subscribe(TEST_EVENT_TYPE) { }
+        assertEquals(1, a.subscriptionCount())
+        host.remove(aId)
+        assertEquals(false, sub.isActive)
+        assertModeError(ModeErrorCode.MODE_CLOSED) { a.onTick { } }
+
+        host.step(10) // b background due (10-3>=3), a removed
+        host.step(12) // b due (12-9>=3)
+        assertEquals(listOf(0L, 2L, 4L, 9L), aTicks)
+        assertEquals(listOf(0L, 3L, 6L, 9L, 12L), bTicks)
+
+        host.close()
+        assertEquals(0, b.subscriptionCount())
+        assertModeError(ModeErrorCode.MODE_CLOSED) { b.onTick { } }
+        assertNull(a.world); assertNull(a.schedule); assertNull(a.runner)
+        assertNull(b.world); assertNull(b.schedule); assertNull(b.runner)
+        assertNull(a.stats().ecs)
+        assertNull(b.stats().ecs)
+    }
+
+    @Test
     fun `closing the host releases every mode`() {
         val host = ModeHost(InMemoryEventBus())
         val shooter = host.register(shooterConfig(), activate = true)

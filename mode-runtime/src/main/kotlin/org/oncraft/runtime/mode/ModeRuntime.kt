@@ -70,6 +70,7 @@ class ModeRuntime internal constructor(
     private var closed = false
     private var steps = 0L
     private var lastSteppedTick: Long? = null
+    private var tickAction: ((Long) -> Unit)? = null
     private val subscriptions = ArrayList<ModeSubscription>()
 
     private val eventScope = ModeEventScope(id, eventBus) {
@@ -133,6 +134,17 @@ class ModeRuntime internal constructor(
             "ECS is disabled for mode '$id'",
         )
         target.add(system)
+    }
+
+    /**
+     * Registers caller-owned non-ECS simulation logic for this mode.
+     *
+     * The action runs only on ticks when this mode is due (respecting role/cadence/suspend/pause)
+     * and never creates ECS state. Replaces any previously registered action.
+     */
+    fun onTick(action: (Long) -> Unit) {
+        ensureOpen()
+        tickAction = action
     }
 
     /**
@@ -226,6 +238,7 @@ class ModeRuntime internal constructor(
 
         lastSteppedTick = tick
         steps++
+        tickAction?.invoke(tick)
         val ecsResult = runner?.step(tick)
         return ModeTickResult(
             mode = id,
@@ -276,6 +289,7 @@ class ModeRuntime internal constructor(
     override fun close() {
         if (closed) return
         closed = true
+        tickAction = null
         for (subscription in subscriptions) {
             subscription.close()
         }
