@@ -454,15 +454,33 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
                 oncraft_wgpu_renderer::shader_material::CustomShaderCull::None
             }
         };
+        let abi = match doc.abi {
+            crate::shader_materials::ShaderMaterialAbi::Model => {
+                oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::ModelScene
+            }
+            crate::shader_materials::ShaderMaterialAbi::Skinned => {
+                oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned
+            }
+        };
+        let velocity = match doc.velocity {
+            crate::shader_materials::ShaderMaterialVelocity::Off => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::Disabled
+            }
+            crate::shader_materials::ShaderMaterialVelocity::Standard => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::StandardSkinned
+            }
+        };
         let spec = std::sync::Arc::new(
-            oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new(
+            oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new_with_abi(
                 doc.name.clone(),
                 doc.wgsl.clone(),
                 doc.parameters_uniform(),
                 blend,
                 cull,
+                abi,
             )
-            .map_err(|error| WindowError::ModelScene(error.to_string()))?,
+            .map_err(|error| WindowError::ModelScene(error.to_string()))?
+            .with_velocity(velocity),
         );
         let mut applied = 0usize;
         if let Some(scene) = model_scene.as_mut() {

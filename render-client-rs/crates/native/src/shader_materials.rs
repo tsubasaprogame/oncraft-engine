@@ -78,6 +78,25 @@ impl ShaderMaterialBlend {
     }
 }
 
+/// Motion-vector policy requested for an `abi: "skinned"` material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShaderMaterialVelocity {
+    #[default]
+    #[serde(rename = "none")]
+    Off,
+    Standard,
+}
+
+impl ShaderMaterialVelocity {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "none",
+            Self::Standard => "standard",
+        }
+    }
+}
+
 /// Face culling requested for the material pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +133,8 @@ pub struct ShaderMaterialDocument {
     pub cull: ShaderMaterialCull,
     #[serde(default)]
     pub abi: ShaderMaterialAbi,
+    #[serde(default)]
+    pub velocity: ShaderMaterialVelocity,
 }
 
 /// Read and validate a shader material file.
@@ -186,6 +207,20 @@ impl ShaderMaterialDocument {
                 oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned
             }
         };
+        if self.velocity == ShaderMaterialVelocity::Standard {
+            if self.abi != ShaderMaterialAbi::Skinned {
+                return Err(ShaderMaterialError::Invalid(format!(
+                    "velocity '{}' requires abi 'skinned'",
+                    self.velocity.as_str()
+                )));
+            }
+            if self.blend == ShaderMaterialBlend::Alpha {
+                return Err(ShaderMaterialError::Invalid(format!(
+                    "velocity '{}' cannot be combined with blend 'alpha'",
+                    self.velocity.as_str()
+                )));
+            }
+        }
         oncraft_wgpu_renderer::shader_material::validate_shader_source_for_abi(&self.wgsl, abi)
             .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))
     }
@@ -241,6 +276,8 @@ fn fs_main() -> @location(0) vec4<f32> {
         assert_eq!(document.name, "unlit-rim");
         assert_eq!(document.blend, ShaderMaterialBlend::Opaque);
         assert_eq!(document.cull, ShaderMaterialCull::Back);
+        assert_eq!(document.abi, ShaderMaterialAbi::Model);
+        assert_eq!(document.velocity, ShaderMaterialVelocity::Off);
         assert!(document.parameters.is_empty());
         assert_eq!(document.parameters_uniform(), [[0.0; 4]; MAX_PARAMETERS]);
         let reflection = document.validate().expect("validates again");
@@ -264,6 +301,33 @@ fn fs_main() -> @location(0) vec4<f32> {
     }
 
     #[test]
+    fn parses_standard_velocity_for_skinned_documents() {
+        let document =
+            parse_shader_material(&document_json(r#","abi":"skinned","velocity":"standard""#))
+                .expect("valid skinned velocity document");
+        assert_eq!(document.abi, ShaderMaterialAbi::Skinned);
+        assert_eq!(document.velocity, ShaderMaterialVelocity::Standard);
+        let explicit_none =
+            parse_shader_material(&document_json(r#","abi":"skinned","velocity":"none""#))
+                .expect("explicit none velocity");
+        assert_eq!(explicit_none.velocity, ShaderMaterialVelocity::Off);
+    }
+
+    #[test]
+    fn rejects_standard_velocity_without_skinned_opaque_contract() {
+        let model_abi = document_json(r#","velocity":"standard""#);
+        let error = parse_shader_material(&model_abi).expect_err("velocity requires skinned abi");
+        assert!(matches!(error, ShaderMaterialError::Invalid(_)));
+        assert!(error.to_string().contains("abi 'skinned'"), "{error}");
+
+        let alpha_blend =
+            document_json(r#","abi":"skinned","velocity":"standard","blend":"alpha""#);
+        let error = parse_shader_material(&alpha_blend).expect_err("blend cannot opt in");
+        assert!(matches!(error, ShaderMaterialError::Invalid(_)));
+        assert!(error.to_string().contains("blend 'alpha'"), "{error}");
+    }
+
+    #[test]
     fn rejects_format_version_and_unknown_fields() {
         let wrong_format = document_json("").replace(FORMAT, "oncraft.material");
         assert!(matches!(
@@ -283,6 +347,11 @@ fn fs_main() -> @location(0) vec4<f32> {
         let bad_cull = document_json(r#","cull":"sideways""#);
         assert!(matches!(
             parse_shader_material(&bad_cull),
+            Err(ShaderMaterialError::Json(_))
+        ));
+        let bad_velocity = document_json(r#","abi":"skinned","velocity":"fast""#);
+        assert!(matches!(
+            parse_shader_material(&bad_velocity),
             Err(ShaderMaterialError::Json(_))
         ));
     }

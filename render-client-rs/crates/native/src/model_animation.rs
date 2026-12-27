@@ -1329,6 +1329,7 @@ fn pbr_from_scene(material: &ModelMaterial, textures: &[Arc<ModelTexture>]) -> S
         alpha_mode: material.alpha_mode,
         double_sided: material.double_sided,
         foliage: material.foliage,
+        custom_shader: material.custom_shader.clone(),
     }
 }
 

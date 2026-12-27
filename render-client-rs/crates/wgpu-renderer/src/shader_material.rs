@@ -119,6 +119,19 @@ pub enum CustomShaderBlend {
     Alpha,
 }
 
+/// Optional motion-vector policy for a custom skinned shader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CustomShaderVelocity {
+    /// Custom skinned draws emit no velocity instances because the host
+    /// cannot reproduce arbitrary vertex displacement.
+    #[default]
+    Disabled,
+    /// Opt-in promise that `vs_main` uses the standard linear-blend skinning
+    /// transform (palette * model); the host then reuses the built-in skinned
+    /// velocity pipeline for motion vectors.
+    StandardSkinned,
+}
+
 /// Validated custom WGSL material ready to be compiled into a model pipeline.
 ///
 /// Stored on [`crate::ModelMaterial`] behind an `Arc` so identical materials can
@@ -132,6 +145,7 @@ pub struct CustomShaderSpec {
     pub cull: CustomShaderCull,
     pub reflection: ShaderMaterialReflection,
     pub abi: ShaderMaterialAbi,
+    pub velocity: CustomShaderVelocity,
 }
 
 impl CustomShaderSpec {
@@ -173,7 +187,14 @@ impl CustomShaderSpec {
             cull,
             reflection,
             abi,
+            velocity: CustomShaderVelocity::Disabled,
         })
+    }
+
+    /// Opt into host-generated velocity vectors for a custom skinned shader.
+    pub fn with_velocity(mut self, velocity: CustomShaderVelocity) -> Self {
+        self.velocity = velocity;
+        self
     }
 }
 

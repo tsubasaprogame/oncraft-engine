@@ -379,13 +379,32 @@ fn run_model_scene_headless(
                 oncraft_wgpu_renderer::shader_material::CustomShaderCull::None
             }
         };
-        let spec = match oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new(
+        let abi = match doc.abi {
+            oncraft_native::ShaderMaterialAbi::Model => {
+                oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::ModelScene
+            }
+            oncraft_native::ShaderMaterialAbi::Skinned => {
+                oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned
+            }
+        };
+        let velocity = match doc.velocity {
+            oncraft_native::ShaderMaterialVelocity::Off => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::Disabled
+            }
+            oncraft_native::ShaderMaterialVelocity::Standard => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::StandardSkinned
+            }
+        };
+        let spec = match oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new_with_abi(
             doc.name.clone(),
             doc.wgsl.clone(),
             doc.parameters_uniform(),
             blend,
             cull,
-        ) {
+            abi,
+        )
+        .map(|spec| spec.with_velocity(velocity))
+        {
             Ok(spec) => std::sync::Arc::new(spec),
             Err(error) => {
                 eprintln!("shader-material: {error}");

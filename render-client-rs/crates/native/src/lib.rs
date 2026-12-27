@@ -74,8 +74,8 @@ pub use render_loop::{
     visual_ships, ParticleAttachmentContext,
 };
 pub use shader_materials::{
-    load_shader_material, parse_shader_material, ShaderMaterialBlend, ShaderMaterialCull,
-    ShaderMaterialDocument, ShaderMaterialError,
+    load_shader_material, parse_shader_material, ShaderMaterialAbi, ShaderMaterialBlend,
+    ShaderMaterialCull, ShaderMaterialDocument, ShaderMaterialError, ShaderMaterialVelocity,
 };
 pub use state_machine::{AnimationState, ParameterSet, StateMachine, StateMachineDocument};
 pub use ui::{

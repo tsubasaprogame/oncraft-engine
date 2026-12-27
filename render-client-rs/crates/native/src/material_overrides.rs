@@ -286,6 +286,14 @@ impl MaterialPatch {
                     oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned
                 }
             };
+            let velocity = match doc.velocity {
+                crate::shader_materials::ShaderMaterialVelocity::Off => {
+                    oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::Disabled
+                }
+                crate::shader_materials::ShaderMaterialVelocity::Standard => {
+                    oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::StandardSkinned
+                }
+            };
             let spec = oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new_with_abi(
                 doc.name, doc.wgsl, parameters, blend, cull, abi,
             )
@@ -294,7 +302,8 @@ impl MaterialPatch {
                     "shaderMaterial {}: {e}",
                     resolved.display()
                 ))
-            })?;
+            })?
+            .with_velocity(velocity);
             material.custom_shader = Some(std::sync::Arc::new(spec));
         }
         Ok(())

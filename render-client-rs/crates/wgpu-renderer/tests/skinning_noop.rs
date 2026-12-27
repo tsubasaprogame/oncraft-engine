@@ -1238,3 +1238,114 @@ fn noop_custom_skinned_shader_renders_with_params_prepass_and_skips_velocity() {
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
     drop((color, hdr, depth));
 }
+
+#[test]
+fn noop_custom_skinned_shader_opt_in_standard_velocity_emits_instances() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let spec = oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new_with_abi(
+        "skinned-standard-velocity",
+        CUSTOM_SKINNED_WGSL,
+        [[0.25, 0.5, 0.75, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Opaque,
+        oncraft_wgpu_renderer::shader_material::CustomShaderCull::Back,
+        oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid skinned custom shader")
+    .with_velocity(oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::StandardSkinned);
+    let draw = SkinnedDraw::new(
+        "custom-velocity",
+        SkinnedMeshHandle::new(0),
+        Mat4::IDENTITY,
+        Material::default(),
+        vec![Mat4::IDENTITY; 2],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(Arc::new(spec)),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_quad(2)],
+        vec![draw],
+    );
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &frame,
+            None,
+            SkinningFrameOptions {
+                depth_prepass: true,
+                motion_vectors: true,
+            },
+        )
+        .expect("prepare custom skinned frame with opt-in velocity");
+    assert_eq!(1, renderer.draw_count());
+    assert!(renderer.depth_prepass_active());
+    assert!(
+        renderer.velocity_prepared(),
+        "opt-in custom skinned shader must prepare built-in velocity instances"
+    );
+    assert_eq!(1, renderer.velocity_draw_count());
+    assert_eq!(1, renderer.motion_history_len());
+    assert_eq!(2, renderer.palette_joint_count());
+
+    let (color, color_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-custom-velocity-color",
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        64,
+        64,
+    );
+    let (depth, depth_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-custom-velocity-depth",
+        oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        64,
+        64,
+    );
+    let (velocity, velocity_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-custom-velocity-target",
+        wgpu::TextureFormat::Rgba16Float,
+        64,
+        64,
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-noop-custom-velocity-encoder"),
+    });
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-noop-custom-velocity-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &velocity_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        renderer.encode_velocity_into(&mut pass);
+    }
+    queue.submit(Some(encoder.finish()));
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    drop((color, depth, velocity));
+}

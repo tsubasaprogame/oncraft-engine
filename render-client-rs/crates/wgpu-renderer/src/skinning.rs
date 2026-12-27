@@ -2333,8 +2333,20 @@ impl SkinningRenderer {
             for (index, (draw, sample)) in frame.draws.iter().zip(&samples).enumerate() {
                 // Custom skinned shaders may displace vertices in their own
                 // `vs_main`; the built-in velocity shader cannot reproduce
-                // that, so skip them instead of writing a wrong vector.
-                if prepared[index].blend || prepared[index].custom_pipeline.is_some() {
+                // that, so skip them unless the shader explicitly opted into
+                // the standard linear-blend-skinning vertex contract.
+                let custom = prepared[index].custom_pipeline.is_some();
+                let standard_velocity = draw
+                    .pbr
+                    .as_ref()
+                    .and_then(|material| material.custom_shader.as_ref())
+                    .is_some_and(|spec| {
+                        matches!(
+                            spec.velocity,
+                            crate::shader_material::CustomShaderVelocity::StandardSkinned
+                        )
+                    });
+                if prepared[index].blend || (custom && !standard_velocity) {
                     continue;
                 }
                 let previous_offset = palette.len() as u32;

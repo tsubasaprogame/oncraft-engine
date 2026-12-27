@@ -35,14 +35,19 @@ Shadow и skinned:
   из `vs_main` с per-cascade frame uniform (`view_proj = csm.light_view_proj`) и
   bone palette; иначе caster идёт через встроенный skinned shadow pipeline.
   Для opaque custom skinned shader создаются host-generated depth-only
-  prepass pipeline из `vs_main` и `Equal`/no-write варианты color pass; velocity
-  instances для custom skinned draw не эмитятся.
+  prepass pipeline из `vs_main` и `Equal`/no-write варианты color pass.
+  По умолчанию velocity instances для custom skinned draw не эмитятся; при
+  opt-in `"velocity": "standard"` (только `abi: "skinned"`, `blend: "opaque"`)
+  хост переиспользует встроенный `skinning_velocity.wgsl` с current/previous
+  palette и model, считая, что `vs_main` следует стандартному linear-blend
+  skinning пути (`palette * model`); alpha-mask в velocity берётся из встроенного
+  material uniform, а не из кастомного `fs_main`.
 
 Ещё не подключено: per-material выбор через CLI (только через overrides);
-skinned custom velocity. Golden GPU пробы (`#[ignore]`, требуют реальный
-Vulkan-адаптер): custom skinned shader (цвет из `parameters` + prepass/`Equal`
-color pass) в `skinning_gpu_probe`, тень от custom skinned shadow caster из
-`vs_main` и тень от custom model-scene draw из `vs_main` в
+golden-кейс для custom skinned velocity. Golden GPU пробы (`#[ignore]`, требуют
+реальный Vulkan-адаптер): custom skinned shader (цвет из `parameters` +
+prepass/`Equal` color pass) в `skinning_gpu_probe`, тень от custom skinned shadow
+caster из `vs_main` и тень от custom model-scene draw из `vs_main` в
 `shared_shadow_gpu_probe`; других golden-кейсов для кастомных теней пока нет.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
@@ -72,6 +77,8 @@ color pass) в `skinning_gpu_probe`, тень от custom skinned shadow caster 
 | `parameters` | нет | до 4 строк `[f32; 4]`, только конечные числа; недостающие строки дополняются нулями |
 | `blend` | нет | `opaque` (по умолчанию) или `alpha` |
 | `cull` | нет | `back` (по умолчанию), `front` или `none` |
+| `abi` | нет | `model` (по умолчанию) или `skinned` |
+| `velocity` | нет | `none` (по умолчанию) или `standard`; `standard` требует `abi: "skinned"` и `blend: "opaque"` |
 
 Неизвестные поля, другой `format`, другая версия схемы, лишние строки
 `parameters` и невалидный WGSL отклоняются до создания GPU-объектов.
@@ -168,4 +175,7 @@ oncraft-native --shader-material path/to/material.shader.json
 - Depth-only/shadow-проход генерируется хостом из `vs_main` (отдельная точка
   входа запрещена); для model-scene и skinned shadow caster включается при
   `!uses_shadow && !alpha_blend`. Skinned depth-prepass тоже генерируется из
-  `vs_main` (без fragment discard); velocity для custom skinned отключён.
+  `vs_main` (без fragment discard). Velocity для custom skinned по умолчанию
+  отключён; opt-in `velocity: "standard"` использует встроенный velocity
+  pipeline и требует, чтобы вершинный путь `vs_main` совпадал со стандартным
+  skinning-преобразованием, иначе motion vectors будут неверными.
