@@ -169,4 +169,17 @@ class UiActionBoundaryTest {
         )
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts open`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-12",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "open",
+            ),
+        )
+        assertTrue(result is Result.Success)
+    }
 }
