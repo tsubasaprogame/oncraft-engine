@@ -105,7 +105,8 @@ class PortableLauncherTest {
 
         assertEquals(0, exitCode, output)
         assertTrue(output.contains("Using bundled runtime:"), output)
-        assertTrue(output.contains(runtimeJava.toString()), output)
+        val expectedRuntimeJava = runtimeJava.toRealPath().toString()
+        assertTrue(output.contains(expectedRuntimeJava), "expected bundled runtime: $expectedRuntimeJava\n$output")
         assertFalse(output.contains("Using JDK:"), output)
     }
 
