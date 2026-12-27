@@ -51,9 +51,9 @@ Shadow и skinned:
 
 Ещё не подключено: per-material выбор через CLI (только через overrides). Golden
 GPU пробы (`#[ignore]`, требуют реальный Vulkan-адаптер): custom skinned shader
-(цвет из `parameters` + prepass/`Equal` color pass), `fs_depth` discard в
-prepass и opt-in `velocity: "standard"` (записанные motion vectors при сдвиге
-модели) в `skinning_gpu_probe`; тень от custom skinned и custom model-scene
+(цвет из `parameters` + prepass/`Equal` color pass), additive accumulation двух
+custom skinned draw, `fs_depth` discard в prepass и opt-in `velocity: "standard"`
+(записанные motion vectors при сдвиге модели) в `skinning_gpu_probe`; тень от custom skinned и custom model-scene
 shadow caster из `vs_main` и исчезновение обеих теней при `fs_depth` discard в
 `shared_shadow_gpu_probe`; других golden-кейсов для кастомных теней пока нет.
 

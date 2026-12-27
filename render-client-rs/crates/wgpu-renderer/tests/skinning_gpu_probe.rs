@@ -506,6 +506,101 @@ fn custom_skinned_shader_prepass_outputs_golden_parameter_color() {
     assert!(pixel[3] >= 250, "custom shader alpha = {}", pixel[3]);
 }
 
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
+fn custom_skinned_additive_blend_accumulates_draws() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping custom additive GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("custom additive GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let spec = Arc::new(
+        CustomShaderSpec::new_with_abi(
+            "skinned-additive-golden",
+            CUSTOM_FLAT_CUBE_WGSL,
+            [[0.25, 0.5, 0.75, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
+            CustomShaderBlend::Additive,
+            CustomShaderCull::Back,
+            ShaderMaterialAbi::Skinned,
+        )
+        .expect("valid additive skinned shader"),
+    );
+    let make_draw = |name: &str| {
+        SkinnedDraw::new(
+            name,
+            SkinnedMeshHandle::new(0),
+            Mat4::from_scale(Vec3::splat(1.15)),
+            Material::default(),
+            vec![Mat4::IDENTITY, Mat4::IDENTITY],
+        )
+        .with_pbr(Some(SkinnedPbrMaterial {
+            custom_shader: Some(spec.clone()),
+            ..SkinnedPbrMaterial::default()
+        }))
+    };
+    let eye = Vec3::new(2.6, 1.9, 3.6);
+    let view_proj = directx::perspective(
+        45.0f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+
+    let single = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_cube()],
+        vec![make_draw("additive-single")],
+    );
+    let single_image =
+        render_custom_golden(&device, &queue, &mut renderer, &single, view_proj, eye);
+    let double = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_cube()],
+        vec![make_draw("additive-a"), make_draw("additive-b")],
+    );
+    let double_image =
+        render_custom_golden(&device, &queue, &mut renderer, &double, view_proj, eye);
+
+    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
+    let single_pixel = &single_image[center..center + 4];
+    let double_pixel = &double_image[center..center + 4];
+    println!(
+        "custom additive golden center: single {:?}, double {:?}, non-black {}",
+        single_pixel,
+        double_pixel,
+        non_black_pixels(&double_image)
+    );
+    assert!(
+        non_black_pixels(&double_image) > 500,
+        "additive skinned cube must render, got {} pixels",
+        non_black_pixels(&double_image)
+    );
+    // param[0] * alpha = (0.125, 0.25, 0.375) linear encoded to sRGB is
+    // ~(99, 137, 165); two additive draws sum to (0.25, 0.5, 0.75) ->
+    // ~(137, 188, 225). Alpha blending would produce a different result.
+    for (channel, expected) in [99i32, 137, 165].into_iter().enumerate() {
+        let delta = (i32::from(single_pixel[channel]) - expected).abs();
+        assert!(
+            delta <= 4,
+            "single additive channel {channel} = {}, expected ~{expected}",
+            single_pixel[channel]
+        );
+    }
+    for (channel, expected) in [137i32, 188, 225].into_iter().enumerate() {
+        let delta = (i32::from(double_pixel[channel]) - expected).abs();
+        assert!(
+            delta <= 4,
+            "double additive channel {channel} = {}, expected ~{expected}",
+            double_pixel[channel]
+        );
+    }
+}
+
 fn decode_f16(bits: u16) -> f32 {
     let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
     let exponent = (bits >> 10) & 0x1f;
