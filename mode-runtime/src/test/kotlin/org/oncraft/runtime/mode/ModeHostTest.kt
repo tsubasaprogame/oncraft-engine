@@ -3,6 +3,7 @@ package org.oncraft.runtime.mode
 import org.oncraft.event.engine.InMemoryEventBus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -386,6 +387,76 @@ class ModeHostTest {
         assertNull(b.world); assertNull(b.schedule); assertNull(b.runner)
         assertNull(a.stats().ecs)
         assertNull(b.stats().ecs)
+    }
+
+    @Test
+    fun `register rolls back failed configure without leaking subscriptions or state`() {
+        val host = ModeHost(InMemoryEventBus())
+        val aId = RuntimeModeId("A")
+        val bId = RuntimeModeId("B")
+        val aTicks = mutableListOf<Long>()
+
+        host.register(
+            RuntimeModeConfig(id = aId, ecsEnabled = false),
+            activate = true,
+        ) { runtime ->
+            runtime.onTick { tick -> aTicks += tick }
+        }
+
+        var failed: ModeRuntime? = null
+        var failedSubscription: ModeSubscription? = null
+        val failure = IllegalStateException("boom")
+        val thrown = assertFailsWith<IllegalStateException> {
+            host.register(
+                RuntimeModeConfig(id = bId, ecsEnabled = false),
+                activate = true,
+            ) { runtime ->
+                failed = runtime
+                runtime.onTick { }
+                failedSubscription = runtime.subscribe(TEST_EVENT_TYPE) { }
+                throw failure
+            }
+        }
+
+        assertSame(failure, thrown)
+        assertEquals(listOf(aId), host.modes())
+        assertEquals(aId, host.active)
+        assertNull(host.mode(bId))
+        assertEquals(false, failedSubscription?.isActive)
+        assertModeError(ModeErrorCode.MODE_CLOSED) { failed!!.onTick { } }
+
+        host.step(0)
+        assertEquals(listOf(0L), aTicks)
+
+        val b = host.register(RuntimeModeConfig(id = bId, ecsEnabled = false)) { }
+        assertEquals(listOf(aId, bId), host.modes())
+        assertEquals(aId, host.active)
+        assertNull(b.world)
+        assertNull(b.schedule)
+        assertNull(b.runner)
+    }
+
+    @Test
+    fun `register rolls back failed configure when there is no active mode`() {
+        val host = ModeHost(InMemoryEventBus())
+        val id = RuntimeModeId("B")
+        val failure = IllegalArgumentException("broken")
+        val thrown = assertFailsWith<IllegalArgumentException> {
+            host.register(RuntimeModeConfig(id = id, ecsEnabled = false)) { runtime ->
+                runtime.subscribe(TEST_EVENT_TYPE) { }
+                throw failure
+            }
+        }
+
+        assertSame(failure, thrown)
+        assertTrue(host.modes().isEmpty())
+        assertNull(host.active)
+        assertNull(host.mode(id))
+
+        val recovered = host.register(RuntimeModeConfig(id = id, ecsEnabled = false)) { }
+        assertEquals(listOf(id), host.modes())
+        assertNull(host.active)
+        assertNull(recovered.world)
     }
 
     @Test

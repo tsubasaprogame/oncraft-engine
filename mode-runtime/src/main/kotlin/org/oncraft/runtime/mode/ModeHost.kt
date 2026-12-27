@@ -74,9 +74,21 @@ class ModeHost(
         }
         val runtime = ModeRuntime(config, eventBus)
         runtimes[config.id] = runtime
-        configure(runtime)
-        if (activate && activeMode == null) {
-            activate(config.id)
+        try {
+            configure(runtime)
+            if (activate && activeMode == null) {
+                activate(config.id)
+            }
+        } catch (failure: Throwable) {
+            if (runtimes[config.id] === runtime) {
+                runtimes.remove(config.id)
+                suspended.remove(config.id)
+                if (activeMode == config.id) {
+                    activeMode = null
+                }
+                runtime.close()
+            }
+            throw failure
         }
         return runtime
     }
