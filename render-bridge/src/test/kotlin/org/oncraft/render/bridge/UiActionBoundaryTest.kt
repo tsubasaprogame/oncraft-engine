@@ -143,4 +143,17 @@ class UiActionBoundaryTest {
         )
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts confirm`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-10",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "confirm",
+            ),
+        )
+        assertTrue(result is Result.Success)
+    }
 }

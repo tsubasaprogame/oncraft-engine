@@ -32,6 +32,7 @@ class DispatchingUiActionBoundary(
                 "noop" to { Result.Success(Unit) },
                 "dismiss" to { Result.Success(Unit) },
                 "back" to { Result.Success(Unit) },
+                "confirm" to { Result.Success(Unit) },
             ),
         )
     }
