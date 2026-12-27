@@ -71,4 +71,32 @@ fun interactionUiActionHandlers(
             )
         }
     },
+    "buy-market-item" to { command ->
+        val payload = command.uiActionPayload.orEmpty()
+        val parts = payload.split('|', limit = 2)
+        val templateId = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
+        val quantity = parts.getOrNull(1)?.toIntOrNull()
+        if (templateId == null || quantity == null) {
+            Result.Failure(OnCraftError.ValidationError("buy-market-item requires 'templateId|quantity' payload"))
+        } else {
+            dispatch(
+                command.copy(kind = RenderCommandKind.BUY_MARKET_ITEM, targetId = templateId, quantity = quantity),
+                0L,
+            )
+        }
+    },
+    "sell-market-item" to { command ->
+        val payload = command.uiActionPayload.orEmpty()
+        val parts = payload.split('|', limit = 2)
+        val templateId = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
+        val quantity = parts.getOrNull(1)?.toIntOrNull()
+        if (templateId == null || quantity == null) {
+            Result.Failure(OnCraftError.ValidationError("sell-market-item requires 'templateId|quantity' payload"))
+        } else {
+            dispatch(
+                command.copy(kind = RenderCommandKind.SELL_MARKET_ITEM, targetId = templateId, quantity = quantity),
+                0L,
+            )
+        }
+    },
 )

@@ -109,4 +109,26 @@ class InteractionUiActionHandlersTest {
         assertEquals("act-2", calls.single().command.targetId)
         assertEquals("choice-a", calls.single().command.choiceId)
     }
+
+    @Test
+    fun `buy and sell market require template and quantity`() = runBlocking {
+        val calls = mutableListOf<Call>()
+        val handlers = interactionUiActionHandlers { command, tick -> calls += Call(command, tick); Result.Success(Unit) }
+
+        val badBuy = handlers.getValue("buy-market-item")(RenderCommand(commandId = "ui-14", kind = RenderCommandKind.UI_ACTION, uiActionId = "buy-market-item", uiActionPayload = "iron"))
+        val buy = handlers.getValue("buy-market-item")(RenderCommand(commandId = "ui-15", kind = RenderCommandKind.UI_ACTION, uiActionId = "buy-market-item", uiActionPayload = "iron|3"))
+        val badSell = handlers.getValue("sell-market-item")(RenderCommand(commandId = "ui-16", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "iron|x"))
+        val sell = handlers.getValue("sell-market-item")(RenderCommand(commandId = "ui-17", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "iron|2"))
+
+        assertTrue(badBuy is Result.Failure)
+        assertTrue(buy is Result.Success)
+        assertTrue(badSell is Result.Failure)
+        assertTrue(sell is Result.Success)
+        assertEquals(RenderCommandKind.BUY_MARKET_ITEM, calls[0].command.kind)
+        assertEquals("iron", calls[0].command.targetId)
+        assertEquals(3, calls[0].command.quantity)
+        assertEquals(RenderCommandKind.SELL_MARKET_ITEM, calls[1].command.kind)
+        assertEquals("iron", calls[1].command.targetId)
+        assertEquals(2, calls[1].command.quantity)
+    }
 }
