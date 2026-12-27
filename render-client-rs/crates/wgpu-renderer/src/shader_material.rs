@@ -245,7 +245,17 @@ pub fn validate_shader_source_for_abi(
                 binding: binding_slot,
             });
         }
-        if !matches!(variable.space, AddressSpace::Uniform | AddressSpace::Handle) {
+        let read_only_storage = matches!(
+            variable.space,
+            AddressSpace::Storage { access } if !access.contains(naga::StorageAccess::STORE)
+        );
+        let skinned_palette = abi == ShaderMaterialAbi::Skinned
+            && group == GROUP_FRAME
+            && binding_slot == 1
+            && read_only_storage;
+        if !matches!(variable.space, AddressSpace::Uniform | AddressSpace::Handle)
+            && !skinned_palette
+        {
             return Err(ShaderMaterialValidationError::NonReadOnlyResource {
                 group,
                 binding: binding_slot,

@@ -6,15 +6,20 @@
 //! and vegetation caster pipelines built against the PBR pass layout, and every
 //! render pass without creating pixels.
 
+use std::sync::Arc;
+
 use glam::{Mat4, Vec3};
 use oncraft_client_core::{
     CameraFrame, CameraView, Heightmap, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
     CAMERA_FAR, CAMERA_FOV_Y, CAMERA_NEAR,
 };
+use oncraft_wgpu_renderer::shader_material::{
+    CustomShaderBlend, CustomShaderCull, CustomShaderSpec, ShaderMaterialAbi,
+};
 use oncraft_wgpu_renderer::{
     bar_mesh, CsmSettings, DirectionalLight, FrameOptions, HdrPostSettings, Material, PbrDraw,
-    PbrFrame, RendererOptions, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle, TerrainFrame,
-    VegetationSettings, WgpuRenderer, SHARED_CASTER_ORDER,
+    PbrFrame, RendererOptions, SkinnedDraw, SkinnedFrame, SkinnedMeshHandle, SkinnedPbrMaterial,
+    TerrainFrame, VegetationSettings, WgpuRenderer, SHARED_CASTER_ORDER,
 };
 
 const WIDTH: u32 = 320;
@@ -455,4 +460,110 @@ fn noop_shared_csm_leaves_default_and_partial_paths_alone() {
     assert_eq!([0; 3], renderer.shared_shadow_casters());
     assert_eq!(1, renderer.shared_shadow_map_allocations());
     assert_eq!(0, renderer.terrain_shadow_map_allocations());
+}
+
+const CUSTOM_SKINNED_SHADOW_WGSL: &str = r#"
+struct Frame {
+    view_proj: mat4x4<f32>,
+    camera_position: vec4<f32>,
+    light_direction: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient: vec4<f32>,
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    shadow_params: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(3) joint_indices: vec4<u32>,
+    @location(4) weights: vec4<f32>,
+    @location(5) model_0: vec4<f32>,
+    @location(6) model_1: vec4<f32>,
+    @location(7) model_2: vec4<f32>,
+    @location(8) model_3: vec4<f32>,
+    @location(15) skin: vec4<u32>,
+};
+struct VsOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+@vertex fn vs_main(input: VsIn) -> VsOut {
+    var blended = mat4x4<f32>(
+        vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0),
+    );
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let weight = input.weights[i];
+        if (weight > 0.0) {
+            blended = blended + palette[input.skin.x + input.joint_indices[i]] * weight;
+        }
+    }
+    let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3);
+    let local = blended * vec4<f32>(input.position, 1.0);
+    var out: VsOut;
+    out.clip_position = frame.view_proj * (model * local);
+    out.color = material_params[0];
+    return out;
+}
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    return input.color;
+}
+"#;
+
+#[test]
+fn noop_shared_csm_custom_skinned_shader_casts_from_vs_main() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with custom skinned shared CSM");
+    let terrain = terrain();
+    let frame = camera();
+    let view = custom_view(frame);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(16)
+        .with_shadows(CsmSettings::default());
+    let pbr_frame = pbr(&frame);
+    let prepared = PreparedFrame::default();
+    let spec = CustomShaderSpec::new_with_abi(
+        "skinned-shadow-caster",
+        CUSTOM_SKINNED_SHADOW_WGSL,
+        [[0.3, 0.7, 0.9, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Opaque,
+        CustomShaderCull::Back,
+        ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid skinned custom shader");
+    let draw = SkinnedDraw::new(
+        "custom-bar",
+        SkinnedMeshHandle::new(0),
+        Mat4::from_scale_rotation_translation(
+            Vec3::new(8.0, 16.0, 8.0),
+            glam::Quat::IDENTITY,
+            Vec3::new(0.0, 4.0, -12.0),
+        ),
+        Material::new([0.2, 0.8, 0.4, 1.0], 0.0, 0.5, [0.0; 3]),
+        vec![Mat4::IDENTITY; 2],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(Arc::new(spec)),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let skinned =
+        SkinnedFrame::with_content(DirectionalLight::default(), vec![bar_mesh()], vec![draw]);
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            Some(&skinned),
+            FrameOptions::default(),
+        )
+        .expect("custom skinned shared CSM frame");
+    assert_eq!(1, renderer.skinned_draw_count());
+    assert_eq!(1, renderer.shared_shadow_skinned_casters());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
 }

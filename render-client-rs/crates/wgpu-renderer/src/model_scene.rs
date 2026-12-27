@@ -574,7 +574,10 @@ impl std::fmt::Display for ModelSceneError {
                 "model mesh {mesh} vertex {vertex} contains a non-finite value"
             ),
             Self::NonFiniteMaterial(material) => {
-                write!(formatter, "model material {material} contains a non-finite value")
+                write!(
+                    formatter,
+                    "model material {material} contains a non-finite value"
+                )
             }
             Self::NonFiniteDrawTransform(draw) => write!(
                 formatter,
@@ -592,11 +595,7 @@ impl std::fmt::Display for ModelSceneError {
                 formatter,
                 "model material {material} references texture {texture}, but the scene has {textures}"
             ),
-            Self::InvalidDrawMesh {
-                draw,
-                mesh,
-                meshes,
-            } => write!(
+            Self::InvalidDrawMesh { draw, mesh, meshes } => write!(
                 formatter,
                 "model draw {draw} references mesh {mesh}, but the scene has {meshes}"
             ),
@@ -627,7 +626,10 @@ impl std::fmt::Display for ModelSceneError {
                 "model texture {texture} is {width}x{height}, device limit is {max}"
             ),
             Self::BufferTooLarge { what, size, max } => {
-                write!(formatter, "model {what} is {size} bytes, device limit is {max}")
+                write!(
+                    formatter,
+                    "model {what} is {size} bytes, device limit is {max}"
+                )
             }
         }
     }
@@ -1152,13 +1154,10 @@ pub(crate) struct ModelSceneRenderer {
     /// Full-frame-layout shadow uniforms for custom-shader depth pipelines.
     shadow_frame_uniforms: [wgpu::Buffer; CASCADE_COUNT],
     shadow_cascade_frame_b0_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
-    shadow_cascade_frame_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
     texture_bgl: wgpu::BindGroupLayout,
     custom_material_bgl: wgpu::BindGroupLayout,
     custom_pipeline_layout: wgpu::PipelineLayout,
-    shadow_pipeline_layout: wgpu::PipelineLayout,
     custom_shadow_pipeline_layout: wgpu::PipelineLayout,
-    custom_shadow_frame_bgl: wgpu::BindGroupLayout,
     custom_pipelines: Vec<CustomPipelines>,
     fallback: FallbackTexture,
     meshes: Vec<GpuModelMesh>,
@@ -1300,7 +1299,13 @@ impl ModelSceneRenderer {
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<ModelFrameUniform>() as u64) },
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<ModelFrameUniform>() as u64,
+                        ),
+                    },
                     count: None,
                 }],
             });
@@ -1361,28 +1366,10 @@ impl ModelSceneRenderer {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("oncraft-model-custom-shadow-b0-bg"),
                     layout: &custom_shadow_frame_bgl,
-                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: shadow_frame_uniforms[cascade].as_entire_binding() }],
-                })
-            });
-        let shadow_cascade_frame_bind_groups: [wgpu::BindGroup; CASCADE_COUNT] =
-            std::array::from_fn(|cascade| {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("oncraft-model-custom-shadow-cascade-bg"),
-                    layout: &frame_bgl,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: shadow_frame_uniforms[cascade].as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(shadow.view()),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(shadow.sampler()),
-                        },
-                    ],
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: shadow_frame_uniforms[cascade].as_entire_binding(),
+                    }],
                 })
             });
         // The caster reuses the full material bind group layout: it only reads
@@ -1444,13 +1431,10 @@ impl ModelSceneRenderer {
             shadow_cascade_bind_groups,
             shadow_frame_uniforms,
             shadow_cascade_frame_b0_bind_groups,
-            shadow_cascade_frame_bind_groups,
             texture_bgl,
             custom_material_bgl,
             custom_pipeline_layout,
-            shadow_pipeline_layout,
             custom_shadow_pipeline_layout,
-            custom_shadow_frame_bgl,
             custom_pipelines: Vec::new(),
             fallback,
             meshes: Vec::new(),
@@ -2267,7 +2251,7 @@ impl ModelSceneRenderer {
         let Some(default_shadow_g0) = self.shadow_cascade_bind_groups.get(cascade) else {
             return;
         };
-        let custom_shadow_g0 = &self.shadow_cascade_frame_bind_groups[cascade];
+        let custom_shadow_g0 = &self.shadow_cascade_frame_b0_bind_groups[cascade];
         let mut current_shadow: Option<*const wgpu::RenderPipeline> = None;
         let mut current_shadow_group0: Option<*const wgpu::BindGroup> = None;
         let mut set_shadow =
@@ -2726,7 +2710,7 @@ pub(crate) fn model_texture_bgl_entries() -> [wgpu::BindGroupLayoutEntry; 10] {
     ]
 }
 
-fn model_texture_bgl_entries_with_params() -> [wgpu::BindGroupLayoutEntry; 11] {
+pub(crate) fn model_texture_bgl_entries_with_params() -> [wgpu::BindGroupLayoutEntry; 11] {
     let texture = |binding: u32| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -3033,9 +3017,43 @@ fn create_custom_model_pipelines(
             cache: None,
         })
     };
-    // Host-generated vs_main shadow pipeline is deferred: the custom shader's
-    // group0 may declare shadow-map bindings that conflict with depth-write pass.
-    let shadow = None;
+    // Host-generated depth-only shadow pipeline from the custom `vs_main`.
+    // Only safe when the shader does not sample the CSM (writing shadow map
+    // while binding it for sampling conflicts) and is not alpha-blended.
+    let shadow = (!alpha_blend && !spec.reflection.uses_shadow).then(|| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oncraft-model-custom-shadow-pipeline"),
+            layout: Some(shadow_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(model_vertex_layout()), Some(model_instance_layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        })
+    });
     CustomPipelines {
         opaque: mk(color_format, "oncraft-model-custom-pipeline", false),
         hdr: mk(hdr_color_format, "oncraft-model-custom-hdr-pipeline", false),

@@ -68,7 +68,7 @@ use crate::model_scene::{
 };
 use crate::pbr::{DirectionalLight, Material, MaterialUniform, PbrFrameUniform};
 use crate::renderer::DEPTH_FORMAT;
-use crate::shadow::{CsmFrame, ShadowRenderer};
+use crate::shadow::{CsmFrame, ShadowRenderer, CASCADE_COUNT};
 
 /// Maximum influences stored per vertex. The shader unrolls exactly four.
 pub const MAX_SKIN_INFLUENCES: usize = 4;
@@ -1244,14 +1244,21 @@ enum SkinningDepthMode {
 fn create_custom_skinning_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
+    shadow_caster_layout: &wgpu::PipelineLayout,
     spec: &crate::shader_material::CustomShaderSpec,
     color_format: wgpu::TextureFormat,
     hdr_color_format: wgpu::TextureFormat,
+    create_shadow_caster: bool,
 ) -> CustomSkinningPipelines {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("oncraft-skinning-custom-shader"),
         source: wgpu::ShaderSource::Wgsl(spec.wgsl.clone().into()),
     });
+    let cull_mode = match spec.cull {
+        crate::shader_material::CustomShaderCull::Back => Some(wgpu::Face::Back),
+        crate::shader_material::CustomShaderCull::Front => Some(wgpu::Face::Front),
+        crate::shader_material::CustomShaderCull::None => None,
+    };
     let alpha_blend = matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha);
     let mk = |fmt: wgpu::TextureFormat, label: &str, blend: bool| -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1261,13 +1268,16 @@ fn create_custom_skinning_pipelines(
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(skinned_vertex_layout()), Some(skinned_instance_layout())],
+                buffers: &[
+                    Some(skinned_vertex_layout()),
+                    Some(skinned_instance_layout()),
+                ],
             },
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
+                cull_mode,
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -1292,11 +1302,65 @@ fn create_custom_skinning_pipelines(
             cache: None,
         })
     };
+    // Host-generated depth-only shadow caster from the custom `vs_main`.
+    // Only safe when the shader does not sample the CSM (writing the shadow
+    // map while binding it for sampling conflicts) and is not alpha-blended.
+    let shadow_caster = (create_shadow_caster && !alpha_blend && !spec.reflection.uses_shadow)
+        .then(|| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("oncraft-skinning-custom-shadow-caster-pipeline"),
+                layout: Some(shadow_caster_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[
+                        Some(skinned_vertex_layout()),
+                        Some(skinned_instance_layout()),
+                    ],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: None,
+                multiview_mask: None,
+                cache: None,
+            })
+        });
     CustomSkinningPipelines {
         opaque: mk(color_format, "oncraft-skinning-custom-pipeline", false),
-        hdr: mk(hdr_color_format, "oncraft-skinning-custom-hdr-pipeline", false),
-        blend: mk(color_format, "oncraft-skinning-custom-blend-pipeline", alpha_blend),
-        blend_hdr: mk(hdr_color_format, "oncraft-skinning-custom-hdr-blend-pipeline", alpha_blend),
+        hdr: mk(
+            hdr_color_format,
+            "oncraft-skinning-custom-hdr-pipeline",
+            false,
+        ),
+        blend: mk(
+            color_format,
+            "oncraft-skinning-custom-blend-pipeline",
+            alpha_blend,
+        ),
+        blend_hdr: mk(
+            hdr_color_format,
+            "oncraft-skinning-custom-hdr-blend-pipeline",
+            alpha_blend,
+        ),
+        shadow_caster,
     }
 }
 
@@ -1507,6 +1571,9 @@ struct PreparedDraw {
     index_count: u32,
     /// Per-draw material bind group (textures and fallback views).
     material_bind_group: wgpu::BindGroup,
+    /// Custom-shader material group (group 1: textures + non-dynamic params
+    /// uniform at binding 10). `None` for built-in PBR draws.
+    custom_material_bind_group: Option<wgpu::BindGroup>,
     /// Dynamic offset of this draw's `PackedModelMaterial` in the uniform buffer.
     material_offset: u32,
     /// Index into the velocity instance buffer; `None` for skipped blend draws.
@@ -1523,6 +1590,9 @@ struct CustomSkinningPipelines {
     hdr: wgpu::RenderPipeline,
     blend: wgpu::RenderPipeline,
     blend_hdr: wgpu::RenderPipeline,
+    /// Host-generated depth-only shadow caster from the custom `vs_main`.
+    /// Present only for opaque custom shaders that do not sample the CSM.
+    shadow_caster: Option<wgpu::RenderPipeline>,
 }
 
 /// Standalone skinned forward renderer.
@@ -1545,6 +1615,19 @@ pub struct SkinningRenderer {
     /// Full-PBR material group: the five texture/sampler pairs plus the
     /// dynamic `PackedModelMaterial` uniform at binding 10.
     material_bind_group_layout: wgpu::BindGroupLayout,
+    /// Custom-shader material group layout: textures plus the non-dynamic
+    /// `array<vec4<f32>, 4>` parameters uniform at binding 10.
+    custom_material_layout: wgpu::BindGroupLayout,
+    /// Pipeline layout for custom shaders without active shadows.
+    custom_pipeline_layout: wgpu::PipelineLayout,
+    /// Pipeline layout for custom shaders whose frame group also exposes the
+    /// shared CSM bindings (binding 2/3).
+    custom_shadow_pipeline_layout: wgpu::PipelineLayout,
+    /// Per-cascade light-projection frame uniforms for custom shadow casters.
+    custom_shadow_frame_uniforms: [wgpu::Buffer; CASCADE_COUNT],
+    /// Per-cascade frame bind groups pairing the light uniform with the
+    /// palette storage for custom `vs_main` shadow casters.
+    custom_shadow_frame_bind_groups: [wgpu::BindGroup; CASCADE_COUNT],
     /// White/normal fallback views used when a texture slot is absent.
     fallback: Option<FallbackTexture>,
     /// One aligned `PackedModelMaterial` slot per draw.
@@ -1585,7 +1668,6 @@ pub struct SkinningRenderer {
     /// Far-to-near blend draw indices into `prepared`.
     blend_order: Vec<u32>,
     custom_pipelines: Vec<CustomSkinningPipelines>,
-    pipeline_layout: wgpu::PipelineLayout,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     meshes: Vec<GpuSkinnedMesh>,
@@ -1739,6 +1821,47 @@ impl SkinningRenderer {
             ],
             immediate_size: 0,
         });
+        let custom_material_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-skinning-custom-material-bgl"),
+                entries: &crate::model_scene::model_texture_bgl_entries_with_params(),
+            });
+        let custom_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-skinning-custom-layout"),
+                bind_group_layouts: &[
+                    Some(&frame_bind_group_layout),
+                    Some(&custom_material_layout),
+                ],
+                immediate_size: 0,
+            });
+        let custom_shadow_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("oncraft-skinning-custom-shadow-layout"),
+                bind_group_layouts: &[
+                    Some(&shadow_frame_bind_group_layout),
+                    Some(&custom_material_layout),
+                ],
+                immediate_size: 0,
+            });
+        let custom_shadow_frame_uniforms: [wgpu::Buffer; CASCADE_COUNT] =
+            std::array::from_fn(|_| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("oncraft-skinning-custom-shadow-frame-uniform"),
+                    size: SKINNING_SHADOW_FRAME_UNIFORM_BYTES as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            });
+        let custom_shadow_frame_bind_groups: [wgpu::BindGroup; CASCADE_COUNT] =
+            std::array::from_fn(|cascade| {
+                create_frame_bind_group(
+                    device,
+                    &frame_bind_group_layout,
+                    &custom_shadow_frame_uniforms[cascade],
+                    &palette_buffer,
+                )
+            });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("oncraft-skinning-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/skinning.wgsl").into()),
@@ -1797,6 +1920,11 @@ impl SkinningRenderer {
             palette_capacity,
             frame_bind_group,
             material_bind_group_layout,
+            custom_material_layout,
+            custom_pipeline_layout,
+            custom_shadow_pipeline_layout,
+            custom_shadow_frame_uniforms,
+            custom_shadow_frame_bind_groups,
             fallback: None,
             material_uniform,
             material_uniform_capacity,
@@ -1822,7 +1950,6 @@ impl SkinningRenderer {
             shadow_caster_pipeline: None,
             blend_order: Vec::new(),
             custom_pipelines: Vec::new(),
-            pipeline_layout: pipeline_layout.clone(),
             instance_buffer,
             instance_capacity,
             meshes: Vec::new(),
@@ -1951,6 +2078,19 @@ impl SkinningRenderer {
             queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
         }
         self.shadow_active = use_shadows;
+        if let Some(csm) = csm {
+            for (index, matrix) in csm.light_view_proj.iter().enumerate().take(CASCADE_COUNT) {
+                // Custom `vs_main` shadow casters read `frame.view_proj`; pack
+                // the per-cascade light matrix in the shared frame layout.
+                let mut shadow_frame = PbrFrameUniform::zeroed();
+                shadow_frame.view_proj = matrix.to_cols_array_2d();
+                queue.write_buffer(
+                    &self.custom_shadow_frame_uniforms[index],
+                    0,
+                    bytemuck::bytes_of(&shadow_frame),
+                );
+            }
+        }
 
         self.meshes.reserve(frame.meshes.len());
         for (index, mesh) in frame.meshes.iter().enumerate() {
@@ -2041,16 +2181,30 @@ impl SkinningRenderer {
                 material_uniform,
             );
             let world_center = draw.model.transform_point3(skinned_mesh_center(mesh));
-            let custom_pipeline = if let Some(spec) = draw.pbr.as_ref().and_then(|p| p.custom_shader.as_ref()) {
-                if matches!(spec.abi, crate::shader_material::ShaderMaterialAbi::Skinned) {
-                    let idx = self.custom_pipelines.len() as u32;
-                    self.custom_pipelines.push(create_custom_skinning_pipelines(
+            let custom_spec = draw.pbr.as_ref().and_then(|p| p.custom_shader.as_ref());
+            let custom_pipeline = if let Some(spec) = custom_spec {
+                let skinned_abi =
+                    matches!(spec.abi, crate::shader_material::ShaderMaterialAbi::Skinned);
+                // A shader that references the shared CSM can only be built
+                // when the shadow-aware frame group is active; otherwise keep
+                // the built-in PBR path instead of failing pipeline creation.
+                if skinned_abi && (!spec.reflection.uses_shadow || self.shadow_active) {
+                    let layout = if self.shadow_active {
+                        &self.custom_shadow_pipeline_layout
+                    } else {
+                        &self.custom_pipeline_layout
+                    };
+                    let pipeline = create_custom_skinning_pipelines(
                         device,
-                        &self.pipeline_layout,
+                        layout,
+                        &self.custom_pipeline_layout,
                         spec,
                         self.color_format,
                         self.hdr_color_format,
-                    ));
+                        self.shadow_active,
+                    );
+                    let idx = self.custom_pipelines.len() as u32;
+                    self.custom_pipelines.push(pipeline);
                     Some(idx)
                 } else {
                     None
@@ -2058,8 +2212,24 @@ impl SkinningRenderer {
             } else {
                 None
             };
-            let blend = if let Some(spec) = draw.pbr.as_ref().and_then(|p| p.custom_shader.as_ref()) {
-                matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha)
+            let custom_material_bind_group = if custom_pipeline.is_some() {
+                custom_spec.map(|spec| {
+                    create_skinned_custom_material_bind_group(
+                        device,
+                        queue,
+                        &self.custom_material_layout,
+                        textures,
+                        fallback,
+                        &spec.parameters,
+                    )
+                })
+            } else {
+                None
+            };
+            let blend = if custom_pipeline.is_some() {
+                custom_spec.is_some_and(|spec| {
+                    matches!(spec.blend, crate::shader_material::CustomShaderBlend::Alpha)
+                })
             } else {
                 alpha_mode == ModelAlphaMode::Blend
             };
@@ -2068,6 +2238,7 @@ impl SkinningRenderer {
                 instance_index,
                 index_count: mesh.indices.len() as u32,
                 material_bind_group,
+                custom_material_bind_group,
                 material_offset: start as u32,
                 velocity_instance: None,
                 blend,
@@ -2088,7 +2259,10 @@ impl SkinningRenderer {
             // shader bind the same storage buffer twice. Blend draws are
             // skipped consistently with prepass and shadow casting.
             for (index, (draw, sample)) in frame.draws.iter().zip(&samples).enumerate() {
-                if prepared[index].blend {
+                // Custom skinned shaders may displace vertices in their own
+                // `vs_main`; the built-in velocity shader cannot reproduce
+                // that, so skip them instead of writing a wrong vector.
+                if prepared[index].blend || prepared[index].custom_pipeline.is_some() {
                     continue;
                 }
                 let previous_offset = palette.len() as u32;
@@ -2250,26 +2424,40 @@ impl SkinningRenderer {
             }
         };
         for draw in self.prepared.iter().filter(|draw| !draw.blend) {
-            let p = if let Some(i) = draw.custom_pipeline.and_then(|i| self.custom_pipelines.get(i as usize)) {
-                if hdr { &i.hdr } else { &i.opaque }
+            let p = if let Some(i) = draw
+                .custom_pipeline
+                .and_then(|i| self.custom_pipelines.get(i as usize))
+            {
+                if hdr {
+                    &i.hdr
+                } else {
+                    &i.opaque
+                }
             } else {
                 opaque_pipeline
             };
             set_pipeline(&mut pass, p);
-            self.encode_draw(&mut pass, draw);
+            self.encode_draw(&mut pass, draw, draw.custom_pipeline.is_some());
         }
         if !self.blend_order.is_empty() {
             for index in &self.blend_order {
                 if let Some(draw) = self.prepared.get(*index as usize) {
-                    let p = if let Some(i) = draw.custom_pipeline.and_then(|i| self.custom_pipelines.get(i as usize)) {
-                        if hdr { &i.blend_hdr } else { &i.blend }
+                    let p = if let Some(i) = draw
+                        .custom_pipeline
+                        .and_then(|i| self.custom_pipelines.get(i as usize))
+                    {
+                        if hdr {
+                            &i.blend_hdr
+                        } else {
+                            &i.blend
+                        }
                     } else if let Some(blend_pipeline) = blend_pipeline {
                         blend_pipeline
                     } else {
                         opaque_pipeline
                     };
                     set_pipeline(&mut pass, p);
-                    self.encode_draw(&mut pass, draw);
+                    self.encode_draw(&mut pass, draw, draw.custom_pipeline.is_some());
                 }
             }
         }
@@ -2286,19 +2474,58 @@ impl SkinningRenderer {
     /// deformation is not bounded conservatively by this module, so skinned
     /// casters stay out of the per-cascade culling and report
     /// `input == visible, culled == 0` in the shared-CSM counters.
-    pub(crate) fn encode_shadow_into(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(crate) fn encode_shadow_into(&self, pass: &mut wgpu::RenderPass<'_>, cascade: usize) {
         if !self.shadow_active || self.draw_count == 0 {
             return;
         }
-        let Some(pipeline) = self.shadow_caster_pipeline.as_ref() else {
+        if let Some(pipeline) = self.shadow_caster_pipeline.as_ref() {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(1, &self.frame_bind_group, &[]);
+            for draw in self.prepared.iter().filter(|draw| !draw.blend) {
+                let custom_caster = draw
+                    .custom_pipeline
+                    .and_then(|i| self.custom_pipelines.get(i as usize))
+                    .is_some_and(|p| p.shadow_caster.is_some());
+                if custom_caster {
+                    continue;
+                }
+                let mesh = &self.meshes[draw.mesh_index];
+                let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
+                pass.set_bind_group(2, &draw.material_bind_group, &[draw.material_offset]);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_vertex_buffer(
+                    1,
+                    self.instance_buffer
+                        .slice(start..start + SKINNED_INSTANCE_BYTES as u64),
+                );
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..draw.index_count, 0, 0..1);
+            }
+        }
+        let Some(shadow_frame_group) = self.custom_shadow_frame_bind_groups.get(cascade) else {
             return;
         };
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(1, &self.frame_bind_group, &[]);
+        let mut current_custom: Option<*const wgpu::RenderPipeline> = None;
         for draw in self.prepared.iter().filter(|draw| !draw.blend) {
+            let Some(pipeline) = draw
+                .custom_pipeline
+                .and_then(|i| self.custom_pipelines.get(i as usize))
+                .and_then(|p| p.shadow_caster.as_ref())
+            else {
+                continue;
+            };
+            let Some(material) = draw.custom_material_bind_group.as_ref() else {
+                continue;
+            };
+            let ptr = pipeline as *const wgpu::RenderPipeline;
+            if current_custom != Some(ptr) {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, shadow_frame_group, &[]);
+                current_custom = Some(ptr);
+            }
+            pass.set_bind_group(1, material, &[]);
             let mesh = &self.meshes[draw.mesh_index];
             let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
-            pass.set_bind_group(2, &draw.material_bind_group, &[draw.material_offset]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_vertex_buffer(
                 1,
@@ -2341,7 +2568,7 @@ impl SkinningRenderer {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
         for draw in self.prepared.iter().filter(|draw| !draw.blend) {
-            self.encode_draw(&mut pass, draw);
+            self.encode_draw(&mut pass, draw, false);
         }
     }
 
@@ -2379,10 +2606,16 @@ impl SkinningRenderer {
         }
     }
 
-    fn encode_draw(&self, pass: &mut wgpu::RenderPass<'_>, draw: &PreparedDraw) {
+    fn encode_draw(&self, pass: &mut wgpu::RenderPass<'_>, draw: &PreparedDraw, custom: bool) {
         let mesh = &self.meshes[draw.mesh_index];
         let start = draw.instance_index as u64 * SKINNED_INSTANCE_BYTES as u64;
-        pass.set_bind_group(1, &draw.material_bind_group, &[draw.material_offset]);
+        if custom {
+            if let Some(bind_group) = draw.custom_material_bind_group.as_ref() {
+                pass.set_bind_group(1, bind_group, &[]);
+            }
+        } else {
+            pass.set_bind_group(1, &draw.material_bind_group, &[draw.material_offset]);
+        }
         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
         pass.set_vertex_buffer(
             1,
@@ -2916,6 +3149,45 @@ fn create_skinned_material_bind_group(
     ];
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("oncraft-skinning-material-bg"),
+        layout,
+        entries: &entries,
+    })
+}
+
+fn create_skinned_custom_material_bind_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    textures: [Option<&GpuModelTexture>; 5],
+    fallback: &FallbackTexture,
+    params: &[[f32; 4]; crate::shader_material::MAX_PARAMETERS],
+) -> wgpu::BindGroup {
+    let params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-custom-params"),
+        size: (std::mem::size_of::<[f32; 4]>() * crate::shader_material::MAX_PARAMETERS) as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&params_buffer, 0, bytemuck::cast_slice(params));
+    let [base, normal, metallic_roughness, occlusion, emissive] = textures;
+    let mut entries: Vec<wgpu::BindGroupEntry<'_>> = vec![
+        skinned_texture_entry(0, base, &fallback.white_srgb_view),
+        skinned_sampler_entry(1, base, &fallback.sampler),
+        skinned_texture_entry(2, normal, &fallback.normal_view),
+        skinned_sampler_entry(3, normal, &fallback.sampler),
+        skinned_texture_entry(4, metallic_roughness, &fallback.white_linear_view),
+        skinned_sampler_entry(5, metallic_roughness, &fallback.sampler),
+        skinned_texture_entry(6, occlusion, &fallback.white_linear_view),
+        skinned_sampler_entry(7, occlusion, &fallback.sampler),
+        skinned_texture_entry(8, emissive, &fallback.white_srgb_view),
+        skinned_sampler_entry(9, emissive, &fallback.sampler),
+    ];
+    entries.push(wgpu::BindGroupEntry {
+        binding: 10,
+        resource: params_buffer.as_entire_binding(),
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-skinning-custom-material-bg"),
         layout,
         entries: &entries,
     })

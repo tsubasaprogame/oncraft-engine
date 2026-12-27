@@ -2299,7 +2299,7 @@ impl WgpuRenderer {
                 // Appended after the three base families so the documented
                 // caster order is preserved; a frame without active skinned
                 // shadows is a no-op here.
-                self.skinning.encode_shadow_into(pass);
+                self.skinning.encode_shadow_into(pass, cascade);
                 // Imported static/dynamic scene draws cast last. Blend draws
                 // are excluded by the encoder; without active model casters
                 // this is a no-op.
@@ -2815,7 +2815,7 @@ impl WgpuRenderer {
             (None, RenderTarget::Surface { .. }) => {
                 return Err(RenderError::CreateSurface(
                     "surface frame was not acquired".to_string(),
-                ))
+                ));
             }
         };
 

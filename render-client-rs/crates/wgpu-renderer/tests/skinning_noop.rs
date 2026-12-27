@@ -1098,3 +1098,141 @@ fn noop_prepare_and_encode_accepts_full_pbr_materials() {
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
     drop((color, hdr, depth, velocity));
 }
+
+const CUSTOM_SKINNED_WGSL: &str = r#"
+struct Frame {
+    view_proj: mat4x4<f32>,
+    camera_position: vec4<f32>,
+    light_direction: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient: vec4<f32>,
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    shadow_params: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(3) joint_indices: vec4<u32>,
+    @location(4) weights: vec4<f32>,
+    @location(5) model_0: vec4<f32>,
+    @location(6) model_1: vec4<f32>,
+    @location(7) model_2: vec4<f32>,
+    @location(8) model_3: vec4<f32>,
+    @location(15) skin: vec4<u32>,
+};
+struct VsOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+@vertex fn vs_main(input: VsIn) -> VsOut {
+    var blended = mat4x4<f32>(
+        vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0),
+    );
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let weight = input.weights[i];
+        if (weight > 0.0) {
+            blended = blended + palette[input.skin.x + input.joint_indices[i]] * weight;
+        }
+    }
+    let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3);
+    let local = blended * vec4<f32>(input.position, 1.0);
+    var out: VsOut;
+    out.clip_position = frame.view_proj * (model * local);
+    out.color = material_params[0];
+    return out;
+}
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    return input.color;
+}
+"#;
+
+#[test]
+fn noop_custom_skinned_shader_renders_with_params_and_skips_velocity() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let spec = oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new_with_abi(
+        "skinned-tint",
+        CUSTOM_SKINNED_WGSL,
+        [[0.25, 0.5, 0.75, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Opaque,
+        oncraft_wgpu_renderer::shader_material::CustomShaderCull::Back,
+        oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid skinned custom shader");
+    let draw = SkinnedDraw::new(
+        "custom",
+        SkinnedMeshHandle::new(0),
+        Mat4::IDENTITY,
+        Material::default(),
+        vec![Mat4::IDENTITY; 2],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(Arc::new(spec)),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_quad(2)],
+        vec![draw],
+    );
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &frame,
+            None,
+            SkinningFrameOptions {
+                depth_prepass: false,
+                motion_vectors: true,
+            },
+        )
+        .expect("prepare custom skinned frame");
+    assert_eq!(1, renderer.draw_count());
+    assert!(
+        !renderer.velocity_prepared(),
+        "custom skinned draws must not emit built-in velocity vectors"
+    );
+    assert_eq!(0, renderer.velocity_draw_count());
+    assert_eq!(1, renderer.motion_history_len());
+
+    let (color, color_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-custom-color",
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        64,
+        64,
+    );
+    let (hdr, hdr_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-custom-hdr",
+        wgpu::TextureFormat::Rgba16Float,
+        64,
+        64,
+    );
+    let (depth, depth_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-custom-depth",
+        oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        64,
+        64,
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-noop-custom-encoder"),
+    });
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, false);
+    renderer.encode(&mut encoder, &hdr_view, &depth_view, true, false);
+    queue.submit(Some(encoder.finish()));
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    drop((color, hdr, depth));
+}

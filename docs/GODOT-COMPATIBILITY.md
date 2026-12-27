@@ -56,7 +56,7 @@ Status is about **usable capability**, not about a module existing with a simila
 | CSM / shadows | 1:1-ish | n/a | Cascaded shadow maps in the Rust client | Stable |
 | `DirectionalLight3D` / punctual lights | partial | cosmetic | Fixed sun/space lighting; `KHR_lights_punctual` is imported into `ImportedScene` but not consumed live | No authored lights yet |
 | `StandardMaterial3D` PBR | partial | pain | `RenderEntity` has base colour, metallic, roughness, emissive; imported model scenes support glTF alpha modes, material overrides and a `KHR_materials_transmission` alpha approximation | Base PBR entities are opaque; no refraction or full texture set |
-| `ShaderMaterial` / `VisualShader` / `ShaderGraph` | partial | pain | `oncraft.shader-material` v1 (WGSL, validated by naga) can be assigned to imported model materials via material overrides; static/dynamic model-scene draws render it (custom shadow path still limited) | Godot ShaderMaterial/VisualShader import/conversion not implemented; skinned custom path pending |
+| `ShaderMaterial` / `VisualShader` / `ShaderGraph` | partial | pain | `oncraft.shader-material` v1 (WGSL, validated by naga) can be assigned via material overrides and `--shader-material`; model-scene and skinned forward passes render it with custom params and host-generated shadow casters from `vs_main` | Godot ShaderMaterial/VisualShader import/conversion not implemented; skinned custom depth-prepass/velocity still limited |
 | `Sprite2D` | missing | n/a (2D leftovers) | Compose `Canvas` + `SpriteSheet` in `ui-desktop`, or map to flat `RenderEntity` boxes | Sprite baking is backlog only (`TD-BACKLOG-SPRITE-BAKING.md`, private); no renderer channel |
 | `TileMap` / `TileMapLayer` | missing | n/a | Generate boxes procedurally, or draw in Compose | Not scheduled |
 | `AnimatedSprite2D` | missing | n/a | `SpriteSheet.frameAt(tick)` in Compose; frame index must derive from tick, not wall clock | Not scheduled |
@@ -165,9 +165,11 @@ optional analysis lives in `:godot-migrate` as an external, non-bundled tool inv
 
 ### ShaderMaterial / VisualShader
 
-**Status:** missing. **Workaround:** none for custom per-material shaders. Colours come from
-PBR factors; effects are engine-side passes. **Roadmap:** not scheduled. If your art
-direction depends on custom shaders, this is a go/no-go item, not a task.
+**Status:** partial. **Workaround:** custom per-material WGSL via `oncraft.shader-material`
+v1 (`--shader-material` or material overrides) for imported model-scene and skinned draws,
+including custom parameters and host-generated shadow casters; effects are engine-side
+passes. **Roadmap:** no Godot shader/VisualShader graph import or conversion; skinned custom
+depth-prepass/velocity and golden GPU cases remain.
 
 ### AnimationTree
 

@@ -21,19 +21,24 @@ file) и опционально `shaderParameters` (до 4 `vec4`, переоп�
 валидирует документ и применяет его ко всем материалам загруженной сцены/именованных
 моделей/attachments (static+dynamic model draw path).
 
-Shadow: для opaque custom shader без shadow-bindings (`uses_shadow == false`)
-создаётся depth-only pipeline из `vs_main` (frame_bgl b0-only + custom material
-bind group); в shadow pass выбирается этот pipeline и b0-only frame uniform.
-Иначе используется встроенный shadow pipeline + texture_bgl bind group
-(fallback).
+Shadow и skinned:
+- model-scene: для opaque custom shader без shadow-bindings (`uses_shadow == false`)
+  создаётся host-generated depth-only pipeline из `vs_main` (frame_bgl b0-only +
+  custom material bind group); в shadow pass выбирается этот pipeline и b0-only
+  frame uniform. Иначе используется встроенный shadow pipeline + texture_bgl bind
+  group (fallback).
+- skinned (`abi: skinned`): main forward pass (opaque/blend) поддерживает
+  `custom_shader`; group1 b10 — non-dynamic `array<vec4<f32>, 4>` из
+  `CustomShaderSpec.parameters`, для custom draw создаётся отдельный material
+  bind group. Когда активны shadow-ресурсы, custom skinned shader без
+  `uses_shadow` и не alpha-blend получает host-generated depth-only shadow caster
+  из `vs_main` с per-cascade frame uniform (`view_proj = csm.light_view_proj`) и
+  bone palette; иначе caster идёт через встроенный skinned shadow pipeline.
+  Velocity instances для custom skinned draw не эмитятся, depth-prepass пока
+  использует встроенный skinned pipeline.
 
-Ещё не подключено: per-material выбор через CLI (только через overrides),
-skinned custom path покрыт main forward pass (opaque/blend) при `abi: skinned`;
-shadow caster для skinned custom идёт через встроенный skinned shadow pipeline
-(не из custom `vs_main`), velocity/depth-prepass для skinned custom не
-подключены. Для model-scene custom: host-generated depth-only shadow из
-`vs_main` включён когда `!uses_shadow && !alpha_blend`, иначе fallback на
-встроенный shadow pipeline. Golden GPU кейсы не добавлялись (нужен
+Ещё не подключено: per-material выбор через CLI (только через overrides);
+skinned custom depth-prepass и velocity; golden GPU кейсы не добавлялись (нужен
 фиксированный адаптер).
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
@@ -99,6 +104,24 @@ storage-буферы, workgroup-память и дополнительные г�
 точка входа (compute, shadow/depth variant, дополнительный fragment) —
 ошибка `UnexpectedEntryPoint`.
 
+### Skinned ABI (`abi: skinned`)
+
+Тот же документ и те же entry points, но другая группа 0:
+
+| Ресурс | Слот | Назначение |
+|---|---|---|
+| `@group(0) @binding(0)` | frame uniform | `FrameUniforms` из `skinning.wgsl` (416 байт, совпадает с `PbrFrameUniform`: `view_proj`, камера, свет, `light_view_proj[4]`, `cascade_splits`, `shadow_params`) |
+| `@group(0) @binding(1)` | `var<storage, read> array<mat4x4<f32>>` | bone palette; read-only storage разрешён валидатором только для этого слота |
+| `@group(0) @binding(2)` | `texture_depth_2d_array` | shared CSM depth (только при shadow-bindings; включает shadow-aware layout) |
+| `@group(0) @binding(3)` | `sampler_comparison` | CSM sampler |
+| `@group(1) @binding(0..=9)` | 5 пар texture/sampler | порядок `skinning.wgsl`: base colour, normal, metallic-roughness, occlusion, emissive |
+| `@group(1) @binding(10)` | `array<vec4<f32>, 4>` uniform | `parameters` документа, дополненные нулями |
+
+Вершинный вход skinned — layout `skinning.wgsl`: `@location(0..=4)` position,
+normal, uv, `joint_indices: vec4<u32>`, `weights: vec4<f32>`; `@location(5..=8)`
+model-матрица; `@location(9..=11)` normal-матрица; `@location(12..=15)` material
+lanes (`skin` offset в `.w` слота 15).
+
 ## Валидация
 
 `validate_shader_source(source)` в `oncraft-wgpu-renderer::shader_material`
@@ -129,14 +152,16 @@ oncraft-native --shader-material path/to/material.shader.json
 
 ## Ограничения
 
-- Пока нет GPU-пути: формат проверяется и парсится, CLI только валидирует
-  документ; рендер-пайплайн для кастомного материала и выбор материала для
-  draw ещё не подключены.
+- GPU-путь реализован для model-scene и skinned custom draw; прямой CLI bind
+  `--shader-material` применяет один документ ко всем материалам, per-material
+  выбор — только через `oncraft.model-material-overrides`.
 - Нет `#include`, импорта других модулей и `naga_oil`; модуль один и
   самодостаточный.
 - Нет собственного vertex/instance layout и собственных uniform-блоков: только
   перечисленный ABI.
 - `blend`/`cull` фиксируются в документе; alpha-mask cutoff и двусторонний
   foliage-режим кастомный шейдер реализует сам через `params`/`materialParams`.
-- Depth-only/shadow-проход для кастомного материала должен будет
-  генерироваться хостом из `vs_main` (отдельная точка входа запрещена).
+- Depth-only/shadow-проход генерируется хостом из `vs_main` (отдельная точка
+  входа запрещена); для model-scene и skinned это работает при
+  `!uses_shadow && !alpha_blend`. Skinned depth-prepass и velocity custom draw
+  пока идут встроенными путями (velocity для custom skinned отключён).
