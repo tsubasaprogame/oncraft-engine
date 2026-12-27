@@ -85,7 +85,7 @@ shadow caster из `vs_main`, отсутствие caster у alpha/additive mode
 | `blend` | нет | `opaque` (по умолчанию), `alpha` или `additive` (`SrcAlpha`/`One`, `Add`) |
 | `cull` | нет | `back` (по умолчанию), `front` или `none` |
 | `abi` | нет | `model` (по умолчанию) или `skinned` |
-| `velocity` | нет | `none` (по умолчанию) или `standard`; `standard` требует `abi: "skinned"` и `blend: "opaque"` |
+| `velocity` | нет | `none` (по умолчанию) или `standard`; `standard` требует `abi: "skinned"`, `blend: "opaque"` и отсутствие `fs_depth` |
 
 Неизвестные поля, другой `format`, другая версия схемы, лишние строки
 `parameters` и невалидный WGSL отклоняются до создания GPU-объектов.
@@ -201,4 +201,4 @@ oncraft-native --shader-material path/to/material.shader.json
   custom skinned по умолчанию отключён; opt-in `velocity: "standard"` использует
   встроенный velocity pipeline и требует, чтобы вершинный путь `vs_main`
   совпадал со стандартным skinning-преобразованием, иначе motion vectors будут
-  неверными.
+  неверными. Комбинация `velocity: "standard"` + `fs_depth` отклоняется: на реальном GPU depth-prepass с custom `fs_depth` даёт несовместимый depth для velocity Equal-pass.
