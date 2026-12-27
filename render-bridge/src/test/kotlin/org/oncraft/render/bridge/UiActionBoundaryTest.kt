@@ -189,4 +189,11 @@ class UiActionBoundaryTest {
         assertTrue(boundary.dispatch(RenderCommand(commandId = "ui-13", kind = RenderCommandKind.UI_ACTION, uiActionId = "next")) is Result.Success)
         assertTrue(boundary.dispatch(RenderCommand(commandId = "ui-14", kind = RenderCommandKind.UI_ACTION, uiActionId = "prev")) is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts refresh`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(RenderCommand(commandId = "ui-15", kind = RenderCommandKind.UI_ACTION, uiActionId = "refresh"))
+        assertTrue(result is Result.Success)
+    }
 }

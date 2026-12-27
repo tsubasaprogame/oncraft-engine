@@ -37,6 +37,7 @@ class DispatchingUiActionBoundary(
                 "open" to { Result.Success(Unit) },
                 "next" to { Result.Success(Unit) },
                 "prev" to { Result.Success(Unit) },
+                "refresh" to { Result.Success(Unit) },
             ),
         )
     }
