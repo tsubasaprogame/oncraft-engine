@@ -4,6 +4,8 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Test
 import org.oncraft.render.api.RenderIronYardMesh
@@ -39,6 +41,7 @@ class RenderTcpServerMergeTest {
     @Test
     fun `mergePendingSnapshots prevents token loss during real TCP coalescing`() {
         val mergeCalls = AtomicInteger(0)
+        val clientConnected = CountDownLatch(1)
         val server = RenderTcpServer(
             port = 0,
             onCommand = { null },
@@ -46,6 +49,7 @@ class RenderTcpServerMergeTest {
             deltaEnabled = false,
             protocolMode = RenderProtocolMode.JSON,
             statsSink = {},
+            onClientConnected = { clientConnected.countDown() },
             mergePendingSnapshots = { p, n ->
                 mergeCalls.incrementAndGet()
                 val pm = p.ironYardScene?.meshes.orEmpty().firstOrNull()
@@ -68,6 +72,7 @@ class RenderTcpServerMergeTest {
         val socket = Socket()
         try {
             socket.connect(java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), server.localPort))
+            assertTrue(clientConnected.await(5, TimeUnit.SECONDS), "server did not accept the client in time")
             socket.soTimeout = 1_000
             val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
 
@@ -108,6 +113,7 @@ class RenderTcpServerMergeTest {
 
             assertTrue(mergeCalls.get() > 0, "coalescing actually invoked the merger (writer kept up without coalescing)")
             assertTrue(seenTicks.size < totalPublished.toInt(), "client skipped ticks due to coalescing (got ${seenTicks.size} of $totalPublished)")
+            assertEquals(totalPublished, maxTick, "final published tick must be delivered")
             // Core invariant: every token published at tick <= maxTick reached the client either
             // in its own snapshot or carried by a merged later snapshot. Zero gaps allowed.
             val expected = (1L..maxTick).map { it.toDouble() }.toSet()
