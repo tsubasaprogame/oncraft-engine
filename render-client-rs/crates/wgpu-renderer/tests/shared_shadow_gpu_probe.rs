@@ -20,10 +20,10 @@ use oncraft_wgpu_renderer::shader_material::{
     CustomShaderBlend, CustomShaderCull, CustomShaderSpec, ShaderMaterialAbi,
 };
 use oncraft_wgpu_renderer::{
-    bar_mesh, CsmSettings, DirectionalLight, FrameOptions, HdrPostSettings, Material,
-    NativeBackend, PbrDraw, PbrFrame, RendererOptions, SkinnedDraw, SkinnedFrame,
-    SkinnedMeshHandle, SkinnedPbrMaterial, TerrainFrame, VegetationSettings, WgpuRenderer,
-    SHARED_CASTER_ORDER,
+    bar_mesh, CsmSettings, DirectionalLight, FrameOptions, HdrPostSettings, Material, ModelDraw,
+    ModelMaterial, ModelMesh, ModelScene, NativeBackend, PbrDraw, PbrFrame, RendererOptions,
+    SkinnedDraw, SkinnedFrame, SkinnedMeshHandle, SkinnedPbrMaterial, TerrainFrame,
+    VegetationSettings, Vertex, WgpuRenderer, SHARED_CASTER_ORDER,
 };
 
 const WIDTH: u32 = 640;
@@ -603,5 +603,177 @@ fn custom_skinned_shader_shadow_from_vs_main_darkens_ground() {
     assert!(
         luma_on < luma_off,
         "custom skinned shadow must darken the frame: {luma_off:.3} -> {luma_on:.3}"
+    );
+}
+
+const CUSTOM_MODEL_SHADOW_WGSL: &str = r#"
+struct Frame {
+    view_proj: mat4x4<f32>,
+    camera_position: vec4<f32>,
+    light_direction: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient: vec4<f32>,
+    scene_translation: vec4<f32>,
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    shadow_params: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(4) model_0: vec4<f32>,
+    @location(5) model_1: vec4<f32>,
+    @location(6) model_2: vec4<f32>,
+    @location(7) model_3: vec4<f32>,
+};
+struct VsOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+@vertex fn vs_main(input: VsIn) -> VsOut {
+    let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3);
+    let world = model * vec4<f32>(input.position, 1.0);
+    let translated = world.xyz + frame.scene_translation.xyz;
+    var out: VsOut;
+    out.clip_position = frame.view_proj * vec4<f32>(translated, 1.0);
+    out.color = material_params[0];
+    return out;
+}
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    return input.color;
+}
+"#;
+
+fn shadow_column_mesh() -> ModelMesh {
+    let mut vertices = Vec::with_capacity(8);
+    for y in [0.0f32, 1.0] {
+        for (x, z) in [(-0.5f32, -0.5f32), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+            vertices.push(Vertex {
+                position: [x, y, z],
+                normal: [0.0, 1.0, 0.0],
+                uv: [x + 0.5, y],
+            });
+        }
+    }
+    let indices = vec![
+        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5,
+        3, 0, 4, 3, 4, 7,
+    ];
+    ModelMesh { vertices, indices }
+}
+
+fn custom_shadow_scene(blend: CustomShaderBlend) -> ModelScene {
+    let spec = CustomShaderSpec::new(
+        "model-custom-shadow-caster",
+        CUSTOM_MODEL_SHADOW_WGSL,
+        [[0.85, 0.3, 0.15, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        blend,
+        CustomShaderCull::None,
+    )
+    .expect("valid custom model shadow shader");
+    ModelScene {
+        meshes: vec![shadow_column_mesh()],
+        materials: vec![ModelMaterial {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            custom_shader: Some(Arc::new(spec)),
+            ..ModelMaterial::default()
+        }],
+        textures: Vec::new(),
+        draws: vec![ModelDraw {
+            mesh: 0,
+            material: 0,
+            model: Mat4::from_scale_rotation_translation(
+                Vec3::new(14.0, 26.0, 14.0),
+                Quat::IDENTITY,
+                Vec3::new(0.0, 20.0, 100.0),
+            ),
+        }],
+    }
+}
+
+#[test]
+#[ignore]
+fn custom_model_scene_shader_shadow_from_vs_main_darkens_terrain() {
+    let mut renderer = renderer();
+    let prepared = PreparedFrame::default();
+    let terrain = terrain();
+    let frame = camera(
+        Vec3::new(0.0, 24.0, 160.0),
+        Vec3::new(0.0, 20.0, 0.0),
+        2_000.0,
+    );
+    let scene_view = view(frame, 2.0);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(96)
+        .with_light(light())
+        .with_shadows(CsmSettings::default());
+    let pbr_frame = PbrFrame::with_draws(light(), Vec::new());
+
+    renderer
+        .set_model_scene(Some(&custom_shadow_scene(CustomShaderBlend::Opaque)))
+        .expect("custom model shadow caster uploads");
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &scene_view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            None,
+            FrameOptions::default(),
+        )
+        .expect("custom model shadow-on frame");
+    let with_shadow = renderer
+        .read_offscreen_rgba()
+        .expect("shadow-on readback")
+        .2;
+    assert_eq!(1, renderer.model_scene_draw_count());
+    let casters: u32 = (0..4)
+        .map(|cascade| renderer.model_scene_shadow_caster_count(cascade))
+        .sum();
+    assert!(
+        casters > 0,
+        "opaque custom model draw must count as a shadow caster in the shared CSM"
+    );
+    assert!(renderer.shared_shadow_active());
+    assert_eq!(1, renderer.shared_shadow_map_allocations());
+
+    renderer
+        .set_model_scene(Some(&custom_shadow_scene(CustomShaderBlend::Alpha)))
+        .expect("alpha-blended custom model uploads");
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &scene_view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            None,
+            FrameOptions::default(),
+        )
+        .expect("custom model shadow-off frame");
+    let without_shadow = renderer
+        .read_offscreen_rgba()
+        .expect("shadow-off readback")
+        .2;
+    assert_eq!(1, renderer.model_scene_draw_count());
+    assert_eq!(0, renderer.model_scene_shadow_caster_count(0));
+    assert!(renderer.shared_shadow_active());
+
+    let changed = changed_pixels(&without_shadow, &with_shadow, 4);
+    let luma_on = average_luma(&with_shadow);
+    let luma_off = average_luma(&without_shadow);
+    let shadow_drop = luma_off - luma_on;
+    println!(
+        "custom model shadow changed {changed}/{TOTAL} pixels; luma {luma_off:.3} -> {luma_on:.3}"
+    );
+    assert!(
+        changed > 1000,
+        "custom model caster must cast a visible shadow, changed {changed}"
+    );
+    assert!(
+        shadow_drop > 0.5,
+        "custom model shadow must darken the frame: {luma_off:.3} -> {luma_on:.3}"
     );
 }
