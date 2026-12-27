@@ -15,8 +15,10 @@
 //!   occlusion, emissive);
 //! * `@group(1) @binding(10)` — `array<vec4<f32>, 4>` material parameters;
 //! * one vertex entry point `vs_main` and one fragment entry point
-//!   `fs_main`; every other entry point and every storage/workgroup
-//!   resource is rejected so the host pipeline layout stays predictable.
+//!   `fs_main`; an optional `fs_depth` fragment entry point may discard
+//!   fragments in host-generated depth-only shadow/prepass pipelines. Every
+//!   other entry point and every storage/workgroup resource is rejected so the
+//!   host pipeline layout stays predictable.
 //!
 //! Validation is pure CPU work (naga parse + IR validation), so a broken
 //! document is rejected before any GPU object is created.
@@ -28,6 +30,8 @@ use naga::{AddressSpace, ShaderStage};
 pub const ENTRY_VERTEX: &str = "vs_main";
 /// Required fragment entry point name.
 pub const ENTRY_FRAGMENT: &str = "fs_main";
+/// Optional fragment entry point name used by depth-only pipelines.
+pub const ENTRY_DEPTH: &str = "fs_depth";
 /// Number of `vec4<f32>` parameter slots exposed to a custom material.
 pub const MAX_PARAMETERS: usize = 4;
 /// Bind group holding the shared frame uniform, shadow map and sampler.
@@ -48,6 +52,7 @@ pub enum ShaderMaterialValidationError {
     Validation(String),
     MissingEntryPoint(&'static str),
     UnexpectedEntryPoint { name: String, stage: String },
+    DepthEntryPointHasOutput,
     UnsupportedBinding { group: u32, binding: u32 },
     NonReadOnlyResource { group: u32, binding: u32 },
 }
@@ -62,7 +67,11 @@ impl std::fmt::Display for ShaderMaterialValidationError {
             }
             Self::UnexpectedEntryPoint { name, stage } => write!(
                 formatter,
-                "shader entry point `{name}` ({stage}) is not allowed; only `{ENTRY_VERTEX}` and `{ENTRY_FRAGMENT}` are supported"
+                "shader entry point `{name}` ({stage}) is not allowed; only `{ENTRY_VERTEX}`, `{ENTRY_FRAGMENT}` and optional `{ENTRY_DEPTH}` are supported"
+            ),
+            Self::DepthEntryPointHasOutput => write!(
+                formatter,
+                "shader entry point `{ENTRY_DEPTH}` must not return a value; discard fragments instead of writing color or depth outputs"
             ),
             Self::UnsupportedBinding { group, binding } => write!(
                 formatter,
@@ -100,6 +109,8 @@ pub struct ShaderMaterialReflection {
     pub uses_material_params: bool,
     /// Material texture/sampler bindings in `0..=9` that were declared.
     pub material_bindings: Vec<u32>,
+    /// Declares the optional `fs_depth` fragment entry point.
+    pub has_depth_entry: bool,
 }
 
 /// Face culling for a custom model shader pipeline.
@@ -224,10 +235,17 @@ pub fn validate_shader_source_for_abi(
 
     let mut has_vertex = false;
     let mut has_fragment = false;
+    let mut has_depth = false;
     for entry in &module.entry_points {
         match (entry.name.as_str(), entry.stage) {
             (ENTRY_VERTEX, ShaderStage::Vertex) => has_vertex = true,
             (ENTRY_FRAGMENT, ShaderStage::Fragment) => has_fragment = true,
+            (ENTRY_DEPTH, ShaderStage::Fragment) => {
+                if entry.function.result.is_some() {
+                    return Err(ShaderMaterialValidationError::DepthEntryPointHasOutput);
+                }
+                has_depth = true;
+            }
             (name, stage) => {
                 return Err(ShaderMaterialValidationError::UnexpectedEntryPoint {
                     name: name.to_string(),
@@ -300,6 +318,7 @@ pub fn validate_shader_source_for_abi(
     }
     reflection.material_bindings.sort_unstable();
     reflection.material_bindings.dedup();
+    reflection.has_depth_entry = has_depth;
     debug_assert!(reflection
         .material_bindings
         .iter()
@@ -344,6 +363,33 @@ fn fs_main() -> @location(0) vec4<f32> {
         assert!(!reflection.uses_shadow);
         assert!(reflection.uses_material_params);
         assert_eq!(reflection.material_bindings, vec![0, 1]);
+    }
+
+    #[test]
+    fn accepts_optional_depth_entry_and_reflects_it() {
+        let source = format!(
+            "{VALID}\n@fragment fn fs_depth(@builtin(position) pos: vec4<f32>) {{\n    if (pos.x < 0.0) {{ discard; }}\n}}\n"
+        );
+        let reflection = validate_shader_source(&source).expect("depth entry allowed");
+        assert!(reflection.has_depth_entry);
+    }
+
+    #[test]
+    fn rejects_depth_entry_with_output_or_wrong_stage() {
+        let with_output = format!(
+            "{VALID}\n@fragment fn fs_depth() -> @builtin(frag_depth) f32 {{ return 0.5; }}\n"
+        );
+        assert_eq!(
+            validate_shader_source(&with_output),
+            Err(ShaderMaterialValidationError::DepthEntryPointHasOutput)
+        );
+        let wrong_stage = format!(
+            "{VALID}\n@vertex fn fs_depth() -> @builtin(position) vec4<f32> {{ return vec4<f32>(0.0); }}\n"
+        );
+        assert!(matches!(
+            validate_shader_source(&wrong_stage),
+            Err(ShaderMaterialValidationError::UnexpectedEntryPoint { ref name, .. }) if name == ENTRY_DEPTH
+        ));
     }
 
     #[test]

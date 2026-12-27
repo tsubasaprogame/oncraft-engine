@@ -755,3 +755,56 @@ fn custom_skinned_shader_standard_velocity_writes_motion_vectors() {
         "horizontal move must not create vertical velocity, got {vy}"
     );
 }
+
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
+fn custom_skinned_shader_depth_entry_discards_prepass_fragments() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping custom depth-entry GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("custom depth-entry GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let wgsl = format!("{CUSTOM_FLAT_CUBE_WGSL}\n@fragment fn fs_depth() {{ discard; }}\n");
+    let spec = CustomShaderSpec::new_with_abi(
+        "skinned-flat-depth-discard",
+        wgsl,
+        [[0.25, 0.5, 0.75, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Opaque,
+        CustomShaderCull::Back,
+        ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid custom skinned depth-entry shader");
+    assert!(spec.reflection.has_depth_entry);
+    let mesh = skinned_cube();
+    let draw = SkinnedDraw::new(
+        "custom-depth-discard",
+        SkinnedMeshHandle::new(0),
+        Mat4::from_scale(Vec3::splat(1.15)),
+        Material::default(),
+        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(Arc::new(spec)),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let frame = SkinnedFrame::with_content(DirectionalLight::default(), vec![mesh], vec![draw]);
+    let eye = Vec3::new(2.6, 1.9, 3.6);
+    let view_proj = directx::perspective(
+        45.0f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+    let image = render_custom_golden(&device, &queue, &mut renderer, &frame, view_proj, eye);
+    let non_black = non_black_pixels(&image);
+    println!("custom depth-entry discard non-black pixels: {non_black}");
+    assert_eq!(
+        non_black, 0,
+        "fs_depth discard must leave prepass depth empty so Equal color pass writes nothing"
+    );
+}

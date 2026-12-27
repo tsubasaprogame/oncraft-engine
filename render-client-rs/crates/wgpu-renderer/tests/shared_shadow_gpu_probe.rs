@@ -505,6 +505,11 @@ struct VsOut {
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     return input.color;
 }
+@fragment fn fs_depth(input: VsOut, @builtin(front_facing) front_facing: bool) {
+    if (!front_facing && material_params[0].a < 0.0) {
+        discard;
+    }
+}
 "#;
 
 #[test]
@@ -642,6 +647,11 @@ struct VsOut {
 }
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     return input.color;
+}
+@fragment fn fs_depth(input: VsOut, @builtin(front_facing) front_facing: bool) {
+    if (!front_facing && material_params[0].a < 0.0) {
+        discard;
+    }
 }
 "#;
 

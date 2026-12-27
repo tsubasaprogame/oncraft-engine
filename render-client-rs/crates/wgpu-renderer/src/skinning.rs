@@ -1346,7 +1346,15 @@ fn create_custom_skinning_pipelines(
                     },
                 }),
                 multisample: wgpu::MultisampleState::default(),
-                fragment: None,
+                fragment: spec
+                    .reflection
+                    .has_depth_entry
+                    .then(|| wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_depth"),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        targets: &[],
+                    }),
                 multiview_mask: None,
                 cache: None,
             })
@@ -1382,7 +1390,15 @@ fn create_custom_skinning_pipelines(
                 bias: wgpu::DepthBiasState::default(),
             }),
             multisample: wgpu::MultisampleState::default(),
-            fragment: None,
+            fragment: spec
+                .reflection
+                .has_depth_entry
+                .then(|| wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_depth"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[],
+                }),
             multiview_mask: None,
             cache: None,
         })

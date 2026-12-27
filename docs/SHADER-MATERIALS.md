@@ -36,6 +36,9 @@ Shadow и skinned:
   bone palette; иначе caster идёт через встроенный skinned shadow pipeline.
   Для opaque custom skinned shader создаются host-generated depth-only
   prepass pipeline из `vs_main` и `Equal`/no-write варианты color pass.
+  Если модуль объявляет опциональный `fs_depth`, host-generated depth-only
+  shadow/prepass pipeline использует его как fragment stage с `targets: &[]`,
+  позволяя отбрасывать фрагменты (alpha-test/foliage) и в depth-only проходах.
   По умолчанию velocity instances для custom skinned draw не эмитятся; при
   opt-in `"velocity": "standard"` (только `abi: "skinned"`, `blend: "opaque"`)
   хост переиспользует встроенный `skinning_velocity.wgsl` с current/previous
@@ -45,11 +48,11 @@ Shadow и skinned:
 
 Ещё не подключено: per-material выбор через CLI (только через overrides). Golden
 GPU пробы (`#[ignore]`, требуют реальный Vulkan-адаптер): custom skinned shader
-(цвет из `parameters` + prepass/`Equal` color pass) и opt-in
-`velocity: "standard"` (записанные motion vectors при сдвиге модели) в
-`skinning_gpu_probe`, тень от custom skinned shadow caster из `vs_main` и тень от
-custom model-scene draw из `vs_main` в `shared_shadow_gpu_probe`; других
-golden-кейсов для кастомных теней пока нет.
+(цвет из `parameters` + prepass/`Equal` color pass), `fs_depth` discard в
+prepass и opt-in `velocity: "standard"` (записанные motion vectors при сдвиге
+модели) в `skinning_gpu_probe`, тень от custom skinned shadow caster из `vs_main`
+и тень от custom model-scene draw из `vs_main` в `shared_shadow_gpu_probe`;
+других golden-кейсов для кастомных теней пока нет.
 
 Документ позволяет заменить встроенный PBR-шейдинг draw-а импортированной
 модели пользовательским WGSL, переиспользуя общий ABI импортированной сцены,
@@ -74,7 +77,7 @@ golden-кейсов для кастомных теней пока нет.
 | `format` | да | ровно `oncraft.shader-material` |
 | `version` | да | ровно `1` |
 | `name` | да | непустое имя, ≤ 128 печатных символов |
-| `wgsl` | да | один WGSL-модуль с точками входа `vs_main` и `fs_main` |
+| `wgsl` | да | один WGSL-модуль с точками входа `vs_main` и `fs_main` (и опциональным `fs_depth`) |
 | `parameters` | нет | до 4 строк `[f32; 4]`, только конечные числа; недостающие строки дополняются нулями |
 | `blend` | нет | `opaque` (по умолчанию) или `alpha` |
 | `cull` | нет | `back` (по умолчанию), `front` или `none` |
@@ -112,9 +115,13 @@ storage-буферы, workgroup-память и дополнительные г�
 Фрагмент возвращает `@location(0) vec4<f32>` в линейном HDR-пространстве
 (тонмаппинг/пост-обработка остаются общими).
 
-Ровно один `@vertex fn vs_main` и один `@fragment fn fs_main`. Любая другая
-точка входа (compute, shadow/depth variant, дополнительный fragment) —
-ошибка `UnexpectedEntryPoint`.
+Обязательны ровно один `@vertex fn vs_main` и один `@fragment fn fs_main` с
+возвратом `@location(0) vec4<f32>`. Дополнительно разрешён один
+`@fragment fn fs_depth` без возвращаемого значения (только `discard`): он
+исполняется в host-generated depth-only shadow/prepass pipeline модели и
+skinned-пути. Любая другая точка входа (compute, второй fragment, `fs_depth` с
+выходом или не fragment stage) — ошибка (`UnexpectedEntryPoint` /
+`DepthEntryPointHasOutput`).
 
 ### Skinned ABI (`abi: skinned`)
 
@@ -139,7 +146,8 @@ lanes (`skin` offset в `.w` слота 15).
 `validate_shader_source(source)` в `oncraft-wgpu-renderer::shader_material`
 парсит WGSL и прогоняет `naga` IR-валидацию на CPU (без GPU-адаптера),
 проверяет точки входа и слоты привязок и возвращает `ShaderMaterialReflection`:
-`uses_frame`, `uses_shadow`, `uses_material_params`, `material_bindings`.
+`uses_frame`, `uses_shadow`, `uses_material_params`, `material_bindings`,
+`has_depth_entry`.
 `naga = "=30.0.2"` — runtime-зависимость `oncraft-wgpu-renderer`, та же версия,
 что уже зафиксирована в `Cargo.lock` для wgpu 30 (см. `docs/THIRD-PARTY.md`).
 
@@ -173,10 +181,14 @@ oncraft-native --shader-material path/to/material.shader.json
   перечисленный ABI.
 - `blend`/`cull` фиксируются в документе; alpha-mask cutoff и двусторонний
   foliage-режим кастомный шейдер реализует сам через `params`/`materialParams`.
-- Depth-only/shadow-проход генерируется хостом из `vs_main` (отдельная точка
-  входа запрещена); для model-scene и skinned shadow caster включается при
-  `!uses_shadow && !alpha_blend`. Skinned depth-prepass тоже генерируется из
-  `vs_main` (без fragment discard). Velocity для custom skinned по умолчанию
-  отключён; opt-in `velocity: "standard"` использует встроенный velocity
-  pipeline и требует, чтобы вершинный путь `vs_main` совпадал со стандартным
-  skinning-преобразованием, иначе motion vectors будут неверными.
+- Depth-only/shadow-проход генерируется хостом из `vs_main` и опционального
+  `fs_depth`; для model-scene и skinned shadow caster включается при
+  `!uses_shadow && !alpha_blend`. Skinned depth-prepass тоже использует `vs_main`
+  + `fs_depth`, если он объявлен. `fs_depth` не должен возвращать значение и
+  может читать только доступные fragment stage ресурсы: `material_params` и
+  текстуры/сэмплеры group1, frame uniform; palette binding доступен только
+  vertex stage, а shadow bindings в depth-only layout отсутствуют. Velocity для
+  custom skinned по умолчанию отключён; opt-in `velocity: "standard"` использует
+  встроенный velocity pipeline и требует, чтобы вершинный путь `vs_main`
+  совпадал со стандартным skinning-преобразованием, иначе motion vectors будут
+  неверными.

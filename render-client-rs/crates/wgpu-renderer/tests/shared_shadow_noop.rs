@@ -511,6 +511,11 @@ struct VsOut {
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     return input.color;
 }
+@fragment fn fs_depth(input: VsOut, @builtin(front_facing) front_facing: bool) {
+    if (!front_facing && material_params[0].a < 0.5) {
+        discard;
+    }
+}
 "#;
 
 #[test]
@@ -535,6 +540,7 @@ fn noop_shared_csm_custom_skinned_shader_casts_from_vs_main() {
         ShaderMaterialAbi::Skinned,
     )
     .expect("valid skinned custom shader");
+    assert!(spec.reflection.has_depth_entry);
     let draw = SkinnedDraw::new(
         "custom-bar",
         SkinnedMeshHandle::new(0),

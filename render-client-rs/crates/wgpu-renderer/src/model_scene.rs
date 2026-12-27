@@ -1298,7 +1298,7 @@ impl ModelSceneRenderer {
                 label: Some("oncraft-model-custom-shadow-frame-bgl"),
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -3049,7 +3049,15 @@ fn create_custom_model_pipelines(
                 },
             }),
             multisample: wgpu::MultisampleState::default(),
-            fragment: None,
+            fragment: spec
+                .reflection
+                .has_depth_entry
+                .then(|| wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_depth"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[],
+                }),
             multiview_mask: None,
             cache: None,
         })
