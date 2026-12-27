@@ -224,4 +224,11 @@ class UiActionBoundaryTest {
         val result = boundary.dispatch(RenderCommand(commandId = "ui-19", kind = RenderCommandKind.UI_ACTION, uiActionId = "submit"))
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts help`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(RenderCommand(commandId = "ui-20", kind = RenderCommandKind.UI_ACTION, uiActionId = "help"))
+        assertTrue(result is Result.Success)
+    }
 }

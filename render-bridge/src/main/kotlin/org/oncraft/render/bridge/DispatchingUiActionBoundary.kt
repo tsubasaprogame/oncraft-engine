@@ -42,6 +42,7 @@ class DispatchingUiActionBoundary(
                 "cancel" to { Result.Success(Unit) },
                 "toggle" to { Result.Success(Unit) },
                 "submit" to { Result.Success(Unit) },
+                "help" to { Result.Success(Unit) },
             ),
         )
     }
