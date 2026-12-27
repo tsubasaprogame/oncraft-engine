@@ -17,6 +17,7 @@ dependencies {
     implementation(project(":ecs-save"))
     implementation(project(":ecs-core"))
     implementation(project(":core"))
+    implementation(libs.jackson.databind)
 
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))

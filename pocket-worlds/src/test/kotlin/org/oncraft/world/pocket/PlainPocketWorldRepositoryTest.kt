@@ -99,4 +99,38 @@ class PlainPocketWorldRepositoryTest {
             assertNotEquals(0, ecs.loadSnapshot(ecsId, 0L).aliveCount)
         }
     }
+
+    @Test
+    fun `metadata json bytes stay canonical across reopen`() {
+        val path = TestDirs.databasePath("plain-meta")
+        val meta = PocketWorldMeta(
+            id = PocketWorldId("plain"),
+            name = "Plain",
+            seed = 7L,
+            createdTick = 0L,
+            metadata = linkedMapOf(
+                "z-last" to "line\n\"quote\" \\ backslash / slash",
+                "a-first" to "Привет 🚀",
+            ),
+        )
+        // Sorted-key, compact JSON; same default Jackson mapper contract as production.
+        val expected = com.fasterxml.jackson.databind.ObjectMapper()
+            .enable(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+            .writeValueAsString(meta.metadata.toSortedMap())
+
+        WorldDatabase.open(path).use { db ->
+            TypedPocketWorldRepository(db, CounterCodec)
+                .createWithSnapshot(meta, 0L, CounterState(0L, listOf(1)))
+            val stored = db.getWorld("plain")?.metadataJson
+            assertEquals(expected, stored)
+            assertEquals(expected.toByteArray(Charsets.UTF_8).toList(), stored?.toByteArray(Charsets.UTF_8)?.toList())
+        }
+
+        WorldDatabase.open(path).use { db ->
+            val stored = db.getWorld("plain")?.metadataJson
+            assertEquals(expected, stored)
+            val loaded = TypedPocketWorldRepository(db, CounterCodec).world(PocketWorldId("plain"))
+            assertEquals(meta.metadata.toSortedMap(), loaded?.metadata)
+        }
+    }
 }

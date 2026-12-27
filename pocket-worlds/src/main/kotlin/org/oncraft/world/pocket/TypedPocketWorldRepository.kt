@@ -1,10 +1,9 @@
 package org.oncraft.world.pocket
 
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.SerializationFeature
 import java.nio.file.Path
-import org.oncraft.ecs.save.EcsSnapshotErrorCode
-import org.oncraft.ecs.save.EcsSnapshotException
-import org.oncraft.ecs.save.EcsSnapshotFormat
-import org.oncraft.ecs.save.EcsSnapshotJson
 import org.oncraft.world.db.CellRecord
 import org.oncraft.world.db.CommandRecord
 import org.oncraft.world.db.PocketWorldMeta as StoredPocketWorldMeta
@@ -242,17 +241,12 @@ open class TypedPocketWorldRepository<T : Any>(
         snapshots.encode(world)
     } catch (error: PocketWorldException) {
         throw error
-    } catch (error: EcsSnapshotException) {
-        val code = when (error.code) {
-            EcsSnapshotErrorCode.MISSING_CODEC -> PocketWorldErrorCode.MISSING_CODEC
-            EcsSnapshotErrorCode.INVALID_FORMAT,
-            EcsSnapshotErrorCode.UNSUPPORTED_VERSION,
-            -> PocketWorldErrorCode.SNAPSHOT_FORMAT_MISMATCH
-            else -> PocketWorldErrorCode.INVALID_SNAPSHOT
-        }
-        throw PocketWorldException(code, "Cannot encode snapshot: ${error.message}", error)
     } catch (error: Exception) {
-        throw PocketWorldException(PocketWorldErrorCode.INVALID_SNAPSHOT, "Cannot encode snapshot: ${error.message}", error)
+        throw PocketWorldException(
+            PocketWorldErrorCode.INVALID_SNAPSHOT,
+            "Cannot encode snapshot: ${error.message}",
+            error,
+        )
     }
 
     private fun decodeSnapshot(worldId: PocketWorldId, record: WorldSnapshotRecord): T {
@@ -272,21 +266,10 @@ open class TypedPocketWorldRepository<T : Any>(
         return try {
             snapshots.decode(record.payload)
         } catch (error: PocketWorldException) {
-            throw error
-        } catch (error: EcsSnapshotException) {
-            val code = when (error.code) {
-                EcsSnapshotErrorCode.MISSING_CODEC,
-                EcsSnapshotErrorCode.UNKNOWN_COMPONENT,
-                -> PocketWorldErrorCode.MISSING_CODEC
-                EcsSnapshotErrorCode.INVALID_FORMAT,
-                EcsSnapshotErrorCode.UNSUPPORTED_VERSION,
-                -> PocketWorldErrorCode.SNAPSHOT_FORMAT_MISMATCH
-                else -> PocketWorldErrorCode.INVALID_SNAPSHOT
-            }
             throw PocketWorldException(
-                code,
+                error.code,
                 "Cannot decode snapshot at tick ${record.tick}: ${error.message}",
-                error,
+                error.cause ?: error,
             )
         } catch (error: Exception) {
             throw PocketWorldException(
@@ -321,7 +304,7 @@ open class TypedPocketWorldRepository<T : Any>(
     )
 
     private fun encodeMetadata(metadata: Map<String, String>): String = try {
-        EcsSnapshotJson.mapper.writeValueAsString(metadata.toSortedMap())
+        METADATA_MAPPER.writeValueAsString(metadata.toSortedMap())
     } catch (error: Exception) {
         throw PocketWorldException(
             PocketWorldErrorCode.INVALID,
@@ -332,7 +315,7 @@ open class TypedPocketWorldRepository<T : Any>(
 
     private fun decodeMetadata(json: String): Map<String, String> {
         val node = try {
-            EcsSnapshotJson.mapper.readTree(json)
+            METADATA_MAPPER.readTree(json)
         } catch (error: Exception) {
             throw PocketWorldException(
                 PocketWorldErrorCode.INVALID,
@@ -357,5 +340,12 @@ open class TypedPocketWorldRepository<T : Any>(
             result[entry.key] = entry.value.textValue()
         }
         return result.toSortedMap()
+    }
+
+    private companion object {
+        // Stable, compact, deterministic metadata JSON (sorted keys via toSortedMap()).
+        private val METADATA_MAPPER: ObjectMapper = ObjectMapper()
+            .setSerializationInclusion(JsonInclude.Include.NON_NULL)
+            .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
     }
 }
