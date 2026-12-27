@@ -30,6 +30,7 @@ class DispatchingUiActionBoundary(
             mapOf(
                 "ping" to { Result.Success(Unit) },
                 "noop" to { Result.Success(Unit) },
+                "dismiss" to { Result.Success(Unit) },
             ),
         )
     }

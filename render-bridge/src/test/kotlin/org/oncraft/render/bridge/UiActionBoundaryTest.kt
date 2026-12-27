@@ -117,4 +117,17 @@ class UiActionBoundaryTest {
         )
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts dismiss`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-8",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "dismiss",
+            ),
+        )
+        assertTrue(result is Result.Success)
+    }
 }
