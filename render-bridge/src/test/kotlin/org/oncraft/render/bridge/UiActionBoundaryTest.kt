@@ -104,4 +104,17 @@ class UiActionBoundaryTest {
         )
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts noop`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-7",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "noop",
+            ),
+        )
+        assertTrue(result is Result.Success)
+    }
 }
