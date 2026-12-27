@@ -601,6 +601,76 @@ fn custom_skinned_additive_blend_accumulates_draws() {
     }
 }
 
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
+fn custom_skinned_alpha_blend_outputs_golden_parameter_color() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping custom alpha GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("custom alpha GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let spec = Arc::new(
+        CustomShaderSpec::new_with_abi(
+            "skinned-alpha-golden",
+            CUSTOM_FLAT_CUBE_WGSL,
+            [[0.25, 0.5, 0.75, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
+            CustomShaderBlend::Alpha,
+            CustomShaderCull::Back,
+            ShaderMaterialAbi::Skinned,
+        )
+        .expect("valid alpha skinned shader"),
+    );
+    let draw = SkinnedDraw::new(
+        "custom-alpha",
+        SkinnedMeshHandle::new(0),
+        Mat4::from_scale(Vec3::splat(1.15)),
+        Material::default(),
+        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(spec),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_cube()],
+        vec![draw],
+    );
+    let eye = Vec3::new(2.6, 1.9, 3.6);
+    let view_proj = directx::perspective(
+        45.0f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+    let image = render_custom_golden(&device, &queue, &mut renderer, &frame, view_proj, eye);
+    let non_black = non_black_pixels(&image);
+    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
+    let pixel = &image[center..center + 4];
+    println!(
+        "custom alpha golden center: rgba {:?}, non-black {non_black}",
+        pixel
+    );
+    assert!(
+        non_black > 500,
+        "alpha skinned cube must render, got {non_black} pixels"
+    );
+    // Over black: src * src.a + dst * (1-src.a) = (0.125,0.25,0.375) -> sRGB ~(99,137,165).
+    for (channel, expected) in [99i32, 137, 165].into_iter().enumerate() {
+        let delta = (i32::from(pixel[channel]) - expected).abs();
+        assert!(
+            delta <= 4,
+            "alpha blend channel {channel} = {}, expected ~{expected}",
+            pixel[channel]
+        );
+    }
+}
+
 fn decode_f16(bits: u16) -> f32 {
     let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
     let exponent = (bits >> 10) & 0x1f;
