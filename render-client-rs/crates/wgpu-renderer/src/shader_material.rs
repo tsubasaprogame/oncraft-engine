@@ -58,6 +58,10 @@ pub enum ShaderMaterialValidationError {
     DepthEntryPointUnsupportedBinding { group: u32, binding: u32 },
     UnsupportedBinding { group: u32, binding: u32 },
     NonReadOnlyResource { group: u32, binding: u32 },
+    /// `velocity: standard` is incompatible with `fs_depth` because the custom
+    /// depth prepass writes depth that does not match the built-in velocity
+    /// Equal-depth pass on real GPU.
+    VelocityIncompatibleWithDepthEntry,
 }
 
 impl std::fmt::Display for ShaderMaterialValidationError {
@@ -87,6 +91,10 @@ impl std::fmt::Display for ShaderMaterialValidationError {
             Self::NonReadOnlyResource { group, binding } => write!(
                 formatter,
                 "shader binding @group({group}) @binding({binding}) must be a uniform or texture/sampler, not storage or workgroup memory"
+            ),
+            Self::VelocityIncompatibleWithDepthEntry => write!(
+                formatter,
+                "shader velocity 'standard' cannot be combined with fs_depth; depth prepass and velocity must use matching vertex depth output"
             ),
         }
     }
@@ -242,9 +250,25 @@ impl CustomShaderSpec {
     }
 
     /// Opt into host-generated velocity vectors for a custom skinned shader.
-    pub fn with_velocity(mut self, velocity: CustomShaderVelocity) -> Self {
+    ///
+    /// Standard velocity is incompatible with `fs_depth`: the custom depth
+    /// prepass and the built-in velocity Equal-depth pass can disagree on real
+    /// GPU, producing no motion vectors.
+    pub fn with_velocity(self, velocity: CustomShaderVelocity) -> Self {
+        self.try_with_velocity(velocity)
+            .unwrap_or_else(|error| panic!("invalid custom shader velocity: {error}"))
+    }
+
+    /// Fallible version of [`Self::with_velocity`].
+    pub fn try_with_velocity(
+        mut self,
+        velocity: CustomShaderVelocity,
+    ) -> Result<Self, ShaderMaterialValidationError> {
+        if velocity == CustomShaderVelocity::StandardSkinned && self.reflection.has_depth_entry {
+            return Err(ShaderMaterialValidationError::VelocityIncompatibleWithDepthEntry);
+        }
         self.velocity = velocity;
-        self
+        Ok(self)
     }
 }
 
@@ -682,5 +706,24 @@ struct VsOut { @builtin(position) clip: vec4<f32>, };
         assert_eq!(additive.alpha.src_factor, wgpu::BlendFactor::One);
         assert_eq!(additive.alpha.dst_factor, wgpu::BlendFactor::One);
         assert_eq!(additive.alpha.operation, wgpu::BlendOperation::Add);
+    }
+
+    #[test]
+    fn standard_velocity_rejects_fs_depth_entry() {
+        let source = format!("{VALID}\n@fragment fn fs_depth() {{ }}\n");
+        let spec = CustomShaderSpec::new_with_abi(
+            "depth-velocity",
+            source,
+            [[0.0; 4]; MAX_PARAMETERS],
+            CustomShaderBlend::Opaque,
+            CustomShaderCull::Back,
+            ShaderMaterialAbi::Skinned,
+        )
+        .expect("spec builds");
+        assert!(spec.reflection.has_depth_entry);
+        let err = spec
+            .try_with_velocity(CustomShaderVelocity::StandardSkinned)
+            .expect_err("fs_depth + standard velocity must be rejected");
+        assert_eq!(err, ShaderMaterialValidationError::VelocityIncompatibleWithDepthEntry);
     }
 }

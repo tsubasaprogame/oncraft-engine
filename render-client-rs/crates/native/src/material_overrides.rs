@@ -306,7 +306,13 @@ impl MaterialPatch {
                     resolved.display()
                 ))
             })?
-            .with_velocity(velocity);
+            .try_with_velocity(velocity)
+            .map_err(|e| {
+                MaterialOverrideError::Invalid(format!(
+                    "shaderMaterial {}: {e}",
+                    resolved.display()
+                ))
+            })?;
             material.custom_shader = Some(std::sync::Arc::new(spec));
         }
         Ok(())

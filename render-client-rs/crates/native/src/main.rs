@@ -406,7 +406,7 @@ fn run_model_scene_headless(
             cull,
             abi,
         )
-        .map(|spec| spec.with_velocity(velocity))
+        .and_then(|spec| spec.try_with_velocity(velocity))
         {
             Ok(spec) => std::sync::Arc::new(spec),
             Err(error) => {

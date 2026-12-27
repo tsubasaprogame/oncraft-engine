@@ -483,7 +483,8 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
                 abi,
             )
             .map_err(|error| WindowError::ModelScene(error.to_string()))?
-            .with_velocity(velocity),
+            .try_with_velocity(velocity)
+            .map_err(|error| WindowError::ModelScene(error.to_string()))?,
         );
         let mut applied = 0usize;
         if let Some(scene) = model_scene.as_mut() {
