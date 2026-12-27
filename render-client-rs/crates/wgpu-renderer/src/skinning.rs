@@ -399,8 +399,8 @@ pub struct SkinnedPbrMaterial {
     pub double_sided: bool,
     /// Two-sided foliage shading (same normal on both faces + wrapped diffuse).
     pub foliage: bool,
-    /// Optional validated custom WGSL shader (skinned ABI). Runtime wiring is
-    /// not yet connected in the skinned renderer.
+    /// Optional validated custom WGSL shader (skinned ABI) driving the
+    /// forward, prepass, shadow-caster (when eligible) and parameters paths.
     pub custom_shader: Option<std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
 }
 
