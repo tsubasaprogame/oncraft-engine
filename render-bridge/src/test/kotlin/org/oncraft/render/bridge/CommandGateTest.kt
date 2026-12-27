@@ -184,6 +184,26 @@ class CommandGateTest {
     }
 
     @Test
+    fun `default ui action close is accepted after drain`() {
+        // Arrange
+        val session = session()
+        val gate = CommandGate(uiActionBoundary = DispatchingUiActionBoundary.withDefaults())
+        val cmd = RenderCommand(
+            commandId = "ui-close-1",
+            kind = RenderCommandKind.UI_ACTION,
+            uiActionId = "close",
+        )
+
+        // Act
+        val pending = gate.submit(cmd)
+        val ack = drain(gate, session).single()
+
+        // Assert
+        assertNull(pending)
+        assertTrue(ack.accepted)
+    }
+
+    @Test
     fun `default ui action refresh is accepted after drain`() {
         // Arrange
         val session = session()
