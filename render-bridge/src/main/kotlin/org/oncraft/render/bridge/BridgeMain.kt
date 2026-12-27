@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.slices.root.RootSlices
+import org.oncraft.core.errors.Result
 import org.oncraft.app.slices.session.GameLoop
 import org.oncraft.app.slices.session.engine.LiveGameEngine
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
@@ -65,7 +66,7 @@ fun main() = runBlocking {
         locationTransitions = root.session.locationTransitions,
         interactionBoundary = interactionBoundary,
         hyperjumpBoundary = hyperjumpBoundary,
-        uiActionBoundary = DispatchingUiActionBoundary(),
+        uiActionBoundary = DispatchingUiActionBoundary.withDefaults(),
     )
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,

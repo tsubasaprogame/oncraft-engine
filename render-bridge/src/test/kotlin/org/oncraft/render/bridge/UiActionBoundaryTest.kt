@@ -91,4 +91,17 @@ class UiActionBoundaryTest {
         assertTrue(result is Result.Success)
         assertEquals(listOf("open-inventory"), seen)
     }
+
+    @Test
+    fun `default boundary accepts ping`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(
+            RenderCommand(
+                commandId = "ui-6",
+                kind = RenderCommandKind.UI_ACTION,
+                uiActionId = "ping",
+            ),
+        )
+        assertTrue(result is Result.Success)
+    }
 }

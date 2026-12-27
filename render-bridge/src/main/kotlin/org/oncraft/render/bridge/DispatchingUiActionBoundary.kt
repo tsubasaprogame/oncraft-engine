@@ -23,4 +23,11 @@ class DispatchingUiActionBoundary(
             )
         return handler(command)
     }
+
+    companion object {
+        /** Built-in no-op actions safe to accept from any UI document. */
+        fun withDefaults(): DispatchingUiActionBoundary = DispatchingUiActionBoundary(
+            mapOf("ping" to { Result.Success(Unit) }),
+        )
+    }
 }
