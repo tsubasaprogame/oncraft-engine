@@ -674,9 +674,13 @@ fn shadow_column_mesh() -> ModelMesh {
 }
 
 fn custom_shadow_scene(blend: CustomShaderBlend) -> ModelScene {
+    custom_shadow_scene_from_wgsl(CUSTOM_MODEL_SHADOW_WGSL, blend)
+}
+
+fn custom_shadow_scene_from_wgsl(wgsl: &str, blend: CustomShaderBlend) -> ModelScene {
     let spec = CustomShaderSpec::new(
         "model-custom-shadow-caster",
-        CUSTOM_MODEL_SHADOW_WGSL,
+        wgsl,
         [[0.85, 0.3, 0.15, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
         blend,
         CustomShaderCull::None,
@@ -785,5 +789,102 @@ fn custom_model_scene_shader_shadow_from_vs_main_darkens_terrain() {
     assert!(
         shadow_drop > 0.5,
         "custom model shadow must darken the frame: {luma_off:.3} -> {luma_on:.3}"
+    );
+}
+
+#[test]
+#[ignore]
+fn custom_model_scene_fs_depth_discard_removes_terrain_shadow() {
+    let mut renderer = renderer();
+    let prepared = PreparedFrame::default();
+    let terrain = terrain();
+    let frame = camera(
+        Vec3::new(0.0, 24.0, 160.0),
+        Vec3::new(0.0, 20.0, 0.0),
+        2_000.0,
+    );
+    let scene_view = view(frame, 2.0);
+    let terrain_frame = TerrainFrame::from_camera_frame(&terrain, &frame)
+        .with_max_chunks(96)
+        .with_light(light())
+        .with_shadows(CsmSettings::default());
+    let pbr_frame = PbrFrame::with_draws(light(), Vec::new());
+
+    renderer
+        .set_model_scene(Some(&custom_shadow_scene(CustomShaderBlend::Opaque)))
+        .expect("custom model shadow caster uploads");
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &scene_view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            None,
+            FrameOptions::default(),
+        )
+        .expect("custom model shadow-on frame");
+    let with_shadow = renderer
+        .read_offscreen_rgba()
+        .expect("shadow-on readback")
+        .2;
+    let casters: u32 = (0..4)
+        .map(|cascade| renderer.model_scene_shadow_caster_count(cascade))
+        .sum();
+    assert!(casters > 0, "opaque custom model draw must cast shadows");
+
+    let discard_wgsl = CUSTOM_MODEL_SHADOW_WGSL.replace(
+        "if (!front_facing && material_params[0].a < 0.0) {\n        discard;\n    }",
+        "if (front_facing || !front_facing) {\n        discard;\n    }",
+    );
+    assert_ne!(
+        discard_wgsl, CUSTOM_MODEL_SHADOW_WGSL,
+        "probe WGSL replacement must apply"
+    );
+    renderer
+        .set_model_scene(Some(&custom_shadow_scene_from_wgsl(
+            &discard_wgsl,
+            CustomShaderBlend::Opaque,
+        )))
+        .expect("discarding custom model shadow caster uploads");
+    renderer
+        .render_with_pbr_and_terrain_hdr_and_skinned_options(
+            &prepared,
+            &scene_view,
+            &pbr_frame,
+            &terrain_frame,
+            HdrPostSettings::default(),
+            None,
+            FrameOptions::default(),
+        )
+        .expect("custom model fs_depth discard frame");
+    let discarded = renderer
+        .read_offscreen_rgba()
+        .expect("fs_depth discard readback")
+        .2;
+    assert_eq!(1, renderer.model_scene_draw_count());
+    let discarded_casters: u32 = (0..4)
+        .map(|cascade| renderer.model_scene_shadow_caster_count(cascade))
+        .sum();
+    assert!(
+        discarded_casters > 0,
+        "depth-only caster pipeline still runs with fs_depth"
+    );
+    assert!(renderer.shared_shadow_active());
+
+    let changed = changed_pixels(&discarded, &with_shadow, 4);
+    let luma_on = average_luma(&with_shadow);
+    let luma_discarded = average_luma(&discarded);
+    let shadow_lift = luma_discarded - luma_on;
+    println!(
+        "custom model fs_depth discard changed {changed}/{TOTAL} pixels; luma {luma_on:.3} -> {luma_discarded:.3}"
+    );
+    assert!(
+        changed > 1000,
+        "fs_depth discard must remove the custom model shadow, changed {changed}"
+    );
+    assert!(
+        shadow_lift > 0.5,
+        "discarding caster fragments must brighten terrain: {luma_on:.3} -> {luma_discarded:.3}"
     );
 }
