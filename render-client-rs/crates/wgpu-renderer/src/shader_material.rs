@@ -758,4 +758,20 @@ struct VsOut { @builtin(position) clip: vec4<f32>, };
         assert_eq!(spec.velocity, CustomShaderVelocity::StandardSkinned);
         assert!(!spec.reflection.has_depth_entry);
     }
+
+    #[test]
+    fn model_scene_spec_accepts_fs_depth_entry() {
+        let source = format!("{VALID}\n@fragment fn fs_depth() {{ }}\n");
+        let spec = CustomShaderSpec::new_with_abi(
+            "model-depth",
+            source,
+            [[0.0; 4]; MAX_PARAMETERS],
+            CustomShaderBlend::Opaque,
+            CustomShaderCull::Back,
+            ShaderMaterialAbi::ModelScene,
+        )
+        .expect("model scene spec with fs_depth should build");
+        assert!(spec.reflection.has_depth_entry);
+        assert_eq!(spec.abi, ShaderMaterialAbi::ModelScene);
+    }
 }
