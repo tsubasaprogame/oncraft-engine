@@ -224,8 +224,16 @@ impl ShaderMaterialDocument {
                 )));
             }
         }
-        oncraft_wgpu_renderer::shader_material::validate_shader_source_for_abi(&self.wgsl, abi)
-            .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))
+        let reflection =
+            oncraft_wgpu_renderer::shader_material::validate_shader_source_for_abi(&self.wgsl, abi)
+                .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))?;
+        if self.velocity == ShaderMaterialVelocity::Standard && reflection.has_depth_entry {
+            return Err(ShaderMaterialError::Invalid(format!(
+                "velocity '{}' cannot be combined with fs_depth; depth prepass and velocity must use matching vertex depth output",
+                self.velocity.as_str()
+            )));
+        }
+        Ok(reflection)
     }
 
     /// Parameter rows padded to the fixed four-slot uniform.
@@ -343,6 +351,18 @@ fn fs_main() -> @location(0) vec4<f32> {
         let error = parse_shader_material(&alpha_blend).expect_err("blend cannot opt in");
         assert!(matches!(error, ShaderMaterialError::Invalid(_)));
         assert!(error.to_string().contains("blend 'alpha'"), "{error}");
+    }
+
+    #[test]
+    fn rejects_standard_velocity_when_fs_depth_is_present() {
+        let wgsl = format!("{WGSL}\n@fragment fn fs_depth() {{ }}\n");
+        let wgsl = serde_json::to_string(&wgsl).expect("escape wgsl");
+        let json = format!(
+            r#"{{"format":"oncraft.shader-material","version":1,"name":"depth-velocity","abi":"skinned","velocity":"standard","wgsl":{wgsl}}}"#
+        );
+        let error = parse_shader_material(&json).expect_err("fs_depth + velocity must fail");
+        assert!(matches!(error, ShaderMaterialError::Invalid(_)));
+        assert!(error.to_string().contains("fs_depth"), "{error}");
     }
 
     #[test]
