@@ -196,4 +196,11 @@ class UiActionBoundaryTest {
         val result = boundary.dispatch(RenderCommand(commandId = "ui-15", kind = RenderCommandKind.UI_ACTION, uiActionId = "refresh"))
         assertTrue(result is Result.Success)
     }
+
+    @Test
+    fun `default boundary accepts select`() = runBlocking {
+        val boundary = DispatchingUiActionBoundary.withDefaults()
+        val result = boundary.dispatch(RenderCommand(commandId = "ui-16", kind = RenderCommandKind.UI_ACTION, uiActionId = "select"))
+        assertTrue(result is Result.Success)
+    }
 }
