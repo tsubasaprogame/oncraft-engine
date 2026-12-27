@@ -90,6 +90,26 @@ fun main() = runBlocking {
                         )
                     }
                 },
+                "choose-dialogue" to { command ->
+                    val payload = command.uiActionPayload.orEmpty()
+                    val parts = payload.split('|', limit = 2)
+                    val sessionId = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
+                    val choiceId = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
+                    if (sessionId == null || choiceId == null) {
+                        org.oncraft.core.errors.Result.Failure(
+                            org.oncraft.core.errors.OnCraftError.ValidationError("choose-dialogue requires 'sessionId|choiceId' payload"),
+                        )
+                    } else {
+                        interactionBoundary.dispatch(
+                            command.copy(
+                                kind = org.oncraft.render.api.RenderCommandKind.CHOOSE_DIALOGUE,
+                                sessionId = sessionId,
+                                choiceId = choiceId,
+                            ),
+                            tick = 0L,
+                        )
+                    }
+                },
             ),
         ),
     )
