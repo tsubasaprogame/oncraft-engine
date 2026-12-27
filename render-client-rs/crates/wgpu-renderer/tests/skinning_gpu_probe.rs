@@ -12,11 +12,16 @@
 //! If no Vulkan adapter is present the test prints a skip message and returns
 //! successfully instead of failing.
 
+use std::sync::Arc;
+
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Quat, Vec3};
+use oncraft_wgpu_renderer::shader_material::{
+    CustomShaderBlend, CustomShaderCull, CustomShaderSpec, ShaderMaterialAbi,
+};
 use oncraft_wgpu_renderer::{
     cube_mesh, DirectionalLight, Material, SkinnedDraw, SkinnedFrame, SkinnedMesh,
-    SkinnedMeshHandle, SkinnedVertex, SkinningRenderer,
+    SkinnedMeshHandle, SkinnedPbrMaterial, SkinnedVertex, SkinningFrameOptions, SkinningRenderer,
 };
 
 const WIDTH: u32 = 320;
@@ -271,4 +276,232 @@ fn skinned_palette_moves_geometry_and_stays_visible() {
         changed > 200,
         "moving a bone must change the rendered image, got {changed} changed pixels"
     );
+}
+
+const CUSTOM_FLAT_CUBE_WGSL: &str = r#"
+struct Frame {
+    view_proj: mat4x4<f32>,
+    camera_position: vec4<f32>,
+    light_direction: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient: vec4<f32>,
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    shadow_params: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(3) joint_indices: vec4<u32>,
+    @location(4) weights: vec4<f32>,
+    @location(5) model_0: vec4<f32>,
+    @location(6) model_1: vec4<f32>,
+    @location(7) model_2: vec4<f32>,
+    @location(8) model_3: vec4<f32>,
+    @location(15) skin: vec4<u32>,
+};
+struct VsOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+@vertex fn vs_main(input: VsIn) -> VsOut {
+    let joint = input.joint_indices.x;
+    let local = palette[input.skin.x + joint] * vec4<f32>(input.position, 1.0);
+    let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3);
+    var out: VsOut;
+    out.clip_position = frame.view_proj * (model * local);
+    out.color = material_params[0];
+    return out;
+}
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    return input.color;
+}
+"#;
+
+fn render_custom_golden(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut SkinningRenderer,
+    frame: &SkinnedFrame,
+    view_proj: Mat4,
+    eye: Vec3,
+) -> Vec<u8> {
+    let color = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-custom-golden-color"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let depth = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-skinning-custom-golden-depth"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+    renderer
+        .prepare_with_shadow_and_options(
+            device,
+            queue,
+            view_proj,
+            Mat4::IDENTITY,
+            eye,
+            frame,
+            None,
+            SkinningFrameOptions {
+                depth_prepass: true,
+                motion_vectors: false,
+            },
+        )
+        .expect("prepare custom skinned golden frame");
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-custom-golden-encoder"),
+    });
+    {
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-skinning-custom-golden-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+    }
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-skinning-custom-golden-readback"),
+        size: u64::from(WIDTH * HEIGHT * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &color,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(WIDTH * 4),
+                rows_per_image: Some(HEIGHT),
+            },
+        },
+        wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll");
+    let data = slice.get_mapped_range().expect("mapped readback").to_vec();
+    readback.unmap();
+    data
+}
+
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
+fn custom_skinned_shader_prepass_outputs_golden_parameter_color() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping custom shader GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("custom shader GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let spec = CustomShaderSpec::new_with_abi(
+        "skinned-flat-golden",
+        CUSTOM_FLAT_CUBE_WGSL,
+        [[0.25, 0.5, 0.75, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Opaque,
+        CustomShaderCull::Back,
+        ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid custom skinned shader");
+    let mesh = skinned_cube();
+    let draw = SkinnedDraw::new(
+        "custom-bar",
+        SkinnedMeshHandle::new(0),
+        Mat4::from_scale(Vec3::splat(1.15)),
+        Material::default(),
+        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(Arc::new(spec)),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let frame = SkinnedFrame::with_content(DirectionalLight::default(), vec![mesh], vec![draw]);
+    let eye = Vec3::new(2.6, 1.9, 3.6);
+    let view_proj = directx::perspective(
+        45.0f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    ) * look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+    let image = render_custom_golden(&device, &queue, &mut renderer, &frame, view_proj, eye);
+    let non_black = non_black_pixels(&image);
+    assert!(
+        non_black > 500,
+        "custom skinned cube must render through prepass+equal pass, got {non_black} pixels"
+    );
+    // param[0] = (0.25, 0.5, 0.75) linear encoded to sRGB is ~(137, 188, 225).
+    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
+    let pixel = &image[center..center + 4];
+    println!(
+        "custom shader golden center: rgba {:?}, non-black {non_black}",
+        pixel
+    );
+    for (channel, expected) in [137i32, 188, 225].into_iter().enumerate() {
+        let delta = (i32::from(pixel[channel]) - expected).abs();
+        assert!(
+            delta <= 4,
+            "custom shader color channel {channel} = {}, expected ~{expected}",
+            pixel[channel]
+        );
+    }
+    assert!(pixel[3] >= 250, "custom shader alpha = {}", pixel[3]);
 }
