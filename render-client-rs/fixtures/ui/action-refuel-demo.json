@@ -55,6 +55,14 @@
               "action": {
                 "id": "start-hub-dialogue"
               }
+            },
+            {
+              "type": "button",
+              "text": "Close dialogue",
+              "action": {
+                "id": "close-dialogue",
+                "payload": "{{dialogue_session_id}}"
+              }
             }
           ]
         }

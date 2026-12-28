@@ -342,6 +342,7 @@ sets the Ctrl+S target for built-in or external editor documents.
 `render-client-rs/fixtures/ui/action-refuel-demo.json` is a generic synthetic
 v3 document (no game HUD/content) used by contract tests for UI action wiring.
 It contains `refuel` (no payload), `start-hub-dialogue` (no payload),
+`close-dialogue` (`{{dialogue_session_id}}`, binding-provided),
 `buy-market-item` (`laser_mk1|1`) and `sell-market-item`
 (`{{sell_item_id}}|1`, binding-provided).
 

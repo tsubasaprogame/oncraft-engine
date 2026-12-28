@@ -1497,6 +1497,34 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action close dialogue wire json from fixture contract dispatches once`() = runBlocking {
+        val fixture = interactionFixture()
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            gate.submit(org.oncraft.render.api.RenderJson.decodeCommand(uiActionWireContract("start-hub-dialogue")))
+            drain(gate, fixture.flight)
+            val sessionId = assertNotNull(fixture.activeDialogueSessionId())
+
+            val closeJson = uiActionWireContract("close-dialogue").replace("session-1", sessionId)
+            gate.submit(org.oncraft.render.api.RenderJson.decodeCommand(closeJson))
+            val ack = drain(gate, fixture.flight).single()
+            val replay = gate.submit(org.oncraft.render.api.RenderJson.decodeCommand(closeJson))
+            val secondDrain = drain(gate, fixture.flight)
+
+            assertTrue(ack.accepted)
+            assertEquals(ack, replay)
+            assertTrue(secondDrain.isEmpty())
+            assertNull(fixture.activeDialogueSessionId())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `ui action buy and sell wire json from fixture contract mutates domain once`() = runBlocking {
         val fixture = interactionFixture(
             initialFacilityId = INTERACTION_OTHER_FACILITY,

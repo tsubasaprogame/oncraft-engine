@@ -56,5 +56,20 @@
     "quantity": null,
     "uiActionId": "start-hub-dialogue",
     "type": "COMMAND"
+  },
+  "close-dialogue": {
+    "schemaVersion": 1,
+    "commandId": "cmd-close-dialogue-1",
+    "kind": "UI_ACTION",
+    "x": null,
+    "y": null,
+    "slotIndex": null,
+    "targetId": null,
+    "sessionId": null,
+    "choiceId": null,
+    "quantity": null,
+    "uiActionId": "close-dialogue",
+    "uiActionPayload": "session-1",
+    "type": "COMMAND"
   }
 }
