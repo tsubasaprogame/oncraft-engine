@@ -1247,7 +1247,7 @@ class CommandGateTest {
             val ack = drain(gate, fixture.flight).single()
             assertFalse(ack.accepted)
             assertEquals(200L, fixture.player().credits)
-            assertEquals(2, fixture.marketSlices!!.market(INTERACTION_OTHER_FACILITY)!!.tabs.single().offers.single().stock)
+            assertEquals(2, assertNotNull(assertNotNull(fixture.marketSlices).market(INTERACTION_OTHER_FACILITY)).tabs.single().offers.single().stock)
         } finally {
             fixture.close()
         }
@@ -1306,7 +1306,7 @@ class CommandGateTest {
             val afterBuy = fixture.player()
             assertEquals(100L, afterBuy.credits)
             val bought = afterBuy.inventory.all().single { it.templateId == "laser_mk1" }
-            assertEquals(1, fixture.marketSlices!!.market(INTERACTION_OTHER_FACILITY)!!.tabs.single().offers.single().stock)
+            assertEquals(1, assertNotNull(assertNotNull(fixture.marketSlices).market(INTERACTION_OTHER_FACILITY)).tabs.single().offers.single().stock)
 
             val sell = RenderCommand(commandId = "ui-sell-1", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "${bought.id}|1")
             val sellPending = gate.submit(sell)
@@ -1320,8 +1320,9 @@ class CommandGateTest {
             assertTrue(sellReplayDrain.isEmpty())
             val afterSell = fixture.player()
             assertTrue(afterSell.inventory.all().none { it.templateId == "laser_mk1" })
-            assertEquals(2, fixture.marketSlices!!.market(INTERACTION_OTHER_FACILITY)!!.tabs.single().offers.single().stock)
-            assertTrue(afterSell.credits > 100L)
+            val marketState = assertNotNull(fixture.marketSlices).market(INTERACTION_OTHER_FACILITY)
+            assertEquals(2, assertNotNull(marketState).tabs.single().offers.single().stock)
+            assertEquals(150L, afterSell.credits)
             assertTrue(buyTick > 0L)
 
             val badSell = RenderCommand(commandId = "ui-sell-bad-id", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "missing-instance|1")
@@ -1330,13 +1331,11 @@ class CommandGateTest {
             assertFalse(badSellAck.accepted)
             val afterBadSell = fixture.player()
             assertEquals(afterSell.credits, afterBadSell.credits)
-            assertEquals(2, fixture.marketSlices!!.market(INTERACTION_OTHER_FACILITY)!!.tabs.single().offers.single().stock)
+            assertEquals(2, assertNotNull(assertNotNull(fixture.marketSlices).market(INTERACTION_OTHER_FACILITY)).tabs.single().offers.single().stock)
         } finally {
             fixture.close()
         }
     }
-
-
 
     @Test
     fun `ui action refuel forwards actual session tick through gate`() {
@@ -1398,13 +1397,38 @@ class CommandGateTest {
             val refuelEvent = creditEvents.single { it.delta == -18L }
             assertEquals(1, seenTicks.size)
             assertEquals(expectedTick, seenTicks.single())
-            assertTrue(refuelEvent.timestampMs > 0L)
+            assertEquals(org.oncraft.event.model.EventFactory.at(expectedTick), refuelEvent.timestampMs)
 
             val fresh = RenderCommand(commandId = "ui-refuel-full", kind = RenderCommandKind.UI_ACTION, uiActionId = "refuel")
             gate.submit(fresh)
             val full = drain(gate, fixture.flight).single()
             assertFalse(full.accepted)
             assertEquals(82L, fixture.player().credits)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `ui action refuel rejects wrong facility without mutation`() = runBlocking {
+        val fixture = interactionFixture(initialFacilityId = INTERACTION_OTHER_FACILITY)
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            val galaxy = fixture.galaxy.galaxy().getOrThrow()
+            val current = fixture.galaxy.current().getOrThrow() as org.oncraft.galaxy.model.GalaxyState.Active
+            fixture.galaxy.restore(galaxy, current.copy(fuel = galaxy.startFuel - 2)).getOrThrow()
+            fixture.playerEngine.addCredits(100, 0L).getOrThrow()
+
+            gate.submit(RenderCommand(commandId = "ui-refuel-wrong-facility", kind = RenderCommandKind.UI_ACTION, uiActionId = "refuel"))
+            val ack = drain(gate, fixture.flight).single()
+
+            assertFalse(ack.accepted)
+            assertEquals(galaxy.startFuel - 2, fixture.galaxy.current().getOrThrow().fuel)
+            assertEquals(100L, fixture.player().credits)
         } finally {
             fixture.close()
         }
@@ -1840,8 +1864,12 @@ internal fun interactionFixture(
             playerId = INTERACTION_PLAYER,
             credits = playerCredits,
             inventory = Inventory.EMPTY,
-            ships = listOf(ShipInstance(id = INTERACTION_PLAYER, templateId = "scout", name = "Scout", hullId = "hull_mk1")),
-            activeShipId = INTERACTION_PLAYER,
+            ships = if (marketFactory != null) {
+                listOf(ShipInstance(id = INTERACTION_PLAYER, templateId = "scout", name = "Scout", hullId = "hull_mk1"))
+            } else {
+                emptyList()
+            },
+            activeShipId = if (marketFactory != null) INTERACTION_PLAYER else null,
         ),
         eventBus,
     )
