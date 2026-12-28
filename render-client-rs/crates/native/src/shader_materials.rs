@@ -493,4 +493,42 @@ fn fs_main() -> @location(0) vec4<f32> {
         let no_depth = document_json(r#","blend":"alpha""#);
         parse_shader_material(&no_depth).expect("transparent without fs_depth is valid");
     }
+    #[test]
+    fn parse_load_matrix_covers_both_abis_and_transparent_fs_depth_contract() {
+        let wgsl_depth = serde_json::to_string(&format!("{WGSL}\n@fragment fn fs_depth() {{ }}\n"))
+            .expect("escape wgsl");
+        let plain = serde_json::to_string(WGSL).expect("escape wgsl");
+        let cases = [
+            ("model", "opaque", wgsl_depth.clone(), true),
+            ("model", "alpha", wgsl_depth.clone(), false),
+            ("model", "additive", wgsl_depth.clone(), false),
+            ("model", "alpha", plain.clone(), true),
+            ("skinned", "opaque", wgsl_depth.clone(), true),
+            ("skinned", "alpha", wgsl_depth.clone(), false),
+            ("skinned", "additive", wgsl_depth.clone(), false),
+            ("skinned", "additive", plain.clone(), true),
+        ];
+        for (idx, (abi, blend, wgsl, ok)) in cases.into_iter().enumerate() {
+            let json = format!(
+                r#"{{"format":"oncraft.shader-material","version":1,"name":"m-{idx}","abi":"{abi}","blend":"{blend}","wgsl":{wgsl}}}"#
+            );
+            let parsed = parse_shader_material(&json);
+            assert_eq!(
+                ok,
+                parsed.is_ok(),
+                "parse abi={abi} blend={blend} ok={ok} err={parsed:?}"
+            );
+            let path = std::env::temp_dir().join(format!(
+                "oncraft-shader-matrix-{abi}-{blend}-{idx}-{ok}.json"
+            ));
+            std::fs::write(&path, &json).expect("write temp shader doc");
+            let loaded = ShaderMaterialDocument::load(&path);
+            assert_eq!(
+                ok,
+                loaded.is_ok(),
+                "load abi={abi} blend={blend} ok={ok} err={loaded:?}"
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
