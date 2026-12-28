@@ -22,9 +22,11 @@ class IronYardDemoServerTest {
     @Test
     fun `json client receives an iron yard snapshot and an input ack`() {
         val simulation = IronYardDemoSimulation()
-        IronYardDemoServer(port = 0, simulation = simulation).use { server ->
+        val connected = java.util.concurrent.CountDownLatch(1)
+        IronYardDemoServer(port = 0, simulation = simulation, onClientConnected = { connected.countDown() }).use { server ->
             server.start()
             Socket("127.0.0.1", server.localPort).use { socket ->
+                assertTrue(connected.await(5, java.util.concurrent.TimeUnit.SECONDS), "server did not accept client")
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(
                     InputStreamReader(socket.getInputStream(), Charsets.UTF_8),
@@ -75,9 +77,11 @@ class IronYardDemoServerTest {
     fun `wire input starts heat holds W to accelerate and releases keys cleanly`() {
         val simulation = IronYardDemoSimulation(publishEveryTicks = 1L)
         val sim = simulation.simulation
-        IronYardDemoServer(port = 0, simulation = simulation).use { server ->
+        val connected = java.util.concurrent.CountDownLatch(1)
+        IronYardDemoServer(port = 0, simulation = simulation, onClientConnected = { connected.countDown() }).use { server ->
             server.start()
             Socket("127.0.0.1", server.localPort).use { socket ->
+                assertTrue(connected.await(5, java.util.concurrent.TimeUnit.SECONDS), "server did not accept client")
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(
                     InputStreamReader(socket.getInputStream(), Charsets.UTF_8),
@@ -158,9 +162,11 @@ class IronYardDemoServerTest {
     fun `wire tune paint velocity and angle actions reach authoritative simulation`() {
         val simulation = IronYardDemoSimulation(publishEveryTicks = 1L)
         val sim = simulation.simulation
-        IronYardDemoServer(port = 0, simulation = simulation).use { server ->
+        val connected = java.util.concurrent.CountDownLatch(1)
+        IronYardDemoServer(port = 0, simulation = simulation, onClientConnected = { connected.countDown() }).use { server ->
             server.start()
             Socket("127.0.0.1", server.localPort).use { socket ->
+                assertTrue(connected.await(5, java.util.concurrent.TimeUnit.SECONDS), "server did not accept client")
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
                 val output = socket.getOutputStream()

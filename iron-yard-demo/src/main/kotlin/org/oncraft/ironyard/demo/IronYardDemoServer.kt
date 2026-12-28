@@ -15,6 +15,7 @@ class IronYardDemoServer(
     port: Int,
     private val simulation: IronYardDemoSimulation,
     protocolMode: RenderProtocolMode = RenderProtocolMode.JSON,
+    onClientConnected: () -> Unit = {},
 ) : AutoCloseable {
     private val server = RenderTcpServer(
         port = port,
@@ -22,7 +23,10 @@ class IronYardDemoServer(
         disconnectedAckRetention = 256,
         deltaEnabled = false,
         protocolMode = protocolMode,
-        onClientConnected = { simulation.requestFullGeometrySync() },
+        onClientConnected = {
+            simulation.requestFullGeometrySync()
+            onClientConnected()
+        },
         mergePendingSnapshots = ::mergeIronYardSnapshots,
     )
 
