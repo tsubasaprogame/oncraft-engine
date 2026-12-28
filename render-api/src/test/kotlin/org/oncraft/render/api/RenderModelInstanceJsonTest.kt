@@ -2,6 +2,7 @@ package org.oncraft.render.api
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -29,5 +30,11 @@ class RenderModelInstanceJsonTest {
         assertFalse(absentJson.contains("shaderMaterialId"))
         val decodedAbsent = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(absentJson))
         assertNull(decodedAbsent.modelInstances.single().shaderMaterialId)
+    }
+
+    @Test
+    fun `model instance shaderMaterialId rejects invalid token on decode`() {
+        val bad = """{"schemaVersion":1,"sequence":1,"tick":1,"systemId":"s","worldPhase":"PLANNING","ships":[],"bodies":[],"modelInstances":[{"id":"i1","modelId":"m1","shaderMaterialId":"bad/id"}],"type":"SNAPSHOT"}"""
+        assertFailsWith<Exception> { RenderJson.decodeServerMessage(bad) }
     }
 }
