@@ -377,4 +377,42 @@ class TcpNetworkModeTest {
             host.close()
         }
     }
+
+
+    @Test
+    fun `one client disconnect does not remove the other player`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }
+                host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+
+            clients[1].disconnect("leave")
+            awaitCondition(message = "disconnect not observed") {
+                host.poll()
+                host.connectedClientCount == 1
+            }
+
+            assertEquals(listOf("player-1"), host.readyPlayerIds)
+            assertEquals(2, host.playerCount)
+
+            clients[0].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "remaining input did not arrive") {
+                host.poll()
+                host.pendingInputCount == 1
+            }
+            host.tick().getOrThrow()
+            awaitCondition(message = "remaining ack not received") {
+                clients[0].poll()
+                clients[0].acknowledgements.isNotEmpty()
+            }
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
 }
