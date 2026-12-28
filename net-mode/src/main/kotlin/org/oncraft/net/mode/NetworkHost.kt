@@ -1,5 +1,6 @@
 package org.oncraft.net.mode
 
+import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
 import org.oncraft.net.Ack
 import org.oncraft.net.InputFrame
@@ -125,6 +126,12 @@ class NetworkHost private constructor(
     private val closedRuntimeInstances = mutableListOf<WeakReference<PocketRuntime>>()
     private var tickInProgress = false
     private var runtimeCallbackInProgress = false
+    private val eventJournal = PocketEventJournal()
+    private var stagingPocketId: String? = null
+    private val stagedDrafts = mutableListOf<PocketEventDraft>()
+    private val stagedIds = linkedSetOf<String>()
+    private val reservedDraftIds = linkedSetOf<String>()
+    private var stagingGeneration = 0L
     private val accepting = AtomicBoolean(true)
     private val acceptThread: Thread
     private var connectionCounter: Long = 0L
@@ -208,6 +215,46 @@ class NetworkHost private constructor(
     }
 
     fun isPocketQuarantined(pocketId: String): Boolean = pocketId.trim() in quarantinedPockets
+
+    /** Owner-read global/campaign journal view (bounded, gap-aware). */
+    fun readCampaignEvents(cursor: Long = 1L, limit: Int = 50): PocketEventPage =
+        eventJournal.read(cursor = cursor, limit = limit, pocketId = null)
+
+    /** Owner-read pocket view (includes campaign events + local events from that pocket). */
+    fun readPocketEvents(pocketId: String, cursor: Long = 1L, limit: Int = 50): Result<PocketEventPage> {
+        val normalized = pocketId.trim()
+        if (normalized.isEmpty() || normalized !in pocketWorlds) return Result.Failure(OnCraftError.ValidationError("pocketId not registered"))
+        return Result.Success(eventJournal.read(cursor = cursor, limit = limit, pocketId = normalized))
+    }
+
+    private fun beginEventStaging(pocketId: String) {
+        stagingGeneration += 1L
+        stagingPocketId = pocketId
+        stagedDrafts.clear()
+        stagedIds.clear()
+    }
+
+    private fun endEventStaging(): List<PocketEventDraft> {
+        val drafts = stagedDrafts.toList()
+        stagingPocketId = null
+        stagedDrafts.clear()
+        stagedIds.clear()
+        return drafts
+    }
+
+    private fun stageDraftFromCallback(draft: PocketEventDraft, generation: Long, ownerThread: Thread): Result<Unit> {
+        if (!runtimeCallbackInProgress || stagingGeneration != generation || Thread.currentThread() !== ownerThread) return Result.Failure(OnCraftError.ValidationError("Event staging is not active"))
+        val pocketId = stagingPocketId
+            ?: return Result.Failure(OnCraftError.ValidationError("Event staging is not active"))
+        if (stagedDrafts.size >= eventJournal.maxEventsPerStep) {
+            return Result.Failure(OnCraftError.ValidationError("Too many staged events for step (max ${eventJournal.maxEventsPerStep})"))
+        }
+        val validated = eventJournal.validateDraft(draft, stagedIds + reservedDraftIds)
+        if (validated is Result.Failure) return validated
+        stagedDrafts += draft
+        stagedIds += draft.eventId
+        return Result.Success(Unit)
+    }
 
     private fun bumpPocketPolicyGeneration(pocketId: String) {
         pocketPolicyGenerations[pocketId] = (pocketPolicyGenerations[pocketId] ?: 0L) + 1L
@@ -489,32 +536,45 @@ class NetworkHost private constructor(
 
         // Optional runtime hook for actual scheduled steps only. Failure quarantines pocket (no step).
         val effectiveStepOrder = mutableListOf<String>()
+        val stagedByPocket = linkedMapOf<String, List<PocketEventDraft>>()
+        reservedDraftIds.clear()
         for (pocketId in stepOrder) {
             if (pocketId in quarantinedPockets) continue
             val runtime = pocketRuntimes[pocketId]
             if (runtime != null) {
                 val world = pocketWorlds[pocketId]
+                beginEventStaging(pocketId)
+                val generation = stagingGeneration
+                val ownerThread = Thread.currentThread()
                 val context = PocketStepContext(
                     pocketId = pocketId,
                     localTick = (world?.tick ?: 0L) + 1L,
                     hostTick = nextHostTick,
+                    stager = { draft -> stageDraftFromCallback(draft, generation, ownerThread) },
+                    active = { runtimeCallbackInProgress && stagingGeneration == generation && stagingPocketId == pocketId && Thread.currentThread() === ownerThread },
                 )
-                val failureMessage = try {
-                    runtimeCallbackInProgress = true
-                    runtime.onPocketStep(context)
-                    null
-                } catch (t: Exception) {
-                    "Pocket runtime failed for '$pocketId' (quarantined before world step): ${t.message ?: t::class.simpleName}"
-                } catch (t: Throwable) {
-                    // Fatal JVM errors are not swallowed as normal callback failures.
-                    throw t
+                val failureMessage: String?
+                val drafts: List<PocketEventDraft>
+                try {
+                    failureMessage = try {
+                        runtimeCallbackInProgress = true
+                        runtime.onPocketStep(context)
+                        null
+                    } catch (t: Exception) {
+                        "Pocket runtime failed for '$pocketId' (quarantined before world step): ${t.message ?: t::class.simpleName}"
+                    } catch (t: Throwable) {
+                        throw t
+                    } finally {
+                        runtimeCallbackInProgress = false
+                    }
                 } finally {
-                    runtimeCallbackInProgress = false
+                    drafts = endEventStaging(); context.closeStaging()
                 }
                 if (failureMessage != null) {
                     quarantinePocket(pocketId, failureMessage)
                     continue
                 }
+                if (drafts.isNotEmpty()) { stagedByPocket[pocketId] = drafts; reservedDraftIds.addAll(drafts.map { it.eventId }) }
             }
             effectiveStepOrder += pocketId
         }
@@ -662,14 +722,19 @@ class NetworkHost private constructor(
                 }
             }
 
+        val completedDrafts = mutableListOf<Triple<String, Long, List<PocketEventDraft>>>()
         for (pocketId in effectiveStepOrder) {
             val world = pocketWorlds[pocketId] ?: continue
-            when (val stepped = world.step()) {
+            val localTick = world.tick + 1L
+            when(val stepped=world.step()) {
                 is Result.Failure -> return Result.Failure(stepped.error)
                 is Result.Success -> Unit
             }
+            val drafts=stagedByPocket[pocketId].orEmpty()
+            if(drafts.isNotEmpty()) completedDrafts += Triple(pocketId,localTick,drafts)
         }
         hostTickCounter += 1
+        for((pocketId,localTick,drafts) in completedDrafts) eventJournal.commitDrafts(hostTickCounter,pocketId,localTick,drafts)
         // Consume explicit turn-step requests only after successful step.
         for (pocketId in effectiveStepOrder) {
             pocketPendingTurnSteps.remove(pocketId)
@@ -708,6 +773,7 @@ class NetworkHost private constructor(
             ),
         )
         } finally {
+            reservedDraftIds.clear()
             tickInProgress = false
         }
     }
