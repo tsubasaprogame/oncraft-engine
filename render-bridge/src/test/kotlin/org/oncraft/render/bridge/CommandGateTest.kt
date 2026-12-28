@@ -1214,6 +1214,131 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action buy market item rejects wrong facility without mutation`() = runBlocking {
+        val fixture = interactionFixture(
+            initialFacilityId = INTERACTION_HUB_FACILITY,
+            playerCredits = 200,
+            marketFactory = { playerEngine ->
+                org.oncraft.app.slices.session.MarketSlices(
+                    markets = mapOf(
+                        INTERACTION_OTHER_FACILITY to org.oncraft.market.model.Market(
+                            facilityId = INTERACTION_OTHER_FACILITY,
+                            tabs = listOf(
+                                org.oncraft.market.model.MarketTab(
+                                    id = "all",
+                                    labelKey = "all",
+                                    offers = listOf(org.oncraft.market.model.MarketOffer(org.oncraft.market.model.MarketKind.MODULE, "laser_mk1", 100, stock = 2)),
+                                ),
+                            ),
+                        ),
+                    ),
+                    engine = org.oncraft.market.engine.MarketEngine,
+                    playerEngine = playerEngine,
+                )
+            },
+        )
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            gate.submit(RenderCommand(commandId = "ui-buy-wrong", kind = RenderCommandKind.UI_ACTION, uiActionId = "buy-market-item", uiActionPayload = "laser_mk1|1"))
+            val ack = drain(gate, fixture.flight).single()
+            assertFalse(ack.accepted)
+            assertEquals(200L, fixture.player().credits)
+            assertEquals(2, fixture.marketSlices!!.market(INTERACTION_OTHER_FACILITY)!!.tabs.single().offers.single().stock)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `ui action market buy and sell mutate domain once through real gate`() = runBlocking {
+        val fixture = interactionFixture(
+            initialFacilityId = INTERACTION_OTHER_FACILITY,
+            playerCredits = 200,
+            marketFactory = { playerEngine ->
+                org.oncraft.app.slices.session.MarketSlices(
+                    markets = mapOf(
+                        INTERACTION_OTHER_FACILITY to org.oncraft.market.model.Market(
+                            facilityId = INTERACTION_OTHER_FACILITY,
+                            tabs = listOf(
+                                org.oncraft.market.model.MarketTab(
+                                    id = "all",
+                                    labelKey = "all",
+                                    offers = listOf(
+                                        org.oncraft.market.model.MarketOffer(
+                                            org.oncraft.market.model.MarketKind.MODULE,
+                                            "laser_mk1",
+                                            100,
+                                            stock = 2,
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    engine = org.oncraft.market.engine.MarketEngine,
+                    playerEngine = playerEngine,
+                )
+            },
+        )
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            repeat(3) { fixture.flight.tick(1).getOrThrow() }
+            val buyTick = fixture.flight.gameTime.tick
+
+            val buy = RenderCommand(commandId = "ui-buy-1", kind = RenderCommandKind.UI_ACTION, uiActionId = "buy-market-item", uiActionPayload = "laser_mk1|1")
+            val buyPending = gate.submit(buy)
+            val buyAck = drain(gate, fixture.flight).single()
+            val buyReplay = gate.submit(buy)
+            val buyReplayDrain = drain(gate, fixture.flight)
+
+            assertNull(buyPending)
+            assertTrue(buyAck.accepted)
+            assertEquals(buyAck, buyReplay)
+            assertTrue(buyReplayDrain.isEmpty())
+            val afterBuy = fixture.player()
+            assertEquals(100L, afterBuy.credits)
+            val bought = afterBuy.inventory.all().single { it.templateId == "laser_mk1" }
+            assertEquals(1, fixture.marketSlices!!.market(INTERACTION_OTHER_FACILITY)!!.tabs.single().offers.single().stock)
+
+            val sell = RenderCommand(commandId = "ui-sell-1", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "${bought.id}|1")
+            val sellPending = gate.submit(sell)
+            val sellAck = drain(gate, fixture.flight).single()
+            val sellReplay = gate.submit(sell)
+            val sellReplayDrain = drain(gate, fixture.flight)
+
+            assertNull(sellPending)
+            assertTrue(sellAck.accepted)
+            assertEquals(sellAck, sellReplay)
+            assertTrue(sellReplayDrain.isEmpty())
+            val afterSell = fixture.player()
+            assertTrue(afterSell.inventory.all().none { it.templateId == "laser_mk1" })
+            assertEquals(2, fixture.marketSlices!!.market(INTERACTION_OTHER_FACILITY)!!.tabs.single().offers.single().stock)
+            assertTrue(afterSell.credits > 100L)
+            assertTrue(buyTick > 0L)
+
+            val badSell = RenderCommand(commandId = "ui-sell-bad-id", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "missing-instance|1")
+            gate.submit(badSell)
+            val badSellAck = drain(gate, fixture.flight).single()
+            assertFalse(badSellAck.accepted)
+            val afterBadSell = fixture.player()
+            assertEquals(afterSell.credits, afterBadSell.credits)
+            assertEquals(2, fixture.marketSlices!!.market(INTERACTION_OTHER_FACILITY)!!.tabs.single().offers.single().stock)
+        } finally {
+            fixture.close()
+        }
+    }
+
+
+
+    @Test
     fun `ui action refuel forwards actual session tick through gate`() {
         val fixture = interactionFixture()
         val ticks = mutableListOf<Long>()
@@ -1567,6 +1692,7 @@ internal data class InteractionFixture(
     val activityRegistry: ActivityRegistry,
     val transitions: LocationTransitionService,
     val eventBus: InMemoryEventBus,
+    val marketSlices: org.oncraft.app.slices.session.MarketSlices? = null,
 ) {
     fun provider() = boundary
 
@@ -1589,6 +1715,8 @@ internal fun interactionGate(fixture: InteractionFixture) = CommandGate(
 
 internal fun interactionFixture(
     initialFacilityId: String = INTERACTION_HUB_FACILITY,
+    marketFactory: ((PlayerEngine) -> org.oncraft.app.slices.session.MarketSlices)? = null,
+    playerCredits: Long = 0,
 ): InteractionFixture {
     val activityRegistry = ActivityRegistry()
     activityRegistry.register(
@@ -1708,8 +1836,19 @@ internal fun interactionFixture(
     }
     val playerEngine = PlayerEngine(
         INTERACTION_PLAYER,
-        PlayerState.Active(playerId = INTERACTION_PLAYER, credits = 0, inventory = Inventory.EMPTY),
+        PlayerState.Active(
+            playerId = INTERACTION_PLAYER,
+            credits = playerCredits,
+            inventory = Inventory.EMPTY,
+            ships = listOf(ShipInstance(id = INTERACTION_PLAYER, templateId = "scout", name = "Scout", hullId = "hull_mk1")),
+            activeShipId = INTERACTION_PLAYER,
+        ),
         eventBus,
+    )
+    val marketSlices = marketFactory?.invoke(playerEngine) ?: org.oncraft.app.slices.session.MarketSlices(
+        markets = emptyMap(),
+        engine = org.oncraft.market.engine.MarketEngine,
+        playerEngine = playerEngine,
     )
     val activities = ActivitySlices(
         engine = ActivityEngine(activityRegistry, emptyMap()),
@@ -1764,15 +1903,12 @@ internal fun interactionFixture(
             dialogues = dialogues,
             galaxy = galaxy,
             activityRegistry = activityRegistry,
-            markets = org.oncraft.app.slices.session.MarketSlices(
-                markets = emptyMap(),
-                engine = org.oncraft.market.engine.MarketEngine,
-                playerEngine = playerEngine,
-            ),
+            markets = marketSlices,
         ),
         playerEngine = playerEngine,
         activityRegistry = activityRegistry,
         transitions = LocationTransitionService(galaxy, transitionMutex) { flight },
         eventBus = eventBus,
+        marketSlices = marketSlices,
     )
 }
