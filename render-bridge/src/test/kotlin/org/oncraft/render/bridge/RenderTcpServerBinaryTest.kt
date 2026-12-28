@@ -234,7 +234,7 @@ class RenderTcpServerBinaryTest {
 
     @Test
     fun `connection stats are retained after disconnect`() {
-        val logs = mutableListOf<String>()
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
         val server = RenderTcpServer(
             port = 0,
             onCommand = { command -> CommandAck(commandId = command.commandId, accepted = true) },
@@ -259,6 +259,7 @@ class RenderTcpServerBinaryTest {
             }
 
             assertTrue(await { server.lastConnectionStats() != null })
+            assertTrue(await { logs.any { it.contains("client disconnected") && it.contains("messagesIn=1") } })
             val stats = assertNotNull(server.lastConnectionStats())
             assertEquals("json", stats.protocol)
             assertEquals(1, stats.messagesIn)
