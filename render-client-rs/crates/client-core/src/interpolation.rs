@@ -216,3 +216,44 @@ pub fn ships_with_model(snapshot: &RenderSnapshot) -> Vec<&RenderShip> {
         .filter(|ship| !ship.model_id.is_empty())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oncraft_protocol::{decode_server_line, RenderServerMessage};
+
+    fn snapshot_json(seq: i64, shader_material_id: Option<&str>) -> String {
+        let field = match shader_material_id {
+            Some(id) => format!(r#","shaderMaterialId":"{id}""#),
+            None => String::new(),
+        };
+        format!(
+            r#"{{"schemaVersion":1,"sequence":{seq},"tick":{seq},"systemId":"s","worldPhase":"PLANNING","ships":[],"bodies":[],"activities":[],"jumpPoints":[],"weapons":[],"shots":[],"modelInstances":[{{"id":"i1","modelId":"m1"{field}}}],"type":"SNAPSHOT"}}"#
+        )
+    }
+
+    fn snapshot(seq: i64, shader_material_id: Option<&str>) -> oncraft_protocol::RenderSnapshot {
+        match decode_server_line(&snapshot_json(seq, shader_material_id)).expect("decode") {
+            RenderServerMessage::Snapshot(s) => s,
+            _ => panic!("snapshot"),
+        }
+    }
+
+    #[test]
+    fn full_snapshot_replaces_model_instance_shader_material_id() {
+        let mut state = SnapshotState::from_full(snapshot(1, Some("mat_a")));
+        assert_eq!(
+            state.snapshot.model_instances[0].shader_material_id.as_deref(),
+            Some("mat_a")
+        );
+
+        state = SnapshotState::from_full(snapshot(2, Some("mat_b")));
+        assert_eq!(
+            state.snapshot.model_instances[0].shader_material_id.as_deref(),
+            Some("mat_b")
+        );
+
+        state = SnapshotState::from_full(snapshot(3, None));
+        assert_eq!(state.snapshot.model_instances[0].shader_material_id, None);
+    }
+}
