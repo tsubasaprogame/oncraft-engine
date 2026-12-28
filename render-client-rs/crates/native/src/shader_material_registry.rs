@@ -5,7 +5,7 @@ use oncraft_wgpu_renderer::shader_material::{CustomShaderSpec, ShaderMaterialAbi
 
 use crate::shader_materials::{ShaderMaterialDocument, ShaderMaterialError};
 
-pub const MAX_SHADER_MATERIAL_ID_LEN: usize = 64;
+pub const MAX_SHADER_MATERIAL_ID_LEN: usize = oncraft_protocol::MAX_SHADER_MATERIAL_ID_LEN;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShaderMaterialRegistryError {
@@ -33,12 +33,7 @@ impl From<ShaderMaterialError> for ShaderMaterialRegistryError {
 }
 
 pub fn validate_shader_material_id(id: &str) -> Result<(), ShaderMaterialRegistryError> {
-    let ok = !id.is_empty()
-        && id.len() <= MAX_SHADER_MATERIAL_ID_LEN
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    if ok {
+    if oncraft_protocol::is_valid_shader_material_id(id) {
         Ok(())
     } else {
         Err(ShaderMaterialRegistryError::InvalidId(id.to_string()))
