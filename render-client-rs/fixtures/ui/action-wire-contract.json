@@ -71,5 +71,20 @@
     "uiActionId": "close-dialogue",
     "uiActionPayload": "session-1",
     "type": "COMMAND"
+  },
+  "choose-dialogue": {
+    "schemaVersion": 1,
+    "commandId": "cmd-choose-dialogue-1",
+    "kind": "UI_ACTION",
+    "x": null,
+    "y": null,
+    "slotIndex": null,
+    "targetId": null,
+    "sessionId": null,
+    "choiceId": null,
+    "quantity": null,
+    "uiActionId": "choose-dialogue",
+    "uiActionPayload": "session-1|advance",
+    "type": "COMMAND"
   }
 }

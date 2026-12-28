@@ -63,6 +63,14 @@
                 "id": "close-dialogue",
                 "payload": "{{dialogue_session_id}}"
               }
+            },
+            {
+              "type": "button",
+              "text": "Choose dialogue",
+              "action": {
+                "id": "choose-dialogue",
+                "payload": "{{dialogue_session_id}}|advance"
+              }
             }
           ]
         }
