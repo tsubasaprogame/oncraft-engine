@@ -1155,6 +1155,21 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action close dialogue rejects missing session id through real handler`() {
+        val gate = CommandGate(
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers { _, _ -> org.oncraft.core.errors.Result.Success(Unit) }),
+        )
+        val command = RenderCommand(commandId = "ui-close-bad", kind = RenderCommandKind.UI_ACTION, uiActionId = "close-dialogue")
+        val pending = gate.submit(command)
+        val ack = drain(gate, session()).single()
+        val replay = gate.submit(command)
+        assertNull(pending)
+        assertFalse(ack.accepted)
+        assertEquals("DOMAIN_REJECTED", ack.code)
+        assertEquals(ack, replay)
+    }
+
+    @Test
     fun `ui action start hub dialogue dispatches through real interaction boundary and replays ack`() {
         val fixture = interactionFixture()
         val gate = CommandGate(
