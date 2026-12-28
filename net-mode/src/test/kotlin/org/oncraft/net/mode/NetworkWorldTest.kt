@@ -150,4 +150,86 @@ class NetworkWorldTest {
         }
         return commands
     }
+
+    @Test
+    fun `transfer moves complete player state atomically and keeps worlds independent`() {
+        val source = NetworkWorld(maxPlayers = 2)
+        val target = NetworkWorld(maxPlayers = 2)
+        source.addPlayer("player-a").getOrThrow()
+        source.addPlayer("player-b").getOrThrow()
+        target.addPlayer("player-c").getOrThrow()
+
+        source.applyCommands("player-a", listOf(NetCommand("thrust", mapOf("amount" to "1")), NetCommand("turn", mapOf("amount" to "0.5")))).getOrThrow()
+        source.applyCommands("player-b", listOf(NetCommand("thrust", mapOf("amount" to "0.3")), NetCommand("turn", mapOf("amount" to "-1")))).getOrThrow()
+        source.step().getOrThrow()
+        source.applyCommands("player-a", listOf(NetCommand("thrust", mapOf("amount" to "0.7")), NetCommand("turn", mapOf("amount" to "-0.25")), NetCommand("brake", mapOf("amount" to "0.4")))).getOrThrow()
+        source.applyCommands("player-b", listOf(NetCommand("thrust", mapOf("amount" to "0.1")))).getOrThrow()
+        // Leave pending controls on both players (no step): transfer must carry A's controls exactly.
+
+        target.step().getOrThrow()
+        target.step().getOrThrow()
+
+        val sourceBefore = source.snapshotState()
+        val targetBefore = target.snapshotState()
+        val aBefore = sourceBefore.players.single { it.playerId == "player-a" }
+        val bBefore = sourceBefore.players.single { it.playerId == "player-b" }
+        assertTrue(aBefore.thrust != 0.0 || aBefore.turn != 0.0 || aBefore.brake != 0.0)
+
+        val transferred = source.transferPlayerTo(target, "player-a").getOrThrow()
+        assertEquals(aBefore, transferred)
+
+        val sourceAfter = source.snapshotState()
+        val targetAfter = target.snapshotState()
+        assertEquals(sourceBefore.tick, sourceAfter.tick, "source tick must not change")
+        assertEquals(targetBefore.tick, targetAfter.tick, "target tick must not change")
+        assertEquals(listOf("player-b"), sourceAfter.players.map { it.playerId })
+        assertEquals(bBefore, sourceAfter.players.single { it.playerId == "player-b" })
+        assertEquals(listOf("player-a", "player-c"), targetAfter.players.map { it.playerId })
+        assertEquals(aBefore, targetAfter.players.single { it.playerId == "player-a" })
+        assertEquals(targetBefore.players.single { it.playerId == "player-c" }, targetAfter.players.single { it.playerId == "player-c" })
+
+        val targetStep = target.step().getOrThrow()
+        assertEquals(targetBefore.tick + 1, targetStep)
+        val sourceStep = source.step().getOrThrow()
+        assertEquals(sourceBefore.tick + 1, sourceStep)
+
+        val targetMovedA = target.snapshotState().players.single { it.playerId == "player-a" }
+        assertTrue(targetMovedA.x != aBefore.x || targetMovedA.y != aBefore.y || targetMovedA.heading != aBefore.heading)
+        assertEquals(0.0, targetMovedA.thrust)
+        assertEquals(0.0, targetMovedA.turn)
+        assertEquals(0.0, targetMovedA.brake)
+
+        val sourceB = source.snapshotState().players.single { it.playerId == "player-b" }
+        assertTrue(sourceB.x != bBefore.x || sourceB.y != bBefore.y || sourceB.heading != bBefore.heading)
+        assertFalse(source.hasPlayer("player-a"))
+    }
+
+    @Test
+    fun `transfer rejects invalid cases and leaves both worlds unchanged`() {
+        val source = NetworkWorld(maxPlayers = 2)
+        val target = NetworkWorld(maxPlayers = 1)
+        source.addPlayer("player-a").getOrThrow()
+        source.addPlayer("player-b").getOrThrow()
+        target.addPlayer("player-a").getOrThrow()
+
+        source.applyCommands("player-a", listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+        val sourceBefore = source.snapshotState()
+        val targetBefore = target.snapshotState()
+
+        assertTrue(source.transferPlayerTo(source, "player-a") is org.oncraft.core.errors.Result.Failure)
+        assertTrue(source.transferPlayerTo(target, "missing") is org.oncraft.core.errors.Result.Failure)
+        assertTrue(source.transferPlayerTo(target, "player-a") is org.oncraft.core.errors.Result.Failure)
+
+        target.removePlayer("player-a")
+        target.addPlayer("player-c").getOrThrow()
+        val targetFullBefore = target.snapshotState()
+        assertTrue(source.transferPlayerTo(target, "player-a") is org.oncraft.core.errors.Result.Failure)
+
+        assertEquals(sourceBefore, source.snapshotState())
+        assertEquals(targetFullBefore, target.snapshotState())
+        assertTrue(source.hasPlayer("player-a"))
+        assertTrue(source.hasPlayer("player-b"))
+        assertTrue(target.hasPlayer("player-c"))
+        assertFalse(target.hasPlayer("player-a"))
+    }
 }

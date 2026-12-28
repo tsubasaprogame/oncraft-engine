@@ -99,6 +99,67 @@ class NetworkWorld(
     }
 
     /**
+     * Atomically transfers one player's complete simulation state to [target].
+     *
+     * The transfer moves authority-owned mutable state (position, velocity, heading and pending
+     * controls) without copying unrelated players and without changing either world's tick clock.
+     * Validation happens before mutation: absent source, same-world transfer, duplicate target id
+     * and target capacity failure leave both worlds unchanged. On success the player no longer
+     * exists in this world and exists in [target] with identical state.
+     */
+    fun transferPlayerTo(target: NetworkWorld, playerId: String): Result<PlayerWorldState> {
+        if (this === target) {
+            return Result.Failure(
+                OnCraftError.ValidationError(
+                    "Cannot transfer player '$playerId' into the same world",
+                ),
+            )
+        }
+        validatePlayerId(playerId)?.let { return Result.Failure(it) }
+        val source = players[playerId]
+            ?: return Result.Failure(
+                OnCraftError.ValidationError("Unknown world player '$playerId'"),
+            )
+        if (target.players.containsKey(playerId)) {
+            return Result.Failure(
+                OnCraftError.ValidationError(
+                    "Player '$playerId' already exists in target world",
+                ),
+            )
+        }
+        if (target.players.size >= target.maxPlayers) {
+            return Result.Failure(
+                OnCraftError.ValidationError(
+                    "Target world is full: ${target.maxPlayers} players, cannot transfer '$playerId'",
+                ),
+            )
+        }
+        val transferred = PlayerWorldState(
+            playerId = source.playerId,
+            x = source.x,
+            y = source.y,
+            vx = source.vx,
+            vy = source.vy,
+            heading = source.heading,
+            thrust = source.thrust,
+            turn = source.turn,
+            brake = source.brake,
+        )
+        target.players[playerId] = MutablePlayer(source.playerId).apply {
+            x = source.x
+            y = source.y
+            vx = source.vx
+            vy = source.vy
+            heading = source.heading
+            thrust = source.thrust
+            turn = source.turn
+            brake = source.brake
+        }
+        players.remove(playerId)
+        return Result.Success(transferred)
+    }
+
+    /**
      * Validates an input frame without mutating the world.
      *
      * [applyCommands] validates as it goes; callers such as predictive clients use this method
