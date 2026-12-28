@@ -48,6 +48,13 @@
                 "id": "sell-market-item",
                 "payload": "{{sell_item_id}}|1"
               }
+            },
+            {
+              "type": "button",
+              "text": "Open dialogue",
+              "action": {
+                "id": "start-hub-dialogue"
+              }
             }
           ]
         }

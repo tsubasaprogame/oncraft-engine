@@ -6078,6 +6078,55 @@ mod tests {
     }
 
     #[test]
+    fn dialogue_demo_fixture_hit_test_produces_start_hub_dialogue_wire_command() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
+        let document =
+            UiDocument::load(&base.join("action-refuel-demo.json")).expect("demo fixture loads");
+        document.validate().expect("demo fixture is valid");
+        let data = UiData::new();
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(
+            &document,
+            &UiFrameOptions {
+                screen: "station",
+                data: &data,
+                cursor: None,
+                marker: None,
+            },
+            [1280, 720],
+            &atlas(),
+            &mut state,
+        )
+        .expect("overlay builds");
+
+        let rect = action_rect(overlay.frame(), "start-hub-dialogue")
+            .expect("start-hub-dialogue action rect");
+        let (x, y) = ((rect[0] + rect[2]) * 0.5, (rect[1] + rect[3]) * 0.5);
+        let hit = oncraft_wgpu_renderer::hit_test(overlay.frame(), x, y)
+            .expect("hit start-hub-dialogue button");
+        let (id, payload) = action_id(hit).expect("ui action");
+        assert_eq!("start-hub-dialogue", id);
+        assert_eq!(None, payload);
+
+        let command = crate::input::ui_action_command(
+            "cmd-start-dialogue-1",
+            id.to_owned(),
+            payload.map(str::to_owned),
+        );
+        let line = oncraft_protocol::encode_command_line(&command).expect("encode ui action");
+        assert!(line.contains(r#""kind":"UI_ACTION""#), "{line}");
+        assert!(
+            line.contains(r#""uiActionId":"start-hub-dialogue""#),
+            "{line}"
+        );
+        assert!(!line.contains("uiActionPayload"), "{line}");
+        assert_eq!(
+            ui_action_wire_contract("start-hub-dialogue"),
+            normalize_ui_action_wire_json(&line)
+        );
+    }
+
+    #[test]
     fn market_demo_fixture_hit_test_produces_buy_and_sell_ui_action_wire_commands() {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
         let document =

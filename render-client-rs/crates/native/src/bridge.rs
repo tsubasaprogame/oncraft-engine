@@ -1115,6 +1115,48 @@ mod tests {
     }
 
     #[test]
+    fn send_ui_action_forwards_start_hub_dialogue_canonical_wire_json() {
+        let (port, server) = spawn_server(|stream| {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut actual: serde_json::Value =
+                serde_json::from_str(line.trim_end()).expect("command json");
+            actual["commandId"] = serde_json::Value::String("<command-id>".to_owned());
+
+            let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/ui/action-wire-contract.json");
+            let raw = std::fs::read_to_string(base).expect("wire contract fixture reads");
+            let contract: serde_json::Value =
+                serde_json::from_str(&raw).expect("wire contract fixture parses");
+            let mut expected = contract["start-hub-dialogue"].clone();
+            expected["commandId"] = serde_json::Value::String("<command-id>".to_owned());
+            assert_eq!(expected, actual);
+
+            let command = oncraft_protocol::decode_command_line(line.trim_end()).unwrap();
+            assert_eq!(RenderCommandKind::UiAction, command.kind);
+            let ack = format!(
+                "{{\"schemaVersion\":1,\"commandId\":\"{}\",\"accepted\":true,\"type\":\"COMMAND_ACK\"}}\n",
+                command.command_id
+            );
+            let mut writer = stream;
+            writer.write_all(ack.as_bytes()).unwrap();
+            writer.flush().unwrap();
+            thread::sleep(Duration::from_millis(200));
+        });
+
+        let mut session = NativeSession::new();
+        let mut client = session.connect("127.0.0.1", port, CONNECT_TIMEOUT).unwrap();
+        let id = client.send_ui_action("start-hub-dialogue", None).unwrap();
+        assert_eq!("1-0", id);
+        assert!(wait_until(Duration::from_secs(2), || {
+            client.pending_count() == 0
+        }));
+        client.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
     fn send_ui_action_forwards_buy_and_sell_canonical_wire_json() {
         let (port, server) = spawn_server(|stream| {
             let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());

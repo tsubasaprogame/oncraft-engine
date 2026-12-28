@@ -42,5 +42,19 @@
     "uiActionId": "sell-market-item",
     "uiActionPayload": "inst-42|1",
     "type": "COMMAND"
+  },
+  "start-hub-dialogue": {
+    "schemaVersion": 1,
+    "commandId": "cmd-start-dialogue-1",
+    "kind": "UI_ACTION",
+    "x": null,
+    "y": null,
+    "slotIndex": null,
+    "targetId": null,
+    "sessionId": null,
+    "choiceId": null,
+    "quantity": null,
+    "uiActionId": "start-hub-dialogue",
+    "type": "COMMAND"
   }
 }
