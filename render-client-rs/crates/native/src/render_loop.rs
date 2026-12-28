@@ -2124,6 +2124,12 @@ mod tests {
         let unresolved =
             model_instance_frame_for_with_registry(&state, &view, None).expect("frame");
         assert!(unresolved.instances[0].custom_shader.is_none());
+
+        let mut unknown_state = state.clone();
+        unknown_state.snapshot.model_instances[0].shader_material_id = Some("missing".to_string());
+        let unknown = model_instance_frame_for_with_registry(&unknown_state, &view, Some(&registry))
+            .expect("frame");
+        assert!(unknown.instances[0].custom_shader.is_none());
     }
 
     #[test]
