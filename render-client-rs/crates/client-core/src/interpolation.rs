@@ -243,13 +243,17 @@ mod tests {
     fn full_snapshot_replaces_model_instance_shader_material_id() {
         let mut state = SnapshotState::from_full(snapshot(1, Some("mat_a")));
         assert_eq!(
-            state.snapshot.model_instances[0].shader_material_id.as_deref(),
+            state.snapshot.model_instances[0]
+                .shader_material_id
+                .as_deref(),
             Some("mat_a")
         );
 
         state = SnapshotState::from_full(snapshot(2, Some("mat_b")));
         assert_eq!(
-            state.snapshot.model_instances[0].shader_material_id.as_deref(),
+            state.snapshot.model_instances[0]
+                .shader_material_id
+                .as_deref(),
             Some("mat_b")
         );
 

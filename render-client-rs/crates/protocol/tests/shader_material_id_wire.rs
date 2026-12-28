@@ -13,14 +13,21 @@ fn snapshot_json(shader_material_id: Option<&str>) -> String {
 #[test]
 fn json_absent_set_and_invalid_shader_material_id() {
     let absent = decode_server_line(&snapshot_json(None)).expect("absent decodes");
-    let RenderServerMessage::Snapshot(s) = &absent else { panic!("snapshot") };
+    let RenderServerMessage::Snapshot(s) = &absent else {
+        panic!("snapshot")
+    };
     assert_eq!(s.model_instances[0].shader_material_id, None);
     let encoded = serde_json::to_string(s).expect("encode");
     assert!(!encoded.contains("shaderMaterialId"));
 
     let set = decode_server_line(&snapshot_json(Some("mat_a-1"))).expect("set decodes");
-    let RenderServerMessage::Snapshot(s) = &set else { panic!("snapshot") };
-    assert_eq!(s.model_instances[0].shader_material_id.as_deref(), Some("mat_a-1"));
+    let RenderServerMessage::Snapshot(s) = &set else {
+        panic!("snapshot")
+    };
+    assert_eq!(
+        s.model_instances[0].shader_material_id.as_deref(),
+        Some("mat_a-1")
+    );
     let encoded = serde_json::to_string(s).expect("encode");
     assert!(encoded.contains("\"shaderMaterialId\":\"mat_a-1\""));
 

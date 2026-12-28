@@ -70,9 +70,10 @@ pub use model_scene::{
 pub use particle_presets::{load_particle_presets, ParticlePresetLoadError};
 pub use pick::{closest, ray_aabb, screen_ray, Aabb, Ray};
 pub use render_loop::{
-    camera_following_player, frame_for, model_instance_frame_for, model_instance_frame_for_with_registry, model_instance_world_model,
-    particle_frame_for, pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities,
-    visual_ships, ParticleAttachmentContext,
+    camera_following_player, frame_for, model_instance_frame_for,
+    model_instance_frame_for_with_registry, model_instance_world_model, particle_frame_for,
+    pbr_frame_for, skinned_frame_for, visual_bodies, visual_entities, visual_ships,
+    ParticleAttachmentContext,
 };
 pub use shader_materials::{
     load_shader_material, parse_shader_material, ShaderMaterialAbi, ShaderMaterialBlend,

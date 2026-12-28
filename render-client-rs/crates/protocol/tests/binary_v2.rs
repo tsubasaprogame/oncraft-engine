@@ -710,13 +710,20 @@ fn shader_material_id_json_and_binary_round_trip() {
             RenderServerMessage::Snapshot(snapshot) => snapshot,
             other => panic!("expected snapshot: {other:?}"),
         };
-        assert_eq!(snapshot.model_instances[0].shader_material_id.as_deref(), expected);
-        let envelope = envelope_from_server_message(&RenderServerMessage::Snapshot(snapshot.clone()))
-            .expect("envelope");
+        assert_eq!(
+            snapshot.model_instances[0].shader_material_id.as_deref(),
+            expected
+        );
+        let envelope =
+            envelope_from_server_message(&RenderServerMessage::Snapshot(snapshot.clone()))
+                .expect("envelope");
         let bytes = encode_envelope_frame(&envelope).expect("encode frame");
         let decoded = decode_frame(&bytes).expect("decode frame");
         let round_trip = snapshot_from(&decoded);
-        assert_eq!(round_trip.model_instances[0].shader_material_id.as_deref(), expected);
+        assert_eq!(
+            round_trip.model_instances[0].shader_material_id.as_deref(),
+            expected
+        );
     }
 
     let err = decode_server_line(&invalid).expect_err("invalid shaderMaterialId rejected");
@@ -728,8 +735,9 @@ fn shader_material_id_json_and_binary_round_trip() {
         other => panic!("expected snapshot: {other:?}"),
     };
     for bad in ["bad id", ""] {
-        let mut envelope = envelope_from_server_message(&RenderServerMessage::Snapshot(valid.clone()))
-            .expect("envelope");
+        let mut envelope =
+            envelope_from_server_message(&RenderServerMessage::Snapshot(valid.clone()))
+                .expect("envelope");
         if let Some(v2::render_envelope::Message::Snapshot(snapshot)) = envelope.message.as_mut() {
             snapshot.model_instances[0].shader_material_id = Some(bad.to_string());
         } else {
@@ -737,8 +745,12 @@ fn shader_material_id_json_and_binary_round_trip() {
         }
         let bytes = encode_envelope_frame(&envelope).expect("encode frame");
         let decoded = decode_frame(&bytes).expect("decode frame");
-        let err = payload_from_envelope(&decoded).expect_err("typed decode must reject invalid shaderMaterialId");
+        let err = payload_from_envelope(&decoded)
+            .expect_err("typed decode must reject invalid shaderMaterialId");
         let msg = err.to_string();
-        assert!(msg.contains("shaderMaterialId") || msg.to_lowercase().contains("ascii"), "{msg}");
+        assert!(
+            msg.contains("shaderMaterialId") || msg.to_lowercase().contains("ascii"),
+            "{msg}"
+        );
     }
 }

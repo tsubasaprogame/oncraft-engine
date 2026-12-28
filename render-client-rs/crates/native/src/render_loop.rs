@@ -744,7 +744,9 @@ pub fn model_instance_frame_for_with_registry(
         if let Some(emissive) = instance.emissive {
             draw.emissive = [emissive.r, emissive.g, emissive.b];
         }
-        if let (Some(registry), Some(id)) = (shader_registry, instance.shader_material_id.as_deref()) {
+        if let (Some(registry), Some(id)) =
+            (shader_registry, instance.shader_material_id.as_deref())
+        {
             draw.custom_shader = registry.resolve(
                 id,
                 oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::ModelScene,
@@ -873,7 +875,9 @@ pub fn snapshot_model_instances_for_with_registry(
         if let Some(emissive) = instance.emissive {
             draw.emissive = [emissive.r, emissive.g, emissive.b];
         }
-        if let (Some(registry), Some(id)) = (shader_registry, instance.shader_material_id.as_deref()) {
+        if let (Some(registry), Some(id)) =
+            (shader_registry, instance.shader_material_id.as_deref())
+        {
             draw.custom_shader = registry.resolve(
                 id,
                 oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::ModelScene,
@@ -2091,9 +2095,17 @@ mod tests {
         let state = model_instance_state(vec![RenderModelInstance {
             id: "ship-1".to_string(),
             model_id: "frigate".to_string(),
-            position: RenderVector3 { x: 16_003.0, y: 1.0, z: -7.0 },
+            position: RenderVector3 {
+                x: 16_003.0,
+                y: 1.0,
+                z: -7.0,
+            },
             rotation: RenderVector3::default(),
-            scale: RenderVector3 { x: 1.0, y: 1.0, z: 1.0 },
+            scale: RenderVector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
             tint: None,
             emissive: None,
             layer: None,
@@ -2105,10 +2117,12 @@ mod tests {
             attachments: vec![],
             shader_material_id: Some("mat_a".to_string()),
         }]);
-        let frame = model_instance_frame_for_with_registry(&state, &view, Some(&registry)).expect("frame");
+        let frame =
+            model_instance_frame_for_with_registry(&state, &view, Some(&registry)).expect("frame");
         assert!(frame.instances[0].custom_shader.is_some());
 
-        let unresolved = model_instance_frame_for_with_registry(&state, &view, None).expect("frame");
+        let unresolved =
+            model_instance_frame_for_with_registry(&state, &view, None).expect("frame");
         assert!(unresolved.instances[0].custom_shader.is_none());
     }
 
