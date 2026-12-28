@@ -1474,6 +1474,77 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action buy and sell wire json from fixture contract mutates domain once`() = runBlocking {
+        val fixture = interactionFixture(
+            initialFacilityId = INTERACTION_OTHER_FACILITY,
+            playerCredits = 200,
+            marketFactory = { playerEngine ->
+                org.oncraft.app.slices.session.MarketSlices(
+                    markets = mapOf(
+                        INTERACTION_OTHER_FACILITY to org.oncraft.market.model.Market(
+                            facilityId = INTERACTION_OTHER_FACILITY,
+                            tabs = listOf(
+                                org.oncraft.market.model.MarketTab(
+                                    id = "all",
+                                    labelKey = "all",
+                                    offers = listOf(
+                                        org.oncraft.market.model.MarketOffer(
+                                            org.oncraft.market.model.MarketKind.MODULE,
+                                            "laser_mk1",
+                                            100,
+                                            stock = 2,
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    engine = org.oncraft.market.engine.MarketEngine,
+                    playerEngine = playerEngine,
+                )
+            },
+        )
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            repeat(3) { fixture.flight.tick(1).getOrThrow() }
+
+            val buy = org.oncraft.render.api.RenderJson.decodeCommand(
+                """{"schemaVersion":1,"commandId":"cmd-buy-1","kind":"UI_ACTION","uiActionId":"buy-market-item","uiActionPayload":"laser_mk1|1","type":"COMMAND"}""",
+            )
+            gate.submit(buy)
+            val buyAck = drain(gate, fixture.flight).single()
+            val buyReplay = gate.submit(buy)
+            assertTrue(drain(gate, fixture.flight).isEmpty())
+            assertTrue(buyAck.accepted)
+            assertEquals(buyAck, buyReplay)
+            val afterBuy = fixture.player()
+            assertEquals(100L, afterBuy.credits)
+            val bought = afterBuy.inventory.all().single { it.templateId == "laser_mk1" }
+            val stockAfterBuy = assertNotNull(assertNotNull(fixture.marketSlices).market(INTERACTION_OTHER_FACILITY)).tabs.single().offers.single().stock
+            assertEquals(1, stockAfterBuy)
+
+            val sellJson = """{"schemaVersion":1,"commandId":"cmd-sell-1","kind":"UI_ACTION","uiActionId":"sell-market-item","uiActionPayload":"${bought.id}|1","type":"COMMAND"}"""
+            val sell = org.oncraft.render.api.RenderJson.decodeCommand(sellJson)
+            gate.submit(sell)
+            val sellAck = drain(gate, fixture.flight).single()
+            val sellReplay = gate.submit(sell)
+            assertTrue(drain(gate, fixture.flight).isEmpty())
+            assertTrue(sellAck.accepted)
+            assertEquals(sellAck, sellReplay)
+            val afterSell = fixture.player()
+            assertTrue(afterSell.inventory.all().none { it.templateId == "laser_mk1" })
+            assertEquals(2, assertNotNull(assertNotNull(fixture.marketSlices).market(INTERACTION_OTHER_FACILITY)).tabs.single().offers.single().stock)
+            assertEquals(150L, afterSell.credits)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `ui action start hub dialogue dispatches through real interaction boundary and replays ack`() {
         val fixture = interactionFixture()
         val gate = CommandGate(

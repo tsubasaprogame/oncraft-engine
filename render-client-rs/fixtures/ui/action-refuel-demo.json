@@ -32,6 +32,22 @@
               "action": {
                 "id": "refuel"
               }
+            },
+            {
+              "type": "button",
+              "text": "Buy module",
+              "action": {
+                "id": "buy-market-item",
+                "payload": "laser_mk1|1"
+              }
+            },
+            {
+              "type": "button",
+              "text": "Sell module",
+              "action": {
+                "id": "sell-market-item",
+                "payload": "{{sell_item_id}}|1"
+              }
             }
           ]
         }

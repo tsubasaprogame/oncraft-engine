@@ -6054,6 +6054,81 @@ mod tests {
     }
 
     #[test]
+    fn market_demo_fixture_hit_test_produces_buy_and_sell_ui_action_wire_commands() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
+        let document =
+            UiDocument::load(&base.join("action-refuel-demo.json")).expect("demo fixture loads");
+        document.validate().expect("demo fixture is valid");
+        let data = UiData::new().with("sell_item_id", "inst-42");
+        let mut state = UiInteractionState::new();
+        let overlay = build_overlay_with_state(
+            &document,
+            &UiFrameOptions {
+                screen: "station",
+                data: &data,
+                cursor: None,
+                marker: None,
+            },
+            [1280, 720],
+            &atlas(),
+            &mut state,
+        )
+        .expect("overlay builds");
+
+        let buy_rect = action_rect(overlay.frame(), "buy-market-item").expect("buy action rect");
+        let buy_center = (
+            (buy_rect[0] + buy_rect[2]) * 0.5,
+            (buy_rect[1] + buy_rect[3]) * 0.5,
+        );
+        let buy_hit = oncraft_wgpu_renderer::hit_test(overlay.frame(), buy_center.0, buy_center.1)
+            .expect("hit buy button");
+        let (buy_id, buy_payload) = action_id(buy_hit).expect("buy ui action");
+        assert_eq!("buy-market-item", buy_id);
+        assert_eq!(Some("laser_mk1|1"), buy_payload);
+        let buy_line = oncraft_protocol::encode_command_line(&crate::input::ui_action_command(
+            "cmd-buy-1",
+            buy_id.to_owned(),
+            buy_payload.map(str::to_owned),
+        ))
+        .expect("encode buy ui action");
+        assert!(buy_line.contains(r#""kind":"UI_ACTION""#), "{buy_line}");
+        assert!(
+            buy_line.contains(r#""uiActionId":"buy-market-item""#),
+            "{buy_line}"
+        );
+        assert!(
+            buy_line.contains(r#""uiActionPayload":"laser_mk1|1""#),
+            "{buy_line}"
+        );
+
+        let sell_rect = action_rect(overlay.frame(), "sell-market-item").expect("sell action rect");
+        let sell_center = (
+            (sell_rect[0] + sell_rect[2]) * 0.5,
+            (sell_rect[1] + sell_rect[3]) * 0.5,
+        );
+        let sell_hit =
+            oncraft_wgpu_renderer::hit_test(overlay.frame(), sell_center.0, sell_center.1)
+                .expect("hit sell button");
+        let (sell_id, sell_payload) = action_id(sell_hit).expect("sell ui action");
+        assert_eq!("sell-market-item", sell_id);
+        assert_eq!(Some("inst-42|1"), sell_payload);
+        let sell_line = oncraft_protocol::encode_command_line(&crate::input::ui_action_command(
+            "cmd-sell-1",
+            sell_id.to_owned(),
+            sell_payload.map(str::to_owned),
+        ))
+        .expect("encode sell ui action");
+        assert!(sell_line.contains(r#""kind":"UI_ACTION""#), "{sell_line}");
+        assert!(
+            sell_line.contains(r#""uiActionId":"sell-market-item""#),
+            "{sell_line}"
+        );
+        assert!(
+            sell_line.contains(r#""uiActionPayload":"inst-42|1""#),
+            "{sell_line}"
+        );
+    }
+    #[test]
     fn dropdown_options_hidden_until_open_and_slider_template_is_preserved() {
         let document: UiDocument = serde_json::from_str(r#"{
           "format":"oncraft.ui-document","version":3,
