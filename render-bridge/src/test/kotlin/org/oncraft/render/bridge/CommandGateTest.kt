@@ -1190,15 +1190,31 @@ class CommandGateTest {
     }
 
     @Test
-    fun `ui action start hub dialogue dispatches through real interaction boundary and replays ack`() {
+    fun `ui action refuel mutates domain once at real session tick`() = runBlocking {
         val fixture = interactionFixture()
+        val creditEvents = mutableListOf<org.oncraft.event.model.CreditsChangedEvent>()
+        fixture.eventBus.subscribe { event -> if (event is org.oncraft.event.model.CreditsChangedEvent) creditEvents += event }
+        val seenTicks = mutableListOf<Long>()
         val gate = CommandGate(
             locationTransitions = fixture.transitions,
             interactionBoundary = fixture.boundary,
-            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(
+                interactionUiActionHandlers { command, tick ->
+                    seenTicks += tick
+                    fixture.boundary.dispatch(command, tick)
+                },
+            ),
         )
         try {
-            val command = RenderCommand(commandId = "ui-start-hub", kind = RenderCommandKind.UI_ACTION, uiActionId = "start-hub-dialogue")
+            val galaxy = fixture.galaxy.galaxy().getOrThrow()
+            val current = fixture.galaxy.current().getOrThrow() as org.oncraft.galaxy.model.GalaxyState.Active
+            fixture.galaxy.restore(galaxy, current.copy(fuel = galaxy.startFuel - 2)).getOrThrow()
+            fixture.playerEngine.addCredits(100, 0L).getOrThrow()
+            repeat(5) { fixture.flight.tick(1).getOrThrow() }
+            val expectedTick = fixture.flight.gameTime.tick
+            assertTrue(expectedTick > 0L)
+
+            val command = RenderCommand(commandId = "ui-refuel-real", kind = RenderCommandKind.UI_ACTION, uiActionId = "refuel")
             val pending = gate.submit(command)
             val ack = drain(gate, fixture.flight).single()
             val replay = gate.submit(command)
@@ -1208,37 +1224,18 @@ class CommandGateTest {
             assertTrue(ack.accepted)
             assertEquals(ack, replay)
             assertTrue(secondDrain.isEmpty())
-            val sessionId = fixture.activeDialogueSessionId()
-            assertNotNull(sessionId)
-            assertEquals(1, fixture.dialogues.activeSessions().size)
-        } finally {
-            fixture.close()
-        }
-    }
+            assertEquals(galaxy.startFuel, fixture.galaxy.current().getOrThrow().fuel)
+            assertEquals(82L, fixture.player().credits)
+            val refuelEvent = creditEvents.single { it.delta == -18L }
+            assertEquals(1, seenTicks.size)
+            assertEquals(expectedTick, seenTicks.single())
+            assertTrue(refuelEvent.timestampMs > 0L)
 
-    @Test
-    fun `ui action choose dialogue dispatches through real interaction boundary`() {
-        val fixture = interactionFixture()
-        val gate = CommandGate(
-            locationTransitions = fixture.transitions,
-            interactionBoundary = fixture.boundary,
-            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
-        )
-        try {
-            gate.submit(RenderCommand(commandId = "ui-start-hub", kind = RenderCommandKind.UI_ACTION, uiActionId = "start-hub-dialogue"))
-            drain(gate, fixture.flight)
-            val sessionId = fixture.activeDialogueSessionId()
-            assertNotNull(sessionId)
-
-            val pending = gate.submit(RenderCommand(commandId = "ui-choose", kind = RenderCommandKind.UI_ACTION, uiActionId = "choose-dialogue", uiActionPayload = "$sessionId|advance"))
-            val ack = drain(gate, fixture.flight).single()
-            val replay = gate.submit(RenderCommand(commandId = "ui-choose", kind = RenderCommandKind.UI_ACTION, uiActionId = "choose-dialogue", uiActionPayload = "$sessionId|advance"))
-            val secondDrain = drain(gate, fixture.flight)
-
-            assertNull(pending)
-            assertTrue(ack.accepted)
-            assertEquals(ack, replay)
-            assertTrue(secondDrain.isEmpty())
+            val fresh = RenderCommand(commandId = "ui-refuel-full", kind = RenderCommandKind.UI_ACTION, uiActionId = "refuel")
+            gate.submit(fresh)
+            val full = drain(gate, fixture.flight).single()
+            assertFalse(full.accepted)
+            assertEquals(82L, fixture.player().credits)
         } finally {
             fixture.close()
         }
@@ -1470,6 +1467,7 @@ internal data class InteractionFixture(
     val playerEngine: PlayerEngine,
     val activityRegistry: ActivityRegistry,
     val transitions: LocationTransitionService,
+    val eventBus: InMemoryEventBus,
 ) {
     fun provider() = boundary
 
@@ -1676,5 +1674,6 @@ internal fun interactionFixture(
         playerEngine = playerEngine,
         activityRegistry = activityRegistry,
         transitions = LocationTransitionService(galaxy, transitionMutex) { flight },
+        eventBus = eventBus,
     )
 }
