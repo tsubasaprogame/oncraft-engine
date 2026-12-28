@@ -735,18 +735,7 @@ struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: 
 }
 
 #[test]
-#[ignore = "requires a real Vulkan adapter"]
-fn custom_skinned_alpha_front_cull_fs_depth_no_discard_renders_back_faces() {
-    let Some((device, queue, backend)) = open_device() else {
-        eprintln!("skipping alpha front-cull fs_depth GPU probe: no Vulkan adapter available");
-        return;
-    };
-    println!("custom alpha front-cull fs_depth GPU probe backend: {backend}");
-    let mut renderer = SkinningRenderer::new(
-        &device,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        wgpu::TextureFormat::Rgba16Float,
-    );
+fn custom_skinned_alpha_front_cull_fs_depth_is_rejected() {
     let wgsl = r#"
 struct Frame { view_proj: mat4x4<f32>, camera_position: vec4<f32>, light_direction: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, light_view_proj: array<mat4x4<f32>, 4>, cascade_splits: vec4<f32>, shadow_params: vec4<f32>, };
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -758,68 +747,20 @@ struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: 
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
 @fragment fn fs_depth() { /* keep depth */ }
 "#;
-    let spec = Arc::new(
-        CustomShaderSpec::new_with_abi(
-            "skinned-alpha-front-cull-fs-depth",
-            wgsl,
-            [[0.2, 0.6, 1.0, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
-            CustomShaderBlend::Alpha,
-            CustomShaderCull::Front,
-            ShaderMaterialAbi::Skinned,
-        )
-        .expect("valid alpha front-cull fs_depth shader"),
-    );
-    assert!(spec.reflection.has_depth_entry);
-    let draw = SkinnedDraw::new(
-        "alpha-front-cull-fs-depth",
-        SkinnedMeshHandle::new(0),
-        Mat4::from_scale(Vec3::splat(1.15)),
-        Material::default(),
-        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    let err = CustomShaderSpec::new_with_abi(
+        "skinned-alpha-front-cull-fs-depth",
+        wgsl,
+        [[0.2, 0.6, 1.0, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Alpha,
+        CustomShaderCull::Front,
+        ShaderMaterialAbi::Skinned,
     )
-    .with_pbr(Some(SkinnedPbrMaterial {
-        custom_shader: Some(spec),
-        ..SkinnedPbrMaterial::default()
-    }));
-    let frame = SkinnedFrame::with_content(
-        DirectionalLight::default(),
-        vec![skinned_cube()],
-        vec![draw],
-    );
-    let image = render_rgba(&device, &queue, &mut renderer, &frame);
-    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
-    let pixel = &image[center..center + 4];
-    let non_black = image
-        .chunks_exact(4)
-        .filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 30)
-        .count();
-    println!(
-        "alpha front-cull fs_depth center pixel: {:?}, non-black pixels: {non_black}",
-        pixel
-    );
-    assert!(
-        pixel[2] > 80,
-        "alpha front-cull fs_depth should render visible back faces (center blue channel)"
-    );
-    assert!(
-        non_black > 100,
-        "alpha front-cull fs_depth should render visible back faces"
-    );
+    .expect_err("transparent fs_depth must be rejected");
+    assert!(err.to_string().contains("fs_depth"));
 }
 
 #[test]
-#[ignore = "requires a real Vulkan adapter"]
-fn custom_skinned_additive_front_cull_fs_depth_no_discard_renders_back_faces() {
-    let Some((device, queue, backend)) = open_device() else {
-        eprintln!("skipping additive front-cull fs_depth GPU probe: no Vulkan adapter available");
-        return;
-    };
-    println!("custom additive front-cull fs_depth GPU probe backend: {backend}");
-    let mut renderer = SkinningRenderer::new(
-        &device,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        wgpu::TextureFormat::Rgba16Float,
-    );
+fn custom_skinned_additive_front_cull_fs_depth_is_rejected() {
     let wgsl = r#"
 struct Frame { view_proj: mat4x4<f32>, camera_position: vec4<f32>, light_direction: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, light_view_proj: array<mat4x4<f32>, 4>, cascade_splits: vec4<f32>, shadow_params: vec4<f32>, };
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -831,53 +772,16 @@ struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: 
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
 @fragment fn fs_depth() { /* keep depth */ }
 "#;
-    let spec = Arc::new(
-        CustomShaderSpec::new_with_abi(
-            "skinned-additive-front-cull-fs-depth",
-            wgsl,
-            [[0.2, 0.6, 1.0, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
-            CustomShaderBlend::Additive,
-            CustomShaderCull::Front,
-            ShaderMaterialAbi::Skinned,
-        )
-        .expect("valid additive front-cull fs_depth shader"),
-    );
-    assert!(spec.reflection.has_depth_entry);
-    let draw = SkinnedDraw::new(
-        "additive-front-cull-fs-depth",
-        SkinnedMeshHandle::new(0),
-        Mat4::from_scale(Vec3::splat(1.15)),
-        Material::default(),
-        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    let err = CustomShaderSpec::new_with_abi(
+        "skinned-additive-front-cull-fs-depth",
+        wgsl,
+        [[0.2, 0.6, 1.0, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
+        CustomShaderBlend::Additive,
+        CustomShaderCull::Front,
+        ShaderMaterialAbi::Skinned,
     )
-    .with_pbr(Some(SkinnedPbrMaterial {
-        custom_shader: Some(spec),
-        ..SkinnedPbrMaterial::default()
-    }));
-    let frame = SkinnedFrame::with_content(
-        DirectionalLight::default(),
-        vec![skinned_cube()],
-        vec![draw],
-    );
-    let image = render_rgba(&device, &queue, &mut renderer, &frame);
-    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
-    let pixel = &image[center..center + 4];
-    let non_black = image
-        .chunks_exact(4)
-        .filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 30)
-        .count();
-    println!(
-        "additive front-cull fs_depth center pixel: {:?}, non-black pixels: {non_black}",
-        pixel
-    );
-    assert!(
-        pixel[2] > 80,
-        "additive front-cull fs_depth should render visible back faces (center blue channel)"
-    );
-    assert!(
-        non_black > 100,
-        "additive front-cull fs_depth should render visible back faces"
-    );
+    .expect_err("transparent fs_depth must be rejected");
+    assert!(err.to_string().contains("fs_depth"));
 }
 
 #[test]

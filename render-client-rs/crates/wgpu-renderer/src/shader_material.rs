@@ -74,6 +74,9 @@ pub enum ShaderMaterialValidationError {
     /// depth prepass writes depth that does not match the built-in velocity
     /// Equal-depth pass on real GPU.
     VelocityIncompatibleWithDepthEntry,
+    /// `fs_depth` is only used by the opaque depth prepass; transparent blend
+    /// draws have no depth prepass so the entry would be silently ignored.
+    DepthEntryIncompatibleWithTransparentBlend,
 }
 
 impl std::fmt::Display for ShaderMaterialValidationError {
@@ -107,6 +110,10 @@ impl std::fmt::Display for ShaderMaterialValidationError {
             Self::VelocityIncompatibleWithDepthEntry => write!(
                 formatter,
                 "shader velocity 'standard' cannot be combined with fs_depth; depth prepass and velocity must use matching vertex depth output"
+            ),
+            Self::DepthEntryIncompatibleWithTransparentBlend => write!(
+                formatter,
+                "shader entry point `{ENTRY_DEPTH}` is not supported for transparent blend modes; transparent draws do not run a depth prepass"
             ),
         }
     }
@@ -249,6 +256,9 @@ impl CustomShaderSpec {
         let name = name.into();
         let wgsl = wgsl.into();
         let reflection = validate_shader_source_for_abi(&wgsl, abi)?;
+        if reflection.has_depth_entry && blend.is_transparent() {
+            return Err(ShaderMaterialValidationError::DepthEntryIncompatibleWithTransparentBlend);
+        }
         Ok(Self {
             name,
             wgsl,
@@ -773,5 +783,28 @@ struct VsOut { @builtin(position) clip: vec4<f32>, };
         .expect("model scene spec with fs_depth should build");
         assert!(spec.reflection.has_depth_entry);
         assert_eq!(spec.abi, ShaderMaterialAbi::ModelScene);
+    }
+
+    #[test]
+    fn transparent_blend_rejects_fs_depth_entry() {
+        let source = format!("{VALID}\n@fragment fn fs_depth() {{ }}\n");
+        for (blend, label) in [
+            (CustomShaderBlend::Alpha, "alpha"),
+            (CustomShaderBlend::Additive, "additive"),
+        ] {
+            let err = CustomShaderSpec::new_with_abi(
+                format!("transparent-depth-{label}"),
+                source.clone(),
+                [[0.0; 4]; MAX_PARAMETERS],
+                blend,
+                CustomShaderCull::Back,
+                ShaderMaterialAbi::Skinned,
+            )
+            .expect_err("transparent fs_depth must be rejected");
+            assert_eq!(
+                err,
+                ShaderMaterialValidationError::DepthEntryIncompatibleWithTransparentBlend
+            );
+        }
     }
 }

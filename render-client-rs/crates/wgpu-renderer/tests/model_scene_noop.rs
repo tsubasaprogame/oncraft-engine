@@ -1272,9 +1272,7 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>
 }
 
 #[test]
-fn noop_model_scene_custom_shader_alpha_front_cull_fs_depth_renders() {
-    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 320, 200)
-        .expect("noop renderer");
+fn noop_model_scene_custom_shader_alpha_front_cull_fs_depth_is_rejected() {
     let wgsl = r#"
 struct Frame { view_proj: mat4x4<f32>, camera_position: vec4<f32>, light_direction: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, scene_translation: vec4<f32>, light_view_proj: array<mat4x4<f32>, 4>, cascade_splits: vec4<f32>, shadow_params: vec4<f32>, };
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -1285,34 +1283,13 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
 @fragment fn fs_depth() { /* keep depth */ }
 "#;
-    let spec = CustomShaderSpec::new(
+    let err = CustomShaderSpec::new(
         "alpha-front-cull-depth",
         wgsl,
         [[0.2, 0.4, 0.6, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
         CustomShaderBlend::Alpha,
         CustomShaderCull::Front,
     )
-    .expect("valid alpha front-cull fs_depth custom shader");
-    assert!(spec.reflection.has_depth_entry);
-    let scene = ModelScene {
-        meshes: vec![triangle_mesh()],
-        materials: vec![ModelMaterial {
-            base_color: [1.0, 1.0, 1.0, 1.0],
-            custom_shader: Some(std::sync::Arc::new(spec)),
-            ..ModelMaterial::default()
-        }],
-        textures: Vec::new(),
-        draws: vec![ModelDraw {
-            mesh: 0,
-            material: 0,
-            model: Mat4::IDENTITY,
-        }],
-    };
-    renderer
-        .set_model_scene(Some(&scene))
-        .expect("alpha front-cull fs_depth scene uploads");
-    renderer
-        .render(&PreparedFrame::default(), &custom_view(320, 200))
-        .expect("alpha front-cull fs_depth renders");
-    assert_eq!(1, renderer.model_scene_draw_count());
+    .expect_err("transparent fs_depth must be rejected");
+    assert!(err.to_string().contains("fs_depth"));
 }

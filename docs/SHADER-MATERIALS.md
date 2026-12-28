@@ -202,4 +202,4 @@ oncraft-native --shader-material path/to/material.shader.json
   встроенный velocity pipeline и требует, чтобы вершинный путь `vs_main`
   совпадал со стандартным skinning-преобразованием, иначе motion vectors будут
   неверными. Комбинация `velocity: "standard"` + `fs_depth` отклоняется: на реальном GPU depth-prepass с custom `fs_depth` даёт несовместимый depth для velocity Equal-pass.
-  Для transparent blend (`alpha`/`additive`) depth-prepass не запускается, поэтому `fs_depth` (включая `discard`) сейчас не влияет на видимый результат transparent draw (подтверждено real-GPU probe: skinned alpha front-cull `fs_depth discard` оставил 32765 non-black px; opaque front-cull `fs_depth discard` даёт 0).
+  Для transparent blend (`alpha`/`additive`) depth-prepass не запускается, поэтому `fs_depth` отклоняется валидацией (иначе discard был бы молча проигнорирован; подтверждено real-GPU probe: skinned alpha front-cull `fs_depth discard` давал 32765 non-black px, opaque front-cull `fs_depth discard` — 0).
