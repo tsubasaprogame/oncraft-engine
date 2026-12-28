@@ -257,6 +257,8 @@ pub struct ModelInstanceDraw {
     pub tint: [f32; 4],
     /// Linear RGB added to the material emissive.
     pub emissive: [f32; 3],
+    /// Optional prevalidated custom shader override (resolved from a local registry).
+    pub custom_shader: Option<std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
 }
 
 impl ModelInstanceDraw {
@@ -268,6 +270,7 @@ impl ModelInstanceDraw {
             model,
             tint: [1.0; 4],
             emissive: [0.0; 3],
+            custom_shader: None,
         }
     }
 }

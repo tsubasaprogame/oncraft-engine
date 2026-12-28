@@ -1199,6 +1199,7 @@ impl IronYardRuntime {
                     ov.map_or(1.0, |o| o.alpha).clamp(0.0, 1.0) as f32,
                 ],
                 emissive,
+                custom_shader: None,
             });
         }
 
@@ -1239,6 +1240,7 @@ impl IronYardRuntime {
                 model: frame.render_model(world_model),
                 tint: [mark_tint[0], mark_tint[1], mark_tint[2], 1.0],
                 emissive: [0.0; 3],
+                custom_shader: None,
             });
         }
 
@@ -1337,6 +1339,7 @@ impl IronYardRuntime {
                         tint_linear[1] * emissive_add * 1.6,
                         tint_linear[2] * emissive_add * 1.6,
                     ],
+                    custom_shader: None,
                 });
             }
         }

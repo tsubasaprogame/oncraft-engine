@@ -206,8 +206,9 @@ oncraft-native --shader-material path/to/material.shader.json
 
 - Локальный `ShaderMaterialRegistry` (native) хранит prevalidated specs по
   bounded ID (`[A-Za-z0-9_-]`, 1..64); unknown ID / ABI mismatch → fallback
-  (None), без загрузки файлов и без компиляции WGSL на snapshot. Registry пока
-  не подключён к network snapshot/render wire.
+  (None), без загрузки файлов и без компиляции WGSL на snapshot. Registry
+  подключён к model-instance draw selection (snapshot `shaderMaterialId` →
+  local resolve), но не к network snapshot/render wire ingest.
 
 - Для model-scene custom `fs_depth` сейчас подтверждён только shadow-caster путь;
   main depth-prepass model-scene не исполняет `fs_depth` (real-GPU probe: opaque

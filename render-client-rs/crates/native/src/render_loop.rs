@@ -707,6 +707,14 @@ pub fn model_instance_frame_for(
     state: &SnapshotState,
     view: &ViewDescription,
 ) -> Option<ModelInstanceFrame> {
+    model_instance_frame_for_with_registry(state, view, None)
+}
+
+pub fn model_instance_frame_for_with_registry(
+    state: &SnapshotState,
+    view: &ViewDescription,
+    shader_registry: Option<&crate::shader_material_registry::ShaderMaterialRegistry>,
+) -> Option<ModelInstanceFrame> {
     if state.snapshot.model_instances.is_empty() {
         return None;
     }
@@ -735,6 +743,12 @@ pub fn model_instance_frame_for(
         }
         if let Some(emissive) = instance.emissive {
             draw.emissive = [emissive.r, emissive.g, emissive.b];
+        }
+        if let (Some(registry), Some(id)) = (shader_registry, instance.shader_material_id.as_deref()) {
+            draw.custom_shader = registry.resolve(
+                id,
+                oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::ModelScene,
+            );
         }
         instances.push(draw);
     }
@@ -822,6 +836,14 @@ pub fn snapshot_model_instances_for(
     state: &SnapshotState,
     view: &ViewDescription,
 ) -> Option<SnapshotModelInstanceFrame> {
+    snapshot_model_instances_for_with_registry(state, view, None)
+}
+
+pub fn snapshot_model_instances_for_with_registry(
+    state: &SnapshotState,
+    view: &ViewDescription,
+    shader_registry: Option<&crate::shader_material_registry::ShaderMaterialRegistry>,
+) -> Option<SnapshotModelInstanceFrame> {
     if state.snapshot.model_instances.is_empty() {
         return None;
     }
@@ -850,6 +872,12 @@ pub fn snapshot_model_instances_for(
         }
         if let Some(emissive) = instance.emissive {
             draw.emissive = [emissive.r, emissive.g, emissive.b];
+        }
+        if let (Some(registry), Some(id)) = (shader_registry, instance.shader_material_id.as_deref()) {
+            draw.custom_shader = registry.resolve(
+                id,
+                oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::ModelScene,
+            );
         }
         let mut attachments = Vec::with_capacity(instance.attachments.len());
         for attachment in &instance.attachments {
@@ -2048,6 +2076,40 @@ mod tests {
         let mut state = entity_snapshot(RenderCameraMode::Chase);
         state.snapshot.model_instances = instances;
         state
+    }
+
+    #[test]
+    fn model_instance_frame_resolves_shader_material_id_from_registry() {
+        let mut registry = crate::shader_material_registry::ShaderMaterialRegistry::new();
+        let doc: crate::shader_materials::ShaderMaterialDocument = serde_json::from_str(r#"{
+            "format":"oncraft.shader-material","version":1,"name":"m","abi":"model","blend":"opaque",
+            "wgsl":"struct Frame{view_proj:mat4x4<f32>};@group(0)@binding(0)var<uniform> frame:Frame;@group(1)@binding(0)var base_texture:texture_2d<f32>;@group(1)@binding(1)var base_sampler:sampler;@group(1)@binding(10)var<uniform> material_params:array<vec4<f32>,4>;struct VsIn{@location(0)position:vec3<f32>,@location(2)uv:vec2<f32>};@vertex fn vs_main(input:VsIn)->@builtin(position) vec4<f32>{return frame.view_proj*vec4<f32>(input.position,1.0);} @fragment fn fs_main()->@location(0) vec4<f32>{return material_params[0];}"
+        }"#).expect("doc");
+        registry.register_document("mat_a", &doc).expect("register");
+
+        let view = flat_view(1280.0, 720.0);
+        let state = model_instance_state(vec![RenderModelInstance {
+            id: "ship-1".to_string(),
+            model_id: "frigate".to_string(),
+            position: RenderVector3 { x: 16_003.0, y: 1.0, z: -7.0 },
+            rotation: RenderVector3::default(),
+            scale: RenderVector3 { x: 1.0, y: 1.0, z: 1.0 },
+            tint: None,
+            emissive: None,
+            layer: None,
+            clip: None,
+            clip_time: None,
+            next_clip: None,
+            next_clip_time: None,
+            blend_weight: None,
+            attachments: vec![],
+            shader_material_id: Some("mat_a".to_string()),
+        }]);
+        let frame = model_instance_frame_for_with_registry(&state, &view, Some(&registry)).expect("frame");
+        assert!(frame.instances[0].custom_shader.is_some());
+
+        let unresolved = model_instance_frame_for_with_registry(&state, &view, None).expect("frame");
+        assert!(unresolved.instances[0].custom_shader.is_none());
     }
 
     #[test]
