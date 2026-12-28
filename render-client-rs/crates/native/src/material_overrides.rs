@@ -1218,8 +1218,12 @@ mod tests {
     #[test]
     fn load_rejects_invalid_document() {
         let directory = std::env::temp_dir().join(format!(
-            "oncraft-material-overrides-invalid-{}",
-            std::process::id()
+            "oncraft-material-overrides-invalid-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
         ));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("fixture directory");
@@ -1234,6 +1238,92 @@ mod tests {
         )
         .expect("fixture write");
         let _error = MaterialOverrides::load(&path).expect_err("invalid version must be rejected");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn load_and_apply_rejects_transparent_shader_with_fs_depth_via_overrides() {
+        let directory = std::env::temp_dir().join(format!(
+            "oncraft-material-overrides-shader-depth-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        let wgsl = r#"
+struct Frame { view_proj: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(0) var base_texture: texture_2d<f32>;
+@group(1) @binding(1) var base_sampler: sampler;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct VsIn { @location(0) position: vec3<f32>, @location(2) uv: vec2<f32> };
+@vertex fn vs_main(input: VsIn) -> @builtin(position) vec4<f32> { return frame.view_proj * vec4<f32>(input.position, 1.0); }
+@fragment fn fs_main() -> @location(0) vec4<f32> { return material_params[0]; }
+"#;
+        let bad_wgsl = format!("{wgsl}\n@fragment fn fs_depth() {{ }}\n");
+        let bad_shader = directory.join("bad.shader.json");
+        std::fs::write(
+            &bad_shader,
+            serde_json::json!({
+                "format": "oncraft.shader-material",
+                "version": 1,
+                "name": "bad-alpha-depth",
+                "abi": "model",
+                "blend": "alpha",
+                "wgsl": bad_wgsl
+            })
+            .to_string(),
+        )
+        .expect("bad shader write");
+        let overrides_path = directory.join("overrides.json");
+        std::fs::write(
+            &overrides_path,
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [{"index": 0, "patch": {"shaderMaterial": "bad.shader.json"}}]
+            }"#,
+        )
+        .expect("overrides write");
+        let overrides = MaterialOverrides::load(&overrides_path).expect("overrides load");
+        let mut loaded = loaded_scene();
+        let error = overrides
+            .apply(&mut loaded)
+            .expect_err("alpha+fs_depth shader must be rejected");
+        let message = error.to_string();
+        assert!(message.contains("fs_depth"), "{message}");
+
+        let good_shader = directory.join("good.shader.json");
+        std::fs::write(
+            &good_shader,
+            serde_json::json!({
+                "format": "oncraft.shader-material",
+                "version": 1,
+                "name": "good-alpha",
+                "abi": "model",
+                "blend": "alpha",
+                "wgsl": wgsl
+            })
+            .to_string(),
+        )
+        .expect("good shader write");
+        let good_path = directory.join("good.json");
+        std::fs::write(
+            &good_path,
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 1,
+              "materials": [{"index": 0, "patch": {"shaderMaterial": "good.shader.json"}}]
+            }"#,
+        )
+        .expect("good overrides write");
+        let good = MaterialOverrides::load(&good_path).expect("good overrides load");
+        let mut loaded = loaded_scene();
+        good.apply(&mut loaded)
+            .expect("alpha without fs_depth is valid");
         let _ = std::fs::remove_dir_all(&directory);
     }
 }
