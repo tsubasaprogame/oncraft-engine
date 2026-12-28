@@ -209,6 +209,28 @@ impl ShaderMaterialDocument {
                 oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned
             }
         };
+        let blend = match self.blend {
+            ShaderMaterialBlend::Opaque => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Opaque
+            }
+            ShaderMaterialBlend::Alpha => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Alpha
+            }
+            ShaderMaterialBlend::Additive => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Additive
+            }
+        };
+        let cull = match self.cull {
+            ShaderMaterialCull::Back => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::Back
+            }
+            ShaderMaterialCull::Front => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::Front
+            }
+            ShaderMaterialCull::None => {
+                oncraft_wgpu_renderer::shader_material::CustomShaderCull::None
+            }
+        };
         if self.velocity == ShaderMaterialVelocity::Standard {
             if self.abi != ShaderMaterialAbi::Skinned {
                 return Err(ShaderMaterialError::Invalid(format!(
@@ -224,16 +246,24 @@ impl ShaderMaterialDocument {
                 )));
             }
         }
-        let reflection =
-            oncraft_wgpu_renderer::shader_material::validate_shader_source_for_abi(&self.wgsl, abi)
-                .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))?;
-        if self.velocity == ShaderMaterialVelocity::Standard && reflection.has_depth_entry {
-            return Err(ShaderMaterialError::Invalid(format!(
-                "velocity '{}' cannot be combined with fs_depth; depth prepass and velocity must use matching vertex depth output",
-                self.velocity.as_str()
-            )));
-        }
-        Ok(reflection)
+        let spec = oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new_with_abi(
+            self.name.clone(),
+            self.wgsl.clone(),
+            self.parameters_uniform(),
+            blend,
+            cull,
+            abi,
+        )
+        .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))?;
+        let spec = match self.velocity {
+            ShaderMaterialVelocity::Off => spec,
+            ShaderMaterialVelocity::Standard => spec
+                .try_with_velocity(
+                    oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::StandardSkinned,
+                )
+                .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))?,
+        };
+        Ok(spec.reflection)
     }
 
     /// Parameter rows padded to the fixed four-slot uniform.
@@ -439,5 +469,28 @@ fn fs_main() -> @location(0) vec4<f32> {
         let error = parse_shader_material(&wrong_binding).expect_err("storage rejected");
         assert!(matches!(error, ShaderMaterialError::Invalid(_)));
         assert!(error.to_string().contains("uniform"), "{error}");
+    }
+
+    #[test]
+    fn parse_rejects_fs_depth_for_transparent_blends_but_allows_opaque() {
+        let wgsl = format!("{WGSL}\n@fragment fn fs_depth() {{ }}\n");
+        let wgsl = serde_json::to_string(&wgsl).expect("escape wgsl");
+        for blend in ["alpha", "additive"] {
+            let json = format!(
+                r#"{{"format":"oncraft.shader-material","version":1,"name":"t-depth","blend":"{blend}","wgsl":{wgsl}}}"#
+            );
+            let error =
+                parse_shader_material(&json).expect_err("transparent+fs_depth must be rejected");
+            assert!(matches!(error, ShaderMaterialError::Invalid(_)));
+            assert!(error.to_string().contains("fs_depth"), "{error}");
+        }
+
+        let opaque = format!(
+            r#"{{"format":"oncraft.shader-material","version":1,"name":"opaque-depth","blend":"opaque","wgsl":{wgsl}}}"#
+        );
+        parse_shader_material(&opaque).expect("opaque+fs_depth is valid");
+
+        let no_depth = document_json(r#","blend":"alpha""#);
+        parse_shader_material(&no_depth).expect("transparent without fs_depth is valid");
     }
 }
