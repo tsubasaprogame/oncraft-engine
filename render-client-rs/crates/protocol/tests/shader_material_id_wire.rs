@@ -1,36 +1,43 @@
 use oncraft_protocol::{decode_server_line, RenderServerMessage};
+use std::path::PathBuf;
 
-fn snapshot_json(shader_material_id: Option<&str>) -> String {
-    let field = match shader_material_id {
-        Some(id) => format!(r#","shaderMaterialId":"{id}""#),
-        None => String::new(),
-    };
-    format!(
-        r#"{{"schemaVersion":1,"sequence":1,"tick":1,"systemId":"s","worldPhase":"PLANNING","ships":[],"bodies":[],"activities":[],"jumpPoints":[],"weapons":[],"shots":[],"modelInstances":[{{"id":"i1","modelId":"m1"{field}}}],"type":"SNAPSHOT"}}"#
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures")
+            .join(name),
     )
+    .unwrap()
+    .trim_end_matches(['\r', '\n'])
+    .to_string()
 }
 
 #[test]
-fn json_absent_set_and_invalid_shader_material_id() {
-    let absent = decode_server_line(&snapshot_json(None)).expect("absent decodes");
-    let RenderServerMessage::Snapshot(s) = &absent else {
-        panic!("snapshot")
-    };
-    assert_eq!(s.model_instances[0].shader_material_id, None);
-    let encoded = serde_json::to_string(s).expect("encode");
-    assert!(!encoded.contains("shaderMaterialId"));
+fn json_fixture_absent_set_changed_cleared_and_invalid() {
+    let cases = [
+        ("shader-material-id-absent.json", None),
+        ("shader-material-id-set-a.json", Some("mat_a")),
+        ("shader-material-id-set-b.json", Some("mat_b")),
+        ("shader-material-id-absent.json", None),
+    ];
+    for (name, expected) in cases {
+        let msg = decode_server_line(&fixture(name)).expect("fixture decodes");
+        let RenderServerMessage::Snapshot(snapshot) = msg else {
+            panic!("snapshot")
+        };
+        assert_eq!(
+            snapshot.model_instances[0].shader_material_id.as_deref(),
+            expected
+        );
+        let encoded = serde_json::to_string(&snapshot).expect("encode");
+        if let Some(id) = expected {
+            assert!(encoded.contains(&format!("\"shaderMaterialId\":\"{id}\"")));
+        } else {
+            assert!(!encoded.contains("shaderMaterialId"));
+        }
+    }
 
-    let set = decode_server_line(&snapshot_json(Some("mat_a-1"))).expect("set decodes");
-    let RenderServerMessage::Snapshot(s) = &set else {
-        panic!("snapshot")
-    };
-    assert_eq!(
-        s.model_instances[0].shader_material_id.as_deref(),
-        Some("mat_a-1")
-    );
-    let encoded = serde_json::to_string(s).expect("encode");
-    assert!(encoded.contains("\"shaderMaterialId\":\"mat_a-1\""));
-
-    let err = decode_server_line(&snapshot_json(Some("bad/id"))).expect_err("invalid rejected");
+    let err = decode_server_line(&fixture("shader-material-id-invalid.json"))
+        .expect_err("invalid shaderMaterialId rejected");
     assert!(err.to_string().contains("shaderMaterialId"));
 }
