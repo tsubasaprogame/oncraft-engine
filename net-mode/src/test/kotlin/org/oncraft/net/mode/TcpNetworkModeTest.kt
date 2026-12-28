@@ -415,4 +415,47 @@ class TcpNetworkModeTest {
             host.close()
         }
     }
+
+
+    @Test
+    fun `owner can move active players between pockets without breaking identity or ticks`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }
+                host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+
+            assertEquals(PlayerLocationRegistry.DEFAULT_POCKET_ID, host.playerLocation("player-1").pocketId)
+            assertEquals(PlayerLocationRegistry.DEFAULT_POCKET_ID, host.playerLocation("player-2").pocketId)
+
+            val moved = host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            assertEquals("player-2", moved.playerId)
+            assertEquals("pocket-b", moved.pocketId)
+            assertEquals(PlayerLocationRegistry.DEFAULT_POCKET_ID, host.playerLocation("player-1").pocketId)
+            assertEquals("pocket-b", host.playerLocation("player-2").pocketId)
+
+            val duplicate = host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            assertEquals(moved.generation, duplicate.generation)
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.movePlayerToPocket("player-2", " ")))
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.movePlayerToPocket("ghost", "pocket-b")))
+
+            clients[0].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "inputs did not arrive") {
+                host.poll()
+                host.pendingInputCount == 2
+            }
+            val report = host.tick().getOrThrow()
+            assertEquals(1L, report.tick)
+            assertEquals(listOf("player-1", "player-2"), report.players.map { it.playerId })
+            assertEquals("pocket-b", host.playerLocation("player-2").pocketId)
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
 }

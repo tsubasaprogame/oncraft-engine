@@ -105,6 +105,7 @@ class NetworkHost private constructor(
     private val pendingEffects = mutableListOf<PendingEffect>()
     private val disconnectedSince = TreeMap<String, Long>()
     private val rejectionLog = ArrayDeque<HostRejection>()
+    private val locations = PlayerLocationRegistry()
     private val accepting = AtomicBoolean(true)
     private val acceptThread: Thread
     private var connectionCounter: Long = 0L
@@ -149,6 +150,19 @@ class NetworkHost private constructor(
 
     /** Players currently present in the authoritative world, connected or in grace. */
     val playerCount: Int get() = world.playerCount
+
+    /** Authoritative pocket location for a player (default when unknown). */
+    fun playerLocation(playerId: String): PlayerLocation = locations.locationOf(playerId)
+
+    /** Owner-side transition to another pocket. Rejects unknown/inactive players and invalid pockets. */
+    fun movePlayerToPocket(playerId: String, pocketId: String): Result<PlayerLocation> {
+        if (!readyPlayerIds.contains(playerId)) {
+            return Result.Failure(
+                NetProtocolException(NetErrorCode.INVALID_FIELD, "Player '$playerId' is not active"),
+            )
+        }
+        return locations.movePlayer(playerId, pocketId)
+    }
 
     /** World capacity passed to [bind]. */
     val maxPlayers: Int get() = world.maxPlayers
@@ -473,6 +487,7 @@ class NetworkHost private constructor(
         connection.playerId = playerId
         connection.ready = true
         disconnectedSince.remove(playerId)
+        locations.ensureAssigned(playerId)
         return true
     }
 
@@ -703,6 +718,7 @@ class NetworkHost private constructor(
             disconnectedSince.remove(playerId)
             if (hasLiveConnection(playerId)) continue
             world.removePlayer(playerId)
+            locations.remove(playerId)
         }
     }
 
