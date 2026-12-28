@@ -1115,6 +1115,59 @@ mod tests {
     }
 
     #[test]
+    fn send_ui_action_forwards_buy_and_sell_canonical_wire_json() {
+        let (port, server) = spawn_server(|stream| {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/ui/action-wire-contract.json");
+            let raw = std::fs::read_to_string(base).expect("wire contract fixture reads");
+            let contract: serde_json::Value =
+                serde_json::from_str(&raw).expect("wire contract fixture parses");
+
+            for name in ["buy", "sell"] {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut actual: serde_json::Value =
+                    serde_json::from_str(line.trim_end()).expect("command json");
+                actual["commandId"] = serde_json::Value::String("<command-id>".to_owned());
+                let mut expected = contract[name].clone();
+                expected["commandId"] = serde_json::Value::String("<command-id>".to_owned());
+                assert_eq!(expected, actual, "wire contract mismatch for {name}");
+
+                let command = oncraft_protocol::decode_command_line(line.trim_end()).unwrap();
+                assert_eq!(RenderCommandKind::UiAction, command.kind);
+                let ack = format!(
+                    "{{\"schemaVersion\":1,\"commandId\":\"{}\",\"accepted\":true,\"type\":\"COMMAND_ACK\"}}\n",
+                    command.command_id
+                );
+                writer.write_all(ack.as_bytes()).unwrap();
+                writer.flush().unwrap();
+            }
+            thread::sleep(Duration::from_millis(200));
+        });
+
+        let mut session = NativeSession::new();
+        let mut client = session.connect("127.0.0.1", port, CONNECT_TIMEOUT).unwrap();
+        let buy_id = client
+            .send_ui_action("buy-market-item", Some("laser_mk1|1"))
+            .unwrap();
+        assert_eq!("1-0", buy_id);
+        assert!(wait_until(Duration::from_secs(2), || {
+            client.pending_count() == 0
+        }));
+        let sell_id = client
+            .send_ui_action("sell-market-item", Some("inst-42|1"))
+            .unwrap();
+        assert_eq!("1-1", sell_id);
+        assert!(wait_until(Duration::from_secs(2), || {
+            client.pending_count() == 0
+        }));
+        client.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
     fn binary_protocol_sends_hello_and_reads_frames() {
         let frame = oncraft_protocol::encode_envelope_frame(&snapshot_envelope()).unwrap();
         let (port, server) = spawn_server(move |mut stream| {
