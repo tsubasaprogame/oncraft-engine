@@ -207,6 +207,16 @@ class NetworkHost private constructor(
     /** Current world snapshot without advancing the simulation. */
     fun worldSnapshot(): WorldSnapshot = world.snapshot()
 
+    private fun visibleSnapshotFor(connection: ClientConnection, full: WorldSnapshot): WorldSnapshot {
+        val pocketId = when {
+            connection.session.peerSpectator -> PlayerLocationRegistry.DEFAULT_POCKET_ID
+            connection.playerId != null -> locations.pocketOf(connection.playerId!!)
+            else -> return full
+        }
+        val visiblePlayers = world.playerIds().filter { locations.pocketOf(it) == pocketId }
+        return world.snapshotFor(visiblePlayers)
+    }
+
     /**
      * Applies all pending inputs, advances exactly one fixed step and broadcasts the snapshot.
      * Input frames are applied in ascending `playerId` then sequence order, independent of socket

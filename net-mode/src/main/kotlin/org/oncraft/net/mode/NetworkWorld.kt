@@ -65,6 +65,9 @@ class NetworkWorld(
 
     val playerCount: Int get() = players.size
 
+    /** Stable sorted player ids currently present in the authoritative world. */
+    fun playerIds(): List<String> = players.keys.toList()
+
     val playerIds: List<String> get() = players.keys.toList()
 
     /** Adds a player, keeping any existing state when the id is already known (reconnect). */
@@ -199,17 +202,25 @@ class NetworkWorld(
     }
 
     /** Builds the canonical snapshot for the current tick. */
-    fun snapshot(): WorldSnapshot {
-        val rows = players.values.map { player ->
-            PlayerSnapshot(
-                playerId = player.playerId,
-                x = player.x,
-                y = player.y,
-                vx = player.vx,
-                vy = player.vy,
-                heading = player.heading,
-            )
-        }
+    fun snapshot(): WorldSnapshot = snapshotFor(players.keys)
+
+    /** Builds a canonical snapshot containing only [playerIds] (sorted by id). */
+    fun snapshotFor(playerIds: Collection<String>): WorldSnapshot {
+        val allowed = playerIds.toSet()
+        val rows = players.values
+            .asSequence()
+            .filter { it.playerId in allowed }
+            .map { player ->
+                PlayerSnapshot(
+                    playerId = player.playerId,
+                    x = player.x,
+                    y = player.y,
+                    vx = player.vx,
+                    vy = player.vy,
+                    heading = player.heading,
+                )
+            }
+            .toList()
         return snapshotOf(currentTick, rows)
     }
 
