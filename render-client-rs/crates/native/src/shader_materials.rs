@@ -164,6 +164,13 @@ impl ShaderMaterialDocument {
 
     /// Validate document fields and run WGSL parse/IR validation.
     pub fn validate(&self) -> Result<ShaderMaterialReflection, ShaderMaterialError> {
+        Ok(self.to_custom_spec()?.reflection.clone())
+    }
+
+    /// Validate and convert this document into a cached runtime spec.
+    pub fn to_custom_spec(
+        &self,
+    ) -> Result<oncraft_wgpu_renderer::shader_material::CustomShaderSpec, ShaderMaterialError> {
         if self.format != FORMAT {
             return Err(ShaderMaterialError::Unsupported(format!(
                 "format '{}', expected '{FORMAT}'",
@@ -255,15 +262,14 @@ impl ShaderMaterialDocument {
             abi,
         )
         .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))?;
-        let spec = match self.velocity {
-            ShaderMaterialVelocity::Off => spec,
+        match self.velocity {
+            ShaderMaterialVelocity::Off => Ok(spec),
             ShaderMaterialVelocity::Standard => spec
                 .try_with_velocity(
                     oncraft_wgpu_renderer::shader_material::CustomShaderVelocity::StandardSkinned,
                 )
-                .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}")))?,
-        };
-        Ok(spec.reflection)
+                .map_err(|error| ShaderMaterialError::Invalid(format!("wgsl: {error}"))),
+        }
     }
 
     /// Parameter rows padded to the fixed four-slot uniform.

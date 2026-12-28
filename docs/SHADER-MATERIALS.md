@@ -203,3 +203,8 @@ oncraft-native --shader-material path/to/material.shader.json
   совпадал со стандартным skinning-преобразованием, иначе motion vectors будут
   неверными. Комбинация `velocity: "standard"` + `fs_depth` отклоняется: на реальном GPU depth-prepass с custom `fs_depth` даёт несовместимый depth для velocity Equal-pass.
   Для transparent blend (`alpha`/`additive`) depth-prepass не запускается, поэтому `fs_depth` отклоняется валидацией (иначе discard был бы молча проигнорирован; подтверждено real-GPU probe: skinned alpha front-cull `fs_depth discard` давал 32765 non-black px, opaque front-cull `fs_depth discard` — 0).
+
+- Локальный `ShaderMaterialRegistry` (native) хранит prevalidated specs по
+  bounded ID (`[A-Za-z0-9_-]`, 1..64); unknown ID / ABI mismatch → fallback
+  (None), без загрузки файлов и без компиляции WGSL на snapshot. Registry пока
+  не подключён к network snapshot/render wire.

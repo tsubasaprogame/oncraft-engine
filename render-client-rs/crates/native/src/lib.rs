@@ -30,6 +30,7 @@ pub mod pick;
 pub mod render_loop;
 pub mod scene_edit;
 pub mod screenshot;
+pub mod shader_material_registry;
 pub mod shader_materials;
 pub mod state_machine;
 pub mod ui;
