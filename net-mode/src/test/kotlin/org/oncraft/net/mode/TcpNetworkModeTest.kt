@@ -568,4 +568,312 @@ class TcpNetworkModeTest {
             host.close()
         }
     }
+
+    @Test
+    fun `per-pocket runtime splits ticks movement and wire snapshots without cross-pocket leaks`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }
+                host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+
+            host.tick().getOrThrow()
+            host.tick().getOrThrow()
+            host.tick().getOrThrow()
+            assertEquals(3L, host.hostTick)
+            host.registerPocket("pocket-b").getOrThrow()
+            val defaultLocal = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.tick
+            val pocketBLocal = host.pocketSnapshot("pocket-b")!!.tick
+            assertEquals(3L, defaultLocal)
+            assertEquals(0L, pocketBLocal)
+
+            // Give player-1 movement in default pocket before split.
+            clients[0].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "pre-split inputs did not arrive") {
+                host.poll(); host.pendingInputCount == 2
+            }
+            host.tick().getOrThrow() // tick 4: applies to default world
+            awaitCondition(message = "pre-split snapshots missing") {
+                clients.forEach { it.poll() }; clients.all { (it.latestSnapshot?.tick ?: -1L) == 4L }
+            }
+            val p1BeforeSplit = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            val p2BeforeSplit = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-2" }
+            assertTrue(p1BeforeSplit.x > 0.0)
+            assertTrue(p2BeforeSplit.x > 0.0)
+
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            assertEquals(1, host.pocketSnapshot("pocket-b")!!.players.size)
+            assertEquals("player-2", host.pocketSnapshot("pocket-b")!!.players.single().playerId)
+            assertEquals(listOf("player-1"), host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.map { it.playerId })
+
+            // Command only player-2 in pocket-b; player-1 should keep drifting in default world unaffected.
+            clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "pocket-b input did not arrive") { host.poll(); host.pendingInputCount == 1 }
+            host.tick().getOrThrow() // tick 5
+            awaitCondition(message = "split tick snapshots missing") {
+                clients.forEach { it.poll() }; clients.all { (it.latestSnapshot?.tick ?: -1L) == 5L }
+            }
+
+            val p1After = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            val p2After = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            assertTrue(p1After.x > p1BeforeSplit.x, "default-pocket player must continue moving independently")
+            assertTrue(p2After.x > p2BeforeSplit.x, "moved player must move in its own pocket world")
+            // No cross-pocket leak: player-2 not in default, player-1 not in pocket-b.
+            assertTrue(host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.none { it.playerId == "player-2" })
+            assertTrue(host.pocketSnapshot("pocket-b")!!.players.none { it.playerId == "player-1" })
+
+            val s1 = clients[0].latestSnapshot!!
+            val s2 = clients[1].latestSnapshot!!
+            assertEquals(NetChecksum.of(s1.state ?: ""), s1.checksum)
+            assertEquals(NetChecksum.of(s2.state ?: ""), s2.checksum)
+            assertEquals(5L, s1.tick)
+            assertEquals(5L, s2.tick)
+            assertEquals(listOf("player-1"), NetworkWorldState.parse(s1.state ?: "").getOrThrow().players.map { it.playerId })
+            assertEquals(listOf("player-2"), NetworkWorldState.parse(s2.state ?: "").getOrThrow().players.map { it.playerId })
+            // local pocket ticks differ (proof of actual per-pocket runtimes)
+            assertEquals(5L, host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.tick)
+            assertEquals(2L, host.pocketSnapshot("pocket-b")!!.tick)
+
+            // Rejoin player-2 to default; state/control/position preserved.
+            val p2BeforeRejoin = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            host.movePlayerToPocket("player-2", PlayerLocationRegistry.DEFAULT_POCKET_ID).getOrThrow()
+            val p2AfterRejoin = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-2" }
+            assertEquals(p2BeforeRejoin, p2AfterRejoin)
+
+            host.tick().getOrThrow() // tick 6
+            awaitCondition(message = "rejoin snapshots missing") {
+                clients.forEach { it.poll() }; clients.all { (it.latestSnapshot?.tick ?: -1L) == 6L }
+            }
+            val rejoin1 = clients[0].latestSnapshot!!
+            val rejoin2 = clients[1].latestSnapshot!!
+            assertEquals(rejoin1.state, rejoin2.state)
+            assertEquals(rejoin1.checksum, rejoin2.checksum)
+            assertEquals(listOf("player-1", "player-2"), NetworkWorldState.parse(rejoin1.state ?: "").getOrThrow().players.map { it.playerId })
+            // wire ticks monotonic for each client
+            assertTrue(clients[0].acknowledgements.zipWithNext().all { (a, b) -> b > a })
+            assertTrue(clients[1].acknowledgements.zipWithNext().all { (a, b) -> b > a })
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
+
+    @Test
+    fun `secondary pocket reconnect grace spectator and capacity invariants`() {
+        val host = NetworkHost.bind(port = 0, reconnectGraceTicks = 2).getOrThrow()
+        val spectator = NetworkClient.connect("viewer-1", host.port, spectator = true).getOrThrow()
+        val c1 = NetworkClient.connect("player-1", host.port).getOrThrow()
+        var c2 = NetworkClient.connect("player-2", host.port).getOrThrow()
+        var c2b: NetworkClient? = null
+        try {
+            awaitCondition(message = "handshake did not complete") {
+                spectator.poll(); c1.poll(); c2.poll(); host.poll()
+                spectator.ready && c1.ready && c2.ready && host.readyPlayerIds.containsAll(listOf("player-1", "player-2", "viewer-1"))
+            }
+
+            host.registerPocket("pocket-b").getOrThrow()
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.movePlayerToPocket("viewer-1", "pocket-b")))
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.movePlayerToPocket("player-2", "pocket-missing")))
+
+            // Spectator stays on default-only view and cannot move world.
+            host.tick().getOrThrow()
+            awaitCondition(message = "spectator/default snapshot missing") {
+                spectator.poll(); c1.poll(); c2.poll()
+                spectator.latestSnapshot?.tick == 1L && c1.latestSnapshot?.tick == 1L && c2.latestSnapshot?.tick == 1L
+            }
+            assertEquals(listOf("player-1"), NetworkWorldState.parse(spectator.latestSnapshot?.state ?: "").getOrThrow().players.map { it.playerId })
+            assertEquals(listOf("player-2"), NetworkWorldState.parse(c2.latestSnapshot?.state ?: "").getOrThrow().players.map { it.playerId })
+
+            // Reconnect in secondary pocket preserves state.
+            val beforeDisconnect = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            c2.disconnect("drop")
+            awaitCondition(message = "disconnect not observed") {
+                host.poll(); host.disconnectedPlayerIds == listOf("player-2")
+            }
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.unregisterPocket("pocket-b")))
+            // No host tick here: reconnect must preserve exact pocket state within grace.
+            c2b = NetworkClient.connect("player-2", host.port).getOrThrow()
+            val re = c2b!!
+            awaitCondition(message = "reconnect to secondary pocket did not complete") {
+                re.poll(); host.poll(); re.ready && host.readyPlayerIds.contains("player-2") && host.disconnectedPlayerIds.isEmpty()
+            }
+            assertEquals("pocket-b", host.playerLocation("player-2").pocketId)
+            val afterReconnect = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            assertEquals(beforeDisconnect, afterReconnect)
+            assertTrue(host.playerCount >= 2)
+
+            // Grace expiry removes from own world and frees unregister.
+            re.disconnect("bye")
+            awaitCondition(message = "disconnect 2 not observed") { host.poll(); host.disconnectedPlayerIds == listOf("player-2") }
+            var ticks = 0
+            while (host.playerCount > 1 && ticks < 10) { host.tick().getOrThrow(); ticks++ }
+            assertEquals(1, host.playerCount)
+            assertEquals(emptyList(), host.disconnectedPlayerIds)
+            host.unregisterPocket("pocket-b").getOrThrow()
+            assertEquals(listOf(PlayerLocationRegistry.DEFAULT_POCKET_ID), host.knownPocketIds())
+        } finally {
+            runCatching { c2b?.close() }
+            runCatching { c2.close() }
+            runCatching { c1.close() }
+            runCatching { spectator.close() }
+            host.close()
+        }
+    }
+
+    @Test
+    fun `stale input is rejected when player moves A to B to A before tick`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val client = NetworkClient.connect("player-1", host.port).getOrThrow()
+        try {
+            awaitCondition(message = "handshake did not complete") {
+                client.poll(); host.poll(); client.ready && host.readyPlayerIds == listOf("player-1")
+            }
+            host.registerPocket("pocket-b").getOrThrow()
+            host.tick().getOrThrow() // advance host; pocket-b remains at local tick 0
+
+            val stale = client.sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "stale input was not queued") {
+                host.poll(); host.pendingInputCount == 1
+            }
+
+            host.movePlayerToPocket("player-1", "pocket-b").getOrThrow()
+            host.movePlayerToPocket("player-1", PlayerLocationRegistry.DEFAULT_POCKET_ID).getOrThrow()
+
+            val report = host.tick().getOrThrow()
+            assertEquals(0, report.acceptedInputs)
+            assertTrue(host.rejections.any { it.playerId == "player-1" && it.message.contains("crossed pocket/location boundary") })
+            awaitCondition(message = "stale input ACK was not received") {
+                client.poll(); client.acknowledgements.contains(stale.sequence)
+            }
+
+            val before = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            assertEquals(0.0, before.x)
+            assertEquals(0.0, before.vx)
+
+            val fresh = client.sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "fresh input was not queued") {
+                host.poll(); host.pendingInputCount == 1
+            }
+            host.tick().getOrThrow()
+            awaitCondition(message = "fresh input ACK was not received") {
+                client.poll(); client.acknowledgements.contains(fresh.sequence)
+            }
+            val after = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            assertTrue(after.x > 0.0, "fresh input after A->B->A boundary must apply")
+        } finally {
+            runCatching { client.close() }
+            host.close()
+        }
+    }
+
+    @Test
+    fun `same-id spectator is not evicted by real player reconnect`() {
+        val host = NetworkHost.bind(port = 0, reconnectGraceTicks = 10).getOrThrow()
+        val real = NetworkClient.connect("player-1", host.port).getOrThrow()
+        val spectator = NetworkClient.connect("player-1", host.port, spectator = true).getOrThrow()
+        var reconnected: NetworkClient? = null
+        try {
+            awaitCondition(message = "handshake did not complete") {
+                real.poll(); spectator.poll(); host.poll()
+                real.ready && spectator.ready
+            }
+            host.tick().getOrThrow()
+            awaitCondition(message = "spectator snapshot missing") {
+                real.poll(); spectator.poll(); spectator.latestSnapshot?.tick == 1L
+            }
+
+            real.disconnect("drop")
+            awaitCondition(message = "disconnect not observed") {
+                host.poll(); host.disconnectedPlayerIds == listOf("player-1")
+            }
+            assertFalse(spectator.closed)
+
+            reconnected = NetworkClient.connect("player-1", host.port).getOrThrow()
+            val re = reconnected!!
+            awaitCondition(message = "real reconnect did not complete") {
+                re.poll(); spectator.poll(); host.poll()
+                re.ready && host.readyPlayerIds.contains("player-1") && host.disconnectedPlayerIds.isEmpty()
+            }
+            assertFalse(spectator.closed, "spectator with same id must not be evicted by real reconnect")
+            host.tick().getOrThrow()
+            awaitCondition(message = "spectator still receiving snapshots") {
+                spectator.poll(); re.poll(); host.poll(); (spectator.latestSnapshot?.tick ?: -1L) >= host.hostTick
+            }
+            assertFalse(spectator.closed)
+        } finally {
+            runCatching { reconnected?.close() }; runCatching { spectator.close() }; runCatching { real.close() }; host.close()
+        }
+    }
+
+    @Test
+    fun `spectator sharing id does not block grace expiry of real secondary-pocket player`() {
+        val host = NetworkHost.bind(port = 0, reconnectGraceTicks = 2).getOrThrow()
+        val real = NetworkClient.connect("player-2", host.port).getOrThrow()
+        val spectator = NetworkClient.connect("player-2", host.port, spectator = true).getOrThrow()
+        try {
+            awaitCondition(message = "handshake did not complete") {
+                real.poll(); spectator.poll(); host.poll()
+                real.ready && spectator.ready && host.readyPlayerIds.contains("player-2")
+            }
+            host.registerPocket("pocket-b").getOrThrow()
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            host.tick().getOrThrow()
+            awaitCondition(message = "spectator snapshot missing") {
+                real.poll(); spectator.poll(); spectator.latestSnapshot?.tick == 1L
+            }
+            assertEquals(emptyList<String>(), NetworkWorldState.parse(spectator.latestSnapshot?.state ?: "").getOrThrow().players.map { it.playerId })
+
+            real.disconnect("drop real")
+            awaitCondition(message = "disconnect not observed") {
+                host.poll(); host.disconnectedPlayerIds == listOf("player-2")
+            }
+            assertFalse(spectator.closed)
+
+            var ticks = 0
+            while (host.playerCount > 0 && ticks < 10) { host.tick().getOrThrow(); ticks++ }
+            assertEquals(0, host.playerCount)
+            assertEquals(emptyList(), host.disconnectedPlayerIds)
+
+            host.tick().getOrThrow()
+            awaitCondition(message = "observer did not remain connected") {
+                spectator.poll(); host.poll(); (spectator.latestSnapshot?.tick ?: -1L) >= host.hostTick
+            }
+            assertFalse(spectator.closed)
+            assertEquals(emptyList<String>(), NetworkWorldState.parse(spectator.latestSnapshot?.state ?: "").getOrThrow().players.map { it.playerId })
+        } finally {
+            runCatching { spectator.close() }; runCatching { real.close() }; host.close()
+        }
+    }
+
+    @Test
+    fun `global player capacity is enforced across pocket worlds`() {
+        val host = NetworkHost.bind(port = 0, maxPlayers = 2).getOrThrow()
+        val c1 = NetworkClient.connect("player-1", host.port).getOrThrow()
+        val c2 = NetworkClient.connect("player-2", host.port).getOrThrow()
+        var c3: NetworkClient? = null
+        try {
+            awaitCondition(message = "first two did not become ready") {
+                c1.poll(); c2.poll(); host.poll()
+                c1.ready && c2.ready && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+            host.registerPocket("pocket-b").getOrThrow()
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            c3 = NetworkClient.connect("player-3", host.port).getOrThrow()
+            // third player must be rejected by global cap even though pockets are split
+            awaitCondition(message = "global cap rejection not observed") {
+                c3!!.poll(); host.poll()
+                host.rejections.any { it.playerId == "player-3" } || c3!!.closed
+            }
+            assertFalse(host.readyPlayerIds.contains("player-3"))
+            assertEquals(2, host.playerCount)
+        } finally {
+            runCatching { c3?.close() }; runCatching { c2.close() }; runCatching { c1.close() }; host.close()
+        }
+    }
 }

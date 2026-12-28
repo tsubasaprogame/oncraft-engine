@@ -63,7 +63,7 @@ data class HostTick(
 class NetworkHost private constructor(
     private val hostId: String,
     private val server: FramedServer,
-    private val world: NetworkWorld,
+    private val defaultWorld: NetworkWorld,
     private val protocolVersion: Int,
     private val seed: Long,
     private val authToken: String?,
@@ -97,6 +97,8 @@ class NetworkHost private constructor(
         val connection: ClientConnection,
         val playerId: String,
         val frame: InputFrame,
+        val pocketId: String,
+        val locationGeneration: Long,
     )
 
     private val connections = mutableListOf<ClientConnection>()
@@ -106,10 +108,17 @@ class NetworkHost private constructor(
     private val disconnectedSince = TreeMap<String, Long>()
     private val rejectionLog = ArrayDeque<HostRejection>()
     private val locations = PlayerLocationRegistry()
+    private val pocketWorlds = linkedMapOf<String, NetworkWorld>(
+        PlayerLocationRegistry.DEFAULT_POCKET_ID to defaultWorld,
+    )
     private val accepting = AtomicBoolean(true)
     private val acceptThread: Thread
     private var connectionCounter: Long = 0L
+    private var hostTickCounter: Long = 0L
     private var closed: Boolean = false
+
+    /** Global campaign host tick (monotonic; advances once per successful host step). */
+    val hostTick: Long get() = hostTickCounter
 
     /** Actual bound port, useful when [bind] was called with `0`. */
     val port: Int get() = server.port
@@ -148,33 +157,95 @@ class NetworkHost private constructor(
     fun appliedDirectorEffects(): List<Effect> =
         director?.appliedEffects()?.map(AppliedEffect::effect) ?: emptyList()
 
-    /** Players currently present in the authoritative world, connected or in grace. */
-    val playerCount: Int get() = world.playerCount
+    /** Players currently present in authoritative pocket worlds, connected or in grace. */
+    val playerCount: Int get() = pocketWorlds.values.sumOf { it.playerCount }
 
     /** Authoritative pocket location for a player (default when unknown). */
     fun playerLocation(playerId: String): PlayerLocation = locations.locationOf(playerId)
 
-    /** Registers a known pocket ID. Owner-side; required before moving players into it. */
-    fun registerPocket(pocketId: String): Result<String> = locations.registerPocket(pocketId)
+    /** Registers a known pocket ID and creates its runtime world. Owner-side. */
+    fun registerPocket(pocketId: String): Result<String> {
+        val registered = locations.registerPocket(pocketId)
+        if (registered is Result.Failure) return registered
+        val id = (registered as Result.Success).value
+        if (id !in pocketWorlds) {
+            pocketWorlds[id] = NetworkWorld(maxPlayers = maxPlayers)
+        }
+        return Result.Success(id)
+    }
 
-    /** Unregisters a pocket ID. Fails when unknown, default, or occupied. */
-    fun unregisterPocket(pocketId: String): Result<String> = locations.unregisterPocket(pocketId)
+    /** Unregisters a pocket ID. Fails when unknown, default, or occupied (including grace). */
+    fun unregisterPocket(pocketId: String): Result<String> {
+        val unregistered = locations.unregisterPocket(pocketId)
+        if (unregistered is Result.Failure) return unregistered
+        val id = (unregistered as Result.Success).value
+        pocketWorlds.remove(id)
+        return Result.Success(id)
+    }
 
     /** Known pocket IDs in registration order (default first). */
     fun knownPocketIds(): List<String> = locations.knownPocketIds()
 
-    /** Owner-side transition to another pocket. Rejects unknown/inactive players and invalid/unknown pockets. */
+    /** Owner-side transition to another pocket runtime. Atomic: transfer + registry update or fail closed. */
     fun movePlayerToPocket(playerId: String, pocketId: String): Result<PlayerLocation> {
-        if (!readyPlayerIds.contains(playerId)) {
+        if (!isActiveNonSpectatorPlayer(playerId)) {
             return Result.Failure(
                 NetProtocolException(NetErrorCode.INVALID_FIELD, "Player '$playerId' is not active"),
             )
         }
-        return locations.movePlayer(playerId, pocketId)
+        val normalizedPocket = pocketId.trim()
+        if (normalizedPocket.isEmpty()) {
+            return Result.Failure(
+                NetProtocolException(NetErrorCode.INVALID_FIELD, "pocketId must not be blank"),
+            )
+        }
+        if (!locations.isKnownPocket(normalizedPocket)) {
+            return Result.Failure(
+                NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket '$normalizedPocket' is not registered"),
+            )
+        }
+        val current = locations.locationOf(playerId)
+        if (current.pocketId == normalizedPocket) return Result.Success(current)
+        val sourceWorld = pocketWorlds[current.pocketId]
+            ?: return Result.Failure(
+                NetProtocolException(NetErrorCode.INVALID_FIELD, "Source pocket '${current.pocketId}' has no runtime"),
+            )
+        val targetWorld = pocketWorlds[normalizedPocket]
+            ?: return Result.Failure(
+                NetProtocolException(NetErrorCode.INVALID_FIELD, "Target pocket '$normalizedPocket' has no runtime"),
+            )
+        if (!sourceWorld.hasPlayer(playerId)) {
+            return Result.Failure(
+                NetProtocolException(NetErrorCode.INVALID_FIELD, "Player '$playerId' is not in source pocket runtime"),
+            )
+        }
+        if (targetWorld.hasPlayer(playerId)) {
+            return Result.Failure(
+                NetProtocolException(NetErrorCode.INVALID_FIELD, "Player '$playerId' already exists in target pocket runtime"),
+            )
+        }
+        val transferred = sourceWorld.transferPlayerTo(targetWorld, playerId)
+        if (transferred is Result.Failure) return transferred
+        val moved = locations.movePlayer(playerId, normalizedPocket)
+        if (moved is Result.Failure) {
+            // Invariant breach: restore transfer to keep authority consistent.
+            val restored = targetWorld.transferPlayerTo(sourceWorld, playerId)
+            if (restored is Result.Failure) {
+                return Result.Failure(
+                    NetProtocolException(
+                        NetErrorCode.INVALID_FIELD,
+                        "Move failed and restore failed for '$playerId': ${moved.error.message}",
+                        moved.error,
+                    ),
+                )
+            }
+            return moved
+        }
+        return moved
     }
 
-    /** World capacity passed to [bind]. */
-    val maxPlayers: Int get() = world.maxPlayers
+    /** Global player capacity across all pocket worlds (sum). */
+    val maxPlayers: Int get() = defaultWorld.maxPlayers
 
     /** Ready players whose connection closed and whose grace window has not expired yet. */
     val disconnectedPlayerIds: List<String> get() = disconnectedSince.keys.toList()
@@ -213,8 +284,23 @@ class NetworkHost private constructor(
         return processed
     }
 
-    /** Current world snapshot without advancing the simulation. */
-    fun worldSnapshot(): WorldSnapshot = world.snapshot()
+    /**
+     * Legacy aggregate snapshot across all pocket worlds (stable sorted by playerId), stamped with
+     * the global host tick for deterministic owner-side inspection.
+     */
+    fun worldSnapshot(): WorldSnapshot {
+        val rows = pocketWorlds.values
+            .flatMap { it.snapshot().players }
+            .sortedBy { it.playerId }
+        return NetworkWorld.snapshotOf(hostTickCounter, rows)
+    }
+
+    /** Owner-side actual pocket runtime snapshot (local pocket tick) for proof/inspection. */
+    fun pocketSnapshot(pocketId: String): WorldSnapshot? {
+        val normalized = pocketId.trim()
+        val world = pocketWorlds[normalized] ?: return null
+        return world.snapshot()
+    }
 
     private fun visibleSnapshotFor(connection: ClientConnection): WorldSnapshot? {
         val pocketId = when {
@@ -222,14 +308,17 @@ class NetworkHost private constructor(
             connection.playerId != null -> locations.pocketOf(connection.playerId!!)
             else -> return null
         }
-        val visiblePlayers = world.playerIds().filter { locations.pocketOf(it) == pocketId }
-        return world.snapshotFor(visiblePlayers)
+        val world = pocketWorlds[pocketId] ?: return null
+        val rows = world.snapshot().players // actual selected world rows only
+        // Wire tick must equal state JSON tick and never regress across younger pockets:
+        // stamp with monotonic global host tick while keeping actual world rows.
+        return NetworkWorld.snapshotOf(hostTickCounter, rows)
     }
 
     /**
-     * Applies all pending inputs, advances exactly one fixed step and broadcasts the snapshot.
-     * Input frames are applied in ascending `playerId` then sequence order, independent of socket
-     * arrival order, so identical scripts produce identical world state.
+     * Applies all pending inputs, advances every pocket world exactly one fixed step and broadcasts
+     * per-recipient snapshots. Global host tick is monotonic; local pocket ticks advance
+     * independently once per host step in stable pocket-id order.
      */
     fun tick(): Result<HostTick> {
         if (closed) {
@@ -238,6 +327,20 @@ class NetworkHost private constructor(
         poll()
         expireIdleConnections()
         expireDisconnectedPlayers()
+
+        // Preflight before any simulation/control mutation to avoid partial ticks.
+        if (hostTickCounter == Long.MAX_VALUE) {
+            return failure(NetErrorCode.INVALID_FIELD, "Host tick counter overflow at ${Long.MAX_VALUE}")
+        }
+        val stepOrder = pocketWorlds.keys.sorted()
+        for (pocketId in stepOrder) {
+            val world = pocketWorlds[pocketId] ?: continue
+            if (world.tick == Long.MAX_VALUE) {
+                return Result.Failure(
+                    org.oncraft.core.errors.OnCraftError.EngineError("World tick counter overflow at ${Long.MAX_VALUE}")
+                )
+            }
+        }
 
         applyPendingEffects()
 
@@ -248,6 +351,40 @@ class NetworkHost private constructor(
             .sortedWith(compareBy({ it.playerId }, { it.frame.sequence }))
             .forEach { pending ->
                 if (pending.connection.closed) return@forEach
+                val current = locations.locationOf(pending.playerId)
+                if (current.pocketId != pending.pocketId || current.generation != pending.locationGeneration) {
+                    // Deterministic transition boundary: inputs queued before a move/re-move are not
+                    // applied (no stale cross-pocket or stale-generation control mix).
+                    record(
+                        connection = pending.connection,
+                        error = NetProtocolException(
+                            NetErrorCode.INVALID_FIELD,
+                            "Input for '${pending.playerId}' crossed pocket/location boundary " +
+                                "(${pending.pocketId}@${pending.locationGeneration} -> ${current.pocketId}@${current.generation}); discarded",
+                        ),
+                        playerId = pending.playerId,
+                    )
+                    when (val acked = pending.connection.session.send(Ack(pending.frame.sequence))) {
+                        is Result.Failure -> {
+                            record(pending.connection, acked.error, pending.playerId)
+                            closeConnection(pending.connection)
+                        }
+                        is Result.Success -> Unit
+                    }
+                    return@forEach
+                }
+                val world = pocketWorlds[current.pocketId]
+                if (world == null) {
+                    record(
+                        connection = pending.connection,
+                        error = NetProtocolException(
+                            NetErrorCode.INVALID_FIELD,
+                            "Pocket '${current.pocketId}' has no runtime for '${pending.playerId}'",
+                        ),
+                        playerId = pending.playerId,
+                    )
+                    return@forEach
+                }
                 when (val applied = world.applyCommands(pending.playerId, pending.frame.commands)) {
                     is Result.Failure -> record(
                         connection = pending.connection,
@@ -267,17 +404,21 @@ class NetworkHost private constructor(
                 }
             }
 
-        when (val stepped = world.step()) {
-            is Result.Failure -> return Result.Failure(stepped.error)
-            is Result.Success -> Unit
+        for (pocketId in stepOrder) {
+            val world = pocketWorlds[pocketId] ?: continue
+            when (val stepped = world.step()) {
+                is Result.Failure -> return Result.Failure(stepped.error)
+                is Result.Success -> Unit
+            }
         }
+        hostTickCounter += 1
 
-        val snapshot = world.snapshot()
+        val snapshot = worldSnapshot()
         val recipients = connections
             .filter { !it.closed && it.session.state == NetSessionState.CONNECTED }
             .sortedWith(compareBy({ it.playerId ?: "" }, { it.sessionId }))
         for (connection in recipients) {
-            syncSessionTick(connection, snapshot.tick)
+            syncSessionTick(connection, hostTickCounter)
             if (connection.closed) continue
             val visible = visibleSnapshotFor(connection) ?: continue
             val payload = Snapshot(
@@ -374,7 +515,7 @@ class NetworkHost private constructor(
                     connections += ClientConnection(
                         session = session,
                         rateLimiter = rateLimiterFactory.create(),
-                        lastInboundTick = world.tick,
+                        lastInboundTick = hostTickCounter,
                     )
                 }
             }
@@ -391,7 +532,7 @@ class NetworkHost private constructor(
                         code == NetErrorCode.OUT_OF_ORDER_SEQUENCE
                     ) {
                         // A reachable peer sent a frame, even if the sequence was rejected.
-                        connection.lastInboundTick = world.tick
+                        connection.lastInboundTick = hostTickCounter
                         record(connection, received.error, connection.playerId)
                         processed += 1
                         continue
@@ -415,7 +556,7 @@ class NetworkHost private constructor(
                         break
                     }
                     processed += 1
-                    connection.lastInboundTick = world.tick
+                    connection.lastInboundTick = hostTickCounter
                     if (!handleEvent(connection, event)) break
                 }
             }
@@ -484,14 +625,41 @@ class NetworkHost private constructor(
             connection.ready = true
             return true
         }
-        val added = world.addPlayer(playerId)
+        val targetPocket = locations.locationOf(playerId).pocketId
+        val targetWorld = pocketWorlds[targetPocket]
+        if (targetWorld == null) {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.INVALID_FIELD,
+                    "Pocket '$targetPocket' has no runtime for '$playerId'",
+                ),
+                playerId,
+            )
+            closeConnection(connection)
+            return false
+        }
+        val alreadyPresent = targetWorld.hasPlayer(playerId)
+        if (!alreadyPresent && totalPlayerCount() >= maxPlayers) {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.INVALID_FIELD,
+                    "World is full: $maxPlayers players, cannot add '$playerId'",
+                ),
+                playerId,
+            )
+            closeConnection(connection)
+            return false
+        }
+        val added = targetWorld.addPlayer(playerId)
         if (added is Result.Failure) {
             record(connection, added.error, playerId)
             closeConnection(connection)
             return false
         }
         val existing = connections.firstOrNull {
-            it !== connection && it.ready && !it.closed && it.playerId == playerId
+            it !== connection && it.ready && !it.closed && !it.session.peerSpectator && it.playerId == playerId
         }
         if (existing != null) {
             record(
@@ -544,7 +712,8 @@ class NetworkHost private constructor(
             closeConnection(connection)
             return false
         }
-        pendingInputs += PendingInput(connection, playerId, frame)
+        val location = locations.locationOf(playerId)
+        pendingInputs += PendingInput(connection, playerId, frame, location.pocketId, location.generation)
         return true
     }
 
@@ -628,7 +797,7 @@ class NetworkHost private constructor(
             .forEach { pending ->
                 if (pending.connection.closed) return@forEach
                 pending.commands.forEach { command ->
-                    control.submit(pending.principal, command, world.tick)
+                    control.submit(pending.principal, command, hostTickCounter)
                 }
                 when (val acked = pending.connection.session.send(Ack(pending.sequence))) {
                     is Result.Failure -> {
@@ -690,7 +859,7 @@ class NetworkHost private constructor(
         val playerId = connection.playerId ?: return
         if (!connection.ready) return
         if (connection.session.peerSpectator) return
-        disconnectedSince[playerId] = world.tick
+        disconnectedSince[playerId] = hostTickCounter
     }
 
     /**
@@ -703,7 +872,7 @@ class NetworkHost private constructor(
      */
     private fun expireIdleConnections() {
         if (heartbeatTimeoutTicks <= 0) return
-        val now = world.tick
+        val now = hostTickCounter
         val idle = connections
             .filter { !it.closed && now - it.lastInboundTick >= heartbeatTimeoutTicks }
             .sortedBy { it.sessionId }
@@ -729,21 +898,43 @@ class NetworkHost private constructor(
      */
     private fun expireDisconnectedPlayers() {
         if (reconnectGraceTicks < 0 || disconnectedSince.isEmpty()) return
-        val now = world.tick
+        val now = hostTickCounter
         val expired = disconnectedSince.entries
             .filter { (now - it.value) >= reconnectGraceTicks }
             .map { it.key }
             .sorted()
         for (playerId in expired) {
+            if (hasLiveConnection(playerId)) {
+                disconnectedSince.remove(playerId)
+                continue
+            }
+            val pocketId = locations.pocketOf(playerId)
+            val world = pocketWorlds[pocketId]
+            if (world == null) {
+                record(
+                    connection = null,
+                    error = NetProtocolException(
+                        NetErrorCode.INVALID_FIELD,
+                        "Pocket '$pocketId' has no runtime for expired '$playerId' (fail closed)",
+                    ),
+                    playerId = playerId,
+                )
+                // Keep marker + bounded diagnostic; do not silently drop unresolved player.
+                continue
+            }
             disconnectedSince.remove(playerId)
-            if (hasLiveConnection(playerId)) continue
             world.removePlayer(playerId)
             locations.remove(playerId)
         }
     }
 
     private fun hasLiveConnection(playerId: String): Boolean =
-        connections.any { it.ready && !it.closed && it.playerId == playerId }
+        connections.any { it.ready && !it.closed && !it.session.peerSpectator && it.playerId == playerId }
+
+    private fun isActiveNonSpectatorPlayer(playerId: String): Boolean =
+        connections.any { it.ready && !it.closed && !it.session.peerSpectator && it.playerId == playerId }
+
+    private fun totalPlayerCount(): Int = pocketWorlds.values.sumOf { it.playerCount }
 
     private fun record(
         connection: ClientConnection?,
@@ -857,7 +1048,7 @@ class NetworkHost private constructor(
                 NetworkHost(
                     hostId = hostId,
                     server = server,
-                    world = world,
+                    defaultWorld = world,
                     protocolVersion = protocolVersion,
                     seed = seed,
                     authToken = sharedSecret,
