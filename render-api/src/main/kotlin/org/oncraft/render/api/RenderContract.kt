@@ -4,6 +4,12 @@ import com.fasterxml.jackson.annotation.JsonInclude
 
 const val RENDER_SCHEMA_VERSION: Int = 1
 
+const val MAX_SHADER_MATERIAL_ID_LENGTH: Int = 64
+private val SHADER_MATERIAL_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+
+/** Stable local shader-material registry key grammar (not a path/URI/source). */
+fun isValidShaderMaterialId(id: String): Boolean = SHADER_MATERIAL_ID_REGEX.matches(id)
+
 enum class RenderMessageType { SNAPSHOT, COMMAND, COMMAND_ACK, PROTOCOL_ERROR, SNAPSHOT_DELTA }
 enum class RenderWorldPhase { PLANNING, RESOLVING }
 enum class RenderBodyKind { PLANET, MOON, STATION }
