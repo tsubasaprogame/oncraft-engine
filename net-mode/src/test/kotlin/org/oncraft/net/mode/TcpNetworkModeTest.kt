@@ -876,4 +876,121 @@ class TcpNetworkModeTest {
             runCatching { c3?.close() }; runCatching { c2.close() }; runCatching { c1.close() }; host.close()
         }
     }
+
+    @Test
+    fun `paused turn step is coalesced scheduled and does not step other pocket extra`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }
+                host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+            host.registerPocket("pocket-b").getOrThrow()
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            host.setPocketTimePolicy("pocket-b", PocketTimePolicy.paused()).getOrThrow()
+
+            host.tick().getOrThrow() // baseline
+            awaitCondition(message = "baseline snapshots missing") {
+                clients.forEach { it.poll() }; clients.all { (it.latestSnapshot?.tick ?: -1L) == 1L }
+            }
+            val a0 = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            val b0 = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            val bLocal0 = host.pocketSnapshot("pocket-b")!!.tick
+
+            // A moves in realtime; B paused (generic movement rejected+ACKed, no local step).
+            clients[0].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "inputs not queued") { host.poll(); host.pendingInputCount == 2 }
+            host.tick().getOrThrow()
+            awaitCondition(message = "post-tick snapshots missing") {
+                clients.forEach { it.poll() }; clients.all { (it.latestSnapshot?.tick ?: -1L) == 2L }
+            }
+            val a1 = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            val b1 = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            assertTrue(a1.x > a0.x)
+            assertEquals(b0, b1)
+            assertEquals(bLocal0, host.pocketSnapshot("pocket-b")!!.tick)
+            assertTrue(host.rejections.any { it.playerId == "player-2" && it.message.contains("paused") })
+
+            // Queue generic movement for B and request turn step twice (coalesced).
+            clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "paused input not queued") { host.poll(); host.pendingInputCount == 1 }
+            host.requestPocketTurnStep("pocket-b").getOrThrow()
+            host.requestPocketTurnStep("pocket-b").getOrThrow() // coalesce
+
+            val hostTickBefore = host.hostTick
+            host.tick().getOrThrow()
+            awaitCondition(message = "turn snapshots missing") {
+                clients.forEach { it.poll() }; clients.all { (it.latestSnapshot?.tick ?: -1L) == hostTickBefore + 1 }
+            }
+            val a2 = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            val b2 = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            // A stepped once normally; B stepped once (scheduled turn) but generic input was rejected.
+            assertTrue(a2.x > a1.x, "A should step once normally")
+            assertEquals(bLocal0 + 1, host.pocketSnapshot("pocket-b")!!.tick, "B should step exactly once")
+            assertEquals(b1.x, b2.x, "generic paused input must not apply even when turn step queued")
+            assertTrue(host.rejections.any { it.playerId == "player-2" && it.message.contains("paused") })
+
+            // No second pending step consumed automatically.
+            val bLocalAfter = host.pocketSnapshot("pocket-b")!!.tick
+            host.tick().getOrThrow()
+            assertEquals(bLocalAfter, host.pocketSnapshot("pocket-b")!!.tick, "coalesced turn step must not repeat")
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
+
+    @Test
+    fun `stale paused input is rejected on resume and cadence gates off-tick inputs`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }; host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+            host.registerPocket("pocket-b").getOrThrow()
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+
+            // Queue input while realtime, then pause+resume before tick (policy generation boundary).
+            val stale = clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "stale input not queued") { host.poll(); host.pendingInputCount == 1 }
+            host.setPocketTimePolicy("pocket-b", PocketTimePolicy.paused()).getOrThrow()
+            host.setPocketTimePolicy("pocket-b", PocketTimePolicy.REALTIME).getOrThrow()
+            host.tick().getOrThrow()
+            awaitCondition(message = "stale ack missing") { clients[1].poll(); clients[1].acknowledgements.contains(stale.sequence) }
+            val bAfterStale = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            assertEquals(0.0, bAfterStale.x)
+            assertTrue(host.rejections.any { it.playerId == "player-2" && it.message.contains("policy changed") })
+
+            // Cadence N=2: off-tick rejects, on-tick applies.
+            host.setPocketTimePolicy("pocket-b", PocketTimePolicy.cadence(2)).getOrThrow()
+            host.tick().getOrThrow() // hostTick becomes 2 -> cadence step due (2 % 2 == 0)
+            val bLocalAfterStep = host.pocketSnapshot("pocket-b")!!.tick
+
+            val offTick = clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "off-tick input not queued") { host.poll(); host.pendingInputCount == 1 }
+            host.tick().getOrThrow() // hostTick becomes 3 -> off-tick
+            awaitCondition(message = "off-tick ack missing") { clients[1].poll(); clients[1].acknowledgements.contains(offTick.sequence) }
+            val bOff = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            assertEquals(0.0, bOff.x)
+            assertEquals(bLocalAfterStep, host.pocketSnapshot("pocket-b")!!.tick, "cadence off-tick must not step world")
+            assertTrue(host.rejections.any { it.playerId == "player-2" && it.message.contains("not stepping this tick") })
+
+            val onTick = clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "on-tick input not queued") { host.poll(); host.pendingInputCount == 1 }
+            host.tick().getOrThrow() // hostTick becomes 4 -> on-tick
+            awaitCondition(message = "on-tick ack missing") { clients[1].poll(); clients[1].acknowledgements.contains(onTick.sequence) }
+            val bOn = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            assertTrue(bOn.x > 0.0, "cadence on-tick input must apply")
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
 }

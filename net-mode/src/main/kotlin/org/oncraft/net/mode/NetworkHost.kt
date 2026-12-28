@@ -99,6 +99,7 @@ class NetworkHost private constructor(
         val frame: InputFrame,
         val pocketId: String,
         val locationGeneration: Long,
+        val policyGeneration: Long,
     )
 
     private val connections = mutableListOf<ClientConnection>()
@@ -111,6 +112,13 @@ class NetworkHost private constructor(
     private val pocketWorlds = linkedMapOf<String, NetworkWorld>(
         PlayerLocationRegistry.DEFAULT_POCKET_ID to defaultWorld,
     )
+    private val pocketPolicies = linkedMapOf<String, PocketTimePolicy>(
+        PlayerLocationRegistry.DEFAULT_POCKET_ID to PocketTimePolicy.REALTIME,
+    )
+    private val pocketPolicyGenerations = linkedMapOf<String, Long>(
+        PlayerLocationRegistry.DEFAULT_POCKET_ID to 0L,
+    )
+    private val pocketPendingTurnSteps = linkedSetOf<String>()
     private val accepting = AtomicBoolean(true)
     private val acceptThread: Thread
     private var connectionCounter: Long = 0L
@@ -171,6 +179,9 @@ class NetworkHost private constructor(
         if (id !in pocketWorlds) {
             pocketWorlds[id] = NetworkWorld(maxPlayers = maxPlayers)
         }
+        pocketPolicies[id] = PocketTimePolicy.REALTIME
+        pocketPolicyGenerations[id] = 0L
+        pocketPendingTurnSteps.remove(id)
         return Result.Success(id)
     }
 
@@ -180,7 +191,41 @@ class NetworkHost private constructor(
         if (unregistered is Result.Failure) return unregistered
         val id = (unregistered as Result.Success).value
         pocketWorlds.remove(id)
+        pocketPolicies.remove(id)
+        pocketPolicyGenerations.remove(id)
+        pocketPendingTurnSteps.remove(id)
         return Result.Success(id)
+    }
+
+    /** Owner-side per-pocket simulation policy (default REALTIME). No-op does not bump generation. */
+    fun setPocketTimePolicy(pocketId: String, policy: PocketTimePolicy): Result<PocketTimePolicy> {
+        val normalized = pocketId.trim()
+        val world = pocketWorlds[normalized]
+            ?: return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket '$normalized' is not registered"))
+        val current = pocketPolicies[normalized] ?: PocketTimePolicy.REALTIME
+        if (current == policy) return Result.Success(current)
+        pocketPolicies[normalized] = policy
+        pocketPolicyGenerations[normalized] = (pocketPolicyGenerations[normalized] ?: 0L) + 1L
+        pocketPendingTurnSteps.remove(normalized)
+        if (policy.mode == PocketTimePolicy.Mode.PAUSED) {
+            // Prevent replay of controls captured before pause.
+            world.clearPendingControls()
+        }
+        return Result.Success(policy)
+    }
+
+    fun pocketTimePolicy(pocketId: String): PocketTimePolicy? = pocketPolicies[pocketId.trim()]
+
+    /** Owner-side request for one explicit PAUSED turn step. Coalesced; consumed by next tick. */
+    fun requestPocketTurnStep(pocketId: String): Result<String> {
+        val normalized = pocketId.trim()
+        val policy = pocketPolicies[normalized]
+            ?: return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket '$normalized' is not registered"))
+        if (policy.mode != PocketTimePolicy.Mode.PAUSED) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket '$normalized' is not paused"))
+        }
+        pocketPendingTurnSteps.add(normalized) // coalesced: at most one pending step
+        return Result.Success(normalized)
     }
 
     /** Known pocket IDs in registration order (default first). */
@@ -315,10 +360,20 @@ class NetworkHost private constructor(
         return NetworkWorld.snapshotOf(hostTickCounter, rows)
     }
 
+    private fun shouldStepPocket(pocketId: String, nextHostTick: Long): Boolean {
+        val policy = pocketPolicies[pocketId] ?: PocketTimePolicy.REALTIME
+        return when (policy.mode) {
+            PocketTimePolicy.Mode.REALTIME -> true
+            PocketTimePolicy.Mode.PAUSED -> pocketId in pocketPendingTurnSteps
+            PocketTimePolicy.Mode.CADENCE -> nextHostTick % policy.cadenceTicks.toLong() == 0L
+        }
+    }
+
     /**
-     * Applies all pending inputs, advances every pocket world exactly one fixed step and broadcasts
-     * per-recipient snapshots. Global host tick is monotonic; local pocket ticks advance
-     * independently once per host step in stable pocket-id order.
+     * Applies all pending inputs, advances scheduled pocket worlds exactly one fixed step and broadcasts
+     * per-recipient snapshots. Global host tick is monotonic; local pocket ticks advance independently
+     * only when scheduled by per-pocket policy (default REALTIME = every tick). Paused pockets step only
+     * when an owner-side turn step was explicitly requested (coalesced, consumed after successful step).
      */
     fun tick(): Result<HostTick> {
         if (closed) {
@@ -332,7 +387,8 @@ class NetworkHost private constructor(
         if (hostTickCounter == Long.MAX_VALUE) {
             return failure(NetErrorCode.INVALID_FIELD, "Host tick counter overflow at ${Long.MAX_VALUE}")
         }
-        val stepOrder = pocketWorlds.keys.sorted()
+        val nextHostTick = hostTickCounter + 1
+        val stepOrder = pocketWorlds.keys.sorted().filter { shouldStepPocket(it, nextHostTick) }
         for (pocketId in stepOrder) {
             val world = pocketWorlds[pocketId] ?: continue
             if (world.tick == Long.MAX_VALUE) {
@@ -385,6 +441,56 @@ class NetworkHost private constructor(
                     )
                     return@forEach
                 }
+                val policy = pocketPolicies[current.pocketId] ?: PocketTimePolicy.REALTIME
+                val policyGeneration = pocketPolicyGenerations[current.pocketId] ?: 0L
+                if (pending.policyGeneration != policyGeneration) {
+                    // Stale policy boundary (e.g. paused before resume / realtime->paused->realtime).
+                    record(
+                        connection = pending.connection,
+                        error = NetProtocolException(
+                            NetErrorCode.INVALID_FIELD,
+                            "Input for '${pending.playerId}' rejected: pocket policy changed (${pending.policyGeneration} -> $policyGeneration)",
+                        ),
+                        playerId = pending.playerId,
+                    )
+                    when (val acked = pending.connection.session.send(Ack(pending.frame.sequence))) {
+                        is Result.Failure -> { record(pending.connection, acked.error, pending.playerId); closeConnection(pending.connection) }
+                        is Result.Success -> Unit
+                    }
+                    return@forEach
+                }
+                if (policy.mode == PocketTimePolicy.Mode.PAUSED) {
+                    // No generic movement input in paused pocket, even when a turn step is queued.
+                    record(
+                        connection = pending.connection,
+                        error = NetProtocolException(
+                            NetErrorCode.INVALID_FIELD,
+                            "Input for '${pending.playerId}' rejected: pocket '${current.pocketId}' is paused",
+                        ),
+                        playerId = pending.playerId,
+                    )
+                    when (val acked = pending.connection.session.send(Ack(pending.frame.sequence))) {
+                        is Result.Failure -> { record(pending.connection, acked.error, pending.playerId); closeConnection(pending.connection) }
+                        is Result.Success -> Unit
+                    }
+                    return@forEach
+                }
+                if (current.pocketId !in stepOrder) {
+                    // Cadence-gated off-tick: reject+ACK so controls do not pile up or apply stale.
+                    record(
+                        connection = pending.connection,
+                        error = NetProtocolException(
+                            NetErrorCode.INVALID_FIELD,
+                            "Input for '${pending.playerId}' rejected: pocket '${current.pocketId}' is not stepping this tick",
+                        ),
+                        playerId = pending.playerId,
+                    )
+                    when (val acked = pending.connection.session.send(Ack(pending.frame.sequence))) {
+                        is Result.Failure -> { record(pending.connection, acked.error, pending.playerId); closeConnection(pending.connection) }
+                        is Result.Success -> Unit
+                    }
+                    return@forEach
+                }
                 when (val applied = world.applyCommands(pending.playerId, pending.frame.commands)) {
                     is Result.Failure -> record(
                         connection = pending.connection,
@@ -412,6 +518,10 @@ class NetworkHost private constructor(
             }
         }
         hostTickCounter += 1
+        // Consume explicit turn-step requests only after successful step.
+        for (pocketId in stepOrder) {
+            pocketPendingTurnSteps.remove(pocketId)
+        }
 
         val snapshot = worldSnapshot()
         val recipients = connections
@@ -713,7 +823,15 @@ class NetworkHost private constructor(
             return false
         }
         val location = locations.locationOf(playerId)
-        pendingInputs += PendingInput(connection, playerId, frame, location.pocketId, location.generation)
+        val policyGeneration = pocketPolicyGenerations[location.pocketId] ?: 0L
+        pendingInputs += PendingInput(
+            connection = connection,
+            playerId = playerId,
+            frame = frame,
+            pocketId = location.pocketId,
+            locationGeneration = location.generation,
+            policyGeneration = policyGeneration,
+        )
         return true
     }
 

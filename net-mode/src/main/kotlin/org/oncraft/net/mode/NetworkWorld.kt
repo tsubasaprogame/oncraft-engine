@@ -87,6 +87,15 @@ class NetworkWorld(
 
     fun hasPlayer(playerId: String): Boolean = players.containsKey(playerId)
 
+    /** Clears pending movement controls for all players without changing state/tick. */
+    fun clearPendingControls() {
+        for (player in players.values) {
+            player.thrust = 0.0
+            player.turn = 0.0
+            player.brake = 0.0
+        }
+    }
+
     /**
      * Removes a player and its state. Returns `true` when the player existed.
      *
