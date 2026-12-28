@@ -4444,6 +4444,9 @@ impl serde::Serialize for RenderModelInstance {
         if !self.attachments.is_empty() {
             len += 1;
         }
+        if self.shader_material_id.is_some() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("oncraft.render.v2.RenderModelInstance", len)?;
         if !self.id.is_empty() {
             struct_ser.serialize_field("id", &self.id)?;
@@ -4487,6 +4490,9 @@ impl serde::Serialize for RenderModelInstance {
         if !self.attachments.is_empty() {
             struct_ser.serialize_field("attachments", &self.attachments)?;
         }
+        if let Some(v) = self.shader_material_id.as_ref() {
+            struct_ser.serialize_field("shaderMaterialId", v)?;
+        }
         struct_ser.end()
     }
 }
@@ -4516,6 +4522,8 @@ impl<'de> serde::Deserialize<'de> for RenderModelInstance {
             "blend_weight",
             "blendWeight",
             "attachments",
+            "shader_material_id",
+            "shaderMaterialId",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -4534,6 +4542,7 @@ impl<'de> serde::Deserialize<'de> for RenderModelInstance {
             NextClipTime,
             BlendWeight,
             Attachments,
+            ShaderMaterialId,
             __SkipField__,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
@@ -4570,6 +4579,7 @@ impl<'de> serde::Deserialize<'de> for RenderModelInstance {
                             "nextClipTime" | "next_clip_time" => Ok(GeneratedField::NextClipTime),
                             "blendWeight" | "blend_weight" => Ok(GeneratedField::BlendWeight),
                             "attachments" => Ok(GeneratedField::Attachments),
+                            "shaderMaterialId" | "shader_material_id" => Ok(GeneratedField::ShaderMaterialId),
                             _ => Ok(GeneratedField::__SkipField__),
                         }
                     }
@@ -4603,6 +4613,7 @@ impl<'de> serde::Deserialize<'de> for RenderModelInstance {
                 let mut next_clip_time__ = None;
                 let mut blend_weight__ = None;
                 let mut attachments__ = None;
+                let mut shader_material_id__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Id => {
@@ -4695,6 +4706,12 @@ impl<'de> serde::Deserialize<'de> for RenderModelInstance {
                             }
                             attachments__ = Some(map_.next_value()?);
                         }
+                        GeneratedField::ShaderMaterialId => {
+                            if shader_material_id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("shaderMaterialId"));
+                            }
+                            shader_material_id__ = map_.next_value()?;
+                        }
                         GeneratedField::__SkipField__ => {
                             let _ = map_.next_value::<serde::de::IgnoredAny>()?;
                         }
@@ -4715,6 +4732,7 @@ impl<'de> serde::Deserialize<'de> for RenderModelInstance {
                     next_clip_time: next_clip_time__,
                     blend_weight: blend_weight__,
                     attachments: attachments__.unwrap_or_default(),
+                    shader_material_id: shader_material_id__,
                 })
             }
         }

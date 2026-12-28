@@ -128,6 +128,9 @@ pub struct RenderModelInstance {
     pub blend_weight: ::core::option::Option<f64>,
     #[prost(message, repeated, tag = "14")]
     pub attachments: ::prost::alloc::vec::Vec<RenderBoneAttachment>,
+    /// Optional stable local shader-material registry key (not a path/URI/source).
+    #[prost(string, optional, tag = "15")]
+    pub shader_material_id: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// One scene-configured deterministic particle emitter. `position` is world
 /// metres (f64), `rotation` is Euler YXZ radians. `attach_id`/`attach_bone`

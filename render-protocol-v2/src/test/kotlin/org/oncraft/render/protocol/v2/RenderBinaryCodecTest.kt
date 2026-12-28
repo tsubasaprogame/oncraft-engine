@@ -688,4 +688,39 @@ class RenderBinaryCodecTest {
             RenderBinaryCodec.decodeEnvelopeFrame(lengthCorrupted)
         }
     }
+
+    @Test
+    fun `shader material id survives binary transport`() {
+        val cases = listOf(
+            "shader-material-id-absent.json" to null,
+            "shader-material-id-set-a.json" to "mat_a",
+            "shader-material-id-set-b.json" to "mat_b",
+            "shader-material-id-absent.json" to null,
+        )
+        for ((name, expected) in cases) {
+            val original = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture(name)))
+            assertEquals(expected, original.modelInstances.single().shaderMaterialId)
+            val decoded = roundTrip(original)
+            assertEquals(expected, decoded.modelInstances.single().shaderMaterialId)
+            assertEquals(original.modelInstances, decoded.modelInstances)
+        }
+        assertFailsWith<Exception> { RenderJson.decodeServerMessage(fixture("shader-material-id-invalid.json")) }
+
+        // Invalid value inside a real binary/proto envelope must be rejected at typed decode.
+        val valid = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(fixture("shader-material-id-set-a.json")))
+        val validEnvelope = RenderBinaryCodec.decodeEnvelopeFrame(
+            RenderBinaryFrame.encode(RenderBinaryCodec.snapshotEnvelope(valid).toByteArray())
+        )
+        val validSnapshot = validEnvelope.snapshot
+        for (bad in listOf("bad id", "")) {
+            val mutated = org.oncraft.render.schema.v2.RenderEnvelope.newBuilder(validEnvelope)
+                .setSnapshot(validSnapshot.toBuilder().apply {
+                    setModelInstances(0, getModelInstances(0).toBuilder().setShaderMaterialId(bad).build())
+                }.build())
+                .build()
+            val frame = RenderBinaryFrame.encode(mutated.toByteArray())
+            val decodedEnvelope = RenderBinaryCodec.decodeEnvelopeFrame(frame)
+            assertFailsWith<Exception> { RenderBinaryCodec.decodeServerMessage(decodedEnvelope) }
+        }
+    }
 }

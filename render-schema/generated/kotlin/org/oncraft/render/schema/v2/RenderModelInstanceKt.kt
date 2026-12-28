@@ -410,6 +410,42 @@ public object RenderModelInstanceKt {
       _builder.clearAttachments()
     }
 
+
+    /**
+     * ```
+     * Optional stable local shader-material registry key (not a path/URI/source).
+     * ```
+     *
+     * `optional string shader_material_id = 15;`
+     */
+    public var shaderMaterialId: kotlin.String
+      @JvmName("getShaderMaterialId")
+      get() = _builder.getShaderMaterialId()
+      @JvmName("setShaderMaterialId")
+      set(value) {
+        _builder.setShaderMaterialId(value)
+      }
+    /**
+     * ```
+     * Optional stable local shader-material registry key (not a path/URI/source).
+     * ```
+     *
+     * `optional string shader_material_id = 15;`
+     */
+    public fun clearShaderMaterialId() {
+      _builder.clearShaderMaterialId()
+    }
+    /**
+     * ```
+     * Optional stable local shader-material registry key (not a path/URI/source).
+     * ```
+     *
+     * `optional string shader_material_id = 15;`
+     * @return Whether the shaderMaterialId field is set.
+     */
+    public fun hasShaderMaterialId(): kotlin.Boolean {
+      return _builder.hasShaderMaterialId()
+    }
   }
 }
 @kotlin.jvm.JvmSynthetic

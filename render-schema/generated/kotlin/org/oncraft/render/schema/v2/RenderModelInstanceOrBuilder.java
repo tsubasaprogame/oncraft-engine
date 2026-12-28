@@ -214,4 +214,33 @@ public interface RenderModelInstanceOrBuilder extends
    */
   org.oncraft.render.schema.v2.RenderBoneAttachmentOrBuilder getAttachmentsOrBuilder(
       int index);
+
+  /**
+   * <pre>
+   * Optional stable local shader-material registry key (not a path/URI/source).
+   * </pre>
+   *
+   * <code>optional string shader_material_id = 15;</code>
+   * @return Whether the shaderMaterialId field is set.
+   */
+  boolean hasShaderMaterialId();
+  /**
+   * <pre>
+   * Optional stable local shader-material registry key (not a path/URI/source).
+   * </pre>
+   *
+   * <code>optional string shader_material_id = 15;</code>
+   * @return The shaderMaterialId.
+   */
+  java.lang.String getShaderMaterialId();
+  /**
+   * <pre>
+   * Optional stable local shader-material registry key (not a path/URI/source).
+   * </pre>
+   *
+   * <code>optional string shader_material_id = 15;</code>
+   * @return The bytes for shaderMaterialId.
+   */
+  com.google.protobuf.ByteString
+      getShaderMaterialIdBytes();
 }

@@ -162,6 +162,8 @@ message RenderModelInstance {
   optional double next_clip_time = 12;
   optional double blend_weight = 13;
   repeated RenderBoneAttachment attachments = 14;
+  // Optional stable local shader-material registry key (not a path/URI/source).
+  optional string shader_material_id = 15;
 }
 
 // One scene-configured deterministic particle emitter. `position` is world

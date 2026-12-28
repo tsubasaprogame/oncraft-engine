@@ -21,6 +21,21 @@ pub fn is_valid_shader_material_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
+
+fn deserialize_shader_material_id<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    if let Some(id) = &value {
+        if !is_valid_shader_material_id(id) {
+            return Err(serde::de::Error::custom(
+                "shaderMaterialId must be 1..64 ASCII [A-Za-z0-9_-]",
+            ));
+        }
+    }
+    Ok(value)
+}
 pub const MAX_RENDER_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +324,13 @@ pub struct RenderModelInstance {
     pub blend_weight: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<RenderBoneAttachment>,
+    /// Optional stable local shader-material registry key (not a path/URI/source).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_shader_material_id"
+    )]
+    pub shader_material_id: Option<String>,
 }
 
 /// One scene-configured deterministic particle emitter.

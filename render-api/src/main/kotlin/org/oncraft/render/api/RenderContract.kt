@@ -182,7 +182,16 @@ data class RenderModelInstance(
     /** Дочерние модели на костях этого экземпляра. */
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val attachments: List<RenderBoneAttachment> = emptyList(),
-)
+    /** Optional stable local shader material ID (prevalidated registry key), not a path/URI/source. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val shaderMaterialId: String? = null,
+) {
+    init {
+        require(shaderMaterialId == null || isValidShaderMaterialId(shaderMaterialId)) {
+            "shaderMaterialId must be 1..64 ASCII [A-Za-z0-9_-]"
+        }
+    }
+}
 
 /**
  * Модель, прикреплённая к кости родительского [RenderModelInstance].

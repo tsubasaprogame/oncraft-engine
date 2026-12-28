@@ -2090,6 +2090,7 @@ mod tests {
             next_clip_time: None,
             blend_weight: None,
             attachments: Vec::new(),
+            shader_material_id: None,
         }]);
         // Keep the snapshot camera target present.
         let frame = chase_frame_for(&state, 1280.0, 720.0, origin).expect("chase");
@@ -2152,6 +2153,7 @@ mod tests {
             next_clip_time: None,
             blend_weight: None,
             attachments: Vec::new(),
+            shader_material_id: None,
         }]);
         let frame = chase_frame_for(&state, 800.0, 600.0, RenderOrigin::ZERO).expect("chase");
         let view = view_with(frame, 800.0, 600.0);
@@ -2786,6 +2788,7 @@ mod tests {
             next_clip_time: None,
             blend_weight: None,
             attachments: Vec::new(),
+            shader_material_id: None,
         }];
         let mut emitter = test_emitter("p", "thruster", 5, 0.0);
         emitter.position = RenderVector3::default();
