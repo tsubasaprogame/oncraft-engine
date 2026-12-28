@@ -1435,6 +1435,45 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action refuel wire json from fixture contract mutates domain once`() = runBlocking {
+        val fixture = interactionFixture()
+        val creditEvents = mutableListOf<org.oncraft.event.model.CreditsChangedEvent>()
+        fixture.eventBus.subscribe { event -> if (event is org.oncraft.event.model.CreditsChangedEvent) creditEvents += event }
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            val galaxy = fixture.galaxy.galaxy().getOrThrow()
+            val current = fixture.galaxy.current().getOrThrow() as org.oncraft.galaxy.model.GalaxyState.Active
+            fixture.galaxy.restore(galaxy, current.copy(fuel = galaxy.startFuel - 2)).getOrThrow()
+            fixture.playerEngine.addCredits(100, 0L).getOrThrow()
+            repeat(5) { fixture.flight.tick(1).getOrThrow() }
+            val expectedTick = fixture.flight.gameTime.tick
+
+            val command = org.oncraft.render.api.RenderJson.decodeCommand(
+                """{"schemaVersion":1,"commandId":"cmd-refuel-1","kind":"UI_ACTION","uiActionId":"refuel","type":"COMMAND"}""",
+            )
+            val pending = gate.submit(command)
+            val ack = drain(gate, fixture.flight).single()
+            val replay = gate.submit(command)
+            val secondDrain = drain(gate, fixture.flight)
+
+            assertNull(pending)
+            assertTrue(ack.accepted)
+            assertEquals(ack, replay)
+            assertTrue(secondDrain.isEmpty())
+            assertEquals(galaxy.startFuel, fixture.galaxy.current().getOrThrow().fuel)
+            assertEquals(82L, fixture.player().credits)
+            val refuelEvent = creditEvents.single { it.delta == -18L }
+            assertEquals(org.oncraft.event.model.EventFactory.at(expectedTick), refuelEvent.timestampMs)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `ui action start hub dialogue dispatches through real interaction boundary and replays ack`() {
         val fixture = interactionFixture()
         val gate = CommandGate(
@@ -1940,3 +1979,4 @@ internal fun interactionFixture(
         marketSlices = marketSlices,
     )
 }
+

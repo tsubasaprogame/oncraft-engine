@@ -1,0 +1,41 @@
+{
+  "format": "oncraft.ui-document",
+  "version": 3,
+  "themes": {
+    "slate": {
+      "ink": "#E6EDF3",
+      "muted": "#9AA7B4",
+      "accent": "#6CB6FF",
+      "raised": "#141B24F2",
+      "panel": "#0B1017F5",
+      "line": "#6CB6FF33"
+    }
+  },
+  "screens": [
+    {
+      "id": "station",
+      "theme": "slate",
+      "windows": [
+        {
+          "id": "service",
+          "title": "Service",
+          "anchor": "top-left",
+          "width": 280,
+          "rows": [
+            {
+              "type": "label",
+              "text": "Station services"
+            },
+            {
+              "type": "button",
+              "text": "Refuel",
+              "action": {
+                "id": "refuel"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
