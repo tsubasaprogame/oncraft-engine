@@ -275,6 +275,59 @@ impl ModelInstanceDraw {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ShaderGroupKey {
+    pub name: String,
+    pub abi: String,
+    pub blend: String,
+    pub cull: String,
+    pub velocity: String,
+    pub wgsl_len: usize,
+    pub wgsl_hash: u64,
+}
+
+pub(crate) fn shader_group_key(spec: &crate::shader_material::CustomShaderSpec) -> ShaderGroupKey {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    spec.wgsl.hash(&mut hasher);
+    for row in spec.parameters {
+        for value in row {
+            value.to_bits().hash(&mut hasher);
+        }
+    }
+    ShaderGroupKey {
+        name: spec.name.clone(),
+        abi: format!("{:?}", spec.abi),
+        blend: format!("{:?}", spec.blend),
+        cull: format!("{:?}", spec.cull),
+        velocity: format!("{:?}", spec.velocity),
+        wgsl_len: spec.wgsl.len(),
+        wgsl_hash: hasher.finish(),
+    }
+}
+
+pub(crate) fn effective_model_custom_shader(
+    instance_shader: Option<&std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
+    material_shader: Option<&std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
+) -> Option<std::sync::Arc<crate::shader_material::CustomShaderSpec>> {
+    if let Some(spec) = instance_shader {
+        if spec.abi == crate::shader_material::ShaderMaterialAbi::ModelScene {
+            return Some(spec.clone());
+        }
+        // Incompatible override: fall back to material shader.
+    }
+    material_shader.cloned()
+}
+
+pub(crate) fn effective_model_shader_group_key(
+    instance_shader: Option<&std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
+    material_shader: Option<&std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
+) -> Option<ShaderGroupKey> {
+    effective_model_custom_shader(instance_shader, material_shader)
+        .as_ref()
+        .map(|spec| shader_group_key(spec))
+}
+
 /// All dynamic model instances for one frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModelInstanceFrame {
@@ -3222,6 +3275,48 @@ mod tests {
                 model: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
             }],
         }
+    }
+
+    #[test]
+    fn effective_model_shader_group_key_separates_override_and_falls_back() {
+        let wgsl = r#"
+struct Frame { view_proj: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct VsIn { @location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(4) model_0: vec4<f32>, @location(5) model_1: vec4<f32>, @location(6) model_2: vec4<f32>, @location(7) model_3: vec4<f32>, @location(8) normal_0: vec4<f32>, @location(9) normal_1: vec4<f32>, @location(10) normal_2: vec4<f32>, @location(11) base_color: vec4<f32>, @location(12) emissive_flags: vec4<f32>, @location(13) params: vec4<f32>, @location(14) texture_flags: vec4<f32>, @location(15) material_params_in: vec4<f32>, };
+struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32> };
+@vertex fn vs_main(input: VsIn) -> VsOut { let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3); var out: VsOut; out.clip = frame.view_proj * (model * vec4<f32>(input.position, 1.0)); out.color = material_params[0]; return out; }
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
+"#;
+        let material = std::sync::Arc::new(
+            crate::shader_material::CustomShaderSpec::new(
+                "mat",
+                wgsl,
+                [[1.0, 0.0, 0.0, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+                crate::shader_material::CustomShaderBlend::Opaque,
+                crate::shader_material::CustomShaderCull::Back,
+            )
+            .expect("material shader"),
+        );
+        let override_same_model = std::sync::Arc::new(
+            crate::shader_material::CustomShaderSpec::new(
+                "override",
+                wgsl,
+                [[0.0, 1.0, 0.0, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+                crate::shader_material::CustomShaderBlend::Opaque,
+                crate::shader_material::CustomShaderCull::Back,
+            )
+            .expect("override shader"),
+        );
+        let material_key = effective_model_shader_group_key(None, Some(&material));
+        let override_key =
+            effective_model_shader_group_key(Some(&override_same_model), Some(&material));
+        let same_as_material = effective_model_shader_group_key(Some(&material), Some(&material));
+        let none_key = effective_model_shader_group_key(None, None);
+
+        assert_ne!(material_key, override_key);
+        assert_eq!(material_key, same_as_material);
+        assert_eq!(None, none_key);
     }
 
     #[test]
