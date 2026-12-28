@@ -112,24 +112,30 @@ class InteractionUiActionHandlersTest {
     }
 
     @Test
-    fun `buy and sell market require template and quantity`() = runBlocking {
+    fun `buy and sell market require ids and positive quantity`() = runBlocking {
         val calls = mutableListOf<Call>()
         val handlers = interactionUiActionHandlers { command, tick -> calls += Call(command, tick); Result.Success(Unit) }
 
         val badBuy = handlers.getValue("buy-market-item")(RenderCommand(commandId = "ui-14", kind = RenderCommandKind.UI_ACTION, uiActionId = "buy-market-item", uiActionPayload = "iron"), 0L)
-        val buy = handlers.getValue("buy-market-item")(RenderCommand(commandId = "ui-15", kind = RenderCommandKind.UI_ACTION, uiActionId = "buy-market-item", uiActionPayload = "iron|3"), 0L)
-        val badSell = handlers.getValue("sell-market-item")(RenderCommand(commandId = "ui-16", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "iron|x"), 0L)
-        val sell = handlers.getValue("sell-market-item")(RenderCommand(commandId = "ui-17", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "iron|2"), 0L)
+        val zeroBuy = handlers.getValue("buy-market-item")(RenderCommand(commandId = "ui-14b", kind = RenderCommandKind.UI_ACTION, uiActionId = "buy-market-item", uiActionPayload = "iron|0"), 0L)
+        val buy = handlers.getValue("buy-market-item")(RenderCommand(commandId = "ui-15", kind = RenderCommandKind.UI_ACTION, uiActionId = "buy-market-item", uiActionPayload = "iron|3"), 55L)
+        val badSell = handlers.getValue("sell-market-item")(RenderCommand(commandId = "ui-16", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "inst-1|x"), 0L)
+        val negativeSell = handlers.getValue("sell-market-item")(RenderCommand(commandId = "ui-16b", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "inst-1|-1"), 0L)
+        val sell = handlers.getValue("sell-market-item")(RenderCommand(commandId = "ui-17", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "inst-1|2"), 77L)
 
         assertTrue(badBuy is Result.Failure)
+        assertTrue(zeroBuy is Result.Failure)
         assertTrue(buy is Result.Success)
         assertTrue(badSell is Result.Failure)
+        assertTrue(negativeSell is Result.Failure)
         assertTrue(sell is Result.Success)
         assertEquals(RenderCommandKind.BUY_MARKET_ITEM, calls[0].command.kind)
         assertEquals("iron", calls[0].command.targetId)
         assertEquals(3, calls[0].command.quantity)
+        assertEquals(55L, calls[0].tick)
         assertEquals(RenderCommandKind.SELL_MARKET_ITEM, calls[1].command.kind)
-        assertEquals("iron", calls[1].command.targetId)
+        assertEquals("inst-1", calls[1].command.targetId)
         assertEquals(2, calls[1].command.quantity)
+        assertEquals(77L, calls[1].tick)
     }
 }

@@ -76,8 +76,8 @@ fun interactionUiActionHandlers(
         val parts = payload.split('|', limit = 2)
         val templateId = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
         val quantity = parts.getOrNull(1)?.toIntOrNull()
-        if (templateId == null || quantity == null) {
-            Result.Failure(OnCraftError.ValidationError("buy-market-item requires 'templateId|quantity' payload"))
+        if (templateId == null || quantity == null || quantity <= 0) {
+            Result.Failure(OnCraftError.ValidationError("buy-market-item requires 'templateId|quantity>0' payload"))
         } else {
             dispatch(
                 command.copy(kind = RenderCommandKind.BUY_MARKET_ITEM, targetId = templateId, quantity = quantity),
@@ -88,13 +88,13 @@ fun interactionUiActionHandlers(
     "sell-market-item" to { command, tick ->
         val payload = command.uiActionPayload.orEmpty()
         val parts = payload.split('|', limit = 2)
-        val templateId = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
+        val instanceId = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
         val quantity = parts.getOrNull(1)?.toIntOrNull()
-        if (templateId == null || quantity == null) {
-            Result.Failure(OnCraftError.ValidationError("sell-market-item requires 'templateId|quantity' payload"))
+        if (instanceId == null || quantity == null || quantity <= 0) {
+            Result.Failure(OnCraftError.ValidationError("sell-market-item requires 'instanceId|quantity>0' payload"))
         } else {
             dispatch(
-                command.copy(kind = RenderCommandKind.SELL_MARKET_ITEM, targetId = templateId, quantity = quantity),
+                command.copy(kind = RenderCommandKind.SELL_MARKET_ITEM, targetId = instanceId, quantity = quantity),
                 tick,
             )
         }
