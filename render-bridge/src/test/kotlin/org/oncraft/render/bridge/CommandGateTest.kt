@@ -1286,6 +1286,61 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action start hub dialogue dispatches through real interaction boundary and replays ack`() {
+        val fixture = interactionFixture()
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            val command = RenderCommand(commandId = "ui-start-hub", kind = RenderCommandKind.UI_ACTION, uiActionId = "start-hub-dialogue")
+            val pending = gate.submit(command)
+            val ack = drain(gate, fixture.flight).single()
+            val replay = gate.submit(command)
+            val secondDrain = drain(gate, fixture.flight)
+
+            assertNull(pending)
+            assertTrue(ack.accepted)
+            assertEquals(ack, replay)
+            assertTrue(secondDrain.isEmpty())
+            val sessionId = fixture.activeDialogueSessionId()
+            assertNotNull(sessionId)
+            assertEquals(1, fixture.dialogues.activeSessions().size)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `ui action choose dialogue dispatches through real interaction boundary`() {
+        val fixture = interactionFixture()
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            gate.submit(RenderCommand(commandId = "ui-start-hub", kind = RenderCommandKind.UI_ACTION, uiActionId = "start-hub-dialogue"))
+            drain(gate, fixture.flight)
+            val sessionId = fixture.activeDialogueSessionId()
+            assertNotNull(sessionId)
+
+            val pending = gate.submit(RenderCommand(commandId = "ui-choose", kind = RenderCommandKind.UI_ACTION, uiActionId = "choose-dialogue", uiActionPayload = "$sessionId|advance"))
+            val ack = drain(gate, fixture.flight).single()
+            val replay = gate.submit(RenderCommand(commandId = "ui-choose", kind = RenderCommandKind.UI_ACTION, uiActionId = "choose-dialogue", uiActionPayload = "$sessionId|advance"))
+            val secondDrain = drain(gate, fixture.flight)
+
+            assertNull(pending)
+            assertTrue(ack.accepted)
+            assertEquals(ack, replay)
+            assertTrue(secondDrain.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `leave and takeoff invalidate the active dialogue`() {
         val leaveFixture = interactionFixture()
         val leaveGate = interactionGate(leaveFixture)
