@@ -154,7 +154,16 @@ class NetworkHost private constructor(
     /** Authoritative pocket location for a player (default when unknown). */
     fun playerLocation(playerId: String): PlayerLocation = locations.locationOf(playerId)
 
-    /** Owner-side transition to another pocket. Rejects unknown/inactive players and invalid pockets. */
+    /** Registers a known pocket ID. Owner-side; required before moving players into it. */
+    fun registerPocket(pocketId: String): Result<String> = locations.registerPocket(pocketId)
+
+    /** Unregisters a pocket ID. Fails when unknown, default, or occupied. */
+    fun unregisterPocket(pocketId: String): Result<String> = locations.unregisterPocket(pocketId)
+
+    /** Known pocket IDs in registration order (default first). */
+    fun knownPocketIds(): List<String> = locations.knownPocketIds()
+
+    /** Owner-side transition to another pocket. Rejects unknown/inactive players and invalid/unknown pockets. */
     fun movePlayerToPocket(playerId: String, pocketId: String): Result<PlayerLocation> {
         if (!readyPlayerIds.contains(playerId)) {
             return Result.Failure(

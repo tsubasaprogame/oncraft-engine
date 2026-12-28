@@ -431,7 +431,10 @@ class TcpNetworkModeTest {
 
             assertEquals(PlayerLocationRegistry.DEFAULT_POCKET_ID, host.playerLocation("player-1").pocketId)
             assertEquals(PlayerLocationRegistry.DEFAULT_POCKET_ID, host.playerLocation("player-2").pocketId)
+            assertEquals(listOf(PlayerLocationRegistry.DEFAULT_POCKET_ID), host.knownPocketIds())
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.movePlayerToPocket("player-2", "pocket-b")))
 
+            host.registerPocket("pocket-b").getOrThrow()
             val moved = host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
             assertEquals("player-2", moved.playerId)
             assertEquals("pocket-b", moved.pocketId)
@@ -472,6 +475,7 @@ class TcpNetworkModeTest {
                 clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
             }
 
+            host.registerPocket("pocket-b").getOrThrow()
             host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
             host.tick().getOrThrow()
 
@@ -483,6 +487,82 @@ class TcpNetworkModeTest {
                     NetworkWorldState.parse(s1.state ?: "").getOrThrow().players.map { it.playerId } == listOf("player-1") &&
                     NetworkWorldState.parse(s2.state ?: "").getOrThrow().players.map { it.playerId } == listOf("player-2")
             }
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
+
+    @Test
+    fun `real two clients split reunite with canonical checksums and grace expiry`() {
+        val host = NetworkHost.bind(port = 0, reconnectGraceTicks = 2).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }
+                host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+
+            assertEquals(listOf(PlayerLocationRegistry.DEFAULT_POCKET_ID), host.knownPocketIds())
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.registerPocket(" ")))
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.movePlayerToPocket("player-2", "pocket-missing")))
+
+            host.registerPocket("pocket-b").getOrThrow()
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.registerPocket("pocket-b")))
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.unregisterPocket("pocket-missing")))
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.unregisterPocket(PlayerLocationRegistry.DEFAULT_POCKET_ID)))
+
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.unregisterPocket("pocket-b")))
+
+            host.tick().getOrThrow()
+            awaitCondition(message = "split snapshots did not arrive") {
+                clients.forEach { it.poll() }
+                clients.all { it.latestSnapshot?.tick == 1L }
+            }
+            val split1 = clients[0].latestSnapshot!!
+            val split2 = clients[1].latestSnapshot!!
+            assertEquals(listOf("player-1"), NetworkWorldState.parse(split1.state ?: "").getOrThrow().players.map { it.playerId })
+            assertEquals(listOf("player-2"), NetworkWorldState.parse(split2.state ?: "").getOrThrow().players.map { it.playerId })
+            assertEquals(NetChecksum.of(split1.state ?: ""), split1.checksum)
+            assertEquals(NetChecksum.of(split2.state ?: ""), split2.checksum)
+            assertNotEquals(split1.checksum, split2.checksum)
+
+            host.movePlayerToPocket("player-2", PlayerLocationRegistry.DEFAULT_POCKET_ID).getOrThrow()
+            host.tick().getOrThrow()
+            awaitCondition(message = "reunited snapshots did not arrive") {
+                clients.forEach { it.poll() }
+                clients.all { (it.latestSnapshot?.tick ?: -1L) >= 2L }
+            }
+            val reunited1 = clients[0].latestSnapshot!!
+            val reunited2 = clients[1].latestSnapshot!!
+            val reunitedIds = listOf("player-1", "player-2")
+            assertEquals(reunitedIds, NetworkWorldState.parse(reunited1.state ?: "").getOrThrow().players.map { it.playerId })
+            assertEquals(reunited1.state, reunited2.state)
+            assertEquals(reunited1.checksum, reunited2.checksum)
+            assertEquals(NetChecksum.of(reunited1.state ?: ""), reunited1.checksum)
+
+            clients[1].disconnect("grace")
+            awaitCondition(message = "disconnect not observed") {
+                host.poll()
+                host.disconnectedPlayerIds == listOf("player-2")
+            }
+            assertTrue(host.playerCount == 2)
+
+            var ticks = 0
+            while (host.playerCount > 1 && ticks < 10) {
+                host.tick().getOrThrow()
+                ticks += 1
+            }
+            assertEquals(1, host.playerCount)
+            assertEquals(emptyList(), host.disconnectedPlayerIds)
+            assertEquals(PlayerLocationRegistry.DEFAULT_POCKET_ID, host.playerLocation("player-2").pocketId)
+            assertEquals(NetErrorCode.INVALID_FIELD, failureCode(host.movePlayerToPocket("player-2", PlayerLocationRegistry.DEFAULT_POCKET_ID)))
+
+            host.unregisterPocket("pocket-b").getOrThrow()
+            assertEquals(listOf(PlayerLocationRegistry.DEFAULT_POCKET_ID), host.knownPocketIds())
         } finally {
             clients.forEach { runCatching { it.close() } }
             host.close()
