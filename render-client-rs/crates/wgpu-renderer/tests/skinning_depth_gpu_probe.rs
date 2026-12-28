@@ -474,3 +474,65 @@ struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: 
         pixel
     );
 }
+
+#[test]
+#[ignore = "requires a real Vulkan adapter"]
+fn custom_skinned_alpha_front_cull_renders_visible_back_faces() {
+    let Some((device, queue, backend)) = open_device() else {
+        eprintln!("skipping alpha front-cull GPU probe: no Vulkan adapter available");
+        return;
+    };
+    println!("custom alpha front-cull GPU probe backend: {backend}");
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let wgsl = r#"
+struct Frame { view_proj: mat4x4<f32>, camera_position: vec4<f32>, light_direction: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, light_view_proj: array<mat4x4<f32>, 4>, cascade_splits: vec4<f32>, shadow_params: vec4<f32>, };
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> palette: array<mat4x4<f32>>;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct VsIn { @location(0) position: vec3<f32>, @location(3) joint_indices: vec4<u32>, @location(4) weights: vec4<f32>, @location(5) model_0: vec4<f32>, @location(6) model_1: vec4<f32>, @location(7) model_2: vec4<f32>, @location(8) model_3: vec4<f32>, @location(15) skin: vec4<u32>, };
+struct VsOut { @builtin(position) clip_position: vec4<f32>, @location(0) color: vec4<f32>, };
+@vertex fn vs_main(input: VsIn) -> VsOut { let joint = input.joint_indices.x; let local = palette[input.skin.x + joint] * vec4<f32>(input.position, 1.0); let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3); var out: VsOut; out.clip_position = frame.view_proj * (model * local); out.color = material_params[0]; return out; }
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
+"#;
+    let spec = Arc::new(
+        CustomShaderSpec::new_with_abi(
+            "skinned-alpha-front-cull",
+            wgsl,
+            [[0.2, 0.6, 1.0, 0.5], [0.0; 4], [0.0; 4], [0.0; 4]],
+            CustomShaderBlend::Alpha,
+            CustomShaderCull::Front,
+            ShaderMaterialAbi::Skinned,
+        )
+        .expect("valid alpha front-cull shader"),
+    );
+    let draw = SkinnedDraw::new(
+        "alpha-front-cull",
+        SkinnedMeshHandle::new(0),
+        Mat4::from_scale(Vec3::splat(1.15)),
+        Material::default(),
+        vec![Mat4::IDENTITY, Mat4::IDENTITY],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(spec),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_cube()],
+        vec![draw],
+    );
+    let image = render_rgba(&device, &queue, &mut renderer, &frame);
+    let non_black = image
+        .chunks_exact(4)
+        .filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 30)
+        .count();
+    println!("alpha front-cull non-black pixels: {non_black}");
+    assert!(
+        non_black > 100,
+        "alpha front-cull should render visible back faces"
+    );
+}
