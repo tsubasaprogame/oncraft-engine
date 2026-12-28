@@ -319,6 +319,17 @@ pub(crate) fn effective_model_custom_shader(
     material_shader.cloned()
 }
 
+/// Grouping key for explicit valid instance override only.
+/// None means "no valid override" (material path), so override and non-override
+/// instances never batch together.
+pub(crate) fn instance_override_shader_group_key(
+    instance_shader: Option<&std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
+) -> Option<ShaderGroupKey> {
+    instance_shader
+        .filter(|spec| spec.abi == crate::shader_material::ShaderMaterialAbi::ModelScene)
+        .map(|spec| shader_group_key(spec))
+}
+
 pub(crate) fn effective_model_shader_group_key(
     instance_shader: Option<&std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
     material_shader: Option<&std::sync::Arc<crate::shader_material::CustomShaderSpec>>,
@@ -1876,15 +1887,10 @@ impl ModelSceneRenderer {
                 }
                 continue;
             }
-            let material_shader = self
-                .registered
-                .get(instance.model_id.as_str())
-                .and_then(|asset| asset.draws.first())
-                .and_then(|draw| draw.material.custom_shader.as_ref());
-            let effective_key =
-                effective_model_shader_group_key(instance.custom_shader.as_ref(), material_shader);
+            // Batch by explicit valid override only. Invalid ABI falls back to material path.
+            let shader_key = instance_override_shader_group_key(instance.custom_shader.as_ref());
             grouped
-                .entry((instance.model_id.as_str(), effective_key))
+                .entry((instance.model_id.as_str(), shader_key))
                 .or_default()
                 .push(instance);
         }
@@ -3290,6 +3296,49 @@ mod tests {
                 model: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
             }],
         }
+    }
+
+    #[test]
+    fn instance_override_shader_group_key_separates_override_from_material_path() {
+        let wgsl = r#"
+struct Frame { view_proj: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct VsIn { @location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(4) model_0: vec4<f32>, @location(5) model_1: vec4<f32>, @location(6) model_2: vec4<f32>, @location(7) model_3: vec4<f32>, @location(8) normal_0: vec4<f32>, @location(9) normal_1: vec4<f32>, @location(10) normal_2: vec4<f32>, @location(11) base_color: vec4<f32>, @location(12) emissive_flags: vec4<f32>, @location(13) params: vec4<f32>, @location(14) texture_flags: vec4<f32>, @location(15) material_params_in: vec4<f32>, };
+struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32> };
+@vertex fn vs_main(input: VsIn) -> VsOut { let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3); var out: VsOut; out.clip = frame.view_proj * (model * vec4<f32>(input.position, 1.0)); out.color = material_params[0]; return out; }
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
+"#;
+        let material = std::sync::Arc::new(
+            crate::shader_material::CustomShaderSpec::new(
+                "mat",
+                wgsl,
+                [[1.0, 0.0, 0.0, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+                crate::shader_material::CustomShaderBlend::Opaque,
+                crate::shader_material::CustomShaderCull::Back,
+            )
+            .expect("material shader"),
+        );
+        let override_shader = std::sync::Arc::new(
+            crate::shader_material::CustomShaderSpec::new(
+                "override",
+                wgsl,
+                [[0.0, 1.0, 0.0, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+                crate::shader_material::CustomShaderBlend::Opaque,
+                crate::shader_material::CustomShaderCull::Back,
+            )
+            .expect("override shader"),
+        );
+
+        let none_key = instance_override_shader_group_key(None);
+        let override_key = instance_override_shader_group_key(Some(&override_shader));
+        let same_as_material_override = instance_override_shader_group_key(Some(&material));
+
+        // No valid override is always the material path.
+        assert_eq!(None, none_key);
+        // Explicit override is a distinct batch key, even if it equals a submesh material.
+        assert_ne!(none_key, same_as_material_override);
+        assert_ne!(override_key, same_as_material_override);
     }
 
     #[test]
