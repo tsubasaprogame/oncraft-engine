@@ -1214,4 +1214,26 @@ mod tests {
         assert!(matches!(missing, Err(MaterialOverrideError::Io(_))));
         let _ = std::fs::remove_dir_all(&directory);
     }
+
+    #[test]
+    fn load_rejects_invalid_document() {
+        let directory = std::env::temp_dir().join(format!(
+            "oncraft-material-overrides-invalid-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        let path = directory.join("invalid.json");
+        std::fs::write(
+            &path,
+            r#"{
+              "format": "oncraft.model-material-overrides",
+              "version": 99,
+              "materials": []
+            }"#,
+        )
+        .expect("fixture write");
+        let _error = MaterialOverrides::load(&path).expect_err("invalid version must be rejected");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }
