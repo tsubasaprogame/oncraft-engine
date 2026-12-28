@@ -10,6 +10,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const RENDER_SCHEMA_VERSION: u32 = 1;
+
+pub const MAX_SHADER_MATERIAL_ID_LEN: usize = 64;
+
+/// Stable local shader-material registry key grammar (not a path/URI/source).
+pub fn is_valid_shader_material_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_SHADER_MATERIAL_ID_LEN
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
 pub const MAX_RENDER_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
