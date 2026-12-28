@@ -208,3 +208,8 @@ oncraft-native --shader-material path/to/material.shader.json
   bounded ID (`[A-Za-z0-9_-]`, 1..64); unknown ID / ABI mismatch → fallback
   (None), без загрузки файлов и без компиляции WGSL на snapshot. Registry пока
   не подключён к network snapshot/render wire.
+
+- Для model-scene custom `fs_depth` сейчас подтверждён только shadow-caster путь;
+  main depth-prepass model-scene не исполняет `fs_depth` (real-GPU probe: opaque
+  model-scene `fs_depth discard` дал 307200 non-black px). Нужна отдельная проводка
+  depth-prepass как у skinned.
