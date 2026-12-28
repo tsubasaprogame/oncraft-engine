@@ -207,11 +207,11 @@ class NetworkHost private constructor(
     /** Current world snapshot without advancing the simulation. */
     fun worldSnapshot(): WorldSnapshot = world.snapshot()
 
-    private fun visibleSnapshotFor(connection: ClientConnection, full: WorldSnapshot): WorldSnapshot {
+    private fun visibleSnapshotFor(connection: ClientConnection): WorldSnapshot? {
         val pocketId = when {
             connection.session.peerSpectator -> PlayerLocationRegistry.DEFAULT_POCKET_ID
             connection.playerId != null -> locations.pocketOf(connection.playerId!!)
-            else -> return full
+            else -> return null
         }
         val visiblePlayers = world.playerIds().filter { locations.pocketOf(it) == pocketId }
         return world.snapshotFor(visiblePlayers)
@@ -270,10 +270,11 @@ class NetworkHost private constructor(
         for (connection in recipients) {
             syncSessionTick(connection, snapshot.tick)
             if (connection.closed) continue
+            val visible = visibleSnapshotFor(connection) ?: continue
             val payload = Snapshot(
-                tick = snapshot.tick,
-                checksum = snapshot.stateChecksum,
-                state = snapshot.state,
+                tick = visible.tick,
+                checksum = visible.stateChecksum,
+                state = visible.state,
             )
             when (val sent = connection.session.send(payload)) {
                 is Result.Failure -> {
