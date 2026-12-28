@@ -1192,6 +1192,28 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action sell market item rejects invalid payload through real handler`() {
+        val fixture = interactionFixture()
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers(fixture.boundary::dispatch)),
+        )
+        try {
+            val command = RenderCommand(commandId = "ui-sell-bad", kind = RenderCommandKind.UI_ACTION, uiActionId = "sell-market-item", uiActionPayload = "inst-1|-1")
+            val pending = gate.submit(command)
+            val ack = drain(gate, fixture.flight).single()
+            val replay = gate.submit(command)
+            assertNull(pending)
+            assertFalse(ack.accepted)
+            assertEquals("DOMAIN_REJECTED", ack.code)
+            assertEquals(ack, replay)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `ui action refuel forwards actual session tick through gate`() {
         val fixture = interactionFixture()
         val ticks = mutableListOf<Long>()
