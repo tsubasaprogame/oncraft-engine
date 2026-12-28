@@ -20,13 +20,13 @@ enum class PocketWorldErrorCode {
     /** A snapshot record names a different world than the operation was scoped to. */
     SNAPSHOT_WORLD_MISMATCH,
 
-    /** The stored snapshot format is not the supported `oncraft.ecs` contract. */
+    /** The stored snapshot format does not match the expected format. */
     SNAPSHOT_FORMAT_MISMATCH,
 
     /** A component has no registered codec, so the snapshot cannot be saved or loaded exactly. */
     MISSING_CODEC,
 
-    /** The payload is malformed or violates the ECS snapshot document contract. */
+    /** The payload is malformed or violates the snapshot contract. */
     INVALID_SNAPSHOT,
 }
 

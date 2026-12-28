@@ -112,6 +112,7 @@ open class TypedPocketWorldRepository<T : Any>(
                 "Snapshot belongs to world '${ref.worldId.value}', not '${worldId.value}'",
             )
         }
+        requireWorld(worldId)
         val record = database.getSnapshot(worldId.value, ref.tick)
             ?: throw PocketWorldException(
                 PocketWorldErrorCode.SNAPSHOT_NOT_FOUND,

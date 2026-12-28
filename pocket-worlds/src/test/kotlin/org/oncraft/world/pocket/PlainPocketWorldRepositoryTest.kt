@@ -134,6 +134,40 @@ class PlainPocketWorldRepositoryTest {
         }
     }
     @Test
+    fun `load by ref rejects missing world and missing tick but accepts same-format replacement`() {
+        WorldDatabase.openInMemory().use { db ->
+            val repo = TypedPocketWorldRepository(db, CounterCodec)
+            val id = PocketWorldId("plain")
+            val missingWorld = PocketWorldId("missing")
+            repo.createWithSnapshot(meta(), tick = 0L, world = CounterState(0L, listOf(1)))
+            val ref = repo.latestSnapshot(id) ?: error("missing ref")
+
+            val missingWorldError = assertFailsWith<PocketWorldException> {
+                repo.loadSnapshot(missingWorld, ref.copy(worldId = missingWorld))
+            }
+            assertEquals(PocketWorldErrorCode.WORLD_NOT_FOUND, missingWorldError.code)
+
+            repo.deleteWorld(id)
+            val deletedWorldError = assertFailsWith<PocketWorldException> {
+                repo.loadSnapshot(id, ref)
+            }
+            assertEquals(PocketWorldErrorCode.WORLD_NOT_FOUND, deletedWorldError.code)
+
+            // Recreate world and verify missing tick vs same-format replacement.
+            repo.createWithSnapshot(meta(), tick = 0L, world = CounterState(0L, listOf(1)))
+            val missingTick = assertFailsWith<PocketWorldException> {
+                repo.loadSnapshot(id, ref.copy(tick = 99L))
+            }
+            assertEquals(PocketWorldErrorCode.SNAPSHOT_NOT_FOUND, missingTick.code)
+
+            val replaced = CounterState(0L, listOf(2))
+            val replacedRef = repo.saveSnapshot(id, 0L, replaced)
+            assertEquals(replaced, repo.loadSnapshot(id, replacedRef))
+            assertEquals(replaced, repo.loadSnapshot(id, 0L))
+        }
+    }
+
+    @Test
     fun `stale format ref is rejected but explicit tick load keeps supported format`() {
         val path = TestDirs.databasePath("stale-format-ref")
         val id = PocketWorldId("plain")
