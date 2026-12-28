@@ -1452,9 +1452,7 @@ class CommandGateTest {
             repeat(5) { fixture.flight.tick(1).getOrThrow() }
             val expectedTick = fixture.flight.gameTime.tick
 
-            val command = org.oncraft.render.api.RenderJson.decodeCommand(
-                """{"schemaVersion":1,"commandId":"cmd-refuel-1","kind":"UI_ACTION","uiActionId":"refuel","type":"COMMAND"}""",
-            )
+            val command = org.oncraft.render.api.RenderJson.decodeCommand(uiActionWireContract("refuel"))
             val pending = gate.submit(command)
             val ack = drain(gate, fixture.flight).single()
             val replay = gate.submit(command)
@@ -1512,9 +1510,7 @@ class CommandGateTest {
         try {
             repeat(3) { fixture.flight.tick(1).getOrThrow() }
 
-            val buy = org.oncraft.render.api.RenderJson.decodeCommand(
-                """{"schemaVersion":1,"commandId":"cmd-buy-1","kind":"UI_ACTION","uiActionId":"buy-market-item","uiActionPayload":"laser_mk1|1","type":"COMMAND"}""",
-            )
+            val buy = org.oncraft.render.api.RenderJson.decodeCommand(uiActionWireContract("buy"))
             gate.submit(buy)
             val buyAck = drain(gate, fixture.flight).single()
             val buyReplay = gate.submit(buy)
@@ -1527,7 +1523,7 @@ class CommandGateTest {
             val stockAfterBuy = assertNotNull(assertNotNull(fixture.marketSlices).market(INTERACTION_OTHER_FACILITY)).tabs.single().offers.single().stock
             assertEquals(1, stockAfterBuy)
 
-            val sellJson = """{"schemaVersion":1,"commandId":"cmd-sell-1","kind":"UI_ACTION","uiActionId":"sell-market-item","uiActionPayload":"${bought.id}|1","type":"COMMAND"}"""
+            val sellJson = uiActionWireContract("sell").replace("inst-42|1", "${bought.id}|1")
             val sell = org.oncraft.render.api.RenderJson.decodeCommand(sellJson)
             gate.submit(sell)
             val sellAck = drain(gate, fixture.flight).single()
@@ -1846,6 +1842,19 @@ internal fun interactionGate(fixture: InteractionFixture) = CommandGate(
     locationTransitions = fixture.transitions,
     interactionBoundary = fixture.boundary,
 )
+
+internal fun uiActionWireContract(name: String): String {
+    val candidates = listOf(
+        java.nio.file.Path.of("render-client-rs", "fixtures", "ui", "action-wire-contract.json"),
+        java.nio.file.Path.of("..", "render-client-rs", "fixtures", "ui", "action-wire-contract.json"),
+        java.nio.file.Path.of("..", "..", "render-client-rs", "fixtures", "ui", "action-wire-contract.json"),
+    )
+    val path = candidates.firstOrNull { java.nio.file.Files.exists(it) }
+        ?: error("action-wire-contract.json not found from ${java.nio.file.Path.of("").toAbsolutePath()}")
+    val root = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(java.nio.file.Files.readString(path))
+    val node = root.get(name) ?: error("missing wire contract entry: $name")
+    return node.toString()
+}
 
 internal fun interactionFixture(
     initialFacilityId: String = INTERACTION_HUB_FACILITY,

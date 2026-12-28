@@ -336,3 +336,28 @@ sets the Ctrl+S target for built-in or external editor documents.
 - No localization/resource lookup; bindings provide strings.
 - The web HUD does not consume this schema yet. It remains a separate React
   implementation until a shared renderer lands.
+
+## 7. Synthetic action demo (wire contract)
+
+`render-client-rs/fixtures/ui/action-refuel-demo.json` is a generic synthetic
+v3 document (no game HUD/content) used by contract tests for UI action wiring.
+It contains `refuel` (no payload), `buy-market-item` (`laser_mk1|1`) and
+`sell-market-item` (`{{sell_item_id}}|1`, binding-provided).
+
+Demo invocation:
+
+```bat
+oncraft-native.exe --window --ui-document render-client-rs\fixtures\ui\action-refuel-demo.json ^
+  --ui-screen station --no-audio
+```
+
+Canonical wire command JSON for the same actions is stored in
+`render-client-rs/fixtures/ui/action-wire-contract.json` and is consumed by
+native encoder/bridge tests and Kotlin `RenderJson.decodeCommand` gate tests
+(commandId normalized in comparison; sell test substitutes only the real
+instance id from the buy result).
+
+Limitations: synthetic test fixture only; payloads are simple `|`-separated
+strings expected by the current bridge handlers; `sell_item_id` must be
+supplied by the real runtime/binding (the fixture does not discover inventory),
+and the demo does not represent a complete game UI flow.

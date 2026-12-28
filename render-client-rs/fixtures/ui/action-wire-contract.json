@@ -1,0 +1,46 @@
+{
+  "refuel": {
+    "schemaVersion": 1,
+    "commandId": "cmd-refuel-1",
+    "kind": "UI_ACTION",
+    "x": null,
+    "y": null,
+    "slotIndex": null,
+    "targetId": null,
+    "sessionId": null,
+    "choiceId": null,
+    "quantity": null,
+    "uiActionId": "refuel",
+    "type": "COMMAND"
+  },
+  "buy": {
+    "schemaVersion": 1,
+    "commandId": "cmd-buy-1",
+    "kind": "UI_ACTION",
+    "x": null,
+    "y": null,
+    "slotIndex": null,
+    "targetId": null,
+    "sessionId": null,
+    "choiceId": null,
+    "quantity": null,
+    "uiActionId": "buy-market-item",
+    "uiActionPayload": "laser_mk1|1",
+    "type": "COMMAND"
+  },
+  "sell": {
+    "schemaVersion": 1,
+    "commandId": "cmd-sell-1",
+    "kind": "UI_ACTION",
+    "x": null,
+    "y": null,
+    "slotIndex": null,
+    "targetId": null,
+    "sessionId": null,
+    "choiceId": null,
+    "quantity": null,
+    "uiActionId": "sell-market-item",
+    "uiActionPayload": "inst-42|1",
+    "type": "COMMAND"
+  }
+}

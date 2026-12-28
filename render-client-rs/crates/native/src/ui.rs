@@ -6012,6 +6012,26 @@ mod tests {
             .any(|line| line == "Backpack - hero"));
     }
 
+    fn normalize_ui_action_wire_json(line: &str) -> serde_json::Value {
+        let mut value: serde_json::Value =
+            serde_json::from_str(line.trim_end()).expect("wire JSON parses");
+        value["commandId"] = serde_json::Value::String("<command-id>".to_owned());
+        value
+    }
+
+    fn ui_action_wire_contract(name: &str) -> serde_json::Value {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
+        let raw = std::fs::read_to_string(base.join("action-wire-contract.json"))
+            .expect("wire contract fixture reads");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&raw).expect("wire contract fixture parses");
+        let entry = value
+            .get_mut(name)
+            .unwrap_or_else(|| panic!("missing wire contract entry {name}"))
+            .take();
+        normalize_ui_action_wire_json(&entry.to_string())
+    }
+
     #[test]
     fn refuel_demo_fixture_hit_test_produces_ui_action_wire_command() {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui");
@@ -6051,6 +6071,10 @@ mod tests {
         assert!(line.contains(r#""kind":"UI_ACTION""#), "{line}");
         assert!(line.contains(r#""uiActionId":"refuel""#), "{line}");
         assert!(!line.contains("uiActionPayload"), "{line}");
+        assert_eq!(
+            ui_action_wire_contract("refuel"),
+            normalize_ui_action_wire_json(&line)
+        );
     }
 
     #[test]
@@ -6100,6 +6124,10 @@ mod tests {
             buy_line.contains(r#""uiActionPayload":"laser_mk1|1""#),
             "{buy_line}"
         );
+        assert_eq!(
+            ui_action_wire_contract("buy"),
+            normalize_ui_action_wire_json(&buy_line)
+        );
 
         let sell_rect = action_rect(overlay.frame(), "sell-market-item").expect("sell action rect");
         let sell_center = (
@@ -6126,6 +6154,10 @@ mod tests {
         assert!(
             sell_line.contains(r#""uiActionPayload":"inst-42|1""#),
             "{sell_line}"
+        );
+        assert_eq!(
+            ui_action_wire_contract("sell"),
+            normalize_ui_action_wire_json(&sell_line)
         );
     }
     #[test]
