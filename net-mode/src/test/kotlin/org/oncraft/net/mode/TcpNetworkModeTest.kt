@@ -340,4 +340,41 @@ class TcpNetworkModeTest {
             host.close()
         }
     }
+
+
+    @Test
+    fun `host drains burst inputs from two tcp clients without losing frames`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }
+                host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+
+            val sent = mutableListOf<Long>()
+            for (client in clients) {
+                repeat(3) {
+                    sent += client.sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow().sequence
+                }
+            }
+            awaitCondition(message = "burst inputs did not arrive") {
+                host.poll()
+                host.pendingInputCount == 6
+            }
+            val report = host.tick().getOrThrow()
+            assertEquals(6, report.acceptedInputs)
+            awaitCondition(message = "acks did not reach clients") {
+                clients.forEach { it.poll() }
+                clients.all { it.acknowledgements.size == 3 }
+            }
+            assertEquals(listOf(2L, 3L, 4L), clients[0].acknowledgements)
+            assertEquals(listOf(2L, 3L, 4L), clients[1].acknowledgements)
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
 }
