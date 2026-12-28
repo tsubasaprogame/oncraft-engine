@@ -1170,6 +1170,26 @@ class CommandGateTest {
     }
 
     @Test
+    fun `ui action refuel forwards actual session tick through gate`() {
+        val fixture = interactionFixture()
+        val ticks = mutableListOf<Long>()
+        val gate = CommandGate(
+            locationTransitions = fixture.transitions,
+            interactionBoundary = fixture.boundary,
+            uiActionBoundary = DispatchingUiActionBoundary.withDefaults(interactionUiActionHandlers { _, tick -> ticks += tick; org.oncraft.core.errors.Result.Success(Unit) }),
+        )
+        try {
+            repeat(5) { fixture.flight.tick(1).getOrThrow() }
+            val command = RenderCommand(commandId = "ui-refuel-tick", kind = RenderCommandKind.UI_ACTION, uiActionId = "refuel")
+            gate.submit(command)
+            drain(gate, fixture.flight)
+            assertEquals(listOf(fixture.flight.gameTime.tick), ticks)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `ui action start hub dialogue dispatches through real interaction boundary and replays ack`() {
         val fixture = interactionFixture()
         val gate = CommandGate(
