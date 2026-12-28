@@ -133,4 +133,74 @@ class PlainPocketWorldRepositoryTest {
             assertEquals(meta.metadata.toSortedMap(), loaded?.metadata)
         }
     }
+    @Test
+    fun `stale format ref is rejected but explicit tick load keeps supported format`() {
+        val path = TestDirs.databasePath("stale-format-ref")
+        val id = PocketWorldId("plain")
+        val otherId = PocketWorldId("other")
+        val v1 = CounterState(tick = 0L, counters = listOf(1, 2, 3))
+        val v2Replacement = CounterState(tick = 0L, counters = listOf(9, 8, 7))
+        val otherState = CounterState(tick = 0L, counters = listOf(42))
+        val codecV2 = object : PocketSnapshotCodec<CounterState> {
+            override val format: String = "oncraft.counter.v2"
+            override fun encode(value: CounterState): String = CounterCodec.encode(value)
+            override fun decode(payload: String): CounterState = CounterCodec.decode(payload)
+        }
+
+        val staleRef: PocketWorldSnapshotRef
+        WorldDatabase.open(path).use { db ->
+            val repoV1 = TypedPocketWorldRepository(db, CounterCodec)
+            val repoV2 = TypedPocketWorldRepository(db, codecV2)
+            repoV1.createWithSnapshot(meta(), tick = 0L, world = v1)
+            repoV1.createWithSnapshot(
+                PocketWorldMeta(
+                    id = otherId,
+                    name = "Other",
+                    seed = 99L,
+                    createdTick = 0L,
+                    metadata = mapOf("kind" to "counter"),
+                ),
+                tick = 0L,
+                world = otherState,
+            )
+            staleRef = repoV1.latestSnapshot(id) ?: error("missing ref")
+
+            // Intentional same-tick replacement with a different payload format.
+            repoV2.saveSnapshot(id, 0L, v2Replacement)
+
+            val mismatch = assertFailsWith<PocketWorldException> {
+                repoV2.loadSnapshot(id, staleRef)
+            }
+            assertEquals(PocketWorldErrorCode.SNAPSHOT_FORMAT_MISMATCH, mismatch.code)
+
+            val worldMismatch = assertFailsWith<PocketWorldException> {
+                repoV2.loadSnapshot(otherId, staleRef)
+            }
+            assertEquals(PocketWorldErrorCode.SNAPSHOT_WORLD_MISMATCH, worldMismatch.code)
+
+            // Explicit load by tick uses the actual stored record/codec contract.
+            assertEquals(v2Replacement, repoV2.loadSnapshot(id, 0L))
+            // Old codec cannot decode the replaced format by tick either.
+            val tickMismatch = assertFailsWith<PocketWorldException> {
+                repoV1.loadSnapshot(id, 0L)
+            }
+            assertEquals(PocketWorldErrorCode.SNAPSHOT_FORMAT_MISMATCH, tickMismatch.code)
+
+            assertEquals(otherState, repoV1.loadSnapshot(otherId, 0L))
+        }
+
+        WorldDatabase.open(path).use { db ->
+            val repoV2 = TypedPocketWorldRepository(db, codecV2)
+            val repoV1 = TypedPocketWorldRepository(db, CounterCodec)
+            assertEquals(v2Replacement, repoV2.loadSnapshot(id, 0L))
+            assertEquals(otherState, repoV1.loadSnapshot(otherId, 0L))
+            val reopenedRef = repoV2.latestSnapshot(id) ?: error("missing reopened ref")
+            assertEquals(v2Replacement, repoV2.loadSnapshot(id, reopenedRef))
+            val staleAfterReopen = assertFailsWith<PocketWorldException> {
+                repoV2.loadSnapshot(id, staleRef)
+            }
+            assertEquals(PocketWorldErrorCode.SNAPSHOT_FORMAT_MISMATCH, staleAfterReopen.code)
+        }
+    }
+
 }

@@ -103,7 +103,7 @@ open class TypedPocketWorldRepository<T : Any>(
     }
 
     /**
-     * Loads [ref] only when it belongs to [worldId].
+     * Loads [ref] only when it belongs to [worldId] and its format matches the stored record.
      */
     fun loadSnapshot(worldId: PocketWorldId, ref: PocketWorldSnapshotRef): T {
         if (ref.worldId != worldId) {
@@ -112,7 +112,19 @@ open class TypedPocketWorldRepository<T : Any>(
                 "Snapshot belongs to world '${ref.worldId.value}', not '${worldId.value}'",
             )
         }
-        return loadSnapshot(worldId, ref.tick)
+        val record = database.getSnapshot(worldId.value, ref.tick)
+            ?: throw PocketWorldException(
+                PocketWorldErrorCode.SNAPSHOT_NOT_FOUND,
+                "World '${worldId.value}' has no snapshot at tick ${ref.tick}",
+            )
+        if (record.format != ref.format) {
+            throw PocketWorldException(
+                PocketWorldErrorCode.SNAPSHOT_FORMAT_MISMATCH,
+                "Snapshot reference format '${ref.format}' does not match stored format " +
+                    "'${record.format}' at tick ${ref.tick}",
+            )
+        }
+        return decodeSnapshot(worldId, record)
     }
 
     /** All snapshot references, ordered by tick ascending. */
