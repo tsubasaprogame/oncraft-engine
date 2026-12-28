@@ -17,6 +17,7 @@ class DestructionDemoServer(
     port: Int,
     private val simulation: DestructionDemoSimulation,
     protocolMode: RenderProtocolMode = RenderProtocolMode.JSON,
+    onClientConnected: () -> Unit = {},
 ) : AutoCloseable {
     private val server = RenderTcpServer(
         port = port,
@@ -24,6 +25,7 @@ class DestructionDemoServer(
         disconnectedAckRetention = 256,
         deltaEnabled = false,
         protocolMode = protocolMode,
+        onClientConnected = onClientConnected,
     )
 
     val localPort: Int

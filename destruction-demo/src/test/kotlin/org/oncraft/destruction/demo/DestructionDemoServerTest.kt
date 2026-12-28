@@ -23,9 +23,11 @@ class DestructionDemoServerTest {
     fun `fake tcp client receives the initial destruction snapshot`() {
         assumeJolt()
         DestructionDemoSimulation().use { simulation ->
-            DestructionDemoServer(port = 0, simulation = simulation).use { server ->
+            val connected = java.util.concurrent.CountDownLatch(1)
+            DestructionDemoServer(port = 0, simulation = simulation, onClientConnected = { connected.countDown() }).use { server ->
                 server.start()
                 Socket("127.0.0.1", server.localPort).use { socket ->
+                    assertTrue(connected.await(5, java.util.concurrent.TimeUnit.SECONDS), "server did not accept client")
                     socket.soTimeout = 5_000
                     val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
                     val snapshot = readSnapshot(reader)
