@@ -75,7 +75,7 @@ class UiActionBoundaryTest {
     fun `dispatching boundary routes known ui action`() = runBlocking {
         val seen = mutableListOf<String>()
         val boundary = DispatchingUiActionBoundary(
-            mapOf("open-inventory" to { command ->
+            mapOf("open-inventory" to { command, _ ->
                 seen += command.uiActionId.orEmpty()
                 Result.Success(Unit)
             }),
@@ -242,7 +242,7 @@ class UiActionBoundaryTest {
     @Test
     fun `default boundary accepts extra handlers`() = runBlocking {
         val boundary = DispatchingUiActionBoundary.withDefaults(
-            mapOf("custom" to { Result.Success(Unit) }),
+            mapOf("custom" to { _, _ -> Result.Success(Unit) }),
         )
         val result = boundary.dispatch(RenderCommand(commandId = "ui-22", kind = RenderCommandKind.UI_ACTION, uiActionId = "custom"))
         assertTrue(result is Result.Success)

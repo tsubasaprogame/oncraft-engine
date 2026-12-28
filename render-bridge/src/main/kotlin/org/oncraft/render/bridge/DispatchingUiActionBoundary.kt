@@ -11,41 +11,43 @@ import org.oncraft.render.api.RenderCommand
  * without falling back to the "no boundary" unsupported-command path.
  */
 class DispatchingUiActionBoundary(
-    handlers: Map<String, suspend (RenderCommand) -> Result<*>> = emptyMap(),
+    handlers: Map<String, suspend (RenderCommand, Long) -> Result<*>> = emptyMap(),
 ) : UiActionBoundary {
     private val handlers = handlers.toMap()
 
-    override suspend fun dispatch(command: RenderCommand): Result<*> {
+    override suspend fun dispatch(command: RenderCommand): Result<*> = dispatch(command, 0L)
+
+    override suspend fun dispatch(command: RenderCommand, tick: Long): Result<*> {
         val actionId = command.uiActionId?.trim().orEmpty()
         val handler = handlers[actionId]
             ?: return Result.Failure(
                 OnCraftError.ValidationError("Unknown UI action: $actionId"),
             )
-        return handler(command)
+        return handler(command, tick)
     }
 
     companion object {
         /** Built-in no-op actions safe to accept from any UI document. */
         fun withDefaults(
-            extraHandlers: Map<String, suspend (RenderCommand) -> Result<*>> = emptyMap(),
+            extraHandlers: Map<String, suspend (RenderCommand, Long) -> Result<*>> = emptyMap(),
         ): DispatchingUiActionBoundary = DispatchingUiActionBoundary(
-            linkedMapOf<String, suspend (RenderCommand) -> Result<*>>(
-                "ping" to { Result.Success(Unit) },
-                "noop" to { Result.Success(Unit) },
-                "dismiss" to { Result.Success(Unit) },
-                "back" to { Result.Success(Unit) },
-                "confirm" to { Result.Success(Unit) },
-                "close" to { Result.Success(Unit) },
-                "open" to { Result.Success(Unit) },
-                "next" to { Result.Success(Unit) },
-                "prev" to { Result.Success(Unit) },
-                "refresh" to { Result.Success(Unit) },
-                "select" to { Result.Success(Unit) },
-                "cancel" to { Result.Success(Unit) },
-                "toggle" to { Result.Success(Unit) },
-                "submit" to { Result.Success(Unit) },
-                "help" to { Result.Success(Unit) },
-                "apply" to { Result.Success(Unit) },
+            linkedMapOf<String, suspend (RenderCommand, Long) -> Result<*>>(
+                "ping" to { _, _ -> Result.Success(Unit) },
+                "noop" to { _, _ -> Result.Success(Unit) },
+                "dismiss" to { _, _ -> Result.Success(Unit) },
+                "back" to { _, _ -> Result.Success(Unit) },
+                "confirm" to { _, _ -> Result.Success(Unit) },
+                "close" to { _, _ -> Result.Success(Unit) },
+                "open" to { _, _ -> Result.Success(Unit) },
+                "next" to { _, _ -> Result.Success(Unit) },
+                "prev" to { _, _ -> Result.Success(Unit) },
+                "refresh" to { _, _ -> Result.Success(Unit) },
+                "select" to { _, _ -> Result.Success(Unit) },
+                "cancel" to { _, _ -> Result.Success(Unit) },
+                "toggle" to { _, _ -> Result.Success(Unit) },
+                "submit" to { _, _ -> Result.Success(Unit) },
+                "help" to { _, _ -> Result.Success(Unit) },
+                "apply" to { _, _ -> Result.Success(Unit) },
             ).also { it.putAll(extraHandlers) },
         )
     }
