@@ -17,5 +17,6 @@ class ShaderMaterialIdTest {
         assertFalse(isValidShaderMaterialId("bad.id"))
         assertFalse(isValidShaderMaterialId("bad id"))
         assertFalse(isValidShaderMaterialId("../evil"))
+        assertFalse(isValidShaderMaterialId("café"))
     }
 }
