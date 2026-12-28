@@ -471,4 +471,34 @@ class ModeHostTest {
         assertModeError(ModeErrorCode.MODE_CLOSED) { host.step(0) }
         assertModeError(ModeErrorCode.MODE_CLOSED) { host.register(shooterConfig()) }
     }
+
+
+    @Test
+    fun `two mode hosts run independent pocket worlds without shared state`() {
+        val hostA = ModeHost(InMemoryEventBus())
+        val hostB = ModeHost(InMemoryEventBus())
+        val a = hostA.register(pocketConfig(), activate = true) { it.installCounter() }
+        val b = hostB.register(shooterConfig(), activate = true) { it.installCounter() }
+
+        assertNotSame(a.world, b.world)
+        assertEquals(ModeRole.ACTIVE, a.role)
+        assertEquals(ModeRole.ACTIVE, b.role)
+
+        val resultA = hostA.step(0)
+        val resultB = hostB.step(0)
+
+        assertEquals(pocketId, resultA.activeMode)
+        assertEquals(shooterId, resultB.activeMode)
+        assertEquals(true, resultA.result(pocketId)!!.ticked)
+        assertEquals(true, resultB.result(shooterId)!!.ticked)
+
+        val aEntity = a.world!!.entities().single()
+        val bEntity = b.world!!.entities().single()
+        assertEquals(1, a.counter(aEntity))
+        assertEquals(1, b.counter(bEntity))
+
+        hostA.step(1)
+        assertEquals(2, a.counter(aEntity))
+        assertEquals(1, b.counter(bEntity))
+    }
 }
