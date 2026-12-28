@@ -1856,7 +1856,8 @@ impl ModelSceneRenderer {
             return stats;
         }
 
-        let mut grouped: BTreeMap<&str, Vec<&ModelInstanceDraw>> = BTreeMap::new();
+        let mut grouped: BTreeMap<(&str, Option<ShaderGroupKey>), Vec<&ModelInstanceDraw>> =
+            BTreeMap::new();
         for instance in &frame.instances {
             if !instance.model.is_finite()
                 || !instance.tint.iter().all(|value| value.is_finite())
@@ -1875,15 +1876,22 @@ impl ModelSceneRenderer {
                 }
                 continue;
             }
+            let material_shader = self
+                .registered
+                .get(instance.model_id.as_str())
+                .and_then(|asset| asset.draws.first())
+                .and_then(|draw| draw.material.custom_shader.as_ref());
+            let effective_key =
+                effective_model_shader_group_key(instance.custom_shader.as_ref(), material_shader);
             grouped
-                .entry(instance.model_id.as_str())
+                .entry((instance.model_id.as_str(), effective_key))
                 .or_default()
                 .push(instance);
         }
 
         let mut gpu_instances: Vec<ModelInstance> = Vec::new();
         let mut draws: Vec<DynamicModelDraw> = Vec::new();
-        for (model_id, instances) in grouped {
+        for ((model_id, _shader_key), instances) in grouped {
             let asset = self
                 .registered
                 .get(model_id)
