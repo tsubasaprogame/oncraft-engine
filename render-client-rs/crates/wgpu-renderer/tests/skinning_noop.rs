@@ -1846,3 +1846,78 @@ fn noop_custom_skinned_shader_additive_front_cull_renders() {
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
     drop((color, depth));
 }
+
+#[test]
+fn noop_custom_skinned_shader_opaque_no_cull_fs_depth_renders() {
+    let (_instance, device, queue) = noop_device();
+    let mut renderer = SkinningRenderer::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    let wgsl = format!("{CUSTOM_SKINNED_WGSL}\n@fragment fn fs_depth() {{ }}\n");
+    let spec = oncraft_wgpu_renderer::shader_material::CustomShaderSpec::new_with_abi(
+        "skinned-opaque-nocull-depth",
+        wgsl,
+        [[0.1, 0.9, 0.2, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        oncraft_wgpu_renderer::shader_material::CustomShaderBlend::Opaque,
+        oncraft_wgpu_renderer::shader_material::CustomShaderCull::None,
+        oncraft_wgpu_renderer::shader_material::ShaderMaterialAbi::Skinned,
+    )
+    .expect("valid opaque no-cull fs_depth skinned custom shader");
+    assert!(spec.reflection.has_depth_entry);
+    let draw = SkinnedDraw::new(
+        "custom-opaque-nocull-depth",
+        SkinnedMeshHandle::new(0),
+        Mat4::IDENTITY,
+        Material::default(),
+        vec![Mat4::IDENTITY; 2],
+    )
+    .with_pbr(Some(SkinnedPbrMaterial {
+        custom_shader: Some(Arc::new(spec)),
+        ..SkinnedPbrMaterial::default()
+    }));
+    let frame = SkinnedFrame::with_content(
+        DirectionalLight::default(),
+        vec![skinned_quad(2)],
+        vec![draw],
+    );
+    renderer
+        .prepare_with_shadow_and_options(
+            &device,
+            &queue,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.0, 4.0),
+            &frame,
+            None,
+            SkinningFrameOptions {
+                depth_prepass: true,
+                motion_vectors: false,
+            },
+        )
+        .expect("prepare opaque no-cull fs_depth custom frame");
+    assert!(renderer.depth_prepass_active());
+    let (color, color_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-opaque-nocull-depth-color",
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        64,
+        64,
+    );
+    let (depth, depth_view) = render_target(
+        &device,
+        "oncraft-skinning-noop-opaque-nocull-depth-depth",
+        oncraft_wgpu_renderer::renderer::DEPTH_FORMAT,
+        64,
+        64,
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("oncraft-skinning-noop-opaque-nocull-depth-encoder"),
+    });
+    renderer.encode_depth_prepass(&mut encoder, &depth_view);
+    renderer.encode(&mut encoder, &color_view, &depth_view, false, true);
+    queue.submit(Some(encoder.finish()));
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    drop((color, depth));
+}
