@@ -458,4 +458,34 @@ class TcpNetworkModeTest {
             host.close()
         }
     }
+
+
+    @Test
+    fun `clients receive only same-pocket players in snapshots`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }
+                host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            host.tick().getOrThrow()
+
+            awaitCondition(message = "filtered snapshots did not arrive") {
+                clients.forEach { it.poll() }
+                val s1 = clients[0].latestSnapshot
+                val s2 = clients[1].latestSnapshot
+                s1 != null && s2 != null &&
+                    NetworkWorldState.parse(s1.state ?: "").getOrThrow().players.map { it.playerId } == listOf("player-1") &&
+                    NetworkWorldState.parse(s2.state ?: "").getOrThrow().players.map { it.playerId } == listOf("player-2")
+            }
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
 }
