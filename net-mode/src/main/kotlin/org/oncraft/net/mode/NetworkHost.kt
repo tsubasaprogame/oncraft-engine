@@ -19,6 +19,7 @@ import org.oncraft.uicontrol.EffectDecision
 import org.oncraft.uicontrol.Principal
 import java.net.InetAddress
 import java.util.ArrayDeque
+import java.lang.ref.WeakReference
 import java.util.TreeMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -119,6 +120,11 @@ class NetworkHost private constructor(
         PlayerLocationRegistry.DEFAULT_POCKET_ID to 0L,
     )
     private val pocketPendingTurnSteps = linkedSetOf<String>()
+    private val pocketRuntimes = linkedMapOf<String, PocketRuntime>()
+    private val quarantinedPockets = linkedSetOf<String>()
+    private val closedRuntimeInstances = mutableListOf<WeakReference<PocketRuntime>>()
+    private var tickInProgress = false
+    private var runtimeCallbackInProgress = false
     private val accepting = AtomicBoolean(true)
     private val acceptThread: Thread
     private var connectionCounter: Long = 0L
@@ -173,6 +179,7 @@ class NetworkHost private constructor(
 
     /** Registers a known pocket ID and creates its runtime world. Owner-side. */
     fun registerPocket(pocketId: String): Result<String> {
+        if (runtimeCallbackInProgress) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket runtime callback cannot reenter host lifecycle"))
         val registered = locations.registerPocket(pocketId)
         if (registered is Result.Failure) return registered
         val id = (registered as Result.Success).value
@@ -187,6 +194,7 @@ class NetworkHost private constructor(
 
     /** Unregisters a pocket ID. Fails when unknown, default, or occupied (including grace). */
     fun unregisterPocket(pocketId: String): Result<String> {
+        if (runtimeCallbackInProgress) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket runtime callback cannot reenter host lifecycle"))
         val unregistered = locations.unregisterPocket(pocketId)
         if (unregistered is Result.Failure) return unregistered
         val id = (unregistered as Result.Success).value
@@ -194,11 +202,85 @@ class NetworkHost private constructor(
         pocketPolicies.remove(id)
         pocketPolicyGenerations.remove(id)
         pocketPendingTurnSteps.remove(id)
+        quarantinedPockets.remove(id)
+        detachPocketRuntimeInternal(id)
         return Result.Success(id)
+    }
+
+    fun isPocketQuarantined(pocketId: String): Boolean = pocketId.trim() in quarantinedPockets
+
+    private fun bumpPocketPolicyGeneration(pocketId: String) {
+        pocketPolicyGenerations[pocketId] = (pocketPolicyGenerations[pocketId] ?: 0L) + 1L
+    }
+
+    private fun quarantinePocket(pocketId: String, reason: String, cause: Throwable? = null) {
+        if (quarantinedPockets.add(pocketId)) {
+            // Invalidate queued turn/input boundaries; no stale backlog replay.
+            pocketPendingTurnSteps.remove(pocketId)
+            bumpPocketPolicyGeneration(pocketId)
+        }
+        record(
+            connection = null,
+            error = NetProtocolException(NetErrorCode.INVALID_FIELD, reason, cause),
+            playerId = null,
+        )
+    }
+
+    /** Owner-only attach of an optional per-pocket runtime. Rejects unknown pocket or reused instance. */
+    fun attachPocketRuntime(pocketId: String, runtime: PocketRuntime): Result<String> {
+        val normalized = pocketId.trim()
+        if (closed) return Result.Failure(NetProtocolException(NetErrorCode.DISCONNECTED, "Host is closed"))
+        if (runtimeCallbackInProgress) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket runtime callback cannot reenter host lifecycle"))
+        }
+        if (normalized !in pocketWorlds) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket '$normalized' is not registered"))
+        }
+        if (pocketRuntimes[normalized] === runtime) return Result.Success(normalized)
+        closedRuntimeInstances.removeAll { it.get() == null }
+        if (closedRuntimeInstances.any { it.get() === runtime } || pocketRuntimes.values.any { it === runtime }) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket runtime instance is already attached/closed"))
+        }
+        if (normalized in pocketRuntimes) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket '$normalized' already has an attached runtime"))
+        }
+        pocketRuntimes[normalized] = runtime
+        quarantinedPockets.remove(normalized)
+        pocketPendingTurnSteps.remove(normalized)
+        bumpPocketPolicyGeneration(normalized)
+        return Result.Success(normalized)
+    }
+
+    /** Owner-only detach/close of an optional per-pocket runtime. Clears quarantine and invalidates stale queued work. */
+    fun detachPocketRuntime(pocketId: String): Boolean {
+        val normalized = pocketId.trim()
+        if (closed || runtimeCallbackInProgress || normalized !in pocketRuntimes) return false
+        quarantinedPockets.remove(normalized)
+        pocketPendingTurnSteps.remove(normalized)
+        bumpPocketPolicyGeneration(normalized)
+        return detachPocketRuntimeInternal(normalized)
+    }
+
+    private fun detachPocketRuntimeInternal(pocketId: String): Boolean {
+        val runtime = pocketRuntimes.remove(pocketId) ?: return false
+        closedRuntimeInstances.removeAll { it.get() == null }
+        if (closedRuntimeInstances.none { it.get() === runtime }) {
+            closedRuntimeInstances.add(WeakReference(runtime))
+            try {
+                runtimeCallbackInProgress = true
+                runtime.close()
+            } catch (_: Exception) {
+                // best-effort close; ownership already transferred to closed set
+            } finally {
+                runtimeCallbackInProgress = false
+            }
+        }
+        return true
     }
 
     /** Owner-side per-pocket simulation policy (default REALTIME). No-op does not bump generation. */
     fun setPocketTimePolicy(pocketId: String, policy: PocketTimePolicy): Result<PocketTimePolicy> {
+        if (runtimeCallbackInProgress) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket runtime callback cannot reenter host lifecycle"))
         val normalized = pocketId.trim()
         val world = pocketWorlds[normalized]
             ?: return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket '$normalized' is not registered"))
@@ -218,6 +300,7 @@ class NetworkHost private constructor(
 
     /** Owner-side request for one explicit PAUSED turn step. Coalesced; consumed by next tick. */
     fun requestPocketTurnStep(pocketId: String): Result<String> {
+        if (runtimeCallbackInProgress) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket runtime callback cannot reenter host lifecycle"))
         val normalized = pocketId.trim()
         val policy = pocketPolicies[normalized]
             ?: return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket '$normalized' is not registered"))
@@ -233,6 +316,7 @@ class NetworkHost private constructor(
 
     /** Owner-side transition to another pocket runtime. Atomic: transfer + registry update or fail closed. */
     fun movePlayerToPocket(playerId: String, pocketId: String): Result<PlayerLocation> {
+        if (runtimeCallbackInProgress) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket runtime callback cannot reenter host lifecycle"))
         if (!isActiveNonSpectatorPlayer(playerId)) {
             return Result.Failure(
                 NetProtocolException(NetErrorCode.INVALID_FIELD, "Player '$playerId' is not active"),
@@ -308,7 +392,7 @@ class NetworkHost private constructor(
      * rejections handled. Safe to call without ticking, e.g. to complete a handshake.
      */
     fun poll(): Int {
-        if (closed) return 0
+        if (closed || runtimeCallbackInProgress) return 0
         drainAcceptedTransports()
         var processed = 0
         val iterator = connections.iterator()
@@ -379,6 +463,11 @@ class NetworkHost private constructor(
         if (closed) {
             return failure(NetErrorCode.DISCONNECTED, "Host is closed")
         }
+        if (tickInProgress || runtimeCallbackInProgress) {
+            return failure(NetErrorCode.INVALID_FIELD, "Host tick is not reentrant")
+        }
+        tickInProgress = true
+        try {
         poll()
         expireIdleConnections()
         expireDisconnectedPlayers()
@@ -396,6 +485,38 @@ class NetworkHost private constructor(
                     org.oncraft.core.errors.OnCraftError.EngineError("World tick counter overflow at ${Long.MAX_VALUE}")
                 )
             }
+        }
+
+        // Optional runtime hook for actual scheduled steps only. Failure quarantines pocket (no step).
+        val effectiveStepOrder = mutableListOf<String>()
+        for (pocketId in stepOrder) {
+            if (pocketId in quarantinedPockets) continue
+            val runtime = pocketRuntimes[pocketId]
+            if (runtime != null) {
+                val world = pocketWorlds[pocketId]
+                val context = PocketStepContext(
+                    pocketId = pocketId,
+                    localTick = (world?.tick ?: 0L) + 1L,
+                    hostTick = nextHostTick,
+                )
+                val failureMessage = try {
+                    runtimeCallbackInProgress = true
+                    runtime.onPocketStep(context)
+                    null
+                } catch (t: Exception) {
+                    "Pocket runtime failed for '$pocketId' (quarantined before world step): ${t.message ?: t::class.simpleName}"
+                } catch (t: Throwable) {
+                    // Fatal JVM errors are not swallowed as normal callback failures.
+                    throw t
+                } finally {
+                    runtimeCallbackInProgress = false
+                }
+                if (failureMessage != null) {
+                    quarantinePocket(pocketId, failureMessage)
+                    continue
+                }
+            }
+            effectiveStepOrder += pocketId
         }
 
         applyPendingEffects()
@@ -439,6 +560,21 @@ class NetworkHost private constructor(
                         ),
                         playerId = pending.playerId,
                     )
+                    return@forEach
+                }
+                if (current.pocketId in quarantinedPockets) {
+                    record(
+                        connection = pending.connection,
+                        error = NetProtocolException(
+                            NetErrorCode.INVALID_FIELD,
+                            "Input for '${pending.playerId}' rejected: pocket '${current.pocketId}' runtime is quarantined",
+                        ),
+                        playerId = pending.playerId,
+                    )
+                    when (val acked = pending.connection.session.send(Ack(pending.frame.sequence))) {
+                        is Result.Failure -> { record(pending.connection, acked.error, pending.playerId); closeConnection(pending.connection) }
+                        is Result.Success -> Unit
+                    }
                     return@forEach
                 }
                 val policy = pocketPolicies[current.pocketId] ?: PocketTimePolicy.REALTIME
@@ -491,6 +627,22 @@ class NetworkHost private constructor(
                     }
                     return@forEach
                 }
+                if (current.pocketId !in effectiveStepOrder) {
+                    // Quarantined runtime / unsafe to step: reject+ACK, no world advance.
+                    record(
+                        connection = pending.connection,
+                        error = NetProtocolException(
+                            NetErrorCode.INVALID_FIELD,
+                            "Input for '${pending.playerId}' rejected: pocket '${current.pocketId}' is quarantined",
+                        ),
+                        playerId = pending.playerId,
+                    )
+                    when (val acked = pending.connection.session.send(Ack(pending.frame.sequence))) {
+                        is Result.Failure -> { record(pending.connection, acked.error, pending.playerId); closeConnection(pending.connection) }
+                        is Result.Success -> Unit
+                    }
+                    return@forEach
+                }
                 when (val applied = world.applyCommands(pending.playerId, pending.frame.commands)) {
                     is Result.Failure -> record(
                         connection = pending.connection,
@@ -510,7 +662,7 @@ class NetworkHost private constructor(
                 }
             }
 
-        for (pocketId in stepOrder) {
+        for (pocketId in effectiveStepOrder) {
             val world = pocketWorlds[pocketId] ?: continue
             when (val stepped = world.step()) {
                 is Result.Failure -> return Result.Failure(stepped.error)
@@ -519,7 +671,7 @@ class NetworkHost private constructor(
         }
         hostTickCounter += 1
         // Consume explicit turn-step requests only after successful step.
-        for (pocketId in stepOrder) {
+        for (pocketId in effectiveStepOrder) {
             pocketPendingTurnSteps.remove(pocketId)
         }
 
@@ -555,10 +707,13 @@ class NetworkHost private constructor(
                 snapshot = snapshot,
             ),
         )
+        } finally {
+            tickInProgress = false
+        }
     }
 
     override fun close() {
-        if (closed) return
+        if (closed || runtimeCallbackInProgress) return
         closed = true
         accepting.set(false)
         server.close()
@@ -572,6 +727,12 @@ class NetworkHost private constructor(
         }
         connections.clear()
         pendingInputs.clear()
+        val runtimeIds = pocketRuntimes.keys.toList()
+        for (id in runtimeIds) {
+            detachPocketRuntimeInternal(id)
+        }
+        quarantinedPockets.clear()
+        closedRuntimeInstances.clear()
         if (Thread.currentThread() !== acceptThread) acceptThread.join(ACCEPT_JOIN_MILLIS)
     }
 
