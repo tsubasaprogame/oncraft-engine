@@ -41,6 +41,12 @@ sealed interface NetEvent {
 
     /** A peer answered a [Ping] with the same [nonce]. */
     data class PongReceived(val nonce: Long) : NetEvent
+
+    /** Client requested an authoritative pocket/campaign event page. */
+    data class PocketEventsRequested(val request: PocketEventsRequest) : NetEvent
+
+    /** Server returned an authoritative pocket/campaign event page. */
+    data class PocketEventsPageReceived(val page: PocketEventsPage) : NetEvent
 }
 
 /**
@@ -260,6 +266,8 @@ class NetSession(
             is Disconnect,
             is Ping,
             is Pong,
+            is PocketEventsRequest,
+            is PocketEventsPage,
             -> receiveEstablished(envelope, payload)
         }
     }
@@ -482,6 +490,16 @@ class NetSession(
             is Pong -> {
                 lastInboundSequence = envelope.sequence
                 Result.Success(NetEvent.PongReceived(payload.nonce))
+            }
+            is PocketEventsRequest -> {
+                if (role != NetRole.SERVER) return unexpected(payload.type)
+                lastInboundSequence = envelope.sequence
+                Result.Success(NetEvent.PocketEventsRequested(payload))
+            }
+            is PocketEventsPage -> {
+                if (role != NetRole.CLIENT) return unexpected(payload.type)
+                lastInboundSequence = envelope.sequence
+                Result.Success(NetEvent.PocketEventsPageReceived(payload))
             }
             is ClientHello, is ServerWelcome -> unexpected(payload.type)
         }

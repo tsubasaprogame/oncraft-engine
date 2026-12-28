@@ -83,6 +83,8 @@ class NetworkHost private constructor(
         var playerId: String? = null
         var ready: Boolean = false
         var closed: Boolean = false
+        val pocketEventsLimiter = TokenBucketRateLimiter(8, 8)
+        var lastPocketEventsRequestId: Long = 0L
 
         /** Principal resolved from the hello's capability token, if any. */
         var principal: Principal? = null
@@ -187,6 +189,7 @@ class NetworkHost private constructor(
     /** Registers a known pocket ID and creates its runtime world. Owner-side. */
     fun registerPocket(pocketId: String): Result<String> {
         if (runtimeCallbackInProgress) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Pocket runtime callback cannot reenter host lifecycle"))
+        if(pocketId.trim().length > org.oncraft.net.NetJson.MAX_POCKET_ID_CHARS) return failure(NetErrorCode.INVALID_FIELD,"Pocket id too long")
         val registered = locations.registerPocket(pocketId)
         if (registered is Result.Failure) return registered
         val id = (registered as Result.Success).value
@@ -936,10 +939,116 @@ class NetworkHost private constructor(
             closeConnection(connection)
             false
         }
+        is NetEvent.PocketEventsRequested -> handlePocketEventsRequest(connection, event.request)
+        is NetEvent.PocketEventsPageReceived -> {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "A client must not send pocket event pages",
+                ),
+                connection.playerId,
+            )
+            closeConnection(connection)
+            false
+        }
         is NetEvent.PingReceived,
         is NetEvent.PongReceived,
         -> true
     }
+
+    private fun handlePocketEventsRequest(
+        connection: ClientConnection,
+        request: org.oncraft.net.PocketEventsRequest,
+    ): Boolean {
+        if (!connection.ready || connection.closed || connection.playerId == null) {
+            record(connection, NetProtocolException(NetErrorCode.HANDSHAKE_REQUIRED,"Pocket events require a ready bound connection"),connection.playerId)
+            closeConnection(connection)
+            return false
+        }
+        if (!connection.pocketEventsLimiter.tryAcquire() || request.requestId <= connection.lastPocketEventsRequestId) {
+            record(connection, NetProtocolException(NetErrorCode.RATE_LIMITED,"Pocket event request budget or request sequence invalid"),connection.playerId)
+            closeConnection(connection)
+            return false
+        }
+        connection.lastPocketEventsRequestId = request.requestId
+        val limit = request.limit.coerceIn(1, 32)
+        val page = when (request.scope) {
+            org.oncraft.net.PocketEventsScope.CAMPAIGN -> {
+                val p = eventJournal.read(cursor = request.cursor, limit = limit, pocketId = null)
+                // Campaign scope: only campaign-scoped entries.
+                val events = p.events.filter { it.scope == PocketEventScope.CAMPAIGN }
+                org.oncraft.net.PocketEventsPage(
+                    requestId = request.requestId,
+                    cursor = request.cursor,
+                    nextSequence = p.nextSequence,
+                    gap = p.gap,
+                    oldestRetainedSequence = p.oldestRetainedSequence,
+                    pocketId = null,
+                    pocketGeneration = null,
+                    scope = request.scope,
+                    events = events.map { it.toWire() },
+                )
+            }
+            org.oncraft.net.PocketEventsScope.CURRENT_POCKET -> {
+                if (connection.session.peerSpectator) {
+                    org.oncraft.net.PocketEventsPage(
+                        requestId = request.requestId,
+                        cursor = request.cursor,
+                        nextSequence = request.cursor,
+                        gap = false,
+                        denied = true,
+                        oldestRetainedSequence = null,
+                        pocketId = null,
+                        pocketGeneration = null,
+                        scope = request.scope,
+                        events = emptyList(),
+                    )
+                } else {
+                    val playerId = connection.playerId ?: return true
+                    // Resolve strictly from authoritative bound connection + location at processing time.
+                    val location = locations.locationOf(playerId)
+                    val p = eventJournal.read(cursor = request.cursor, limit = limit, pocketId = location.pocketId)
+                    val events = p.events.filter {
+                        it.scope == PocketEventScope.CAMPAIGN ||
+                            (it.scope == PocketEventScope.LOCAL_POCKET && it.sourcePocketId == location.pocketId)
+                    }
+                    org.oncraft.net.PocketEventsPage(
+                        requestId = request.requestId,
+                        cursor = request.cursor,
+                        nextSequence = p.nextSequence,
+                        gap = p.gap,
+                        oldestRetainedSequence = p.oldestRetainedSequence,
+                        pocketId = location.pocketId,
+                        pocketGeneration = location.generation,
+                        scope = request.scope,
+                        events = events.map { it.toWire() },
+                    )
+                }
+            }
+        }
+        when (val sent = connection.session.send(page)) {
+            is Result.Failure -> {
+                record(connection, sent.error, connection.playerId)
+                closeConnection(connection)
+                return false
+            }
+            is Result.Success -> Unit
+        }
+        return true
+    }
+
+    private fun PocketEventEnvelope.toWire(): org.oncraft.net.PocketEventRecord =
+        org.oncraft.net.PocketEventRecord(
+            sequence = sequence,
+            hostTick = hostTick,
+            sourcePocketId = sourcePocketId,
+            localTick = localTick,
+            eventId = eventId,
+            type = type,
+            payload = payload,
+            scope = scope.name,
+        )
 
     private fun handleReady(connection: ClientConnection, playerId: String): Boolean {
         if (connection.ready) {

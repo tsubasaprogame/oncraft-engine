@@ -34,6 +34,10 @@ object NetJson {
     /** Wire limits of an effect command; the control layer may be stricter. */
     const val MAX_EFFECT_PARAMS: Int = 16
     const val MAX_EFFECT_PARAM_CHARS: Int = 512
+    const val MAX_POCKET_EVENTS_PAGE_SIZE: Int = 32
+    const val MAX_POCKET_EVENT_PAYLOAD_CHARS: Int = 512
+    const val MAX_POCKET_EVENT_ID_CHARS: Int = 128
+    const val MAX_POCKET_ID_CHARS: Int = 256
 
     /** Serializes [envelope] to canonical compact JSON. */
     fun encode(envelope: NetEnvelope): Result<String> = try {
@@ -174,6 +178,34 @@ object NetJson {
         NetPayloadType.DISCONNECT -> Disconnect(reason = node.requiredText("reason"))
         NetPayloadType.PING -> Ping(nonce = node.requiredLong("nonce"))
         NetPayloadType.PONG -> Pong(nonce = node.requiredLong("nonce"))
+        NetPayloadType.POCKET_EVENTS_REQUEST -> {
+            rejectUnknownFields(node, setOf("requestId", "cursor", "limit", "scope"), "pocketEventsRequest")
+            PocketEventsRequest(
+                requestId = node.requiredLong("requestId"),
+                cursor = node.requiredLong("cursor"),
+                limit = node.requiredInt("limit"),
+                scope = decodePocketEventsScope(node.requiredText("scope")),
+            )
+        }
+        NetPayloadType.POCKET_EVENTS_PAGE -> {
+            rejectUnknownFields(
+                node,
+                setOf("requestId", "cursor", "nextSequence", "gap", "denied", "oldestRetainedSequence", "pocketId", "pocketGeneration", "scope", "events"),
+                "pocketEventsPage",
+            )
+            PocketEventsPage(
+                requestId = node.requiredLong("requestId"),
+                cursor = node.requiredLong("cursor"),
+                nextSequence = node.requiredLong("nextSequence"),
+                gap = node.requiredBoolean("gap"),
+                denied = node.optionalBoolean("denied"),
+                oldestRetainedSequence = node.optionalLong("oldestRetainedSequence"),
+                pocketId = node.optionalText("pocketId"),
+                pocketGeneration = node.optionalLong("pocketGeneration"),
+                scope = decodePocketEventsScope(node.requiredText("scope")),
+                events = node.requiredArray("events").also { if(it.size() > MAX_POCKET_EVENTS_PAGE_SIZE) throw error(NetErrorCode.INVALID_FIELD, "Pocket events page too large") }.mapIndexed { index, event -> decodePocketEventRecord(event, index) },
+            )
+        }
     }
 
     private fun decodeCommand(node: JsonNode, index: Int): NetCommand {
@@ -355,6 +387,78 @@ object NetJson {
             }
             is Ping -> requireSession(envelope, "Ping")
             is Pong -> requireSession(envelope, "Pong")
+            is PocketEventsRequest -> {
+                requireSession(envelope, "PocketEventsRequest")
+                if (payload.requestId !in 1L until Long.MAX_VALUE) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsRequest requestId must be >= 1")
+                if (payload.cursor !in 1L until Long.MAX_VALUE) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsRequest cursor must be >= 1")
+                if (payload.limit !in 1..MAX_POCKET_EVENTS_PAGE_SIZE) {
+                    throw error(NetErrorCode.INVALID_FIELD, "PocketEventsRequest limit must be in 1..$MAX_POCKET_EVENTS_PAGE_SIZE")
+                }
+            }
+            is PocketEventsPage -> {
+                requireSession(envelope, "PocketEventsPage")
+                if (payload.requestId !in 1L until Long.MAX_VALUE) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage requestId must be >= 1")
+                if (payload.cursor !in 1L until Long.MAX_VALUE) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage cursor must be >= 1")
+                if (payload.nextSequence < 1L) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage nextSequence must be >= 1")
+                if (payload.denied && payload.events.isNotEmpty()) throw error(NetErrorCode.INVALID_FIELD, "Denied PocketEventsPage must not contain events")
+                if (payload.nextSequence < payload.cursor) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage nextSequence must be >= cursor")
+                val oldest = payload.oldestRetainedSequence
+                if (oldest != null && oldest < 1L) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage oldestRetainedSequence must be >= 1")
+                if (payload.events.size > MAX_POCKET_EVENTS_PAGE_SIZE) {
+                    throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage events must be <= $MAX_POCKET_EVENTS_PAGE_SIZE")
+                }
+                if (payload.denied) {
+                    if (payload.scope != PocketEventsScope.CURRENT_POCKET || payload.pocketId != null || payload.pocketGeneration != null || oldest != null || payload.gap || payload.nextSequence != payload.cursor || payload.events.isNotEmpty())
+                        throw error(NetErrorCode.INVALID_FIELD, "Denied page must be empty and carry no scope metadata")
+                } else if (payload.scope == PocketEventsScope.CURRENT_POCKET) {
+                    if (payload.pocketId.isNullOrBlank() || payload.pocketId.length > MAX_POCKET_ID_CHARS) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage pocketId is required for CURRENT_POCKET")
+                    val gen = payload.pocketGeneration ?: throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage pocketGeneration is required for CURRENT_POCKET")
+                    if (gen < 0L) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage pocketGeneration must be >= 0")
+                } else {
+                    if (payload.pocketId != null) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage pocketId must be absent for CAMPAIGN")
+                    if (payload.pocketGeneration != null) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage pocketGeneration must be absent for CAMPAIGN")
+                }
+                if (!payload.denied) {
+                    if (payload.gap != (oldest != null && payload.cursor < oldest))
+                        throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage gap inconsistent with retained window")
+                    if (oldest == null && (payload.events.isNotEmpty() || payload.nextSequence != payload.cursor))
+                        throw error(NetErrorCode.INVALID_FIELD, "Empty journal page must not advance cursor")
+                    if (oldest != null && payload.nextSequence < maxOf(oldest, payload.cursor))
+                        throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage nextSequence before retained window")
+                }
+                var lastSeq = maxOf(payload.cursor, oldest ?: payload.cursor) - 1L
+                var lastTick = -1L
+                payload.events.forEachIndexed { index, event ->
+                    if (event.sequence < 1L) throw error(NetErrorCode.INVALID_FIELD, "events[$index].sequence must be >= 1")
+                    if (event.hostTick < 0L) throw error(NetErrorCode.INVALID_TICK, "events[$index].hostTick must be >= 0")
+                    if (event.localTick < 0L) throw error(NetErrorCode.INVALID_TICK, "events[$index].localTick must be >= 0")
+                    if (event.sourcePocketId.isBlank() || event.sourcePocketId.length > MAX_POCKET_ID_CHARS) throw error(NetErrorCode.INVALID_FIELD, "events[$index].sourcePocketId must not be blank")
+                    if (event.eventId.isBlank() || event.eventId.length > MAX_POCKET_EVENT_ID_CHARS) throw error(NetErrorCode.INVALID_FIELD, "events[$index].eventId must not be blank")
+                    if (event.type.isBlank() || event.type.length > MAX_POCKET_EVENT_ID_CHARS) throw error(NetErrorCode.INVALID_FIELD, "events[$index].type must not be blank")
+                    if (event.payload.length > MAX_POCKET_EVENT_PAYLOAD_CHARS) throw error(NetErrorCode.INVALID_FIELD, "events[$index].payload too long")
+                    if (event.scope.isBlank()) throw error(NetErrorCode.INVALID_FIELD, "events[$index].scope must not be blank")
+                    if (event.sequence < payload.cursor) throw error(NetErrorCode.INVALID_FIELD, "events[$index].sequence must be >= cursor")
+                    if (event.sequence <= lastSeq) throw error(NetErrorCode.INVALID_FIELD, "events[$index].sequence must be strictly ordered")
+                    if(event.hostTick < lastTick || event.localTick > event.hostTick) throw error(NetErrorCode.INVALID_TICK, "Pocket event ticks must be coherent")
+                    lastTick = event.hostTick
+                    lastSeq = event.sequence
+                    if (payload.scope == PocketEventsScope.CAMPAIGN && event.scope != "CAMPAIGN") {
+                        throw error(NetErrorCode.INVALID_FIELD, "events[$index].scope must be CAMPAIGN for campaign page")
+                    }
+                    if (payload.scope == PocketEventsScope.CURRENT_POCKET && event.scope == "LOCAL_POCKET") {
+                        val pid = payload.pocketId
+                        if (pid == null || event.sourcePocketId != pid) {
+                            throw error(NetErrorCode.INVALID_FIELD, "events[$index] local event sourcePocketId must match current pocket")
+                        }
+                    }
+                    if (payload.scope == PocketEventsScope.CURRENT_POCKET && event.scope != "LOCAL_POCKET" && event.scope != "CAMPAIGN") {
+                        throw error(NetErrorCode.INVALID_FIELD, "events[$index].scope has unknown value '${event.scope}'")
+                    }
+                }
+                if (payload.events.isNotEmpty() && payload.nextSequence <= payload.events.last().sequence) {
+                    throw error(NetErrorCode.INVALID_FIELD, "PocketEventsPage nextSequence must advance past last event")
+                }
+            }
         }
     }
 
@@ -494,6 +598,35 @@ object NetJson {
             is Disconnect -> node.put("reason", payload.reason)
             is Ping -> node.put("nonce", payload.nonce)
             is Pong -> node.put("nonce", payload.nonce)
+            is PocketEventsRequest -> {
+                node.put("requestId", payload.requestId)
+                node.put("cursor", payload.cursor)
+                node.put("limit", payload.limit)
+                node.put("scope", payload.scope.wireName)
+            }
+            is PocketEventsPage -> {
+                node.put("requestId", payload.requestId)
+                node.put("cursor", payload.cursor)
+                node.put("nextSequence", payload.nextSequence)
+                node.put("gap", payload.gap)
+                if (payload.denied) node.put("denied", true)
+                payload.oldestRetainedSequence?.let { node.put("oldestRetainedSequence", it) }
+                payload.pocketId?.let { node.put("pocketId", it) }
+                payload.pocketGeneration?.let { node.put("pocketGeneration", it) }
+                node.put("scope", payload.scope.wireName)
+                val events = node.putArray("events")
+                payload.events.forEach { event ->
+                    val e = events.addObject()
+                    e.put("sequence", event.sequence)
+                    e.put("hostTick", event.hostTick)
+                    e.put("sourcePocketId", event.sourcePocketId)
+                    e.put("localTick", event.localTick)
+                    e.put("eventId", event.eventId)
+                    e.put("type", event.type)
+                    e.put("payload", event.payload)
+                    e.put("scope", event.scope)
+                }
+            }
         }
         return node
     }
@@ -604,6 +737,62 @@ object NetJson {
                 NetErrorCode.INVALID_FIELD,
                 "Net field '$field' must be an integer, got '${node.textValue()}'",
             )
+        }
+    }
+
+    private fun decodePocketEventsScope(text: String): PocketEventsScope =
+        PocketEventsScope.fromWireName(text)
+            ?: throw error(NetErrorCode.INVALID_FIELD, "Unknown pocket events scope '$text'")
+
+    private fun decodePocketEventRecord(node: JsonNode, index: Int): PocketEventRecord {
+        val obj = node as? ObjectNode
+            ?: throw error(NetErrorCode.INVALID_FIELD, "events[$index] must be an object")
+        rejectUnknownFields(obj, setOf("sequence","hostTick","sourcePocketId","localTick","eventId","type","payload","scope"), "events[$index]")
+        return PocketEventRecord(
+            sequence = obj.requiredLong("sequence"),
+            hostTick = obj.requiredLong("hostTick"),
+            sourcePocketId = obj.requiredText("sourcePocketId"),
+            localTick = obj.requiredLong("localTick"),
+            eventId = obj.requiredText("eventId"),
+            type = obj.requiredText("type"),
+            payload = obj.optionalText("payload") ?: "",
+            scope = obj.requiredText("scope"),
+        )
+    }
+
+    private fun ObjectNode.requiredBoolean(field: String): Boolean {
+        val node = get(field) ?: throw error(NetErrorCode.MISSING_FIELD, "Net envelope is missing required field '$field'")
+        if (!node.isBoolean) throw error(NetErrorCode.INVALID_FIELD, "Net envelope field '$field' must be a boolean")
+        return node.booleanValue()
+    }
+
+
+    private fun ObjectNode.requiredInt(field: String): Int {
+        val node = get(field) ?: throw error(NetErrorCode.MISSING_FIELD, "Net envelope is missing required field '$field'")
+        rejectNonFiniteText(node, field)
+        if (!node.isIntegralNumber || !node.canConvertToInt()) {
+            throw error(NetErrorCode.INVALID_FIELD, "Net envelope field '$field' must be an integer")
+        }
+        return node.intValue()
+    }
+
+    private fun ObjectNode.optionalLong(field: String): Long? {
+        val node = get(field) ?: return null
+        if (node.isNull) return null
+        rejectNonFiniteText(node, field)
+        if (!node.isIntegralNumber || !node.canConvertToLong()) {
+            throw error(NetErrorCode.INVALID_FIELD, "Net envelope field '$field' must be an integer")
+        }
+        return node.longValue()
+    }
+
+    private fun rejectUnknownFields(node: ObjectNode, allowed: Set<String>, path: String) {
+        val names = node.fieldNames()
+        while (names.hasNext()) {
+            val name = names.next()
+            if (name !in allowed) {
+                throw error(NetErrorCode.INVALID_FIELD, "$path contains unknown field '$name'")
+            }
         }
     }
 

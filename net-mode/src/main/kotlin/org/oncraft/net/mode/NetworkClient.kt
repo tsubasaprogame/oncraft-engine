@@ -12,6 +12,9 @@ import org.oncraft.net.NetProtocolException
 import org.oncraft.net.NetRole
 import org.oncraft.net.NetSession
 import org.oncraft.net.NetSessionState
+import org.oncraft.net.PocketEventsPage
+import org.oncraft.net.PocketEventsRequest
+import org.oncraft.net.PocketEventsScope
 import org.oncraft.net.Snapshot
 import java.util.ArrayDeque
 
@@ -112,6 +115,21 @@ class NetworkClient private constructor(
     var latestSnapshot: Snapshot? = null
         private set
 
+    /** Last explicitly requested pocket-events request still awaiting a page (one in-flight max). */
+    var pendingPocketEventsRequestId: Long? = null
+        private set
+    var pendingPocketEventsScope: PocketEventsScope? = null
+        private set
+    var pendingPocketEventsCursor: Long? = null
+        private set
+    private var pendingPocketEventsEpoch: Int = 0
+    private var pendingPocketEventsLimit: Int = 0
+    private var lastPocketEventsRequestId: Long = 0L
+
+    /** Last accepted bounded page for the current connection epoch/request. */
+    var latestPocketEventsPage: PocketEventsPage? = null
+        private set
+
     val sessionId: String get() = session.sessionId
 
     val state: NetSessionState get() = session.state
@@ -184,6 +202,36 @@ class NetworkClient private constructor(
         return sent
     }
 
+    /** Explicit opt-in read request. One in-flight per connection; caller owns cursor persistence. */
+    fun requestPocketEvents(
+        requestId: Long,
+        cursor: Long,
+        limit: Int,
+        scope: PocketEventsScope,
+    ): Result<NetEnvelope> {
+        if (closed) return failure(NetErrorCode.DISCONNECTED, "Client is closed")
+        if (!ready || !connected) return failure(NetErrorCode.HANDSHAKE_REQUIRED, "Client handshake is not complete")
+        if (pendingPocketEventsRequestId != null) {
+            return failure(NetErrorCode.INVALID_FIELD, "Pocket events request already in flight")
+        }
+        if (requestId !in 1L until Long.MAX_VALUE || requestId <= lastPocketEventsRequestId) return failure(NetErrorCode.INVALID_FIELD, "requestId must strictly increase in this connection")
+        if (cursor !in 1L until Long.MAX_VALUE) return failure(NetErrorCode.INVALID_FIELD, "cursor must be >= 1")
+        if (limit !in 1..32) return failure(NetErrorCode.INVALID_FIELD, "limit must be in 1..32")
+        val sent = session.send(PocketEventsRequest(requestId, cursor, limit, scope))
+        if (sent is Result.Failure) {
+            if (isConnectionFailure(sent.error)) handleConnectionLost(sent.error)
+            return sent
+        }
+        lastPocketEventsRequestId = requestId
+        pendingPocketEventsRequestId = requestId
+        pendingPocketEventsScope = scope
+        pendingPocketEventsCursor = cursor
+        pendingPocketEventsEpoch = connectionEpoch
+        pendingPocketEventsLimit = limit
+        latestPocketEventsPage = null
+        return sent
+    }
+
     /** Gracefully sends `disconnect`, waits for the writer, then closes the socket. */
     fun disconnect(reason: String = "client closing"): Result<Unit> {
         if (closed) return Result.Success(Unit)
@@ -233,6 +281,10 @@ class NetworkClient private constructor(
         if (closed) return
         closed = true
         reconnectPending = false
+        pendingPocketEventsRequestId = null
+        pendingPocketEventsScope = null
+        pendingPocketEventsCursor = null
+        latestPocketEventsPage = null
         val pending = synchronized(reconnectLock) {
             reconnectThread?.interrupt()
             val value = pendingConnection
@@ -324,6 +376,39 @@ class NetworkClient private constructor(
             is NetEvent.PingReceived,
             is NetEvent.PongReceived,
             -> Unit
+            is NetEvent.PocketEventsPageReceived -> {
+                val page = event.page
+                val pendingId = pendingPocketEventsRequestId
+                val pendingScope = pendingPocketEventsScope
+                val pendingCursor = pendingPocketEventsCursor
+                val pendingEpoch = pendingPocketEventsEpoch
+                val valid = pendingId != null &&
+                    pendingScope != null &&
+                    pendingCursor != null &&
+                    pendingEpoch == connectionEpoch &&
+                    page.requestId == pendingId &&
+                    page.scope == pendingScope &&
+                    page.cursor == pendingCursor &&
+                    page.events.size <= pendingPocketEventsLimit &&
+                    (page.events.size < pendingPocketEventsLimit || page.nextSequence == page.events.last().sequence + 1L) &&
+                    (!page.denied || spectator)
+                if (!valid) {
+                    // Reject bogus/stale/mismatched page. Clear pending so caller can recover explicitly.
+                    pendingPocketEventsRequestId = null
+                    pendingPocketEventsScope = null
+                    pendingPocketEventsCursor = null
+                    latestPocketEventsPage = null
+                    val error = NetProtocolException(NetErrorCode.UNEXPECTED_MESSAGE, "Pocket events page did not match pending request")
+                    lastError = error
+                    handleConnectionLost(error)
+                    return false
+                } else {
+                    latestPocketEventsPage = page
+                    pendingPocketEventsRequestId = null
+                    pendingPocketEventsScope = null
+                    pendingPocketEventsCursor = null
+                }
+            }
             is NetEvent.Disconnected -> {
                 handleConnectionLost(
                     NetProtocolException(
@@ -335,6 +420,7 @@ class NetworkClient private constructor(
             }
             is NetEvent.Ready,
             is NetEvent.InputReceived,
+            is NetEvent.PocketEventsRequested,
             -> {
                 lastError = NetProtocolException(
                     NetErrorCode.UNEXPECTED_MESSAGE,
@@ -351,6 +437,10 @@ class NetworkClient private constructor(
         lastDisconnectError = error
         connected = false
         ready = false
+        pendingPocketEventsRequestId = null
+        pendingPocketEventsScope = null
+        pendingPocketEventsCursor = null
+        latestPocketEventsPage = null
         session.close()
         val policy = reconnectPolicy
         if (policy == null) {
@@ -442,6 +532,12 @@ class NetworkClient private constructor(
                 // rendering continuity, but never replay old log entries into a fresh caller.
                 snapshotLog.clear()
                 acknowledgementLog.clear()
+                pendingPocketEventsRequestId = null
+                pendingPocketEventsScope = null
+                pendingPocketEventsCursor = null
+                pendingPocketEventsEpoch = connectionEpoch
+                lastPocketEventsRequestId = 0L
+                latestPocketEventsPage = null
             }
             is Result.Failure -> {
                 lastError = pending.error

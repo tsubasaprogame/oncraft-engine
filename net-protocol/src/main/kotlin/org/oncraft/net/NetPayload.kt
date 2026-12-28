@@ -21,10 +21,23 @@ enum class NetPayloadType(val wireName: String) {
     DISCONNECT("disconnect"),
     PING("ping"),
     PONG("pong"),
+    POCKET_EVENTS_REQUEST("pocketEventsRequest"),
+    POCKET_EVENTS_PAGE("pocketEventsPage"),
     ;
 
     companion object {
         fun fromWireName(name: String): NetPayloadType? = entries.firstOrNull { it.wireName == name }
+    }
+}
+
+/** Explicit scope for owner-read pocket event requests. */
+enum class PocketEventsScope(val wireName: String) {
+    CAMPAIGN("CAMPAIGN"),
+    CURRENT_POCKET("CURRENT_POCKET"),
+    ;
+
+    companion object {
+        fun fromWireName(name: String): PocketEventsScope? = entries.firstOrNull { it.wireName == name }
     }
 }
 
@@ -144,6 +157,47 @@ data class Pong @JsonCreator constructor(
     @JsonProperty("nonce") val nonce: Long = 0L,
 ) : NetPayload {
     override val type: NetPayloadType get() = NetPayloadType.PONG
+}
+
+/** Client-requested authoritative pocket/campaign event page (opt-in, no identity fields). */
+@JsonPropertyOrder("requestId", "cursor", "limit", "scope")
+data class PocketEventsRequest @JsonCreator constructor(
+    @JsonProperty("requestId") val requestId: Long,
+    @JsonProperty("cursor") val cursor: Long,
+    @JsonProperty("limit") val limit: Int,
+    @JsonProperty("scope") val scope: PocketEventsScope,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.POCKET_EVENTS_REQUEST
+}
+
+/** Engine-neutral wire record mapped from committed pocket journal entry. */
+@JsonPropertyOrder("sequence", "hostTick", "sourcePocketId", "localTick", "eventId", "type", "payload", "scope")
+data class PocketEventRecord @JsonCreator constructor(
+    @JsonProperty("sequence") val sequence: Long,
+    @JsonProperty("hostTick") val hostTick: Long,
+    @JsonProperty("sourcePocketId") val sourcePocketId: String,
+    @JsonProperty("localTick") val localTick: Long,
+    @JsonProperty("eventId") val eventId: String,
+    @JsonProperty("type") val type: String,
+    @JsonProperty("payload") val payload: String = "",
+    @JsonProperty("scope") val scope: String,
+)
+
+/** Bounded authoritative page response. pocketId/generation are set for CURRENT_POCKET scope. */
+@JsonPropertyOrder("requestId", "cursor", "nextSequence", "gap", "denied", "oldestRetainedSequence", "pocketId", "pocketGeneration", "scope", "events")
+data class PocketEventsPage @JsonCreator constructor(
+    @JsonProperty("requestId") val requestId: Long,
+    @JsonProperty("cursor") val cursor: Long,
+    @JsonProperty("nextSequence") val nextSequence: Long,
+    @JsonProperty("gap") val gap: Boolean,
+    @JsonProperty("denied") val denied: Boolean = false,
+    @JsonProperty("oldestRetainedSequence") val oldestRetainedSequence: Long? = null,
+    @JsonProperty("pocketId") val pocketId: String? = null,
+    @JsonProperty("pocketGeneration") val pocketGeneration: Long? = null,
+    @JsonProperty("scope") val scope: PocketEventsScope,
+    @JsonProperty("events") val events: List<PocketEventRecord> = emptyList(),
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.POCKET_EVENTS_PAGE
 }
 
 /**
