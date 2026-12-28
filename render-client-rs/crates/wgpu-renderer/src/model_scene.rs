@@ -1934,7 +1934,14 @@ impl ModelSceneRenderer {
                 }
                 stats.draw_calls += 1;
                 stats.instance_draws = stats.instance_draws.saturating_add(end - start);
-                let blend = if let Some(spec) = draw.material.custom_shader.as_ref() {
+                let instance_shader = instances
+                    .first()
+                    .and_then(|instance| instance.custom_shader.as_ref())
+                    .filter(|spec| {
+                        spec.abi == crate::shader_material::ShaderMaterialAbi::ModelScene
+                    });
+                let effective_shader = instance_shader.or(draw.material.custom_shader.as_ref());
+                let blend = if let Some(spec) = effective_shader {
                     spec.blend.is_transparent()
                 } else {
                     draw.material.alpha_mode == ModelAlphaMode::Blend
