@@ -32,7 +32,7 @@ impl From<ShaderMaterialError> for ShaderMaterialRegistryError {
     }
 }
 
-fn validate_id(id: &str) -> Result<(), ShaderMaterialRegistryError> {
+pub fn validate_shader_material_id(id: &str) -> Result<(), ShaderMaterialRegistryError> {
     let ok = !id.is_empty()
         && id.len() <= MAX_SHADER_MATERIAL_ID_LEN
         && id
@@ -69,7 +69,7 @@ impl ShaderMaterialRegistry {
         id: &str,
         document: &ShaderMaterialDocument,
     ) -> Result<(), ShaderMaterialRegistryError> {
-        validate_id(id)?;
+        validate_shader_material_id(id)?;
         if self.specs.contains_key(id) {
             return Err(ShaderMaterialRegistryError::DuplicateId(id.to_string()));
         }
@@ -213,5 +213,12 @@ struct VsIn {{ @location(0) position: vec3<f32>, @location(2) uv: vec2<f32> }};
             .expect_err("invalid shader");
         assert!(matches!(err, ShaderMaterialRegistryError::Document(_)));
         assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn validates_public_id_contract() {
+        assert!(validate_shader_material_id("ok-id_1").is_ok());
+        assert!(validate_shader_material_id("").is_err());
+        assert!(validate_shader_material_id("bad/id").is_err());
     }
 }
