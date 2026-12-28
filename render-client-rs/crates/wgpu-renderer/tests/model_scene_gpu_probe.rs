@@ -677,6 +677,75 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>
 
 #[test]
 #[ignore]
+fn custom_model_scene_opaque_back_cull_renders_parameter_color() {
+    let mut renderer = renderer();
+    let prepared = PreparedFrame::default();
+    let scene_view = view();
+    let wgsl = r#"
+struct Frame { view_proj: mat4x4<f32>, camera_position: vec4<f32>, light_direction: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, scene_translation: vec4<f32>, light_view_proj: array<mat4x4<f32>, 4>, cascade_splits: vec4<f32>, shadow_params: vec4<f32>, };
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(10) var<uniform> material_params: array<vec4<f32>, 4>;
+struct VsIn { @location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(4) model_0: vec4<f32>, @location(5) model_1: vec4<f32>, @location(6) model_2: vec4<f32>, @location(7) model_3: vec4<f32>, @location(8) normal_0: vec4<f32>, @location(9) normal_1: vec4<f32>, @location(10) normal_2: vec4<f32>, @location(11) base_color: vec4<f32>, @location(12) emissive_flags: vec4<f32>, @location(13) params: vec4<f32>, @location(14) texture_flags: vec4<f32>, @location(15) material_params_in: vec4<f32>, };
+struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32> };
+@vertex fn vs_main(input: VsIn) -> VsOut { let model = mat4x4<f32>(input.model_0, input.model_1, input.model_2, input.model_3); var out: VsOut; out.clip = frame.view_proj * (model * vec4<f32>(input.position, 1.0)); out.color = material_params[0]; return out; }
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> { return input.color; }
+"#;
+    let scene = ModelScene {
+        meshes: vec![quad_mesh()],
+        materials: vec![ModelMaterial {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            custom_shader: Some(Arc::new(
+                CustomShaderSpec::new(
+                    "opaque-back-cull",
+                    wgsl,
+                    [[0.1, 0.8, 0.2, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+                    CustomShaderBlend::Opaque,
+                    CustomShaderCull::Back,
+                )
+                .expect("valid opaque back-cull shader"),
+            )),
+            ..ModelMaterial::default()
+        }],
+        textures: Vec::new(),
+        draws: vec![ModelDraw {
+            mesh: 0,
+            material: 0,
+            model: Mat4::from_scale_rotation_translation(
+                Vec3::new(20.0, 20.0, 1.0),
+                Quat::IDENTITY,
+                Vec3::new(0.0, -10.0, -10.0),
+            ),
+        }],
+    };
+    renderer
+        .set_model_scene(Some(&scene))
+        .expect("opaque back-cull uploads");
+    renderer
+        .render(&prepared, &scene_view)
+        .expect("opaque back-cull renders");
+    let image = renderer.read_offscreen_rgba().expect("readback").2;
+    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
+    let pixel = [
+        image[center],
+        image[center + 1],
+        image[center + 2],
+        image[center + 3],
+    ];
+    println!("model opaque back-cull center: rgba {:?}", pixel);
+    assert!(
+        pixel[1] > pixel[0] + 30,
+        "green should dominate, got {:?}",
+        pixel
+    );
+    assert!(
+        pixel[3] >= 250,
+        "opaque alpha must be solid, got {:?}",
+        pixel
+    );
+}
+
+#[test]
+#[ignore]
 fn custom_model_scene_alpha_no_cull_renders_parameter_color() {
     let mut renderer = renderer();
     let prepared = PreparedFrame::default();
