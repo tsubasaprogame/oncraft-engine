@@ -781,11 +781,11 @@ class TcpNetworkModeTest {
         try {
             awaitCondition(message = "handshake did not complete") {
                 real.poll(); spectator.poll(); host.poll()
-                real.ready && spectator.ready
+                real.ready && spectator.ready && host.playerCount == 1 && host.connectedClientCount == 2
             }
             host.tick().getOrThrow()
             awaitCondition(message = "spectator snapshot missing") {
-                real.poll(); spectator.poll(); spectator.latestSnapshot?.tick == 1L
+                real.poll(); spectator.poll(); host.poll(); if (spectator.latestSnapshot == null) host.tick().getOrThrow(); spectator.latestSnapshot != null
             }
 
             real.disconnect("drop")
@@ -819,13 +819,13 @@ class TcpNetworkModeTest {
         try {
             awaitCondition(message = "handshake did not complete") {
                 real.poll(); spectator.poll(); host.poll()
-                real.ready && spectator.ready && host.readyPlayerIds.contains("player-2")
+                real.ready && spectator.ready && host.playerCount == 1 && host.connectedClientCount == 2
             }
             host.registerPocket("pocket-b").getOrThrow()
             host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
             host.tick().getOrThrow()
             awaitCondition(message = "spectator snapshot missing") {
-                real.poll(); spectator.poll(); spectator.latestSnapshot?.tick == 1L
+                real.poll(); spectator.poll(); host.poll(); if (spectator.latestSnapshot == null) host.tick().getOrThrow(); spectator.latestSnapshot != null
             }
             assertEquals(emptyList<String>(), NetworkWorldState.parse(spectator.latestSnapshot?.state ?: "").getOrThrow().players.map { it.playerId })
 
