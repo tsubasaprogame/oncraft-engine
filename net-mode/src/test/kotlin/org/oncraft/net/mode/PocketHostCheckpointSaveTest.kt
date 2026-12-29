@@ -24,6 +24,24 @@ class PocketHostCheckpointSaveTest {
         override fun onPocketStep(context: PocketStepContext) = onStep(context)
     }
 
+    private class CounterRuntime(
+        override val checkpointTypeId: String,
+        override val checkpointSchemaVersion: Int = 1,
+        initial: Int = 0,
+        private val eventType: String,
+    ) : CheckpointablePocketRuntime {
+        var counter: Int = initial
+        var failCapture: Boolean = false
+        override fun onPocketStep(context: PocketStepContext) {
+            counter += 1
+            context.stageEvent(PocketEventDraft("evt-$checkpointTypeId-${context.localTick}", eventType, "c=$counter", PocketEventScope.CAMPAIGN)).getOrThrow()
+        }
+        override fun captureCheckpointPayload(): Result<String> {
+            if (failCapture) return Result.Failure(OnCraftError.ValidationError("capture failed"))
+            return Result.Success("counter=$counter")
+        }
+    }
+
     private class CountingServerFactory(private val delegate: NetServerFactory = PlaintextNetTransportFactory) : NetServerFactory {
         var bindCalls: Int = 0
         override fun bind(port: Int, maxFrameBytes: Int): Result<FramedServer> { bindCalls++; return delegate.bind(port, maxFrameBytes) }
@@ -265,6 +283,157 @@ class PocketHostCheckpointSaveTest {
         assertTrue(1.0 / p.y < 0.0)
     }
 
+    @Test
+    fun `v2 runtime checkpoint survives disk round trip and restore continues`(@TempDir saveDir: Path) {
+        val slot = "pocket-host-v2"
+        val host = NetworkHost.bind(port = 0, reconnectGraceTicks = 100).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        var restored: NetworkHost? = null
+        val rejoined = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake/admission did not complete") {
+                clients.forEach { it.poll() }; host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2") && host.connectedClientCount == 2
+            }
+
+            host.registerPocket("pocket-b").getOrThrow()
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+
+            val alpha = CounterRuntime("runtime.alpha", 1, initial = 0, eventType = "alpha.שלום")
+            val beta = CounterRuntime("runtime.beta", 2, initial = 100, eventType = "beta")
+            host.attachPocketRuntime(PlayerLocationRegistry.DEFAULT_POCKET_ID, alpha).getOrThrow()
+            host.attachPocketRuntime("pocket-b", beta).getOrThrow()
+
+            // distinct commands queued before pausing B
+            clients[0].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1.0")))).getOrThrow()
+            clients[1].sendInput(listOf(NetCommand("turn", mapOf("amount" to "1")), NetCommand("thrust", mapOf("amount" to "0.5")))).getOrThrow()
+            awaitCondition(message = "both inputs queued") { host.poll(); clients.forEach { it.poll() }; host.pendingInputCount == 2 }
+            host.tick().getOrThrow() // both queued commands apply while both pockets are realtime
+            host.setPocketTimePolicy("pocket-b", PocketTimePolicy.paused()).getOrThrow()
+            host.requestPocketTurnStep("pocket-b").getOrThrow()
+            host.tick().getOrThrow() // A steps, B one scheduled turn step
+            host.tick().getOrThrow() // A steps, B paused no turn
+
+            val beforeA = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!
+            val beforeB = host.pocketSnapshot("pocket-b")!!
+            val posA = beforeA.players.single { it.playerId == "player-1" }
+            val posB = beforeB.players.single { it.playerId == "player-2" }
+            assertTrue(beforeA.tick > beforeB.tick) // separate clocks
+            assertTrue(posA.x != 0.0 || posA.vx != 0.0)
+            assertTrue(posB.x != 0.0 || posB.y != 0.0 || posB.vx != 0.0 || posB.vy != 0.0)
+
+            val journalBefore = host.readCampaignEvents(1L, 200)
+            assertTrue(journalBefore.events.any { it.type == "alpha.שלום" })
+            assertTrue(journalBefore.events.any { it.type == "beta" })
+
+            // Capture while connected and quiescent, save through existing section/service.
+            val checkpoint = host.captureCheckpoint().getOrThrow()
+            assertEquals(PocketHostCheckpoint.VERSION_WITH_RUNTIMES, checkpoint.version)
+            assertEquals(listOf("default", "pocket-b"), checkpoint.runtimeSnapshots.map { it.pocketId })
+            assertEquals("counter=3", checkpoint.runtimeSnapshots.first { it.pocketId == "default" }.payload)
+            assertEquals("counter=102", checkpoint.runtimeSnapshots.first { it.pocketId == "pocket-b" }.payload)
+
+            val registry = SaveRegistry()
+            val service = GameSaveService(saveDir = saveDir, registry = registry)
+            val savePath = saveHost(host, registry, service, slot).getOrThrow()
+            assertTrue(Files.exists(savePath))
+            assertFalse(Files.exists(saveDir.resolve("$slot.json.tmp")))
+
+            // Failure capture preserves known good disk bytes and registry.
+            val goodBytes = Files.readAllBytes(savePath)
+            val registeredBefore = registry.registered()
+            alpha.failCapture = true
+            val failed = saveHost(host, registry, service, slot)
+            assertTrue(failed is Result.Failure)
+            assertTrue(goodBytes.contentEquals(Files.readAllBytes(savePath)))
+            assertEquals(registeredBefore, registry.registered())
+            alpha.failCapture = false
+
+            // Load from disk with fresh service/registry and strict decode.
+            host.close()
+            val loadRegistry = SaveRegistry()
+            val loadService = GameSaveService(saveDir = saveDir, registry = loadRegistry)
+            val loadedSave = loadService.load(slot).getOrThrow()
+            val loadedCheckpoint = loadPocketHostCheckpoint(loadedSave.sections[SECTION_ID]).getOrThrow()
+            assertEquals(checkpoint, loadedCheckpoint)
+            assertEquals("counter=3", loadedCheckpoint.runtimeSnapshots.first { it.pocketId == "default" }.payload)
+            assertEquals("counter=102", loadedCheckpoint.runtimeSnapshots.first { it.pocketId == "pocket-b" }.payload)
+
+            // Missing second factory fails before any bind/creation.
+            val counting = CountingServerFactory()
+            val created = mutableListOf<CounterRuntime>()
+            val missingFactory = mapOf<String, PocketRuntimeCheckpointFactory>(
+                "runtime.alpha" to PocketRuntimeCheckpointFactory { snap ->
+                    CounterRuntime(snap.typeId, snap.schemaVersion, 0, "alpha.שלום").also { created += it; it.counter = snap.payload.removePrefix("counter=").toInt() }.let { Result.Success(it) }
+                }
+                // runtime.beta missing
+            )
+            val missing = loadAndBind(loadedSave.sections[SECTION_ID], counting, missingFactory)
+            assertTrue(missing is Result.Failure)
+            assertEquals(0, counting.bindCalls)
+            assertTrue(created.isEmpty())
+
+            // Unknown/wrong schema factory fail closed.
+            val wrongSchemaFactories = mapOf<String, PocketRuntimeCheckpointFactory>(
+                "runtime.alpha" to PocketRuntimeCheckpointFactory { snap -> Result.Success(CounterRuntime(snap.typeId, 99, 0, "alpha.שלום").also { it.counter = snap.payload.removePrefix("counter=").toInt() }) },
+                "runtime.beta" to PocketRuntimeCheckpointFactory { snap -> Result.Success(CounterRuntime(snap.typeId, snap.schemaVersion, 0, "beta").also { it.counter = snap.payload.removePrefix("counter=").toInt() }) },
+            )
+            val wrongSchemaCounting = CountingServerFactory()
+            val wrongSchema = loadAndBind(loadedSave.sections[SECTION_ID], wrongSchemaCounting, wrongSchemaFactories)
+            assertTrue(wrongSchema is Result.Failure)
+            assertEquals(0, wrongSchemaCounting.bindCalls)
+
+            // Good factories restore fresh runtime state.
+            val restoredAlpha = CounterRuntime("runtime.alpha", 1, initial = 0, eventType = "alpha.שלום")
+            val restoredBeta = CounterRuntime("runtime.beta", 2, initial = 0, eventType = "beta")
+            val goodFactories = mapOf<String, PocketRuntimeCheckpointFactory>(
+                "runtime.alpha" to PocketRuntimeCheckpointFactory { snap -> restoredAlpha.counter = snap.payload.removePrefix("counter=").toInt(); Result.Success(restoredAlpha) },
+                "runtime.beta" to PocketRuntimeCheckpointFactory { snap -> restoredBeta.counter = snap.payload.removePrefix("counter=").toInt(); Result.Success(restoredBeta) },
+            )
+            restored = loadAndBind(loadedSave.sections[SECTION_ID], PlaintextNetTransportFactory, goodFactories).getOrThrow()
+            val rh = restored!!
+            assertEquals(checkpoint, rh.captureCheckpoint().getOrThrow())
+            assertEquals(3, restoredAlpha.counter)
+            assertEquals(102, restoredBeta.counter)
+
+            val afterA = rh.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!
+            val afterB = rh.pocketSnapshot("pocket-b")!!
+            assertEquals(beforeA.tick, afterA.tick)
+            assertEquals(beforeB.tick, afterB.tick)
+            val posA2 = afterA.players.single { it.playerId == "player-1" }
+            val posB2 = afterB.players.single { it.playerId == "player-2" }
+            assertEquals(posA.x.toBits(), posA2.x.toBits())
+            assertEquals(posA.y.toBits(), posA2.y.toBits())
+            assertEquals(posB.x.toBits(), posB2.x.toBits())
+            assertEquals(posB.y.toBits(), posB2.y.toBits())
+            assertEquals(journalBefore, rh.readCampaignEvents(1L, 200))
+
+            // Real clients reconnect to correct pocket.
+            val c1 = NetworkClient.connect("player-1", rh.port).getOrThrow(); rejoined += c1
+            awaitCondition(message = "p1 admitted") { c1.poll(); rh.poll(); c1.ready && rh.readyPlayerIds.contains("player-1") }
+            val c2 = NetworkClient.connect("player-2", rh.port).getOrThrow(); rejoined += c2
+            awaitCondition(message = "p2 admitted") { c2.poll(); rh.poll(); c2.ready && rh.readyPlayerIds.contains("player-2") }
+            assertEquals(PlayerLocationRegistry.DEFAULT_POCKET_ID, rh.playerLocation("player-1").pocketId)
+            assertEquals("pocket-b", rh.playerLocation("player-2").pocketId)
+
+            // Scheduled step B and A continue counters/journal without reset.
+            val nextSeq = rh.readCampaignEvents(1L, 200).nextSequence
+            rh.requestPocketTurnStep("pocket-b").getOrThrow()
+            rh.tick().getOrThrow() // A realtime + B scheduled turn
+            assertEquals(4, restoredAlpha.counter)
+            assertEquals(103, restoredBeta.counter)
+            val newEvents = rh.readCampaignEvents(nextSeq, 200).events
+            assertTrue(newEvents.any { it.eventId == "evt-runtime.alpha-${afterA.tick + 1}" && it.type == "alpha.שלום" })
+            assertTrue(newEvents.any { it.eventId == "evt-runtime.beta-${afterB.tick + 1}" && it.type == "beta" })
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            rejoined.forEach { runCatching { it.close() } }
+            runCatching { restored?.close() }
+            runCatching { host.close() }
+        }
+    }
+
     private fun saveHost(host:NetworkHost, registry:SaveRegistry, service:GameSaveService, slot:String): Result<Path> {
         val checkpoint=when(val cp=host.captureCheckpoint()){
             is Result.Failure->return cp
@@ -278,10 +447,14 @@ class PocketHostCheckpointSaveTest {
         return service.save(slot)
     }
 
-    private fun loadAndBind(section:com.fasterxml.jackson.databind.JsonNode?, factory:NetServerFactory=PlaintextNetTransportFactory):Result<NetworkHost> =
+    private fun loadAndBind(
+        section:com.fasterxml.jackson.databind.JsonNode?,
+        factory:NetServerFactory=PlaintextNetTransportFactory,
+        runtimeFactories: Map<String, PocketRuntimeCheckpointFactory> = emptyMap(),
+    ):Result<NetworkHost> =
         when(val cp=loadPocketHostCheckpoint(section)){
             is Result.Failure->cp
-            is Result.Success->NetworkHost.bindFromCheckpoint(cp.value,port=0,serverFactory=factory,reconnectGraceTicks=100)
+            is Result.Success->NetworkHost.bindFromCheckpoint(cp.value,port=0,serverFactory=factory,reconnectGraceTicks=100,runtimeFactories=runtimeFactories)
         }
 
     private fun assertFailClosedBeforeBind(sectionNode: com.fasterxml.jackson.databind.JsonNode?, counting: CountingServerFactory) {

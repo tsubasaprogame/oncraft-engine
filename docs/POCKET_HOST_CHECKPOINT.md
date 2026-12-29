@@ -83,7 +83,8 @@ fun loadPocketHostCheckpoint(sectionNode: com.fasterxml.jackson.databind.JsonNod
 
 - No fsync/durability guarantee beyond existing save-model atomic file replacement behavior.
 - Existing outer save parser is permissive and reads the whole file; the strict inner validation is not a general untrusted-file size or duplicate-field defense. Keep the save directory controlled.
-- Checkpoint does not save auth secrets / network identity secrets. Restored host/network identity is not strong authentication; caller must configure appropriate auth/TLS. No host transfer promise.
+- Checkpoint does not save auth secrets / network identity secrets. Restored host/network identity is not strong authentication; caller must configure appropriate auth/TLS. No host transfer promise. No live host migration.
 - An optional `CheckpointablePocketRuntime` captures opaque, bounded, versioned state at a quiescent host tick. Non-checkpointable runtimes and unsupported director state fail closed. Capture implementations must be read-only; plugin mutation is not rolled back.
 - A `PocketRuntimeCheckpointFactory` restores fresh instances before listener binding. Missing type IDs, mismatched type/schema, duplicate returned instances and failed binding reject the restore. No mandatory ECS or mode-runtime dependency.
-- The in-memory v2 host restore has TCP coverage; the v2 disk round-trip and application-specific runtime adapters need separate validation.
+- v2 disk round trip is validated through the existing save-model path (`GameSaveService`/`SaveRegistry`, explicit outer envelope version 1, inner strict v2 checkpoint JSON string): save -> fresh load/decode -> `bindFromCheckpoint(..., runtimeFactories=...)` with real TCP reconnect. This validates persistence/restore wiring, not live migration.
+- Application-specific runtime adapters remain application-owned; they must keep payload schemas versioned and fail closed on unknown/wrong schema.
