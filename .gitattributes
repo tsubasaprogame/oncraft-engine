@@ -4,3 +4,8 @@ asset-pipeline/src/test/fixtures/asset-pack/cooked/** binary
 render-client-rs/crates/oncraft-asset/tests/fixtures/*.ocpk binary
 render-client-rs/fixtures/*.bin binary
 animation-format/src/test/resources/fixtures/** text eol=lf
+
+# ARCH039 compatibility resources are pinned byte-exact UTF-8/LF.
+input-actions/src/test/resources/compat/** text eol=lf
+scene-model/src/test/resources/compat/** text eol=lf
+save-model/src/test/resources/compat/** text eol=lf

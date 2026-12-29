@@ -1,0 +1,30 @@
+{
+  "formatVersion" : 1,
+  "savedAt" : "2026-01-02T03:04:05Z",
+  "playerName" : "Ranger",
+  "metadata" : {
+    "playerName" : "Ranger",
+    "gameVersion" : "0.5.0",
+    "playtimeSeconds" : 1234,
+    "questTitle" : "Prologue",
+    "location" : "Sector-7",
+    "fileSizeBytes" : 0
+  },
+  "sections" : {
+    "player" : {
+      "credits" : 9001,
+      "level" : 3,
+      "nested" : {
+        "hp" : 10,
+        "name" : "core"
+      }
+    },
+    "unknown_mod" : {
+      "futureFlag" : true,
+      "payload" : {
+        "value" : 7,
+        "list" : [ 1, 2, 3 ]
+      }
+    }
+  }
+}

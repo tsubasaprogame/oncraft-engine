@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "id": "compat-beacon",
+  "name": "Compat Beacon",
+  "description": "Prefab fixture with params and bindings.",
+  "metadata": {
+    "a": "1",
+    "b": "2"
+  },
+  "tags": [
+    "fixture",
+    "prop"
+  ],
+  "layers": [
+    "default",
+    "gameplay"
+  ],
+  "rootEntityId": "root",
+  "parameters": [
+    {
+      "name": "enabled",
+      "label": "",
+      "type": "BOOL",
+      "default": {
+        "type": "BOOL",
+        "value": true
+      },
+      "enumValues": [],
+      "group": "General",
+      "description": ""
+    },
+    {
+      "name": "intensity",
+      "label": "Intensity",
+      "type": "FLOAT",
+      "default": {
+        "type": "FLOAT",
+        "value": 2.0
+      },
+      "min": 0.0,
+      "max": 10.0,
+      "step": 0.1,
+      "enumValues": [],
+      "group": "General",
+      "description": ""
+    }
+  ],
+  "bindings": [
+    {
+      "parameter": "enabled",
+      "entityId": "root/light",
+      "componentId": "compat.marker",
+      "property": "enabled"
+    },
+    {
+      "parameter": "intensity",
+      "entityId": "root/light",
+      "componentId": "lighting",
+      "property": "sunIntensity"
+    }
+  ],
+  "entities": [
+    {
+      "id": "root",
+      "name": "Root",
+      "order": 0,
+      "active": true,
+      "layer": "default",
+      "tags": [],
+      "transform": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      },
+      "components": {},
+      "assets": {},
+      "metadata": {}
+    },
+    {
+      "id": "root/light",
+      "name": "Light",
+      "parentId": "root",
+      "order": 0,
+      "active": true,
+      "layer": "default",
+      "tags": [
+        "light"
+      ],
+      "transform": {
+        "position": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        }
+      },
+      "components": {
+        "lighting": {
+          "enabled": true,
+          "properties": {
+            "sunIntensity": {
+              "type": "FLOAT",
+              "value": 2.0
+            }
+          }
+        },
+        "compat.marker": {
+          "enabled": true,
+          "properties": {
+            "enabled": {
+              "type": "BOOL",
+              "value": true
+            }
+          }
+        }
+      },
+      "assets": {
+        "albedo": {
+          "custom": "props/beacon.png"
+        }
+      },
+      "metadata": {
+        "role": "marker"
+      }
+    }
+  ],
+  "nestedPrefabs": []
+}

@@ -1,0 +1,27 @@
+{
+  "format" : "oncraft.input-map",
+  "version" : 4,
+  "contexts" : [ {
+    "id" : "gameplay",
+    "priority" : 100,
+    "enabledByDefault" : true
+  } ],
+  "actions" : [ {
+    "id" : "move_forward",
+    "bindings" : [ {
+      "context" : "gameplay",
+      "device" : "physicalKey",
+      "code" : "KeyW",
+      "ramp" : 0.25
+    } ]
+  }, {
+    "id" : "thrust",
+    "bindings" : [ {
+      "context" : "gameplay",
+      "device" : "gamepadAxis",
+      "name" : "RightTrigger",
+      "deadZone" : 0.1,
+      "ramp" : 0.5
+    } ]
+  } ]
+}

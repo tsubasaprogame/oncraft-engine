@@ -1,0 +1,21 @@
+{
+  "version" : 1,
+  "id" : "compat-prefab-unknown",
+  "name" : "Unknown Prefab",
+  "futureTopLevel" : true,
+  "metadata" : { },
+  "tags" : [ ],
+  "layers" : [ ],
+  "rootEntityId" : "root",
+  "parameters" : [ ],
+  "bindings" : [ ],
+  "entities" : [ {
+    "id" : "root",
+    "name" : "Root",
+    "futureEntity" : "ignored",
+    "components" : { },
+    "assets" : { },
+    "metadata" : { }
+  } ],
+  "nestedPrefabs" : [ ]
+}

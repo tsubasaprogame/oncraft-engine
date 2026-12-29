@@ -1,0 +1,128 @@
+{
+  "version" : 1,
+  "id" : "compat-scene-v1",
+  "name" : "Compat Scene V1",
+  "metadata" : {
+    "description" : "Fixture scene for loader compatibility.",
+    "author" : "oncraft-compat",
+    "tags" : [ "compat", "fixture" ],
+    "custom" : {
+      "a" : "1",
+      "b" : "2"
+    },
+    "playerStartEntityId" : "entities/player-start"
+  },
+  "entities" : [ {
+    "id" : "world",
+    "name" : "World",
+    "order" : 0,
+    "active" : true,
+    "layer" : "default",
+    "tags" : [ ],
+    "transform" : {
+      "position" : {
+        "x" : 0.0,
+        "y" : 0.0,
+        "z" : 0.0
+      },
+      "rotation" : {
+        "x" : 0.0,
+        "y" : 0.0,
+        "z" : 0.0
+      },
+      "scale" : {
+        "x" : 1.0,
+        "y" : 1.0,
+        "z" : 1.0
+      }
+    },
+    "components" : { },
+    "assets" : { },
+    "metadata" : { }
+  }, {
+    "id" : "entities",
+    "name" : "Entities",
+    "parentId" : "world",
+    "order" : 1,
+    "active" : true,
+    "layer" : "gameplay",
+    "tags" : [ "group" ],
+    "transform" : {
+      "position" : {
+        "x" : 0.0,
+        "y" : 0.0,
+        "z" : 0.0
+      },
+      "rotation" : {
+        "x" : 0.0,
+        "y" : 0.0,
+        "z" : 0.0
+      },
+      "scale" : {
+        "x" : 1.0,
+        "y" : 1.0,
+        "z" : 1.0
+      }
+    },
+    "components" : { },
+    "assets" : { },
+    "metadata" : { }
+  }, {
+    "id" : "entities/player-start",
+    "name" : "Player Start",
+    "parentId" : "entities",
+    "order" : 0,
+    "active" : true,
+    "layer" : "gameplay",
+    "tags" : [ "spawn" ],
+    "transform" : {
+      "position" : {
+        "x" : 1.5,
+        "y" : 2.0,
+        "z" : -3.25
+      },
+      "rotation" : {
+        "x" : 0.0,
+        "y" : 90.0,
+        "z" : 0.0
+      },
+      "scale" : {
+        "x" : 1.0,
+        "y" : 1.0,
+        "z" : 1.0
+      }
+    },
+    "components" : {
+      "spawn" : {
+        "enabled" : true,
+        "properties" : {
+          "enabled" : {
+            "type" : "BOOL",
+            "value" : true
+          },
+          "label" : {
+            "type" : "STRING",
+            "value" : "start"
+          },
+          "team" : {
+            "type" : "INT",
+            "value" : 1
+          },
+          "yawDegrees" : {
+            "type" : "FLOAT",
+            "value" : 90.0
+          }
+        }
+      }
+    },
+    "assets" : {
+      "albedo" : {
+        "custom" : "terrain/grass.png",
+        "standard" : "default_grass"
+      }
+    },
+    "metadata" : {
+      "editor" : "test"
+    }
+  } ]
+}

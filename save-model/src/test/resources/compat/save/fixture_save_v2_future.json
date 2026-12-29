@@ -1,0 +1,14 @@
+{
+  "formatVersion" : 2,
+  "savedAt" : "2026-01-02T03:04:05Z",
+  "playerName" : "Future",
+  "metadata" : {
+    "playerName" : "Future",
+    "gameVersion" : "9.9.9",
+    "playtimeSeconds" : 0,
+    "questTitle" : null,
+    "location" : null,
+    "fileSizeBytes" : 0
+  },
+  "sections" : { }
+}

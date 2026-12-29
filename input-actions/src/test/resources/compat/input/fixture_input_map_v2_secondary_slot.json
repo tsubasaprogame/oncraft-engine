@@ -1,0 +1,18 @@
+{
+  "format" : "oncraft.input-map",
+  "version" : 2,
+  "contexts" : [ {
+    "id" : "gameplay",
+    "priority" : 100,
+    "enabledByDefault" : true
+  } ],
+  "actions" : [ {
+    "id" : "jump",
+    "bindings" : [ {
+      "context" : "gameplay",
+      "device" : "key",
+      "code" : "Space",
+      "slot" : "SECONDARY"
+    } ]
+  } ]
+}

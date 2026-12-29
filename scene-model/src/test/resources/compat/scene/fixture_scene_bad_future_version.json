@@ -1,0 +1,12 @@
+{
+  "version" : 2,
+  "id" : "future-scene",
+  "name" : "Future",
+  "metadata" : {
+    "description" : "",
+    "author" : "",
+    "tags" : [ ],
+    "custom" : { }
+  },
+  "entities" : [ ]
+}

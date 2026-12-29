@@ -241,6 +241,7 @@ data class InputMapConfig @JsonCreator constructor(
                     invert = binding.invert,
                     slot = binding.resolvedSlot,
                     kind = binding.resolvedKind,
+                    ramp = binding.ramp,
                 )
             }
         }

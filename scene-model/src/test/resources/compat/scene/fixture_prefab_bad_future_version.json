@@ -1,0 +1,12 @@
+{
+  "version" : 2,
+  "id" : "future-prefab",
+  "name" : "Future",
+  "metadata" : { },
+  "tags" : [ ],
+  "layers" : [ ],
+  "parameters" : [ ],
+  "bindings" : [ ],
+  "entities" : [ ],
+  "nestedPrefabs" : [ ]
+}

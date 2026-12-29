@@ -1,0 +1,48 @@
+{
+  "version" : 1,
+  "id" : "compat-scene-unknown",
+  "name" : "Unknown Fields Scene",
+  "futureTopLevel" : {
+    "keep" : "ignored-by-loader"
+  },
+  "metadata" : {
+    "description" : "kept",
+    "author" : "",
+    "tags" : [ ],
+    "custom" : { },
+    "futureMetadata" : true
+  },
+  "entities" : [ {
+    "id" : "terrain",
+    "name" : "terrain",
+    "futureEntity" : 7,
+    "transform" : {
+      "position" : {
+        "x" : 1.0,
+        "y" : 2.0,
+        "z" : 3.0,
+        "w" : 4.0
+      },
+      "futureTransform" : "ignored"
+    },
+    "components" : {
+      "terrain" : {
+        "enabled" : true,
+        "futureComponent" : [ 1, 2, 3 ],
+        "properties" : {
+          "worldSizeMeters" : {
+            "type" : "FLOAT",
+            "value" : 16384.0,
+            "futureProperty" : "ignored"
+          }
+        }
+      }
+    },
+    "assets" : { },
+    "tags" : [ ],
+    "layer" : "default",
+    "metadata" : {
+      "future" : "ignored"
+    }
+  } ]
+}
