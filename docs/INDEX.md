@@ -1,5 +1,8 @@
 # OnCraft Engine documentation
 
+- [Engine product roadmap and compatibility policy](ENGINE_PRODUCT_ROADMAP.md)
+
+
 Public engine documentation. Game content, internal design documents and
 private tooling are not part of this export.
 

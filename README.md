@@ -3,8 +3,9 @@
 [![CI](https://github.com/tsubasaprogame/oncraft-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/tsubasaprogame/oncraft-engine/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Deterministic engine core in **Kotlin/JVM** and a high-performance **Rust + wgpu**
-renderer for a single-player space RPG.
+General-purpose game engine in development, with a deterministic **Kotlin/JVM** simulation core and **Rust + wgpu** renderer. Independent pocket worlds, optional ECS and an authoritative local or dedicated host are central architectural directions. The engine includes multiple playable reference slices and is being stabilized toward a compatibility-managed developer workflow; this is not a claim of feature or platform parity with other engines.
+
+See the [engine product roadmap and compatibility policy](docs/ENGINE_PRODUCT_ROADMAP.md).
 
 The Kotlin side owns simulation, save/replay and the versioned render contract.
 The Rust side owns rendering, GPU timing and the render client. The slice
