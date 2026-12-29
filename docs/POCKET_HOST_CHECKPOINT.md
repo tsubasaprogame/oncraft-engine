@@ -1,4 +1,4 @@
-# Pocket Host Checkpoint (ARCH029)
+# Pocket Host Checkpoint
 
 Public engine-only persistence pattern for accepted authoritative pocket-host checkpoint state through the existing `:save-model` (`GameSaveService` / `SaveRegistry`).
 
@@ -49,7 +49,7 @@ Load with a fresh `GameSaveService`/`SaveRegistry` from disk, then validate befo
 3. Require `version` is integral `1` (reject string/float/coercion).
 4. Require `checkpointJson` is textual and bounded (`<= PocketHostCheckpoint.MAX_JSON_BYTES` UTF-8 bytes).
 5. Decode with `PocketHostCheckpointCodec.decode(checkpointJson)` (strict checkpoint validation).
-6. Only after validation call `NetworkHost.bindFromCheckpoint(checkpoint, ...)`.
+6. Only after validation call `NetworkHost.bindFromCheckpoint(checkpoint, ...)`. For inner v2, pass explicit `runtimeFactories` registered by stable type ID. The outer envelope remains version 1.
 
 Missing/invalid section/version/type/unknown field/malformed/oversize/inner-invalid checkpoint must fail closed before any listener bind.
 
@@ -84,4 +84,6 @@ fun loadPocketHostCheckpoint(sectionNode: com.fasterxml.jackson.databind.JsonNod
 - No fsync/durability guarantee beyond existing save-model atomic file replacement behavior.
 - Existing outer save parser is permissive and reads the whole file; the strict inner validation is not a general untrusted-file size or duplicate-field defense. Keep the save directory controlled.
 - Checkpoint does not save auth secrets / network identity secrets. Restored host/network identity is not strong authentication; caller must configure appropriate auth/TLS. No host transfer promise.
-- Existing engine/runtime adapters are out of scope here (next phase: opt-in runtime snapshot adapters separately).
+- An optional `CheckpointablePocketRuntime` captures opaque, bounded, versioned state at a quiescent host tick. Non-checkpointable runtimes and unsupported director state fail closed. Capture implementations must be read-only; plugin mutation is not rolled back.
+- A `PocketRuntimeCheckpointFactory` restores fresh instances before listener binding. Missing type IDs, mismatched type/schema, duplicate returned instances and failed binding reject the restore. No mandatory ECS or mode-runtime dependency.
+- The in-memory v2 host restore has TCP coverage; the v2 disk round-trip and application-specific runtime adapters need separate validation.

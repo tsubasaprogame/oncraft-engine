@@ -128,12 +128,12 @@ class PocketRuntimeCheckpointTest {
     }
 
     @Test
-    fun `bindFromCheckpoint rejects v2 runtime snapshots before listener bind`() {
+    fun `bindFromCheckpoint rejects v2 runtime snapshots when factory is missing before listener bind`() {
         val counting = CountingServerFactory()
         val cp = twoPocketV2()
-        val result = NetworkHost.bindFromCheckpoint(cp, port = 0, serverFactory = counting)
+        val result = NetworkHost.bindFromCheckpoint(cp, port = 0, serverFactory = counting) // no runtimeFactories
         assertTrue(result is Result.Failure)
-        assertEquals(0, counting.bindCalls, "listener must not bind before v2/runtime-snapshot rejection")
+        assertEquals(0, counting.bindCalls, "listener must not bind before missing-factory rejection")
     }
 
     private fun minimalV1(): PocketHostCheckpoint = PocketHostCheckpoint(

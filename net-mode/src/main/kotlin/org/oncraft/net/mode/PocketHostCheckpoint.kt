@@ -15,9 +15,9 @@ import org.oncraft.core.errors.Result
  * ARCH027 phase-1 checkpoint contract for one authoritative pocket host.
  *
  * Pure DTO + strict codec; no credentials/session/auth or director state.
- * V1 remains the default and host captures/restores v1 at a committed quiescent tick.
- * V2 adds optional per-pocket opaque runtime snapshots; host capture/restore wiring is a separate phase.
- * Until wired, NetworkHost rejects attached runtimes during capture and rejects v2 before binding.
+ * V1 remains the default when no runtime is attached at a committed quiescent tick.
+ * V2 adds optional per-pocket opaque runtime snapshots for checkpointable runtimes.
+ * Restore requires explicit matching runtime factories before listener binding.
  */
 data class PocketHostCheckpoint(
     val version: Int = VERSION,

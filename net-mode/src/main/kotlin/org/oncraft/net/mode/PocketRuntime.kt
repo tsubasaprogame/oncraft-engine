@@ -36,7 +36,7 @@ data class PocketStepContext(
 }
 
 /**
- * Opt-in runtime checkpoint contract (phase 1: contract only, no host wiring).
+ * Opt-in runtime checkpoint contract for an authoritative pocket host.
  *
  * Implementations are read-only for capture: caller-thread at a committed quiescent tick,
  * no host object/context, no mutation/side effects. [checkpointTypeId] must be stable canonical
@@ -51,8 +51,8 @@ interface CheckpointablePocketRuntime : PocketRuntime {
 }
 
 /**
- * Phase-2 factory contract (registered by typeId later). Restore must return a fresh distinct
- * runtime instance; no runtime construction/host wiring in phase 1.
+ * Factory registered explicitly by typeId before a host binds. Restore must return a fresh distinct
+ * runtime instance; ownership transfers to the host on successful restoration.
  */
 fun interface PocketRuntimeCheckpointFactory {
     fun restore(snapshot: PocketRuntimeCheckpointSnapshot): Result<CheckpointablePocketRuntime>

@@ -84,6 +84,7 @@ class NetworkHost private constructor(
         val pocketPolicyGenerations: LinkedHashMap<String, Long>,
         val eventJournal: PocketEventJournal,
         val reservedSavedPlayerIds: Set<String>,
+        val pocketRuntimes: LinkedHashMap<String, PocketRuntime> = linkedMapOf(),
     )
     private class ClientConnection(
         val session: NetSession,
@@ -134,7 +135,9 @@ class NetworkHost private constructor(
         PlayerLocationRegistry.DEFAULT_POCKET_ID to 0L,
     )
     private val pocketPendingTurnSteps = linkedSetOf<String>()
-    private val pocketRuntimes = linkedMapOf<String, PocketRuntime>()
+    private val pocketRuntimes = linkedMapOf<String, PocketRuntime>().also { map ->
+        restored?.pocketRuntimes?.forEach { (k, v) -> map[k] = v }
+    }
     private val quarantinedPockets = linkedSetOf<String>()
     private val closedRuntimeInstances = mutableListOf<WeakReference<PocketRuntime>>()
     private var tickInProgress = false
@@ -210,14 +213,21 @@ class NetworkHost private constructor(
         if (pocketPendingTurnSteps.isNotEmpty()) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with pending turn steps")
         }
-        if (pocketRuntimes.isNotEmpty()) {
-            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with attached pocket runtimes")
-        }
         if (quarantinedPockets.isNotEmpty()) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with quarantined pockets")
         }
         if (director != null) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture while director control is attached (state unsupported)")
+        }
+
+        // Preflight before invoking any runtime callback: all attached runtimes must be checkpointable.
+        val runtimeEntries = pocketRuntimes.entries.sortedBy { it.key }
+        val checkpointable = ArrayList<Pair<String, CheckpointablePocketRuntime>>(runtimeEntries.size)
+        for ((pocketId, runtime) in runtimeEntries) {
+            if (runtime !is CheckpointablePocketRuntime) {
+                return failure(NetErrorCode.INVALID_FIELD, "Cannot capture: attached runtime for '$pocketId' does not support checkpoint capture")
+            }
+            checkpointable += pocketId to runtime
         }
 
         val pocketEntries = pocketWorlds.keys.sorted().map { pocketId ->
@@ -233,8 +243,47 @@ class NetworkHost private constructor(
                 world = worldState,
             )
         }
+        val pocketLocalTicks = pocketEntries.associate { it.pocketId to it.localTick }
+
+        val runtimeSnapshots = ArrayList<PocketRuntimeCheckpointSnapshot>(checkpointable.size)
+        if (checkpointable.isNotEmpty()) {
+            runtimeCallbackInProgress = true
+            try {
+                for ((pocketId, runtime) in checkpointable) {
+                    val typeId = runtime.checkpointTypeId
+                    val schemaVersion = runtime.checkpointSchemaVersion
+                    val payload = try {
+                        runtime.captureCheckpointPayload()
+                    } catch (t: Throwable) {
+                        return failure(NetErrorCode.INVALID_FIELD, "Runtime checkpoint capture failed for '$pocketId': ${t.message ?: t::class.simpleName}")
+                    }
+                    when (payload) {
+                        is Result.Failure -> return failure(NetErrorCode.INVALID_FIELD, "Runtime checkpoint capture failed for '$pocketId': ${payload.error.message}")
+                        is Result.Success -> Unit
+                    }
+                    // Post-call verification: callback must not mutate runtime identity metadata.
+                    if (runtime.checkpointTypeId != typeId || runtime.checkpointSchemaVersion != schemaVersion) {
+                        return failure(NetErrorCode.INVALID_FIELD, "Runtime checkpoint metadata changed during capture for '$pocketId'")
+                    }
+                    val localTick = pocketLocalTicks[pocketId]
+                        ?: return failure(NetErrorCode.INVALID_FIELD, "Runtime checkpoint has no pocket state for '$pocketId'")
+                    runtimeSnapshots += PocketRuntimeCheckpointSnapshot(
+                        pocketId = pocketId,
+                        localTick = localTick,
+                        typeId = typeId,
+                        schemaVersion = schemaVersion,
+                        payload = payload.value,
+                    )
+                }
+            } catch (t: Throwable) {
+                return failure(NetErrorCode.INVALID_FIELD, "Runtime checkpoint metadata or capture failed")
+            } finally {
+                runtimeCallbackInProgress = false
+            }
+        }
+
         val checkpoint = PocketHostCheckpoint(
-            version = PocketHostCheckpoint.VERSION,
+            version = if (runtimeSnapshots.isEmpty()) PocketHostCheckpoint.VERSION else PocketHostCheckpoint.VERSION_WITH_RUNTIMES,
             hostTick = hostTickCounter,
             seed = seed,
             maxPlayers = maxPlayers,
@@ -246,8 +295,9 @@ class NetworkHost private constructor(
                 nextSequence = eventJournal.nextSequenceValue(),
                 retained = eventJournal.snapshotRetained(),
             ),
+            runtimeSnapshots = runtimeSnapshots,
         )
-        // Enforce the same byte-size bound used for durable encoding.
+        // Enforce the same strict codec validation/byte-size bound used for durable encoding.
         return when (val v = PocketHostCheckpointCodec.encode(checkpoint)) {
             is Result.Failure -> v
             is Result.Success -> Result.Success(checkpoint)
@@ -1535,6 +1585,7 @@ class NetworkHost private constructor(
         /**
          * Restores a fresh host from a validated checkpoint. No listener is bound before restore/validation succeeds.
          * Seed/maxPlayers come from the checkpoint. Caller chooses network/auth/runtime settings.
+         * Runtime snapshots (v2) require explicit [runtimeFactories] by typeId.
          */
         fun bindFromCheckpoint(
             checkpoint: PocketHostCheckpoint,
@@ -1548,6 +1599,7 @@ class NetworkHost private constructor(
             reconnectGraceTicks: Int = DEFAULT_RECONNECT_GRACE_TICKS,
             heartbeatTimeoutTicks: Int = 0,
             rateLimiterFactory: InboundRateLimiterFactory = InboundRateLimiterFactory.UNLIMITED,
+            runtimeFactories: Map<String, PocketRuntimeCheckpointFactory> = emptyMap(),
         ): Result<NetworkHost> {
             if (hostId.isBlank()) {
                 return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "hostId must not be blank"))
@@ -1572,10 +1624,23 @@ class NetworkHost private constructor(
                     is Result.Success -> decoded.value
                 }
             }
-            // Phase 1: runtime snapshot restore/wiring is not implemented yet.
-            // Fail closed before listener bind to avoid silent dropped runtime state.
-            if (detached.version != PocketHostCheckpoint.VERSION || detached.runtimeSnapshots.isNotEmpty()) {
-                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Unsupported checkpoint runtime snapshot state (v${detached.version}); bindFromCheckpoint currently supports v1 without runtimeSnapshots"))
+            val factories = runtimeFactories.toMap() // defensive copy
+            // Preflight runtime restore requirements before any factory call or listener bind.
+            if (detached.version == PocketHostCheckpoint.VERSION) {
+                if (detached.runtimeSnapshots.isNotEmpty()) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "v1 checkpoint must not contain runtimeSnapshots"))
+                }
+            } else if (detached.version == PocketHostCheckpoint.VERSION_WITH_RUNTIMES) {
+                if (detached.runtimeSnapshots.isEmpty()) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "v2 checkpoint requires runtimeSnapshots"))
+                }
+                for (snap in detached.runtimeSnapshots) {
+                    if (snap.typeId !in factories) {
+                        return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Missing runtime factory for typeId '${snap.typeId}'"))
+                    }
+                }
+            } else {
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Unsupported checkpoint version ${detached.version}"))
             }
 
             val maxPlayers = detached.maxPlayers
@@ -1623,8 +1688,72 @@ class NetworkHost private constructor(
             // Reserved saved roster: all saved players until first valid non-spectator admission.
             val reserved = detached.locations.map { it.playerId }.toSortedSet()
 
-            val server = when (val bound = serverFactory.bind(bindAddress, port, maxFrameBytes)) {
-                is Result.Failure -> return bound
+            // Create runtimes before opening listener. Ownership stays here until host construction succeeds.
+            val restoredRuntimes = linkedMapOf<String, PocketRuntime>()
+            val createdRuntimeIdentities = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<PocketRuntime, Boolean>())
+            fun closeCreatedRuntimes() {
+                for (runtime in restoredRuntimes.values) {
+                    try {
+                        runtime.close()
+                    } catch (_: Throwable) {
+                        // Best-effort cleanup; close must remain safe.
+                    }
+                }
+            }
+            for (snap in detached.runtimeSnapshots.sortedBy { it.pocketId }) {
+                val factory = factories[snap.typeId]
+                    ?: run {
+                        closeCreatedRuntimes()
+                        return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Missing runtime factory for typeId '${snap.typeId}'"))
+                    }
+                val created = try {
+                    factory.restore(snap)
+                } catch (t: Throwable) {
+                    closeCreatedRuntimes()
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Runtime restore failed for '${snap.pocketId}': ${t.message ?: t::class.simpleName}", t))
+                }
+                val runtime = when (created) {
+                    is Result.Failure -> {
+                        closeCreatedRuntimes()
+                        return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Runtime restore failed for '${snap.pocketId}': ${created.error.message}", created.error))
+                    }
+                    is Result.Success -> created.value
+                }
+                val ownsReturned = createdRuntimeIdentities.add(runtime)
+                if (!ownsReturned) {
+                    // Duplicate instance returned: original already tracked; close each created once.
+                    closeCreatedRuntimes()
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Runtime factory returned duplicate instance for '${snap.pocketId}'"))
+                }
+                val metadataMatches = try { runtime.checkpointTypeId == snap.typeId && runtime.checkpointSchemaVersion == snap.schemaVersion } catch (_: Throwable) { false }
+                if (!metadataMatches) {
+                    try { runtime.close() } catch (_: Throwable) {}
+                    closeCreatedRuntimes()
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Restored runtime type/schema mismatch for '${snap.pocketId}'"))
+                }
+                val pocketId = snap.pocketId
+                if (pocketId in restoredRuntimes) {
+                    try { runtime.close() } catch (_: Throwable) {}
+                    closeCreatedRuntimes()
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Duplicate runtime snapshot for '$pocketId'"))
+                }
+                if (restoredWorlds[pocketId]?.tick != snap.localTick) {
+                    try { runtime.close() } catch (_: Throwable) {}
+                    closeCreatedRuntimes()
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Runtime snapshot localTick mismatch for '$pocketId'"))
+                }
+                restoredRuntimes[pocketId] = runtime
+            }
+
+            val bindResult = try { serverFactory.bind(bindAddress, port, maxFrameBytes) } catch (t: Throwable) {
+                closeCreatedRuntimes()
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Failed to bind restored host", t))
+            }
+            val server = when (val bound = bindResult) {
+                is Result.Failure -> {
+                    closeCreatedRuntimes()
+                    return bound
+                }
                 is Result.Success -> bound.value
             }
 
@@ -1648,12 +1777,15 @@ class NetworkHost private constructor(
                         pocketPolicyGenerations = restoredPolicyGenerations,
                         eventJournal = restoredJournal,
                         reservedSavedPlayerIds = reserved,
+                        pocketRuntimes = restoredRuntimes,
                     ),
                 )
             } catch (t: Exception) {
                 runCatching { server.close() }
+                closeCreatedRuntimes()
                 return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Failed to initialize restored host: ${t.message}"))
             }
+            // Ownership transferred to host at successful construction.
             try {
                 host.startAcceptLoop()
             } catch (t: Exception) {
@@ -1662,7 +1794,6 @@ class NetworkHost private constructor(
             }
             return Result.Success(host)
         }
-
         /**
          * Binds the host. [port] `0` selects an ephemeral port exposed by [NetworkHost.port].
          * [maxPlayers] is passed to [NetworkWorld] and must be in `1..8`.
