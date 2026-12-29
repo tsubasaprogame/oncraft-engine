@@ -993,4 +993,61 @@ class TcpNetworkModeTest {
             host.close()
         }
     }
+
+    @Test
+    fun `invalid mixed command frame is all-or-nothing over real tcp and does not affect other pocket`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            repeat(2) { index -> clients += NetworkClient.connect("player-${index + 1}", host.port).getOrThrow() }
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }; host.poll()
+                clients.all { it.ready } && host.readyPlayerIds == listOf("player-1", "player-2")
+            }
+            host.registerPocket("pocket-b").getOrThrow()
+            host.movePlayerToPocket("player-2", "pocket-b").getOrThrow()
+            awaitCondition(message = "move settled") { host.poll(); clients.forEach { it.poll() }; host.playerLocation("player-2").pocketId == "pocket-b" }
+
+            val bad = clients[1].sendInput(
+                listOf(
+                    NetCommand("thrust", mapOf("amount" to "1")),
+                    NetCommand("turn", mapOf("amount" to "abc")), // invalid after valid prefix
+                ),
+            ).getOrThrow()
+            val goodOther = clients[0].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "inputs not queued") { host.poll(); host.pendingInputCount == 2 }
+
+            val beforeB = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            host.tick().getOrThrow()
+
+            val committedTick = host.hostTick
+            awaitCondition(message = "committed snapshots or good ack missing") {
+                clients.forEach { it.poll() }
+                clients.all { it.latestSnapshot?.tick == committedTick } && clients[0].acknowledgements.contains(goodOther.sequence)
+            }
+            // Legacy invalid-world-command semantics: host records rejection, no success ACK.
+            assertFalse(clients[1].acknowledgements.contains(bad.sequence))
+
+            val afterA = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            val afterB = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            assertTrue(afterA.x > 0.0, "other pocket/player must be unaffected")
+            assertEquals(beforeB.x, afterB.x, "invalid frame must not partially apply thrust")
+            assertEquals(beforeB.y, afterB.y)
+            assertEquals(beforeB.vx, afterB.vx)
+            assertEquals(beforeB.vy, afterB.vy)
+            assertEquals(beforeB.heading, afterB.heading)
+            assertTrue(host.rejections.any { it.playerId == "player-2" && it.code == NetErrorCode.INVALID_FIELD })
+
+            // Good packet recovers.
+            val recover = clients[1].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "recover input not queued") { host.poll(); host.pendingInputCount == 1 }
+            host.tick().getOrThrow()
+            awaitCondition(message = "recover ack missing") { clients[1].poll(); clients[1].acknowledgements.contains(recover.sequence) }
+            val recovered = host.pocketSnapshot("pocket-b")!!.players.single { it.playerId == "player-2" }
+            assertTrue(recovered.x > 0.0, "valid input after rejected frame must apply")
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
 }

@@ -232,4 +232,90 @@ class NetworkWorldTest {
         assertTrue(target.hasPlayer("player-c"))
         assertFalse(target.hasPlayer("player-a"))
     }
+
+    @Test
+    fun `applyCommands is all-or-nothing for mixed valid and invalid amount`() {
+        val world = NetworkWorld()
+        world.addPlayer("player-1").getOrThrow()
+        val before = world.snapshotState()
+
+        val result = world.applyCommands(
+            "player-1",
+            listOf(
+                NetCommand("thrust", mapOf("amount" to "1")),
+                NetCommand("turn", mapOf("amount" to "0.5")),
+                NetCommand("brake", mapOf("amount" to "wat")),
+            ),
+        )
+
+        assertTrue(result is org.oncraft.core.errors.Result.Failure)
+        assertEquals(before, world.snapshotState())
+        world.step().getOrThrow()
+        val afterStep = world.snapshotState().players.single()
+        assertEquals(0.0, afterStep.x)
+        assertEquals(0.0, afterStep.y)
+        assertEquals(0.0, afterStep.vx)
+        assertEquals(0.0, afterStep.vy)
+        assertEquals(0.0, afterStep.heading)
+    }
+
+    @Test
+    fun `applyCommands is all-or-nothing for unsupported command after valid prefix`() {
+        val world = NetworkWorld()
+        world.addPlayer("player-1").getOrThrow()
+        val before = world.snapshotState()
+
+        val result = world.applyCommands(
+            "player-1",
+            listOf(
+                NetCommand("thrust", mapOf("amount" to "1")),
+                NetCommand("warp", mapOf("amount" to "1")),
+            ),
+        )
+
+        assertTrue(result is org.oncraft.core.errors.Result.Failure)
+        assertEquals(before, world.snapshotState())
+    }
+
+    @Test
+    fun `failed frame preserves prior valid controls and duplicate semantics remain last-wins`() {
+        val world = NetworkWorld()
+        world.addPlayer("player-1").getOrThrow()
+
+        world.applyCommands(
+            "player-1",
+            listOf(
+                NetCommand("thrust", mapOf("amount" to "0.2")),
+                NetCommand("thrust", mapOf("amount" to "0.8")), // last wins
+                NetCommand("turn", mapOf("amount" to "0.25")),
+            ),
+        ).getOrThrow()
+        val afterValid = world.snapshotState()
+        assertEquals(0.8, afterValid.players.single().thrust)
+        assertEquals(0.25, afterValid.players.single().turn)
+        assertTrue(world.applyCommands("unknown-player", listOf(NetCommand("thrust"))) is org.oncraft.core.errors.Result.Failure)
+        assertEquals(afterValid, world.snapshotState())
+
+        val failed = world.applyCommands(
+            "player-1",
+            listOf(
+                NetCommand("turn", mapOf("amount" to "-1")),
+                NetCommand("thrust", mapOf("amount" to "NaN")),
+            ),
+        )
+        assertTrue(failed is org.oncraft.core.errors.Result.Failure)
+        assertEquals(afterValid, world.snapshotState(), "failed frame must not replace prior valid controls")
+
+        // Empty frame is a no-op (does not clear pending controls).
+        world.applyCommands("player-1", emptyList()).getOrThrow()
+        assertEquals(afterValid, world.snapshotState())
+
+        world.step().getOrThrow()
+        val stepped = world.snapshotState().players.single()
+        assertTrue(stepped.x > 0.0, "prior thrust control should still apply")
+        assertTrue(stepped.heading > 0.0, "prior turn control should still apply")
+        assertEquals(0.0, stepped.thrust)
+        assertEquals(0.0, stepped.turn)
+        assertEquals(0.0, stepped.brake)
+    }
 }

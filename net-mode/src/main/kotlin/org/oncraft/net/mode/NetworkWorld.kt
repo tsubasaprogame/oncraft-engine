@@ -203,6 +203,10 @@ class NetworkWorld(
             ?: return Result.Failure(
                 OnCraftError.ValidationError("Unknown world player '$playerId'"),
             )
+        // Stage controls so an invalid frame cannot partially mutate authoritative state.
+        var nextThrust = player.thrust
+        var nextTurn = player.turn
+        var nextBrake = player.brake
         for (command in commands) {
             val amount = try {
                 commandAmount(command)
@@ -215,9 +219,9 @@ class NetworkWorld(
                 )
             }
             when (command.type) {
-                "thrust" -> player.thrust = amount
-                "turn" -> player.turn = amount
-                "brake" -> player.brake = amount
+                "thrust" -> nextThrust = amount
+                "turn" -> nextTurn = amount
+                "brake" -> nextBrake = amount
                 else -> {
                     return Result.Failure(
                         OnCraftError.ValidationError(
@@ -227,6 +231,9 @@ class NetworkWorld(
                 }
             }
         }
+        player.thrust = nextThrust
+        player.turn = nextTurn
+        player.brake = nextBrake
         return Result.Success(Unit)
     }
 
