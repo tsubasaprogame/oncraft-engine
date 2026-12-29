@@ -73,7 +73,18 @@ class NetworkHost private constructor(
     private val heartbeatTimeoutTicks: Int,
     private val rateLimiterFactory: InboundRateLimiterFactory,
     private val director: DirectorControl? = null,
+    restored: RestoredHostState? = null,
 ) : AutoCloseable {
+
+    private data class RestoredHostState(
+        val hostTick: Long,
+        val locations: PlayerLocationRegistry,
+        val pocketWorlds: LinkedHashMap<String, NetworkWorld>,
+        val pocketPolicies: LinkedHashMap<String, PocketTimePolicy>,
+        val pocketPolicyGenerations: LinkedHashMap<String, Long>,
+        val eventJournal: PocketEventJournal,
+        val reservedSavedPlayerIds: Set<String>,
+    )
     private class ClientConnection(
         val session: NetSession,
         val rateLimiter: InboundRateLimiter,
@@ -112,14 +123,14 @@ class NetworkHost private constructor(
     private val pendingEffects = mutableListOf<PendingEffect>()
     private val disconnectedSince = TreeMap<String, Long>()
     private val rejectionLog = ArrayDeque<HostRejection>()
-    private val locations = PlayerLocationRegistry()
-    private val pocketWorlds = linkedMapOf<String, NetworkWorld>(
+    private val locations: PlayerLocationRegistry = restored?.locations ?: PlayerLocationRegistry()
+    private val pocketWorlds: LinkedHashMap<String, NetworkWorld> = restored?.pocketWorlds ?: linkedMapOf(
         PlayerLocationRegistry.DEFAULT_POCKET_ID to defaultWorld,
     )
-    private val pocketPolicies = linkedMapOf<String, PocketTimePolicy>(
+    private val pocketPolicies: LinkedHashMap<String, PocketTimePolicy> = restored?.pocketPolicies ?: linkedMapOf(
         PlayerLocationRegistry.DEFAULT_POCKET_ID to PocketTimePolicy.REALTIME,
     )
-    private val pocketPolicyGenerations = linkedMapOf<String, Long>(
+    private val pocketPolicyGenerations: LinkedHashMap<String, Long> = restored?.pocketPolicyGenerations ?: linkedMapOf(
         PlayerLocationRegistry.DEFAULT_POCKET_ID to 0L,
     )
     private val pocketPendingTurnSteps = linkedSetOf<String>()
@@ -128,17 +139,18 @@ class NetworkHost private constructor(
     private val closedRuntimeInstances = mutableListOf<WeakReference<PocketRuntime>>()
     private var tickInProgress = false
     private var runtimeCallbackInProgress = false
-    private val eventJournal = PocketEventJournal()
+    private val eventJournal: PocketEventJournal = restored?.eventJournal ?: PocketEventJournal()
     private var stagingPocketId: String? = null
     private val stagedDrafts = mutableListOf<PocketEventDraft>()
     private val stagedIds = linkedSetOf<String>()
     private val reservedDraftIds = linkedSetOf<String>()
     private var stagingGeneration = 0L
     private val accepting = AtomicBoolean(true)
-    private val acceptThread: Thread
+    private var acceptThread: Thread? = null
     private var connectionCounter: Long = 0L
-    private var hostTickCounter: Long = 0L
+    private var hostTickCounter: Long = restored?.hostTick ?: 0L
     private var closed: Boolean = false
+    private val reservedSavedPlayerIdsState: LinkedHashSet<String> = linkedSetOf<String>().also { it.addAll(restored?.reservedSavedPlayerIds ?: emptySet()) }
 
     /** Global campaign host tick (monotonic; advances once per successful host step). */
     val hostTick: Long get() = hostTickCounter
@@ -149,6 +161,9 @@ class NetworkHost private constructor(
     /** Last unexpected listener failure, if any. */
     var lastAcceptError: NetProtocolException? = null
         private set
+
+    /** Saved-roster player IDs reserved until first valid non-spectator admission (sorted). */
+    val reservedSavedPlayerIds: List<String> get() = reservedSavedPlayerIdsState.sorted()
 
     /** Protocol errors in arrival order. The log is capped at [MAX_REJECTIONS]. */
     val rejections: List<HostRejection> get() = rejectionLog.toList()
@@ -175,6 +190,90 @@ class NetworkHost private constructor(
 
     /** Append-only director audit, including refusals. Empty when no control is configured. */
     fun directorAudit(): List<AuditEntry> = director?.audit() ?: emptyList()
+
+    /**
+     * Owner-only checkpoint capture at a quiescent committed tick.
+     * No polling/advancing/mutation. Rejects non-quiescent or unsupported runtime state.
+     * Active connections are allowed: only committed world state is captured, not transport queues.
+     */
+    fun captureCheckpoint(): Result<PocketHostCheckpoint> {
+        if (closed) return failure(NetErrorCode.DISCONNECTED, "Host is closed")
+        if (tickInProgress || runtimeCallbackInProgress) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture during tick/runtime callback")
+        }
+        if (stagingPocketId != null || stagedDrafts.isNotEmpty() || stagedIds.isNotEmpty() || reservedDraftIds.isNotEmpty()) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture while event staging is active")
+        }
+        if (pendingInputs.isNotEmpty() || pendingEffects.isNotEmpty()) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with pending inputs/effects")
+        }
+        if (pocketPendingTurnSteps.isNotEmpty()) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with pending turn steps")
+        }
+        if (pocketRuntimes.isNotEmpty()) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with attached pocket runtimes")
+        }
+        if (quarantinedPockets.isNotEmpty()) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with quarantined pockets")
+        }
+        if (director != null) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture while director control is attached (state unsupported)")
+        }
+
+        val pocketEntries = pocketWorlds.keys.sorted().map { pocketId ->
+            val world = pocketWorlds.getValue(pocketId)
+            val worldState = world.snapshotState()
+            val policy = pocketPolicies[pocketId] ?: return failure(NetErrorCode.INVALID_FIELD,"Missing pocket policy")
+            val policyGeneration = pocketPolicyGenerations[pocketId] ?: return failure(NetErrorCode.INVALID_FIELD,"Missing policy generation")
+            PocketCheckpointEntry(
+                pocketId = pocketId,
+                localTick = worldState.tick,
+                policy = policy,
+                policyGeneration = policyGeneration,
+                world = worldState,
+            )
+        }
+        val checkpoint = PocketHostCheckpoint(
+            version = PocketHostCheckpoint.VERSION,
+            hostTick = hostTickCounter,
+            seed = seed,
+            maxPlayers = maxPlayers,
+            defaultPocketId = PlayerLocationRegistry.DEFAULT_POCKET_ID,
+            registryGeneration = locations.generationHighWater(),
+            pockets = pocketEntries,
+            locations = locations.snapshot().sortedBy { it.playerId },
+            journal = JournalCheckpoint(
+                nextSequence = eventJournal.nextSequenceValue(),
+                retained = eventJournal.snapshotRetained(),
+            ),
+        )
+        // Enforce the same byte-size bound used for durable encoding.
+        return when (val v = PocketHostCheckpointCodec.encode(checkpoint)) {
+            is Result.Failure -> v
+            is Result.Success -> Result.Success(checkpoint)
+        }
+    }
+
+    /** Owner-only: removes only an unclaimed saved reservation. No-op false when not reserved. */
+    fun releaseReservedSavedPlayer(playerId: String): Result<Boolean> {
+        if (closed) return failure(NetErrorCode.DISCONNECTED, "Host is closed")
+        if (tickInProgress || runtimeCallbackInProgress) return failure(NetErrorCode.INVALID_FIELD, "Cannot release reservation during tick/runtime callback")
+        if (!NetworkWorld.isValidPlayerId(playerId)) return failure(NetErrorCode.INVALID_FIELD, "Invalid playerId")
+        if (playerId !in reservedSavedPlayerIdsState) return Result.Success(false)
+        if (hasLiveConnection(playerId)) return failure(NetErrorCode.INVALID_FIELD, "Cannot release reservation for connected player '$playerId'")
+        val pocketId = locations.snapshot().firstOrNull { it.playerId == playerId }?.pocketId
+            ?: return failure(NetErrorCode.INVALID_FIELD, "Reserved player has no location")
+        val world = pocketWorlds[pocketId]
+            ?: return failure(NetErrorCode.INVALID_FIELD, "Reserved player '$playerId' has no pocket runtime")
+        if (!world.hasPlayer(playerId)) {
+            return failure(NetErrorCode.INVALID_FIELD, "Reserved player '$playerId' is missing world state")
+        }
+        // Consistent removal: world + location + reservation.
+        world.removePlayer(playerId)
+        locations.remove(playerId)
+        reservedSavedPlayerIdsState.remove(playerId)
+        return Result.Success(true)
+    }
 
     /** Effects that reached the director sink, in application order. */
     fun appliedDirectorEffects(): List<Effect> =
@@ -431,6 +530,10 @@ class NetworkHost private constructor(
 
     init {
         require(hostId.isNotBlank()) { "hostId must not be blank" }
+    }
+
+    private fun startAcceptLoop() {
+        check(acceptThread == null) { "accept loop already started" }
         acceptThread = Thread(::acceptLoop, "oncraft-net-host-accept").apply {
             isDaemon = true
             start()
@@ -802,7 +905,8 @@ class NetworkHost private constructor(
         }
         quarantinedPockets.clear()
         closedRuntimeInstances.clear()
-        if (Thread.currentThread() !== acceptThread) acceptThread.join(ACCEPT_JOIN_MILLIS)
+        val t = acceptThread
+        if (t != null && Thread.currentThread() !== t) t.join(ACCEPT_JOIN_MILLIS)
     }
 
     private fun acceptLoop() {
@@ -1122,6 +1226,8 @@ class NetworkHost private constructor(
         connection.ready = true
         disconnectedSince.remove(playerId)
         locations.ensureAssigned(playerId)
+        // Reserved saved roster is consumed only on first valid non-spectator admission.
+        reservedSavedPlayerIdsState.remove(playerId)
         return true
     }
 
@@ -1427,6 +1533,132 @@ class NetworkHost private constructor(
         const val DEFAULT_HEARTBEAT_TIMEOUT_TICKS: Int = 600
 
         /**
+         * Restores a fresh host from a validated checkpoint. No listener is bound before restore/validation succeeds.
+         * Seed/maxPlayers come from the checkpoint. Caller chooses network/auth/runtime settings.
+         */
+        fun bindFromCheckpoint(
+            checkpoint: PocketHostCheckpoint,
+            hostId: String = "host",
+            port: Int = 0,
+            protocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
+            maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
+            serverFactory: NetServerFactory = PlaintextNetTransportFactory,
+            sharedSecret: String? = null,
+            bindAddress: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
+            reconnectGraceTicks: Int = DEFAULT_RECONNECT_GRACE_TICKS,
+            heartbeatTimeoutTicks: Int = 0,
+            rateLimiterFactory: InboundRateLimiterFactory = InboundRateLimiterFactory.UNLIMITED,
+        ): Result<NetworkHost> {
+            if (hostId.isBlank()) {
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "hostId must not be blank"))
+            }
+            if (reconnectGraceTicks < 0) {
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "reconnectGraceTicks must be >= 0, got $reconnectGraceTicks"))
+            }
+            if (heartbeatTimeoutTicks < 0) {
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "heartbeatTimeoutTicks must be >= 0, got $heartbeatTimeoutTicks"))
+            }
+            if (sharedSecret != null) {
+                when (val token = NetAuth.validateRequiredToken(sharedSecret)) {
+                    is Result.Failure -> return token
+                    is Result.Success -> Unit
+                }
+            }
+            // Detach all caller-owned lists and validate both DTO and encoded size before any bind.
+            val detached = when (val encoded = PocketHostCheckpointCodec.encode(checkpoint)) {
+                is Result.Failure -> return encoded
+                is Result.Success -> when (val decoded = PocketHostCheckpointCodec.decode(encoded.value)) {
+                    is Result.Failure -> return decoded
+                    is Result.Success -> decoded.value
+                }
+            }
+
+            val maxPlayers = detached.maxPlayers
+            val seed = detached.seed
+            val defaultPocketId = detached.defaultPocketId
+
+            // Restore everything before binding/listening. No partial listener, no active host mutated.
+            val restoredWorlds = linkedMapOf<String, NetworkWorld>()
+            val restoredPolicies = linkedMapOf<String, PocketTimePolicy>()
+            val restoredPolicyGenerations = linkedMapOf<String, Long>()
+            for (entry in detached.pockets.sortedBy { it.pocketId }) {
+                val world = NetworkWorld(maxPlayers = maxPlayers)
+                when (val restored = world.restore(entry.world)) {
+                    is Result.Failure -> return restored
+                    is Result.Success -> Unit
+                }
+                if (world.tick != entry.localTick) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Restored world tick mismatch for '${entry.pocketId}'"))
+                }
+                restoredWorlds[entry.pocketId] = world
+                restoredPolicies[entry.pocketId] = entry.policy
+                restoredPolicyGenerations[entry.pocketId] = entry.policyGeneration
+            }
+            val defaultWorld = restoredWorlds[defaultPocketId]
+                ?: return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Checkpoint missing default pocket"))
+
+            val knownPocketIds = detached.pockets.map { it.pocketId }.sorted()
+            val restoredLocations = when (val reg = PlayerLocationRegistry.restored(
+                defaultPocketId = defaultPocketId,
+                knownPocketIds = knownPocketIds,
+                locations = detached.locations.sortedBy { it.playerId },
+                generationHighWater = detached.registryGeneration,
+            )) {
+                is Result.Failure -> return reg
+                is Result.Success -> reg.value
+            }
+            val restoredJournal = when (val j = PocketEventJournal.restored(
+                nextSequence = detached.journal.nextSequence,
+                retained = detached.journal.retained.toList(),
+            )) {
+                is Result.Failure -> return j
+                is Result.Success -> j.value
+            }
+
+            // Reserved saved roster: all saved players until first valid non-spectator admission.
+            val reserved = detached.locations.map { it.playerId }.toSortedSet()
+
+            val server = when (val bound = serverFactory.bind(bindAddress, port, maxFrameBytes)) {
+                is Result.Failure -> return bound
+                is Result.Success -> bound.value
+            }
+
+            val host = try {
+                NetworkHost(
+                    hostId = hostId,
+                    server = server,
+                    defaultWorld = defaultWorld,
+                    protocolVersion = protocolVersion,
+                    seed = seed,
+                    authToken = sharedSecret,
+                    reconnectGraceTicks = reconnectGraceTicks,
+                    heartbeatTimeoutTicks = heartbeatTimeoutTicks,
+                    rateLimiterFactory = rateLimiterFactory,
+                    director = null,
+                    restored = RestoredHostState(
+                        hostTick = detached.hostTick,
+                        locations = restoredLocations,
+                        pocketWorlds = restoredWorlds,
+                        pocketPolicies = restoredPolicies,
+                        pocketPolicyGenerations = restoredPolicyGenerations,
+                        eventJournal = restoredJournal,
+                        reservedSavedPlayerIds = reserved,
+                    ),
+                )
+            } catch (t: Exception) {
+                runCatching { server.close() }
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Failed to initialize restored host: ${t.message}"))
+            }
+            try {
+                host.startAcceptLoop()
+            } catch (t: Exception) {
+                runCatching { host.close() }
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Failed to start restored host: ${t.message}"))
+            }
+            return Result.Success(host)
+        }
+
+        /**
          * Binds the host. [port] `0` selects an ephemeral port exposed by [NetworkHost.port].
          * [maxPlayers] is passed to [NetworkWorld] and must be in `1..8`.
          *
@@ -1498,20 +1730,20 @@ class NetworkHost private constructor(
                 is Result.Success -> bound.value
             }
             val world = NetworkWorld(maxPlayers = maxPlayers)
-            return Result.Success(
-                NetworkHost(
-                    hostId = hostId,
-                    server = server,
-                    defaultWorld = world,
-                    protocolVersion = protocolVersion,
-                    seed = seed,
-                    authToken = sharedSecret,
-                    reconnectGraceTicks = reconnectGraceTicks,
-                    heartbeatTimeoutTicks = heartbeatTimeoutTicks,
-                    rateLimiterFactory = rateLimiterFactory,
-                    director = director,
-                ),
+            val host = NetworkHost(
+                hostId = hostId,
+                server = server,
+                defaultWorld = world,
+                protocolVersion = protocolVersion,
+                seed = seed,
+                authToken = sharedSecret,
+                reconnectGraceTicks = reconnectGraceTicks,
+                heartbeatTimeoutTicks = heartbeatTimeoutTicks,
+                rateLimiterFactory = rateLimiterFactory,
+                director = director,
             )
+            host.startAcceptLoop()
+            return Result.Success(host)
         }
     }
 }

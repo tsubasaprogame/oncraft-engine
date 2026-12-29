@@ -113,6 +113,9 @@ class PlayerLocationRegistry(
 
     fun snapshot(): List<PlayerLocation> = locations.values.toList()
 
+    /** Read-only global generation high-water (may exceed generations of currently present players). */
+    fun generationHighWater(): Long = generation
+
     private fun normalizePocketId(pocketId: String): String? {
         val normalized = pocketId.trim()
         return normalized.ifEmpty { null }
@@ -123,5 +126,48 @@ class PlayerLocationRegistry(
 
     companion object {
         const val DEFAULT_POCKET_ID: String = "default"
+
+        /**
+         * Restores a registry from validated checkpoint data. Atomic: validates everything before mutation.
+         * [knownPocketIds] must include [defaultPocketId]. [locations] must reference known pockets.
+         * No uniqueness enforced besides player ID (generation high-water may be shared by history).
+         */
+        internal fun restored(
+            defaultPocketId: String = DEFAULT_POCKET_ID,
+            knownPocketIds: List<String>,
+            locations: List<PlayerLocation>,
+            generationHighWater: Long,
+        ): Result<PlayerLocationRegistry> {
+            if (defaultPocketId.isBlank()) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "defaultPocketId must not be blank"))
+            val normalizedDefault = defaultPocketId.trim()
+            if (normalizedDefault.isEmpty() || normalizedDefault!=defaultPocketId || normalizedDefault.length>256) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "defaultPocketId must not be blank"))
+            if (generationHighWater < 0L || generationHighWater == Long.MAX_VALUE) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "invalid generationHighWater"))
+            if(knownPocketIds.size>PocketHostCheckpoint.MAX_POCKETS||locations.size>NetworkWorld.DEFAULT_MAX_PLAYERS) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD,"registry checkpoint bounds"))
+            val known = linkedSetOf<String>()
+            for (raw in knownPocketIds) {
+                val id = raw.trim()
+                if (id.isEmpty() || id != raw || id.length > PocketHostCheckpoint.MAX_POCKET_ID_CHARS) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "invalid pocketId"))
+                if (!known.add(id)) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Duplicate pocketId '$id'"))
+            }
+            if (normalizedDefault !in known) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Default pocket must be registered"))
+            val locs = linkedMapOf<String, PlayerLocation>()
+            for (loc in locations) {
+                if (!NetworkWorld.isValidPlayerId(loc.playerId)) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "invalid playerId"))
+                if (loc.playerId in locs) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Duplicate location for '${loc.playerId}'"))
+                val pocket = loc.pocketId.trim()
+                if (pocket.isEmpty() || pocket!=loc.pocketId) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "invalid pocketId"))
+                if (pocket !in known) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Location references unknown pocket '$pocket'"))
+                if (loc.generation < 0L) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "generation must be >= 0"))
+                if (loc.generation > generationHighWater) return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "generation exceeds high-water"))
+                locs[loc.playerId] = PlayerLocation(loc.playerId, pocket, loc.generation)
+            }
+            val reg = PlayerLocationRegistry(normalizedDefault)
+            reg.knownPockets.clear()
+            reg.knownPockets.addAll(known)
+            reg.locations.clear()
+            reg.locations.putAll(locs)
+            reg.generation = generationHighWater
+            return Result.Success(reg)
+        }
     }
 }

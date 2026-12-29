@@ -58,6 +58,10 @@ internal class PocketEventJournal(
     fun oldestRetainedSequence(): Long? = retained.firstOrNull()?.sequence
     fun latestSequence(): Long = nextSequence - 1L
 
+    /** Immutable snapshot copy for checkpoint capture. */
+    fun snapshotRetained(): List<PocketEventEnvelope> = retained.toList()
+    fun nextSequenceValue(): Long = nextSequence
+
     fun validateDraft(draft: PocketEventDraft, stagedIds: Set<String>): Result<Unit> {
         if (draft.eventId.isBlank() || draft.eventId.length>128) return err("eventId must not be blank")
         if (draft.type.isBlank() || draft.type.length>128) return err("type must not be blank")
@@ -105,4 +109,52 @@ internal class PocketEventJournal(
 
 
     private fun err(message: String): Result.Failure = Result.Failure(OnCraftError.ValidationError(message))
+
+    internal companion object {
+        /**
+         * Restores a journal from validated checkpoint state. Atomic: validates before mutation.
+         * Retained entries must be contiguous and end at nextSequence-1; nextSequence==1 when empty.
+         */
+        fun restored(
+            nextSequence: Long,
+            retained: List<PocketEventEnvelope>,
+            maxRetained: Int = 256,
+            maxPayloadChars: Int = 512,
+            maxEventsPerStep: Int = 16,
+        ): Result<PocketEventJournal> {
+            if (maxRetained !in 1..4096 || maxPayloadChars !in 1..16384 || maxEventsPerStep !in 1..256) {
+                return Result.Failure(OnCraftError.ValidationError("invalid journal bounds"))
+            }
+            if (nextSequence < 1L || nextSequence == Long.MAX_VALUE) return Result.Failure(OnCraftError.ValidationError("invalid nextSequence"))
+            if (retained.size > maxRetained) return Result.Failure(OnCraftError.ValidationError("retained exceeds maxRetained"))
+            if (retained.isEmpty()) {
+                if (nextSequence != 1L) return Result.Failure(OnCraftError.ValidationError("empty journal requires nextSequence == 1"))
+            } else {
+                val expectedFirst = nextSequence - retained.size.toLong()
+                if (expectedFirst < 1L) return Result.Failure(OnCraftError.ValidationError("journal sequence window invalid"))
+                val seen = HashSet<String>(retained.size)
+                var prevSeq: Long? = null
+                var prevTick = -1L
+                for (e in retained) {
+                    if(e.hostTick < 0 || e.hostTick < prevTick || e.localTick < 0 || e.localTick > e.hostTick ||
+                        e.sourcePocketId.isBlank() || e.sourcePocketId != e.sourcePocketId.trim() || e.sourcePocketId.length > 256 ||
+                        e.eventId.isBlank() || e.eventId.length>128 || e.type.isBlank() || e.type.length>128 || e.payload.length>maxPayloadChars)
+                        return Result.Failure(OnCraftError.ValidationError("invalid retained event"))
+                    prevTick=e.hostTick
+                    val expected = if (prevSeq == null) expectedFirst else prevSeq + 1L
+                    if (e.sequence != expected) return Result.Failure(OnCraftError.ValidationError("journal sequences must be contiguous"))
+                    if (!seen.add(e.eventId)) return Result.Failure(OnCraftError.ValidationError("duplicate journal eventId '${e.eventId}'"))
+                    prevSeq = e.sequence
+                }
+                if (prevSeq != nextSequence - 1L) return Result.Failure(OnCraftError.ValidationError("journal must end at nextSequence-1"))
+            }
+            val journal = PocketEventJournal(maxRetained = maxRetained, maxPayloadChars = maxPayloadChars, maxEventsPerStep = maxEventsPerStep)
+            for (e in retained) {
+                journal.retained.addLast(e)
+                journal.retainedIds.add(e.eventId)
+            }
+            journal.nextSequence = nextSequence
+            return Result.Success(journal)
+        }
+    }
 }
