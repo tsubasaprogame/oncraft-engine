@@ -103,6 +103,19 @@ Not claimed/supported by this example: generic ModeHost serialization, arbitrary
 
 Not claimed/supported: cross-world multi-row atomic commit, fsync durability, live host migration, or production dependency from net-mode/ECS to pocket-worlds.
 
+## Optional v3 application-command persistence wrapper (opt-in, bounded pilot)
+
+This is a separate explicit path; it does not change default v1/v2 capture/bind behavior.
+
+- **DTO/ABI split:** legacy `PocketHostCheckpoint` remains the v1/v2 DTO (no application snapshot property). v3 uses `ApplicationPocketHostCheckpoint(base: PocketHostCheckpoint, applicationCommandSnapshot: ApplicationCommandCheckpointSnapshot)`.
+- **Codec:** legacy `PocketHostCheckpointCodec.encode/decode/validate` remain v1/v2. Legacy `decode()` rejects v3 (fail closed; cannot silently omit application state). v3 uses `encodeApplication/decodeApplication/validateApplication`.
+- **Wire shape (v3):** flat legacy base fields plus `applicationCommandSnapshot` (`handlerTypeId`, `handlerSchemaVersion`, canonical `rules`, bounded `appStatePayload`, canonical bounded `acceptedReceipts`). v3 may also include v2 runtime snapshots.
+- **Version convention (current code):** `base.version == 3` for v3 wrapper checkpoints encoded/validated by the wrapper codec. Legacy v1/v2 remain versions 1/2.
+- **Capture:** legacy `captureCheckpoint()` fails closed when an application-command handler is attached/quarantined/pending/unsettled (before callbacks). Use `captureApplicationCheckpoint()` only with an attached persistent adapter at a quiescent committed tick.
+- **Restore:** legacy `bindFromCheckpoint(...)` / `bindFromCheckpointWithApplicationPersistence(...)` signatures/defaults remain unchanged for v1/v2 base restore (legacy decode rejects v3). Use `bindFromApplicationCheckpoint(wrapper, ..., applicationCommandPersistenceFactory = ...)` for v3. Factory type/schema/canonical rules are validated before listener bind; adapter app state is restored once; staged adapter is closed on failure.
+- **Receipt/idempotency limits:** bounded fail-closed ledger (global cap, 64 receipts/player pilot cap, serialized ledger byte budget). No silent eviction/reapply. Existing accepted replay is allowed when full (no mutation). This is a bounded pilot contract, not a production durability design.
+- **Not claimed:** crash-safe exactly-once when external app commits persist independently before checkpoint capture (use explicit atomic app-owned contract), per-player transport authentication beyond narrow bound `playerId` demo identity, live migration, or production durability beyond tested bounded behavior.
+
 ## Limits / security caveats
 
 - No fsync/durability guarantee beyond existing save-model atomic file replacement behavior.
@@ -112,3 +125,4 @@ Not claimed/supported: cross-world multi-row atomic commit, fsync durability, li
 - A `PocketRuntimeCheckpointFactory` restores fresh instances before listener binding. Missing type IDs, mismatched type/schema, duplicate returned instances and failed binding reject the restore. No mandatory ECS or mode-runtime dependency.
 - v2 disk round trip is validated through the existing save-model path (`GameSaveService`/`SaveRegistry`, explicit outer envelope version 1, inner strict v2 checkpoint JSON string): save -> fresh load/decode -> `bindFromCheckpoint(..., runtimeFactories=...)` with real TCP reconnect. This validates persistence/restore wiring, not live migration.
 - Application-specific runtime adapters remain application-owned; they must keep payload schemas versioned and fail closed on unknown/wrong schema.
+- v3 application-command persistence (when explicitly used) is bounded/fail-closed and opt-in; it does not make legacy v1/v2 paths depend on an app-command handler.

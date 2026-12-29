@@ -44,12 +44,26 @@ Engine-neutral application command lane for authoritative net-mode host. Distinc
 
 ## Checkpoint / lifecycle
 
-- Host checkpoint capture rejects when application handler is attached/quarantined or pending commands exist (no silent omission). Explicit persistence adapter is future work.
-- Host close clears pending commands and handler state.
+- Legacy `captureCheckpoint()` rejects when an application handler is attached/quarantined or pending commands exist (no silent omission). Host close clears pending commands and handler state.
+- Explicit opt-in v3 persistence adapter exists as a separate wrapper path (see below); default/no-adapter behavior remains unchanged.
+
+## Persistence / idempotency adapter (ARCH040b/040h, opt-in v3)
+
+- `registerApplicationCommandHandler(rules, handler)` keeps existing no-persistence signature/behavior unchanged.
+- `registerPersistentApplicationCommandHandler(rules, adapter)` is the explicit opt-in: adapter is both handler and persistence object (same instance). No split-brain handler/adapter.
+- `ApplicationCommandPersistenceFactory` declares handler type/schema/canonical rules independently; `create()` returns a fresh UNRESTORED adapter. Host validates factory identity/schema/rules against snapshot before mutation/listener bind, then calls `restoreAppState()` exactly once. Staged adapter is closed on failure.
+- Capture API split (ABI-safe): legacy `captureCheckpoint()` remains v1/v2-only and fails closed when an application-command handler is attached/quarantined/pending/unsettled (before callbacks, no silent omission). Explicit v3 capture uses `captureApplicationCheckpoint()` returning `ApplicationPocketHostCheckpoint(base, applicationCommandSnapshot)` and is allowed only for an attached persistent adapter at a quiescent committed tick.
+- v3 wire is the flat legacy base fields plus `applicationCommandSnapshot` (handler typeId/schemaVersion, canonical rules, bounded appStatePayload, bounded accepted receipt ledger). v3 may also include existing v2 runtime snapshots. v1/v2 JSON shape/bytes remain unchanged; legacy `decode()` rejects v3.
+- v3 base convention in current code: `ApplicationPocketHostCheckpoint.base.version == 3` (encoded by `encodeApplication`/validated by wrapper codec). Legacy v1/v2 checkpoints remain version 1/2.
+- Restore API split: legacy `bindFromCheckpoint(...)` / `bindFromCheckpointWithApplicationPersistence(...)` signatures/defaults remain unchanged and are v1/v2 base restore paths (legacy decode rejects v3). v3 restore uses `bindFromApplicationCheckpoint(wrapper, ..., applicationCommandPersistenceFactory = ...)`.
+- Replay: same bound player identity (`playerId`) + `commandId` exact saved request returns prior validated `ACCEPTED` result with new transport `requestId` and prior committed host tick/outcome/payload, no re-mutation. Replay/conflict check runs before queue-full/in-flight/unknown-type/location precondition. Conflict (payload/type/scope/pocket identity mismatch; digest is SHA-256 over exact UTF-8 payload bytes) rejects as `REJECTED/IDEMPOTENCY_CONFLICT`.
+- Capacity is bounded fail-closed (global cap, 64 receipts/player pilot cap, serialized receipt-ledger byte budget). Full capacity rejects before commit callback (`IDEMPOTENCY_STORE_FULL`); prepare is pure; no silent eviction/reapply. Existing replay remains allowed when full.
+- Limits: no crash-safe exactly-once claim when external app commits persist independently before checkpoint capture; use explicit atomic app-owned adapter/contract. Optional transport shared secret is not per-player authentication; bound `playerId` is a narrow demo identity contract (not full authentication). No new wire/auth schema. No production durability claim beyond tested bounded behavior.
 
 ## Limits
 
-- No actual persisted dedup/idempotency claim (app-owned idempotency/revisions only).
+- Default/no-adapter path: no persisted dedup/idempotency claim (app-owned idempotency/revisions only).
+- Opt-in v3 adapter path: bounded receipt-ledger replay/idempotency only under the explicit contract above (pilot caps, no silent eviction, no crash-safe exactly-once/external commit claim).
 - No quest/gameplay implementation in engine.
 
 ## Wire compatibility and application receipts

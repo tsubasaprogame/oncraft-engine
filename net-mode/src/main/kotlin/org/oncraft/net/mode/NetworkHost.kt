@@ -85,6 +85,8 @@ class NetworkHost private constructor(
         val eventJournal: PocketEventJournal,
         val reservedSavedPlayerIds: Set<String>,
         val pocketRuntimes: LinkedHashMap<String, PocketRuntime> = linkedMapOf(),
+        val applicationCommandHandler: RegisteredApplicationCommandHandler? = null,
+        val applicationCommandReceipts: LinkedHashMap<String, StoredApplicationCommandReceipt> = linkedMapOf(),
     )
     private class ClientConnection(
         val session: NetSession,
@@ -161,9 +163,25 @@ class NetworkHost private constructor(
         val admittedLocationGeneration: Long,
         val admittedPolicyGeneration: Long,
     )
-    private var applicationCommandHandler: RegisteredApplicationCommandHandler? = null
+    private data class StoredApplicationCommandReceipt(
+        val playerId: String,
+        val commandId: String,
+        val commandType: String,
+        val scope: ApplicationCommandScope,
+        val pocketId: String,
+        val locationGeneration: Long,
+        val policyGeneration: Long,
+        val payloadDigest: String,
+        val outcomeCode: String,
+        val resultPayload: String?,
+        val committedHostTick: Long,
+    )
+    private var applicationCommandHandler: RegisteredApplicationCommandHandler? = restored?.applicationCommandHandler
     private var applicationCommandHandlerQuarantined: Boolean = false
     private val pendingApplicationCommands = ArrayList<PendingApplicationCommand>(MAX_PENDING_APPLICATION_COMMANDS)
+    private val applicationCommandReceipts = LinkedHashMap<String, StoredApplicationCommandReceipt>().also {
+        restored?.applicationCommandReceipts?.let { src -> it.putAll(src) }
+    }
     private val accepting = AtomicBoolean(true)
     private var acceptThread: Thread? = null
     private var connectionCounter: Long = 0L
@@ -214,6 +232,7 @@ class NetworkHost private constructor(
     /**
      * Registers one application-command handler before clients/queued work.
      * Immutable defensive copy of validated rules; no director/effect reuse.
+     * Legacy no-persistence registration: capture remains fail-closed when handler is attached.
      */
     fun registerApplicationCommandHandler(
         rules: Map<String, ApplicationCommandRule>,
@@ -233,16 +252,61 @@ class NetworkHost private constructor(
             is Result.Failure -> return r
             is Result.Success -> r.value
         }
-        applicationCommandHandler = RegisteredApplicationCommandHandler(validated, handler)
+        applicationCommandHandler = RegisteredApplicationCommandHandler(validated, handler, persistenceAdapter = null)
+        applicationCommandHandlerQuarantined = false
+        applicationCommandReceipts.clear()
         return Result.Success(Unit)
     }
 
     /**
-     * Owner-only checkpoint capture at a quiescent committed tick.
-     * No polling/advancing/mutation. Rejects non-quiescent or unsupported runtime state.
-     * Active connections are allowed: only committed world state is captured, not transport queues.
+     * Registers one persistent application-command adapter (handler + persistence is the same object).
+     * Explicit opt-in: enables v3 checkpoint capture only when quiescent.
      */
-    fun captureCheckpoint(): Result<PocketHostCheckpoint> {
+    fun registerPersistentApplicationCommandHandler(
+        rules: Map<String, ApplicationCommandRule>,
+        adapter: ApplicationCommandPersistenceAdapter,
+    ): Result<Unit> {
+        if (closed) return failure(NetErrorCode.DISCONNECTED, "Host is closed")
+        if (tickInProgress || runtimeCallbackInProgress) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot register application command handler during tick/runtime callback")
+        }
+        if (applicationCommandHandler != null || applicationCommandHandlerQuarantined) {
+            return failure(NetErrorCode.INVALID_FIELD, "Application command handler already registered")
+        }
+        if (connections.isNotEmpty() || acceptedTransports.isNotEmpty() || pendingApplicationCommands.isNotEmpty()) {
+            return failure(NetErrorCode.INVALID_FIELD, "Application command handler must be registered before clients or queued work")
+        }
+        val validated = when (val r = ApplicationCommandValidation.validateRules(rules)) {
+            is Result.Failure -> return r
+            is Result.Success -> r.value
+        }
+        val frozenTypeId = try { adapter.handlerTypeId } catch (t: Throwable) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application persistence adapter type lookup failed: ${t.message ?: t::class.simpleName}", t))
+        }
+        val frozenSchemaVersion = try { adapter.handlerSchemaVersion } catch (t: Throwable) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application persistence adapter schema lookup failed: ${t.message ?: t::class.simpleName}", t))
+        }
+        if (!ApplicationCommandCheckpointSnapshot.HANDLER_TYPE_ID_REGEX.matches(frozenTypeId)) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Invalid application persistence handlerTypeId"))
+        }
+        if (frozenSchemaVersion < 1 || frozenSchemaVersion > ApplicationCommandCheckpointSnapshot.MAX_HANDLER_SCHEMA_VERSION) {
+            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Invalid application persistence handlerSchemaVersion"))
+        }
+        val frozenRules = ApplicationCommandValidation.canonicalRuleSnapshots(validated)
+        // Same object is handler and persistence adapter (no split-brain).
+        // Caller retains ownership if registration fails; host owns after success.
+        applicationCommandHandler = RegisteredApplicationCommandHandler(validated, adapter, adapter, frozenTypeId, frozenSchemaVersion, frozenRules)
+        applicationCommandHandlerQuarantined = false
+        applicationCommandReceipts.clear()
+        return Result.Success(Unit)
+    }
+
+    private data class CapturedCheckpointInternal(
+        val base: PocketHostCheckpoint,
+        val applicationCommandSnapshot: ApplicationCommandCheckpointSnapshot?,
+    )
+
+    private fun captureCheckpointInternal(allowApplication: Boolean): Result<CapturedCheckpointInternal> {
         if (closed) return failure(NetErrorCode.DISCONNECTED, "Host is closed")
         if (tickInProgress || runtimeCallbackInProgress) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture during tick/runtime callback")
@@ -256,8 +320,16 @@ class NetworkHost private constructor(
         if (pendingApplicationCommands.isNotEmpty()) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with pending application commands")
         }
-        if (applicationCommandHandler != null || applicationCommandHandlerQuarantined) {
+        val registeredHandler = applicationCommandHandler
+        if (applicationCommandHandlerQuarantined) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with quarantined application command handler")
+        }
+        if (registeredHandler != null && registeredHandler.persistenceAdapter == null) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with attached application command handler (persistence adapter not implemented)")
+        }
+        if (registeredHandler != null && !allowApplication) {
+            // Legacy capture cannot carry application-command state. Fail before callbacks.
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with attached application command handler (use captureApplicationCheckpoint)")
         }
         if (pocketPendingTurnSteps.isNotEmpty()) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with pending turn steps")
@@ -331,8 +403,66 @@ class NetworkHost private constructor(
             }
         }
 
-        val checkpoint = PocketHostCheckpoint(
-            version = if (runtimeSnapshots.isEmpty()) PocketHostCheckpoint.VERSION else PocketHostCheckpoint.VERSION_WITH_RUNTIMES,
+        val applicationCommandSnapshot = if (registeredHandler != null) {
+            val adapter = registeredHandler.persistenceAdapter
+                ?: return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with attached application command handler (persistence adapter not implemented)")
+            val frozenTypeId = registeredHandler.frozenHandlerTypeId
+                ?: return failure(NetErrorCode.INVALID_FIELD, "Persistent application command handler metadata missing")
+            val frozenSchemaVersion = registeredHandler.frozenHandlerSchemaVersion
+                ?: return failure(NetErrorCode.INVALID_FIELD, "Persistent application command handler metadata missing")
+            val frozenRules = registeredHandler.frozenRulesSnapshot
+            runtimeCallbackInProgress = true
+            val captured: Result<ApplicationCommandCheckpointSnapshot> = try {
+                val appState = try { adapter.captureAppState() } catch (t: Throwable) {
+                    Result.Failure(OnCraftError.ValidationError("Application command adapter capture failed: ${t.message ?: t::class.simpleName}"))
+                }
+                when (appState) {
+                    is Result.Failure -> Result.Failure(OnCraftError.ValidationError("Application command adapter capture failed: ${appState.error.message}"))
+                    is Result.Success -> {
+                        val receipts = applicationCommandReceipts.values
+                            .sortedWith(compareBy({ it.playerId }, { it.commandId }))
+                            .map {
+                                ApplicationCommandReceipt(
+                                    playerId = it.playerId,
+                                    commandId = it.commandId,
+                                    commandType = it.commandType,
+                                    scope = it.scope,
+                                    pocketId = it.pocketId,
+                                    locationGeneration = it.locationGeneration,
+                                    policyGeneration = it.policyGeneration,
+                                    payloadDigest = it.payloadDigest,
+                                    outcomeCode = it.outcomeCode,
+                                    resultPayload = it.resultPayload,
+                                    committedHostTick = it.committedHostTick,
+                                )
+                            }
+                        Result.Success(
+                            ApplicationCommandCheckpointSnapshot(
+                                handlerTypeId = frozenTypeId,
+                                handlerSchemaVersion = frozenSchemaVersion,
+                                rules = frozenRules,
+                                appStatePayload = appState.value,
+                                acceptedReceipts = receipts,
+                            )
+                        )
+                    }
+                }
+            } finally {
+                runtimeCallbackInProgress = false
+            }
+            when (captured) {
+                is Result.Failure -> return failure(NetErrorCode.INVALID_FIELD, captured.error.message ?: "Application command adapter capture failed")
+                is Result.Success -> captured.value
+            }
+        } else null
+
+        val version = when {
+            applicationCommandSnapshot != null -> PocketHostCheckpoint.VERSION_WITH_APP_COMMANDS
+            runtimeSnapshots.isNotEmpty() -> PocketHostCheckpoint.VERSION_WITH_RUNTIMES
+            else -> PocketHostCheckpoint.VERSION
+        }
+        val base = PocketHostCheckpoint(
+            version = version,
             hostTick = hostTickCounter,
             seed = seed,
             maxPlayers = maxPlayers,
@@ -346,10 +476,36 @@ class NetworkHost private constructor(
             ),
             runtimeSnapshots = runtimeSnapshots,
         )
-        // Enforce the same strict codec validation/byte-size bound used for durable encoding.
-        return when (val v = PocketHostCheckpointCodec.encode(checkpoint)) {
-            is Result.Failure -> v
-            is Result.Success -> Result.Success(checkpoint)
+        return Result.Success(CapturedCheckpointInternal(base, applicationCommandSnapshot))
+    }
+
+    /** Legacy v1/v2 capture. Fails closed when an application-command handler is attached. */
+    fun captureCheckpoint(): Result<PocketHostCheckpoint> {
+        return when (val captured = captureCheckpointInternal(allowApplication = false)) {
+            is Result.Failure -> captured
+            is Result.Success -> {
+                val cp = captured.value.base
+                when (val v = PocketHostCheckpointCodec.encode(cp)) {
+                    is Result.Failure -> Result.Failure(v.error)
+                    is Result.Success -> Result.Success(cp)
+                }
+            }
+        }
+    }
+
+    /** Explicit v3 wrapper capture. Requires an attached persistent application-command adapter. */
+    fun captureApplicationCheckpoint(): Result<ApplicationPocketHostCheckpoint> {
+        return when (val captured = captureCheckpointInternal(allowApplication = true)) {
+            is Result.Failure -> captured
+            is Result.Success -> {
+                val snap = captured.value.applicationCommandSnapshot
+                    ?: return failure(NetErrorCode.INVALID_FIELD, "No attached persistent application command handler")
+                val wrapper = ApplicationPocketHostCheckpoint(captured.value.base, snap)
+                when (val v = PocketHostCheckpointCodec.encodeApplication(wrapper)) {
+                    is Result.Failure -> Result.Failure(v.error)
+                    is Result.Success -> Result.Success(wrapper)
+                }
+            }
         }
     }
 
@@ -1001,8 +1157,11 @@ class NetworkHost private constructor(
         connections.clear()
         pendingInputs.clear()
         pendingApplicationCommands.clear()
+        val adapter = applicationCommandHandler?.persistenceAdapter
         applicationCommandHandler = null
         applicationCommandHandlerQuarantined = false
+        applicationCommandReceipts.clear()
+        try { adapter?.close() } catch (_: Throwable) {}
         val runtimeIds = pocketRuntimes.keys.toList()
         for (id in runtimeIds) {
             detachPocketRuntimeInternal(id)
@@ -1218,6 +1377,32 @@ class NetworkHost private constructor(
         pendingApplicationCommands.removeAll { pending ->
             connections.none { !it.closed && it.ready && it.sessionId == pending.sessionId && it.playerId == pending.playerId }
         }
+
+        // Idempotency replay/conflict check before queue/in-flight/unknown-type/location checks.
+        // Bound non-spectator player identity only; no untrusted payload identity.
+        val receiptKey = applicationCommandReceiptKey(playerId, request.commandId)
+        val existingReceipt = applicationCommandReceipts[receiptKey]
+        if (existingReceipt != null) {
+            val payloadDigest = ApplicationCommandValidation.payloadDigestHex(request.payload)
+            val ruleForScope = registered.rules[request.commandType]
+            val scopeMatches = if (ruleForScope != null) existingReceipt.scope == ruleForScope.scope else false
+            val isExact = existingReceipt.commandType == request.commandType &&
+                scopeMatches &&
+                existingReceipt.pocketId == request.pocketId &&
+                existingReceipt.locationGeneration == request.pocketGeneration &&
+                existingReceipt.payloadDigest == payloadDigest
+            return if (isExact) {
+                sendResult(
+                    org.oncraft.net.ApplicationCommandStatus.ACCEPTED,
+                    existingReceipt.outcomeCode,
+                    existingReceipt.committedHostTick,
+                    existingReceipt.resultPayload,
+                )
+            } else {
+                sendResult(org.oncraft.net.ApplicationCommandStatus.REJECTED, "IDEMPOTENCY_CONFLICT")
+            }
+        }
+
         if (pendingApplicationCommands.any { it.sessionId == connection.sessionId && it.playerId == playerId }) {
             return sendResult(org.oncraft.net.ApplicationCommandStatus.REJECTED, "ALREADY_IN_FLIGHT")
         }
@@ -1235,6 +1420,10 @@ class NetworkHost private constructor(
         }
         val policyGeneration = pocketPolicyGenerations[location.pocketId] ?: 0L
 
+        if (registered.persistenceAdapter != null && !canStoreApplicationCommandReceipt(playerId)) {
+            return sendResult(org.oncraft.net.ApplicationCommandStatus.REJECTED, "IDEMPOTENCY_STORE_FULL")
+        }
+
         // Queue for tick-boundary processing. No mutation/prepare here.
         pendingApplicationCommands += PendingApplicationCommand(
             playerId = playerId,
@@ -1246,6 +1435,44 @@ class NetworkHost private constructor(
             admittedPolicyGeneration = policyGeneration,
         )
         return true
+    }
+
+    private fun applicationCommandReceiptKey(playerId: String, commandId: String): String = "$playerId\u0000$commandId"
+
+    private fun canStoreApplicationCommandReceipt(playerId: String): Boolean {
+        if (applicationCommandReceipts.size >= ApplicationCommandCheckpointSnapshot.MAX_RECEIPTS) return false
+        val perPlayer = applicationCommandReceipts.values.count { it.playerId == playerId }
+        return perPlayer < ApplicationCommandCheckpointSnapshot.MAX_RECEIPTS_PER_PLAYER
+    }
+
+    private fun prospectiveReceiptLedgerBytes(
+        item: PendingApplicationCommand,
+        outcomeCode: String,
+        resultPayload: String?,
+        committedHostTick: Long,
+    ): Int {
+        val receipts = ArrayList<ApplicationCommandReceipt>(applicationCommandReceipts.size + 1)
+        for (r in applicationCommandReceipts.values) {
+            receipts += ApplicationCommandReceipt(
+                r.playerId, r.commandId, r.commandType, r.scope, r.pocketId,
+                r.locationGeneration, r.policyGeneration, r.payloadDigest,
+                r.outcomeCode, r.resultPayload, r.committedHostTick,
+            )
+        }
+        receipts += ApplicationCommandReceipt(
+            item.playerId,
+            item.request.commandId,
+            item.request.commandType,
+            item.rule.scope,
+            item.request.pocketId,
+            item.request.pocketGeneration,
+            item.admittedPolicyGeneration,
+            ApplicationCommandValidation.payloadDigestHex(item.request.payload),
+            outcomeCode,
+            resultPayload,
+            committedHostTick,
+        )
+        return PocketHostCheckpointCodec.estimatedReceiptsLedgerBytes(receipts)
     }
 
     private fun processPendingApplicationCommands(effectiveSteppedPockets: Set<String>) {
@@ -1312,6 +1539,29 @@ class NetworkHost private constructor(
             if (world == null) {
                 send(org.oncraft.net.ApplicationCommandStatus.REJECTED, "POCKET_UNAVAILABLE")
                 continue
+            }
+
+            if (registered.persistenceAdapter != null) {
+                val receiptKey = applicationCommandReceiptKey(item.playerId, item.request.commandId)
+                val existing = applicationCommandReceipts[receiptKey]
+                if (existing != null) {
+                    val payloadDigest = ApplicationCommandValidation.payloadDigestHex(item.request.payload)
+                    val exact = existing.commandType == item.request.commandType &&
+                        existing.scope == item.rule.scope &&
+                        existing.pocketId == item.request.pocketId &&
+                        existing.locationGeneration == item.request.pocketGeneration &&
+                        existing.payloadDigest == payloadDigest
+                    if (exact) {
+                        send(org.oncraft.net.ApplicationCommandStatus.ACCEPTED, existing.outcomeCode, existing.committedHostTick, existing.resultPayload)
+                    } else {
+                        send(org.oncraft.net.ApplicationCommandStatus.REJECTED, "IDEMPOTENCY_CONFLICT")
+                    }
+                    continue
+                }
+                if (!canStoreApplicationCommandReceipt(item.playerId)) {
+                    send(org.oncraft.net.ApplicationCommandStatus.REJECTED, "IDEMPOTENCY_STORE_FULL")
+                    continue
+                }
             }
 
             val context = ApplicationCommandContext(
@@ -1390,22 +1640,57 @@ class NetworkHost private constructor(
                                         sendCode = "HANDLER_FAILED"
                                     }
                                     is Result.Success -> {
-                                        val committed = try {
-                                            decision.commit()
-                                        } catch (t: Exception) {
-                                            Result.Failure(org.oncraft.core.errors.OnCraftError.ValidationError("Application command commit failed"))
-                                        }
-                                        when (committed) {
-                                            is Result.Failure -> {
-                                                quarantine = true
-                                                sendStatus = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE
-                                                sendCode = "HANDLER_FAILED"
+                                        val budgetExceeded = if (registered.persistenceAdapter != null) {
+                                            val receiptKey = applicationCommandReceiptKey(item.playerId, item.request.commandId)
+                                            if (receiptKey in applicationCommandReceipts) false else {
+                                                prospectiveReceiptLedgerBytes(
+                                                    item = item,
+                                                    outcomeCode = validated.value.outcomeCode,
+                                                    resultPayload = validated.value.payload,
+                                                    committedHostTick = hostTickCounter,
+                                                ) > ApplicationCommandCheckpointSnapshot.MAX_RECEIPTS_LEDGER_BYTES
                                             }
-                                            is Result.Success -> {
-                                                sendStatus = org.oncraft.net.ApplicationCommandStatus.ACCEPTED
-                                                sendCode = validated.value.outcomeCode
-                                                sendPayload = validated.value.payload
-                                                sendTick = hostTickCounter
+                                        } else false
+                                        if (budgetExceeded) {
+                                            sendStatus = org.oncraft.net.ApplicationCommandStatus.REJECTED
+                                            sendCode = "IDEMPOTENCY_STORE_FULL"
+                                            sendPayload = null
+                                            sendTick = null
+                                        } else {
+                                            val committed = try {
+                                                decision.commit()
+                                            } catch (t: Exception) {
+                                                Result.Failure(org.oncraft.core.errors.OnCraftError.ValidationError("Application command commit failed"))
+                                            }
+                                            when (committed) {
+                                                is Result.Failure -> {
+                                                    quarantine = true
+                                                    sendStatus = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE
+                                                    sendCode = "HANDLER_FAILED"
+                                                }
+                                                is Result.Success -> {
+                                                    sendStatus = org.oncraft.net.ApplicationCommandStatus.ACCEPTED
+                                                    sendCode = validated.value.outcomeCode
+                                                    sendPayload = validated.value.payload
+                                                    sendTick = hostTickCounter
+                                                    if (registered.persistenceAdapter != null) {
+                                                        val receiptKey = applicationCommandReceiptKey(item.playerId, item.request.commandId)
+                                                        // Capacity/byte-budget checked before commit; store the accepted receipt.
+                                                        applicationCommandReceipts[receiptKey] = StoredApplicationCommandReceipt(
+                                                            playerId = item.playerId,
+                                                            commandId = item.request.commandId,
+                                                            commandType = item.request.commandType,
+                                                            scope = item.rule.scope,
+                                                            pocketId = item.request.pocketId,
+                                                            locationGeneration = item.request.pocketGeneration,
+                                                            policyGeneration = item.admittedPolicyGeneration,
+                                                            payloadDigest = ApplicationCommandValidation.payloadDigestHex(item.request.payload),
+                                                            outcomeCode = validated.value.outcomeCode,
+                                                            resultPayload = validated.value.payload,
+                                                            committedHostTick = hostTickCounter,
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1419,8 +1704,11 @@ class NetworkHost private constructor(
             }
 
             if (quarantine) {
+                val quarantinedAdapter = applicationCommandHandler?.persistenceAdapter
                 applicationCommandHandlerQuarantined = true
                 applicationCommandHandler = null
+                applicationCommandReceipts.clear()
+                try { quarantinedAdapter?.close() } catch (_: Throwable) {}
                 // fail closed: stop future calls; remaining queued items get NO_HANDLER.
             }
             send(sendStatus, sendCode, sendTick, sendPayload)
@@ -1918,6 +2206,118 @@ class NetworkHost private constructor(
             heartbeatTimeoutTicks: Int = 0,
             rateLimiterFactory: InboundRateLimiterFactory = InboundRateLimiterFactory.UNLIMITED,
             runtimeFactories: Map<String, PocketRuntimeCheckpointFactory> = emptyMap(),
+        ): Result<NetworkHost> = bindFromCheckpointWithApplicationPersistence(
+            checkpoint = checkpoint,
+            hostId = hostId,
+            port = port,
+            protocolVersion = protocolVersion,
+            maxFrameBytes = maxFrameBytes,
+            serverFactory = serverFactory,
+            sharedSecret = sharedSecret,
+            bindAddress = bindAddress,
+            reconnectGraceTicks = reconnectGraceTicks,
+            heartbeatTimeoutTicks = heartbeatTimeoutTicks,
+            rateLimiterFactory = rateLimiterFactory,
+            runtimeFactories = runtimeFactories,
+            applicationCommandPersistenceFactory = null,
+        )
+
+        /** Opt-in v3 restore: validates app-command persistence factory before listener bind. */
+        fun bindFromApplicationCheckpoint(
+            checkpoint: ApplicationPocketHostCheckpoint,
+            hostId: String = "host",
+            port: Int = 0,
+            protocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
+            maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
+            serverFactory: NetServerFactory = PlaintextNetTransportFactory,
+            sharedSecret: String? = null,
+            bindAddress: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
+            reconnectGraceTicks: Int = DEFAULT_RECONNECT_GRACE_TICKS,
+            heartbeatTimeoutTicks: Int = 0,
+            rateLimiterFactory: InboundRateLimiterFactory = InboundRateLimiterFactory.UNLIMITED,
+            runtimeFactories: Map<String, PocketRuntimeCheckpointFactory> = emptyMap(),
+            applicationCommandPersistenceFactory: ApplicationCommandPersistenceFactory? = null,
+        ): Result<NetworkHost> {
+            val decoded = when (val e = PocketHostCheckpointCodec.encodeApplication(checkpoint)) {
+                is Result.Failure -> return e
+                is Result.Success -> when (val d = PocketHostCheckpointCodec.decodeApplication(e.value)) {
+                    is Result.Failure -> return d
+                    is Result.Success -> d.value
+                }
+            }
+            return bindFromCheckpointInternal(
+                checkpoint = decoded.base,
+                applicationCommandSnapshot = decoded.applicationCommandSnapshot,
+                hostId = hostId,
+                port = port,
+                protocolVersion = protocolVersion,
+                maxFrameBytes = maxFrameBytes,
+                serverFactory = serverFactory,
+                sharedSecret = sharedSecret,
+                bindAddress = bindAddress,
+                reconnectGraceTicks = reconnectGraceTicks,
+                heartbeatTimeoutTicks = heartbeatTimeoutTicks,
+                rateLimiterFactory = rateLimiterFactory,
+                runtimeFactories = runtimeFactories,
+                applicationCommandPersistenceFactory = applicationCommandPersistenceFactory,
+            )
+        }
+
+        fun bindFromCheckpointWithApplicationPersistence(
+            checkpoint: PocketHostCheckpoint,
+            hostId: String = "host",
+            port: Int = 0,
+            protocolVersion: Int = NetProtocol.PROTOCOL_VERSION,
+            maxFrameBytes: Int = NetFrames.MAX_FRAME_BYTES,
+            serverFactory: NetServerFactory = PlaintextNetTransportFactory,
+            sharedSecret: String? = null,
+            bindAddress: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
+            reconnectGraceTicks: Int = DEFAULT_RECONNECT_GRACE_TICKS,
+            heartbeatTimeoutTicks: Int = 0,
+            rateLimiterFactory: InboundRateLimiterFactory = InboundRateLimiterFactory.UNLIMITED,
+            runtimeFactories: Map<String, PocketRuntimeCheckpointFactory> = emptyMap(),
+            applicationCommandPersistenceFactory: ApplicationCommandPersistenceFactory? = null,
+        ): Result<NetworkHost> {
+            val detached = when (val e = PocketHostCheckpointCodec.encode(checkpoint)) {
+                is Result.Failure -> return e
+                is Result.Success -> when (val d = PocketHostCheckpointCodec.decode(e.value)) {
+                    is Result.Failure -> return d
+                    is Result.Success -> d.value
+                }
+            }
+            return bindFromCheckpointInternal(
+                checkpoint = detached,
+                applicationCommandSnapshot = null,
+                hostId = hostId,
+                port = port,
+                protocolVersion = protocolVersion,
+                maxFrameBytes = maxFrameBytes,
+                serverFactory = serverFactory,
+                sharedSecret = sharedSecret,
+                bindAddress = bindAddress,
+                reconnectGraceTicks = reconnectGraceTicks,
+                heartbeatTimeoutTicks = heartbeatTimeoutTicks,
+                rateLimiterFactory = rateLimiterFactory,
+                runtimeFactories = runtimeFactories,
+                applicationCommandPersistenceFactory = applicationCommandPersistenceFactory,
+            )
+        }
+
+        private fun bindFromCheckpointInternal(
+            checkpoint: PocketHostCheckpoint,
+            applicationCommandSnapshot: ApplicationCommandCheckpointSnapshot?,
+            hostId: String,
+            port: Int,
+            protocolVersion: Int,
+            maxFrameBytes: Int,
+            serverFactory: NetServerFactory,
+            sharedSecret: String?,
+            bindAddress: InetAddress,
+            reconnectGraceTicks: Int,
+            heartbeatTimeoutTicks: Int,
+            rateLimiterFactory: InboundRateLimiterFactory,
+            runtimeFactories: Map<String, PocketRuntimeCheckpointFactory>,
+            applicationCommandPersistenceFactory: ApplicationCommandPersistenceFactory?,
         ): Result<NetworkHost> {
             if (hostId.isBlank()) {
                 return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "hostId must not be blank"))
@@ -1934,42 +2334,53 @@ class NetworkHost private constructor(
                     is Result.Success -> Unit
                 }
             }
-            // Detach all caller-owned lists and validate both DTO and encoded size before any bind.
-            val detached = when (val encoded = PocketHostCheckpointCodec.encode(checkpoint)) {
-                is Result.Failure -> return encoded
-                is Result.Success -> when (val decoded = PocketHostCheckpointCodec.decode(encoded.value)) {
-                    is Result.Failure -> return decoded
-                    is Result.Success -> decoded.value
-                }
-            }
             val factories = runtimeFactories.toMap() // defensive copy
             // Preflight runtime restore requirements before any factory call or listener bind.
-            if (detached.version == PocketHostCheckpoint.VERSION) {
-                if (detached.runtimeSnapshots.isNotEmpty()) {
+            if (checkpoint.version == PocketHostCheckpoint.VERSION) {
+                if (checkpoint.runtimeSnapshots.isNotEmpty()) {
                     return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "v1 checkpoint must not contain runtimeSnapshots"))
                 }
-            } else if (detached.version == PocketHostCheckpoint.VERSION_WITH_RUNTIMES) {
-                if (detached.runtimeSnapshots.isEmpty()) {
+                if (applicationCommandSnapshot != null) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "v1 checkpoint must not contain applicationCommandSnapshot"))
+                }
+            } else if (checkpoint.version == PocketHostCheckpoint.VERSION_WITH_RUNTIMES) {
+                if (checkpoint.runtimeSnapshots.isEmpty()) {
                     return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "v2 checkpoint requires runtimeSnapshots"))
                 }
-                for (snap in detached.runtimeSnapshots) {
+                if (applicationCommandSnapshot != null) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "v2 checkpoint must not contain applicationCommandSnapshot"))
+                }
+                for (snap in checkpoint.runtimeSnapshots) {
                     if (snap.typeId !in factories) {
                         return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Missing runtime factory for typeId '${snap.typeId}'"))
                     }
                 }
+            } else if (checkpoint.version == PocketHostCheckpoint.VERSION_WITH_APP_COMMANDS) {
+                val appSnap = applicationCommandSnapshot
+                    ?: return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "v3 checkpoint requires applicationCommandSnapshot"))
+                if (checkpoint.runtimeSnapshots.isNotEmpty()) {
+                    for (snap in checkpoint.runtimeSnapshots) {
+                        if (snap.typeId !in factories) {
+                            return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Missing runtime factory for typeId '${snap.typeId}'"))
+                        }
+                    }
+                }
+                if (applicationCommandPersistenceFactory == null) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Missing application command persistence factory"))
+                }
             } else {
-                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Unsupported checkpoint version ${detached.version}"))
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Unsupported checkpoint version ${checkpoint.version}"))
             }
 
-            val maxPlayers = detached.maxPlayers
-            val seed = detached.seed
-            val defaultPocketId = detached.defaultPocketId
+            val maxPlayers = checkpoint.maxPlayers
+            val seed = checkpoint.seed
+            val defaultPocketId = checkpoint.defaultPocketId
 
             // Restore everything before binding/listening. No partial listener, no active host mutated.
             val restoredWorlds = linkedMapOf<String, NetworkWorld>()
             val restoredPolicies = linkedMapOf<String, PocketTimePolicy>()
             val restoredPolicyGenerations = linkedMapOf<String, Long>()
-            for (entry in detached.pockets.sortedBy { it.pocketId }) {
+            for (entry in checkpoint.pockets.sortedBy { it.pocketId }) {
                 val world = NetworkWorld(maxPlayers = maxPlayers)
                 when (val restored = world.restore(entry.world)) {
                     is Result.Failure -> return restored
@@ -1985,26 +2396,129 @@ class NetworkHost private constructor(
             val defaultWorld = restoredWorlds[defaultPocketId]
                 ?: return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Checkpoint missing default pocket"))
 
-            val knownPocketIds = detached.pockets.map { it.pocketId }.sorted()
+            val knownPocketIds = checkpoint.pockets.map { it.pocketId }.sorted()
             val restoredLocations = when (val reg = PlayerLocationRegistry.restored(
                 defaultPocketId = defaultPocketId,
                 knownPocketIds = knownPocketIds,
-                locations = detached.locations.sortedBy { it.playerId },
-                generationHighWater = detached.registryGeneration,
+                locations = checkpoint.locations.sortedBy { it.playerId },
+                generationHighWater = checkpoint.registryGeneration,
             )) {
                 is Result.Failure -> return reg
                 is Result.Success -> reg.value
             }
             val restoredJournal = when (val j = PocketEventJournal.restored(
-                nextSequence = detached.journal.nextSequence,
-                retained = detached.journal.retained.toList(),
+                nextSequence = checkpoint.journal.nextSequence,
+                retained = checkpoint.journal.retained.toList(),
             )) {
                 is Result.Failure -> return j
                 is Result.Success -> j.value
             }
 
             // Reserved saved roster: all saved players until first valid non-spectator admission.
-            val reserved = detached.locations.map { it.playerId }.toSortedSet()
+            val reserved = checkpoint.locations.map { it.playerId }.toSortedSet()
+
+            var restoredAppHandler: RegisteredApplicationCommandHandler? = null
+            var restoredAppReceipts: LinkedHashMap<String, StoredApplicationCommandReceipt> = linkedMapOf()
+            val appSnap = applicationCommandSnapshot
+            fun closeRestoredAppAdapter() {
+                val adapter = restoredAppHandler?.persistenceAdapter ?: return
+                try { adapter.close() } catch (_: Throwable) {}
+            }
+            if (appSnap != null) {
+                val factory = applicationCommandPersistenceFactory
+                    ?: return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Missing application command persistence factory"))
+                val factoryTypeId = try { factory.handlerTypeId } catch (t: Throwable) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory type lookup failed: ${t.message ?: t::class.simpleName}", t))
+                }
+                val factorySchemaVersion = try { factory.handlerSchemaVersion } catch (t: Throwable) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory schema lookup failed: ${t.message ?: t::class.simpleName}", t))
+                }
+                val factoryRules = try { factory.declaredRules } catch (t: Throwable) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory rules lookup failed: ${t.message ?: t::class.simpleName}", t))
+                }
+                if (factoryTypeId != appSnap.handlerTypeId) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory type mismatch"))
+                }
+                if (factorySchemaVersion != appSnap.handlerSchemaVersion) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory schema mismatch"))
+                }
+                val declaredRuleMap = LinkedHashMap<String, ApplicationCommandRule>(factoryRules.size)
+                for (rule in factoryRules) {
+                    if (rule.commandType in declaredRuleMap) {
+                        return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory rules contain duplicate commandType '${rule.commandType}'"))
+                    }
+                    declaredRuleMap[rule.commandType] = ApplicationCommandRule(rule.scope)
+                }
+                val validatedFactoryRules = when (val vr = ApplicationCommandValidation.validateRules(declaredRuleMap)) {
+                    is Result.Failure -> return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory rules are invalid: ${vr.error.message}", vr.error))
+                    is Result.Success -> vr.value
+                }
+                val canonicalFactoryRules = ApplicationCommandValidation.canonicalRuleSnapshots(validatedFactoryRules)
+                if (canonicalFactoryRules != factoryRules) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory rules must be canonical"))
+                }
+                if (canonicalFactoryRules != appSnap.rules) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command persistence factory rules do not match snapshot"))
+                }
+
+                val created = try {
+                    factory.create()
+                } catch (t: Throwable) {
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command adapter create failed: ${t.message ?: t::class.simpleName}", t))
+                }
+                val adapter = when (created) {
+                    is Result.Failure -> return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command adapter create failed: ${created.error.message}", created.error))
+                    is Result.Success -> created.value
+                }
+                val adapterTypeId = try { adapter.handlerTypeId } catch (t: Throwable) {
+                    try { adapter.close() } catch (_: Throwable) {}
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command adapter type lookup failed: ${t.message ?: t::class.simpleName}", t))
+                }
+                val adapterSchemaVersion = try { adapter.handlerSchemaVersion } catch (t: Throwable) {
+                    try { adapter.close() } catch (_: Throwable) {}
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command adapter schema lookup failed: ${t.message ?: t::class.simpleName}", t))
+                }
+                if (adapterTypeId != appSnap.handlerTypeId || adapterSchemaVersion != appSnap.handlerSchemaVersion) {
+                    try { adapter.close() } catch (_: Throwable) {}
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Restored application command adapter type/schema mismatch"))
+                }
+                if (!ApplicationCommandCheckpointSnapshot.HANDLER_TYPE_ID_REGEX.matches(adapterTypeId) ||
+                    adapterSchemaVersion < 1 || adapterSchemaVersion > ApplicationCommandCheckpointSnapshot.MAX_HANDLER_SCHEMA_VERSION) {
+                    try { adapter.close() } catch (_: Throwable) {}
+                    return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Restored application command adapter metadata is invalid"))
+                }
+                // Restore app-owned state exactly once after validation.
+                when (val rr = try { adapter.restoreAppState(appSnap.appStatePayload) } catch (t: Throwable) { Result.Failure(OnCraftError.ValidationError(t.message ?: "restore failed")) }) {
+                    is Result.Failure -> {
+                        try { adapter.close() } catch (_: Throwable) {}
+                        return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Application command adapter restore failed: ${rr.error.message}", rr.error))
+                    }
+                    is Result.Success -> Unit
+                }
+                val receipts = LinkedHashMap<String, StoredApplicationCommandReceipt>(appSnap.acceptedReceipts.size)
+                for (r in appSnap.acceptedReceipts) {
+                    val key = r.playerId + "\u0000" + r.commandId
+                    if (key in receipts) {
+                        try { adapter.close() } catch (_: Throwable) {}
+                        return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Duplicate application command receipt in snapshot"))
+                    }
+                    receipts[key] = StoredApplicationCommandReceipt(
+                        playerId = r.playerId,
+                        commandId = r.commandId,
+                        commandType = r.commandType,
+                        scope = r.scope,
+                        pocketId = r.pocketId,
+                        locationGeneration = r.locationGeneration,
+                        policyGeneration = r.policyGeneration,
+                        payloadDigest = r.payloadDigest,
+                        outcomeCode = r.outcomeCode,
+                        resultPayload = r.resultPayload,
+                        committedHostTick = r.committedHostTick,
+                    )
+                }
+                restoredAppReceipts = receipts
+                restoredAppHandler = RegisteredApplicationCommandHandler(validatedFactoryRules, adapter, adapter, adapterTypeId, adapterSchemaVersion, canonicalFactoryRules)
+            }
 
             // Create runtimes before opening listener. Ownership stays here until host construction succeeds.
             val restoredRuntimes = linkedMapOf<String, PocketRuntime>()
@@ -2017,8 +2531,9 @@ class NetworkHost private constructor(
                         // Best-effort cleanup; close must remain safe.
                     }
                 }
+                closeRestoredAppAdapter()
             }
-            for (snap in detached.runtimeSnapshots.sortedBy { it.pocketId }) {
+            for (snap in checkpoint.runtimeSnapshots.sortedBy { it.pocketId }) {
                 val factory = factories[snap.typeId]
                     ?: run {
                         closeCreatedRuntimes()
@@ -2088,7 +2603,7 @@ class NetworkHost private constructor(
                     rateLimiterFactory = rateLimiterFactory,
                     director = null,
                     restored = RestoredHostState(
-                        hostTick = detached.hostTick,
+                        hostTick = checkpoint.hostTick,
                         locations = restoredLocations,
                         pocketWorlds = restoredWorlds,
                         pocketPolicies = restoredPolicies,
@@ -2096,6 +2611,8 @@ class NetworkHost private constructor(
                         eventJournal = restoredJournal,
                         reservedSavedPlayerIds = reserved,
                         pocketRuntimes = restoredRuntimes,
+                        applicationCommandHandler = restoredAppHandler,
+                        applicationCommandReceipts = restoredAppReceipts,
                     ),
                 )
             } catch (t: Exception) {
