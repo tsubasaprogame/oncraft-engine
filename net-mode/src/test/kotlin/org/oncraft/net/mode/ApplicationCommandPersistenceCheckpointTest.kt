@@ -355,6 +355,214 @@ class ApplicationCommandPersistenceCheckpointTest {
     }
 
     @Test
+    fun `pocket transfer preserves per-player receipt identity and replay before location gate`() {
+        val rules = mapOf(
+            "camp.progress" to ApplicationCommandRule(ApplicationCommandScope.CAMPAIGN_GLOBAL),
+            "pocket.act" to ApplicationCommandRule(ApplicationCommandScope.CURRENT_POCKET_STEP),
+        )
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val adapter = PersistentAdapter(initialState = "count=0")
+        // Register persistent adapter before connect.
+        host.registerPersistentApplicationCommandHandler(rules, adapter).getOrThrow()
+        host.registerPocket("pocket-b").getOrThrow()
+
+        val c1 = NetworkClient.connect("player-1", host.port).getOrThrow()
+        val c2 = NetworkClient.connect("player-2", host.port).getOrThrow()
+        val json: String
+        // Original accepted requests/results captured before save (immutable evidence).
+        val p1CmdId = "cmd-shared"
+        val p1CmdType = "camp.progress"
+        val p1Payload = """{"op":"p1"}"""
+        val p1PocketId: String
+        val p1Generation: Long
+        val p1FirstCommittedTick: Long
+        val p1FirstOutcome: String
+        val p1FirstResultPayload: String?
+        val p2CmdId = "cmd-shared"
+        val p2CmdType = "camp.progress"
+        val p2Payload = """{"op":"p2"}"""
+        val p2PocketId: String
+        val p2Generation: Long
+        val p2FirstCommittedTick: Long
+        val p2FirstOutcome: String
+        val p2FirstResultPayload: String?
+        try {
+            awaitCondition("handshake") {
+                c1.poll(); c2.poll(); host.poll()
+                c1.ready && c2.ready && host.readyPlayerIds.sorted() == listOf("player-1", "player-2")
+            }
+            assertIs<Result.Success<PlayerLocation>>(host.movePlayerToPocket("player-2", "pocket-b"))
+            val loc1 = host.playerLocation("player-1")
+            val loc2 = host.playerLocation("player-2")
+            assertEquals(PlayerLocationRegistry.DEFAULT_POCKET_ID, loc1.pocketId)
+            assertEquals("pocket-b", loc2.pocketId)
+            p1PocketId = loc1.pocketId
+            p1Generation = loc1.generation
+            p2PocketId = loc2.pocketId
+            p2Generation = loc2.generation
+
+            // Same commandId, distinct bound player identities => distinct accepted commits.
+            Thread.sleep(160L)
+            c1.sendApplicationCommand(1L, p1CmdId, p1CmdType, p1PocketId, p1Generation, p1Payload).getOrThrow()
+            queued(host, 1)
+            host.tick().getOrThrow()
+            awaitCondition("p1 accepted") { c1.poll(); c2.poll(); host.poll(); c1.latestApplicationCommandResult?.requestId == 1L }
+            val p1First = c1.latestApplicationCommandResult!!
+            assertEquals(ApplicationCommandStatus.ACCEPTED, p1First.status)
+            assertEquals("OK", p1First.outcomeCode)
+            p1FirstCommittedTick = p1First.committedHostTick!!
+            p1FirstOutcome = p1First.outcomeCode!!
+            p1FirstResultPayload = p1First.payload
+
+            Thread.sleep(160L)
+            c2.sendApplicationCommand(1L, p2CmdId, p2CmdType, p2PocketId, p2Generation, p2Payload).getOrThrow()
+            queued(host, 1)
+            host.tick().getOrThrow()
+            awaitCondition("p2 accepted") { c1.poll(); c2.poll(); host.poll(); c2.latestApplicationCommandResult?.requestId == 1L }
+            val p2First = c2.latestApplicationCommandResult!!
+            assertEquals(ApplicationCommandStatus.ACCEPTED, p2First.status)
+            assertEquals("OK", p2First.outcomeCode)
+            p2FirstCommittedTick = p2First.committedHostTick!!
+            p2FirstOutcome = p2First.outcomeCode!!
+            p2FirstResultPayload = p2First.payload
+            assertTrue(p1FirstResultPayload != p2FirstResultPayload, "original accepted receipts must have distinguishable payloads")
+            assertEquals(2, adapter.commits)
+            assertEquals("count=2", adapter.state)
+
+            // Save explicit v3 checkpoint.
+            assertIs<Result.Failure>(host.captureCheckpoint())
+            val cp = host.captureApplicationCheckpoint().getOrThrow()
+            json = PocketHostCheckpointCodec.encodeApplication(cp).getOrThrow()
+            val decoded = PocketHostCheckpointCodec.decodeApplication(json).getOrThrow()
+            assertEquals(2, decoded.applicationCommandSnapshot.acceptedReceipts.size)
+            assertTrue(decoded.applicationCommandSnapshot.acceptedReceipts.any { it.playerId == "player-1" && it.commandId == p1CmdId && it.pocketId == p1PocketId })
+            assertTrue(decoded.applicationCommandSnapshot.acceptedReceipts.any { it.playerId == "player-2" && it.commandId == p2CmdId && it.pocketId == p2PocketId })
+        } finally {
+            runCatching { c1.close() }
+            runCatching { c2.close() }
+            host.close()
+        }
+
+        val restoredAdapter = PersistentAdapter(initialState = "stale")
+        val factory = Factory(
+            declaredRules = listOf(
+                ApplicationCommandRuleSnapshot("camp.progress", ApplicationCommandScope.CAMPAIGN_GLOBAL),
+                ApplicationCommandRuleSnapshot("pocket.act", ApplicationCommandScope.CURRENT_POCKET_STEP),
+            ),
+            make = { restoredAdapter },
+        )
+        val restoredHost = NetworkHost.bindFromApplicationCheckpoint(
+            PocketHostCheckpointCodec.decodeApplication(json).getOrThrow(),
+            port = 0,
+            applicationCommandPersistenceFactory = factory,
+        ).getOrThrow()
+        val r1 = NetworkClient.connect("player-1", restoredHost.port).getOrThrow()
+        val r2 = NetworkClient.connect("player-2", restoredHost.port).getOrThrow()
+        try {
+            awaitCondition("restored handshake") {
+                r1.poll(); r2.poll(); restoredHost.poll()
+                r1.ready && r2.ready && restoredHost.readyPlayerIds.sorted() == listOf("player-1", "player-2")
+            }
+            assertEquals("count=2", restoredAdapter.state)
+            assertEquals(1, restoredAdapter.restoreCalls)
+            assertEquals(p1PocketId, restoredHost.playerLocation("player-1").pocketId)
+            assertEquals(p2PocketId, restoredHost.playerLocation("player-2").pocketId)
+
+            val oldLoc1 = restoredHost.playerLocation("player-1")
+            assertEquals(p1PocketId, oldLoc1.pocketId)
+            assertEquals(p1Generation, oldLoc1.generation)
+            assertIs<Result.Success<PlayerLocation>>(restoredHost.movePlayerToPocket("player-1", "pocket-b"))
+            val movedLoc1 = restoredHost.playerLocation("player-1")
+            assertEquals("pocket-b", movedLoc1.pocketId)
+            assertTrue(movedLoc1.generation != oldLoc1.generation)
+
+            val commitsBeforeReplay = restoredAdapter.commits
+            val prepareBeforeReplay = restoredAdapter.prepareCalls
+
+            // Replay prior exact original request (old pocket/generation/payload) with new transport requestId.
+            // Must replay before location gate: no prepare/commit/queue.
+            Thread.sleep(160L)
+            r1.sendApplicationCommand(2L, p1CmdId, p1CmdType, p1PocketId, p1Generation, p1Payload).getOrThrow()
+            awaitCondition("p1 replay") { r1.poll(); r2.poll(); restoredHost.poll(); r1.latestApplicationCommandResult?.requestId == 2L }
+            val replay = r1.latestApplicationCommandResult!!
+            assertEquals(ApplicationCommandStatus.ACCEPTED, replay.status)
+            assertEquals(p1FirstOutcome, replay.outcomeCode)
+            assertEquals(p1FirstCommittedTick, replay.committedHostTick)
+            assertEquals(p1FirstResultPayload, replay.payload)
+            assertEquals(0, restoredHost.pendingApplicationCommandCount)
+            assertEquals(commitsBeforeReplay, restoredAdapter.commits)
+            assertEquals(prepareBeforeReplay, restoredAdapter.prepareCalls)
+
+            // Same commandId but current pocket/generation (different location identity) => conflict, no mutation.
+            Thread.sleep(160L)
+            r1.sendApplicationCommand(3L, p1CmdId, p1CmdType, movedLoc1.pocketId, movedLoc1.generation, p1Payload).getOrThrow()
+            awaitCondition("p1 conflict") { r1.poll(); r2.poll(); restoredHost.poll(); r1.latestApplicationCommandResult?.requestId == 3L }
+            val conflict = r1.latestApplicationCommandResult!!
+            assertEquals(ApplicationCommandStatus.REJECTED, conflict.status)
+            assertEquals("IDEMPOTENCY_CONFLICT", conflict.outcomeCode)
+            assertEquals(commitsBeforeReplay, restoredAdapter.commits)
+            assertEquals(prepareBeforeReplay, restoredAdapter.prepareCalls)
+
+            // Fresh commandId at valid current pocket/generation => one actual commit with correct pocket context.
+            Thread.sleep(160L)
+            r1.sendApplicationCommand(4L, "cmd-new-after-move", "pocket.act", movedLoc1.pocketId, movedLoc1.generation, """{"op":"p1b"}""").getOrThrow()
+            queued(restoredHost, 1)
+            restoredHost.tick().getOrThrow()
+            awaitCondition("p1 fresh after move") { r1.poll(); r2.poll(); restoredHost.poll(); r1.latestApplicationCommandResult?.requestId == 4L }
+            val fresh = r1.latestApplicationCommandResult!!
+            assertEquals(ApplicationCommandStatus.ACCEPTED, fresh.status)
+            assertEquals(commitsBeforeReplay + 1, restoredAdapter.commits)
+            assertEquals(prepareBeforeReplay + 1, restoredAdapter.prepareCalls)
+
+            // Other player's same commandId preserved own original outcome (independent identity).
+            Thread.sleep(160L)
+            r2.sendApplicationCommand(2L, p2CmdId, p2CmdType, p2PocketId, p2Generation, p2Payload).getOrThrow()
+            awaitCondition("p2 replay preserved") { r1.poll(); r2.poll(); restoredHost.poll(); r2.latestApplicationCommandResult?.requestId == 2L }
+            val p2Replay = r2.latestApplicationCommandResult!!
+            assertEquals(ApplicationCommandStatus.ACCEPTED, p2Replay.status)
+            assertEquals(p2FirstOutcome, p2Replay.outcomeCode)
+            assertEquals(p2FirstCommittedTick, p2Replay.committedHostTick)
+            assertEquals(p2FirstResultPayload, p2Replay.payload)
+            assertEquals(0, restoredHost.pendingApplicationCommandCount)
+            assertEquals(prepareBeforeReplay + 1, restoredAdapter.prepareCalls)
+            assertEquals(commitsBeforeReplay + 1, restoredAdapter.commits)
+
+            // Spectator path: spectator must never replay or mutate. Use a fresh spectator id.
+            // (Existing-player-id spectator reconnect is not exercised here; see report limitation.)
+            val spec = NetworkClient.connect("spectator-1", restoredHost.port, spectator = true).getOrThrow()
+            try {
+                awaitCondition("spectator ready") { r1.poll(); r2.poll(); spec.poll(); restoredHost.poll(); spec.ready }
+                val commitsBeforeSpec = restoredAdapter.commits
+                val prepareBeforeSpec = restoredAdapter.prepareCalls
+                Thread.sleep(160L)
+                spec.sendApplicationCommand(1L, p1CmdId, p1CmdType, p1PocketId, p1Generation, p1Payload).getOrThrow()
+                awaitCondition("spectator unavailable") { r1.poll(); r2.poll(); spec.poll(); restoredHost.poll(); spec.latestApplicationCommandResult?.requestId == 1L }
+                val specRes = spec.latestApplicationCommandResult!!
+                assertEquals(ApplicationCommandStatus.UNAVAILABLE, specRes.status)
+                assertEquals("NO_HANDLER", specRes.outcomeCode)
+                assertEquals(0, restoredHost.pendingApplicationCommandCount)
+                assertEquals(commitsBeforeSpec, restoredAdapter.commits)
+                assertEquals(prepareBeforeSpec, restoredAdapter.prepareCalls)
+            } finally {
+                runCatching { spec.close() }
+            }
+
+            // Final checkpoint: both player receipts preserved (distinct identities), moved player has new accepted cmd.
+            val cp2 = restoredHost.captureApplicationCheckpoint().getOrThrow()
+            val snap2 = cp2.applicationCommandSnapshot
+            assertEquals("count=3", snap2.appStatePayload)
+            assertEquals(3, snap2.acceptedReceipts.size)
+            assertTrue(snap2.acceptedReceipts.any { it.playerId == "player-1" && it.commandId == p1CmdId && it.pocketId == p1PocketId })
+            assertTrue(snap2.acceptedReceipts.any { it.playerId == "player-1" && it.commandId == "cmd-new-after-move" && it.pocketId == "pocket-b" })
+            assertTrue(snap2.acceptedReceipts.any { it.playerId == "player-2" && it.commandId == p2CmdId && it.pocketId == p2PocketId })
+        } finally {
+            runCatching { r1.close() }
+            runCatching { r2.close() }
+            restoredHost.close()
+        }
+    }
+
+    @Test
     fun `v3 with runtime snapshots round trips and v2 semantics remain strict`() {
         val snap = ApplicationCommandCheckpointSnapshot(
             handlerTypeId = "test.app",
