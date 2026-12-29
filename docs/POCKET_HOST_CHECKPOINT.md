@@ -1,0 +1,87 @@
+# Pocket Host Checkpoint (ARCH029)
+
+Public engine-only persistence pattern for accepted authoritative pocket-host checkpoint state through the existing `:save-model` (`GameSaveService` / `SaveRegistry`).
+
+## Scope
+
+- Uses existing engine only: `PocketHostCheckpoint` + `PocketHostCheckpointCodec` + `NetworkHost.captureCheckpoint()` / `NetworkHost.bindFromCheckpoint(...)`.
+- No new production storage engine. No mandatory runtime dependency. No global ECS.
+- Application-owned integration (copyable): the game/app decides slot naming, when to save, and where to store files.
+- Optional authoritative server may be local or dedicated; this does not promise live host transfer/migration.
+
+## Save section envelope (explicit)
+
+`SaveRegistry` does **not** persist `SaveSection.sectionVersion`. The envelope version is stored explicitly in section payload.
+
+- Section id: `pocket-host` (fixed literal)
+- Section payload (exact schema): `{"version": 1, "checkpointJson": "<strict checkpoint JSON string>"}`
+
+```kotlin
+class PocketHostSaveSection(
+    private val checkpointJson: String,
+) : org.oncraft.save.model.SaveSection {
+    override val sectionId: String = "pocket-host"
+    override val sectionVersion: Int = 1 // not persisted by SaveRegistry
+    override fun serialize(): Any = mapOf(
+        "version" to 1,
+        "checkpointJson" to checkpointJson, // strict PocketHostCheckpointCodec JSON string
+    )
+}
+```
+
+Why string: `checkpointJson` is the strict `PocketHostCheckpointCodec` JSON string, preserving full-precision doubles / signed zero / Unicode and checkpoint codec validation independently of outer save-mapper normalization.
+
+## Save (strict order)
+
+1. Capture at a committed, quiescent tick: `host.captureCheckpoint()` (fails for unsupported attached runtime/director/pending work etc.).
+2. Encode/prevalidate: `PocketHostCheckpointCodec.encode(checkpoint).getOrThrow()`.
+3. Only then register section and save: `registry.register(PocketHostSaveSection(checkpointJson)); service.save(slot)`.
+4. Use a fixed trusted literal slot. Use a temp dir / controlled save dir.
+
+If capture/encode fails: do **not** register, do **not** save, do **not** overwrite an existing good slot.
+
+## Load (strict fail-closed order)
+
+Load with a fresh `GameSaveService`/`SaveRegistry` from disk, then validate before bind:
+
+1. Require section `pocket-host` exists.
+2. Require section node is an object with **exactly** fields `version`, `checkpointJson`.
+3. Require `version` is integral `1` (reject string/float/coercion).
+4. Require `checkpointJson` is textual and bounded (`<= PocketHostCheckpoint.MAX_JSON_BYTES` UTF-8 bytes).
+5. Decode with `PocketHostCheckpointCodec.decode(checkpointJson)` (strict checkpoint validation).
+6. Only after validation call `NetworkHost.bindFromCheckpoint(checkpoint, ...)`.
+
+Missing/invalid section/version/type/unknown field/malformed/oversize/inner-invalid checkpoint must fail closed before any listener bind.
+
+```kotlin
+// Imports: org.oncraft.core.errors.Result, org.oncraft.core.errors.OnCraftError,
+// org.oncraft.net.mode.PocketHostCheckpoint, org.oncraft.net.mode.PocketHostCheckpointCodec.
+fun fail(message: String): Result.Failure = Result.Failure(OnCraftError.ValidationError(message))
+
+fun loadPocketHostCheckpoint(sectionNode: com.fasterxml.jackson.databind.JsonNode?): Result<PocketHostCheckpoint> {
+    if (sectionNode == null || sectionNode.isNull) return fail("Missing save section 'pocket-host'")
+    if (!sectionNode.isObject) return fail("Section 'pocket-host' must be an object")
+    val obj = sectionNode as com.fasterxml.jackson.databind.node.ObjectNode
+    val names = linkedSetOf<String>(); val it = obj.fieldNames(); while (it.hasNext()) names += it.next()
+    if (names != setOf("version", "checkpointJson")) return fail("Section 'pocket-host' must contain exactly fields [version, checkpointJson]")
+
+    val v = obj.get("version")
+    if (v == null || !v.isIntegralNumber || v.isFloatingPointNumber || !v.canConvertToInt() || v.intValue() != 1)
+        return fail("Section 'pocket-host' version must be integral 1")
+
+    val cj = obj.get("checkpointJson")
+    if (cj == null || !cj.isTextual) return fail("Section 'pocket-host' checkpointJson must be a string")
+    val json = cj.textValue()
+    if (json.length > PocketHostCheckpoint.MAX_JSON_BYTES || json.toByteArray(Charsets.UTF_8).size > PocketHostCheckpoint.MAX_JSON_BYTES)
+        return fail("Section 'pocket-host' checkpointJson exceeds strict bound")
+
+    return PocketHostCheckpointCodec.decode(json) // strict
+}
+```
+
+## Limits / security caveats
+
+- No fsync/durability guarantee beyond existing save-model atomic file replacement behavior.
+- Existing outer save parser is permissive and reads the whole file; the strict inner validation is not a general untrusted-file size or duplicate-field defense. Keep the save directory controlled.
+- Checkpoint does not save auth secrets / network identity secrets. Restored host/network identity is not strong authentication; caller must configure appropriate auth/TLS. No host transfer promise.
+- Existing engine/runtime adapters are out of scope here (next phase: opt-in runtime snapshot adapters separately).

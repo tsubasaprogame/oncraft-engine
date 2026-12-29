@@ -23,4 +23,5 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(project(":mode-runtime"))
+    testImplementation(project(":save-model"))
 }
