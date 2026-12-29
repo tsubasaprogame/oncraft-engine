@@ -38,11 +38,18 @@ object NetJson {
     const val MAX_POCKET_EVENT_PAYLOAD_CHARS: Int = 512
     const val MAX_POCKET_EVENT_ID_CHARS: Int = 128
     const val MAX_POCKET_ID_CHARS: Int = 256
+    private const val MAX_APPLICATION_ENVELOPE_BYTES: Int = 16 * 1024
+    private val strictDuplicateMapper: ObjectMapper = ObjectMapper(
+        com.fasterxml.jackson.core.JsonFactory()
+            .configure(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION, true)
+    ).registerModule(KotlinModule.Builder().build()).enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
 
     /** Serializes [envelope] to canonical compact JSON. */
     fun encode(envelope: NetEnvelope): Result<String> = try {
         validateOrThrow(envelope)
-        Result.Success(mapper.writeValueAsString(envelopeToNode(envelope)))
+        val encoded = mapper.writeValueAsString(envelopeToNode(envelope))
+        if ((envelope.type == NetPayloadType.APPLICATION_COMMAND_REQUEST || envelope.type == NetPayloadType.APPLICATION_COMMAND_RESULT) && encoded.toByteArray(Charsets.UTF_8).size > MAX_APPLICATION_ENVELOPE_BYTES) throw error(NetErrorCode.INVALID_FIELD, "Application command envelope exceeds bound")
+        Result.Success(encoded)
     } catch (e: NetProtocolException) {
         Result.Failure(e)
     } catch (e: Exception) {
@@ -127,6 +134,20 @@ object NetJson {
                 NetErrorCode.UNKNOWN_MESSAGE_TYPE,
                 "Unknown network message type '$typeText'",
             )
+        // For new application-command types only: scoped strict duplicate-field parse before second parse/use.
+        if (type == NetPayloadType.APPLICATION_COMMAND_REQUEST || type == NetPayloadType.APPLICATION_COMMAND_RESULT) {
+            if (json.toByteArray(Charsets.UTF_8).size > MAX_APPLICATION_ENVELOPE_BYTES) {
+                throw error(NetErrorCode.INVALID_FIELD, "Application command envelope exceeds bound")
+            }
+            try {
+                strictDuplicateMapper.readTree(json)
+            } catch (e: NetProtocolException) {
+                throw e
+            } catch (e: Exception) {
+                throw error(NetErrorCode.INVALID_JSON, "Application command JSON is invalid")
+            }
+        }
+        if (type == NetPayloadType.APPLICATION_COMMAND_REQUEST || type == NetPayloadType.APPLICATION_COMMAND_RESULT) rejectUnknownFields(root, setOf("schemaVersion", "type", "sessionId", "playerId", "sequence", "tick", "payload"), "application command envelope")
         val sessionId = root.requiredText("sessionId")
         val playerId = root.requiredText("playerId")
         val sequence = root.requiredNonNegativeLong("sequence", NetErrorCode.INVALID_SEQUENCE)
@@ -204,6 +225,29 @@ object NetJson {
                 pocketGeneration = node.optionalLong("pocketGeneration"),
                 scope = decodePocketEventsScope(node.requiredText("scope")),
                 events = node.requiredArray("events").also { if(it.size() > MAX_POCKET_EVENTS_PAGE_SIZE) throw error(NetErrorCode.INVALID_FIELD, "Pocket events page too large") }.mapIndexed { index, event -> decodePocketEventRecord(event, index) },
+            )
+        }
+        NetPayloadType.APPLICATION_COMMAND_REQUEST -> {
+            rejectUnknownFields(node, setOf("requestId", "commandId", "commandType", "pocketId", "pocketGeneration", "payload"), "applicationCommandRequest")
+            ApplicationCommandRequest(
+                requestId = node.requiredLong("requestId"),
+                commandId = node.requiredText("commandId"),
+                commandType = node.requiredText("commandType"),
+                pocketId = node.requiredText("pocketId"),
+                pocketGeneration = node.requiredLong("pocketGeneration"),
+                payload = node.requiredText("payload"),
+            )
+        }
+        NetPayloadType.APPLICATION_COMMAND_RESULT -> {
+            rejectUnknownFields(node, setOf("requestId", "commandId", "status", "outcomeCode", "committedHostTick", "payload"), "applicationCommandResult")
+            if ((node.has("committedHostTick") && node.get("committedHostTick").isNull) || (node.has("payload") && node.get("payload").isNull)) throw error(NetErrorCode.INVALID_FIELD, "Optional application result fields must be absent, not null")
+            ApplicationCommandResult(
+                requestId = node.requiredLong("requestId"),
+                commandId = node.requiredText("commandId"),
+                status = decodeApplicationCommandStatus(node.requiredText("status")),
+                outcomeCode = node.requiredText("outcomeCode"),
+                committedHostTick = node.optionalLong("committedHostTick"),
+                payload = node.optionalText("payload"),
             )
         }
     }
@@ -387,6 +431,51 @@ object NetJson {
             }
             is Ping -> requireSession(envelope, "Ping")
             is Pong -> requireSession(envelope, "Pong")
+            is ApplicationCommandRequest -> {
+                requireSession(envelope, "ApplicationCommandRequest")
+                if (payload.requestId !in 1L until Long.MAX_VALUE) throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandRequest requestId must be in 1..${Long.MAX_VALUE - 1}")
+                if (!ApplicationCommandRequest.COMMAND_ID_REGEX.matches(payload.commandId)) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandRequest commandId is invalid")
+                }
+                if (!ApplicationCommandRequest.COMMAND_TYPE_REGEX.matches(payload.commandType)) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandRequest commandType is invalid")
+                }
+                if (payload.commandType.substringBefore('.') in setOf("effect", "admin", "director")) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandRequest commandType is reserved")
+                }
+                val pocketId = payload.pocketId.trim()
+                if (pocketId.isEmpty() || pocketId != payload.pocketId || pocketId.length > ApplicationCommandRequest.MAX_POCKET_ID_CHARS || hasUnpairedSurrogate(pocketId)) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandRequest pocketId is invalid")
+                }
+                if (payload.pocketGeneration < 0L || payload.pocketGeneration == Long.MAX_VALUE) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandRequest pocketGeneration is invalid")
+                }
+                validateUtf8Payload("ApplicationCommandRequest payload", payload.payload, ApplicationCommandRequest.MAX_PAYLOAD_UTF8_BYTES)
+            }
+            is ApplicationCommandResult -> {
+                requireSession(envelope, "ApplicationCommandResult")
+                if (payload.requestId !in 1L until Long.MAX_VALUE) throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandResult requestId must be in 1..${Long.MAX_VALUE - 1}")
+                if (!ApplicationCommandRequest.COMMAND_ID_REGEX.matches(payload.commandId)) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandResult commandId is invalid")
+                }
+                if (!ApplicationCommandResult.OUTCOME_CODE_REGEX.matches(payload.outcomeCode)) {
+                    throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandResult outcomeCode is invalid")
+                }
+                val tick = payload.committedHostTick
+                when (payload.status) {
+                    ApplicationCommandStatus.ACCEPTED -> {
+                        if (tick == null || tick < 0L || tick == Long.MAX_VALUE) throw error(NetErrorCode.INVALID_FIELD, "Accepted ApplicationCommandResult requires committedHostTick >= 0")
+                    }
+                    ApplicationCommandStatus.UNAVAILABLE, ApplicationCommandStatus.STALE_LOCATION -> {
+                        if (tick != null) throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandResult committedHostTick must be absent for ${payload.status.wireName}")
+                        if (payload.payload != null) throw error(NetErrorCode.INVALID_FIELD, "ApplicationCommandResult payload must be absent for ${payload.status.wireName}")
+                    }
+                    ApplicationCommandStatus.REJECTED -> {
+                        if (tick != null) throw error(NetErrorCode.INVALID_FIELD, "Rejected ApplicationCommandResult must not include committedHostTick")
+                    }
+                }
+                payload.payload?.let { validateUtf8Payload("ApplicationCommandResult payload", it, ApplicationCommandResult.MAX_PAYLOAD_UTF8_BYTES) }
+            }
             is PocketEventsRequest -> {
                 requireSession(envelope, "PocketEventsRequest")
                 if (payload.requestId !in 1L until Long.MAX_VALUE) throw error(NetErrorCode.INVALID_FIELD, "PocketEventsRequest requestId must be >= 1")
@@ -598,6 +687,22 @@ object NetJson {
             is Disconnect -> node.put("reason", payload.reason)
             is Ping -> node.put("nonce", payload.nonce)
             is Pong -> node.put("nonce", payload.nonce)
+            is ApplicationCommandRequest -> {
+                node.put("requestId", payload.requestId)
+                node.put("commandId", payload.commandId)
+                node.put("commandType", payload.commandType)
+                node.put("pocketId", payload.pocketId)
+                node.put("pocketGeneration", payload.pocketGeneration)
+                node.put("payload", payload.payload)
+            }
+            is ApplicationCommandResult -> {
+                node.put("requestId", payload.requestId)
+                node.put("commandId", payload.commandId)
+                node.put("status", payload.status.wireName)
+                node.put("outcomeCode", payload.outcomeCode)
+                payload.committedHostTick?.let { node.put("committedHostTick", it) }
+                payload.payload?.let { node.put("payload", it) }
+            }
             is PocketEventsRequest -> {
                 node.put("requestId", payload.requestId)
                 node.put("cursor", payload.cursor)
@@ -743,6 +848,36 @@ object NetJson {
     private fun decodePocketEventsScope(text: String): PocketEventsScope =
         PocketEventsScope.fromWireName(text)
             ?: throw error(NetErrorCode.INVALID_FIELD, "Unknown pocket events scope '$text'")
+
+    private fun decodeApplicationCommandStatus(text: String): ApplicationCommandStatus =
+        ApplicationCommandStatus.fromWireName(text)
+            ?: throw error(NetErrorCode.INVALID_FIELD, "Unknown application command status")
+
+    private fun hasUnpairedSurrogate(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c.isHighSurrogate()) {
+                val next = text.getOrNull(i + 1)
+                if (next == null || !next.isLowSurrogate()) return true
+                i += 2
+                continue
+            }
+            if (c.isLowSurrogate()) return true
+            i++
+        }
+        return false
+    }
+
+    private fun validateUtf8Payload(field: String, value: String, maxBytes: Int) {
+        if (hasUnpairedSurrogate(value)) {
+            throw error(NetErrorCode.INVALID_FIELD, "$field contains unpaired surrogate")
+        }
+        val bytes = value.toByteArray(Charsets.UTF_8).size
+        if (bytes > maxBytes) {
+            throw error(NetErrorCode.INVALID_FIELD, "$field exceeds $maxBytes UTF-8 bytes")
+        }
+    }
 
     private fun decodePocketEventRecord(node: JsonNode, index: Int): PocketEventRecord {
         val obj = node as? ObjectNode

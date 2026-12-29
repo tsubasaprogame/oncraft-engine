@@ -47,6 +47,12 @@ sealed interface NetEvent {
 
     /** Server returned an authoritative pocket/campaign event page. */
     data class PocketEventsPageReceived(val page: PocketEventsPage) : NetEvent
+
+    /** Client requested an application command (transport contract only). */
+    data class ApplicationCommandRequested(val request: ApplicationCommandRequest) : NetEvent
+
+    /** Server returned an application command result. */
+    data class ApplicationCommandResultReceived(val result: ApplicationCommandResult) : NetEvent
 }
 
 /**
@@ -120,6 +126,8 @@ class NetSession(
     private var nextOutgoingSequence: Long = 0L
     private var lastInboundSequence: Long = -1L
     private var handshakes: Long = 0L
+    private var applicationPeerPlayerId: String? = null
+    private var applicationLaneReady: Boolean = false
 
     /**
      * Starts the session.
@@ -154,6 +162,14 @@ class NetSession(
                 else -> NetErrorCode.HANDSHAKE_REQUIRED
             }
             return failure(code, "Cannot send ${payload.type.wireName}: session is $state")
+        }
+        // New lane is only established after the client ready message. Legacy payload behavior unchanged.
+        if ((payload is ApplicationCommandRequest || payload is ApplicationCommandResult) && !applicationLaneReady) return failure(NetErrorCode.HANDSHAKE_REQUIRED, "Application command lane is not ready")
+        // Outgoing direction guard for new application-command types only.
+        when (payload.type) {
+            NetPayloadType.APPLICATION_COMMAND_REQUEST -> if (role != NetRole.CLIENT) return failure(NetErrorCode.UNEXPECTED_MESSAGE, "Only client may send applicationCommandRequest")
+            NetPayloadType.APPLICATION_COMMAND_RESULT -> if (role != NetRole.SERVER) return failure(NetErrorCode.UNEXPECTED_MESSAGE, "Only server may send applicationCommandResult")
+            else -> Unit
         }
         if (payload is InputFrame) {
             if (payload.sequence != nextOutgoingSequence) {
@@ -190,6 +206,7 @@ class NetSession(
         val sent = transport.send(envelope)
         if (sent is Result.Failure) return sent
         nextOutgoingSequence = sequence + 1
+        if (role == NetRole.CLIENT && payload is ClientReady) applicationLaneReady = true
         if (payload is Disconnect) {
             state = NetSessionState.DISCONNECTED
         }
@@ -268,6 +285,8 @@ class NetSession(
             is Pong,
             is PocketEventsRequest,
             is PocketEventsPage,
+            is ApplicationCommandRequest,
+            is ApplicationCommandResult,
             -> receiveEstablished(envelope, payload)
         }
     }
@@ -395,6 +414,7 @@ class NetSession(
         nextOutgoingSequence = sequence + 1
         lastInboundSequence = envelope.sequence
         state = NetSessionState.CONNECTED
+        applicationPeerPlayerId = envelope.playerId
         return Result.Success(NetEvent.Connected(sessionId, tick, baseSeed))
     }
 
@@ -427,6 +447,7 @@ class NetSession(
         tick = welcome.tick
         lastInboundSequence = envelope.sequence
         state = NetSessionState.CONNECTED
+        applicationPeerPlayerId = envelope.playerId
         return Result.Success(NetEvent.Connected(sessionId, tick, welcome.seed))
     }
 
@@ -452,6 +473,7 @@ class NetSession(
             is ClientReady -> {
                 if (role != NetRole.SERVER) return unexpected(payload.type)
                 lastInboundSequence = envelope.sequence
+                applicationLaneReady = envelope.playerId == applicationPeerPlayerId
                 Result.Success(NetEvent.Ready(envelope.playerId))
             }
             is InputFrame -> {
@@ -501,6 +523,18 @@ class NetSession(
                 lastInboundSequence = envelope.sequence
                 Result.Success(NetEvent.PocketEventsPageReceived(payload))
             }
+            is ApplicationCommandRequest -> {
+                if (role != NetRole.SERVER) return unexpected(payload.type)
+                if (!applicationLaneReady || envelope.playerId != applicationPeerPlayerId) return failure(NetErrorCode.UNEXPECTED_MESSAGE, "Application command peer not established")
+                lastInboundSequence = envelope.sequence
+                Result.Success(NetEvent.ApplicationCommandRequested(payload))
+            }
+            is ApplicationCommandResult -> {
+                if (role != NetRole.CLIENT) return unexpected(payload.type)
+                if (!applicationLaneReady || envelope.playerId != applicationPeerPlayerId) return failure(NetErrorCode.UNEXPECTED_MESSAGE, "Application command peer not established")
+                lastInboundSequence = envelope.sequence
+                Result.Success(NetEvent.ApplicationCommandResultReceived(payload))
+            }
             is ClientHello, is ServerWelcome -> unexpected(payload.type)
         }
     }
@@ -541,6 +575,8 @@ class NetSession(
         lastInboundSequence = -1L
         peerCapabilityToken = null
         peerSpectator = false
+        applicationPeerPlayerId = null
+        applicationLaneReady = false
     }
 
     private fun unexpected(type: NetPayloadType): Result<NetEvent> = failure(

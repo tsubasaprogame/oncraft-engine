@@ -97,6 +97,8 @@ class NetworkHost private constructor(
         var closed: Boolean = false
         val pocketEventsLimiter = TokenBucketRateLimiter(8, 8)
         var lastPocketEventsRequestId: Long = 0L
+        val applicationCommandLimiter = TokenBucketRateLimiter(8, 8)
+        var lastApplicationCommandRequestId: Long = 0L
 
         /** Principal resolved from the hello's capability token, if any. */
         var principal: Principal? = null
@@ -1106,9 +1108,58 @@ class NetworkHost private constructor(
             closeConnection(connection)
             false
         }
+        is NetEvent.ApplicationCommandRequested -> handleApplicationCommandRequest(connection, event.request)
+        is NetEvent.ApplicationCommandResultReceived -> {
+            record(
+                connection,
+                NetProtocolException(
+                    NetErrorCode.UNEXPECTED_MESSAGE,
+                    "A client must not send application command results",
+                ),
+                connection.playerId,
+            )
+            closeConnection(connection)
+            false
+        }
         is NetEvent.PingReceived,
         is NetEvent.PongReceived,
         -> true
+    }
+
+    private fun handleApplicationCommandRequest(
+        connection: ClientConnection,
+        request: org.oncraft.net.ApplicationCommandRequest,
+    ): Boolean {
+        if (!connection.ready || connection.closed || connection.playerId == null) {
+            record(connection, NetProtocolException(NetErrorCode.HANDSHAKE_REQUIRED, "Application command requires a ready bound connection"), connection.playerId)
+            closeConnection(connection)
+            return false
+        }
+        // Per-connection monotonic requestId and separate rate bound.
+        if (!connection.applicationCommandLimiter.tryAcquire() || request.requestId <= connection.lastApplicationCommandRequestId) {
+            record(connection, NetProtocolException(NetErrorCode.RATE_LIMITED, "Application command request budget or request sequence invalid"), connection.playerId)
+            closeConnection(connection)
+            return false
+        }
+        connection.lastApplicationCommandRequestId = request.requestId
+        // Default host has no application-command handler. No world/quest mutation, no payload echo.
+        // Spectator also receives unavailable (no info).
+        val result = org.oncraft.net.ApplicationCommandResult(
+            requestId = request.requestId,
+            commandId = request.commandId,
+            status = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE,
+            outcomeCode = "NO_HANDLER",
+            committedHostTick = null,
+            payload = null,
+        )
+        return when (val sent = connection.session.send(result)) {
+            is Result.Failure -> {
+                record(connection, sent.error, connection.playerId)
+                closeConnection(connection)
+                false
+            }
+            is Result.Success -> true
+        }
     }
 
     private fun handlePocketEventsRequest(

@@ -23,6 +23,8 @@ enum class NetPayloadType(val wireName: String) {
     PONG("pong"),
     POCKET_EVENTS_REQUEST("pocketEventsRequest"),
     POCKET_EVENTS_PAGE("pocketEventsPage"),
+    APPLICATION_COMMAND_REQUEST("applicationCommandRequest"),
+    APPLICATION_COMMAND_RESULT("applicationCommandResult"),
     ;
 
     companion object {
@@ -198,6 +200,62 @@ data class PocketEventsPage @JsonCreator constructor(
     @JsonProperty("events") val events: List<PocketEventRecord> = emptyList(),
 ) : NetPayload {
     override val type: NetPayloadType get() = NetPayloadType.POCKET_EVENTS_PAGE
+}
+
+/** Result status for an application command (distinct from director effects). */
+enum class ApplicationCommandStatus(val wireName: String) {
+    ACCEPTED("ACCEPTED"),
+    REJECTED("REJECTED"),
+    UNAVAILABLE("UNAVAILABLE"),
+    STALE_LOCATION("STALE_LOCATION"),
+    ;
+    companion object {
+        fun fromWireName(name: String): ApplicationCommandStatus? = entries.firstOrNull { it.wireName == name }
+    }
+}
+
+/**
+ * Opt-in application command request (transport contract only; no gameplay execution in default host).
+ *
+ * Identity/authority come from the bound session; no actor/playerId/privilege/scope fields.
+ * [pocketGeneration] is a client precondition (never authority).
+ */
+@JsonPropertyOrder("requestId", "commandId", "commandType", "pocketId", "pocketGeneration", "payload")
+data class ApplicationCommandRequest @JsonCreator constructor(
+    @JsonProperty("requestId") val requestId: Long,
+    @JsonProperty("commandId") val commandId: String,
+    @JsonProperty("commandType") val commandType: String,
+    @JsonProperty("pocketId") val pocketId: String,
+    @JsonProperty("pocketGeneration") val pocketGeneration: Long,
+    @JsonProperty("payload") val payload: String,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.APPLICATION_COMMAND_REQUEST
+    companion object {
+        const val MAX_COMMAND_ID_CHARS: Int = 96
+        const val MAX_COMMAND_TYPE_CHARS: Int = 64
+        const val MAX_POCKET_ID_CHARS: Int = 256
+        const val MAX_PAYLOAD_UTF8_BYTES: Int = 2048
+        val COMMAND_ID_REGEX: Regex = Regex("^[A-Za-z0-9._:-]{1,$MAX_COMMAND_ID_CHARS}$")
+        val COMMAND_TYPE_REGEX: Regex = Regex("^[a-z][a-z0-9._-]{0,63}$")
+    }
+}
+
+/** Correlated application command result. No user payload echo on rejection/unavailable/stale. */
+@JsonPropertyOrder("requestId", "commandId", "status", "outcomeCode", "committedHostTick", "payload")
+data class ApplicationCommandResult @JsonCreator constructor(
+    @JsonProperty("requestId") val requestId: Long,
+    @JsonProperty("commandId") val commandId: String,
+    @JsonProperty("status") val status: ApplicationCommandStatus,
+    @JsonProperty("outcomeCode") val outcomeCode: String,
+    @JsonProperty("committedHostTick") val committedHostTick: Long? = null,
+    @JsonProperty("payload") val payload: String? = null,
+) : NetPayload {
+    override val type: NetPayloadType get() = NetPayloadType.APPLICATION_COMMAND_RESULT
+    companion object {
+        const val MAX_OUTCOME_CODE_CHARS: Int = 64
+        const val MAX_PAYLOAD_UTF8_BYTES: Int = 2048
+        val OUTCOME_CODE_REGEX: Regex = Regex("^[A-Za-z0-9._:-]{1,$MAX_OUTCOME_CODE_CHARS}$")
+    }
 }
 
 /**

@@ -1050,4 +1050,108 @@ class TcpNetworkModeTest {
             host.close()
         }
     }
+
+    @Test
+    fun `application command default host returns unavailable without mutating world and enforces pending limit`() {
+        val host = NetworkHost.bind(port = 0).getOrThrow()
+        val clients = mutableListOf<NetworkClient>()
+        try {
+            clients += NetworkClient.connect("player-1", host.port).getOrThrow()
+            clients += NetworkClient.connect("player-2", host.port, spectator = true).getOrThrow()
+            awaitCondition(message = "handshake did not complete") {
+                clients.forEach { it.poll() }; host.poll()
+                clients[0].ready && clients[1].ready && host.readyPlayerIds == listOf("player-1", "player-2") && host.playerCount==1 && host.connectedClientCount == 2
+            }
+
+            val before = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!
+
+            clients[0].sendApplicationCommand(1L, "cmd-1", "quest.accept", "default", 0L, """{"step":1}""").getOrThrow()
+            // one in-flight per connection
+            val second = clients[0].sendApplicationCommand(2L, "cmd-2", "quest.accept", "default", 0L, """{"step":2}""")
+            assertTrue(second is org.oncraft.core.errors.Result.Failure)
+
+            awaitCondition(message = "application result missing") {
+                clients[0].poll(); host.poll(); clients[0].latestApplicationCommandResult != null
+            }
+            val res = clients[0].latestApplicationCommandResult!!
+            assertEquals(1L, res.requestId)
+            assertEquals("cmd-1", res.commandId)
+            assertEquals(org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE, res.status)
+            assertEquals("NO_HANDLER", res.outcomeCode)
+            assertEquals(null, res.committedHostTick)
+            assertEquals(null, res.payload)
+            assertTrue(clients[0].sendApplicationCommand(1L,"repeat", "quest.accept","default",0L,"{}") is org.oncraft.core.errors.Result.Failure)
+            clients[0].sendApplicationCommand(2L,"cmd-2","quest.accept","default",0L,"{}" ).getOrThrow()
+            awaitCondition(message="second result missing"){clients[0].poll();host.poll();clients[0].latestApplicationCommandResult?.requestId==2L}
+
+            // spectator also unavailable, no info
+            clients[1].sendApplicationCommand(1L, "cmd-s1", "quest.accept", "default", 0L, """{"x":1}""").getOrThrow()
+            awaitCondition(message = "spectator application result missing") {
+                clients[1].poll(); host.poll(); clients[1].latestApplicationCommandResult != null
+            }
+            val spec = clients[1].latestApplicationCommandResult!!
+            assertEquals(org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE, spec.status)
+            assertEquals("NO_HANDLER", spec.outcomeCode)
+            assertEquals(null, spec.payload)
+
+            // No world mutation / legacy snapshot normal.
+            val after = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!
+            assertEquals(before, after)
+
+            clients[0].sendInput(listOf(NetCommand("thrust", mapOf("amount" to "1")))).getOrThrow()
+            awaitCondition(message = "input not queued") { host.poll(); host.pendingInputCount == 1 }
+            host.tick().getOrThrow()
+            awaitCondition(message = "snapshot missing") { clients[0].poll(); clients[0].latestSnapshot != null && clients[0].latestSnapshot!!.tick == 1L }
+            val moved = host.pocketSnapshot(PlayerLocationRegistry.DEFAULT_POCKET_ID)!!.players.single { it.playerId == "player-1" }
+            assertTrue(moved.x > 0.0)
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+            host.close()
+        }
+    }
+
+    @Test
+    fun `application command reconnect clears pending result and resets request id`() {
+        val host=NetworkHost.bind(port=0,reconnectGraceTicks=200).getOrThrow()
+        val client=NetworkClient.connect(playerId="player-1",port=host.port,reconnect=ReconnectPolicy(initialDelayMillis=5,maxDelayMillis=20,connectTimeoutMillis=500)).getOrThrow()
+        try {
+            awaitCondition(message="ready"){client.poll();host.poll();client.ready&&host.readyPlayerIds==listOf("player-1")}
+            client.sendApplicationCommand(7L,"old-id","quest.accept","default",0L,"{}").getOrThrow()
+            assertEquals(7L,client.pendingApplicationCommandRequestId)
+            val oldEpoch=client.connectionEpoch
+            client.simulateTransportFailure()
+            assertEquals(null,client.pendingApplicationCommandRequestId)
+            assertEquals(null,client.latestApplicationCommandResult)
+            awaitCondition(message="disconnected"){host.poll();host.disconnectedPlayerIds.contains("player-1")}
+            awaitCondition(message="reconnected"){client.poll();host.poll();client.ready&&client.connectionEpoch>oldEpoch&&host.readyPlayerIds==listOf("player-1")}
+            client.sendApplicationCommand(1L,"new-id","quest.accept","default",0L,"{}").getOrThrow()
+            awaitCondition(message="new result"){host.poll();client.poll();client.latestApplicationCommandResult?.requestId==1L}
+            assertEquals("new-id",client.latestApplicationCommandResult!!.commandId)
+            assertEquals(org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE,client.latestApplicationCommandResult!!.status)
+        } finally {client.close();host.close()}
+    }
+
+    @Test
+    fun `application command flood closes only flooding peer`() {
+        val host=NetworkHost.bind(port=0).getOrThrow()
+        val healthy=NetworkClient.connect("healthy",host.port).getOrThrow()
+        val transport=TcpNetTransport.connect(port=host.port).getOrThrow()
+        val raw=org.oncraft.net.NetSession(transport,org.oncraft.net.NetRole.CLIENT,"flood")
+        try {
+            raw.connect().getOrThrow()
+            var rawReady=false
+            awaitCondition(message="both ready"){
+                host.poll();healthy.poll();val event=raw.receive().getOrThrow()
+                if(event is org.oncraft.net.NetEvent.Connected){raw.sendReady().getOrThrow();rawReady=true}
+                rawReady&&healthy.ready&&host.readyPlayerIds.containsAll(listOf("healthy","flood"))
+            }
+            repeat(24){raw.send(org.oncraft.net.ApplicationCommandRequest((it+1).toLong(),"cmd-$it","quest.accept","default",0L,"{}")).getOrThrow()}
+            assertTrue(transport.awaitFlushed(1000))
+            awaitCondition(message="flood rejected"){host.poll();healthy.poll();host.rejections.any{it.code==NetErrorCode.RATE_LIMITED&&it.playerId=="flood"}}
+            assertEquals(listOf("healthy"),host.readyPlayerIds)
+            healthy.sendApplicationCommand(1L,"healthy-id","quest.accept","default",0L,"{}").getOrThrow()
+            awaitCondition(message="healthy receives"){host.poll();healthy.poll();healthy.latestApplicationCommandResult?.requestId==1L}
+            assertEquals(org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE,healthy.latestApplicationCommandResult!!.status)
+        } finally {raw.close();healthy.close();host.close()}
+    }
 }

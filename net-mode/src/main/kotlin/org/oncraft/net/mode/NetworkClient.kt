@@ -126,6 +126,16 @@ class NetworkClient private constructor(
     private var pendingPocketEventsLimit: Int = 0
     private var lastPocketEventsRequestId: Long = 0L
 
+    /** Latest application command result matched to the pending request, if any. */
+    var latestApplicationCommandResult: org.oncraft.net.ApplicationCommandResult? = null
+        private set
+    var pendingApplicationCommandRequestId: Long? = null
+        private set
+    var pendingApplicationCommandId: String? = null
+        private set
+    private var pendingApplicationCommandEpoch: Int = 0
+    private var lastApplicationCommandRequestId: Long = 0L
+
     /** Last accepted bounded page for the current connection epoch/request. */
     var latestPocketEventsPage: PocketEventsPage? = null
         private set
@@ -232,6 +242,40 @@ class NetworkClient private constructor(
         return sent
     }
 
+    /**
+     * Explicit opt-in application command request. One in-flight per connection epoch.
+     * No default requests. Caller owns commandId idempotency at app level.
+     */
+    fun sendApplicationCommand(
+        requestId: Long,
+        commandId: String,
+        commandType: String,
+        pocketId: String,
+        pocketGeneration: Long,
+        payload: String,
+    ): Result<NetEnvelope> {
+        if (closed) return failure(NetErrorCode.DISCONNECTED, "Client is closed")
+        if (!ready || !connected) return failure(NetErrorCode.HANDSHAKE_REQUIRED, "Client handshake is not complete")
+        if (pendingApplicationCommandRequestId != null) {
+            return failure(NetErrorCode.INVALID_FIELD, "Application command request already in flight")
+        }
+        if (requestId !in 1L until Long.MAX_VALUE || requestId <= lastApplicationCommandRequestId) {
+            return failure(NetErrorCode.INVALID_FIELD, "requestId must strictly increase in this connection")
+        }
+        val request = org.oncraft.net.ApplicationCommandRequest(requestId, commandId, commandType, pocketId, pocketGeneration, payload)
+        val sent = session.send(request)
+        if (sent is Result.Failure) {
+            if (isConnectionFailure(sent.error)) handleConnectionLost(sent.error)
+            return sent
+        }
+        lastApplicationCommandRequestId = requestId
+        pendingApplicationCommandRequestId = requestId
+        pendingApplicationCommandId = commandId
+        pendingApplicationCommandEpoch = connectionEpoch
+        latestApplicationCommandResult = null
+        return sent
+    }
+
     /** Gracefully sends `disconnect`, waits for the writer, then closes the socket. */
     fun disconnect(reason: String = "client closing"): Result<Unit> {
         if (closed) return Result.Success(Unit)
@@ -285,6 +329,9 @@ class NetworkClient private constructor(
         pendingPocketEventsScope = null
         pendingPocketEventsCursor = null
         latestPocketEventsPage = null
+        pendingApplicationCommandRequestId = null
+        pendingApplicationCommandId = null
+        latestApplicationCommandResult = null
         val pending = synchronized(reconnectLock) {
             reconnectThread?.interrupt()
             val value = pendingConnection
@@ -409,6 +456,28 @@ class NetworkClient private constructor(
                     pendingPocketEventsCursor = null
                 }
             }
+            is NetEvent.ApplicationCommandResultReceived -> {
+                val result = event.result
+                val pendingId = pendingApplicationCommandRequestId
+                val pendingCmdId = pendingApplicationCommandId
+                val valid = pendingId != null &&
+                    pendingCmdId != null &&
+                    pendingApplicationCommandEpoch == connectionEpoch &&
+                    result.requestId == pendingId &&
+                    result.commandId == pendingCmdId
+                if (!valid) {
+                    pendingApplicationCommandRequestId = null
+                    pendingApplicationCommandId = null
+                    latestApplicationCommandResult = null
+                    val error = NetProtocolException(NetErrorCode.UNEXPECTED_MESSAGE, "Application command result did not match pending request")
+                    lastError = error
+                    handleConnectionLost(error)
+                    return false
+                }
+                latestApplicationCommandResult = result
+                pendingApplicationCommandRequestId = null
+                pendingApplicationCommandId = null
+            }
             is NetEvent.Disconnected -> {
                 handleConnectionLost(
                     NetProtocolException(
@@ -421,6 +490,7 @@ class NetworkClient private constructor(
             is NetEvent.Ready,
             is NetEvent.InputReceived,
             is NetEvent.PocketEventsRequested,
+            is NetEvent.ApplicationCommandRequested,
             -> {
                 lastError = NetProtocolException(
                     NetErrorCode.UNEXPECTED_MESSAGE,
@@ -441,6 +511,9 @@ class NetworkClient private constructor(
         pendingPocketEventsScope = null
         pendingPocketEventsCursor = null
         latestPocketEventsPage = null
+        pendingApplicationCommandRequestId = null
+        pendingApplicationCommandId = null
+        latestApplicationCommandResult = null
         session.close()
         val policy = reconnectPolicy
         if (policy == null) {
@@ -538,6 +611,11 @@ class NetworkClient private constructor(
                 pendingPocketEventsEpoch = connectionEpoch
                 lastPocketEventsRequestId = 0L
                 latestPocketEventsPage = null
+                pendingApplicationCommandRequestId = null
+                pendingApplicationCommandId = null
+                pendingApplicationCommandEpoch = connectionEpoch
+                lastApplicationCommandRequestId = 0L
+                latestApplicationCommandResult = null
             }
             is Result.Failure -> {
                 lastError = pending.error
