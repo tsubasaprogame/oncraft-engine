@@ -91,6 +91,18 @@ fun loadPocketHostCheckpoint(sectionNode: com.fasterxml.jackson.databind.JsonNod
 
 Not claimed/supported by this example: generic ModeHost serialization, arbitrary cadence, suspend/role state, diagnostic `tickCount`/`lastTick` continuity, or arbitrary payload schemas. Those need an app-owned adapter.
 
+## Optional SQLite pocket repository bridge (test-side, narrow)
+
+`NetworkHostRepositoryCheckpointTest` (pocket-worlds test) shows a caller-owned bridge using the existing generic `TypedPocketWorldRepository<PocketHostCheckpoint>` + `PocketSnapshotCodec<PocketHostCheckpoint>` (no new storage engine):
+
+- **Aggregate consistency boundary:** one campaign-root host checkpoint is stored as one repository snapshot record (one world row / one snapshot row atomicity as provided by existing `WorldDatabase`). This is the cross-pocket coherence boundary.
+- **Adapter:** narrow `oncraft.authoritative-pocket-host.v1` codec delegates to strict `PocketHostCheckpointCodec.encode/decode` and throws on `Result.Failure` (so invalid inner checkpoints are rejected before write/transaction by existing repo behavior).
+- The example loads the highest-tick aggregate record, verifies outer tick and seed match the decoded host checkpoint, and rejects malformed/foreign-format/mismatched snapshots before opening a listener. Failed capture or invalid encode preserves the known-good aggregate.
+- **Supports v1/v2 inner checkpoints** (no mandatory ECS). Runtime restore remains opt-in via explicit `runtimeFactories` passed to `NetworkHost.bindFromCheckpoint`.
+- **Separate per-pocket SQLite records** may store unrelated streamed content, but are **not** a substitute for aggregate host coherence.
+
+Not claimed/supported: cross-world multi-row atomic commit, fsync durability, live host migration, or production dependency from net-mode/ECS to pocket-worlds.
+
 ## Limits / security caveats
 
 - No fsync/durability guarantee beyond existing save-model atomic file replacement behavior.

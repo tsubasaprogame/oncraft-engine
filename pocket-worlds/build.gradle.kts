@@ -21,6 +21,8 @@ dependencies {
 
     testImplementation(project(":mode-runtime"))
     testImplementation(project(":event"))
+    testImplementation(project(":net-mode"))
+    testImplementation(project(":net-protocol"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
