@@ -14,12 +14,10 @@ import org.oncraft.core.errors.Result
 /**
  * ARCH027 phase-1 checkpoint contract for one authoritative pocket host.
  *
- * Pure DTO + strict codec only. No capture/restore side effects, no live TCP/host mutation,
- * no credentials/session/auth/runtime plugin/director state.
- *
- * Future capture must refuse attached runtimes/director/quarantine/pending input/turn/effect
- * and require a quiescent host. Future restore must build a fresh host before listening and
- * use explicit persistent reserved saved roster with explicit removal (not implemented here).
+ * Pure DTO + strict codec; no credentials/session/auth or director state.
+ * V1 remains the default and host captures/restores v1 at a committed quiescent tick.
+ * V2 adds optional per-pocket opaque runtime snapshots; host capture/restore wiring is a separate phase.
+ * Until wired, NetworkHost rejects attached runtimes during capture and rejects v2 before binding.
  */
 data class PocketHostCheckpoint(
     val version: Int = VERSION,
@@ -31,9 +29,11 @@ data class PocketHostCheckpoint(
     val pockets: List<PocketCheckpointEntry>,
     val locations: List<PlayerLocation>,
     val journal: JournalCheckpoint,
+    val runtimeSnapshots: List<PocketRuntimeCheckpointSnapshot> = emptyList(),
 ) {
     companion object {
         const val VERSION: Int = 1
+        const val VERSION_WITH_RUNTIMES: Int = 2
         const val MAX_JSON_BYTES: Int = 1024 * 1024
         const val MAX_POCKETS: Int = 256
         const val MAX_POCKET_ID_CHARS: Int = 256
@@ -42,9 +42,22 @@ data class PocketHostCheckpoint(
         const val MAX_EVENT_TYPE_CHARS: Int = 128
         const val MAX_EVENT_PAYLOAD_CHARS: Int = 512
         const val MAX_SOURCE_POCKET_ID_CHARS: Int = 256
+        const val MAX_RUNTIME_TYPE_ID_CHARS: Int = 96
+        const val MAX_RUNTIME_SCHEMA_VERSION: Int = 65535
+        const val MAX_RUNTIME_PAYLOAD_BYTES: Int = 64 * 1024
+        const val MAX_RUNTIME_PAYLOADS_BYTES_TOTAL: Int = 256 * 1024
+        val RUNTIME_TYPE_ID_REGEX: Regex = Regex("^[A-Za-z0-9._:-]{1,$MAX_RUNTIME_TYPE_ID_CHARS}$")
         // Same identifier contract as NetworkHost.registerPocket: trimmed/nonblank, max 256 chars.
     }
 }
+
+data class PocketRuntimeCheckpointSnapshot(
+    val pocketId: String,
+    val localTick: Long,
+    val typeId: String,
+    val schemaVersion: Int,
+    val payload: String,
+)
 
 data class PocketCheckpointEntry(
     val pocketId: String,
@@ -98,7 +111,9 @@ object PocketHostCheckpointCodec {
     }
 
     fun validate(cp: PocketHostCheckpoint): Result<Unit> {
-        if (cp.version != PocketHostCheckpoint.VERSION) return err("Unsupported checkpoint version ${cp.version}")
+        if (cp.version != PocketHostCheckpoint.VERSION && cp.version != PocketHostCheckpoint.VERSION_WITH_RUNTIMES) {
+            return err("Unsupported checkpoint version ${cp.version}")
+        }
         if (cp.hostTick < 0L || cp.hostTick == Long.MAX_VALUE) return err("hostTick must be in 0..<Long.MAX_VALUE")
         if (cp.maxPlayers !in 1..NetworkWorld.DEFAULT_MAX_PLAYERS) return err("invalid maxPlayers")
         if (cp.locations.size > cp.maxPlayers) return err("locations exceeds maxPlayers")
@@ -110,6 +125,7 @@ object PocketHostCheckpointCodec {
         if (cp.pockets.size > PocketHostCheckpoint.MAX_POCKETS) return err("pockets exceeds ${PocketHostCheckpoint.MAX_POCKETS}")
 
         val seenPocketIds = HashSet<String>(cp.pockets.size)
+        val pocketLocalTicks = HashMap<String, Long>(cp.pockets.size)
         var prevPocketId: String? = null
         var sawDefault = false
         var aggregatePlayers = 0
@@ -143,6 +159,7 @@ object PocketHostCheckpointCodec {
             }
             aggregatePlayers += pocket.world.players.size
             if (aggregatePlayers > cp.maxPlayers) return err("aggregate players exceeds maxPlayers")
+            pocketLocalTicks[pid] = pocket.localTick
         }
         if (!sawDefault) return err("default pocket '$defaultId' must be present exactly once")
         if (aggregatePlayers > cp.maxPlayers) return err("aggregate players $aggregatePlayers exceeds maxPlayers ${cp.maxPlayers}")
@@ -182,6 +199,10 @@ object PocketHostCheckpointCodec {
         // share the current registry generation. Only player ids must be unique.
         if (maxLocationGeneration > cp.registryGeneration) return err("registryGeneration below max location generation")
 
+        when (val rv = validateRuntimeSnapshots(cp, pocketLocalTicks)) {
+            is Result.Failure -> return rv
+            is Result.Success -> Unit
+        }
         return validateJournal(cp.journal, cp.hostTick)
     }
 
@@ -193,6 +214,73 @@ object PocketHostCheckpointCodec {
         } catch (e: Exception) {
             err("invalid policy: ${e.message ?: e::class.simpleName}")
         }
+    }
+
+    private fun validateRuntimeSnapshots(
+        cp: PocketHostCheckpoint,
+        pocketLocalTicks: Map<String, Long>,
+    ): Result<Unit> {
+        if (cp.version == PocketHostCheckpoint.VERSION) {
+            if (cp.runtimeSnapshots.isNotEmpty()) return err("v1 checkpoint must not contain runtimeSnapshots")
+            return Result.Success(Unit)
+        }
+        // v2
+        if (cp.runtimeSnapshots.isEmpty()) return err("v2 checkpoint requires non-empty runtimeSnapshots")
+        if (cp.runtimeSnapshots.size > cp.pockets.size) return err("runtimeSnapshots exceeds pocket count")
+
+        var prevPocketId: String? = null
+        var aggregatePayloadBytes = 0
+        val seenPockets = HashSet<String>(cp.runtimeSnapshots.size)
+        for ((index, snap) in cp.runtimeSnapshots.withIndex()) {
+            val pid = normalizePocketId(snap.pocketId) ?: return err("runtimeSnapshots[$index].pocketId must not be blank")
+            if (pid != snap.pocketId) return err("runtimeSnapshots[$index].pocketId must be trimmed/canonical")
+            if (pid.length > PocketHostCheckpoint.MAX_POCKET_ID_CHARS) return err("runtimeSnapshots[$index].pocketId too long")
+            if (!seenPockets.add(pid)) return err("duplicate runtime snapshot for pocket '$pid'")
+            prevPocketId?.let { if (pid <= it) return err("runtimeSnapshots must be sorted canonically by pocketId") }
+            prevPocketId = pid
+
+            val expectedLocalTick = pocketLocalTicks[pid] ?: return err("runtimeSnapshots[$index] references unknown pocket '$pid'")
+            if (snap.localTick < 0L) return err("runtimeSnapshots[$index].localTick must be >= 0")
+            if (snap.localTick != expectedLocalTick) return err("runtimeSnapshots[$index].localTick must match pocket local committed tick")
+
+            if (!PocketHostCheckpoint.RUNTIME_TYPE_ID_REGEX.matches(snap.typeId)) {
+                return err("runtimeSnapshots[$index].typeId is invalid")
+            }
+            if (snap.schemaVersion < 1 || snap.schemaVersion > PocketHostCheckpoint.MAX_RUNTIME_SCHEMA_VERSION) {
+                return err("runtimeSnapshots[$index].schemaVersion must be in 1..${PocketHostCheckpoint.MAX_RUNTIME_SCHEMA_VERSION}")
+            }
+
+            if (snap.payload.length > PocketHostCheckpoint.MAX_RUNTIME_PAYLOAD_BYTES) {
+                return err("runtimeSnapshots[$index].payload exceeds max length")
+            }
+            if (hasUnpairedSurrogate(snap.payload)) {
+                return err("runtimeSnapshots[$index].payload contains unpaired surrogate")
+            }
+            val payloadBytes = snap.payload.toByteArray(Charsets.UTF_8).size
+            if (payloadBytes > PocketHostCheckpoint.MAX_RUNTIME_PAYLOAD_BYTES) {
+                return err("runtimeSnapshots[$index].payload exceeds ${PocketHostCheckpoint.MAX_RUNTIME_PAYLOAD_BYTES} UTF-8 bytes")
+            }
+            aggregatePayloadBytes += payloadBytes
+            if (aggregatePayloadBytes > PocketHostCheckpoint.MAX_RUNTIME_PAYLOADS_BYTES_TOTAL) {
+                return err("runtimeSnapshots aggregate payload exceeds ${PocketHostCheckpoint.MAX_RUNTIME_PAYLOADS_BYTES_TOTAL} UTF-8 bytes")
+            }
+        }
+        return Result.Success(Unit)
+    }
+
+    private fun hasUnpairedSurrogate(s: String): Boolean {
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c.isHighSurrogate()) {
+                if (i + 1 >= s.length || !s[i + 1].isLowSurrogate()) return true
+                i += 2
+                continue
+            }
+            if (c.isLowSurrogate()) return true
+            i++
+        }
+        return false
     }
 
     private fun validateJournal(journal: JournalCheckpoint, hostTick: Long): Result<Unit> {
@@ -266,6 +354,17 @@ object PocketHostCheckpointCodec {
             ln.put("generation", loc.generation)
         }
         root.set<ObjectNode>("journal", journalNode(cp.journal))
+        if (cp.version == PocketHostCheckpoint.VERSION_WITH_RUNTIMES) {
+            val snaps = root.putArray("runtimeSnapshots")
+            for (rs in cp.runtimeSnapshots.sortedBy { it.pocketId }) {
+                val sn = snaps.addObject()
+                sn.put("pocketId", rs.pocketId)
+                sn.put("localTick", rs.localTick)
+                sn.put("typeId", rs.typeId)
+                sn.put("schemaVersion", rs.schemaVersion)
+                sn.put("payload", rs.payload)
+            }
+        }
         return root
     }
 
@@ -314,11 +413,22 @@ object PocketHostCheckpointCodec {
     }
 
     private fun fromNode(root: ObjectNode): Result<PocketHostCheckpoint> {
-        rejectUnknownFields(root, setOf("version", "hostTick", "seed", "maxPlayers", "defaultPocketId", "registryGeneration", "pockets", "locations", "journal"), "checkpoint")
-            ?.let { return it }
-
         val version = requiredInt(root, "version") ?: return err("version must be an integer")
-        if (version != PocketHostCheckpoint.VERSION) return err("Unsupported checkpoint version $version")
+        if (version != PocketHostCheckpoint.VERSION && version != PocketHostCheckpoint.VERSION_WITH_RUNTIMES) {
+            return err("Unsupported checkpoint version $version")
+        }
+        val allowed = if (version == PocketHostCheckpoint.VERSION) {
+            setOf("version", "hostTick", "seed", "maxPlayers", "defaultPocketId", "registryGeneration", "pockets", "locations", "journal")
+        } else {
+            setOf("version", "hostTick", "seed", "maxPlayers", "defaultPocketId", "registryGeneration", "pockets", "locations", "journal", "runtimeSnapshots")
+        }
+        rejectUnknownFields(root, allowed, "checkpoint")?.let { return it }
+        if (version == PocketHostCheckpoint.VERSION && root.has("runtimeSnapshots")) {
+            return err("v1 checkpoint must not contain runtimeSnapshots")
+        }
+        if (version == PocketHostCheckpoint.VERSION_WITH_RUNTIMES && !root.has("runtimeSnapshots")) {
+            return err("v2 checkpoint requires runtimeSnapshots")
+        }
         val hostTick = requiredLong(root, "hostTick") ?: return err("hostTick must be a 64-bit integer")
         val seed = requiredLong(root, "seed") ?: return err("seed must be a 64-bit integer")
         val maxPlayers = requiredInt(root, "maxPlayers") ?: return err("maxPlayers must be an integer")
@@ -355,6 +465,22 @@ object PocketHostCheckpointCodec {
         val journal = parseJournal(journalNode)
         if (journal is Result.Failure) return journal
 
+        val runtimeSnapshots = if (version == PocketHostCheckpoint.VERSION_WITH_RUNTIMES) {
+            val snapsNode = root.get("runtimeSnapshots") ?: return err("runtimeSnapshots is required")
+            if (snapsNode !is ArrayNode) return err("runtimeSnapshots must be an array")
+            if (snapsNode.isEmpty) return err("v2 checkpoint requires non-empty runtimeSnapshots")
+            if (snapsNode.size() > pockets.size) return err("runtimeSnapshots exceeds pocket count")
+            val snaps = ArrayList<PocketRuntimeCheckpointSnapshot>(snapsNode.size())
+            snapsNode.forEachIndexed { index, node ->
+                val snap = parseRuntimeSnapshot(node, index)
+                if (snap is Result.Failure) return snap
+                snaps += (snap as Result.Success).value
+            }
+            snaps
+        } else {
+            emptyList()
+        }
+
         val cp = PocketHostCheckpoint(
             version = version,
             hostTick = hostTick,
@@ -365,6 +491,7 @@ object PocketHostCheckpointCodec {
             pockets = pockets,
             locations = locations,
             journal = (journal as Result.Success).value,
+            runtimeSnapshots = runtimeSnapshots,
         )
         return when (val v = validate(cp)) {
             is Result.Failure -> v
@@ -445,6 +572,24 @@ object PocketHostCheckpointCodec {
         val pocketId = requiredText(node, "pocketId") ?: return err("locations[$index].pocketId must be a string")
         val generation = requiredLong(node, "generation") ?: return err("locations[$index].generation must be a 64-bit integer")
         return Result.Success(PlayerLocation(playerId, pocketId, generation))
+    }
+
+    private fun parseRuntimeSnapshot(node: JsonNode, index: Int): Result<PocketRuntimeCheckpointSnapshot> {
+        val path = "runtimeSnapshots[$index]"
+        if (node !is ObjectNode) return err("$path must be an object")
+        rejectUnknownFields(node, setOf("pocketId", "localTick", "typeId", "schemaVersion", "payload"), path)?.let { return it }
+        val pocketId = requiredText(node, "pocketId") ?: return err("$path.pocketId must be a string")
+        val localTick = requiredLong(node, "localTick") ?: return err("$path.localTick must be a 64-bit integer")
+        val typeId = requiredText(node, "typeId") ?: return err("$path.typeId must be a string")
+        val schemaVersion = requiredInt(node, "schemaVersion") ?: return err("$path.schemaVersion must be an integer")
+        val payload = requiredText(node, "payload") ?: return err("$path.payload must be a string")
+        if (payload.length > PocketHostCheckpoint.MAX_RUNTIME_PAYLOAD_BYTES) return err("$path.payload exceeds max length")
+        if (hasUnpairedSurrogate(payload)) return err("$path.payload contains unpaired surrogate")
+        val payloadBytes = payload.toByteArray(Charsets.UTF_8).size
+        if (payloadBytes > PocketHostCheckpoint.MAX_RUNTIME_PAYLOAD_BYTES) {
+            return err("$path.payload exceeds ${PocketHostCheckpoint.MAX_RUNTIME_PAYLOAD_BYTES} UTF-8 bytes")
+        }
+        return Result.Success(PocketRuntimeCheckpointSnapshot(pocketId, localTick, typeId, schemaVersion, payload))
     }
 
     private fun parseJournal(node: ObjectNode): Result<JournalCheckpoint> {

@@ -1572,6 +1572,11 @@ class NetworkHost private constructor(
                     is Result.Success -> decoded.value
                 }
             }
+            // Phase 1: runtime snapshot restore/wiring is not implemented yet.
+            // Fail closed before listener bind to avoid silent dropped runtime state.
+            if (detached.version != PocketHostCheckpoint.VERSION || detached.runtimeSnapshots.isNotEmpty()) {
+                return Result.Failure(NetProtocolException(NetErrorCode.INVALID_FIELD, "Unsupported checkpoint runtime snapshot state (v${detached.version}); bindFromCheckpoint currently supports v1 without runtimeSnapshots"))
+            }
 
             val maxPlayers = detached.maxPlayers
             val seed = detached.seed

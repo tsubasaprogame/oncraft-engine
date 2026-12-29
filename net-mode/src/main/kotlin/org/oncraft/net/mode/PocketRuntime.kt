@@ -34,3 +34,27 @@ data class PocketStepContext(
         if (canStageEvents()) stager!!.invoke(draft) else Result.Failure(OnCraftError.ValidationError("Event staging is not active"))
 
 }
+
+/**
+ * Opt-in runtime checkpoint contract (phase 1: contract only, no host wiring).
+ *
+ * Implementations are read-only for capture: caller-thread at a committed quiescent tick,
+ * no host object/context, no mutation/side effects. [checkpointTypeId] must be stable canonical
+ * ASCII `[A-Za-z0-9._:-]` (1..96) and [checkpointSchemaVersion] a positive bounded version.
+ * [captureCheckpointPayload] returns an opaque UTF-8 JSON-safe string payload whose schema is
+ * caller-owned and versioned by [checkpointSchemaVersion].
+ */
+interface CheckpointablePocketRuntime : PocketRuntime {
+    val checkpointTypeId: String
+    val checkpointSchemaVersion: Int
+    fun captureCheckpointPayload(): Result<String>
+}
+
+/**
+ * Phase-2 factory contract (registered by typeId later). Restore must return a fresh distinct
+ * runtime instance; no runtime construction/host wiring in phase 1.
+ */
+fun interface PocketRuntimeCheckpointFactory {
+    fun restore(snapshot: PocketRuntimeCheckpointSnapshot): Result<CheckpointablePocketRuntime>
+}
+
