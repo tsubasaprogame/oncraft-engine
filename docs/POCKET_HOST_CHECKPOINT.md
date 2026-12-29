@@ -79,6 +79,18 @@ fun loadPocketHostCheckpoint(sectionNode: com.fasterxml.jackson.databind.JsonNod
 }
 ```
 
+## Optional ModeHost/ECS adapter example (test-side, narrow)
+
+`PocketRuntimeModeCheckpointTest` shows an application-owned `CheckpointablePocketRuntime` adapter pattern (not a generic ModeHost serializer):
+
+- Separate `ModeHost` per pocket, own bus, headless config.
+- Cadence 1 inside the mode host; pocket pause/cadence is controlled by net-mode scheduling.
+- ECS mode: deterministic component mutated by an actual ECS system; capture uses `EcsSnapshotCodec.saveToString(world)`; restore creates a fresh ModeHost/mode/world and uses `EcsSnapshotCodec.loadInto(freshWorld, payload)` (preserves entity IDs/generations), then re-registers system logic.
+- Non-ECS mode: app-owned typed scalar counter mutated by actual `onTick`; strict small JSON payload.
+- On factory/restore failure close the partially created ModeHost.
+
+Not claimed/supported by this example: generic ModeHost serialization, arbitrary cadence, suspend/role state, diagnostic `tickCount`/`lastTick` continuity, or arbitrary payload schemas. Those need an app-owned adapter.
+
 ## Limits / security caveats
 
 - No fsync/durability guarantee beyond existing save-model atomic file replacement behavior.

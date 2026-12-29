@@ -24,4 +24,5 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testImplementation(project(":mode-runtime"))
     testImplementation(project(":save-model"))
+    testImplementation(project(":ecs-save"))
 }
