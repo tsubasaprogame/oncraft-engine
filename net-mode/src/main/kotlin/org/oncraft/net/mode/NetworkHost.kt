@@ -150,6 +150,20 @@ class NetworkHost private constructor(
     private val stagedIds = linkedSetOf<String>()
     private val reservedDraftIds = linkedSetOf<String>()
     private var stagingGeneration = 0L
+
+    // Application command handler (opt-in). No handler => UNAVAILABLE/NO_HANDLER.
+    private data class PendingApplicationCommand(
+        val playerId: String,
+        val sessionId: String,
+        val request: org.oncraft.net.ApplicationCommandRequest,
+        val rule: ApplicationCommandRule,
+        val admittedPocketId: String,
+        val admittedLocationGeneration: Long,
+        val admittedPolicyGeneration: Long,
+    )
+    private var applicationCommandHandler: RegisteredApplicationCommandHandler? = null
+    private var applicationCommandHandlerQuarantined: Boolean = false
+    private val pendingApplicationCommands = ArrayList<PendingApplicationCommand>(MAX_PENDING_APPLICATION_COMMANDS)
     private val accepting = AtomicBoolean(true)
     private var acceptThread: Thread? = null
     private var connectionCounter: Long = 0L
@@ -189,12 +203,39 @@ class NetworkHost private constructor(
 
     /** Accepted input frames waiting for the next [tick]. */
     val pendingInputCount: Int get() = pendingInputs.size
+    internal val pendingApplicationCommandCount: Int get() = pendingApplicationCommands.size
 
     /** Accepted effect commands waiting for the next [tick]. */
     val pendingEffectCount: Int get() = pendingEffects.size
 
     /** Append-only director audit, including refusals. Empty when no control is configured. */
     fun directorAudit(): List<AuditEntry> = director?.audit() ?: emptyList()
+
+    /**
+     * Registers one application-command handler before clients/queued work.
+     * Immutable defensive copy of validated rules; no director/effect reuse.
+     */
+    fun registerApplicationCommandHandler(
+        rules: Map<String, ApplicationCommandRule>,
+        handler: ApplicationCommandHandler,
+    ): Result<Unit> {
+        if (closed) return failure(NetErrorCode.DISCONNECTED, "Host is closed")
+        if (tickInProgress || runtimeCallbackInProgress) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot register application command handler during tick/runtime callback")
+        }
+        if (applicationCommandHandler != null || applicationCommandHandlerQuarantined) {
+            return failure(NetErrorCode.INVALID_FIELD, "Application command handler already registered")
+        }
+        if (connections.isNotEmpty() || acceptedTransports.isNotEmpty() || pendingApplicationCommands.isNotEmpty()) {
+            return failure(NetErrorCode.INVALID_FIELD, "Application command handler must be registered before clients or queued work")
+        }
+        val validated = when (val r = ApplicationCommandValidation.validateRules(rules)) {
+            is Result.Failure -> return r
+            is Result.Success -> r.value
+        }
+        applicationCommandHandler = RegisteredApplicationCommandHandler(validated, handler)
+        return Result.Success(Unit)
+    }
 
     /**
      * Owner-only checkpoint capture at a quiescent committed tick.
@@ -211,6 +252,12 @@ class NetworkHost private constructor(
         }
         if (pendingInputs.isNotEmpty() || pendingEffects.isNotEmpty()) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with pending inputs/effects")
+        }
+        if (pendingApplicationCommands.isNotEmpty()) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with pending application commands")
+        }
+        if (applicationCommandHandler != null || applicationCommandHandlerQuarantined) {
+            return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with attached application command handler (persistence adapter not implemented)")
         }
         if (pocketPendingTurnSteps.isNotEmpty()) {
             return failure(NetErrorCode.INVALID_FIELD, "Cannot capture with pending turn steps")
@@ -898,6 +945,8 @@ class NetworkHost private constructor(
             pocketPendingTurnSteps.remove(pocketId)
         }
 
+        if(pendingApplicationCommands.isNotEmpty()) processPendingApplicationCommands(effectiveStepOrder.toSet())
+
         val snapshot = worldSnapshot()
         val recipients = connections
             .filter { !it.closed && it.session.state == NetSessionState.CONNECTED }
@@ -951,6 +1000,9 @@ class NetworkHost private constructor(
         }
         connections.clear()
         pendingInputs.clear()
+        pendingApplicationCommands.clear()
+        applicationCommandHandler = null
+        applicationCommandHandlerQuarantined = false
         val runtimeIds = pocketRuntimes.keys.toList()
         for (id in runtimeIds) {
             detachPocketRuntimeInternal(id)
@@ -1142,23 +1194,236 @@ class NetworkHost private constructor(
             return false
         }
         connection.lastApplicationCommandRequestId = request.requestId
-        // Default host has no application-command handler. No world/quest mutation, no payload echo.
-        // Spectator also receives unavailable (no info).
-        val result = org.oncraft.net.ApplicationCommandResult(
-            requestId = request.requestId,
-            commandId = request.commandId,
-            status = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE,
-            outcomeCode = "NO_HANDLER",
-            committedHostTick = null,
-            payload = null,
-        )
-        return when (val sent = connection.session.send(result)) {
-            is Result.Failure -> {
-                record(connection, sent.error, connection.playerId)
-                closeConnection(connection)
-                false
+
+        fun sendResult(status: org.oncraft.net.ApplicationCommandStatus, outcomeCode: String, tick: Long? = null, payload: String? = null): Boolean {
+            val result = org.oncraft.net.ApplicationCommandResult(request.requestId, request.commandId, status, outcomeCode, tick, payload)
+            return when (val sent = connection.session.send(result)) {
+                is Result.Failure -> { record(connection, sent.error, connection.playerId); closeConnection(connection); false }
+                is Result.Success -> true
             }
-            is Result.Success -> true
+        }
+
+        val registered = applicationCommandHandler
+        if (registered == null || applicationCommandHandlerQuarantined) {
+            // No handler (or quarantined) => existing unavailable behavior for normal & spectator.
+            return sendResult(org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE, "NO_HANDLER")
+        }
+        if (connection.session.peerSpectator) {
+            // Spectator always unavailable without location/body.
+            return sendResult(org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE, "NO_HANDLER")
+        }
+
+        val playerId = connection.playerId ?: return false
+        // Remove disconnected/closed pending entries defensively (no replay).
+        pendingApplicationCommands.removeAll { pending ->
+            connections.none { !it.closed && it.ready && it.sessionId == pending.sessionId && it.playerId == pending.playerId }
+        }
+        if (pendingApplicationCommands.any { it.sessionId == connection.sessionId && it.playerId == playerId }) {
+            return sendResult(org.oncraft.net.ApplicationCommandStatus.REJECTED, "ALREADY_IN_FLIGHT")
+        }
+        if (pendingApplicationCommands.size >= MAX_PENDING_APPLICATION_COMMANDS) {
+            return sendResult(org.oncraft.net.ApplicationCommandStatus.REJECTED, "QUEUE_FULL")
+        }
+
+        val rule = registered.rules[request.commandType]
+            ?: return sendResult(org.oncraft.net.ApplicationCommandStatus.REJECTED, "UNKNOWN_COMMAND_TYPE")
+
+        // Validate client precondition at admission for both scopes (never authority).
+        val location = locations.locationOf(playerId)
+        if (request.pocketId != location.pocketId || request.pocketGeneration != location.generation) {
+            return sendResult(org.oncraft.net.ApplicationCommandStatus.STALE_LOCATION, "STALE_LOCATION")
+        }
+        val policyGeneration = pocketPolicyGenerations[location.pocketId] ?: 0L
+
+        // Queue for tick-boundary processing. No mutation/prepare here.
+        pendingApplicationCommands += PendingApplicationCommand(
+            playerId = playerId,
+            sessionId = connection.sessionId,
+            request = request,
+            rule = rule,
+            admittedPocketId = location.pocketId,
+            admittedLocationGeneration = location.generation,
+            admittedPolicyGeneration = policyGeneration,
+        )
+        return true
+    }
+
+    private fun processPendingApplicationCommands(effectiveSteppedPockets: Set<String>) {
+        if (pendingApplicationCommands.isEmpty()) return
+        val pending = pendingApplicationCommands.sortedWith(compareBy({ it.playerId }, { it.request.requestId }))
+        pendingApplicationCommands.clear()
+
+        for (item in pending) {
+            val connection = connections.firstOrNull { !it.closed && it.ready && it.sessionId == item.sessionId && it.playerId == item.playerId }
+            val registered = applicationCommandHandler
+            if (connection == null) {
+                continue // disconnected/closed; no replay
+            }
+            fun send(status: org.oncraft.net.ApplicationCommandStatus, outcomeCode: String, tick: Long? = null, payload: String? = null) {
+                syncSessionTick(connection, hostTickCounter)
+                if(connection.closed)return
+                val result = org.oncraft.net.ApplicationCommandResult(item.request.requestId, item.request.commandId, status, outcomeCode, tick, payload)
+                when (val sent = connection.session.send(result)) {
+                    is Result.Failure -> { record(connection, sent.error, connection.playerId); closeConnection(connection) }
+                    is Result.Success -> Unit
+                }
+            }
+
+            if (registered == null || applicationCommandHandlerQuarantined) {
+                send(org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE, "NO_HANDLER")
+                continue
+            }
+            if (connection.session.peerSpectator) {
+                send(org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE, "NO_HANDLER")
+                continue
+            }
+
+            // Recheck authoritative location/policy at commit.
+            val location = locations.locationOf(item.playerId)
+            val policyGeneration = pocketPolicyGenerations[location.pocketId] ?: 0L
+            val policy = pocketPolicies[location.pocketId] ?: PocketTimePolicy.REALTIME
+            if (location.pocketId != item.admittedPocketId ||
+                location.generation != item.admittedLocationGeneration ||
+                policyGeneration != item.admittedPolicyGeneration ||
+                item.request.pocketId != location.pocketId ||
+                item.request.pocketGeneration != location.generation) {
+                send(org.oncraft.net.ApplicationCommandStatus.STALE_LOCATION, "STALE_LOCATION")
+                continue
+            }
+            if (location.pocketId in quarantinedPockets) {
+                send(org.oncraft.net.ApplicationCommandStatus.REJECTED, "POCKET_UNAVAILABLE")
+                continue
+            }
+
+            when (item.rule.scope) {
+                ApplicationCommandScope.CURRENT_POCKET_STEP -> {
+                    val effective = location.pocketId in effectiveSteppedPockets
+                    if (!effective || policy.mode == PocketTimePolicy.Mode.PAUSED) {
+                        send(org.oncraft.net.ApplicationCommandStatus.REJECTED, "STEP_NOT_EFFECTIVE")
+                        continue
+                    }
+                }
+                ApplicationCommandScope.CAMPAIGN_GLOBAL -> {
+                    // allowed independent of pause/off-cadence, but location/policy already rechecked.
+                }
+            }
+
+            val world = pocketWorlds[location.pocketId]
+            if (world == null) {
+                send(org.oncraft.net.ApplicationCommandStatus.REJECTED, "POCKET_UNAVAILABLE")
+                continue
+            }
+
+            val context = ApplicationCommandContext(
+                playerId = item.playerId,
+                pocketId = location.pocketId,
+                locationGeneration = location.generation,
+                policyGeneration = policyGeneration,
+                scope = item.rule.scope,
+                committedHostTick = hostTickCounter,
+                localTick = world.tick,
+                commandId = item.request.commandId,
+                commandType = item.request.commandType,
+                payload = item.request.payload,
+            )
+
+            var sendStatus: org.oncraft.net.ApplicationCommandStatus = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE
+            var sendCode: String = "HANDLER_FAILED"
+            var sendPayload: String? = null
+            var sendTick: Long? = null
+            var quarantine = false
+
+            runtimeCallbackInProgress = true
+            try {
+                val prepared = try {
+                    registered.handler.prepare(context)
+                } catch (t: Exception) {
+                    quarantine = true
+                    sendStatus = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE
+                    sendCode = "HANDLER_FAILED"
+                    null
+                }
+
+                if (prepared != null) {
+                    when (prepared) {
+                        is Result.Failure -> {
+                            quarantine = true
+                            sendStatus = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE
+                            sendCode = "HANDLER_FAILED"
+                        }
+                        is Result.Success -> when (val decision = prepared.value) {
+                            is ApplicationCommandDecision.Rejected -> {
+                                val validated = ApplicationCommandValidation.validateDecision(
+                                    requestId = item.request.requestId,
+                                    commandId = item.request.commandId,
+                                    status = org.oncraft.net.ApplicationCommandStatus.REJECTED,
+                                    outcomeCode = decision.outcomeCode,
+                                    payload = decision.payload,
+                                    committedHostTick = null,
+                                )
+                                when (validated) {
+                                    is Result.Failure -> {
+                                        quarantine = true
+                                        sendStatus = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE
+                                        sendCode = "HANDLER_FAILED"
+                                    }
+                                    is Result.Success -> {
+                                        sendStatus = org.oncraft.net.ApplicationCommandStatus.REJECTED
+                                        sendCode = validated.value.outcomeCode
+                                        sendPayload = validated.value.payload
+                                    }
+                                }
+                            }
+                            is ApplicationCommandDecision.Accepted -> {
+                                val validated = ApplicationCommandValidation.validateDecision(
+                                    requestId = item.request.requestId,
+                                    commandId = item.request.commandId,
+                                    status = org.oncraft.net.ApplicationCommandStatus.ACCEPTED,
+                                    outcomeCode = decision.outcomeCode,
+                                    payload = decision.payload,
+                                    committedHostTick = hostTickCounter,
+                                )
+                                when (validated) {
+                                    is Result.Failure -> {
+                                        quarantine = true
+                                        sendStatus = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE
+                                        sendCode = "HANDLER_FAILED"
+                                    }
+                                    is Result.Success -> {
+                                        val committed = try {
+                                            decision.commit()
+                                        } catch (t: Exception) {
+                                            Result.Failure(org.oncraft.core.errors.OnCraftError.ValidationError("Application command commit failed"))
+                                        }
+                                        when (committed) {
+                                            is Result.Failure -> {
+                                                quarantine = true
+                                                sendStatus = org.oncraft.net.ApplicationCommandStatus.UNAVAILABLE
+                                                sendCode = "HANDLER_FAILED"
+                                            }
+                                            is Result.Success -> {
+                                                sendStatus = org.oncraft.net.ApplicationCommandStatus.ACCEPTED
+                                                sendCode = validated.value.outcomeCode
+                                                sendPayload = validated.value.payload
+                                                sendTick = hostTickCounter
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                runtimeCallbackInProgress = false
+            }
+
+            if (quarantine) {
+                applicationCommandHandlerQuarantined = true
+                applicationCommandHandler = null
+                // fail closed: stop future calls; remaining queued items get NO_HANDLER.
+            }
+            send(sendStatus, sendCode, sendTick, sendPayload)
         }
     }
 
@@ -1508,6 +1773,7 @@ class NetworkHost private constructor(
     private fun closeConnection(connection: ClientConnection) {
         if (connection.closed) return
         connection.closed = true
+        pendingApplicationCommands.removeAll { it.sessionId == connection.sessionId }
         noteDisconnected(connection)
         connection.session.close()
     }
@@ -1623,6 +1889,7 @@ class NetworkHost private constructor(
         private const val MAX_REJECTIONS = 128
         private const val ACCEPT_JOIN_MILLIS = 500L
         private const val MAX_EFFECTS_PER_FRAME = 8
+        private const val MAX_PENDING_APPLICATION_COMMANDS = 128
 
         /** Default reconnect window: 600 ticks, ten seconds at the demo's 60 Hz cadence. */
         const val DEFAULT_RECONNECT_GRACE_TICKS: Int = 600
